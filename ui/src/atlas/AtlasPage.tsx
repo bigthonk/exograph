@@ -1492,6 +1492,17 @@ function LiveAtlas({
           >
             Repositories
           </button>
+          {code === null && (
+            <button
+              type="button"
+              disabled={!scene.notes.size}
+              style={{ backgroundColor: '#141414', color: '#fff' }}
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full bg-black px-4 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-50"
+              onClick={() => canvas.current?.previewGrowth?.()}
+            >
+              <span aria-hidden="true">▶</span> Preview growth
+            </button>
+          )}
           {/* It moves the map, so it is out of reach while code covers that. */}
           <div inert={code !== null} className={code !== null ? 'invisible' : ''}>
             <AtlasToolbar

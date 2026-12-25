@@ -15,6 +15,8 @@ import {
   type Camera,
   type Viewport,
 } from './camera';
+import { subscribeLiveEvents } from '../live/bus';
+import { additions, preview, drawGrowth, type Growth } from './growth';
 import { subscribeAtlas, type AtlasPulse, type FiringPlace } from './firing';
 import { noteKey, type VaultKind, type ShelfCell } from './layout';
 import { lodFor, planFrame, type Lod } from './lod';
@@ -154,6 +156,15 @@ export class AtlasEngine {
     camera: Camera;
     at: number;
   } | null = null;
+  private growth: Growth | null = null;
+  private writers = new Map<string, { actor: string; time: number }>();
+  previewGrowth() {
+    const changes = preview(this.inputs, this.camera, this.viewport);
+    if (!changes.notes.length) return false;
+    this.growth = { ...changes, start: performance.now(), preview: true };
+    this.schedule();
+    return true;
+  }
   private restTimer = 0;
   private pulses: Array<{ pulse: LivePulse; start: number; duration: number }> = [];
   /**
@@ -209,6 +220,16 @@ export class AtlasEngine {
         else this.focusPlaces(signal.places);
       }),
     );
+    this.cleanups.push(
+      subscribeLiveEvents((event, meta) => {
+        if (meta.replayed || !event.write || !event.ok) return;
+        const actor = event.chain?.at(-1);
+        if (!actor) return;
+        const time = performance.now();
+        for (const [k, v] of this.writers) if (time - v.time > 20000) this.writers.delete(k);
+        this.writers.set(noteKey(event.write.vault, event.write.note), { actor, time });
+      }),
+    );
     this.listen();
   }
 
@@ -223,6 +244,31 @@ export class AtlasEngine {
   /** The page's latest inputs; the next frame draws them. */
   update(inputs: EngineInputs) {
     window.__exographAtlasPerf?.updates.push(performance.now());
+    if (
+      inputs.asOf !== this.inputs.asOf ||
+      inputs.focusedVault !== this.inputs.focusedVault ||
+      inputs.filters !== this.inputs.filters
+    ) {
+      this.growth = null;
+    } else if (inputs.scene !== this.inputs.scene) {
+      const changes = additions(this.inputs, inputs);
+      if (changes.notes.length || changes.edges.length) {
+        const start = performance.now();
+        const keys = new Set([
+          ...changes.notes.map((n) => n.key),
+          ...changes.edges.map((e) => e.from.key),
+        ]);
+        const actors = new Set(
+          [...keys].map((key) => {
+            const w = this.writers.get(key);
+            this.writers.delete(key);
+            return w && start - w.time < 20000 ? w.actor : undefined;
+          }),
+        );
+        const author = actors.size === 1 ? [...actors][0] : undefined;
+        this.growth = { ...changes, start, preview: false, ...(author ? { author } : {}) };
+      }
+    }
     const before = this.inputs.scene.world;
     this.inputs = inputs;
     // The groups come with the vault's listing, after its count, and the repositories can
@@ -485,8 +531,15 @@ export class AtlasEngine {
     const ratio = snap ? this.camera.zoom / snap.camera.zoom : 1;
     const vw = this.viewport.width;
     const vh = this.viewport.height;
+    if (this.growth && now - this.growth.start >= 3000) this.growth = null;
     const reuse =
-      moving && snap && now - snap.at < REUSE_MS && ratio > 0.5 && ratio < 2 && active.length === 0;
+      !this.growth &&
+      moving &&
+      snap &&
+      now - snap.at < REUSE_MS &&
+      ratio > 0.5 &&
+      ratio < 2 &&
+      active.length === 0;
     if (reuse && !snap.copied) {
       // Copy only on the first move that needs this frame, before painting over it.
       // Reading the canvas in the tick that drew it can force the browser to rasterise
@@ -557,6 +610,18 @@ export class AtlasEngine {
         counts: p.counts,
         kinds,
       });
+      if (this.growth) {
+        drawGrowth(
+          ctx,
+          this.growth,
+          this.camera,
+          this.viewport,
+          dpr,
+          now,
+          document.documentElement.dataset['motion'] === 'reduce',
+        );
+        again = true;
+      }
       const cost = performance.now() - started;
       // Keep the buffer across slow frames. Its old pixels are stale until the next copy.
       this.snapshot =
