@@ -231,6 +231,7 @@ class Drill:
         check_story(self.answers, self.old_line, self.first)
         self.registered = clients.registrations(self.home.home)
         self.written = self.notes()
+        self.home.index()       # 0.1.0 leaves git's FETCH_HEAD empty when a client closes during its first fetch
         self.home.save("old")
         self.report["old root"] = dict(notes=len(self.written), answers=len(self.answers),
                                        clients=sum(bool(r["server"]) for r in self.registered.values()))
