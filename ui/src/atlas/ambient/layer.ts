@@ -117,6 +117,7 @@ export class AmbientLayer {
   private last = performance.now();
   private on: { ctx: CanvasRenderingContext2D; breath: Breath; start: number | null } | null = null;
   private printing = false;
+  private disposed = false;
   private readonly pressed = new Set<number>();
   /**
    * The pointers whose last press began on something the map highlights. The engine keeps
@@ -150,7 +151,9 @@ export class AmbientLayer {
     this.arm();
   }
 
+  /** For good: a listener called once more after it was taken off finds nothing to start. */
   dispose() {
+    this.disposed = true;
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups.length = 0;
     this.stop();
@@ -158,6 +161,7 @@ export class AmbientLayer {
 
   private allowed(): boolean {
     return (
+      !this.disposed &&
       document.visibilityState === 'visible' &&
       !this.printing &&
       this.pressed.size === 0 &&
@@ -250,11 +254,14 @@ export class AmbientLayer {
     };
     const key = (event: Event) => {
       const { type, code } = event as KeyboardEvent;
-      // A Mac says nothing of a key released while Command is down, so Command takes all
-      // with it, and reports Caps Lock as held for as long as it is on.
-      if (type === 'keyup' && code.startsWith('Meta')) this.keys.clear();
-      else if (type === 'keyup') this.keys.delete(code);
-      else if (code && code !== 'CapsLock') this.keys.add(code);
+      if (type === 'keyup') {
+        this.keys.delete(code);
+        // A Mac says nothing of a key released while Command is down, but for modifiers.
+        if (code.startsWith('Meta'))
+          for (const other of this.keys)
+            if (!/^(Meta|Shift|Control|Alt)/.test(other)) this.keys.delete(other);
+        // It also reports Caps Lock as held for as long as it is on.
+      } else if (code && code !== 'CapsLock') this.keys.add(code);
       this.poke();
     };
     const add = (target: EventTarget, types: readonly string[], listener: EventListener) => {
@@ -303,9 +310,9 @@ export class AmbientLayer {
       () => {
         root.disconnect();
       },
-      // Calls the server reports, the moments the views read a changed memory again (also
-      // for a write of a session the trace leaves out), and what other views ask of the
-      // map. All pass on what the page receives anyway; none asks the server for anything.
+      // Calls the server reports, the moments the views read a changed memory again, and
+      // what other views ask of the map. All pass on what the page receives anyway; none
+      // asks the server for anything.
       subscribeLiveEvents(poke),
       subscribeMemoryReadings(poke),
       subscribeAtlas(poke),

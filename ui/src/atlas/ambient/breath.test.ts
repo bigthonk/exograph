@@ -124,7 +124,9 @@ describe('a breath', () => {
     expect(sizes.reduce((a, b) => a + b)).toBe(marks.length);
     expect(Math.min(...sizes)).toBeGreaterThan(0);
     expect(Math.max(...sizes)).toBeLessThan((2 * marks.length) / PHASES);
-    // And the phases balance.
+    // Each is painted with its own phase's veil, and those balance.
+    const alphas = painted(4321).flatMap((c) => (c.name === 'fill' ? [c.alpha] : []));
+    expect(alphas).toEqual(phases.map((_, phase) => veil(phase, 4321)));
     const mean = (t: number) =>
       Array.from({ length: PHASES }, (_, p) => veil(p, t)).reduce((a, b) => a + b) / PHASES;
     for (let t = FADE_IN_MS; t < FADE_IN_MS + PERIOD_MS; t += 100)

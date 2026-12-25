@@ -3,7 +3,7 @@
 // prints what it found and fails if a check does. It asks no server for anything.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,7 @@ const STRONGEST = 57;
 /** `--shots <folder>` also saves the still pictures of the example there. */
 const at = process.argv.indexOf('--shots');
 const shots = at < 0 ? null : resolve(process.argv[at + 1] ?? '.');
+if (shots) mkdirSync(shots, { recursive: true });
 
 /** Runs in the page before its scripts: what is scheduled, and what each callback cost. */
 function probe() {
@@ -281,15 +282,20 @@ try {
     assert(share > 0.9, `after a resize only ${share} of the veil lies on ink`);
     await breathe(live);
     // Read in the frame that brings the new size, before the browser paints it: an observer
-    // made now hears of it after the layer's.
-    await live.evaluate(narrower);
-    const left = await live.evaluate(
+    // made now, before the change, hears of it after the layer's.
+    const [painted, left] = await live.evaluate(
       () =>
         new Promise((done) => {
           const box = document.querySelector('[data-testid="atlas-canvas"]').parentElement;
-          new ResizeObserver(() => done(window.veiled())).observe(box);
+          const width = box.clientWidth;
+          const before = window.veiled();
+          new ResizeObserver(() => {
+            if (box.clientWidth !== width) done([before, window.veiled()]);
+          }).observe(box);
+          box.style.setProperty('margin-right', '300px');
         }),
     );
+    assert(painted > 0);
     assert.equal(left, 0, 'the map got another size under the layer');
     await Promise.all([moment.close(), live.close()]);
     return 'another size of the map alone: the picture follows, the live layer is blank';

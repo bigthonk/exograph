@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { requestFit } from '../firing';
 import { publishLiveEvent } from '../../live/bus';
-import { LOOK_READING_MS, publishMemoryChange } from '../../live/changes';
+import { LOOK_READING_MS, publishMemoryChange, subscribeMemoryReadings } from '../../live/changes';
 import type { LiveEvent } from '../../live/types';
 import { recordingContext, withPath2D } from '../test-helpers';
 import { NO_FILTERS } from '../model';
@@ -20,7 +20,7 @@ import {
   type AmbientProps,
   type AmbientView,
 } from '.';
-import { FRAME_MS } from './layer';
+import { AmbientLayer, FRAME_MS } from './layer';
 
 const scene = ambientScene(['org'], 60);
 const other = ambientScene(['org'], 61);
@@ -29,6 +29,7 @@ if (first === undefined) throw new Error('the fixture has no note');
 
 let view: AmbientView;
 let calls: ReturnType<typeof recordingContext>['calls'];
+let day = Date.UTC(2026, 0, 1);
 let visibility: DocumentVisibilityState;
 let fetched: ReturnType<typeof vi.fn>;
 
@@ -54,6 +55,9 @@ const wait = (ms: number) => {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  // A day of its own, so that no test waits for the last reading of another (live/changes.ts).
+  day += 86_400_000;
+  vi.setSystemTime(day);
   withPath2D();
   view = {
     camera: { x: 0, y: 0, zoom: 0.4 },
@@ -151,7 +155,7 @@ describe('the idle layer', () => {
     expect(shown()).toBe(true);
   });
 
-  it('is off the canvas when the views read again after a write the trace leaves out', () => {
+  it('is off the canvas when the views read a changed memory again', () => {
     breathing();
     publishMemoryChange('write');
     wait(LOOK_READING_MS);
@@ -184,6 +188,13 @@ describe('the idle layer', () => {
       wait(IDLE_MS + 1000);
       expect(shown()).toBe(true);
     };
+    again();
+    // Command leaves another modifier down.
+    key('keydown', 'ShiftLeft');
+    key('keydown', 'MetaLeft');
+    key('keyup', 'MetaLeft');
+    expectOff();
+    key('keyup', 'ShiftLeft');
     again();
     // A Mac never tells of the release of C here.
     for (const [type, code] of [
@@ -459,6 +470,22 @@ describe('the idle layer', () => {
     wait(IDLE_MS + 1000);
     expect(shown()).toBe(true);
     page.unmount();
+    expectOff();
+  });
+
+  it('cannot be woken by a notice already on its way when it goes', () => {
+    // The readings are given to a copy of the list of listeners (live/changes.ts).
+    const layers: AmbientLayer[] = [];
+    const stop = subscribeMemoryReadings(() => {
+      for (const layer of layers) layer.dispose();
+    });
+    const inputs = { ...resting, replaying: false, view: () => view };
+    layers.push(new AmbientLayer(document.createElement('canvas'), inputs));
+    wait(IDLE_MS + 1000);
+    expect(shown()).toBe(true);
+    publishMemoryChange('look');
+    wait(LOOK_READING_MS);
+    stop();
     expectOff();
   });
 

@@ -9,7 +9,8 @@ import { AmbientLayer, type AmbientInputs } from './layer';
 export interface AmbientHandle {
   /**
    * Something happened that the layer cannot hear for itself: the map is still when this
-   * returns. The page calls it from the map's `onCamera`, before the engine moves.
+   * returns. The page calls it from the map's `onCamera`, before the engine moves, and for
+   * each write the live stream delivers, whatever session the trace shows.
    */
   activity: () => void;
 }

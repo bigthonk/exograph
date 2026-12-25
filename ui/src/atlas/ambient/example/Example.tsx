@@ -3,7 +3,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { Camera } from '../../camera';
+import { clampZoom, type Camera } from '../../camera';
 import { AtlasEngine, type EngineInputs } from '../../engine';
 import {
   AmbientCanvas,
@@ -22,7 +22,8 @@ const number = (name: string) => {
   return value === null || !Number.isFinite(Number(value)) ? null : Number(value);
 };
 const at = number('at');
-const zoom = number('zoom');
+const asked = number('zoom');
+const zoom = asked !== null && asked > 0 ? clampZoom(asked) : null;
 const scene = ambientScene(
   number('vaults') === 3 ? ['org', 'team/platform', 'person/alice'] : ['org'],
 );

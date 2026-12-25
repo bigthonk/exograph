@@ -37,15 +37,21 @@ const ambient = useRef<AmbientHandle>(null);
 - `exporting` is for a page that is being made into a picture or a file. A copy of the
   map's own canvas never holds the layer, whatever this says.
 
-The engine needs no change. `activity()` is for what the layer cannot hear itself: above
-all a camera the page moves without any input. It clears the canvas before it returns. As a
-net under that, the layer compares the camera and the size before each of its own frames.
+The engine needs no change. `activity()` is for what the layer cannot hear itself, and it
+clears the canvas before it returns. Two things need it:
+
+- a camera the page moves without any input, from `onCamera` as above. As a net under that,
+  the layer compares the camera and the size before each of its own frames;
+- a write of a session other than the one chosen in the trace drawer, where
+  `live/useLiveTrace.ts` calls `publishMemoryChange('write')`. The live bus leaves such a
+  write out. Without the call the layer pauses when the views read again, a quarter of a
+  second later, or later still when the server asked for time.
 
 ## What it promises
 
 |            |                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Geometry   | It only lightens ink the map has drawn, inside its outline and at its place. Names, counts and hollow notes (no observations) are left out. Where a thin line or a sign crosses a note's ink, that spot lightens with it.                                                                                                                                                                             |
+| Geometry   | It only lightens ink the map has drawn, inside its outline and at its place. Names, counts and the hollow rings of notes without observations are left out (in a closed folder the map draws every note as the same dot, and each breathes). Where a thin line or a sign crosses a note's ink, that spot lightens with it.                                                                            |
 | Meaning    | Nothing travels, grows, rings or takes a colour, as a live call does.                                                                                                                                                                                                                                                                                                                                 |
 | Faintness  | At most 22% of the ground's colour: `#222` becomes `#535353`, still over 7 to 1 on white.                                                                                                                                                                                                                                                                                                             |
 | Input      | The canvas takes no pointer. Its listeners are passive, on `window`, and leave every event to the page.                                                                                                                                                                                                                                                                                               |
@@ -82,13 +88,13 @@ on a shared Linux server, so compare the rows and not the absolute times:
 
 | Over 20 s, both at once          | Still map  | Idle motion                            |
 | -------------------------------- | ---------- | -------------------------------------- |
-| Frames each second               | 0          | 12.3                                   |
-| Script of one frame              | none       | 0.1 ms (p50), 0.2 ms (p95), 247 frames |
-| Main thread, each second         | 0.03 ms    | 65 ms                                  |
-| Whole browser's CPU, each second | under 1 ms | 106 ms                                 |
+| Frames each second               | 0          | 12.4                                   |
+| Script of one frame              | none       | 0.1 ms (p50), 0.2 ms (p95), 248 frames |
+| Main thread, each second         | 0.04 ms    | 48 ms                                  |
+| Whole browser's CPU, each second | under 1 ms | 93 ms                                  |
 
-Beginning a breath took 9 ms, once after each quiet spell. One repaint of the same map by
-its engine took 3.9 ms: the layer never causes one. Where notes overlap a frame is painted
+Beginning a breath took 7 ms, once after each quiet spell. One repaint of the same map by
+its engine took 3.7 ms: the layer never causes one. Where notes overlap a frame is painted
 in twice as many fills, which cost up to twice as much in an earlier run.
 
 ## Limits

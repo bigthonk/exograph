@@ -54,8 +54,9 @@ function labelsOf(plan: FramePlan): Label[] {
 
 /**
  * The marks of the map at rest, as render.ts draws it with nothing selected or hovered:
- * its solid discs, and the dots of its closed groups. A note without observations is a
- * hollow ring and stays still, and so does one under a name, so no text ever changes.
+ * its solid discs, and the dots of its closed groups, one for every note. The hollow ring
+ * of a note without observations stays still, and so does a note under a name, so no text
+ * ever changes.
  */
 export function marksOf(inputs: MapInputs, camera: Camera, viewport: Viewport): Mark[] {
   const { scene, filters, treeFocus } = inputs;

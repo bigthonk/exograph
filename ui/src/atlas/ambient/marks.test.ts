@@ -161,7 +161,7 @@ describe('the marks of the idle layer', () => {
     expect(marksOf(inputs, camera, viewport).filter(under)).toEqual([]);
   });
 
-  it('leave out what the filters hide, notes without observations, and what is off screen', () => {
+  it('leave out what the filters hide, hollow rings, and what is off screen', () => {
     const fitted = fitBounds(one.world.bounds, viewport);
     const folder = one.world.groups?.[0]?.path ?? '';
     const filtered = marksOf(
