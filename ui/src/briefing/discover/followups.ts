@@ -31,13 +31,28 @@ const pointsAt = (from: LineAt, to: LineAt, type: 'supersedes' | 'contradicts') 
     (p) => p.type === type && p.resolved && p.line_id === to.id && names(p.target, to),
   );
 
+const tokenOf = ({ note, line }: { note: string; line: string }) =>
+  `${encodeURIComponent(note)}#${line}`;
+
 /**
  * What a dismissed follow-up is remembered by: the question with the lines that spoke to it
- * then. It is offered again when another one does. References only, no words.
+ * then. References only, no words.
  */
 export function followupRef({ original, evidence }: Followup): LineRef {
-  const lines = evidence.map((e) => `${e.note}#${e.line}`).sort();
-  return { note: original.note, line: [original.line, ...lines].join(' ') };
+  return { note: original.note, line: [original.line, ...evidence.map(tokenOf).sort()].join(' ') };
+}
+
+/** Whether a dismissal covers a follow-up: no line speaks to the question that did not then. */
+export function isDismissed({ original, evidence }: Followup, dismissed: readonly LineRef[]) {
+  return dismissed.some(({ note, line }) => {
+    const [question, ...then] = line.split(' ');
+    return (
+      note === original.note &&
+      question === original.line &&
+      then.length > 0 &&
+      evidence.every((one) => then.includes(tokenOf(one)))
+    );
+  });
 }
 
 /**
@@ -48,7 +63,7 @@ export function followupsOf(
   loaded: Loaded,
   leftOut: LeftOut,
   day: string,
-  dismissed: (ref: LineRef) => boolean,
+  dismissed: readonly LineRef[],
 ): Unfinished[] {
   const { vault } = loaded.scope;
   const lines = linesOf(loaded);
@@ -89,17 +104,24 @@ export function followupsOf(
     const against = contradictions.filter((at) =>
       answered.some((answer) => pointsAt(at, answer, 'contradicts')),
     );
-    // The answer would be shown as if nobody disputed it.
-    if (against.some((at) => isLeftOut(at, leftOut))) return [];
-    const unfinished: Unfinished = {
+    const withDisputes = (disputes: readonly LineAt[]): Unfinished => ({
       original,
       kind,
       answers: [
         ...item.evidence.map((ref) => ({ ref, position: 'answer' })),
-        ...against.map((at) => ({ ref: refOf(at), position: 'disputed' })),
+        ...disputes.map((at) => ({ ref: refOf(at), position: 'disputed' })),
       ],
-    };
-    const [settled] = buildFollowups({ project: loaded, asOf: day, work: [unfinished] });
-    return settled && !dismissed(followupRef(settled)) ? [unfinished] : [];
+    });
+    const build = (one: Unfinished) =>
+      buildFollowups({ project: loaded, asOf: day, work: [one] })[0];
+    // A dispute that is over by the day is history. One that holds and may not be shown
+    // would leave the answer standing as if nobody disputed it.
+    const all = build(withDisputes(against))?.evidence ?? [];
+    const isWithdrawn = (at: LineAt) =>
+      all.some((e) => e.note === at.note && e.line === at.id && e.role === 'withdrawn');
+    if (against.some((at) => isLeftOut(at, leftOut) && !isWithdrawn(at))) return [];
+    const unfinished = withDisputes(against.filter((at) => !isLeftOut(at, leftOut)));
+    const settled = build(unfinished);
+    return settled && !isDismissed(settled, dismissed) ? [unfinished] : [];
   });
 }

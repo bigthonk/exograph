@@ -7,7 +7,7 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
-import type { ReadResult } from '../../api/generated';
+import type { Graph, LinksResult, ReadResult } from '../../api/generated';
 import { onCaptureRequest } from '../../compose/capture-request';
 import { ThemeProvider } from '../../theme/theme';
 import type { Loaded } from '../load';
@@ -314,6 +314,83 @@ describe('what a person does with it', () => {
     expect(await found()).toBeVisible();
   });
 
+  it('does not let the memory take the day while a connection is looked for', async () => {
+    let answer: () => void = () => undefined;
+    const waits = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let slow = false;
+    const { again } = show(
+      { exclusions: { folders: ['quays', 'crew', 'safety', 'questions'] } },
+      ({ route, args }) =>
+        slow && route === 'graph' && args['as_of'] !== undefined
+          ? waits.then(() => captured('graph', args))
+          : undefined,
+    );
+    await settle();
+    slow = true;
+    again({ exclusions: undefined });
+    await settle();
+    expect(memory()).toBeNull();
+    answer();
+    await found();
+    expect(screen.getByText(WORDS.lowWater)).toBeVisible();
+  });
+
+  it('does not offer as a memory what was found to be disputed', async () => {
+    let disputed = false;
+    show({}, ({ route, args }) => {
+      if (!disputed || route !== 'links' || args['direction'] !== 'both') return undefined;
+      const links = captured<LinksResult>('links', args);
+      const [edge] = links.edges ?? [];
+      if (args['note'] === EAST_QUAY && edge && 'note' in edge.from) {
+        const from = { ...edge.from, line_id: 'cccccccccccc' };
+        links.edges?.push({ ...edge, name: 'contradicts', from, to: edge.from });
+      }
+      return links;
+    });
+    await found();
+    disputed = true;
+    await comeBack();
+    expect(card()).toBeNull();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+  });
+
+  it('leaves out behind the button what cites a source of an excluded folder', async () => {
+    const user = userEvent.setup();
+    show({ exclusions: { folders: ['sources'] } });
+    await user.click(button('Follow-ups, themes and gaps'));
+    expect(screen.queryByText(/skipper on duty/)).toBeNull();
+    await settle();
+    expect(screen.getByText(/What you left out is not counted here/)).toBeVisible();
+    expect(screen.queryByText(/skipper on duty/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Revisit unfinished work' })).toBeNull();
+  });
+
+  it('shows nothing behind the button before it is known what is left out', async () => {
+    const user = userEvent.setup();
+    let answer: () => void = () => undefined;
+    const waits = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let cut = false;
+    const { again } = show({ exclusions: { folders: ['sources'] } }, ({ route, args }) => {
+      if (route !== 'graph' || args['as_of'] === undefined) return undefined;
+      return waits.then(() => ({ ...captured<Graph>('graph', args), cut }));
+    });
+    await user.click(button('Follow-ups, themes and gaps'));
+    expect(screen.getByText('Checking what you left out…')).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Themes and gaps' })).toBeNull();
+    // A list that is not whole cannot tell: what cites a source stays out.
+    cut = true;
+    answer();
+    await settle();
+    expect(screen.getByRole('heading', { name: 'Themes and gaps' })).toBeVisible();
+    again({ exclusions: { folders: ['elsewhere'] } });
+    await settle();
+    expect(screen.queryByRole('button', { name: 'Revisit unfinished work' })).toBeNull();
+  });
+
   it('keeps the way back on the daily memory’s own card', async () => {
     const user = userEvent.setup();
     show({}, noConnection);
@@ -496,6 +573,29 @@ describe('when access or the project changes', () => {
     closed = false;
     await comeBack();
     expect(card()).toBeVisible();
+  });
+
+  it.each([
+    ['refuses', () => refused()],
+    ['does not answer', () => new ApiError(500, 'internal', 'broken')],
+  ])('hides all when a search is refused and the session then %s', async (_, then) => {
+    const user = userEvent.setup();
+    let closed = false;
+    let sessions = 0;
+    show({}, ({ route }) => {
+      if (!closed) return undefined;
+      if (route !== 'session') return new ApiError(403, 'not_found', 'no');
+      sessions += 1;
+      // The access ends right after the first answer.
+      return sessions === 1 ? undefined : then();
+    });
+    await found();
+    await user.click(button('Follow-ups, themes and gaps'));
+    closed = true;
+    await comeBack();
+    await waitFor(() => {
+      expect(panel()).toBeEmptyDOMElement();
+    });
   });
 
   it('keeps what stands behind the button when a call merely fails', async () => {
@@ -685,15 +785,14 @@ describe('a view of an earlier day', () => {
     expect(document.body).not.toHaveTextContent(WORDS.sailing);
   });
 
-  it('reviews a question in that day’s view', async () => {
+  it.each(['Review', 'Resume'])('opens a question in that day’s view on %s', async (name) => {
     const user = userEvent.setup();
     show({ cutoff: BEFORE });
     await user.click(button('Follow-ups, themes and gaps'));
     await user.click(button('Revisit unfinished work'));
-    for (const name of ['Review', 'Resume']) {
-      await user.click(within(theFollowup(WORDS.whoCancels)).getByRole('button', { name }));
-      expect(where()).toContain(`line=${LINE.whoCancels}&as_of=${BEFORE}`);
-    }
+    expect(where()).toBe('/');
+    await user.click(within(theFollowup(WORDS.whoCancels)).getByRole('button', { name }));
+    expect(where()).toContain(`line=${LINE.whoCancels}&as_of=${BEFORE}`);
   });
 
   it('is not held to the line of today', async () => {

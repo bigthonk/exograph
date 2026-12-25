@@ -4,16 +4,18 @@
 
 import { useMemo } from 'react';
 
+import type { ApiClient } from '../../api/client';
 import { Followups, type Followup } from '../followups';
 import type { Loaded } from '../load';
-import { sameRef } from '../memory';
 import { RediscoverySettings } from '../rediscovery';
 import { choicesOf, type RediscoveryState } from '../rediscovery/state';
 import { ThemesPanel, type Checklist } from '../themes';
 import { followupsOf } from './followups';
-import { withoutExcluded, withoutLeftOut, type LeftOut } from './leave-out';
+import { needsPlaces, withoutExcluded, withoutLeftOut, type LeftOut } from './leave-out';
+import { usePlaces } from './usePlaces';
 
 export interface MoreProps {
+  api: ApiClient;
   loaded: Loaded;
   viewer: string;
   readable: readonly string[];
@@ -24,9 +26,23 @@ export interface MoreProps {
   onReview: (item: Followup) => void;
   onResume: (item: Followup) => void;
   onDismiss: (item: Followup) => void;
+  /** A call was refused. Keep the function between renders. */
+  onRefused: () => void;
 }
 
-export function More({
+export function More(props: MoreProps) {
+  const { api, loaded, day, leftOut, onRefused } = props;
+  const needed = needsPlaces(leftOut);
+  const places = usePlaces(api, loaded, day, needed, onRefused);
+  const known = useMemo(() => ({ ...leftOut, places }), [leftOut, places]);
+  if (needed && !places) {
+    // Nothing that was left out is shown while it is not known to be.
+    return <p className="text-md text-fg-muted">Checking what you left out…</p>;
+  }
+  return <Parts {...props} leftOut={known} />;
+}
+
+function Parts({
   loaded,
   viewer,
   readable,
@@ -39,14 +55,14 @@ export function More({
   onDismiss,
 }: MoreProps) {
   const { vault } = loaded.scope;
-  const allowed = useMemo(() => withoutExcluded(loaded, leftOut.rules), [loaded, leftOut]);
+  const allowed = useMemo(() => withoutExcluded(loaded, leftOut), [loaded, leftOut]);
   const project = useMemo(() => withoutLeftOut(loaded, leftOut), [loaded, leftOut]);
-  const work = useMemo(() => {
-    const { dismissed } = choicesOf(state, vault);
-    return followupsOf(loaded, leftOut, day, (ref) => dismissed.some((o) => sameRef(o, ref)));
-  }, [loaded, leftOut, day, state, vault]);
+  const work = useMemo(
+    () => followupsOf(loaded, leftOut, day, choicesOf(state, vault).dismissed),
+    [loaded, leftOut, day, state, vault],
+  );
   const allDismissed = useMemo(
-    () => work.length === 0 && followupsOf(loaded, leftOut, day, () => false).length > 0,
+    () => work.length === 0 && followupsOf(loaded, leftOut, day, []).length > 0,
     [work, loaded, leftOut, day],
   );
   return (

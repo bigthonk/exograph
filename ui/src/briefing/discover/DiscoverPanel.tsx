@@ -30,7 +30,7 @@ import { addDays, isDay } from '../time';
 import type { Connection } from './connection';
 import { ConnectionCard } from './ConnectionCard';
 import { followupRef } from './followups';
-import { withoutTopics } from './leave-out';
+import { withoutLines, withoutTopics } from './leave-out';
 import { More } from './More';
 import { isRefused, useAccess } from './useAccess';
 import { useConnection } from './useConnection';
@@ -71,7 +71,7 @@ export function DiscoverPanel(props: DiscoverPanelProps) {
 
   const access = useAccess(api, viewer, loaded, error);
   const open =
-    access &&
+    access.open &&
     loaded !== undefined &&
     readable.includes(loaded.scope.vault) &&
     !isRefused(error) &&
@@ -100,6 +100,7 @@ export function DiscoverPanel(props: DiscoverPanelProps) {
           day={day}
           today={today}
           keepFocus={keepFocus}
+          onRefused={access.onRefused}
         />
       ) : null}
     </div>
@@ -118,11 +119,13 @@ function Panel({
   day,
   today,
   keepFocus,
+  onRefused,
 }: DiscoverPanelProps & {
   loaded: Loaded;
   day: string;
   today: string;
   keepFocus: () => void;
+  onRefused: () => void;
 }) {
   const navigate = useNavigate();
   const { vault } = loaded.scope;
@@ -140,8 +143,22 @@ function Panel({
   if (kept.asked !== asked) setKept({ asked, leftOut: { rules, topics } });
   const { leftOut } = kept;
 
-  const answer = useConnection({ api, viewer, loaded, error, day, today, leftOut, memory });
-  const forMemory = useMemo(() => withoutTopics(loaded, leftOut.topics), [loaded, leftOut]);
+  const answer = useConnection({
+    api,
+    viewer,
+    loaded,
+    error,
+    day,
+    today,
+    leftOut,
+    memory,
+    onRefused,
+  });
+  const { disputed } = answer;
+  const forMemory = useMemo(
+    () => withoutLines(withoutTopics(loaded, leftOut.topics), disputed),
+    [loaded, leftOut, disputed],
+  );
   const [more, setMore] = useState(false);
   const moreId = useId();
   useLayoutEffect(keepFocus);
@@ -250,6 +267,8 @@ function Panel({
                 </p>
               )}
               <More
+                api={api}
+                onRefused={onRefused}
                 loaded={loaded}
                 viewer={viewer}
                 readable={readable}

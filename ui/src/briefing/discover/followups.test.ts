@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { buildFollowups } from '../followups';
 import type { Loaded } from '../load';
-import { sameRef, type LineRef } from '../memory';
+import type { LineRef } from '../memory';
 import { rulesOf, type Exclusions } from '../rediscovery/exclusions';
 import { followupRef, followupsOf } from './followups';
-import { withoutExcluded, withoutLeftOut, withoutTopics } from './leave-out';
+import { withoutExcluded, withoutLeftOut, withoutTopics, type LeftOut } from './leave-out';
 import {
   FOG,
   FOG_CALLS,
@@ -22,7 +22,7 @@ beforeEach(async () => {
   project = await ternProject();
 });
 
-const leftOut = (exclusions: Exclusions = {}, topics: string[] = []) => ({
+const leftOut = (exclusions: Exclusions = {}, topics: string[] = []): LeftOut => ({
   rules: rulesOf(exclusions),
   topics,
 });
@@ -32,7 +32,7 @@ const items = (
   out = leftOut(),
   dismissed: readonly LineRef[] = [],
 ) => {
-  const work = followupsOf(from, out, day, (ref) => dismissed.some((d) => sameRef(d, ref)));
+  const work = followupsOf(from, out, day, dismissed);
   return buildFollowups({ project: withoutLeftOut(from, out), asOf: day, work });
 };
 const byQuestion = (from?: Loaded, day?: string, out = leftOut()) =>
@@ -102,26 +102,56 @@ describe('questions a later line speaks to', () => {
     expect(byQuestion(project, '2026-11-24', out).get(LINE.howManyLamps)?.status).toBe('candidate');
   });
 
-  it('forgets a dismissal once another line speaks to the question', () => {
-    const [first] = items();
-    if (!first) throw new Error('nothing to dismiss');
-    const ref = followupRef(first);
-    expect(items(project, TODAY, leftOut(), [ref]).map((i) => i.original.line)).not.toContain(
-      first.original.line,
+  it('is not hidden by a left-out dispute that is over', async () => {
+    const over = await ternProject(
+      ternClient(
+        edited(RAMP_LAMPS, LINE.tooDark, (read, at) => {
+          const record = read.lines?.[at];
+          if (record) record.valid = { from: '2026-11-25', to: '2026-12-01' };
+        }),
+      ),
     );
-    const more = { ...first, evidence: first.evidence.slice(1) };
-    expect(followupRef(more)).not.toEqual(ref);
+    const out = leftOut({ words: ['foot of the ramp'] });
+    expect(byQuestion(over, TODAY, out).get(LINE.howManyLamps)?.status).toBe('candidate');
+    expect(byQuestion(over, '2026-11-30', out).has(LINE.howManyLamps)).toBe(false);
+  });
+
+  it('stays dismissed when a line is gone, and comes back when another speaks to it', () => {
+    const lamps = byQuestion().get(LINE.howManyLamps);
+    if (!lamps) throw new Error('nothing to dismiss');
+    const shown = (day: string, by: LineRef) =>
+      items(project, day, leftOut(), [by]).some((item) => item.original.line === LINE.howManyLamps);
+    // Dismissed with the answer and its dispute; then with the answer alone, a day earlier.
+    const both = followupRef(lamps);
+    expect(shown(TODAY, both)).toBe(false);
+    expect(shown('2026-11-24', both)).toBe(false);
+    const alone = followupRef({ ...lamps, evidence: lamps.evidence.slice(0, 1) });
+    expect(shown('2026-11-24', alone)).toBe(false);
+    expect(shown(TODAY, alone)).toBe(true);
+    expect(shown(TODAY, { note: FOG, line: LINE.howManyLamps })).toBe(true);
+  });
+
+  it('leaves out a line by the path of the source it cites by title', () => {
+    const places = new Map([['sources/skippers-meeting.md', 'Skippers meeting']]);
+    const by = (exclusions: Exclusions, known = places) =>
+      byQuestion(project, TODAY, { ...leftOut(exclusions), places: known }).size;
+    expect(by({ folders: ['sources'] })).toBe(0);
+    expect(by({ notes: ['sources/skippers-meeting.md'] })).toBe(0);
+    expect(by({ folders: ['crew'] })).toBe(2);
+    // Where nobody can say what a title leads to, it counts as left out.
+    expect(by({ folders: ['crew'] }, new Map())).toBe(0);
+    expect(by({}, new Map())).toBe(2);
   });
 });
 
 describe('a reading without what was left out', () => {
   it('is the same reading when nothing is', () => {
-    expect(withoutExcluded(project, rulesOf({}))).toBe(project);
+    expect(withoutExcluded(project, leftOut())).toBe(project);
     expect(withoutTopics(project, [])).toBe(project);
   });
 
   it('is not called whole any more', () => {
-    const without = withoutExcluded(project, rulesOf({ folders: ['crew'] }));
+    const without = withoutExcluded(project, leftOut({ folders: ['crew'] }));
     expect(without.gaps).toEqual([...project.gaps, { kind: 'unread', count: 3, watched: 3 }]);
     expect(project.gaps).toEqual([]);
   });

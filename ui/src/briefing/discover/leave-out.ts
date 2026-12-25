@@ -5,7 +5,8 @@
 import { parseLine } from '../../provenance';
 import type { Loaded } from '../load';
 import { isExcluded, type LineAt } from '../rediscovery/candidates';
-import type { Rules } from '../rediscovery/exclusions';
+import type { LineRef } from '../memory';
+import { excludesPath, excludesText, type Rules } from '../rediscovery/exclusions';
 import { topicsOf, wordsOf } from '../themes/words';
 
 export interface LeftOut {
@@ -13,6 +14,32 @@ export interface LeftOut {
   rules: Rules;
   /** The topics the person excluded, by key (`../themes/choices.ts`). */
   topics: readonly string[];
+  /**
+   * The notes and sources of the vault: title by path. A citation can give a title, and only
+   * this list says which file that is. Without it a citation is judged by its words alone.
+   */
+  places?: ReadonlyMap<string, string> | undefined;
+}
+
+/** Whether a rule may turn on where a citation leads. */
+export const needsPlaces = ({ rules }: LeftOut) =>
+  rules.notes.size + rules.folders.length + rules.words.length > 0;
+
+/** Whether a line cites what the rules exclude. A citation nobody can place counts as one. */
+function citesLeftOut({ record }: LineAt, leftOut: LeftOut): boolean {
+  const { rules, places } = leftOut;
+  if (!places || !needsPlaces(leftOut)) return false;
+  return record.sources.some(({ target, resolved }) => {
+    if (!resolved) return false;
+    const same = target.toLowerCase();
+    const cited = [...places].filter(([path, title]) =>
+      [path, path.replace(/\.md$/, ''), title].some((name) => name.toLowerCase() === same),
+    );
+    return (
+      cited.length === 0 ||
+      cited.some(([path, title]) => excludesPath(rules, path) || excludesText(rules, title))
+    );
+  });
 }
 
 const holdsTopic = (raw: string, topics: readonly string[]) => {
@@ -21,8 +48,12 @@ const holdsTopic = (raw: string, topics: readonly string[]) => {
   return topics.some((topic) => held.has(topic));
 };
 
-export function isLeftOut(at: LineAt, { rules, topics }: LeftOut): boolean {
-  return isExcluded(at, rules) || holdsTopic(at.raw, topics);
+/** Whether the rules exclude a line: by itself, or by what it cites. */
+const isRuledOut = (at: LineAt, leftOut: LeftOut) =>
+  isExcluded(at, leftOut.rules) || citesLeftOut(at, leftOut);
+
+export function isLeftOut(at: LineAt, leftOut: LeftOut): boolean {
+  return isRuledOut(at, leftOut) || holdsTopic(at.raw, leftOut.topics);
 }
 
 /** The reading with only the lines `keep` holds to. The same object when that is all of them. */
@@ -51,8 +82,8 @@ function keepLines(loaded: Loaded, keep: (at: LineAt) => boolean): Loaded {
 }
 
 /** The reading without what the rules exclude. Themes and gaps leaves out the topics itself. */
-export function withoutExcluded(loaded: Loaded, rules: Rules): Loaded {
-  return keepLines(loaded, (at) => !isExcluded(at, rules));
+export function withoutExcluded(loaded: Loaded, leftOut: LeftOut): Loaded {
+  return keepLines(loaded, (at) => !isRuledOut(at, leftOut));
 }
 
 /** The reading without anything the person left out. */
@@ -71,4 +102,10 @@ export function withoutTopics(loaded: Loaded, topics: readonly string[]): Loaded
     loaded,
     ({ record, raw }) => record.category === 'contradiction' || !holdsTopic(raw, topics),
   );
+}
+
+/** The reading without some lines, such as those found to be disputed since it was made. */
+export function withoutLines(loaded: Loaded, refs: readonly LineRef[]): Loaded {
+  if (refs.length === 0) return loaded;
+  return keepLines(loaded, ({ note, id }) => !refs.some((r) => r.note === note && r.line === id));
 }

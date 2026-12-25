@@ -31,7 +31,7 @@ import { DiscoverPanel } from './discover';
   read again, `loaded` is the old reading and `error` makes the panel look again at what it
   shows. With a 401, 403 or 404 it shows nothing. The panel also asks the server for the
   session itself when it opens, when the page comes back to the front, and when `loaded` or
-  `error` changes. If the vault is not in it, or it is refused, the panel shows nothing until
+  `error` changes, or a call is refused. If the vault is not in it, or it is refused, the panel shows nothing until
   a later answer has the vault again.
 - `cutoff` is the day of a view of an earlier day. Leave it out for the present. A later day
   counts as today, and text that is no day draws nothing.
@@ -72,8 +72,11 @@ holds:
   direct link;
 - each link is held by a line that holds itself: the older line cites the source, and not
   only another line of its note;
-- read again just before it is shown, both lines, and the line that carries a chain, are
-  still there, still meet the rules, and no contradiction points at them.
+- where the first link of a chain names a line of the note between, that very line leads on;
+- just before it is shown, the lines and all links of the three notes are read again. The
+  lines are still there and still meet the rules, no contradiction points at them, the route
+  is still there, and no direct link has come. A line found to be disputed is not offered as
+  the daily memory either.
 
 If a call fails or is refused, there is no connection. The panel looks again when the page
 comes back to the front, when the project is read again and when it cannot be. Until that
@@ -84,16 +87,18 @@ answer is there, what was on the screen stays, unless a choice or the access rul
 **Follow-ups** pairs an open question with a later line only when that line replaces the
 question or names it by its id (`[[Fog#^f9931cc35f96]]`). Neither proves an answer, so it is
 called a possible one. If an open contradiction disputes that line, both are shown as a
-conflict. Review opens the question in the Inspector. Resume opens the form for a line that
+conflict. A dispute that is over is history and hides nothing. Review opens the question in the Inspector. Resume opens the form for a line that
 replaces it, and the person writes and saves that line. A dismissed question comes back when
-another line speaks to it.
+another line speaks to it, and not when one is gone.
 
 **Themes and gaps** is the part of `../themes`. It can list the same question for another
 reason: how many separate sources speak to it.
 
 What a person left out in one part counts in all of them: notes, folders, and the topics
-excluded in Themes and gaps. Lines that were left out are not counted, and the panel says so
-and calls nothing "missing".
+excluded in Themes and gaps. A line that cites an excluded source is left out with it. A
+citation can give a title, so the panel asks the server which file that is, and leaves the
+line out where the server cannot say. Lines that were left out are not counted, and the panel
+says so and calls nothing "missing".
 
 ## A view of an earlier day
 

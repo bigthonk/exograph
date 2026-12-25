@@ -38,10 +38,13 @@ const ask = (change: Partial<Ask> & { exclusions?: Exclusions; topics?: string[]
     ...rest,
   };
 };
+/** The connection alone. */
+const connect = async (...asked: Parameters<typeof findConnection>) =>
+  (await findConnection(...asked)).connection;
 /** Reads the project again as the overridden server gives it, and looks for a connection. */
 async function found(override?: Override, change?: Parameters<typeof ask>[0]) {
   const client = ternClient(override);
-  return findConnection(client, await ternProject(client), ask(change));
+  return connect(client, await ternProject(client), ask(change));
 }
 /** The line's text in every answer, and with it its record, changed. */
 const rewrite = (note: string, line: string, change: (record: ObsLine) => void) =>
@@ -53,7 +56,7 @@ const rewrite = (note: string, line: string, change: (record: ObsLine) => void) 
 describe('the connection of the day', () => {
   it('pairs a line of this week with an older one of another folder that cites the same source', async () => {
     const api = ternClient();
-    const connection = await findConnection(api, project, ask());
+    const connection = await connect(api, project, ask());
     expect(connection).toMatchObject({
       current: { note: SAILINGS, line: LINE.sailing, words: WORDS.sailing, written: '2026-12-08' },
       older: { note: EAST_QUAY, line: LINE.lowWater, words: WORDS.lowWater, written: '2025-03-04' },
@@ -70,7 +73,7 @@ describe('the connection of the day', () => {
   });
 
   it('gives the journey a line behind every step', async () => {
-    const connection = await findConnection(ternClient(), project, ask());
+    const connection = await connect(ternClient(), project, ask());
     if (!connection) throw new Error('no connection');
     const { suggestion, checksums } = connection;
     expect(suggestion.edges?.map((edge) => [edge.kind, edge.evidence[0]?.loc])).toMatchObject([
@@ -95,9 +98,9 @@ describe('the connection of the day', () => {
     const api = ternClient();
     const quiet = { ...project, notes: project.notes.filter(({ path }) => path !== SAILINGS) };
     quiet.notes = quiet.notes.filter(({ path }) => path !== 'quays/ramp-lamps.md');
-    expect(await findConnection(api, quiet, ask())).toBeUndefined();
+    expect(await connect(api, quiet, ask())).toBeUndefined();
     const fresh = { ...project, notes: project.notes.filter(({ path }) => path === SAILINGS) };
-    expect(await findConnection(api, fresh, ask())).toBeUndefined();
+    expect(await connect(api, fresh, ask())).toBeUndefined();
     expect(api.calls).toEqual([]);
   });
 
@@ -113,6 +116,8 @@ describe('what a person left out', () => {
     ['its note', { notes: [EAST_QUAY] }],
     ['its folder', { folders: ['quays'] }],
     ['a word in it', { words: ['low water'] }],
+    ['the path of its source, which it cites by title', { notes: [SURVEY] }],
+    ['the folder of its source', { folders: ['sources'] }],
     ['a word of its title', { words: ['east quay', 'sailing leaves nowhere'] }],
   ])('is not offered by %s', async (_, exclusions) => {
     const connection = await found(undefined, { exclusions });
@@ -122,6 +127,15 @@ describe('what a person left out', () => {
   it('is not offered by a topic excluded in Themes and gaps', async () => {
     const connection = await found(undefined, { topics: ['low water'] });
     expect(connection?.older.note).toBe(NIGHT_SHIFT);
+  });
+
+  it('is not offered when it also cites an excluded source, by its title', async () => {
+    const two = rewrite(EAST_QUAY, LINE.lowWater, (record) => {
+      record.sources.push({ target: 'Crew handbook', resolved: true });
+    });
+    const exclusions = { notes: ['sources/crew-handbook.md'] };
+    expect((await found(two))?.older.note).toBe(EAST_QUAY);
+    expect((await found(two, { exclusions }))?.older.note).toBe(NIGHT_SHIFT);
   });
 
   it('starts nothing, joins nothing and is not on the map', async () => {
@@ -199,6 +213,18 @@ describe('the lines behind a route', () => {
       return links;
     };
 
+  /** The same answers with the sailings' note in the folder of the quays. */
+  const MOVED = 'quays/winter-sailings.md';
+  const swap = (value: unknown, from: string, to: string): Record<string, unknown> =>
+    JSON.parse(JSON.stringify(value).replaceAll(from, to)) as Record<string, unknown>;
+  const sameFolder =
+    (override: Override): Override =>
+    ({ route, args }) => {
+      if (route === 'session') return undefined;
+      const call = { route, args: swap(args, MOVED, SAILINGS) };
+      return swap(override(call) ?? captured(route, call.args), SAILINGS, MOVED);
+    };
+
   it('are those that cite the source, and none that only names it', async () => {
     const connection = await found(more('2024-06-01', 'mentions'));
     expect(connection?.older.line).toBe(LINE.lowWater);
@@ -211,8 +237,12 @@ describe('the lines behind a route', () => {
 
   it('are found in the same folder, where a pair has to be 90 days apart', async () => {
     // The newer of two lines on the same source is too near; the older one is not.
-    const near = await found(more('2026-10-26', 'src'));
-    expect(near).toMatchObject({ older: { line: LINE.lowWater }, daysApart: 644 });
+    const near = await found(sameFolder(more('2026-10-26', 'src')));
+    expect(near).toMatchObject({
+      current: { note: MOVED },
+      older: { note: EAST_QUAY, line: LINE.lowWater },
+      daysApart: 644,
+    });
   });
 });
 
@@ -262,9 +292,94 @@ describe('the look before it is shown', () => {
     }
   });
 
+  /** Two links between the same ends, as one list or in every one that has them. */
+  const linksWith = (
+    note: string,
+    direction: string,
+    change: (links: Required<LinksResult>['edges']) => void,
+  ): Override =>
+    function answer({ route, args }) {
+      if (route !== 'links' || args['note'] !== note || args['direction'] !== direction) return;
+      const links = captured<LinksResult>('links', args);
+      change((links.edges ??= []));
+      return links;
+    };
+
+  it.each(['from', 'to'] as const)('takes no link whose %s end was cut', async (end) => {
+    const cut = linksWith(SURVEY, 'in', (edges) => {
+      for (const edge of edges) if ('note' in edge[end]) edge[end].cut = true;
+    });
+    expect(await found(cut)).toBeUndefined();
+  });
+
+  it('sees a direct link, and a route that is gone, since the first look', async () => {
+    const direct = linksWith(EAST_QUAY, 'both', (edges) => {
+      const [edge] = edges;
+      if (!edge || !('note' in edge.from)) throw new Error('no link');
+      edges.push({ ...edge, name: 'endorses', to: { ...edge.from, note: SAILINGS } });
+    });
+    // The citation is written three times: that is one route, and one of the three looks.
+    const thrice = linksWith(SURVEY, 'in', (edges) => {
+      edges.push(...structuredClone(edges), ...structuredClone(edges));
+    });
+    const own = linksWith(SAILINGS, 'both', (edges) => {
+      edges.push(...structuredClone(edges), ...structuredClone(edges));
+    });
+    let looks = 0;
+    const all: Override = (call) => {
+      if (call.route === 'read' && call.args['note'] === EAST_QUAY && call.args['lines'])
+        looks += 1;
+      return [direct, thrice, own].map((one) => one(call)).find((answer) => answer !== undefined);
+    };
+    expect((await found(all))?.older.note).toBe(NIGHT_SHIFT);
+    // As the older line, and as the one that carries the link.
+    expect(looks).toBe(2);
+    const gone: Override = ({ route, args }) => {
+      if (route !== 'links' || args['direction'] !== 'both') return undefined;
+      const links = captured<LinksResult>('links', args);
+      links.edges = (links.edges ?? []).filter(
+        ({ from }) => !('note' in from && from.note === EAST_QUAY),
+      );
+      return links;
+    };
+    expect((await found(gone))?.older.note).toBe(NIGHT_SHIFT);
+  });
+
+  it('gives the next older line its turn when three routes lead to one that is gone', async () => {
+    const [handbook, meeting] = ['sources/crew-handbook.md', 'sources/skippers-meeting.md'];
+    const to = (note: string) => ({ vault: VAULT, note, checksum: 'sha256:0' });
+    const cites = (note: string, line_id: string, source: string) => ({
+      kind: 'relation',
+      name: 'src',
+      depth: 1,
+      from: { ...to(note), line_id },
+      to: to(source),
+    });
+    const three: Override = ({ route, args }) => {
+      if (route === 'graph' && args['as_of'] !== undefined) {
+        return { ...captured<Graph>('graph', args), edges: [] };
+      }
+      if (route === 'read' && args['note'] === EAST_QUAY && args['lines']) {
+        return { ...captured<ReadResult>('read', args), lines: [] };
+      }
+      if (route !== 'links') return undefined;
+      const both = (source: string) => [
+        cites(SAILINGS, LINE.sailing, source),
+        cites(EAST_QUAY, LINE.lowWater, source),
+      ];
+      const sources = [SURVEY, handbook, meeting];
+      const edges = sources
+        .flatMap(both)
+        .concat(cites(NIGHT_SHIFT, LINE.nightShift, SURVEY))
+        .filter(({ from, to: { note } }) => [from.note, note].includes(String(args['note'])));
+      return { edges, more: false };
+    };
+    expect((await found(three))?.older.note).toBe(NIGHT_SHIFT);
+  });
+
   it('sees a dispute that was written after the project was read', async () => {
     const client = ternClient(({ route, args }) => {
-      if (route !== 'links' || args['note'] !== EAST_QUAY || args['direction'] !== 'in') return;
+      if (route !== 'links' || args['note'] !== EAST_QUAY || args['direction'] !== 'both') return;
       const links = captured<LinksResult>('links', {
         ...args,
         note: 'quays/ramp-lamps.md',
@@ -277,7 +392,9 @@ describe('the look before it is shown', () => {
       }
       return links;
     });
-    expect((await findConnection(client, project, ask()))?.older.note).toBe(NIGHT_SHIFT);
+    const { connection, disputed } = await findConnection(client, project, ask());
+    expect(connection?.older.note).toBe(NIGHT_SHIFT);
+    expect(disputed).toContainEqual({ note: EAST_QUAY, line: LINE.lowWater });
   });
 
   it('needs the vault’s whole list', async () => {
@@ -358,7 +475,7 @@ describe('a view of an earlier day', () => {
         ? captured('graph', { vault: VAULT, as_of: TODAY })
         : undefined;
     const client = ternClient(graph);
-    const connection = await findConnection(client, project, ask({ day: '2026-12-09' }));
+    const connection = await connect(client, project, ask({ day: '2026-12-09' }));
     expect(connection?.older.note).toBe(EAST_QUAY);
     expect(client.calls.find(({ route }) => route === 'graph')?.args).toEqual({
       vault: VAULT,
@@ -420,6 +537,20 @@ describe('a chain', () => {
       { note: SAILINGS, line_id: LINE.sailing },
       { note: FOG_CALLS, line_id: LINE.skipper },
     ]);
+  });
+
+  it('leads on from the line its first link names, and from no other', async () => {
+    const naming =
+      (line: string): Override =>
+      (call) => {
+        const answer = chain()(call) as LinksResult | undefined;
+        if (call.route === 'links' && call.args['note'] === SAILINGS) {
+          for (const { to } of answer?.edges ?? []) if ('note' in to) to.line_id = line;
+        }
+        return answer;
+      };
+    expect((await found(chain(undefined, naming(LINE.skipper))))?.older.note).toBe(EAST_QUAY);
+    expect(await found(chain(undefined, naming('aaaaaaaaaaaa')))).toBeUndefined();
   });
 
   it('is about the line it names, or about nothing', async () => {
