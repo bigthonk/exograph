@@ -57,7 +57,6 @@ import {
   changedWords,
   changesOf,
   compareValue,
-  datesOf,
   dayCount,
   effectText,
   hindsight,
@@ -74,6 +73,7 @@ import {
   stampText,
   unmarked,
   unnamedChanges,
+  type Dates,
   type Side,
   type WordPart,
 } from './model';
@@ -590,8 +590,8 @@ function Unknown({ children }: { children: ReactNode }) {
   return <span className="text-fg-muted italic">{children}</span>;
 }
 
-function StampFact({ side }: { side: Side }) {
-  const fact = recording(datesOf(side));
+function StampFact({ dates }: { dates: Dates }) {
+  const fact = recording(dates);
   switch (fact.kind) {
     case 'unknown':
       return <Unknown>None: when the line was written down is unknown</Unknown>;
@@ -630,6 +630,7 @@ interface SideProps {
   label?: string;
   role: 'earlier line' | 'replacement' | 'line';
   side: Side;
+  dates: Dates;
   /** The line's words, marked where the other side differs. */
   words: readonly WordPart[];
   /** The scrubber's day; null is Now. */
@@ -648,6 +649,7 @@ function SideCard({
   label,
   role,
   side,
+  dates,
   words,
   day,
   today,
@@ -662,7 +664,6 @@ function SideCard({
   const effective = raw === undefined ? undefined : parseLine(raw).effective;
   const nothing =
     line.sources.length === 0 && line.anchors.length === 0 && line.unsourced === undefined;
-  const dates = datesOf(side);
   return (
     <article
       aria-labelledby={heading}
@@ -706,7 +707,7 @@ function SideCard({
           )}
         </Fact>
         <Fact term="Stamp">
-          <StampFact side={side} />
+          <StampFact dates={dates} />
         </Fact>
         <Fact term={day === null ? 'Now' : `On ${day}`}>
           <span className="flex flex-col">
@@ -803,13 +804,13 @@ function SideCard({
  * Days the pair itself names, to move the scrubber to: none later than today, and no
  * start of a line that never applied.
  */
-function jumps(before: Side, after: Side | undefined, today: string) {
-  const start = (side: Side | undefined) =>
-    side && !neverApplied(datesOf(side)) ? side.line.valid?.from : undefined;
+function jumps(before: Dates, after: Dates | undefined, today: string) {
+  const start = (dates: Dates | undefined) =>
+    dates && !neverApplied(dates) ? dates.valid?.from : undefined;
   const named: Array<[string | undefined, string]> = [
     [start(before), 'start of the earlier line'],
     [start(after), 'start of the replacement'],
-    [after?.line.written, 'stamp of the replacement'],
+    [after?.written, 'stamp of the replacement'],
   ];
   const days = new Map<string, string[]>();
   for (const [day, what] of named) {
@@ -866,6 +867,15 @@ function OpenComparison({
   const here = change ? lines.find((l) => sameLine(l.line.loc, change.after)) : undefined;
   const fetched = change && !here ? elsewhere.got.get(locKey(change.after)) : undefined;
   const after = here ?? fetched?.side;
+  function datesOf({ line, raw }: Side): Dates {
+    const startOf = (loc: NoteLoc) => {
+      if (loc.vault !== vault || !loc.line_id) return undefined;
+      const found =
+        lines.find((side) => sameLine(side.line.loc, loc)) ?? elsewhere.got.get(locKey(loc))?.side;
+      return found?.line.valid?.from ?? found?.line.written;
+    };
+    return { ...line, raw, startOf };
+  }
 
   // A pair the address names that is not among the changes: said, not replaced by another.
   const stale = data !== undefined && isPair(compared) && !change;
@@ -1082,16 +1092,18 @@ function OpenComparison({
       after && both
         ? changedWords(beforeText, decisionText(after))
         : unmarked(beforeText, after ? decisionText(after) : undefined);
+    const beforeDates = datesOf(change.before);
+    const afterDates = after && datesOf(after);
     const sides = [
-      { role: 'earlier line' as const, line: change.before.line },
-      ...(after ? [{ role: 'replacement' as const, line: after.line }] : []),
+      { role: 'earlier line' as const, line: beforeDates },
+      ...(afterDates ? [{ role: 'replacement' as const, line: afterDates }] : []),
     ];
     const notice = day === null ? null : hindsight(day, sides);
-    const days = jumps(change.before, after, today);
+    const days = jumps(beforeDates, afterDates, today);
     body = (
       <>
         <div className="flex flex-col gap-2 text-md text-fg">
-          {after ? <p>{recordingText('replacement', datesOf(after))}</p> : null}
+          {afterDates ? <p>{recordingText('replacement', afterDates)}</p> : null}
           {notice ? (
             <p className="rounded-md border border-warning bg-warning-soft px-3 py-2">{notice}</p>
           ) : null}
@@ -1124,14 +1136,16 @@ function OpenComparison({
             label="Before"
             role="earlier line"
             side={change.before}
+            dates={beforeDates}
             words={words.before}
             {...shared}
           />
-          {after ? (
+          {after && afterDates ? (
             <SideCard
               label="After"
               role="replacement"
               side={after}
+              dates={afterDates}
               words={words.after}
               {...shared}
             />
@@ -1271,6 +1285,7 @@ function OpenComparison({
           <SideCard
             role="line"
             side={alone}
+            dates={datesOf(alone)}
             words={[{ text: decisionText(alone), changed: false }]}
             {...shared}
           />

@@ -230,12 +230,11 @@ export function dayCount(days: number): string {
 
 // ---- what a line's dates say ----
 
-type Dates = Pick<ObsLine, 'written' | 'valid' | 'superseded_by'> & { raw?: string | undefined };
-
-/** The text tells an explicit end apart from the start of a replacement. */
-export function datesOf({ line, raw }: Side): Dates {
-  return { ...line, raw };
-}
+export type Dates = Pick<ObsLine, 'written' | 'valid' | 'superseded_by'> & {
+  /** The text tells an explicit end apart from the start of a replacement. */
+  raw?: string | undefined;
+  startOf?: (loc: NoteLoc) => string | undefined;
+};
 
 /**
  * The day a range's start or end stands for. The server gives both as days; a month or a
@@ -250,6 +249,15 @@ function boundary(date: string): string {
 function replacedOnStart(line: Dates): boolean {
   const { valid } = line;
   if (!valid || valid.to !== valid.from) return false;
+  // Without the text, the line could have an end of its own. Check the starts we
+  // read before treating that end as the day a newer line replaced it.
+  const { startOf } = line;
+  if (line.raw === undefined && startOf) {
+    const by = line.superseded_by ?? [];
+    const starts = by.map(startOf);
+    if (starts.some((day) => day && boundary(day) < valid.from)) return false;
+    if (starts.every((day) => day && boundary(day) > valid.from)) return false;
+  }
   return replacementStart(line, { raw: line.raw })?.day === valid.from;
 }
 

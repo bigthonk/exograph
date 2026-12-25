@@ -1704,6 +1704,9 @@ it('shows a line corrected on its first day as current only that day and since r
     written: '2026-02-16',
     valid: { from: '2026-02-16', to: '2026-02-16' },
   }));
+  same.text = same.text
+    .replace('(by:alice 2026-02-02)', '(by:alice 2026-02-16)')
+    .replace('@m1 (2026-02-02)', '@m1 (2026-02-16)');
   renderApp(harborClient(same), `/atlas?${NOTE}&compare=open`);
   const before = await side(/^Before/);
   expect(before.getByText(/on 2026-02-16 only: a newer line replaces it that day/)).toBeVisible();
@@ -1714,6 +1717,26 @@ it('shows a line corrected on its first day as current only that day and since r
   expect(await before.findByText('On 2026-02-16')).toBeVisible();
   expect(before.getByText('Replaced on 2026-02-16, the day it started.')).toBeVisible();
   expect((await side(/^After/)).getByText('Applies on 2026-02-16')).toBeVisible();
+});
+
+it('keeps an explicitly empty range even with a replacement on the same day', async () => {
+  const empty = withFirst(() => ({ valid: { from: '2026-02-16', to: '2026-02-16' } }));
+  empty.text = empty.text.replace('[decision]', '[decision] @effective[2026-02-16,2026-02-16)');
+  renderApp(harborClient(empty), `/atlas?${NOTE}&compare=open`);
+  const before = await side(/^Before/);
+  expect(before.getByText('Never applied: its range holds no day')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /start of the earlier line/ })).toBeNull();
+});
+
+it('respects an earlier replacement when the original text is missing and dates are equal', async () => {
+  const unread = withFirst((line) => ({
+    loc: without(line.loc, 'lines'),
+    valid: { from: '2026-03-01', to: '2026-03-01' },
+  }));
+  renderApp(harborClient(unread), `/atlas?${NOTE}&compare=open`);
+  const before = await side(/^Before/);
+  expect(before.getByText('Never applied: its range holds no day')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /start of the earlier line/ })).toBeNull();
 });
 
 it('claims no start for a line that never applied', async () => {
