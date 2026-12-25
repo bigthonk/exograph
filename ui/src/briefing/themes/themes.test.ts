@@ -418,6 +418,133 @@ describe('grouping', () => {
       expect(theme?.occasions).toHaveLength(3);
     });
 
+    describe('a source that had the topic among copies is not new the next day', () => {
+      const SAME = 'rattles all night by the old orchard gate';
+      const at = (day: number) => ({
+        // Beta says "alarm" on this day. The other lines are like it, with and without the
+        // word, and in order of their words come before and after it.
+        beta: line(`The alarm ${SAME}`, day, 'src:[[Beta]]'),
+        copies: [
+          line(`Alarm ${SAME}`, day, 'src:[[Alpha]]'),
+          line(`It ${SAME}`, day, 'src:[[Beta]]'),
+          line(`Again ${SAME}`, day, 'src:[[Beta]]'),
+          line(`Again it ${SAME}`, day, 'src:[[Alpha]]'),
+          line(`Alarm ${SAME}`, day, ''),
+        ],
+      });
+      const next = (day: number, source: string) => [
+        line('Replace the alarm battery', day + 1, `src:[[${source}]]`),
+        line('False alarm again', day + 2, 'src:[[Gamma]]'),
+      ];
+      /** Every choice of the copies, each with the first line before and after them. */
+      const choices = (day: number) => {
+        const { beta, copies } = at(day);
+        return Array.from({ length: 2 ** copies.length }, (_, bits) =>
+          copies.filter((_copy, i) => (bits >> i) % 2 === 1),
+        ).flatMap((some) => [
+          { A: [beta], B: some },
+          { A: some, B: [beta] },
+          { A: [...some].reverse(), B: [beta] },
+        ]);
+      };
+      const alarms = (notes: Record<string, string[]>) =>
+        themesOf(reading(notes)).themes.filter(({ key, also }) => [key, ...also].includes('alarm'));
+
+      it.each([
+        ['on the first day', 1, []],
+        // The group then starts with a line that does not say "alarm".
+        ['a day after a line like them without it', 2, [line(`It ${SAME}`, 1, 'src:[[Alpha]]')]],
+        ['a day after Beta said it without the word', 2, [line(`It ${SAME}`, 1, 'src:[[Beta]]')]],
+      ])('%s', (_, day, before) => {
+        for (const notes of choices(day)) {
+          expect(alarms({ ...notes, C: before, D: next(day, 'Beta') })).toEqual([]);
+          // With a source of its own, the same line makes it three days.
+          const [theme, ...more] = alarms({ ...notes, C: before, D: next(day, 'Delta') });
+          expect(more).toEqual([]);
+          expect(theme).toMatchObject({ days: 3, lines: 3, first: `2026-03-0${String(day)}` });
+          const lines = theme?.occasions.flatMap((occasion) => occasion.lines) ?? [];
+          expect(lines.filter(({ words }) => !/alarm/i.test(words))).toEqual([]);
+        }
+      });
+
+      it('nor is one that was not found when it had the topic', () => {
+        const notes = {
+          A: [
+            line(`The alarm ${SAME}`, 1, 'src:[[Lost test]]'),
+            line(`Alarm ${SAME}`, 1, 'src:[[Alpha]]'),
+          ],
+          D: next(1, 'sources/lost-test.md'),
+        };
+        expect(alarms(notes)).toEqual([]);
+      });
+
+      it('but a repeat on a later day is no line of its own, so the next one is', () => {
+        const notes = {
+          A: [line(`Alarm ${SAME}`, 1, 'src:[[Alpha]]')],
+          B: [at(2).beta],
+          D: next(2, 'Beta'),
+        };
+        expect(alarms(notes)[0]?.occasions.map(({ day }) => day)).toEqual([
+          '2026-03-04',
+          '2026-03-03',
+          '2026-03-01',
+        ]);
+      });
+    });
+
+    it('dates a source by its first line, though a group that began earlier has it later', () => {
+      const like = 'rattles all night by the old orchard gate';
+      const lines = [
+        line(`It ${like}`, 1, 'src:[[Alpha]]'),
+        line('Replace the alarm battery', 2, 'src:[[Beta]]'),
+        line('Alarm is off at last', 2, 'src:[[Delta]]'),
+        line('False alarm again', 3, 'src:[[Gamma]]'),
+        line(`Alarm ${like}`, 4, 'src:[[Beta]]'),
+      ];
+      expect(keys(reading({ A: lines }))).toEqual([]);
+      const more = line('Test every alarm monthly', 5, 'src:[[Epsilon]]');
+      const [theme] = themesOf(reading({ A: [...lines, more] })).themes;
+      expect(theme).toMatchObject({ key: 'alarm', days: 3 });
+      expect(
+        theme?.occasions.map(({ day, origin }) => ['title' in origin && origin.title, day]),
+      ).toEqual([
+        ['Epsilon', '2026-03-05'],
+        ['Gamma', '2026-03-03'],
+        ['Beta', '2026-03-02'],
+        ['Delta', '2026-03-02'],
+      ]);
+    });
+
+    it('takes the same one of two wordings to hold later lines against', () => {
+      // The line of the second day is like the first wording and not like the second.
+      const [one, two] = bothWays(
+        line('Pump rattles loudly near orchard gate', 1, 'src:[[Alpha]]'),
+        line('Pump rattles loudly near orchard barn', 1, 'src:[[Alpha]]'),
+        [
+          line('Pump rattles loudly near gate again', 2, 'src:[[Beta]]'),
+          line('Buy another pump', 3, 'src:[[Gamma]]'),
+        ],
+      ).map((themes) => themes.map(({ key, days, lines }) => ({ key, days, lines })));
+      expect(one).toEqual(two);
+    });
+
+    it('puts a line with the first group it is like, whatever later lines say', () => {
+      // The third line is like both before it, which are not like each other.
+      const lines = [
+        line('Pump rattles loudly near orchard gate', 1, 'src:[[Alpha]]'),
+        line('Pump rattles loudly near alarm barn', 2, 'src:[[Beta]]'),
+        line('Pump rattles loudly near orchard alarm', 3, 'src:[[Gamma]]'),
+        line('False alarm again', 4, 'src:[[Delta]]'),
+      ];
+      const later = ['Prune the orchard', 'Fence round the orchard', 'Orchard map is lost'].map(
+        (text) => line(text, 5, 'src:[[Epsilon]]'),
+      );
+      const alarmDays = (notes: Record<string, string[]>) =>
+        themesOf(reading(notes)).themes.find(({ key }) => key === 'alarm')?.days;
+      expect(alarmDays({ A: lines })).toBe(3);
+      expect(alarmDays({ A: lines, B: later })).toBe(3);
+    });
+
     it('counts who wrote each copy, where neither cites a source', () => {
       const own = (text: string, day: number, by: string) =>
         line(text, day, '', by).replace('#stated', '#inferred');

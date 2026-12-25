@@ -53,10 +53,10 @@ ending. Function words, numbers and ids are no topics, nor are the names of the 
 who wrote lines and the project's own name. It is a theme when it is on **three separate
 days, each with a source of its own**:
 
-- Lines that share two thirds of all their words count once, by their earliest line. All
+- Lines that share two thirds of all their words count once, by the earliest of them that has the topic. All
   numbers are one word for this. So copies and templated logs count once.
 - A cited source counts once, on the day of its first line about the topic. Copies of one
-  day each count what they cite.
+  day that have the topic each count what they cite. A repeat on a later day counts nothing.
 - A person's line without a source counts for its day. One that cites a source that was not
   found counts once for that source.
 - What an agent wrote down as a person's own words (`#stated`, with
