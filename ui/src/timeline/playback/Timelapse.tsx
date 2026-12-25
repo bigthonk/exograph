@@ -224,7 +224,7 @@ function Shown({
         onDay={onDay}
         today={today}
         onEvidence={onEvidence}
-        onFailed={recheck}
+        onRefused={recheck}
       >
         <div className="flex flex-col gap-1 text-fg-muted">
           <p>{READINGS[history.time].says} All of it is read from the notes as they are today.</p>

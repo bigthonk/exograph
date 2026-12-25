@@ -17,17 +17,15 @@ type Got = { round: number } & ({ evidence: Evidence } | { error: Error });
 
 export function EvidenceView({
   note,
-  linked,
   day,
-  onFailed,
+  onRefused,
   onBack,
 }: {
   note: EvidenceNote;
-  /** The paths of the notes linked with it in the timelapse. */
-  linked: readonly string[];
   /** The day it was opened from. */
   day: string;
-  onFailed: () => void;
+  /** Told of each call that fails, also after the reader has left. */
+  onRefused: () => void;
   onBack: () => void;
 }) {
   const api = useApi();
@@ -42,23 +40,19 @@ export function EvidenceView({
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    readEvidence(api, note, linked, signal).then(
+    readEvidence(api, note, signal, onRefused).then(
       (evidence) => {
-        if (signal.aborted) return;
-        setGot({ round, evidence });
-        // One linked note that cannot be read may be the first sign that the vault closed.
-        if (evidence.failed > 0) onFailed();
+        if (!signal.aborted) setGot({ round, evidence });
       },
       (error: unknown) => {
         if (signal.aborted) return;
         setGot({ round, error: error instanceof Error ? error : new Error(String(error)) });
-        onFailed();
       },
     );
     return () => {
       controller.abort();
     };
-  }, [api, note, linked, round, onFailed]);
+  }, [api, note, round, onRefused]);
 
   const settled = got?.round === round ? got : null;
   const evidence = settled && 'evidence' in settled ? settled.evidence : undefined;
@@ -106,11 +100,14 @@ export function EvidenceView({
           ) : (
             <ReflectionCards reflections={cards} viewer={caller.actor} />
           )}
-          {evidence.skipped + evidence.failed > 0 ? (
+          {evidence.unsure || evidence.skipped + evidence.failed > 0 ? (
             <p className="text-md text-fg-muted">
               {[
                 evidence.skipped > 0
                   ? `${count(evidence.skipped, 'more linked note was', 'more linked notes were')} not read.`
+                  : '',
+                evidence.unsure
+                  ? 'More notes may be linked with this one than are known here.'
                   : '',
                 evidence.failed > 0
                   ? `${count(evidence.failed, 'linked note', 'linked notes')} could not be read.`

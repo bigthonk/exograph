@@ -1,10 +1,10 @@
 // Shared by the timelapse's tests: the invented vaults of ../history behind a whole app.
 
-import type { Graph, GraphQuery, Session } from '../../api/generated';
+import type { Graph, GraphQuery, LinksArgs, LinksResult, Session } from '../../api/generated';
 import { graphClient, type GraphClient } from '../../atlas/test-helpers';
 import { SESSION } from '../../test/fixtures';
 import type { SyntheticNote, SyntheticServer, SyntheticVaults } from '../history/synthetic';
-import { daysFrom } from '../history/testing';
+import { HARBOR, daysFrom } from '../history/testing';
 
 /** The atlas's own first question, of every vault: their names and sizes. */
 function overview(vaults: SyntheticVaults, open: (vault: string) => boolean): Graph {
@@ -39,9 +39,22 @@ export function clientOf(
       await server.onCall({ route: 'graph', query: asked });
       return overview(vaults, open) as never;
     },
-    call: ((tool: 'read', args: never, options: never) => {
+    call: (async (tool: 'read', args: never, options: never) => {
       client.calls.push({ tool, args });
-      return server.call(tool, args, options);
+      const answer = await server.call(tool, args, options);
+      const { note, direction } = args as LinksArgs;
+      if ((tool as string) !== 'links' || direction !== 'both') return answer;
+      // The synthetic server gives the links of a note's own lines. The real one, asked for
+      // both ways, gives those that lead to it too.
+      const inward = (vaults[HARBOR] ?? []).flatMap((other) =>
+        [...(other.relations ?? []), ...other.lines.flatMap((line) => line.links ?? [])].flatMap(
+          (link) =>
+            link.note === note && link.vault === undefined
+              ? [{ from: { vault: HARBOR, note: other.path }, to: { vault: HARBOR, note } }]
+              : [],
+        ),
+      );
+      return { ...answer, edges: [...((answer as unknown as LinksResult).edges ?? []), ...inward] };
     }) as unknown as GraphClient['call'],
   };
 }

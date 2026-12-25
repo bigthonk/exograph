@@ -1,15 +1,16 @@
-// What a note's reversals and predictions rest on: a `read` of the note, and of the few notes
-// that can hold the other half of one (a replacement, an objection, an outcome), for the
-// cards of ../reflections. Asked for only when the reader opens it.
+// What a note's reversals and predictions rest on: a `read` of the note, its `links`, and a
+// `read` of the few notes that can hold the other half of one (a replacement, an objection, an
+// outcome), for the cards of ../reflections. Asked for only when the reader opens it.
 
 import { ApiError, type ApiClient } from '../../api/client';
-import type { ReadResult } from '../../api/generated';
-import { isSource, noteTitle, textByLine } from '../../provenance';
-import type { GraphHistory } from '../history';
+import type { Link, ReadResult } from '../../api/generated';
+import { isSource } from '../../provenance';
 import type { Reflections } from '../reflections';
 
 /** The most lines one `read` gives. */
 const MAX_LINES = 2000;
+/** The most links asked for. */
+const MAX_LINKS = 200;
 /** The most other notes read for one note. */
 export const MAX_LINKED = 8;
 
@@ -28,22 +29,8 @@ export interface Evidence {
   skipped: number;
   /** Linked notes that could not be read. */
   failed: number;
-}
-
-/** The notes that a history's days show linked with `note`, in its vault, by path. */
-export function linkedWith({ frames }: GraphHistory, { vault, path }: EvidenceNote): string[] {
-  const found = new Set<string>();
-  for (const { edges, undatedEdges } of frames) {
-    for (const { from, to } of [...edges, ...undatedEdges]) {
-      // A pointer at a line resolves only within its vault.
-      if (from.vault !== vault || to.note === undefined || (to.vault ?? vault) !== vault) continue;
-      if (isSource(to.note)) continue;
-      if (from.note === path) found.add(to.note);
-      else if (to.note === path) found.add(from.note);
-    }
-  }
-  found.delete(path);
-  return [...found].sort();
+  /** Not every note linked with it is known. */
+  unsure: boolean;
 }
 
 function pathOf(read: ReadResult): string | undefined {
@@ -51,63 +38,69 @@ function pathOf(read: ReadResult): string | undefined {
 }
 
 /**
- * Reads `note`, then the notes its own lines name and those of `linked`. Rejects when the
- * note itself cannot be read, when `signal` stops, and when the viewer is signed out. A
- * linked note that cannot be read is counted: it may just have closed.
+ * Reads `note`, then the notes that replace a line of it, and those linked with it either way
+ * as the vault is now: an outcome points at its prediction, and not the other way round.
+ * Rejects when the note itself cannot be read, when `signal` stops, and when the viewer is
+ * signed out. Another call that fails is counted. `onRefused` hears of each failure at once,
+ * also when nobody waits for the rest: it may be the first sign that the vault closed.
  */
 export async function readEvidence(
   api: Pick<ApiClient, 'call'>,
   note: EvidenceNote,
-  linked: readonly string[],
   signal: AbortSignal,
+  onRefused: () => void,
 ): Promise<Evidence> {
   const { vault } = note;
-  const read = (name: string) =>
-    api.call(
-      'read',
-      { vault, note: name, verbosity: 'detailed', max_lines: MAX_LINES },
-      { signal },
-    );
-  const main = await read(note.path);
+  const heard = (error: unknown) => {
+    if (!signal.aborted) onRefused();
+    throw error;
+  };
+  /** Null for a call the evidence can do without. */
+  const spare = (error: unknown) => {
+    signal.throwIfAborted();
+    if (error instanceof ApiError && error.unauthorized) throw error;
+    return null;
+  };
+  const read = (path: string) =>
+    api
+      .call('read', { vault, note: path, verbosity: 'detailed', max_lines: MAX_LINES }, { signal })
+      .catch(heard);
+  const [main, links] = await Promise.all([
+    read(note.path),
+    api
+      .call(
+        'links',
+        { vault, note: note.path, direction: 'both', kind: ['relation'], limit: MAX_LINKS },
+        { signal },
+      )
+      .catch(heard)
+      .catch(spare),
+  ]);
   signal.throwIfAborted();
   const path = pathOf(main) ?? note.path;
-  const own = new Set([
-    note.path,
-    path,
-    path.replace(/\.md$/, ''),
-    noteTitle(textByLine(main), path),
-  ]);
-  const lines = main.lines ?? [];
-  // Whatever replaced a line first: without it there is no card at all.
+  const here = (end: Link['from']) => ('note' in end && end.vault === vault ? end.note : null);
+  // Whatever replaced a line first: without it there is no card at all. Then what points at
+  // the note, such as an outcome, and last what the note points at. Paths, never titles.
   const by = [
-    ...lines.flatMap((line) => line.superseded_by ?? []),
+    ...(main.lines ?? []).flatMap((line) => line.superseded_by ?? []),
     ...(main.superseded ?? []).flatMap((entry) => entry.by),
-  ].flatMap((loc) => (loc.vault === vault ? [loc.note] : []));
-  const pointed = lines.flatMap((line) =>
-    line.pointers.flatMap((p) => (p.resolved ? [p.target] : [])),
+  ].map(here);
+  const edges = links?.edges ?? [];
+  const inward = edges.filter(({ to }) => here(to) === path).map(({ from }) => here(from));
+  const outward = edges.filter(({ from }) => here(from) === path).map(({ to }) => here(to));
+  const others = [...new Set([...by, ...inward, ...outward])].flatMap((other) =>
+    other === null || other === path || isSource(other) ? [] : [other],
   );
-  const names = [...new Set([...by, ...pointed, ...linked])].filter((name) => !own.has(name));
   const answers = await Promise.all(
-    names.slice(0, MAX_LINKED).map((name) =>
-      read(name).catch((error: unknown) => {
-        signal.throwIfAborted();
-        if (error instanceof ApiError && error.unauthorized) throw error;
-        return null;
-      }),
-    ),
+    others.slice(0, MAX_LINKED).map((other) => read(other).catch(spare)),
   );
   signal.throwIfAborted();
-  // One note can be named by its path and by its title.
-  const reads = new Map([[path, main]]);
-  for (const answer of answers) {
-    const at = answer ? pathOf(answer) : undefined;
-    if (answer && at !== undefined && !reads.has(at)) reads.set(at, answer);
-  }
   return {
-    reads: [...reads.values()],
+    reads: [main, ...answers.flatMap((answer) => answer ?? [])],
     path,
-    skipped: Math.max(0, names.length - MAX_LINKED),
+    skipped: Math.max(0, others.length - MAX_LINKED),
     failed: answers.filter((answer) => answer === null).length,
+    unsure: links === null || links.more || links.cut === true,
   };
 }
 

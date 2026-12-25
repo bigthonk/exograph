@@ -57,9 +57,9 @@ turned on, it shows them.
 ## Access
 
 Everything is read with the viewer's session, and every open of the sheet reads again. The
-session is asked for with each range, when the memory changes, and when evidence or a note
-linked with it cannot be read. If a vault that the days tell of has closed, all of the days
-leave the screen, and the sheet names that vault.
+session is asked for with each range, when the memory changes, and when a call for evidence
+fails. No day is shown before it has answered. If a vault that the days tell of has closed, all
+of the days leave the screen, and the sheet names that vault.
 `absent` and `places` of a history hold names that no day shows yet. They are never shown.
 
 ## Limits
@@ -68,7 +68,7 @@ leave the screen, and the sheet names that vault.
   as it does now.
 - A history has at most 24 days and 120 requests. What is left out is counted on the day it
   precedes and over the whole range.
-- By effect, a link between notes has no date of its own. It is dashed on the map and in no
-  count. Citations and code links are counted and listed, and not drawn.
-- Evidence is read from the note and at most eight notes linked with it, in its vault. The
-  sheet says how many it did not read.
+- By effect, a link between notes has no date of its own. It is in no count, and dashed on
+  the map where its two notes stand far enough apart. Citations and code links are counted and listed, and not drawn.
+- Evidence is read from the note and at most eight notes linked with it either way, in its
+  vault. The sheet says how many it did not read, and when more may be linked than it knows.

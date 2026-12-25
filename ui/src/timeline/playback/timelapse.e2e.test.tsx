@@ -163,13 +163,24 @@ describe('the original viewpoint', () => {
   });
 
   it('brings an open comparison back', async () => {
-    const { user, router } = setup(HARBOR_VAULTS, `${PLACE}&compare=open`);
-    await screen.findByRole('region', { name: /^Before and after/ });
+    const { user, router, client } = setup(HARBOR_VAULTS, `${PLACE}&compare=open`);
+    const comparison = await screen.findByRole('region', { name: /^Before and after/ });
+    await within(comparison).findAllByRole('article');
+    comparison.scrollTop = 120;
+    const reads = client.calls.filter(({ tool }) => tool === 'read').length;
     const { search } = router.state.location;
     await open(user);
-    expect(screen.queryByRole('region', { name: /^Before and after/ })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Close the timelapse' }));
-    expect(await screen.findByRole('region', { name: /^Before and after/ })).toBeVisible();
+    // The same sheet under this one, at the place it was read to.
+    expect(comparison).toBeInTheDocument();
+    expect(comparison).toHaveAttribute('inert');
+    await user.keyboard('{Escape}');
+    await closed();
+    expect(comparison).toBeInTheDocument();
+    expect(comparison).not.toHaveAttribute('inert');
+    expect(comparison.scrollTop).toBe(120);
+    expect(client.calls.filter(({ tool }) => tool === 'read')).toHaveLength(reads);
+    // The map stays covered by it, as before.
+    expect(comparison.parentElement?.previousElementSibling).toHaveAttribute('inert');
     expect(router.state.location.search).toBe(search);
   });
 
@@ -372,6 +383,35 @@ describe('playing', () => {
     expect(previous).toHaveFocus();
     await user.keyboard(' '.repeat(last + 2));
     expect(slider).toHaveValue('0');
+  });
+
+  it('takes the focus to the details of a day chosen from the list', async () => {
+    const { user } = setup();
+    await open(user);
+    screen.getByRole('button', { name: 'Show 2026-02-16' }).focus();
+    await user.keyboard('{Enter}');
+    const details = () => screen.getByRole('heading', { name: 'Changed by 2026-02-16' });
+    expect(details()).toHaveFocus();
+    // Also when it is the day that is shown already.
+    screen.getByRole('button', { name: 'Show 2026-02-16' }).focus();
+    await user.keyboard('{Enter}');
+    expect(details()).toHaveFocus();
+  });
+
+  it('announces the comparison that the reader chose', async () => {
+    const { user } = setup();
+    await open(user);
+    await show(user, '2026-02-10', '2026-06-01');
+    await user.click(await screen.findByRole('button', { name: 'Show 2026-06-01' }));
+    const said = () =>
+      screen.getAllByRole('status').find((s) => s.textContent.startsWith('2026-06-01:'))
+        ?.textContent;
+    expect(said()).toMatch(/No change\.$/);
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: /^Compared with/ }),
+      'the first day, 2026-02-10',
+    );
+    expect(said()).toMatch(/Since 2026-02-10: .*2 notes changed/);
   });
 
   it('names every link of a day in words, with and without a date', async () => {

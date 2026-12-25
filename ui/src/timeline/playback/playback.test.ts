@@ -1,13 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
+import type { LinksResult } from '../../api/generated';
 import { recordingContext, withPath2D } from '../../atlas/test-helpers';
 import type { GraphHistory, TimeMeaning } from '../history';
 import { SyntheticServer, type SyntheticVaults } from '../history/synthetic';
 import { HARBOR, HARBOR_VAULTS, REFUNDS, SHIPPING, YEAR, readerFor } from '../history/testing';
 import { reflect } from '../reflections';
 import { made, text } from '../reflections/testing';
-import { MAX_LINKED, about, isEmpty, linkedWith, readEvidence } from './evidence';
+import { MAX_LINKED, about, isEmpty, readEvidence } from './evidence';
 import { overviewOf, paint } from './paint';
 import { choicesFor, rangeFor, rangeProblem } from './range';
 import { LAND_MS, STEP_MS, landedAt, pictureAt, stageOf, stepAt } from './stage';
@@ -21,6 +22,7 @@ import {
   rangeNotes,
   skippedText,
   stepText,
+  totalsText,
 } from './words';
 
 const load = (time: TimeMeaning, vaults: SyntheticVaults = HARBOR_VAULTS, maxFrames = 24) =>
@@ -31,7 +33,7 @@ const load = (time: TimeMeaning, vaults: SyntheticVaults = HARBOR_VAULTS, maxFra
     maxFrames,
   });
 
-const wordsOf = (history: GraphHistory) => stageOf(history).steps.map(stepText);
+const wordsOf = (history: GraphHistory) => stageOf(history).steps.map((step) => stepText(step));
 
 /** A note that counts for one month only. */
 const PASSING: SyntheticVaults = {
@@ -245,6 +247,19 @@ describe('the words', () => {
     expect(links[0]?.says).toBe('not known whether it was there before');
   });
 
+  it('call a day known in part what it is, and not empty', async () => {
+    const server = new SyntheticServer({ ...HARBOR_VAULTS, 'team/yard': [] });
+    const reader = readerFor(server, [HARBOR, 'team/yard']);
+    server.closed.add(HARBOR);
+    const { frames } = await reader.load({
+      scope: { vaults: [HARBOR, 'team/yard'] },
+      ...YEAR,
+      time: 'effective',
+    });
+    expect(frames[0]).toMatchObject({ state: 'part', nodes: [] });
+    expect(frames[0] && totalsText(frames[0])).toBe('0 notes (known in part)');
+  });
+
   it('leave open what a replacement without a day leaves open', async () => {
     const vaults: SyntheticVaults = {
       [HARBOR]: [
@@ -353,11 +368,23 @@ describe('the evidence', () => {
     'aside.md': [{ id: 'cccccccccccc', text: `[fact] ${text('It rained', '2026-04-03')}` }],
   });
   const note = { vault: 'team/yard', path: 'plan.md', title: 'plan' };
-  function api(fail: Record<string, Error> = {}) {
+  const loc = (note: string, vault = 'team/yard') => ({ vault, note, checksum: '' });
+  /** Links from each of `inward` to the note, and from the note to each of `outward`. */
+  const linked = (inward: string[], outward: string[] = [], more = false): LinksResult => ({
+    more,
+    edges: [
+      ...inward.map((n) => ({ from: loc(n), to: loc('plan.md') })),
+      ...outward.map((n) => ({ from: loc('plan.md'), to: loc(n) })),
+    ].map((ends) => ({ kind: 'relation', depth: 1, ...ends })),
+  });
+  function api(links: LinksResult | Error = linked([]), fail: Record<string, Error> = {}) {
     const asked: string[] = [];
     return {
       asked,
-      call: ((_tool: string, { note: name }: { note: string }) => {
+      call: ((tool: string, { note: name }: { note: string }) => {
+        if (tool === 'links') {
+          return links instanceof Error ? Promise.reject(links) : Promise.resolve(links);
+        }
         asked.push(name);
         const read = notes.find((r) => 'note' in r.loc && r.loc.note === name);
         const error = fail[name] ?? (read ? undefined : new ApiError(404, 'not_found', 'none'));
@@ -365,12 +392,16 @@ describe('the evidence', () => {
       }) as never,
     };
   }
-  const signal = new AbortController().signal;
+  const { signal } = new AbortController();
+  const quiet = () => undefined;
 
   it('reads the replacement in another note first, and shows the pair', async () => {
-    const client = api();
-    const found = await readEvidence(client, note, ['aside.md'], signal);
+    const client = api(linked(['aside.md'], ['later.md', 'sources/log.md']));
+    const refused = vi.fn();
+    const found = await readEvidence(client, note, signal, refused);
     expect(client.asked).toEqual(['plan.md', 'later.md', 'aside.md']);
+    expect(refused).not.toHaveBeenCalled();
+    expect(found).toMatchObject({ skipped: 0, failed: 0, unsure: false });
     const all = reflect({ reads: found.reads, today: '2026-10-20' });
     const cards = about(all, 'team/yard', found.path);
     expect(cards.changes).toHaveLength(1);
@@ -380,26 +411,87 @@ describe('the evidence', () => {
     expect(isEmpty(about(all, 'team/other', 'plan.md'))).toBe(true);
   });
 
+  it('finds the replacement also when the note is titled as its path', async () => {
+    const titled = notes.map((r) =>
+      'note' in r.loc && r.loc.note === 'plan.md'
+        ? { ...r, text: r.text.replace('# plan', '# later.md') }
+        : r,
+    );
+    const client = {
+      call: ((tool: string, { note: name }: { note: string }) =>
+        Promise.resolve(
+          tool === 'links'
+            ? linked([])
+            : titled.find((r) => 'note' in r.loc && r.loc.note === name),
+        )) as never,
+    };
+    const found = await readEvidence(client, note, signal, quiet);
+    expect(reflect({ reads: found.reads, today: '2026-10-20' }).changes).toHaveLength(1);
+  });
+
+  it('finds the outcome that points at a prediction', async () => {
+    const all = made({
+      'plan.md': [{ id: A, text: `[prediction] ${text('We sell ten', '2026-03-02')}` }],
+      'result.md': [
+        {
+          id: B,
+          text: `[outcome] ${text(`fulfilled: ten sold, for [[plan#^${A}]]`, '2026-04-02')}`,
+        },
+      ],
+    });
+    const client = {
+      call: ((tool: string, { note: name }: { note: string }) =>
+        Promise.resolve(
+          tool === 'links'
+            ? linked(['result.md'])
+            : all.find((r) => 'note' in r.loc && r.loc.note === name),
+        )) as never,
+    };
+    const found = await readEvidence(client, note, signal, quiet);
+    const paths = found.reads.map((r) => ('note' in r.loc ? r.loc.note : ''));
+    expect(paths).toEqual(['plan.md', 'result.md']);
+  });
+
   it('counts a linked note that closed, and reads no more than its limit', async () => {
     const many = Array.from({ length: 12 }, (_, i) => `n${String(i)}.md`);
-    const client = api();
-    const found = await readEvidence(client, note, many, signal);
+    const client = api(linked(many, [], true));
+    const found = await readEvidence(client, note, signal, quiet);
     expect(client.asked).toHaveLength(1 + MAX_LINKED);
     // later.md is one of the eight.
-    expect(found).toMatchObject({ skipped: 5, failed: MAX_LINKED - 1 });
+    expect(found).toMatchObject({ skipped: 5, failed: MAX_LINKED - 1, unsure: true });
+  });
+
+  it('does without the links when they cannot be had, and says so', async () => {
+    const refused = vi.fn();
+    const client = api(new ApiError(500, 'internal', 'no'));
+    const found = await readEvidence(client, note, signal, refused);
+    expect(found).toMatchObject({ failed: 0, unsure: true });
+    expect(found.reads).toHaveLength(2);
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells of a refusal at once, though the rest is still on its way', async () => {
+    const refused = vi.fn();
+    const base = api(linked(['slow.md']), { 'later.md': new ApiError(404, 'not_found', 'none') });
+    const client = {
+      call: ((tool: string, args: { note: string }) =>
+        args.note === 'slow.md'
+          ? new Promise(() => undefined)
+          : (base.call as (t: string, a: unknown) => unknown)(tool, args)) as never,
+    };
+    void readEvidence(client, note, signal, refused);
+    await vi.waitFor(() => {
+      expect(refused).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('fails when the note itself is closed, or the viewer is signed out on the way', async () => {
     const closed = new ApiError(404, 'not_found', 'none');
-    await expect(readEvidence(api({ 'plan.md': closed }), note, [], signal)).rejects.toBe(closed);
+    const none = api(linked([]), { 'plan.md': closed });
+    await expect(readEvidence(none, note, signal, quiet)).rejects.toBe(closed);
     const out = new ApiError(401, 'refused', 'signed out');
-    await expect(readEvidence(api({ 'later.md': out }), note, [], signal)).rejects.toBe(out);
-  });
-
-  it('finds the notes linked with one, in its vault, and no source', async () => {
-    const history = await load('effective');
-    const refunds = { vault: HARBOR, path: REFUNDS, title: '' };
-    expect(linkedWith(history, refunds)).toEqual([SHIPPING]);
-    expect(linkedWith(history, { ...refunds, vault: 'team/other' })).toEqual([]);
+    const gone = api(linked([]), { 'later.md': out });
+    await expect(readEvidence(gone, note, signal, quiet)).rejects.toBe(out);
+    await expect(readEvidence(api(out), note, signal, quiet)).rejects.toBe(out);
   });
 });

@@ -160,6 +160,8 @@ export interface ComparisonProps {
   resolved: string | null;
   /** The scrubber's own way to another date. */
   onChange: (asOf: string | null) => void;
+  /** The timelapse lies over it: it keeps its place, and nothing in it can be reached. */
+  resting?: boolean;
 }
 
 /**
@@ -834,6 +836,7 @@ function OpenComparison({
   asOf,
   resolved,
   onChange,
+  resting = false,
   vault,
   note,
 }: ComparisonProps & { vault: string; note: string }) {
@@ -1312,6 +1315,7 @@ function OpenComparison({
   };
   return (
     <section
+      inert={resting}
       ref={ref}
       id={PANEL_ID}
       aria-labelledby={heading}

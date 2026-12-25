@@ -12,13 +12,14 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type RefObject,
 } from 'react';
 
 import { Button } from '../../components/Button';
 import { RecapClock, SPEEDS, type Speed } from '../../recap/player';
 import { useTheme } from '../../theme/theme-context';
 import { compareFrames, type GraphHistory } from '../history';
-import { linkedWith, type EvidenceNote } from './evidence';
+import type { EvidenceNote } from './evidence';
 import { EvidenceView } from './EvidenceView';
 import { PlaybackMap } from './PlaybackMap';
 import { landedAt, pictureAt, stageOf, stepAt, sureOf, type Stage, type Step } from './stage';
@@ -46,7 +47,6 @@ const HEADING = 'text-md font-semibold text-fg';
 
 interface Opened {
   note: EvidenceNote;
-  linked: readonly string[];
   day: string;
   /** What the focus goes back to. */
   from: HTMLElement | null;
@@ -60,13 +60,13 @@ export interface PlayerProps {
   today: string;
   /** Told of the evidence that is open, so that Escape can close it first. */
   onEvidence: (close: (() => void) | null) => void;
-  /** Told that the evidence could not be read: the viewer may have lost the vault. */
-  onFailed: () => void;
+  /** Told of a call for evidence that failed: the viewer may have lost the vault. */
+  onRefused: () => void;
   /** What there is to know of the whole range, under the map. */
   children: ReactNode;
 }
 
-export function Player({ history, onDay, today, onEvidence, onFailed, children }: PlayerProps) {
+export function Player({ history, onDay, today, onEvidence, onRefused, children }: PlayerProps) {
   const stage = useMemo(() => stageOf(history), [history]);
   const [clock] = useState(() => new RecapClock(stage.duration));
   const [opened, setOpened] = useState<Opened | null>(null);
@@ -97,7 +97,7 @@ export function Player({ history, onDay, today, onEvidence, onFailed, children }
 
   const open = (note: EvidenceNote, day: string, from: HTMLElement) => {
     clock.pause();
-    setOpened({ note, linked: linkedWith(history, note), day, from });
+    setOpened({ note, day, from });
   };
   return (
     <>
@@ -114,13 +114,7 @@ export function Player({ history, onDay, today, onEvidence, onFailed, children }
         </Days>
       </div>
       {opened ? (
-        <EvidenceView
-          note={opened.note}
-          linked={opened.linked}
-          day={opened.day}
-          onFailed={onFailed}
-          onBack={close}
-        />
+        <EvidenceView note={opened.note} day={opened.day} onRefused={onRefused} onBack={close} />
       ) : null}
     </>
   );
@@ -152,6 +146,22 @@ function Days({
   const [since, setSince] = useState<Since>('before');
   const { steps } = stage;
   const step = steps[index];
+  const first = steps[0];
+  const compared = useMemo<Compared>(() => {
+    if (since === 'first' && first && step && index > 1) {
+      return {
+        changes: compareFrames(first.frame, step.frame),
+        sure: sureOf(first.frame, step.frame),
+      };
+    }
+    return step ?? { changes: null, sure: 'missing' };
+  }, [since, first, step, index]);
+  const details = useRef<HTMLHeadingElement>(null);
+  /** Counts the days chosen from the list below, each of which the focus follows. */
+  const [chosen, setChosen] = useState(0);
+  useEffect(() => {
+    if (chosen > 0) details.current?.focus();
+  }, [chosen]);
   const go = useCallback(
     (to: number) => {
       clock.pause();
@@ -160,11 +170,20 @@ function Days({
     },
     [clock, steps.length],
   );
+  const choose = useCallback(
+    (to: number) => {
+      go(to);
+      setChosen((n) => n + 1);
+    },
+    [go],
+  );
   if (!step) return null;
   const { frame } = step;
   const last = steps.length - 1;
   const several = last > 0;
-  const words = stepText(step);
+  // As the list of changes has it: against the day the reader chose.
+  const against = since === 'first' && index > 1 ? first?.frame.day : undefined;
+  const words = stepText({ frame, ...compared }, against);
   return (
     <>
       <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
@@ -182,7 +201,11 @@ function Days({
             ) : null}
           </div>
           <div className="relative border-t border-line">
-            <Moment stage={stage} clock={clock} label={`Map of ${words}`} />
+            <Moment
+              stage={stage}
+              clock={clock}
+              label={`Map of ${frame.day}: ${totalsText(frame)}`}
+            />
             {frame.state === 'missing' ? (
               <p className="absolute inset-x-0 top-1/2 -translate-y-1/2 px-4 text-center text-md text-fg-muted">
                 What the map held on this day is not known.
@@ -256,6 +279,8 @@ function Days({
           index={index}
           history={history}
           since={since}
+          compared={compared}
+          top={details}
           onSince={setSince}
           onReach={() => {
             if (playing) go(index);
@@ -269,7 +294,7 @@ function Days({
         {playing ? '' : words}
       </p>
       {children}
-      <EveryDay stage={stage} history={history} onGo={go} />
+      <EveryDay stage={stage} history={history} onGo={choose} />
     </>
   );
 }
@@ -285,6 +310,8 @@ function Moment({ stage, clock, label }: { stage: Stage; clock: RecapClock; labe
 }
 
 type Since = 'before' | 'first';
+/** What lies between the day shown and the one it is compared with. */
+type Compared = Pick<Step, 'changes' | 'sure'>;
 
 /** What changed on the day shown, with a way to the evidence of each note. */
 function Changed({
@@ -292,6 +319,8 @@ function Changed({
   index,
   history,
   since,
+  compared,
+  top,
   onSince,
   onReach,
   onEvidence,
@@ -301,6 +330,9 @@ function Changed({
   index: number;
   history: GraphHistory;
   since: Since;
+  compared: Compared;
+  /** Its heading, for the focus. */
+  top: RefObject<HTMLHeadingElement | null>;
   onSince: (since: Since) => void;
   /** The reader reached for something in here: the next day would take it from them. */
   onReach: () => void;
@@ -309,15 +341,7 @@ function Changed({
 }) {
   const heading = useId();
   const [first, step] = [steps[0], steps[index]];
-  const { changes, sure } = useMemo<Pick<Step, 'changes' | 'sure'>>(() => {
-    if (since === 'first' && first && step && index > 1) {
-      return {
-        changes: compareFrames(first.frame, step.frame),
-        sure: sureOf(first.frame, step.frame),
-      };
-    }
-    return step ?? { changes: null, sure: 'missing' };
-  }, [since, first, step, index]);
+  const { changes, sure } = compared;
   const [notes, links] = useMemo((): [ListedNote[], ListedLink[]] => {
     if (!step) return [[], []];
     const { frame } = step;
@@ -336,7 +360,7 @@ function Changed({
       onPointerDown={onReach}
       className="flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-surface p-3"
     >
-      <h2 id={heading} className={HEADING}>
+      <h2 id={heading} ref={top} tabIndex={-1} className={HEADING}>
         {changes ? `Changed by ${frame.day}` : `On ${frame.day}`}
       </h2>
       {index > 1 ? (
@@ -359,7 +383,7 @@ function Changed({
           ? `${changesText(changes, sure)}.`
           : frame.state === 'missing'
             ? 'The timelapse starts here, with a day that is not known.'
-            : frame.nodes.length === 0
+            : frame.nodes.length === 0 && frame.state === 'whole'
               ? 'The timelapse starts here, with no note yet.'
               : `The timelapse starts here, with ${totalsText(frame)}.`}
         {skipped ? ` ${skipped}` : ''}

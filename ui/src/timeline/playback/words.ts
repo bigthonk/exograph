@@ -52,7 +52,8 @@ function links(edges: readonly HistoryEdge[]): string[] {
 /** What a day holds: "3 notes, 2 links and 4 citations". */
 export function totalsText(frame: HistoryFrame): string {
   if (frame.state === 'missing') return 'Not known';
-  return list([count(frame.nodes.length, 'note'), ...links(frame.edges)]);
+  const all = list([count(frame.nodes.length, 'note'), ...links(frame.edges)]);
+  return frame.state === 'part' ? `${all} (known in part)` : all;
 }
 
 /** What came and went between two days: "1 note came, 2 changed, 1 link ended". */
@@ -78,14 +79,16 @@ function tell(n: number, one: string, verb: string, many = verb): string {
 }
 
 /** A step for the live region and for the list. */
-export function stepText({
-  frame,
-  changes,
-  sure,
-}: Pick<Step, 'frame' | 'changes' | 'sure'>): string {
+/** `against` is the day of the changes, when it is not the one before. */
+export function stepText(
+  { frame, changes, sure }: Pick<Step, 'frame' | 'changes' | 'sure'>,
+  against?: string,
+): string {
   const parts = [
     `${frame.day}: ${totalsText(frame)}`,
-    ...(changes ? [changesText(changes, sure)] : []),
+    ...(changes
+      ? [`${against === undefined ? '' : `Since ${against}: `}${changesText(changes, sure)}`]
+      : []),
   ];
   return `${parts.join('. ')}.`;
 }
@@ -131,7 +134,7 @@ export function gapsOf(frame: HistoryFrame, unplaced: number): string[] {
       : []),
     ...(undated > 0
       ? [
-          `${count(undated, 'link has', 'links have')} no date and may be younger than this day. ${undated === 1 ? 'It is' : 'They are'} dashed on the map, and in no count.`,
+          `${count(undated, 'link has', 'links have')} no date and may be younger than this day. ${undated === 1 ? 'It is' : 'They are'} in no count, and dashed on the map where there is room.`,
         ]
       : []),
     ...(unplaced > 0 ? [`${count(unplaced, 'note has', 'notes have')} no place on the map.`] : []),
