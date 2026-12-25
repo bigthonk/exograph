@@ -29,15 +29,17 @@ after(async () => {
 
 test('Pages lists the launch routes with their metadata and only the public assets', () => {
   assert.deepEqual(check(out), []);
+  const listed = pages(out);
   for (const path of ['', 'atlas/', 'demo/', 'start/', 'early-access/']) {
-    assert.ok(pages(out).includes(path), path);
+    assert.ok(listed.includes(path), path);
   }
   assert.deepEqual(readdirSync(join(out, 'launch-hero')), ['atlas.svg']);
   assert.deepEqual(readdirSync(join(out, 'atlas')).sort(), ['atlas.css', 'atlas.js', 'index.html', 'kestrel.js']);
 });
 
 async function open(t, viewport, options) {
-  const page = await browser.newPage({ viewport, reducedMotion: 'reduce', ...options });
+  const context = await browser.newContext({ viewport, reducedMotion: 'reduce', ...options });
+  const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const errors = [], files = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -54,7 +56,7 @@ async function open(t, viewport, options) {
     return route.continue();
   });
   t.after(async () => {
-    await page.close();
+    await context.close();
     assert.deepEqual(errors, []);
   });
   await page.goto(site.base);

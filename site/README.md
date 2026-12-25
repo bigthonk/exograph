@@ -71,11 +71,11 @@ python3 scripts/pages/pages.py export HEAD "$out"
 python3 scripts/pages/pages.py check "$out"
 node scripts/discovery/discovery.mjs check "$out"
 tests/public-site/check --local "$out"
-SITE_DIR="$out" SITE_URL="file://$out/index.html" node --test site/layout-tests/*.test.mjs site/evidence-tests/*.test.mjs
-node --test site/design/tests/*.test.mjs site/launch-hero/*.test.mjs site/atlas/*.test.mjs site/start/*.test.mjs site/early-access/*.test.mjs
+SITE_DIR="$out" SITE_URL="file://$out/index.html" node --test site/layout-tests/*.test.mjs site/evidence-tests/*.test.mjs site/design/tests/*.test.mjs
+node --test site/launch-hero/*.test.mjs site/atlas/*.test.mjs site/start/*.test.mjs site/early-access/*.test.mjs
 ```
 
-The design tests use the source specimen, which the export deliberately omits.
+The design tests load public assets from the export and the unpublished specimen from source.
 For the portable binary check, follow the [quickstart test](start/README.md#reproduce-the-checks).
 Keep the [still](launch-hero/README.md) until media approval. Before collecting
 any requests, the owner must [approve the destination and test deletion](early-access/README.md#before-it-opens).
