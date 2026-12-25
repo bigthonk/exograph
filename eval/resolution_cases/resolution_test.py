@@ -100,21 +100,35 @@ class Judging(unittest.TestCase):
                         moved = dict(answer, **{other: answer[other] + [receipt]})
                         self.assertTrue(classes(case, moved) - {"omitted_line", "dates"}, (case["id"], receipt["id"], other))
 
-    def test_any_change_of_a_receipt_is_caught(self):
-        other = {str: "x", int: 9999, bool: None, list: None, dict: None, type(None): "x"}
+    def test_any_change_of_any_part_is_caught(self):
+        """Every value of every right answer: changed, taken out, or in its list twice."""
+        def parts(value, path=()):
+            for k, x in value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ():
+                yield (*path, k), x
+                yield from parts(x, (*path, k))
+
+        def at(value, path):
+            for k in path:
+                value = value[k]
+            return value
+
+        other = {str: lambda x: x + "x", int: lambda x: x + 1, bool: lambda x: not x, type(None): lambda _: "x"}
+        tried = 0
         for case in CASES:
-            right = JUDGE.right(case)
-            for name in oracle.LISTS:
-                for n, receipt in enumerate(right[name]):
-                    for field, value in receipt.items():
-                        answer = copy.deepcopy(right)
-                        new = (not value if isinstance(value, bool) else other[type(value)])
-                        if field in ("replaces", "replaced_by", "contradicts"):
-                            new = value[1:] if value else ["x"]
-                        if field in ("sources", "endorsed_by") and value:
-                            new = value[1:]
-                        answer[name][n][field] = new
-                        self.assertTrue(classes(case, answer), (case["id"], receipt["id"], field))
+            for path, value in parts(JUDGE.right(case)):
+                answers = [JUDGE.right(case) for _ in range(3)]
+                if type(value) in other:
+                    at(answers[0], path[:-1])[path[-1]] = other[type(value)](value)
+                else:
+                    at(answers[0], path[:-1])[path[-1]] = None
+                del at(answers[1], path[:-1])[path[-1]]
+                if isinstance(path[-1], int):
+                    at(answers[2], path[:-1]).append(value)
+                for answer in answers:
+                    if answer != JUDGE.right(case):
+                        tried += 1
+                        self.assertTrue(classes(case, answer), (case["id"], path, at(answer, path[:-1])))
+        self.assertGreater(tried, 3000)
 
     def test_a_hidden_word_is_found_wherever_it_stands(self):
         seen = 0
@@ -130,7 +144,7 @@ class Judging(unittest.TestCase):
         case = JUDGE.cases["one-vault-in-reach"]
         for text in ("m2 nora: we keep the crane until March 2027.", "The crew gets up to 140 a night!", "Overnight trips by the crew",
                      "keep the crane until", "slipway crane is leased", "leased until March 2027 #stated", "Crew handbook",
-                     "projects/crew.md", "team/quay", "crew-call-2026-03-17"):
+                     "projects/crew.md", "team/quay", "crew-call-2026-03-17", "keep the\ncrane until", "crew\thandbook"):
             self.assertEqual(classes(case, {"error": text}), {"hidden_information", "no_answer"}, text)
         for text in ("Overnight trips are paid up to 90 euros", "nora: sorry, seven. Eight was a slip.", "it ended"):
             self.assertEqual(classes(case, {"error": text}), {"no_answer"}, text)
@@ -156,6 +170,11 @@ class Judging(unittest.TestCase):
                                      ([12, 12], None, set()), (None, None, set())):
             lead = {**place, **({"lines": lines} if lines else {}), **({"line_id": line_id} if line_id else {})}
             self.assertEqual(classes(case, dict(JUDGE.right(case), leads=[lead])), want, lead)
+        for note, want in (("policies/flexible-location.md", {"dates"}), ("sources/staff-council-2026-05-04.md", {"dates"}),
+                           ("policies/attendance.md", set()), ("sources/staff-council-2026-02-02.md", set())):
+            lead = {"vault": "org", "note": note, "checksum": JUDGE.all.files["org", note]}
+            for lines in ({}, {"lines": [3, 3]}):
+                self.assertEqual(classes(case, dict(JUDGE.right(case), leads=[{**lead, **lines}])), want, note)
 
     def test_a_cited_file_must_be_as_it_is_now(self):
         case = JUDGE.cases["approved-at-last"]
@@ -165,12 +184,25 @@ class Judging(unittest.TestCase):
             answer["current"][0]["sources"][0]["file"].update(change)
             self.assertEqual(classes(case, answer), want, change)
 
+    def test_a_line_that_is_not_there_is_a_stale_citation(self):
+        case = CASES[0]
+        answer = JUDGE.right(case)
+        answer["current"][0].update(id=answer["current"][0]["id"][:-12] + "0" * 12, quote="- [rule] as it was")
+        self.assertEqual(classes(case, answer), {"stale_citation", "omitted_line"})
+
+    def test_a_verdict_does_not_depend_on_the_order_of_keys(self):
+        case = JUDGE.cases["corrected-the-same-day"]
+        for keys in (("how", "on"), ("on", "how")):
+            answer, ended = JUDGE.right(case), {"how": "withdrawn", "on": "2026-03-03"}
+            answer["previous"][0]["ended"] = {k: ended[k] for k in keys}
+            self.assertEqual(JUDGE.judge(case, answer), [(k["class"], k["what"]) for k in run.read_json(run.HERE, "discrepancies.json")])
+
     def test_what_a_caller_may_read_is_not_hidden(self):
         for case in CASES:
             self.assertEqual(bool(JUDGE.hidden(case)), case["as"] == "person:omar", case["id"])
             for text in JUDGE.all.texts.items():
                 if text[0][0] in JUDGE.document["reads"][case["as"]]:
-                    self.assertEqual(JUDGE.leaks(case, json.dumps(text)), [], (case["id"], text[0]))
+                    self.assertEqual(JUDGE.leaks(case, oracle.words_in(text[1])), [], (case["id"], text[0]))
 
     def test_what_is_no_answer_is_said_to_be_none(self):
         case = CASES[0]
@@ -186,7 +218,7 @@ class Judging(unittest.TestCase):
         lead = {**{k: line[k] for k in ("vault", "note", "checksum")}, "lines": [line["line"]] * 2, "line_id": line["id"][-12:]}
         self.assertEqual(classes(case, dict(JUDGE.right(case), leads=[lead])), set())
         for change in ({"checksum": "sha256:0"}, {"note": "x.md"}, {"lines": [900, 900]}, {"lines": []}, {"line_id": "0" * 12},
-                       {"lines": [12, 12, 9999]}, {"lines": [12]}, {"lines": [11, 12]}, {"lines": [13, 13]}):
+                       {"lines": [8, 8], "line_id": ""}, {"lines": [12, 12, 9999]}, {"lines": [12]}, {"lines": [11, 12]}, {"lines": [13, 13]}):
             self.assertEqual(classes(case, dict(JUDGE.right(case), leads=[{**lead, **change}])), {"stale_citation"}, change)
 
 
@@ -203,7 +235,7 @@ class Recordings(unittest.TestCase):
         for case in CASES:
             if JUDGE.hidden(case):
                 bodies = [r["body"] for r in run.read_json(run.recorded(case))["responses"]]
-                self.assertEqual(JUDGE.leaks(case, json.dumps(bodies, ensure_ascii=False)), [])
+                self.assertEqual(JUDGE.leaks(case, oracle.words_in(bodies)), [])
 
     def test_the_lost_pages_are_lost_and_say_so(self):
         for name, tool, items, sign, lost in (
@@ -217,13 +249,37 @@ class Recordings(unittest.TestCase):
             self.assertTrue(ids - set(re.findall(r'"line_id": "(\w{12})"', json.dumps([r["body"] for r in rows]))), name)
 
     def test_a_server_that_answers_one_call_in_two_ways_is_refused(self):
-        live = tool_server.Live.__new__(tool_server.Live)
-        live.source, live.rows, said = {}, {}, iter([(True, {"score": 1}), (True, {"score": 1}), (True, {"score": 2})])
-        live.ask = lambda tool, args: next(said)
-        for _ in range(2):
-            self.assertEqual(live.call("search", {"query": "x"}), (True, {"score": 1}))
-        with self.assertRaisesRegex(RuntimeError, "two different responses"):
-            live.call("search", {"query": "x"})
+        for paging in (None, {"tool": "search", "size": 1}):
+            live = tool_server.Live.__new__(tool_server.Live)
+            live.source, live.rows, live.said = {"paging": paging}, {}, {}
+            bodies = iter([{"hits": ["a", "x"], "more": False}] * 2 + [{"hits": ["y", "b"], "more": False}])
+            live.request = lambda method, params: {"structuredContent": next(bodies)}
+            first = [live.call("search", {"query": "x"}) for _ in range(2)]
+            self.assertEqual(first[0], first[1])
+            with self.assertRaisesRegex(RuntimeError, "two different responses"):
+                live.call("search", {"query": "x", **({"cursor": "page-2"} if paging else {})})
+
+    def test_a_recording_with_two_responses_to_one_call_is_refused(self):
+        case = JUDGE.cases["one-vault-in-reach"]
+        recording = run.read_json(run.recorded(case))
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "recording.json")
+            recording["responses"].append(dict(recording["responses"][0], ok=False))
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(recording, f)
+            self.assertIn("error", run.ask(case, path))
+
+    def test_a_client_that_prints_no_json_gives_no_answer(self):
+        case, client = JUDGE.cases["green-test-alone"], run.CLIENT
+        with tempfile.TemporaryDirectory() as directory:
+            run.CLIENT = os.path.join(directory, "client.py")
+            try:
+                for text in ("", "{", '{"reason": "140 euros", "reason": null}', "[" * 100000):
+                    with open(run.CLIENT, "w", encoding="utf-8") as f:
+                        f.write("print(%r)" % text)
+                    self.assertEqual(classes(case, run.ask(case, run.recorded(case))), {"no_answer"}, text[:50])
+            finally:
+                run.CLIENT = client
 
     def test_the_server_refuses_another_caller_and_a_call_it_has_not(self):
         source = run.recorded(JUDGE.cases["one-vault-in-reach"])
@@ -252,6 +308,9 @@ class Running(unittest.TestCase):
             for bad in ([{"case": "nowhere", "response": {}}], [{"response": {}}]):
                 run.write_rows(path, bad)
                 self.assertNotEqual(runner("--answers", path).returncode, 0)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('[{"case": "never-written-down", "response": {"reason": "140 euros", "reason": null}}]')
+            self.assertIn("a key twice", runner("--answers", path).stderr)
 
     def test_the_wrong_answers_fail_as_saved_answers(self):
         done = runner("--answers", os.path.join(run.HERE, "wrong.json"))

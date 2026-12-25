@@ -25,6 +25,8 @@ def key(tool, args):
 class Recorded:
     def __init__(self, source):
         self.rows = {key(r["tool"], r["args"]): r for r in source["responses"]}
+        if len(self.rows) != len(source["responses"]):
+            sys.exit("tool_server: the recording has two responses to one call")
 
     def call(self, tool, args):
         row = self.rows.get(key(tool, args))
@@ -38,7 +40,7 @@ class Recorded:
 
 class Live:
     def __init__(self, source):
-        self.source, self.rows, self.last = source, {}, 0
+        self.source, self.rows, self.said, self.last = source, {}, {}, 0
         self.proc = subprocess.Popen([source["binary"], "serve", "--root", source["root"], "--as", source["as"]],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -62,14 +64,15 @@ class Live:
 
     def ask(self, tool, args):
         result = self.request("tools/call", {"name": tool, "arguments": args})
-        return not result.get("isError", False), result["structuredContent"]
+        said = not result.get("isError", False), result["structuredContent"]
+        if self.said.setdefault(key(tool, args), said) != said:   # a recording can hold only one of them
+            raise RuntimeError("two different responses to " + key(tool, args))
+        return said
 
     def call(self, tool, args):
         paging = self.source.get("paging")
         ok, body = self.paged(paging, tool, args) if paging and paging["tool"] == tool else self.ask(tool, args)
-        row = {"tool": tool, "args": args, "ok": ok, "body": body}
-        if self.rows.setdefault(key(tool, args), row) != row:   # a recording can hold only one of them
-            raise RuntimeError("two different responses to " + key(tool, args))
+        self.rows[key(tool, args)] = {"tool": tool, "args": args, "ok": ok, "body": body}
         return ok, body
 
     def paged(self, paging, tool, args):

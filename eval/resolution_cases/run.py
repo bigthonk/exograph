@@ -33,9 +33,18 @@ LIMIT = 300   # seconds for one question: each takes well under one
 AT_ONCE = 4   # questions
 
 
+def parse(text):
+    """The JSON in `text`. A key given twice is refused: one of its values would go unseen."""
+    def once(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("an object has a key twice")
+        return dict(pairs)
+    return json.loads(text, object_pairs_hook=once)
+
+
 def read_json(*path):
     with open(os.path.join(*path), encoding="utf-8") as f:
-        return json.load(f)
+        return parse(f.read())
 
 
 def write_rows(path, rows, head=""):
@@ -53,11 +62,14 @@ def ask(case, source):
     """What the client prints for a case, or its error. `source` is the file for tool_server.py."""
     command = [sys.executable, CLIENT, case["query"], "--on", case["on"], "--json", "--settle", "0",
                "--binary", SERVER, "--root", source, "--as", case["as"]]
-    done = subprocess.run(command + (["--vault", case["vault"]] if "vault" in case else []),
-                          capture_output=True, encoding="utf-8", timeout=LIMIT)
-    if done.returncode:
-        return {"error": done.stderr.strip()}
-    return json.loads(done.stdout)
+    try:
+        done = subprocess.run(command + (["--vault", case["vault"]] if "vault" in case else []),
+                              capture_output=True, encoding="utf-8", errors="replace", timeout=LIMIT)
+        return {"error": done.stderr.strip()} if done.returncode else parse(done.stdout)
+    except subprocess.TimeoutExpired:
+        return {"error": "no answer within %d seconds" % LIMIT}
+    except (ValueError, RecursionError) as error:
+        return {"error": "it printed no JSON that can be read: %s" % error}
 
 
 def ask_all(cases, source):
@@ -90,9 +102,11 @@ def ask_live(cases, binary, record):
             return path
 
         answers = ask_all(cases, source)
-        for case in cases:
-            rows = read_json(log(case))
-            if record:
+        for case, one in zip(cases, answers):
+            rows = read_json(log(case)) if os.path.exists(log(case)) else None
+            if rows is None or record and "error" in one["response"]:
+                problems.append("%s: no whole session to %s" % (case["id"], "record" if record else "compare"))
+            elif record:
                 os.makedirs(RECORDED, exist_ok=True)
                 write_rows(recorded(case), rows, '{"as": %s, "paging": %s, "responses": ' % (
                     json.dumps(case["as"]), json.dumps(case.get("paging"))))
@@ -163,7 +177,10 @@ def main():
 
     known = []
     if args.answers:
-        answers = read_json(args.answers)
+        try:
+            answers = read_json(args.answers)
+        except (OSError, ValueError, RecursionError) as error:
+            sys.exit(printable("run: cannot read the answers: %s" % error))
         if not isinstance(answers, list) or not all(isinstance(x, dict) and {"case", "response"} <= set(x) for x in answers):
             sys.exit("run: --answers takes a list of objects with a case and a response")
         stray = [one["case"] for one in answers if one["case"] not in judge.cases]

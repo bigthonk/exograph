@@ -98,8 +98,9 @@ python3 eval/resolution_cases/run.py --answers eval/resolution_cases/wrong.json 
 `"basis": "recorded"` where the case asks for that. A field that the format does not have is
 `no_answer`, because nobody would check what it says. A lead is only looked up:
 its place has to be there, on record by the day asked for, and in reach. Whether it helps is not judged. `{"error": TEXT}` stands for a client that
-gave none. A file that leaves cases out ends with `PARTIAL` and exits 1. `--save FILE` writes the
-client's own answers, 29 of the 30, this way.
+gave none. A file that leaves cases out ends with `PARTIAL` and exits 1, or with `FAIL` if an answer
+it has is wrong. `--save FILE` writes the client's own answers, 29 of the 30, this way. Judged as
+saved answers they end with `FAIL`: the list of known discrepancies is for a run of the client.
 
 [oracle.py](oracle.py) judges. It reads the cases and the notes, and has no code of the client:
 it works out ids, checksums, dates, relations and sources again by the contract (4.2 and 4.4). It
@@ -119,13 +120,14 @@ The cases, the notes and the oracle were committed before the client was run on 
 So far, with no change to an expected state, line or claim:
 
 - The first run found a note that cited its page as `@p.4`, where the contract (4.2) writes `p.4`.
-- A review found wrong answers that passed: leads and lists were not held to what was on record or
-  read, quotations from hidden sources were missed, and so were old checksums of cited files.
+- Two review rounds found wrong answers that passed or were put in the wrong class: leads and lists
+  were not held to what was on record or read, quotations from hidden sources were missed, and so
+  were old checksums of cited files.
 
 ## Check it
 
 ```sh
-python3 eval/resolution_cases/resolution_test.py                 # the oracle, the recordings and the runner; a second
+python3 eval/resolution_cases/resolution_test.py                 # the oracle, the recordings and the runner; a few seconds
 cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
 python3 eval/resolution_cases/run.py --binary rattle/rust/target/debug/exograph
 ```

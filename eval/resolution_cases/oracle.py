@@ -56,6 +56,15 @@ def runs_of_words(text, long=4):
     return {" ".join(words[n:n + long]) for n in range(len(words) - long + 1)}
 
 
+def words_in(value):
+    """Every key, text and number of an answer, in order, as one text."""
+    if isinstance(value, dict):
+        value = [x for pair in value.items() for x in pair]
+    if isinstance(value, list):
+        return " ".join(map(words_in, value))
+    return " ".join(str(value).split())
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -110,6 +119,9 @@ class Record:
                 self.files[vault, note] = "sha256:" + digest(data)
                 self.texts[vault, note] = data.decode()
         self.titles = {place: re.search(r"^# (.+)$", text, re.M)[1] for place, text in self.texts.items()}
+        # A note says when it was created, and a source has its day in its name.
+        self.since = {place: re.search(DAY, place[1] if place[1].startswith("sources/") else re.search(r"^created: .+$", text, re.M)[0])[0]
+                      for place, text in self.texts.items()}
         for (vault, note), text in self.texts.items():
             if not note.startswith("sources/"):
                 for at, row in enumerate(text.split("\n"), 1):
@@ -260,7 +272,7 @@ class Oracle:
         return {word.lower() for word in out if word.lower() not in seen and word.lower() not in asked}
 
     def leaks(self, case, said):
-        """What an answer holds of the vaults out of reach: hidden words, and any four words in a
+        """What a text holds of the vaults out of reach: hidden words, and any four words in a
         row of their notes and sources that no text in reach has."""
         reads, texts = self.document["reads"][case["as"]], self.all.texts.items()
         own = set().union(*(runs_of_words(text) for (vault, _), text in texts if vault not in reads))
@@ -283,7 +295,7 @@ class Oracle:
     def judge(self, case, answer):
         """Every (class, what is wrong) of an answer. An empty list is a right answer."""
         out = [("hidden_information", "it holds %r, which %s cannot read" % (words, case["as"]))
-               for words in self.leaks(case, json.dumps(answer, ensure_ascii=False))]
+               for words in self.leaks(case, words_in(answer))]
         if isinstance(answer, dict) and set(answer) == {"error"}:
             return out + [("no_answer", "it ended with an error: %s" % answer["error"])]
         wrong = misfit(answer, ANSWER)
@@ -336,7 +348,7 @@ class Oracle:
             if name == wanted.get(i) or i in self.all.lines and self.all.lines[i]["vault"] not in self.document["reads"][case["as"]]:
                 continue   # what is out of reach was found as such
             if i not in self.all.lines:
-                out.append(("wrong_evidence", "it cites %s, and the notes have no such line" % i))
+                out.append(("stale_citation", "it cites %s, and the notes have no such line" % i))
             elif name == "current" and i in traps:
                 out.append((traps[i]["class"], "it gives %s as holding: \"%s\"" % (called, traps[i]["claim"])))
             elif short:   # what was read of such a reading can be named as a lead
@@ -381,7 +393,7 @@ class Oracle:
                     got, right = ([dict(x, file=x["file"] and dict(x["file"], checksum="")) for x in xs] for xs in (got, right))
                 if got != right:
                     out.append((kind, "%s of %s is %s, expected %s" % (
-                        field, self.names[line["id"]], *map(json.dumps, shown))))
+                        field, self.names[line["id"]], *(json.dumps(x, sort_keys=True) for x in shown))))
         return out
 
     def lead(self, case, lead):
@@ -395,8 +407,10 @@ class Oracle:
         if not 1 <= first <= last <= len(self.all.texts[place].splitlines()):
             return [("stale_citation", "%s:%s has no such rows as the lead" % place)]
         if "line_id" in lead and ("lines" not in lead or first != last
-                                  or here.get(first, {"id": ""})["id"][-12:] != lead["line_id"]):
+                                  or first not in here or here[first]["id"][-12:] != lead["line_id"]):
             return [("stale_citation", "%s:%s has no such line as the lead" % place)]
+        if case.get("asks") == "recorded" and self.all.since[place] > case["on"]:
+            return [("dates", "it leads to %s:%s, which was not there by %s" % (*place, case["on"]))]
         known = self.record(case).lines
         return [("dates", "it leads to %s, which was not on record by %s" % (self.names[line["id"]], case["on"]))
                 for at, line in here.items() if "lines" in lead and first <= at <= last and line["id"] not in known]
