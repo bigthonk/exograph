@@ -532,20 +532,28 @@ class Drill:
         return {"refs": repo / "refs", "state": repo / "state", "vault": top / "vault", "lock": top / "sync.lock"}[what].exists()
 
     def hold(self, process):
-        """Stops the process, waits until it stands still or has ended, and returns its status. On
-        macOS a stop now and then is never reported. It is then asked for again."""
+        """Stops the process, waits until it stands still or has ended, and returns its status."""
+        os.kill(process.pid, signal.SIGSTOP)
         until = time.monotonic() + DEADLINE
         while True:
-            os.kill(process.pid, signal.SIGSTOP)
-            again = time.monotonic() + 1
-            while time.monotonic() < again:
-                pid, status = os.waitpid(process.pid, os.WUNTRACED | os.WNOHANG)
-                if pid:
-                    return status
-                time.sleep(0.0001)
-            self.reached("process", process.pid, "was told to stop, and nothing came of it for a second, at", self.words())
+            pid, status = os.waitpid(process.pid, os.WUNTRACED | os.WNOHANG)
+            if pid:
+                return status
             require(time.monotonic() < until, "the program does not stand still, at", self.words())
-            os.kill(process.pid, signal.SIGCONT)
+            time.sleep(0.0001)
+
+    def end(self, process):
+        """Kills the process and waits until it is gone. macOS can lose a kill that comes right after
+        a stop, about once in 400: the process then stays as it is, and is told again."""
+        until = time.monotonic() + DEADLINE
+        while True:
+            process.kill()
+            try:
+                return process.wait(1)
+            except subprocess.TimeoutExpired:
+                self.reached("a kill was lost, and sent again")
+                require(time.monotonic() < until, "the program cannot be killed, at", self.words())
+                os.kill(process.pid, signal.SIGCONT)
 
     def stop_at(self, goal, process):
         """Lets the process run in short turns, looks at the files while it stands still, and kills
@@ -567,8 +575,7 @@ class Drill:
                         "the program ended by itself with", process.returncode, said())
                 return False
             if self.at(goal) or stamp.exists():
-                process.kill()
-                process.wait()
+                self.end(process)
                 return not stamp.exists()
             require(time.monotonic() < until, "the program is still, after", DEADLINE, "seconds,", said())
 
@@ -600,8 +607,7 @@ class Drill:
                 try:
                     stopped = self.stop_at(goal, process)
                 finally:
-                    process.kill()
-                    process.wait()
+                    self.end(process)
                     process.stdin.close()
             stages.append(self.words())
             self.reached("killed %s, for %s %d, in try %d: %s" % (
