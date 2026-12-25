@@ -368,6 +368,11 @@
     },
     {
       "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › the map, its key, a subgraph and the code map follow the theme (issue 705)",
+      "areas": ["graph", "accessibility"]
+    },
+    {
+      "file": "repositories.e2e.ts",
       "title": "exploring a repository on the Atlas › shows a person only the linked notes of vaults they read, and counts no other",
       "areas": ["access", "graph"]
     },

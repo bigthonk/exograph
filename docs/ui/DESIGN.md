@@ -252,6 +252,11 @@ and skeleton pulses become a static `--surface-3` fill. See section 10.
 | `--sea` | `#d7e3e8` | atlas water |
 | `--land` | `#f7f1e4` | vault island fill |
 | `--coast` | `#3d5c68` | island outline |
+| `--map` | `#ffffff` | paper of the Atlas map, a note's subgraph and the code map |
+| `--map-ground` | `#f8f8f8` | area of one vault on a map of several |
+| `--map-line` | `#c7c7c7` | decorative edges on the map: a vault's area, its controls |
+| `--map-ink` | `#141414` | marks, lines and names on the map |
+| `--map-ink-muted` | `#515151` | secondary text on the map |
 | `--vault-org` | `#3d5163` | org island ink |
 | `--vault-team` | `#0f5f56` | team island ink |
 | `--vault-person` | `#6b3d8f` | person island ink |
@@ -303,6 +308,11 @@ and skeleton pulses become a static `--surface-3` fill. See section 10.
 | `--sea` | `#0e1418` | atlas water |
 | `--land` | `#1a1814` | vault island fill |
 | `--coast` | `#8aa4ae` | island outline |
+| `--map` | `#101216` | paper of the Atlas map, a note's subgraph and the code map |
+| `--map-ground` | `#1a1d22` | area of one vault on a map of several |
+| `--map-line` | `#474c55` | decorative edges on the map: a vault's area, its controls |
+| `--map-ink` | `#eef0f4` | marks, lines and names on the map |
+| `--map-ink-muted` | `#b4bac4` | secondary text on the map |
 | `--vault-org` | `#9bb0c2` | org island ink |
 | `--vault-team` | `#5dcdc0` | team island ink |
 | `--vault-person` | `#d0a6ea` | person island ink |
@@ -315,8 +325,8 @@ and skeleton pulses become a static `--surface-3` fill. See section 10.
 | `--firing` | `#4fd0dc` | live call highlight |
 | `--hit` | `#f0b45a` | search hit |
 
-`--line` is decorative and is not required to meet 3:1. Every control whose
-boundary is the only cue uses `--line-control`.
+`--line` and `--map-line` are decorative and are not required to meet 3:1.
+Every control whose boundary is the only cue uses `--line-control`.
 
 ### 3.6 WCAG AA contrast, checked
 
@@ -384,6 +394,20 @@ Paired fills:
 | `vault-team` on `sea` | 5.75 | 9.68 |
 | `vault-person` on `sea` | 5.97 | 9.12 |
 | `vault-agent` on `sea` | 6.37 | 9.37 |
+| `map-ink` on `map` | 18.42 | 16.43 |
+| `map-ink` on `map-ground` | 17.35 | 14.81 |
+| `map-ink-muted` on `map` | 7.94 | 9.61 |
+| `map-ink-muted` on `map-ground` | 7.47 | 8.66 |
+| `vault-org` on `map` | 8.22 | 8.38 |
+| `vault-org` on `map-ground` | 7.74 | 7.55 |
+| `vault-team` on `map` | 7.52 | 9.78 |
+| `vault-team` on `map-ground` | 7.08 | 8.82 |
+| `vault-person` on `map` | 7.81 | 9.22 |
+| `vault-person` on `map-ground` | 7.35 | 8.31 |
+| `vault-agent` on `map` | 8.34 | 9.46 |
+| `vault-agent` on `map-ground` | 7.85 | 8.53 |
+| `map` on `map-ink` | 18.42 | 16.43 |
+| `map` on `map-ink-muted` | 7.94 | 9.61 |
 
 Vault names are text, so they are held to 4.5:1. Disabled controls keep
 `--fg-subtle` on `--surface-2` (5.95 light, 6.71 dark) and do not fade
@@ -417,6 +441,12 @@ Non-text, 3:1 minimum:
 | `firing` on `land` | 5.29 | 9.61 |
 | `firing` on `sea` | 4.55 | 10.06 |
 | `hit` on `land` | 5.83 | 9.61 |
+| `focus` on `map` | 7.90 | 8.54 |
+| `focus` on `map-ground` | 7.44 | 7.70 |
+| `drift-changed` on `map` | 6.56 | 10.16 |
+| `drift-changed` on `map-ground` | 6.18 | 9.16 |
+| `firing` on `map` | 5.96 | 10.17 |
+| `firing` on `map-ground` | 5.61 | 9.16 |
 
 Colour is never the only carrier of provenance, author kind or drift. Each
 has a glyph or a word as well (section 11).
@@ -631,9 +661,13 @@ focuses the search field; elsewhere it opens the palette.
 
 The atlas is the home view. It draws the caller's readable memory as a map:
 
-- A vault is an island. Fill `--land`, coast `--coast`, name in the vault
-  kind's ink (`--vault-org`, `--vault-team`, `--vault-person`,
-  `--vault-agent`).
+- The map is drawn in one ink, `--map-ink`, on plain paper, `--map`. Both
+  follow the theme, and so do the subgraph of a note and the code map. Marks
+  and edges differ by shape and stroke, not by colour. Only drift
+  (`--drift-changed`) and live firing (`--firing`) keep a colour of their own.
+- A vault is an island. Fill `--map-ground`, edge `--map-line`, name in the
+  vault kind's ink (`--vault-org`, `--vault-team`, `--vault-person`,
+  `--vault-agent`), which is the colour of its dot in the tree.
 - A top-level folder is a region inside the island, named in small
   capitals.
 - A derived note is a disc. Radius grows with the square root of its
@@ -650,17 +684,18 @@ The atlas is the home view. It draws the caller's readable memory as a map:
 
 Edges, drawn only when both ends are readable:
 
-| Kind | Stroke | Glyph at the note |
+| Kind | Stroke, in `--map-ink` | Glyph at the note |
 |---|---|---|
-| relation (`depends_on`, `owned_by`, …) | `--edge-relation`, 1.25px solid | the `snake_case` type on hover and on selection |
-| `src:` citation | `--edge-citation`, 1.25px dashed | quotation mark |
-| `code://` anchor | `--edge-anchor`, 1.5px solid, square end | angle brackets; a drift mark if drift is not `none` |
-| evidence (read-set) | `--edge-evidence`, 1px dotted | shown when a line is selected |
-| supersedes | `--edge-supersedes`, 1.5px solid, arrow end | arrow toward the replacement |
+| relation (`depends_on`, `owned_by`, …) | 1.25px solid | the `snake_case` type on hover and on selection |
+| `src:` citation | 1.25px dashed | quotation mark |
+| `code://` anchor | 1.5px solid, square end | angle brackets; a drift mark if drift is not `none` |
+| evidence (read-set) | 1px dotted | shown when a line is selected |
+| supersedes | 1.5px solid, arrow end | arrow toward the replacement |
 
-Citation glyph: a small quotation mark on the note disc, `--edge-citation`.
-Code glyph: angle brackets on the note disc, `--edge-anchor`. Both have
-accessible names (section 11).
+Citation glyph: a small quotation mark on the note disc. Code glyph: angle
+brackets on the note disc. Both are in `--map-ink` on the map, and in
+`--edge-citation` and `--edge-anchor` in the tree. Both have accessible names
+(section 11).
 
 Author and provenance on a zoomed-in line mark:
 

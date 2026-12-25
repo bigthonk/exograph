@@ -137,6 +137,30 @@ describe('the components', () => {
     expect(off).toEqual([]);
   });
 
+  it('take every colour from the token sheet (issue 705)', () => {
+    const styled = import.meta.glob<string>(
+      ['../**/*.{ts,tsx,css}', '!../**/*.test.{ts,tsx}', '!./tokens.css'],
+      { query: '?raw', import: 'default', eager: true },
+    );
+    const raw = [
+      // A hex, or a colour spelled as a function with its numbers.
+      /['"`:\s]#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})(?=['"`;\s])/gi,
+      /\b(?:rgba?|hsla?|oklch|oklab|hwb)\(/gi,
+      // A named colour as a whole value: `fill="white"`, `= 'white'`, `background: white`.
+      /(?:=\s*\{?|[(,?:]\s*)['"](?:white|black|gr[ae]y)['"]/gi,
+      /\b(?:color|background(?:-color)?|fill|stroke|outline|border|box-shadow)[a-z-]*:[^;{}'"]*\b(?:white|black|gr[ae]y)\b/gi,
+      // Tailwind's own colours. styles.css clears them, so such a class sets nothing.
+      /(?<![\w-])(?:bg|text|border|fill|stroke|ring|outline|divide|from|via|to|decoration|accent|caret|shadow)-(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+)\b/g,
+    ];
+    const found = Object.entries(styled).flatMap(([file, text]) => {
+      const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+      return raw.flatMap((r) => [...code.matchAll(r)].map((m) => `${file}: ${m[0].trim()}`));
+    });
+    expect(Object.keys(styled).length).toBeGreaterThan(100);
+    // What the canvas falls back to when the page has no token sheet.
+    expect(found).toEqual(["../atlas/render.ts: '#808080"]);
+  });
+
   it('use only the type scale, never an arbitrary size', () => {
     expect(files.filter(([, text]) => /\btext-\[\d/.test(text)).map(([file]) => file)).toEqual([]);
   });

@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import tokens from '../theme/tokens.css?raw';
 import { fitBounds, type Camera } from './camera';
 import { answerFromWorld, makeFixtureWorld, type FixtureWorld } from './fixture';
 import { noteKey, type Island } from './layout';
@@ -21,7 +22,7 @@ import {
   type LoadedVault,
   type Scene,
 } from './model';
-import { drawFrame, type Palette } from './render';
+import { drawFrame, readPalette, type Palette } from './render';
 import { RecordingPath, recordingContext, withPath2D } from './test-helpers';
 
 const VAULTS = ['org', 'team/platform', 'team/payments', 'person/ada', 'agent/cursor-ada'];
@@ -461,6 +462,7 @@ describe('the scene', () => {
 const PALETTE: Palette = {
   sea: '#d7e3e8',
   land: '#f7f1e4',
+  ground: '#f8f8f8',
   coast: '#3d5c68',
   vault: { org: '#3d5163', team: '#0f5f56', person: '#6b3d8f', agent: '#1e4f86' },
   fg: '#12141a',
@@ -519,6 +521,24 @@ describe('a painted frame', () => {
     expect(recorded.arcs()).toBe(0);
   });
 
+  it('writes each vault in the colour of its dot in the tree, and draws notes in the ink', () => {
+    const { scene } = sceneOf(1000);
+    const names = paint(scene, fitBounds(scene.world.bounds, viewport), state());
+    const inkOf = (text: string) =>
+      names.calls.find((c) => c.name === 'fillText' && c.args[0] === text)?.fill;
+    expect(VAULTS.map(inkOf)).toEqual(
+      (['org', 'team', 'team', 'person', 'agent'] as const).map((kind) => PALETTE.vault[kind]),
+    );
+    const island = scene.world.byId.get('person/ada') as Island;
+    const notes = paint(scene, { x: island.cx, y: island.cy, zoom: 1 }, state());
+    const discs = notes.calls.filter(
+      (c) => c.name === 'fill' && c.args[0] instanceof RecordingPath && c.args[0].count('arc') > 0,
+    );
+    expect(discs.map((c) => c.fill)).toContain(PALETTE.fg);
+    for (const kind of ['org', 'team', 'person', 'agent'] as const)
+      expect(discs.map((c) => c.fill)).not.toContain(PALETTE.vault[kind]);
+  });
+
   it('draws one disc per visible note when zoomed in', () => {
     const { scene } = sceneOf(1000);
     const island = scene.world.byId.get('org') as Island;
@@ -565,5 +585,24 @@ describe('a painted frame', () => {
     expect(inside.every((n) => alpha(n) === 1)).toBe(true);
     expect(outside.every((n) => (alpha(n) ?? 1) < 0.5)).toBe(true);
     expect(recorded.ctx.globalAlpha).toBe(1);
+  });
+});
+
+describe('the palette', () => {
+  it('takes every colour from the token sheet, so the map follows the theme (issue 705)', () => {
+    const page = document.createElement('div');
+    document.body.append(page);
+    const colours = () => {
+      return Object.entries<string | Record<string, string>>({ ...readPalette(page) })
+        .filter(([key]) => key !== 'font')
+        .flatMap(([, v]) => (typeof v === 'string' ? [v] : Object.values(v)));
+    };
+    // Each theme gives every token a value of its own, so a fixed colour would show.
+    for (const theme of ['light', 'dark']) {
+      for (const [, name] of tokens.matchAll(/^\s*--([a-z0-9-]+):/gm))
+        page.style.setProperty(`--${name ?? ''}`, `${theme} ${name ?? ''}`);
+      expect(colours().filter((c) => !c.startsWith(`${theme} `))).toEqual([]);
+    }
+    page.remove();
   });
 });

@@ -67,6 +67,83 @@ async function expectDefinition(page: Page) {
   await expect(page.getByText(KNOWN.body)).toBeVisible();
 }
 
+/** `--map` in each theme: what the map, a subgraph and the code map are drawn on. */
+const PAPER = { light: [255, 255, 255], dark: [16, 18, 22] };
+
+/** How far, per channel, `paper` is from the colour that most of `area` has on the screen. */
+async function offPaper(area: Locator, paper: number[]): Promise<number> {
+  const shot = await area.screenshot();
+  const most = await area.page().evaluate(
+    async (bytes) => {
+      const image = await createImageBitmap(
+        new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+      );
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('no 2D context');
+      ctx.drawImage(image, 0, 0);
+      const { data } = ctx.getImageData(0, 0, image.width, image.height);
+      const seen = new Map<number, number>();
+      for (let i = 0; i < data.length; i += 4) {
+        const colour = ((data[i] ?? 0) << 16) | ((data[i + 1] ?? 0) << 8) | (data[i + 2] ?? 0);
+        seen.set(colour, (seen.get(colour) ?? 0) + 1);
+      }
+      const [colour] = [...seen].sort((a, b) => b[1] - a[1])[0] ?? [0];
+      return [colour >> 16, (colour >> 8) & 255, colour & 255];
+    },
+    [...shot],
+  );
+  return Math.max(...most.map((v, i) => Math.abs(v - (paper[i] ?? 0))));
+}
+
+/**
+ * The texts of `area` below 4.5:1 against the background they are on. One with no opaque
+ * background inside `area` counts too: whatever lies under the area shows through it.
+ */
+function unreadable(area: Locator): Promise<string[]> {
+  return area.evaluate((box) => {
+    const ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('no 2D context');
+    const rgba = (colour: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = colour;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    const luminance = (colour: number[]) => {
+      const [r = 0, g = 0, b = 0] = colour.map((v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const out: string[] = [];
+    let texts = 0;
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const text = walker.currentNode.textContent?.trim();
+      const parent = walker.currentNode.parentElement;
+      if (!text || !parent?.checkVisibility()) continue;
+      texts += 1;
+      let under: Element | null = parent;
+      while (under && rgba(getComputedStyle(under).backgroundColor)[3] !== 255)
+        under = under === box ? null : under.parentElement;
+      if (!under) {
+        out.push(`${text}: nothing behind it`);
+        continue;
+      }
+      const style = getComputedStyle(parent);
+      const ink = parent instanceof SVGElement ? style.fill : style.color;
+      const [hi = 0, lo = 0] = [ink, getComputedStyle(under).backgroundColor]
+        .map((c) => luminance(rgba(c)))
+        .sort((a, b) => b - a);
+      const ratio = (hi + 0.05) / (lo + 0.05);
+      if (ratio < 4.5) out.push(`${text}: ${ratio.toFixed(2)}`);
+    }
+    return texts ? out : ['no text'];
+  });
+}
+
 async function findCode(page: Page, text: string) {
   const form = page.getByRole('search', { name: 'Find code' });
   await form.getByRole('searchbox').fill(text);
@@ -614,6 +691,64 @@ test.describe('exploring a repository on the Atlas', () => {
       await expect(hits.getByTitle(LEDGER).first()).toHaveText('ledger');
       await expect(hits.getByTitle(OLD).first()).toHaveText('archive/my-project');
       await expect(page.locator('body')).not.toContainText('home/ada');
+    });
+  });
+
+  test('the map, its key, a subgraph and the code map follow the theme (issue 705)', async ({
+    page,
+  }) => {
+    const root = bareRoot('theme', (at) => {
+      const commit = addRepository(at);
+      for (const vault of ['person/alice', 'team/platform']) {
+        write(
+          at,
+          `${vault}/pricing.md`,
+          `- [fact] Orders over ten items get a discount #stated (unsourced - a call) code://${TIDEPOOL}/${KNOWN.path}#${KNOWN.symbol}@${commit} (2026-12-01)`,
+        );
+      }
+    });
+    await serving(root, [ALICE], async (alice) => {
+      for (const [width, height] of [
+        [1440, 900],
+        [390, 844],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        for (const theme of ['light', 'dark'] as const) {
+          const where = (what: string) => `${what}, ${theme}, ${String(width)} pixels wide`;
+          const expectPaper = async (area: Locator, what: string) => {
+            // The subgraph lies over the map, and the two together may round to a neighbour.
+            const off = await offPaper(area, PAPER[theme]);
+            expect.soft(off, `the paper of ${where(what)}`).toBeLessThanOrEqual(2);
+          };
+          await page.emulateMedia({ colorScheme: theme });
+          await open(page, alice);
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          const key = page.getByRole('button', { name: 'Key', exact: true });
+          await key.click();
+          await expect(page.getByText('Note with observations')).toBeVisible();
+          const controls = key.locator('..');
+          expect.soft(await unreadable(controls), where('the controls and the key')).toEqual([]);
+          await expectAccessible(page, where('the open key'));
+          await expectPaper(page.getByTestId('atlas-canvas'), 'the map');
+
+          // On a phone the note's panel covers its subgraph.
+          if (width > 1100) {
+            await open(page, alice, place({ vault: 'person/alice', note: 'pricing.md' }));
+            await page.getByRole('button', { name: 'Subgraph', exact: true }).click();
+            const subgraph = page.getByRole('region', { name: 'Selected note connections' });
+            await expect(subgraph.getByRole('button', { name: 'Links 1' })).toBeVisible();
+            await expect(subgraph).toHaveCSS('--fade', '1');
+            await expectPaper(subgraph, 'the subgraph');
+          }
+
+          await open(page, alice, place({ repo: TIDEPOOL }));
+          const map = page.getByRole('region', { name: 'Code map' });
+          await expect(map.getByRole('button', { name: /^Explore src,/ })).toBeVisible();
+          expect.soft(await unreadable(map), where('the code map')).toEqual([]);
+          await expectAccessible(page, where('the code map'));
+          await expectPaper(map, 'the code map');
+        }
+      }
     });
   });
 
