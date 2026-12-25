@@ -57,8 +57,8 @@ const write = (vault: string, note = NOTE) => ({
   write: { vault, note, line_ids: ['58944434dae2'] },
 });
 
-// Readings are a second apart, as long as waitFor's entire timeout. Start waiting
-// for the answer on the map once the scheduled reading has begun.
+// Readings are at least a second apart. That gap can use up waitFor's entire
+// timeout, so wait for the scheduled reading before checking the map.
 function readAfter(change: () => void) {
   return new Promise<void>((resolve) => {
     const stop = subscribeMemoryReadings(() => {
