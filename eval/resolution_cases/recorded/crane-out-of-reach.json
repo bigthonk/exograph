@@ -1,0 +1,5 @@
+{"as": "person:omar", "paging": null, "responses": [
+{"args": {"as_of": "2026-04-01", "limit": 50, "query": "slipway crane", "scope": ["notes"], "verbosity": "detailed"}, "body": {"hits": [], "more": false, "vaults": ["org", "person/omar"]}, "ok": true, "tool": "search"},
+{"args": {"case_sensitive": true, "limit": 50, "mode": "regex", "query": "\u017f[Ll][Ii][Pp][Ww][Aa][Yy]", "scope": ["notes"], "verbosity": "detailed"}, "body": {"hits": [], "more": false, "vaults": ["org", "person/omar"]}, "ok": true, "tool": "search"},
+{"args": {"limit": 50, "query": "slipway crane", "scope": ["notes"], "verbosity": "detailed"}, "body": {"hits": [], "more": false, "vaults": ["org", "person/omar"]}, "ok": true, "tool": "search"}
+]}

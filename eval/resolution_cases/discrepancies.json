@@ -1,0 +1,7 @@
+[
+ {"case": "corrected-the-same-day",
+  "class": "dates",
+  "what": "ended of open-eight is {\"how\": \"withdrawn\", \"on\": \"2026-03-03\"}, expected {\"how\": \"replaced\", \"on\": \"2026-03-03\"}",
+  "seen": "2026-12-25, at 188423be6, with both servers",
+  "note": "The client picks the right line, and says of the earlier one that it was withdrawn. Its README keeps that word for a change withdrawn before its first day, and this one was replaced on its first day. docs/ui/DESIGN.md (Time) tells the two apart, and #648 corrected the same confusion in the UI. A test of the client pins the present wording (test_how_a_previous_line_ended), so its owner has to say which of the two is meant."}
+]
