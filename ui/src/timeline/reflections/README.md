@@ -44,7 +44,7 @@ owner's own call. What the server cut from a line is not known, and does not cou
 `valid`, and "Observed" the observation date. They are read by the rules of the
 [comparison](../README.md), and none is filled from another.
 
-**Disagreement.** A `[contradiction]` of a line on a card is shown until a `#stated` line replaces it
+**Disagreement.** A `[contradiction]` of a line on a card is shown until a `#stated` line that counts replaces it
 or its own dates are over. An objection to a line that was itself replaced stays: nothing records
 whether the replacement answers it.
 

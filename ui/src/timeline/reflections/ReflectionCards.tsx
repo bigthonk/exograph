@@ -247,7 +247,7 @@ function Disputes({ disputes }: { disputes: readonly Dispute[] }) {
       <p className="text-sm text-fg">
         This line contradicts {AGAINST[against]}.
         {entry.standing.state === 'replaced'
-          ? ' The line that replaces it is not a stated one, or was not read, so it settles nothing here.'
+          ? ' The line that replaces it is not a stated one with evidence, or was not read, so it settles nothing here.'
           : null}
       </p>
     </Line>
@@ -347,9 +347,8 @@ function lateText({ dates }: Entry): string | null {
 
 function rivalsText(count: number): string | null {
   if (count === 0) return null;
-  return count === 1
-    ? 'Another line replaces the earlier one too, and nothing read here settles which of them stands.'
-    : `${String(count)} other lines replace the earlier one too, and nothing read here settles which of them stands.`;
+  const others = count === 1 ? 'Another line replaces' : `${String(count)} other lines replace`;
+  return `${others} the earlier one too. This card does not work out which of them stands.`;
 }
 
 function Change({ card, viewer }: { card: ChangeCard; viewer: string | undefined }) {
@@ -485,6 +484,8 @@ function Prediction({ card }: { card: PredictionCard }) {
       </div>
       <Notes
         notes={[
+          card.unread &&
+            'A line that replaces a recorded outcome was not read, so something else may stand now.',
           verdicts && 'The verdict is the one the outcome line gives. Nothing here judges it.',
           vagueText(period),
           revisedText(prediction),

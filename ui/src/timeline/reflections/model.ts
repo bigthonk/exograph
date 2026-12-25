@@ -66,7 +66,7 @@ export interface ChangeCard {
   /** The place of the replacement, for the comparison's address. */
   afterLoc: NoteLoc;
   disputes: Dispute[];
-  /** How many other lines replace the earlier one too, with nothing to say which goes. */
+  /** How many other lines replace the earlier one too, whatever became of them. */
   rivals: number;
 }
 
@@ -112,6 +112,8 @@ export interface PredictionCard {
   outcomes: Outcome[];
   /** The one verdict given; `disagree` when two differ, null when none is given. */
   result: Verdict | 'disagree' | null;
+  /** A line that replaces an outcome shown, or one it stands for, was not read. */
+  unread: boolean;
   /** Outcome lines that are not counted. */
   aside: Aside[];
   disputes: Dispute[];
@@ -315,6 +317,11 @@ function sameWords(a: Entry, b: Entry): boolean {
   return plainText(a.raw) === plainText(b.raw);
 }
 
+/** A stated line with something behind it: the person whose own it is, or evidence. */
+function isStatement(entry: Entry): boolean {
+  return entry.line.provenance === 'stated' && (isOwnStatement(entry) || !unsupported(entry));
+}
+
 function whyWithheld(before: Entry, after: Entry): WithheldWhy | undefined {
   if (after.line.provenance !== 'stated') return 'after-not-stated';
   if (before.line.provenance !== 'stated') return 'before-not-stated';
@@ -403,22 +410,16 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
     return [...new Map(named.map((loc) => [keyOf(loc), loc])).values()];
   };
 
-  /**
-   * The stated lines that have replaced `entry` by today. An inference overrules nothing,
-   * and what a line that was not read does is not known.
-   */
-  const overrulers = (entry: Entry): Entry[] =>
-    entry.standing.state === 'replaced'
-      ? replacements(entry).flatMap((loc) => {
-          const by = byKey.get(keyOf(loc));
-          return by?.line.provenance === 'stated' && by.standing.state !== 'later' ? by : [];
-        })
-      : [];
-
-  // What contradicts a line and still stands: its own dates are not over, and no stated
-  // line has replaced it.
+  // What contradicts a line and still stands: its own dates are not over, and no line that
+  // counts has replaced it. An inference settles no disagreement, nor does a line without
+  // evidence or one that was not read.
   const settled = (entry: Entry) =>
-    entry.standing.state === 'ended' || overrulers(entry).length > 0;
+    entry.standing.state === 'ended' ||
+    (entry.standing.state === 'replaced' &&
+      replacements(entry).some((loc) => {
+        const by = byKey.get(keyOf(loc));
+        return by !== undefined && isStatement(by) && by.standing.state !== 'later';
+      }));
   const against = new Map<string, Entry[]>();
   for (const entry of all) {
     if (settled(entry)) continue;
@@ -439,32 +440,6 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
   }
   const disputesOf = (entry: Entry, side: Dispute['against']): Dispute[] =>
     (against.get(entry.key) ?? []).map((e) => ({ entry: e, against: side }));
-
-  /** The lines that stand today where `entry` stood: itself, unless stated lines replaced it. */
-  const standsFor = (entry: Entry, met = new Set<Entry>()): Entry[] => {
-    if (met.has(entry)) return [];
-    met.add(entry);
-    const by = overrulers(entry);
-    return by.length === 0 ? [entry] : by.flatMap((next) => standsFor(next, met));
-  };
-
-  /**
-   * How many other replacements of `before` lead to a line that stands beside what `after`
-   * leads to. Two that a later line replaced together lead to the same one, and do not
-   * compete. What one that was not read leads to is not known, so it counts.
-   */
-  const rivalsOf = (before: Entry, after: Entry, locs: readonly NoteLoc[]) => {
-    const own = new Set(standsFor(after));
-    return locs.filter((loc) => {
-      const other = byKey.get(keyOf(loc));
-      if (other === after) return false;
-      if (!other) return true;
-      const heads = standsFor(other).filter(
-        (e) => e.standing.state !== 'ended' && (e !== other || !whyWithheld(before, other)),
-      );
-      return heads.length > 0 && !heads.some((e) => own.has(e));
-    }).length;
-  };
 
   const changes: ChangeCard[] = [];
   const withheld: Withheld[] = [];
@@ -495,7 +470,7 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
         after,
         afterLoc,
         disputes: [...disputesOf(before, 'before'), ...disputesOf(after, 'after')],
-        rivals: rivalsOf(before, after, locs),
+        rivals: locs.length - 1,
       });
     }
   }
@@ -538,6 +513,7 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
     const made = madeOn(prediction);
     const period = periodOf(prediction);
     const outcomes = new Map<string, Outcome>();
+    let unread = false;
     const aside: Aside[] = [];
     const disputes = disputesOf(prediction, 'prediction');
     for (const first of told) {
@@ -549,6 +525,7 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
         if (why && !aside.some((a) => a.entry === entry)) aside.push({ entry, why });
         if (!made || !day || why) continue;
         for (const line of trail) {
+          unread ||= replacements(line).some((loc) => !byKey.has(keyOf(loc)));
           for (const dispute of disputesOf(line, 'outcome')) {
             const { entry: by } = dispute;
             if (disputes.some((d) => d.entry === by && d.against === 'outcome')) continue;
@@ -579,6 +556,7 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
       period,
       outcomes: list,
       result: verdicts.size > 1 ? 'disagree' : only,
+      unread,
       aside,
       disputes,
     });

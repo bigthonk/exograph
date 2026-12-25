@@ -283,6 +283,23 @@ describe('the words of a card', () => {
     screen.getByText('The lines read hold no replaced position and no prediction.');
   });
 
+  it('says that a correction of the outcome was not read', () => {
+    const by = [noteLoc('yard.md', C, 5), noteLoc('other.md', 'dddddddddddd', 3)];
+    showLines([
+      { id: A, text: text('[prediction] Rain', '2026-03-01') },
+      {
+        id: B,
+        text: text(`[outcome] fulfilled: x, for [[yard#^${A}]]`, '2026-07-02'),
+        record: { superseded_by: by },
+      },
+      {
+        id: C,
+        text: text(`[supersedes] not fulfilled: y, replaces [[yard#^${B}]]`, '2026-07-05'),
+      },
+    ]);
+    card(/recorded as not fulfilled/).getByText(/^A line that replaces a recorded outcome was not/);
+  });
+
   it('says that an outcome does not hold yet', () => {
     showLines([
       { id: A, text: text('[prediction] Rain', '2026-03-01') },

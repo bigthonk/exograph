@@ -186,46 +186,14 @@ describe('changes of position', () => {
     expect([none.changes, none.withheld]).toEqual([[], []]);
   });
 
-  it('counts the other lines that replace the same one', () => {
-    const other = {
+  it('counts every other line that replaces the same one', () => {
+    const other = (tag?: string) => ({
       id: C,
-      text: text(`[supersedes] Paint it green, replaces ${at(A)}`, '2026-03-02'),
-    };
-    const rivals = (...more: Made[]) => of([before, after(), ...more]).changes.map((c) => c.rivals);
-    expect(rivals(other)).toEqual([1, 1]);
-    // An inference does not compete, and a line that replaces both leaves no question.
-    expect(rivals({ ...other, text: other.text.replace('#stated', '#inferred') })).toEqual([0]);
-    const last = {
-      id: C,
-      text: text(`[supersedes] Green, replaces ${at(A)} and ${at(B)}`, '2026-03-02'),
-    };
-    expect(rivals(last)).toEqual([0, 0, 0]);
-    // Correcting one of the two leaves the other in question.
-    const darker = {
-      id: D,
-      text: text(`[supersedes] Dark green, replaces ${at(C)}`, '2026-04-02'),
-    };
-    const refined = of([before, after(), other, darker]).changes;
-    expect(refined.map((c) => [...ids([c.before, c.after]), c.rivals])).toEqual([
-      [C, D, 0],
-      [A, C, 1],
-      [A, B, 1],
-    ]);
-    // A correction of both, in two steps, leaves no question.
-    const both = { ...darker, text: darker.text.replace(at(C), `${at(C)} ${at(B)}`) };
-    expect(rivals(other, both)).toEqual([0, 0, 0, 0]);
-    // An inference that replaces one of the two decides nothing between them.
-    const guess = {
-      id: D,
-      text: text(`[supersedes] Yellow, replaces ${at(C)}`, '2026-04-02', '#inferred'),
-    };
-    expect(rivals(other, guess)).toEqual([1, 1]);
-    // A line that only repeats the earlier one takes nobody's side.
-    const same = {
-      id: C,
-      text: text(`[supersedes] Paint it red, replaces ${at(A)}`, '2026-03-02'),
-    };
-    expect(rivals(same)).toEqual([0]);
+      text: text(`[supersedes] Paint it green, replaces ${at(A)}`, '2026-03-02', tag),
+    });
+    const rivals = (more: Made) => of([before, after(), more]).changes.map((c) => c.rivals);
+    expect(rivals(other())).toEqual([1, 1]);
+    expect(rivals(other('#inferred'))).toEqual([1]);
   });
 
   it('shows each step of a chain, newest first, and that the middle was replaced', () => {
@@ -262,6 +230,8 @@ describe('changes of position', () => {
     // An agent's inference settles no disagreement, nor does a line that was not read.
     const guessed = { ...settled, text: settled.text.replace('#stated', '#inferred') };
     expect(of([before, after(), objection, guessed]).changes[0]?.disputes).toHaveLength(1);
+    const baseless = { ...settled, by: 'agent:scout', record: { sources: [] } };
+    expect(of([before, after(), objection, baseless]).changes[0]?.disputes).toHaveLength(1);
     const unread = { ...objection, record: { superseded_by: [noteLoc('other.md', D, 3)] } };
     expect(of([before, after(), unread]).changes[0]?.disputes).toHaveLength(1);
     const over = {
@@ -348,6 +318,12 @@ describe('predictions', () => {
     const [card] = of([prediction, outcome('fulfilled: rain'), fixed]).predictions;
     expect(card?.result).toBe('not');
     expect(ids(card?.outcomes.map((o) => o.entry) ?? [])).toEqual([C]);
+    expect(card?.unread).toBe(false);
+    const by = [noteLoc('yard.md', C, 5), noteLoc('other.md', D, 3)];
+    const partly = { ...outcome('fulfilled: rain'), record: { superseded_by: by } };
+    expect(of([prediction, partly, fixed]).predictions).toMatchObject([
+      { result: 'not', unread: true },
+    ]);
     // Until the correction starts, the first outcome stands.
     const later = {
       id: C,
