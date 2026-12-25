@@ -2,7 +2,6 @@
 """Serve the current-answer example as one opt-in, read-only MCP tool over stdio."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import datetime
 import json
 from pathlib import Path
@@ -109,23 +108,59 @@ def reject_constant(value):
     raise ValueError(value)
 
 
-def serve(launch, worker):
-    # Only resolutions queue. Keep pings responsive while a question retries reads.
-    output = threading.Lock()
-    slots = threading.BoundedSemaphore(8)
+class Resolutions:
+    """One worker. The insertion-ordered dict holds the active call and the queue."""
 
-    def send(reply):
+    def __init__(self, launch):
+        self.launch = launch
+        self.pending = {}
+        self.changed = threading.Condition()
+        self.output = threading.Lock()
+        self.closed = False
+
+    def send(self, reply):
         frame = json.dumps(reply).encode() + b"\n"
-        with output:
+        with self.output:
             sys.stdout.buffer.write(frame)
             sys.stdout.buffer.flush()
 
-    def answer(reply, args):
-        try:
-            send({**reply, "result": resolve(launch, args)})
-        finally:
-            slots.release()
+    def submit(self, ident, args):
+        with self.changed:
+            if ident in self.pending:
+                return error(-32600, "Duplicate request ID")
+            if len(self.pending) >= 8:
+                return error(-32000, "Too many pending resolutions")
+            self.pending[ident] = args
+            self.changed.notify()
+        return None
 
+    def cancel(self, params):
+        if isinstance(params, dict) and type(params.get("requestId")) in (int, str):
+            with self.changed:
+                self.pending.pop(params["requestId"], None)
+
+    def close(self):
+        with self.changed:
+            self.closed = True
+            self.changed.notify()
+
+    def run(self):
+        while True:
+            with self.changed:
+                self.changed.wait_for(lambda: self.pending or self.closed)
+                if not self.pending:
+                    return
+                ident, args = next(iter(self.pending.items()))
+            result = resolve(self.launch, args)
+            with self.changed:
+                # A cancelled active call can finish after a new call reused its ID.
+                if self.pending.get(ident) is not args:
+                    continue
+                del self.pending[ident]
+            self.send({"jsonrpc": "2.0", "id": ident, "result": result})
+
+
+def serve(calls):
     phase = "new"
     for line in sys.stdin.buffer:
         reply = {"jsonrpc": "2.0", "id": None}
@@ -142,19 +177,20 @@ def serve(launch, worker):
                 if (phase == "starting" and request["method"] == "notifications/initialized"
                         and isinstance(request.get("params", {}), dict)):
                     phase = "ready"
+                elif request["method"] == "notifications/cancelled":
+                    calls.cancel(request.get("params"))
                 continue  # Notifications never call tools or receive replies.
             else:
                 reply["id"] = request["id"]
                 response = dispatch(request, phase)
                 if response is None:
-                    if slots.acquire(blocking=False):
-                        worker.submit(answer, reply, request["params"]["arguments"])
+                    response = calls.submit(request["id"], request["params"]["arguments"])
+                    if response is None:
                         continue
-                    response = error(-32000, "Too many pending resolutions")
                 reply.update(response)
                 if request["method"] == "initialize" and "result" in reply:
                     phase = "starting"
-        send(reply)
+        calls.send(reply)
 
 
 def main():
@@ -169,8 +205,14 @@ def main():
     who = ["--as", args.actor]
     for identity in args.chain:
         who.extend(["--for", identity])
-    with ThreadPoolExecutor(max_workers=1) as worker:
-        serve((args.binary, args.root, who), worker)
+    calls = Resolutions((args.binary, args.root, who))
+    worker = threading.Thread(target=calls.run)
+    worker.start()
+    try:
+        serve(calls)
+    finally:
+        calls.close()
+        worker.join()
 
 
 if __name__ == "__main__":

@@ -45,9 +45,14 @@ def seed(source):
     # Hooks may set GIT_DIR, GIT_INDEX_FILE and other paths to the caller's checkout.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    hooks = source.parent / "empty-hooks"
+    hooks.mkdir()
+
     def git(*args):
         return subprocess.check_output(["git", "-c", "user.name=Test", "-c",
-                                        "user.email=test@example.test", *args],
+                                        "user.email=test@example.test", "-c",
+                                        f"core.hooksPath={hooks}", "-c", "core.fsmonitor=false", *args],
                                        cwd=repo, env=env, text=True).strip()
 
     git("init", "-q", "-b", "main")
@@ -61,7 +66,8 @@ def seed(source):
     git("commit", "--no-gpg-sign", "-qam", "Friday")
     git("clone", "-q", "--bare", ".", source / "mirrors/example.test/team/desk.git")
     with (source / "exograph.toml").open("a", encoding="utf-8") as config:
-        config.write('\n[agents.limited]\nkind = "ai"\nowner = "person:alice"\nceiling = ["org"]\n'
+        config.write('\n[agents.helper]\nkind = "ai"\nowner = "person:alice"\n'
+                     '\n[agents.limited]\nkind = "ai"\nowner = "person:alice"\nceiling = ["org"]\n'
                      '\n[[repo]]\nid = "example.test/team/desk"\n'
                      f'url = {json.dumps(str(repo), ensure_ascii=False)}\nrefs = ["main"]\n')
     (source / "vaults/org/desk.md").write_text(
@@ -104,6 +110,7 @@ class Resolve(unittest.TestCase):
         release = Path(work.name, "release")
         Path(work.name, "serve").write_text(
             "import os, time\n"
+            "with open('started', 'a') as f: f.write('x')\n"
             "for _ in range(500):\n"
             "    if os.path.exists('release'): break\n"
             "    time.sleep(0.01)\n", encoding="utf-8")
@@ -131,13 +138,19 @@ class Resolve(unittest.TestCase):
                 self.assertEqual((busy["id"], busy["error"]["code"]), (11, -32000))
                 self.assertEqual(json.loads(child.stdout.readline()),
                                  {"jsonrpc": "2.0", "id": 12, "result": {}})
+                send(method="notifications/cancelled", params={"requestId": 10})
+                send(id=13, method="tools/call", params=params)
+                send(id=14, method="ping")
+                self.assertEqual(json.loads(child.stdout.readline())["id"], 14)
                 release.touch()
-                for ident in range(3, 11):
+                for ident in (*range(3, 10), 13):
                     failed = json.loads(child.stdout.readline())
                     self.assertEqual(failed["id"], ident)
                     self.assertEqual(failed["result"]["structuredContent"]["state"], "unknown")
-                send(id=13, method="tools/call", params=params)
-                self.assertIn("result", json.loads(child.stdout.readline()))
+                send(id=15, method="tools/call", params=params)
+                self.assertEqual(json.loads(child.stdout.readline())["id"], 15)
+                # Eight accepted initially, one cancelled, two added. No hidden reads.
+                self.assertEqual(Path(work.name, "started").read_text(), "x" * 9)
             finally:
                 release.touch()
                 timeout.cancel()
@@ -254,9 +267,10 @@ class Resolve(unittest.TestCase):
         scout = ("--as", "agent:scout")
         limited = ("--as", "agent:limited", "--for", "person:alice")
         delegated = (*scout, "--for", "person:alice")
-        private = self.ask("cobalt", who=delegated, day="2026-12-10")
-        self.assertEqual(private["state"], "current")
-        self.assertIn("winter", private["current"][0]["quote"])
+        for who in (delegated, (*delegated, "--for", "agent:helper")):
+            private = self.ask("cobalt", who=who, day="2026-12-10")
+            self.assertEqual(private["state"], "current")
+            self.assertIn("winter", private["current"][0]["quote"])
         for who in (scout, limited, (*scout, "--for", "person:alice", "--for", "agent:limited")):
             self.assertEqual(self.ask("support rota", who=who, day="2026-12-10")["state"], "current")
             answer = self.ask("cobalt", who=who, day="2026-12-10")
@@ -270,6 +284,10 @@ class Resolve(unittest.TestCase):
         absent = self.ask("cobalt", who=BOB, day="2026-12-10", vault="person/nobody")
         a = self.ask("cobalt", day="2026-12-10")
         self.assertIn("winter", a["current"][0]["quote"])
+        self.assertEqual(self.ask("cobalt", vault="person/alice", day="2026-12-10"), a)
+        org = self.ask("cobalt", vault="org", day="2026-12-10")
+        self.assertEqual(org["state"], "unknown")
+        self.assertNotIn("winter", json.dumps(org))
         for scope in ({}, {"vault": "person/alice"}, {"project": "Ledger"}):
             b = self.ask("cobalt", who=BOB, day="2026-12-10", **scope)
             self.assertEqual(b["state"], "unknown")

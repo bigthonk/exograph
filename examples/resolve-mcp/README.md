@@ -93,6 +93,9 @@ file metadata and bounded reads. Incomplete reads or backend failures give
 `unknown`, without forwarding diagnostics in the tool result. Invalid arguments
 give a JSON-RPC error. Up to eight resolutions can be outstanding. They run
 one at a time while the server continues answering pings. Match replies by ID.
+Cancellation drops queued calls immediately. A read already in progress can
+finish, but its answer is discarded if the cancellation arrives before dispatch
+of the reply.
 
 The tests use temporary roots, a local Git mirror and two people with different
 visibility. They also ask [the pager question](../../eval/current/README.md)
