@@ -273,7 +273,7 @@ async function history(page: Page, alice: UiServer) {
   await expect(day).not.toHaveText(first);
   const axis = sheet.getByLabel('Read time by');
   await tabTo(page, sheet, axis);
-  await page.keyboard.press('ArrowDown');
+  await page.keyboard.type('When written down');
   await expect(axis).toHaveValue('knowledge');
   await button(sheet, 'Show').press('Enter');
   await expect(sheet).toContainText('It does not prove when the vault first held it');

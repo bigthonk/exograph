@@ -9,7 +9,7 @@ Both run locally and signed in to a shared server.
 ## Reproduce
 
 From the repository root with the [web prerequisites](../../CONTRIBUTING.md), use
-the portable Rust build. The narrower run below also measures the display at rest.
+the portable Rust build and Node 24. The display check imports TypeScript directly.
 
 ```sh
 (cd ui && npm ci && npx playwright install chromium-headless-shell && npm run build)
