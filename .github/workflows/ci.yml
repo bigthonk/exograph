@@ -8,6 +8,13 @@ on:
   # file, with this trigger, is on the default branch.
   workflow_dispatch:
 
+# A newer push to the same pull request cancels that pull request's older run, so
+# superseded runs stop waiting for a runner. Pushes to main and manual runs each get
+# their own group (the run id), so they never wait behind or cancel one another.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
