@@ -20,8 +20,10 @@ import { AtlasIcon, SearchIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { ServerError } from '../components/RetryLater';
 import { EmptyState, LoadingState } from '../components/states';
+import { useLocalDay } from '../briefing/rediscovery/day';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { CodeReader } from './CodeReader';
+import { hitsDay } from './filters';
 import { HitRow } from './HitRow';
 import {
   DEFAULT_SCOPES,
@@ -84,6 +86,9 @@ export default function SearchPage() {
   const searching = hasSearch(state) && state.q.trim().length > 0;
   const search = useFacetedSearch(searching ? state : null, arrival?.place?.pages || null, visit);
   const hits = search.hits;
+  // Which lines still hold changes at midnight, with the results open.
+  useLocalDay();
+  const day = hitsDay(hits, state.as_of);
   const names = useNamesAmongAll(
     useMemo(
       () => repositoriesIn(hits, search.result, opened?.loc ?? null),
@@ -418,6 +423,7 @@ export default function SearchPage() {
                 query={state.q}
                 mode={state.mode}
                 asOf={state.as_of}
+                day={day}
                 active={index === selected}
                 id={`${listId}-${String(index)}`}
                 names={names}

@@ -3,8 +3,16 @@
 // Pure functions, no React. Each sentence restates a field of the record and stops there:
 // none of them says why the writer wrote the line, because no field does.
 
-import type { Author, NoteLoc, ObsLine, Provenance } from '../api/generated';
-import { identityName, isPerson, parseLine, replacedCount, type DriftState } from './model';
+import type { Author, ObsLine, Provenance } from '../api/generated';
+import {
+  identityName,
+  isPerson,
+  parseLine,
+  replacedCount,
+  type DriftState,
+  type KnownOfLine,
+  type ReplacedFields,
+} from './model';
 
 type Writer = Pick<Author, 'actor' | 'chain' | 'kind' | 'origin'>;
 
@@ -146,11 +154,7 @@ export interface Standing {
   text: string;
 }
 
-/** What is known of a line besides its record: its text, and when lines of its note start. */
-interface Known {
-  raw?: string | undefined;
-  startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
-}
+type Known = KnownOfLine;
 
 /**
  * The first day a newer line replaces `line`, where it is known. `valid.to` is that day
@@ -158,7 +162,7 @@ interface Known {
  * `latest` when another replacement, whose start is not known, may have come sooner.
  */
 export function replacementStart(
-  line: Pick<ObsLine, 'valid' | 'superseded_by'>,
+  line: ReplacedFields,
   { raw, startOf }: Known,
 ): { day: string; latest: boolean } | undefined {
   const by = line.superseded_by ?? [];
@@ -170,6 +174,18 @@ export function replacementStart(
   }
   const starts = by.flatMap((loc) => startOf?.(loc) ?? []).sort();
   return starts[0] ? { day: starts[0], latest: starts.length < by.length } : undefined;
+}
+
+/**
+ * The first day a newer line replaces `line`, while none has by `day`: the line still holds
+ * until then. Undefined when nothing replaces it, and when something already has.
+ */
+export function replacedLater(
+  line: ReplacedFields,
+  day: string,
+  known: Known = {},
+): string | undefined {
+  return replacedCount(line, day, known) > 0 ? undefined : replacementStart(line, known)?.day;
 }
 
 /**

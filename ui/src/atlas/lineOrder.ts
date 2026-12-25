@@ -7,7 +7,7 @@ import type { ShownLine } from './NoteLines';
 /**
  * `lines` with those that hold on `day` first, then those that start later, then those
  * replaced or ended by then; in the order of the file within each. A line replaced only
- * after `day` still holds, though the list marks it as superseded when it shows now.
+ * after `day` still holds.
  * `startOf` tells when a line of the note starts to hold.
  */
 export function currentFirst(

@@ -5,6 +5,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { Link } from 'react-router';
 
+import type { NoteLoc } from '../../api/generated';
+import { useLocalDay } from '../../briefing/rediscovery/day';
 import { Button } from '../../components/Button';
 import {
   AuthorChip,
@@ -14,10 +16,13 @@ import {
   ProvenanceChip,
   SupersededMark,
   codeReaderHref,
+  currentDay,
   describeAnchor,
   inspectHref,
   inspectLineHref,
   lineBody,
+  replacedLater,
+  replacementsOn,
   textParts,
 } from '../../provenance';
 import type { SearchState } from '../../search/grammar';
@@ -185,6 +190,8 @@ function Row({
   onFollow: (key: string) => void;
 }) {
   const open = node.key === selected;
+  useLocalDay();
+  const today = asOf === null ? currentDay(answer.written) : null;
   const connections = connectionsOf(answer, node.key);
   const rest = answer.rest[node.key];
   const cites = connections.filter((c) => c.edge.kind === 'citation').length;
@@ -238,7 +245,7 @@ function Row({
             <ul aria-label="Matching lines" className="flex flex-col gap-3">
               {node.lines.map((line, i) => (
                 <li key={line.id ?? i}>
-                  <Excerpt line={line} state={state} />
+                  <Excerpt line={line} state={state} today={today} />
                 </li>
               ))}
             </ul>
@@ -337,10 +344,29 @@ function Mark({ kind }: { kind: NodeKind }) {
   );
 }
 
-function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
+function Excerpt({
+  line,
+  state,
+  today,
+}: {
+  line: MatchLine;
+  state: SearchState;
+  /** Null on the map of a past day: the reader kept only what had replaced the line by then. */
+  today: string | null;
+}) {
   // The words, without the tokens the chips below repeat.
   const text = line.line ? lineBody(line.raw) || line.raw : line.raw;
-  const replacement = linkedReplacement(line);
+  const record = { valid: line.line?.valid, superseded_by: line.replacements };
+  const known = {
+    raw: line.raw,
+    startOf: (loc: NoteLoc) => line.starts?.[line.replacements.indexOf(loc)],
+  };
+  const replacements =
+    today === null
+      ? line.replacements
+      : replacementsOn(record, today, known).flatMap(({ loc, started }) => (started ? loc : []));
+  const later = today === null ? undefined : replacedLater(record, today, known);
+  const replacement = linkedReplacement({ ...line, replacements });
   return (
     <>
       <p className="font-mono text-mono break-words text-fg">
@@ -371,11 +397,11 @@ function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
       </p>
       {line.line || line.replacements.length > 0 ? (
         <span className="mt-1 flex flex-wrap items-center gap-2">
-          {line.replacements.length > 0 ? (
+          {replacements.length > 0 ? (
             line.cut ? (
               <SupersededMark />
             ) : (
-              <SupersededMark count={line.replacements.length} />
+              <SupersededMark count={replacements.length} />
             )
           ) : null}
           {line.line ? (
@@ -386,6 +412,9 @@ function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
                 <span className="text-sm text-fg-muted">{line.line.date}</span>
               ) : null}
             </>
+          ) : null}
+          {later ? (
+            <span className="text-sm text-fg-muted">{`Will be replaced from ${later}`}</span>
           ) : null}
           {replacement ? (
             <Link

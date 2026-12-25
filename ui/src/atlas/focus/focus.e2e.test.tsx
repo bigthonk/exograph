@@ -4,7 +4,7 @@
 
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
 import type { Session, SymbolInfo } from '../../api/generated';
@@ -177,6 +177,48 @@ describe('replaced lines on the map', () => {
     });
     await screen.findByRole('alert', {}, PATIENT);
     expect(screen.queryByRole('link', { name: /Open replacement/ })).toBeNull();
+  });
+
+  it('leaves a match unmarked until its replacement starts, and gives the day', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout'],
+      now: new Date(2027, 0, 13, 23, 58),
+      shouldAdvanceTime: true,
+    });
+    try {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      const { memory } = open('/atlas?q=Monday', [
+        {
+          ...orchid,
+          lines: [
+            // Its own end is not the day it is replaced: the note, read whole, has that day.
+            {
+              text: '@effective[2026-10-01,2027-03-01) Orchid opens on Monday.',
+              from: '2026-10-01',
+              to: '2027-03-01',
+              replacedBy: [{ index: 1 }],
+            },
+            { text: 'Orchid opens on Tuesday.', from: '2027-01-14' },
+          ],
+        },
+      ]);
+      await section(/^Matching notes/);
+      await user.click(row(/^Orchid/));
+      const lines = screen.getByRole('list', { name: 'Matching lines' });
+      expect(lines).not.toHaveTextContent('superseded');
+      expect(within(lines).getByText('Will be replaced from 2027-01-14')).toBeVisible();
+      expect(within(lines).queryByRole('link')).toBeNull();
+      const calls = memory.calls.length;
+      act(() => {
+        vi.advanceTimersByTime(3 * 60_000);
+      });
+      expect(within(lines).getByText('superseded')).toBeVisible();
+      expect(within(lines).getByRole('link', { name: /^Open replacement/ })).toBeVisible();
+      expect(lines).not.toHaveTextContent('Will be replaced');
+      expect(memory.calls).toHaveLength(calls);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the line current before its replacement starts', async () => {

@@ -6,8 +6,10 @@
 // dropped here, as the graph's own edges are.
 
 import type { CodeLoc, CommitLoc, Link, LinkEnd, NoteLoc } from '../api/generated';
+import { replacementsOn } from '../provenance';
 import { noteKey, type PlacedNote, type Reef, type ShelfCell } from './layout';
 import type { Scene, SceneEdge } from './model';
+import type { ShownLine } from './NoteLines';
 
 function isNote(end: LinkEnd): end is NoteLoc {
   return 'note' in end;
@@ -99,6 +101,33 @@ export function supersedesAt(
         ? -1
         : 1;
   return { edges: [...edges.values()], items: [...items.values()].sort(order) };
+}
+
+/**
+ * Whether a listed replacement of a line in `lines` starts only after `day`, and from when if
+ * that is known. The `links` answer has no dates; the line replaced has its own.
+ */
+export function replacedLaterThan(
+  item: Replacement,
+  lines: readonly ShownLine[],
+  day: string,
+  startOf: (loc: NoteLoc) => string | undefined,
+): { from: string | undefined } | undefined {
+  if (item.direction !== 'replaced_by' || item.lineId === undefined) return undefined;
+  const found = lines.flatMap(({ line, raw }) =>
+    replacementsOn(line, day, { raw, startOf }).filter(
+      ({ loc }) =>
+        loc.vault === item.vault && loc.note === item.note && loc.line_id === item.lineId,
+    ),
+  );
+  // It starts on one day, whichever of the lines it replaces tells it.
+  if (found.length === 0 || found.some(({ started }) => started)) return undefined;
+  return { from: found.find(({ from }) => from !== undefined)?.from };
+}
+
+/** What stands before a replacement that starts later: the line it replaces still holds. */
+export function replacedLaterBy(from: string | undefined): string {
+  return `Will be replaced ${from ? `from ${from}` : 'on a later day'} by`;
 }
 
 /** What a line's author had read, as the panel lists it. */

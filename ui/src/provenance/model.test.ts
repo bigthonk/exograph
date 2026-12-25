@@ -16,6 +16,7 @@ import {
   holdsOn,
   isNoteDate,
   replacedCount,
+  replacementsOn,
   identityName,
   inspectHref,
   inspectLineHref,
@@ -338,6 +339,32 @@ describe('the shared rules', () => {
     expect(replacedCount(ended, '2026-08-01', { raw: effective })).toBe(1);
     expect(replacedCount(line, '2026-11-27')).toBe(1);
     expect(replacedCount({ valid: { from: '2026-01-01' } }, '2030-01-01')).toBe(0);
+  });
+
+  it('tells which replacements have started, and gives a day only to the one it is known of', () => {
+    const [a, b] = [noteLoc(10, 'a1b2c3d4e5f6'), noteLoc(11, 'b1b2c3d4e5f6')];
+    const line = { superseded_by: [a], valid: { from: '2026-12-01', to: '2027-01-14' } };
+    const raw = '- [decision] X #stated (2026-12-01)';
+    expect(replacementsOn(line, '2027-01-13', { raw })).toEqual([
+      { loc: a, started: false, from: '2027-01-14' },
+    ]);
+    expect(replacementsOn(line, '2027-01-14', { raw })[0]?.started).toBe(true);
+    // The end of the line is the start of the first of two: which one that is, is not known.
+    const two = { ...line, superseded_by: [a, b] };
+    expect(replacementsOn(two, '2026-12-25', { raw })).toEqual([
+      { loc: a, started: false, from: undefined },
+      { loc: b, started: false, from: undefined },
+    ]);
+    const startOf = (loc: { line_id?: string }) =>
+      loc.line_id === a.line_id ? '2026-12-20' : '2027-01-14';
+    expect(replacementsOn(two, '2026-12-25', { raw, startOf })).toEqual([
+      { loc: a, started: true, from: '2026-12-20' },
+      { loc: b, started: false, from: '2027-01-14' },
+    ]);
+    // Neither a day nor a start: the replacement counts.
+    expect(replacementsOn(line, undefined, { raw })[0]?.started).toBe(true);
+    expect(replacementsOn(line, '2026-12-25')[0]?.started).toBe(true);
+    expect(replacementsOn({}, '2026-12-25')).toEqual([]);
   });
 
   it('finds anchors as the server does: the last commit marker, never glued to a word', () => {

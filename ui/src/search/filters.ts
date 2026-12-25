@@ -2,6 +2,9 @@
 // drift or defect argument; the page asks for notes at detailed and filters here.
 
 import type { Hit, NoteLoc } from '../api/generated';
+import { asOfDay } from '../atlas/day';
+import { replacedCount } from '../provenance/model';
+import { currentDay, replacedLater } from '../provenance/plain';
 import { hasClientFilter, type SearchState } from './grammar';
 
 function isNoteHit(hit: Hit): boolean {
@@ -26,7 +29,33 @@ export function hitReplacements(hit: Hit): NoteLoc[] {
   return by.length >= onLine.length ? by : onLine;
 }
 
-/** Search facets reflect the recorded replacements. A dated view can mark fewer of them. */
+/**
+ * The day a list of hits is marked for: that of `asOf`, or today when it is empty. Undefined
+ * when `asOf` names a commit, whose day is not known here.
+ */
+export function hitsDay(hits: readonly Hit[], asOf: string): string | undefined {
+  if (asOf !== '') return asOfDay(asOf) ?? undefined;
+  return currentDay(hits.map((hit) => hit.line?.written));
+}
+
+/**
+ * Whether the line of a hit had been replaced by `day` (`hitsDay`), and if not, the first
+ * day it will be. A hit does not say when its replacement starts. The end of its line does,
+ * unless that end is the line's own: then the replacement counts as started.
+ */
+export function hitReplaced(
+  hit: Hit,
+  day: string | undefined,
+): { superseded: boolean; later: string | undefined } {
+  const line = { valid: hit.line?.valid, superseded_by: hitReplacements(hit) };
+  const known = { raw: hit.text?.[0] };
+  return {
+    superseded: replacedCount(line, day, known) > 0,
+    later: day === undefined ? undefined : replacedLater(line, day, known),
+  };
+}
+
+/** The filter follows the recorded replacements, those still to come as well. */
 function isSuperseded(hit: Hit): boolean {
   return hitReplacements(hit).length > 0;
 }

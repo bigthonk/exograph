@@ -58,6 +58,8 @@ export interface MatchLine {
   raw: string;
   line: ObsLine | undefined;
   replacements: NoteLoc[];
+  /** From when each of them holds, in the same order, where its line was read. */
+  starts?: Array<string | undefined>;
   /** The byte cap may have removed other replacements. */
   cut: boolean;
 }
@@ -124,6 +126,8 @@ export interface FocusAnswer {
   vaults: string[];
   /** Those of the matching notes found so far, shown or not. */
   matchVaults: string[];
+  /** The days the lines read were written on, as their stamps say (`currentDay`). */
+  written: string[];
   /** Nothing is missing that the server did not give: no failed call, no part left out. */
   whole: boolean;
   /** The connected nodes shown, in order, each with the match it was asked for of, if any. */
@@ -654,6 +658,13 @@ class Reading {
           : null,
       vaults: [...new Set(this.pages.flatMap((page) => page.vaults ?? []))],
       matchVaults: [...new Set([...this.matches.values()].map((match) => match.vault))],
+      written: [
+        ...new Set(
+          [...this.reads.values()].flatMap((read) =>
+            (read.lines ?? []).flatMap((line) => line.written ?? []),
+          ),
+        ),
+      ],
       whole:
         failed.size === 0 &&
         this.cutShort().length === 0 &&
@@ -805,9 +816,11 @@ class Reading {
       path: match.path,
       anchor: null,
       drift: null,
+      // Now, which replacements have started is told when the lines are shown: the day may
+      // change while they are.
       lines:
         day === null
-          ? match.lines
+          ? match.lines.map((line) => ({ ...line, starts: line.replacements.map(startOf) }))
           : match.lines.map((matchLine) => ({
               ...matchLine,
               replacements: matchLine.replacements.filter(

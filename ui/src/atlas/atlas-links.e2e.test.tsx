@@ -2,7 +2,7 @@
 // lines, what a selected line's author had read ("Had read"), its [supersedes] steps
 // both ways, and the folders of a vault past the 2,000-note cap.
 
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -722,7 +722,7 @@ describe('a selected note beside the atlas', () => {
   });
 });
 
-describe('the day the lines are ordered for', () => {
+describe('the day the lines are ordered and marked for', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -751,13 +751,100 @@ describe('the day the lines are ordered for', () => {
     renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
     // The correction starts tomorrow, so today's line is still the one to read.
     expect(await days()).toEqual(['30 days', '45 days']);
+    const list = screen.getByRole('listbox', { name: `Lines of ${first.title}` });
+    const marks = () => list.querySelectorAll('[data-mark="superseded"], .line-through').length;
+    expect(marks()).toBe(0);
     const reads = () => client.toolCalls.filter(([tool]) => tool === 'read').length;
     const before = reads();
     act(() => {
       vi.advanceTimersByTime(3 * 60_000);
     });
     expect(await days()).toEqual(['45 days', '30 days']);
+    expect(marks()).toBe(2);
     expect(reads()).toBe(before);
+  });
+
+  it('gives the day of a replacement still to come, and calls nothing superseded', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 25, 12) });
+    // The map counts what is recorded, whatever its date.
+    const counted = structuredClone(world);
+    const note = counted.vaults
+      .find((v) => v.id === 'eng')
+      ?.notes.find((n) => n.path === first.path);
+    must(note).superseded = 1;
+    const client = withTools(graphClient({ world: counted }), {
+      read: moved(),
+      links: () => ({ more: false, edges: [] }),
+    });
+    const router = renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
+    const panel = await screen.findByRole('complementary', { name: first.title });
+    expect(await days()).toEqual(['30 days', '45 days']);
+    expect(panel).not.toHaveTextContent('superseded');
+    const line = `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`;
+    await act(() => router.navigate(line));
+    const focus = await screen.findByRole('region', { name: 'Decision focus' });
+    expect(focus).toHaveTextContent('Current 2026-12-01 until 2026-12-26');
+    expect(within(focus).getByText('Will be replaced from 2026-12-26 by')).toBeVisible();
+    expect(within(focus).queryByText('Replaced by')).toBeNull();
+    expect(focus).toHaveTextContent('The window becomes 45 days');
+    expect(screen.getByRole('status', { name: 'Line selection' })).toHaveTextContent(
+      /^Decision details below\. Will be replaced from 2026-12-26\.$/,
+    );
+    expect(panel).not.toHaveTextContent('superseded');
+  });
+
+  it('shows the replacement that holds before one still to come', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 25, 12) });
+    const [old, , now] = READ.lines ?? [];
+    const coming = { ...must(now), loc: at(first.path, 11, 'cccccccccccc') };
+    const client = withTools(graphClient({ world }), {
+      read: {
+        ...READ,
+        lines: [
+          {
+            ...must(old),
+            valid: { from: '2026-11-01', to: '2026-11-28' },
+            superseded_by: [coming.loc, must(now).loc],
+          },
+          { ...must(now), valid: { from: '2026-11-28' } },
+          { ...coming, valid: { from: '2027-01-14' } },
+        ],
+      },
+    });
+    const user = userEvent.setup();
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`);
+    const focus = await screen.findByRole('region', { name: 'Decision focus' });
+    expect(within(focus).getByText('Replaced by')).toBeVisible();
+    expect(within(focus).getByText('superseded')).toBeVisible();
+    const choose = within(focus).getByRole('combobox', { name: 'Replacement' });
+    expect(choose).toHaveDisplayValue(/^2 of 2/);
+    await user.selectOptions(choose, '0');
+    expect(within(focus).getByText('Will be replaced from 2027-01-14 by')).toBeVisible();
+  });
+
+  it('says the same of a replacement in another note, also where that note is listed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 25, 12) });
+    const by = at(second.path, 12, 'eeeeeeeeeeee');
+    const old = { ...must(today), superseded_by: [by] };
+    const show = (to: string) => {
+      const client = withTools(graphClient({ world }), {
+        read: { ...READ, lines: [{ ...old, valid: { from: '2026-12-01', to } }] },
+      });
+      return renderApp(
+        client,
+        `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`,
+      );
+    };
+    show('2027-01-14');
+    const focus = await screen.findByRole('region', { name: 'Decision focus' });
+    expect(within(focus).getByText('Will be replaced from 2027-01-14 by')).toBeVisible();
+    const listed = await screen.findByRole('region', { name: 'Replacements' });
+    expect(listed).toHaveTextContent('Will be replaced from 2027-01-14 by#eeeeeeeeeeee');
+    cleanup();
+    show('2026-12-25');
+    expect(await screen.findByRole('region', { name: 'Replacements' })).toHaveTextContent(
+      'Replaced by#eeeeeeeeeeee',
+    );
   });
 
   it('is the server’s where it is a day ahead of the reader', async () => {

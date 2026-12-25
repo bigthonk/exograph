@@ -30,6 +30,11 @@ export interface NotePanelProps {
   lineMarks: readonly LineMark[] | null;
   /** Drift of the note's anchors, from its lines, when read. */
   drift: ReadonlyArray<'changed' | 'gone' | 'unresolved'>;
+  /**
+   * Lines replaced by the day shown, once all of them were read. Until then the map's own
+   * count stands, which has the replacements still to come as well.
+   */
+  superseded?: number | undefined;
   neighbourhood: boolean;
   onOpen: () => void;
   onNeighbourhood: () => void;
@@ -79,6 +84,7 @@ export function NotePanel(props: NotePanelProps) {
   const { note: placed, asOf } = props;
   const note = placed.note;
   const lines = shownLines(note, asOf);
+  const superseded = props.superseded ?? note.superseded;
   const writesOff = asOf !== null;
   const reason = writesOff
     ? 'Writes are off while the map shows a past date. Return to Now to write.'
@@ -189,7 +195,7 @@ export function NotePanel(props: NotePanelProps) {
           ) : null}
           {note.cites ||
           note.anchored ||
-          note.superseded > 0 ||
+          superseded > 0 ||
           props.drift.length > 0 ||
           note.drifted > 0 ? (
             <Row label="Marks">
@@ -215,9 +221,9 @@ export function NotePanel(props: NotePanelProps) {
                       : `${String(note.drifted)} code anchors changed, are gone or are unresolved`}
                   </Mark>
                 ) : null}
-                {note.superseded > 0 ? (
+                {superseded > 0 ? (
                   <Mark glyph={<SupersededGlyph className="text-edge-supersedes" />}>
-                    {note.superseded} superseded {note.superseded === 1 ? 'line' : 'lines'}
+                    {superseded} superseded {superseded === 1 ? 'line' : 'lines'}
                   </Mark>
                 ) : null}
               </ul>

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Author, NoteLoc } from '../api/generated';
 import {
   currentDay,
+  replacedLater,
   currentSentence,
   currentText,
   driftText,
@@ -382,5 +383,35 @@ describe('where evidence points', () => {
     expect(locatorText('2026-11-28')).toBe('dated 2026-11-28');
     expect(driftText('unresolved')).toMatch(/not available here/);
     expect(driftText('gone')).toMatch(/no longer exists/);
+  });
+});
+
+describe('replacedLater', () => {
+  const by = (id: string) => ({ vault: 'org', note: 'a.md', checksum: 'x', line_id: id });
+  const raw = '- [decision] X #stated';
+  const line = { valid: { from: '2026-12-01', to: '2027-01-14' }, superseded_by: [by('a')] };
+
+  it('is the first day a line will be replaced, until that day', () => {
+    expect(replacedLater(line, '2026-12-25', { raw })).toBe('2027-01-14');
+    expect(replacedLater(line, '2027-01-13', { raw })).toBe('2027-01-14');
+    expect(replacedLater(line, '2027-01-14', { raw })).toBeUndefined();
+    expect(replacedLater({ valid: line.valid }, '2026-12-25', { raw })).toBeUndefined();
+  });
+
+  it('is not the end the line has of its own', () => {
+    const own = '- [decision] @effective[2026-12-01,2027-01-14) X #stated';
+    // Whether it was replaced already is not known, so no later day is claimed.
+    expect(replacedLater(line, '2026-12-25', { raw: own })).toBeUndefined();
+    const startOf = () => '2027-01-02';
+    expect(replacedLater(line, '2026-12-25', { raw: own, startOf })).toBe('2027-01-02');
+  });
+
+  it('is undefined once one of several has started', () => {
+    const valid = { from: '2026-12-01', to: '2026-12-20' };
+    const two = { valid, superseded_by: [by('a'), by('b')] };
+    const starts: Record<string, string> = { a: '2026-12-20', b: '2027-01-14' };
+    const startOf = (loc: { line_id?: string }) => starts[loc.line_id ?? ''];
+    expect(replacedLater(two, '2026-12-19', { raw, startOf })).toBe('2026-12-20');
+    expect(replacedLater(two, '2026-12-25', { raw, startOf })).toBeUndefined();
   });
 });

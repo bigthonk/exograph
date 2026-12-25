@@ -14,6 +14,7 @@ import {
   ProvenanceChip,
   SupersededMark,
   replacedCount,
+  replacementsOn,
   codeReaderHref,
   describeAnchor,
   defectReason,
@@ -24,6 +25,7 @@ import {
 import { currentSentence } from '../provenance/plain';
 import { useRepositoryNames } from './code/names';
 import { decisionText } from './decisionText';
+import { replacedLaterBy } from './links';
 import type { ShownLine } from './NoteLines';
 import type { SceneEdge } from './model';
 
@@ -34,7 +36,8 @@ interface FocusProps {
   /** Only lines visible on the chosen day. */
   lines: readonly ShownLine[];
   asOf: string | null;
-  lineDay?: string | null;
+  /** The day the lines are marked for: that of `asOf`, or today for now. */
+  lineDay: string;
   startOf?: (loc: NoteLoc) => string | undefined;
   relations: readonly SceneEdge[];
   partial?: 'vault' | 'other-vaults' | undefined;
@@ -112,7 +115,7 @@ function Fact({
   start,
 }: {
   item: ShownLine;
-  lineDay?: string | null | undefined;
+  lineDay: string;
   startOf?: FocusProps['startOf'];
   asOf: string | null;
   sample: FocusProps['sample'];
@@ -123,7 +126,7 @@ function Fact({
   const names = useRepositoryNames();
   const day = asOf ?? undefined;
   const defect = defectReason(line);
-  const count = replacedCount(line, lineDay ?? day, { raw, startOf });
+  const count = replacedCount(line, lineDay, { raw, startOf });
   const dated = line.valid !== undefined || Boolean(line.written) || Boolean(line.date);
   return (
     <div className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
@@ -205,7 +208,7 @@ function Fact({
 
 // For a different note, or a line beyond the first read, request just its span.
 // Check the identity again in case the file changed under the indexed pointer.
-function OtherLine({ loc }: { loc: NoteLoc }) {
+function OtherLine({ loc, lineDay }: { loc: NoteLoc; lineDay: string }) {
   const read = useToolQuery('read', {
     vault: loc.vault,
     note: loc.note,
@@ -216,7 +219,12 @@ function OtherLine({ loc }: { loc: NoteLoc }) {
   if (read.error) return <ServerError error={read.error} onRetry={read.reload} />;
   const line = read.data?.lines?.find((l) => sameLine(l.loc, loc));
   return read.data && line ? (
-    <Fact item={{ line, raw: rawLine(read.data, line) }} asOf={null} sample={undefined} />
+    <Fact
+      item={{ line, raw: rawLine(read.data, line) }}
+      lineDay={lineDay}
+      asOf={null}
+      sample={undefined}
+    />
   ) : (
     <Link className={LINK} to={inspectLineHref(loc)}>
       Find replacement in Inspector
@@ -245,8 +253,12 @@ export function DecisionFocus({
       by.line_id &&
       (asOf === null || lines.some((l) => sameLine(l.line.loc, by))),
   );
-  const [index, setIndex] = useState(0);
-  const next = choices[index] ?? choices[0];
+  const on = replacementsOn(selection.line, lineDay, { raw: selection.raw, startOf });
+  const laterOf = (loc: NoteLoc) => on.find((by) => by.loc === loc && !by.started);
+  // What holds now is shown before what only holds later.
+  const [index, setIndex] = useState<number | null>(null);
+  const next = (index === null ? choices.find((by) => !laterOf(by)) : choices[index]) ?? choices[0];
+  const later = next && laterOf(next);
   const replacement = next && lines.find((l) => sameLine(l.line.loc, next));
   // Each line chosen mounts its own card. In a low window its start may be past the edge of
   // the panel. An effect, because the panel goes to its top in a layout effect.
@@ -269,10 +281,7 @@ export function DecisionFocus({
           sample={sample}
           start={start}
         />
-        {replacedCount(selection.line, lineDay ?? asOf ?? undefined, {
-          raw: selection.raw,
-          startOf,
-        }) > choices.length ? (
+        {on.filter((by) => asOf === null || by.started).length > choices.length ? (
           <p>
             {asOf
               ? 'Some replacements are outside the lines shown for this date.'
@@ -283,7 +292,7 @@ export function DecisionFocus({
           <>
             <div className="flex flex-wrap items-center gap-2 px-2 py-2 font-medium text-edge-supersedes">
               <span aria-hidden="true">↓</span>
-              <span>Replaced by</span>
+              <span>{later ? replacedLaterBy(later.from) : 'Replaced by'}</span>
               {choices.length > 1 ? (
                 <select
                   aria-label="Replacement"
@@ -316,7 +325,7 @@ export function DecisionFocus({
             ) : sample ? (
               <p>Replacement unavailable</p>
             ) : (
-              <OtherLine key={`${next.note}:${next.line_id}`} loc={next} />
+              <OtherLine key={`${next.note}:${next.line_id}`} loc={next} lineDay={lineDay} />
             )}
           </>
         ) : null}

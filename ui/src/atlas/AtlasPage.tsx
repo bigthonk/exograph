@@ -27,7 +27,7 @@ import { LoadingState } from '../components/states';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { useLocalDay } from '../briefing/rediscovery/day';
-import { currentDay, holdsOn, rawLine, replacedCount } from '../provenance';
+import { currentDay, holdsOn, rawLine, replacedCount, replacedLater } from '../provenance';
 import { OpenView, SavedViews } from '../saved-views/SavedViews';
 import type { Restored } from '../saved-views/reference';
 import type { SearchState } from '../search/grammar';
@@ -63,7 +63,7 @@ import { SearchBar } from './focus/SearchBar';
 import { asOfDay } from './day';
 import { DecisionFocus } from './DecisionFocus';
 import { layoutGroups, noteKey } from './layout';
-import { evidenceOf, supersedesAt } from './links';
+import { evidenceOf, replacedLaterThan, supersedesAt } from './links';
 import { NotePanel } from './NotePanel';
 import { HadRead, LineList, Replacements } from './NoteLines';
 import { currentFirst } from './lineOrder';
@@ -1004,8 +1004,8 @@ function LiveAtlas({
       ? lines.filter((line) => line.valid !== undefined && holdsOn(line, lineDay))
       : lines;
   }, [readData, lineDay]);
-  // When each line of the note starts to hold, so a line seen on a past day is marked
-  // replaced only once its replacement had started (as the inspector marks it).
+  // When each line of the note starts to hold, so a line is marked replaced only once its
+  // replacement has started by the day shown (as the inspector marks it).
   const startOf = useMemo(() => {
     const starts = new Map<string, string>();
     for (const line of readData?.lines ?? []) {
@@ -1014,19 +1014,28 @@ function LiveAtlas({
     }
     return (loc: NoteLoc) => starts.get(`${loc.vault}\n${loc.note}\n${loc.line_id ?? ''}`);
   }, [readData]);
-  // The day the lines are ordered for. Now, it moves on at midnight while the map is open.
+  // The day the lines are ordered and marked for: a replacement may start only later. Now,
+  // it moves on at midnight while the map is open.
   useLocalDay();
-  const orderDay = lineDay ?? currentDay((readData?.lines ?? []).map((line) => line.written));
+  const markDay = lineDay ?? currentDay((readData?.lines ?? []).map((line) => line.written));
   const shownLines = useMemo(
     () =>
       readData
         ? currentFirst(
             (readLines ?? []).map((line) => ({ line, raw: rawLine(readData, line) })),
-            orderDay,
+            markDay,
             startOf,
           )
         : [],
-    [readData, readLines, orderDay, startOf],
+    [readData, readLines, markDay, startOf],
+  );
+  const superseded = useMemo(
+    () =>
+      readData && !readData.truncated && !readData.cut && !shownLines.some(({ line }) => line.cut)
+        ? shownLines.filter(({ line, raw }) => replacedCount(line, markDay, { raw, startOf }) > 0)
+            .length
+        : undefined,
+    [readData, shownLines, markDay, startOf],
   );
   // The line the address names, once the note's lines show it is one of them.
   const decision = shownLines.find(({ line }) => line.loc.line_id === loc.line);
@@ -1111,12 +1120,12 @@ function LiveAtlas({
       keys.add(edge.from.key);
       if (edge.toNote) keys.add(edge.toNote.key);
     }
-    const replaced = replacedCount(decision.line, lineDay ?? undefined, {
-      raw: decision.raw,
-      startOf,
-    });
-    return { relations, keys, replaced };
-  }, [decision, selected, scene, asOf, filters, focusedVault, extraEdges, lineDay, startOf]);
+    const known = { raw: decision.raw, startOf };
+    const replaced = replacedCount(decision.line, markDay, known);
+    // The map of a past day names no replacement that came after it.
+    const later = asOf === null ? replacedLater(decision.line, markDay, known) : undefined;
+    return { relations, keys, replaced, later };
+  }, [decision, selected, scene, asOf, filters, focusedVault, extraEdges, markDay, startOf]);
   const citing = useMemo(
     () => (chosenSource ? new Set(chosenSource.citations.map((edge) => edge.from.key)) : null),
     [chosenSource],
@@ -1141,10 +1150,9 @@ function LiveAtlas({
     // Struck through only when replaced on the day shown, as the list marks it.
     return lineMarksFromRead(
       readLines,
-      (line) =>
-        replacedCount(line, lineDay ?? undefined, { raw: rawLine(readData, line), startOf }) > 0,
+      (line) => replacedCount(line, markDay, { raw: rawLine(readData, line), startOf }) > 0,
     );
-  }, [selected, view.lod, readLines, readData, lineDay, startOf]);
+  }, [selected, view.lod, readLines, readData, markDay, startOf]);
   const drift = useMemo(
     () =>
       (readLines ?? [])
@@ -1967,6 +1975,7 @@ function LiveAtlas({
               relations={relationsOf(scene, selected.key)}
               lineMarks={lineMarks}
               drift={drift}
+              superseded={superseded}
               neighbourhood={hood !== null}
               onOpen={() => {
                 open(selected.key);
@@ -1992,6 +2001,7 @@ function LiveAtlas({
                 error={read.error}
                 selected={selectedLine}
                 day={lineDay}
+                markDay={markDay}
                 onSelect={selectLine}
                 onRetry={read.reload}
               />
@@ -1999,14 +2009,16 @@ function LiveAtlas({
                 {context &&
                   (context.replaced > 0
                     ? `Decision details below. ${context.replaced} ${context.replaced === 1 ? 'replacement' : 'replacements'}.`
-                    : 'Decision details below.')}
+                    : context.later
+                      ? `Decision details below. Will be replaced from ${context.later}.`
+                      : 'Decision details below.')}
               </p>
               {decision && context ? (
                 <DecisionFocus
                   key={`${selected.key}:${selectedLine ?? ''}`}
                   selection={decision}
                   startOf={startOf}
-                  lineDay={lineDay}
+                  lineDay={markDay}
                   lines={shownLines}
                   asOf={asOf}
                   relations={context.relations}
@@ -2060,6 +2072,7 @@ function LiveAtlas({
               ) : null}
               <Replacements
                 items={supersedes?.items ?? []}
+                laterOf={(item) => replacedLaterThan(item, shownLines, markDay, startOf)}
                 more={replacedData?.more ?? false}
                 error={replacedLinks.error}
                 onSelectNote={(key) => {

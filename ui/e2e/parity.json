@@ -159,6 +159,11 @@
       "areas": ["performance"]
     },
     {
+      "file": "coming-replacement.e2e.ts",
+      "title": "a decision that still holds is not called superseded in any view, and its last day is given",
+      "areas": ["graph", "search"]
+    },
+    {
       "file": "disposable-index.e2e.ts",
       "title": "deleting the index and rebuilding it loses nothing a person or an agent wrote",
       "areas": ["disposable index"]
