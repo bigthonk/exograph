@@ -108,7 +108,7 @@ describe('a handoff between two agents', () => {
       'second-assistant endorsed a line by first-assistant at 2026-12-03T10:06:00Z. This agent had been sent the line before.',
     ]);
     expect(result.gaps.map(explainGap)).toEqual([
-      "Lines written after another agent's line was sent, which name no such line: not counted as use: 1.",
+      "Lines written after a note that has another agent's lines was sent, which name no such line: not counted as use: 1.",
     ]);
     expect(LIMITS).toHaveLength(3);
   });
@@ -240,6 +240,31 @@ describe('what a recorded read shows', () => {
     }
   });
 
+  it('is not proved by a read of more lines than the note has now', () => {
+    // Read before two lines above were taken out by hand: six lines sent, five left.
+    const result = run([source], [readBy(at, { lines: 6 })]);
+    expect(result.transfers).toEqual([]);
+    expect(reasons(result)).toEqual(['read-lines-unknown']);
+  });
+
+  it('is judged alike whether or not a call names places the viewer may not read', () => {
+    const many = Array.from({ length: 49 }, (_, i): StoryLine => ({
+      ...source,
+      id: `${A.slice(2)}${10 + i}`,
+      text: `Line ${i}`,
+    }));
+    const names = many.map((line) => line.id);
+    const input = story([...many, source], [readBy(at, { names, lines: 49 })]);
+    const calls = (input.calls ?? []).map((call) => ({
+      ...call,
+      touched: [
+        ...(call.touched ?? []),
+        { kind: 'note' as const, vault: 'team/secret', note: 'n.md', line_id: A2 },
+      ],
+    }));
+    expect(classifyTransfers({ ...input, calls })).toEqual(classifyTransfers(input));
+  });
+
   it('is no longer open once a later read shows the line', () => {
     const result = run(
       [source, replacing],
@@ -334,6 +359,24 @@ describe('counted once', () => {
     expect(run([source, third], calls).transfers).toHaveLength(2);
   });
 
+  it('a citation written again after its source was written again', () => {
+    const newer = author(FIRST_AGENT.actor, { model: 'example/newer' });
+    const twice: StoryLine = { ...source, id: A2, by: newer, t: '2026-12-01T09:30:00Z' };
+    const again: StoryLine = {
+      ...cites,
+      id: B2,
+      text: `Did so, see [[Launch#^${A2}]]`,
+      t: '2026-12-01T11:00:00Z',
+      points: [{ name: 'mentions', to: A2 }],
+    };
+    expect(run([source, twice, cites, again]).transfers).toMatchObject([
+      { source: { line_id: A }, destination: { line_id: B }, repeats: 1 },
+    ]);
+    // The same words about another line are another citation.
+    const different = { ...twice, text: 'Use spaces' };
+    expect(run([source, different, cites, again]).transfers).toHaveLength(2);
+  });
+
   it('a line that both mentions and replaces another, as the action', () => {
     const both: StoryLine = {
       ...cites,
@@ -399,6 +442,20 @@ describe('who counts as an agent', () => {
     expect(run([source, { ...cites, by: alice }]).transfers).toEqual([]);
   });
 
+  it('knows a person configured as an agent by the record of a line', () => {
+    const person = author('agent:reviewer', { kind: 'human' });
+    const own: StoryLine = { ...cites, by: person, points: [], text: 'Mine' };
+    const read = readBy('2026-12-01T10:30:00.000Z', { by: person.actor });
+    expect(run([source, own], [read]).transfers).toEqual([]);
+    // Without one the trace does not tell, so no kind is given.
+    const [transfer] = run([source], [read]).transfers;
+    expect(transfer?.receiver).toEqual({ actor: person.actor, chain: person.chain });
+    expect(run([source, cites], [readBy('2026-12-01T09:30:00.000Z')]).transfers).toMatchObject([
+      { receiver: { kind: 'ai' } },
+      { receiver: { kind: 'ai' } },
+    ]);
+  });
+
   it('does not take a typed name for an author', () => {
     const typed = author(FIRST_AGENT.actor, { origin: 'implicit' });
     const result = run([{ ...source, by: typed }, cites]);
@@ -437,6 +494,18 @@ describe('time', () => {
     const result = run([source, stamped], [], { asOf: '2026-12-01T12:00:00Z' });
     expect(result.transfers).toEqual([]);
     expect(reasons(result)).toEqual(['time-unclear']);
+  });
+
+  it('leaves out a use whose source is dated after the cutoff', () => {
+    // The stamp's day may have begun, somewhere, when the citation was written.
+    const stamped: StoryLine = { ...source, stamp: '2026-12-02' };
+    delete stamped.t;
+    const late: StoryLine = { ...cites, t: '2026-12-01T20:00:00Z' };
+    expect(run([stamped, late]).transfers).toHaveLength(1);
+    expect(run([stamped, late], [], { asOf: '2026-12-01' }).transfers).toEqual([]);
+    const read = [readBy('2026-12-01T20:00:00.000Z', { names: [A] })];
+    expect(run([stamped], read).transfers).toHaveLength(1);
+    expect(run([stamped], read, { asOf: '2026-12-01' }).transfers).toEqual([]);
   });
 
   it('refuses a cutoff that is no time', () => {

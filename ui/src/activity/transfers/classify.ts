@@ -5,7 +5,7 @@
 // it was sent. Being near it in time, in the same note, or in the same session is no such
 // record; it becomes a gap, never a transfer.
 
-import type { Author, Pointer } from '../../api/generated';
+import type { Author, AuthorKind, Pointer } from '../../api/generated';
 import { lineBody } from '../../provenance/model';
 import { gatherFacts, lineKey, lineRef, noteKey, push, type Facts, type Line } from './facts';
 import {
@@ -119,7 +119,13 @@ export function classifyTransfers(
     return by === 'agent' && actorOf(line.author.actor) !== receiver;
   };
 
-  const { reads, noteReads } = findReads(facts, known, actorOf, isOthers, gaps);
+  // A person configured as an agent has the kind `human` and the name `agent:…`.
+  const kinds = new Map<string, AuthorKind>();
+  for (const { author } of facts.lines.values()) {
+    if (author.origin === 'record') kinds.set(author.actor, author.kind);
+  }
+
+  const { reads, noteReads } = findReads(facts, known, actorOf, isOthers, kinds, gaps);
   const pointings = findPointings(facts, known, actorOf, isOthers, gaps);
 
   // An author's retry leaves the same words in the note twice: reading both is one transfer.
@@ -134,6 +140,8 @@ export function classifyTransfers(
     const [first] = same.sort((a, b) => byTime(a.call, b.call) || byRef(a.line, b.line));
     if (!first) continue;
     const { receiver, line } = first;
+    const chain = first.call.chain ?? [];
+    const kind = kinds.get(chain.at(-1) ?? '');
     transfers.push({
       id: JSON.stringify(['read', receiver, lineKey(line.ref)]),
       kind: 'read',
@@ -142,7 +150,7 @@ export function classifyTransfers(
         author: line.author,
         replaced: replacedAt(line, first.when, facts, known),
       },
-      receiver: { actor: receiver, chain: first.call.chain ?? [] },
+      receiver: { actor: receiver, chain, ...(kind ? { kind } : {}) },
       time: { at: first.call.t, basis: 'trace' },
       strength: 'sent',
       support: [supportOf(first.call, first.shown)],
@@ -190,7 +198,7 @@ export function classifyTransfers(
         author: to.author,
         replaced: replacedAt(to, from.when, facts, known, same),
       },
-      receiver: { actor: receiver, chain: from.author.chain },
+      receiver: { actor: receiver, chain: from.author.chain, kind: from.author.kind },
       destination: from.ref,
       time,
       strength: earlier ? 'named-after-line' : ofNote || served ? 'named-after-note' : 'named',
@@ -225,11 +233,11 @@ const byRef = (a: Line, b: Line) => lineKey(a.ref).localeCompare(lineKey(b.ref))
  * change of model or client, has another stamp and so another line id. A line whose text was
  * not read stands for itself.
  */
-const wordsKey = (line: Line, actorOf: (actor: string) => string): string =>
+const wordsKey = (line: Line, actorOf: (actor: string) => string, body = lineBody): string =>
   JSON.stringify([
     actorOf(line.author.actor),
     line.category,
-    line.text === undefined ? lineKey(line.ref) : lineBody(line.text),
+    line.text === undefined ? lineKey(line.ref) : body(line.text),
   ]);
 
 const readKey = (receiver: string, line: Line) => `${receiver}\n${lineKey(line.ref)}`;
@@ -268,39 +276,36 @@ function noteRead(call: RecordedCall): NoteRef | undefined {
  * What the call always has is how many lines of text it sent (`counts.lines`, n). They are
  * consecutive, so in a note of T lines every span of n holds the line numbered p when p <= n
  * and T - p < n. That needs today's numbers only: a note grows by whole lines, which can
- * raise p and T - p and never lower them.
+ * raise p and T - p and never lower them. A read that sent more lines than the note has now
+ * shows that lines were taken out since, and then the numbers prove nothing.
  */
 function findReads(
   facts: Facts,
   known: Known,
   actorOf: (actor: string) => string,
   isOthers: IsOthers,
+  kinds: ReadonlyMap<string, AuthorKind>,
   gaps: Gaps,
 ): { reads: Reads; noteReads: Map<string, Array<{ call: RecordedCall; when: When }>> } {
   const reads: Reads = new Map();
   const noteReads = new Map<string, Array<{ call: RecordedCall; when: When }>>();
   const open: Array<{ receiver: string; line: Line; reason: GapReason }> = [];
-  // A person named as an agent in the config writes under `agent:` with kind `human`.
-  const people = new Set<string>();
-  for (const { author } of facts.lines.values()) {
-    if (author.kind === 'human') people.add(author.actor);
-  }
 
   for (const call of [...facts.calls].sort(byTime)) {
     const at = noteRead(call);
     const when = whenOfCall(call);
     const actor = call.chain?.at(-1);
     if (!at || !facts.isReadable(at.vault) || !when || known(when) !== 'yes') continue;
-    if (!actor?.startsWith('agent:') || people.has(actor)) continue;
+    if (!actor?.startsWith('agent:') || kinds.get(actor) === 'human') continue;
     const receiver = actorOf(actor);
     const ofNote = `${receiver}\n${noteKey(at)}`;
     push(noteReads, ofNote, { call, when });
 
+    // What a read of a note names is in its own vault, where alone its pointers reach.
+    const places = (call.touched ?? []).filter((place) => place.vault === at.vault);
     const named = new Set(
-      (call.touched ?? []).flatMap((place) =>
-        place.vault === at.vault && place.note === at.note && place.line_id !== undefined
-          ? [place.line_id]
-          : [],
+      places.flatMap((place) =>
+        place.note === at.note && place.line_id !== undefined ? [place.line_id] : [],
       ),
     );
     const inNote = facts.byNote.get(noteKey(at)) ?? [];
@@ -312,16 +317,18 @@ function findReads(
     // One line named for its own sake: the read was `detailed`, and named all it sent.
     const detailed = inNote.some((line) => named.has(line.ref.line_id) && !replaces(line));
     // The server keeps the first places of a call; past them, a line not named may be sent.
-    const allNamed = (call.touched?.length ?? 0) < MOST_PLACES;
+    const allNamed = places.length < MOST_PLACES;
     const n = call.counts?.lines;
     const length = facts.lengths.get(noteKey(at));
 
     for (const line of inNote) {
+      if (line.when && known(line.when) === 'no') continue;
       const isNamed = named.has(line.ref.line_id);
       const counted =
         n !== undefined &&
         length !== undefined &&
         line.number !== undefined &&
+        n <= length &&
         line.number <= n &&
         length - line.number < n;
       if (detailed && allNamed && !isNamed && !counted) continue; // not in the span
@@ -404,7 +411,7 @@ function findPointings(
       gaps.add('line-unknown', target);
       continue;
     }
-    if (!isOthers(to, receiver)) continue;
+    if ((to.when && known(to.when) === 'no') || !isOthers(to, receiver)) continue;
     if (before(from.when, to.when)) {
       gaps.add('out-of-order', at);
       continue;
@@ -417,8 +424,10 @@ function findPointings(
   for (const pointing of pairs.values()) {
     const { from, to, name } = pointing;
     const key = JSON.stringify([
-      wordsKey(from, actorOf),
-      lineKey(to.ref),
+      // The source's own retry has another id: a pointer at either says the same.
+      wordsKey(from, actorOf, (text) => lineBody(text).replaceAll(`#^${to.ref.line_id}`, '#^')),
+      noteKey(to.ref),
+      wordsKey(to, actorOf),
       isAction(name) ? name : 'citation',
     ]);
     push(same, key, pointing);

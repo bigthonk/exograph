@@ -4,7 +4,7 @@ import { classifyTransfers, loadTransferInput } from '.';
 import { ApiError, type ApiClient } from '../../api/client';
 import type { LinksArgs, ReadArgs } from '../../api/generated';
 import { SESSION } from '../../test/fixtures';
-import { HANDOFF, IDS, LAUNCH, LOG, VAULT } from './fixture';
+import { FIRST_AGENT, HANDOFF, IDS, LAUNCH, LOG, SECOND_AGENT, story, VAULT } from './fixture';
 
 interface Asked {
   what: string;
@@ -53,10 +53,10 @@ describe('loadTransferInput', () => {
     const { api, asked } = server();
     const input = await loadTransferInput(api);
     const { transfers, gaps } = classifyTransfers(input);
-    expect(input.missing).toEqual([]);
+    expect(input.missing).toEqual(['served-not-asked']);
     expect(transfers).toEqual(classifyTransfers(HANDOFF).transfers);
     // The write that names nothing is known from the read before it in its session.
-    expect(gaps.map((gap) => gap.reason)).toEqual(['write-names-nothing']);
+    expect(gaps.map((gap) => gap.reason)).toEqual(['served-not-asked', 'write-names-nothing']);
     // The three lines with a pointer are asked for, and each note is read once.
     expect(asked.map(({ what }) => what)).toEqual([
       'session',
@@ -66,16 +66,17 @@ describe('loadTransferInput', () => {
       'links',
       'links',
       'read',
+      'session',
     ]);
     expect(asked[3]?.args).toMatchObject({ vault: VAULT, direction: 'out' });
-    expect(asked.at(-1)?.args).toMatchObject({ note: LAUNCH, verbosity: 'detailed' });
+    expect(asked.at(-2)?.args).toMatchObject({ note: LAUNCH, verbosity: 'detailed' });
   });
 
   it('stops at its limit of calls and keeps what it has', async () => {
     const { api, asked } = server();
-    const input = await loadTransferInput(api, { limits: { calls: 6 } });
-    expect(asked).toHaveLength(6);
-    expect(input.missing).toEqual(['call-limit']);
+    const input = await loadTransferInput(api, { limits: { calls: 7 } });
+    expect(asked).toHaveLength(7);
+    expect(input.missing).toEqual(['served-not-asked', 'call-limit']);
     expect(classifyTransfers(input).gaps.map((gap) => gap.reason)).toContain('call-limit');
     // Without the read, the authors come from the writes: the citations stand.
     expect(classifyTransfers(input).transfers.map((t) => t.kind)).toEqual(['citation', 'action']);
@@ -95,7 +96,7 @@ describe('loadTransferInput', () => {
 
   it('says so when the trace began anew between two pages', async () => {
     const { api } = server({ trace: () => ({ events: [], reset: true }) });
-    expect((await loadTransferInput(api)).missing).toEqual(['trace-partial']);
+    expect((await loadTransferInput(api)).missing).toContain('trace-partial');
   });
 
   it('does without a trace that the server does not have', async () => {
@@ -110,7 +111,7 @@ describe('loadTransferInput', () => {
   it('goes on when a note is gone, and says that an answer is missing', async () => {
     const { api } = server({ read: fails(404, 'not_found'), links: fails(404, 'not_found') });
     const input = await loadTransferInput(api);
-    expect(input.missing).toEqual(['links-partial', 'answer-missing']);
+    expect(input.missing).toEqual(['served-not-asked', 'links-partial', 'answer-missing']);
     expect(classifyTransfers(input).transfers).toEqual([]);
   });
 
@@ -118,6 +119,57 @@ describe('loadTransferInput', () => {
     for (const refuse of [fails(0, 'network'), fails(401, 'refused'), fails(500, 'internal')]) {
       await expect(loadTransferInput(server({ links: refuse }).api)).rejects.toThrow(ApiError);
     }
+  });
+
+  it('drops what the viewer lost access to while it was loaded', async () => {
+    let asked = 0;
+    const { api } = server({
+      session: () => {
+        asked += 1;
+        const read = asked === 1 ? HANDOFF.readable : ['org'];
+        return { ...SESSION, vaults: { read, write: [] } };
+      },
+      read: fails(404, 'not_found'), // the vault closed before the note was read
+    });
+    const input = await loadTransferInput(api);
+    expect(input.writes).not.toEqual([]);
+    const { transfers, gaps } = classifyTransfers(input);
+    expect(transfers).toEqual([]);
+    expect(gaps.every((gap) => gap.count === 0)).toBe(true);
+  });
+
+  it('gives nothing when the tab was signed in as somebody else meanwhile', async () => {
+    let asked = 0;
+    const { api } = server({
+      session: () => {
+        asked += 1;
+        const chain = [asked === 1 ? 'person:alice' : 'person:bob'];
+        return { ...SESSION, caller: { ...SESSION.caller, chain } };
+      },
+    });
+    await expect(loadTransferInput(api)).rejects.toThrow('signed-in caller changed');
+  });
+
+  it('finds a line that names a note and no line of it', async () => {
+    const named = story([
+      { id: 'a'.repeat(12), by: FIRST_AGENT, text: 'Use tabs', t: '2026-12-01T09:00:00Z' },
+      {
+        id: 'b'.repeat(12),
+        by: SECOND_AGENT,
+        note: LOG,
+        text: 'See [[Launch]]',
+        t: '2026-12-01T10:00:00Z',
+        points: [{ name: 'mentions', to: { note: LAUNCH } }],
+      },
+    ]);
+    const { api } = server({
+      activity: () => ({ writes: named.writes, more: false }),
+      trace: () => ({ events: [] }),
+      links: () => ({ more: false, edges: named.links }),
+      read: () => named.reads?.[0],
+    });
+    const { gaps } = classifyTransfers(await loadTransferInput(api));
+    expect(gaps.map((gap) => gap.reason)).toEqual(['served-not-asked', 'names-note-only']);
   });
 
   it('makes no call once it is aborted', async () => {
@@ -145,11 +197,14 @@ describe('loadTransferInput', () => {
       read: ({ lines }: ReadArgs) => (lines ? span(3) : span(1, [3, 4])),
     });
     expect((await loadTransferInput(long.api)).reads).toHaveLength(2);
-    expect(long.asked.at(-1)?.args).toMatchObject({ lines: [3, 4] });
+    expect(long.asked.at(-2)?.args).toMatchObject({ lines: [3, 4] });
 
     const stuck = server({ read: () => span(1, [3, 4]) });
-    await loadTransferInput(stuck.api);
+    const input = await loadTransferInput(stuck.api);
     expect(stuck.count('read')).toBe(2);
+    expect(input.missing).toContain('answer-missing');
+    const endless = server({ read: () => ({ ...span(1), truncated: true }) });
+    expect((await loadTransferInput(endless.api)).missing).toContain('answer-missing');
   });
 
   it('asks for the links of a line whose text was cut', async () => {

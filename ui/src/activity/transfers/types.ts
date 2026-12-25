@@ -4,6 +4,7 @@
 import type {
   ActivityWrite,
   Author,
+  AuthorKind,
   Event,
   Link,
   NoteLoc,
@@ -103,8 +104,12 @@ export interface Transfer {
   /** For an action: what the receiver's line does to the source line. */
   action?: Pointer['type'];
   source: LineRef & { author: Author; replaced: Replaced };
-  /** `actor` after aliases; `chain` as recorded, first the identity the work was for. */
-  receiver: { actor: string; chain: readonly string[] };
+  /**
+   * `actor` after aliases; `chain` as recorded, first the identity the work was for. The trace
+   * does not give the kind of its caller, and the config may have a person under `agent:`. So
+   * `kind` is there only when the record of a line by the receiver gave it.
+   */
+  receiver: { actor: string; chain: readonly string[]; kind?: AuthorKind };
   /** The receiver's line. A read has none: a later write is not its result. */
   destination?: LineRef;
   /** When the line was read or, for the others, when the receiver's line was written. */
@@ -122,6 +127,8 @@ export type GapReason =
   | 'trace-partial'
   | 'writes-partial'
   | 'links-partial'
+  /** Lines that name no note were not asked what their author had been served. */
+  | 'served-not-asked'
   /** The adapter reached its limit of calls. */
   | 'call-limit'
   /** The server did not find or could not answer for a place that was asked for. */
@@ -138,7 +145,10 @@ export type GapReason =
   | 'out-of-order'
   /** A line that names a note with another agent's lines, and none of the lines. */
   | 'names-note-only'
-  /** A line written after another agent's line was sent, which names no other agent's line. */
+  /**
+   * A line written after its author was sent a note that has another agent's lines, which names
+   * none of them. The note may have been sent before those lines were in it.
+   */
   | 'write-names-nothing';
 
 /** Something the records leave open. It counts only what the viewer may read. */

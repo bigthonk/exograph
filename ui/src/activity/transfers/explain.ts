@@ -51,6 +51,8 @@ const GAPS: Record<GapReason, string> = {
   'trace-partial': 'Older recorded calls exist that were not looked at.',
   'writes-partial': 'Older writes exist that were not looked at.',
   'links-partial': 'Some links of the lines looked at were not loaded.',
+  'served-not-asked':
+    'Lines that name no note were not asked what their author had been served before.',
   'call-limit': 'The limit of calls to the server was reached before everything was looked at.',
   'answer-missing': 'The server had no answer for a place that was asked for.',
   'read-lines-unknown': 'Lines in a note that was read, where the call does not tell which it sent',
@@ -60,7 +62,7 @@ const GAPS: Record<GapReason, string> = {
   'out-of-order': 'Uses recorded as older than the line they use, left out',
   'names-note-only': "Lines that name a note with another agent's lines, and none of the lines",
   'write-names-nothing':
-    "Lines written after another agent's line was sent, which name no such line: not counted as use",
+    "Lines written after a note that has another agent's lines was sent, which name no such line: not counted as use",
 };
 
 export function explainGap(gap: Gap): string {

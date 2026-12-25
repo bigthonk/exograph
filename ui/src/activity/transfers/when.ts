@@ -9,6 +9,8 @@ export interface When {
   to: number;
   /** For a stamp: the first and the last day it can mean. */
   days?: [string, string];
+  /** For a recorded call: its session and its place in the trace. */
+  call?: { session: string; seq: number };
 }
 
 const HOUR = 3_600_000;
@@ -17,9 +19,15 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** A finished call: it ran from `ms` before `t` until `t`. */
-export function whenOfCall(call: { t: string; ms: number }): When | undefined {
+export function whenOfCall(call: {
+  t: string;
+  ms: number;
+  session: string;
+  seq: number;
+}): When | undefined {
   const to = Date.parse(call.t);
-  return Number.isNaN(to) ? undefined : { from: to - call.ms, to };
+  if (Number.isNaN(to)) return undefined;
+  return { from: to - call.ms, to, call: { session: call.session, seq: call.seq } };
 }
 
 /** A time of the write log, which is cut to the second. */
@@ -50,9 +58,14 @@ export function whenOfStamp(date: string): When | undefined {
   };
 }
 
-/** Whether `a` was surely over when `b` began. */
+/**
+ * Whether `a` was surely over when `b` began. Within one millisecond only the trace can tell,
+ * and only for two calls of one session, which one server records in the order it ran them.
+ */
 export function before(a: When | undefined, b: When | undefined): boolean {
-  return a !== undefined && b !== undefined && a.to <= b.from;
+  if (!a || !b) return false;
+  if (a.to !== b.from) return a.to < b.from;
+  return a.call !== undefined && a.call.session === b.call?.session && a.call.seq < b.call.seq;
 }
 
 /** Tells whether something is recorded as of a day or a time. Throws on any other text. */

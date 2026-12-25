@@ -203,8 +203,9 @@ describe.skipIf(BIN === '')('against a real server', () => {
         ['read', 'agent:first', friday, undefined, 'sent', 'none'],
       ].sort(),
     );
-    expect(input.missing).toEqual([]);
+    expect(input.missing).toEqual(['served-not-asked']);
     expect(gaps).toEqual([
+      { reason: 'served-not-asked', count: 0, examples: [] },
       {
         reason: 'write-names-nothing',
         count: 2,

@@ -47,7 +47,7 @@ not say what its line holds. So a search hit is no read. A call in the trace nam
 sent only when `read` was asked for `detailed` answers. The default form names just the lines that
 replace a line it sent, by id, and those are not taken as read. What the call always has is how
 many lines of text it sent. They are consecutive, so in a note of T lines a read of n lines held
-line p when p ≤ n and T − p < n, wherever it began. A read of a whole note is proved this way.
+line p when p ≤ n and T − p < n, wherever it began (and n ≤ T, or lines were taken out since). A read of a whole note is proved this way.
 What is not proved is the gap `read-lines-unknown`.
 
 **An evidence edge proves delivery of a note, not use of a line.** The write log names all that was
@@ -61,7 +61,9 @@ model or client, has another stamp and so another line id. `repeats` counts them
 
 **Another agent.** An agent is its identity, the last of the chain. Model, client, session and
 whom it works for do not matter, so none of these makes a handoff to oneself. The contract has no
-aliases; a caller that knows some passes `aliases`. People are left out on both sides. A name typed
+aliases; a caller that knows some passes `aliases`. People are left out on both sides. One case
+cannot be told: the trace does not give the kind of its caller, so a person configured under
+`agent:` looks like an agent unless a line of theirs was read. `receiver.kind` is absent then. A name typed
 in a file, with no author record, is not taken for an author.
 
 **Not from the future.** A use recorded before its source is left out. With `asOf`, nothing later
@@ -76,7 +78,8 @@ count.
 
 The server cuts every answer to the viewer. On top, everything outside `readable` is dropped before
 anything is compared or counted, so a transfer goes as a whole when either side does, and no gap
-tells that something was there. Classify again when access changes. Nothing is stored or sent
+tells that something was there. The loader asks for the session again at its end, and what closed
+meanwhile is dropped. Classify again when access changes. Nothing is stored or sent
 anywhere.
 
 ## What the records cannot tell
@@ -89,11 +92,12 @@ anywhere.
 - **Removed or edited lines.** An edit gives a line another id, and pointers at the old one stop
   resolving.
 - **Whole-note proofs** take it that a note only grew since the read, as it does through
-  `note_append`. If lines were deleted by hand, they can name a line too many. They need a note of
+  `note_append`. If as many lines were added since as deleted by hand, they can name a line too many. They need a note of
   at most 2,000 lines, read in one answer.
 - **Pointers across vaults.** A pointer finds only lines of its own vault.
 - **Older history.** The loader looks at the newest 400 writes and 5,000 calls, and says when there
-  is more.
+  is more. It asks for the links of lines that name a note. What the authors of the other lines had
+  been served is not asked, and the gap `served-not-asked` says so.
 
 ## Check it
 
