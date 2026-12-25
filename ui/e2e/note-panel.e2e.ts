@@ -198,7 +198,10 @@ test.describe('the panel of a note on the Atlas', () => {
               await expect(row(words)).toHaveAttribute('aria-selected', 'true');
               await expect(hint).toHaveCount(0);
               await expect(card).toContainText(words);
-              for (const when of [/^From \d{4}-/, /^Written \d{4}-/])
+              for (const when of [
+                /^Current from \d{4}-\d{2}-\d{2}, with no end$/,
+                /^Written \d{4}-/,
+              ])
                 await expect.poll(() => inSight(card.getByText(when))).toBe(true);
               // The chips of the line chosen stay beside them, so it is plain whose they are.
               const chip = row(words).getByText('stated', { exact: true });
