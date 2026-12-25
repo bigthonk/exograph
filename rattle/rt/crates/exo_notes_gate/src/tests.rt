@@ -590,6 +590,8 @@ fn both_gates_show_the_same_rows() {
     let mut by_id = 0;
     let mut served_to = 0;
     let mut code_reads = 0;
+    let all = exo_notes_rt::codec::decode(&bytes).unwrap();
+    let mut holders = 0;
     let mut links_into = 0;
     let mut counted = 0;
     let mut counted_oversize = 0;
@@ -636,6 +638,26 @@ fn both_gates_show_the_same_rows() {
             let reads_rs = lines_text_rs(&rs.code_reads(repo));
             code_reads += reads.len();
             assert_eq!(reads, reads_rs, "{chain} {repo}");
+        }
+        for o in all.obs() {
+            let id = text(all.str(o.line_id));
+            for limit in [0, 1, 2, 100] {
+                let held: Vec<String> = gate
+                    .holders_of(id.as_bytes(), limit)
+                    .iter()
+                    .map(|l| format!("{} {} {:?} {:?}", text(l.vault()), text(l.note()), l.lines(), l.line_id().map(text)))
+                    .collect();
+                let held_rs: Vec<String> = rs
+                    .holders_of(&id, limit)
+                    .iter()
+                    .map(|l| format!("{} {} {:?} {:?}", l.vault(), l.note(), l.lines().map(|l| (l[0], l[1])), l.line_id().map(String::from)))
+                    .collect();
+                holders += held.len();
+                assert_eq!(held, held_rs, "{chain} {id} {limit}");
+            }
+        }
+        for id in ["", "000000000000", "decision"] {
+            assert!(gate.holders_of(id.as_bytes(), 9).is_empty() && rs.holders_of(id, 9).is_empty(), "{chain} {id}");
         }
         let vaults = gate.vaults();
         let vaults_rs = rs.vaults();
@@ -847,7 +869,7 @@ fn both_gates_show_the_same_rows() {
     // The fixture has no two authors with one id, so `author_by_id` is the line's
     // author on every row here (`by_id` stays 0); the next test has such a pair.
     assert!(with_bytes > 0 && without_bytes > 0 && by_id == 0, "{with_bytes} {without_bytes} {by_id}");
-    assert!(served_to > 0 && code_reads > 0 && links_into > 0, "{served_to} {code_reads} {links_into}");
+    assert!(served_to > 0 && code_reads > 0 && links_into > 0 && holders > 0, "{served_to} {code_reads} {links_into} {holders}");
     assert!(counted > 0, "no chain counts notes, lines, anchors and defects");
     assert!(counted_oversize > 0, "no chain counts the oversize note");
 }
@@ -993,6 +1015,10 @@ fn a_refused_chain_sees_nothing() {
     for repo in REPOS {
         assert!(gate.links_into(repo.as_bytes()).is_empty() && gate.code_reads(repo.as_bytes()).is_empty());
     }
+    let held = exo_notes_rt::codec::decode(&bytes).unwrap();
+    for o in held.obs() {
+        assert!(gate.holders_of(held.str(o.line_id), 9).is_empty());
+    }
     assert_eq!(counts_text(&gate.counts()), "0 0 0 0 0 0 0");
     let all = exo_notes_rt::codec::decode(&bytes).unwrap();
     for r in all.reads() {
@@ -1063,6 +1089,12 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
             for (n, o, _) in gate.code_reads(repo.as_bytes()) {
                 assert!(note_shows(n.id) && o.note == n.id, "{chain} {repo}");
             }
+        }
+        for o in all.obs() {
+            let held = gate.holders_of(all.str(o.line_id), usize::MAX);
+            let mut notes: Vec<u32> = all.obs().iter().filter(|x| x.line_id == o.line_id && note_shows(x.note)).map(|x| x.note).collect();
+            notes.dedup();
+            assert_eq!(held.len(), notes.len(), "{chain} {}", o.note);
         }
         let counts = gate.counts();
         let notes = (0..all.notes().len() as u32).filter(|id| note_shows(*id)).count() as u64;

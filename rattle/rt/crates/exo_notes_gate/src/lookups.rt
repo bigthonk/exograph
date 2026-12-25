@@ -1,13 +1,13 @@
 //! What the gate finds across rows: anchors into a repository, the lines whose writer
-//! had been served code of a repository or a note, and the counts of the vaults a caller
-//! reads. The twin's `Gate::links_into`, `code_reads`, `counts` and `VNote::served_to`.
-//! Each says, as the views of `gate.rt` do, that what it returns belongs to vaults the
-//! caller reads, and which rows it is.
+//! had been served code of a repository or a note, the notes that hold a line, and the
+//! counts of the vaults a caller reads. The twin's `Gate::links_into`, `holders_of`,
+//! `code_reads`, `counts` and `VNote::served_to`. Each says, as the views of `gate.rt`
+//! do, that what it returns belongs to vaults the caller reads, and which rows it is.
 
 use exo_notes_rt::rows::{LinkRow, ObsRow, ReadKind, ReadRow};
 use exo_notes_rt::strings::{bytes_eq, bytes_lt};
 
-use crate::gate::{Gate, READ_CODE, READ_COMMIT, READ_NOTE, VNote, admits, copy_bytes, put_bytes};
+use crate::gate::{Gate, NoteLoc, READ_CODE, READ_COMMIT, READ_NOTE, VNote, admits, copy_bytes, put_bytes};
 
 ghost { use Rattle.core.specs.Sequences.Slice as slice };
 
@@ -102,6 +102,47 @@ impl Gate {
             }
             if let Some(note) = self.note(row.note) {
                 out.push((note, row));
+            }
+        }
+        out
+    }
+
+    /// The notes that hold an observation line with this line id, among those the caller
+    /// may read, each at its first such line: the first `limit` of them, in (vault, path)
+    /// order.
+    pub fn holders_of(&self, line_id: &[u8], limit: usize) -> Vec<NoteLoc>
+        ensures { specs.all (λ l. specs.Holds self.now line_id.now l) result }
+        ensures few { length result ≤ limit }
+    {
+        let p = self.snap.index.parts();
+        let mut out: Vec<NoteLoc> = Vec::new();
+        let wanted = match self.find(line_id) {
+            Some(id) => id,
+            None => return out,
+        };
+        // The rows of a note follow one another.
+        let mut last: Option<u32> = None;
+        let mut i = 0usize;
+        while i < p.obs.len() {
+            if out.len() >= limit {
+                break;
+            }
+            let obs = p.obs[i];
+            i += 1;
+            let met = match last {
+                Some(note) => note == obs.note,
+                None => false,
+            };
+            if obs.line_id != wanted || met {
+                continue;
+            }
+            let note = match self.note(obs.note) {
+                Some(note) => note,
+                None => continue,
+            };
+            if let Some(loc) = self.line_loc(note, obs.line, Some(line_id)) {
+                last = Some(obs.note);
+                out.push(loc);
             }
         }
         out
