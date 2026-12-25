@@ -187,14 +187,18 @@ test('every neighbourhood fits on a narrow phone and shows only its own links', 
   }
 });
 
+async function pauseClock(page) {
+  const now = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 60_000));
+}
+
 test('focus and replay animate without reduced motion', async t => {
   const page = await open(t, { reducedMotion: 'no-preference' });
   const current = page.getByRole('button', { name: friday.label, exact: true });
   const x = () => current.evaluate(b => parseFloat(b.style.left));
   const start = await x();
-  const now = new Date('2026-01-01T00:00:00Z');
-  await page.clock.install({ time: now });
-  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await pauseClock(page);
   await current.press('Enter');
   await page.clock.runFor(200);
   const middle = await x();
@@ -221,7 +225,7 @@ test('step through growth and correction, pause and replay without motion', asyn
   const page = await open(t, { viewport: { width: 320, height: 720 }, reducedMotion: 'reduce' });
   const button = name => page.getByRole('button', { name, exact: true });
   const detail = page.getByRole('status');
-  await page.clock.install();
+  await pauseClock(page);
   await button('Replay').click();
   await button('Pause').click();
   await page.clock.fastForward(15000);
