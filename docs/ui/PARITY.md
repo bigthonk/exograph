@@ -134,4 +134,65 @@ matrix: `npm test` compares it with Playwright's own list. The runner compares b
 |---|---|
 | `original-x86_64-unknown-linux-gnu` | [report](parity/original-x86_64-unknown-linux-gnu.md) |
 | `rewrite-x86_64-unknown-linux-gnu` | [report](parity/rewrite-x86_64-unknown-linux-gnu.md) |
-| `rewrite-x86_64-unknown-linux-musl`, `rewrite-aarch64-unknown-linux-musl`, `rewrite-aarch64-apple-darwin`, `rewrite-x86_64-apple-darwin` | Never run. They are the released targets (issue 351): run the installed archive on a machine of each |
+| `rewrite-x86_64-unknown-linux-musl` | [Report](parity/rewrite-x86_64-unknown-linux-musl.md) for the [Release workflow archive](#release-workflow-archive-2026-12-25) |
+| `rewrite-aarch64-unknown-linux-musl`, `rewrite-aarch64-apple-darwin`, `rewrite-x86_64-apple-darwin` | Installation checks only. Run the journeys on each platform. |
+
+## Release workflow archive, 2026-12-25
+
+**Published release check pending for [#350](https://github.com/bigthonk/exograph/issues/350).**
+The only published release on this date was [v0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0).
+Its Linux x86-64 installer and archive passed their checksums. On a clean install,
+`exograph ui` exited 2 with `unknown command "ui"`. The rewrite below also reports
+`0.1.0`, so the version alone cannot identify the program.
+
+The [manual Release run on main](https://github.com/bigthonk/exograph/actions/runs/51730738049)
+built all four archives, checked clean installs, upgrades from v0.1.0 and Homebrew
+installs on each platform, and skipped the release draft. The clean install
+checks start `exograph ui` and request the page, its scripts and
+styles, `/licenses.txt` and `/api/session`. All four downloaded executables carried
+revision `57d5d5685eea0df479f9e1d4ec7f440a34df5cda`.
+
+On Ubuntu 24.04.5 x86-64, the workflow's `install.sh` installed the static musl
+binary from the downloaded `exograph-release` artifact into an empty directory.
+
+| File | SHA-256 |
+|---|---|
+| `exograph-v0.1.0-dev.57d5d5685eea-x86_64-unknown-linux-musl.tar.gz` | `3051fbac0ec3d979e983ef75e56e7ddc05e1a45847e6703135c16fe43d81ae10` |
+| Installed `exograph` | `b46062c520aa901a87cd36cd5fead6cba94e6690c2abfcadcba283f6c7cf3f12` |
+
+- Strict parity passed 108 local and 105 hosted browser journeys and three process
+  scenarios. Both modes served all 21 files with the expected bytes, types and
+  compression. The report lists gaps in the browser suite even though no listed
+  journey was omitted.
+- The package test ran the executable alone with an empty `PATH`. In a separate
+  `--open` check, headless Chromium signed in from the printed link with no opener
+  installed and from the private redirect file handed to a stand-in for `xdg-open`.
+  This did not exercise a desktop's default browser.
+- HTTP MCP initialized, listed eight tools and called `status` with and without
+  `--ui`. Without it, authenticated requests to `/` and `/api/session` returned 404.
+  With it, missing and invalid credentials got 401 from `/api/session`.
+- The root UI and live suites passed 82 tests with `EXOGRAPH_UI_TEST_BIN` set to
+  the installed executable. These include in-process reference checks. The HTTP
+  tests covered the eight tool routes, session creation and closure, graph,
+  activity, review and its draft, accept, correct and dismiss actions, events
+  and trace in [API v1](../contract/api-v1.json).
+
+Before retiring the original, repeat the checks with the published rewrite.
+From a clean checkout of its tag, install that tag's archive with its own
+`install.sh` into a fresh directory. Set `bin` to the absolute path of the installed
+executable and `tag` to the release tag. After installing the test prerequisites
+above, run these checks from the repository root.
+
+```sh
+(
+  set -eu
+  (cd ui && npm run parity -- --binary "$bin" --revision "$tag" --record)
+  export EXOGRAPH_UI_TEST_BIN="$bin"
+  cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --features ui --test ui_package
+  cargo test --locked --features ui --no-fail-fast \
+    $(for t in tests/ui*.rs tests/live_events.rs; do printf ' --test %s' "$(basename "$t" .rs)"; done)
+)
+```
+
+Record the tag, archive and executable checksums and platform with the report.
+Recheck the browser handoff and plain MCP separately from the journeys.
