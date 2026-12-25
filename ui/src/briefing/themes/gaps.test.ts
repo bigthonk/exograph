@@ -95,7 +95,19 @@ describe('missing, stale and thin evidence are told apart', () => {
   it.each<[string, Line, string, string]>([
     ['one source of two', answer(1), 'counts', ''],
     ['a hunch', answer(1).replace('#stated', '#hunch'), 'weak', 'it is a hunch'],
-    ['cites nothing', answer(1, ''), 'weak', 'it cites nothing'],
+    ['cites nothing', answer(1, ''), 'weak', 'it cites nothing and does not say where it was said'],
+    [
+      'a person who does not say where',
+      answer(1, '').replace('by:scout', 'by:noor'),
+      'weak',
+      'it cites nothing and does not say where it was said',
+    ],
+    [
+      'a person who does',
+      answer(1, '(unsourced - owner fiat, chat)').replace('by:scout', 'by:noor'),
+      'counts',
+      '',
+    ],
     [
       'starts later',
       answer(1).replace('[fact]', '[fact] @effective:2026-05-01'),
@@ -106,7 +118,7 @@ describe('missing, stale and thin evidence are told apart', () => {
       'an inference with a marker for a source',
       answer(1, '(unsourced - owner fiat, chat)').replace('#stated', '#inferred'),
       'weak',
-      'it cites nothing, and is not a person’s own statement',
+      'it cites nothing and is not a person’s own statement',
     ],
   ])('thin: %s', (_, line, worth, why) => {
     const [gap] = gapsOf(ask(line)).gaps;

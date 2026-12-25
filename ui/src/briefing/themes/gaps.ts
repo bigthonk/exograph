@@ -150,12 +150,12 @@ function judge(entry: Entry): { worth: Worth; why: string; from: Origin[] } {
   const drift = worstDrift(record.anchors);
   if (drift !== undefined && drift !== 'none') return no('stale', DRIFTED[drift]);
   if (record.sources.length > 0) return no('stale', 'the source it cites was not found');
-  if (isDefect(record)) return no('weak', 'it cites nothing');
+  if (isDefect(record)) return no('weak', 'it cites nothing and does not say where it was said');
   // What is left has the marker that stands for a source: a person's own word for it.
   const writer = writerOf(entry);
   return record.provenance === 'stated' && writer.kind === 'person'
     ? { worth: 'counts', why: '', from: [writer] }
-    : no('weak', 'it cites nothing, and is not a person’s own statement');
+    : no('weak', 'it cites nothing and is not a person’s own statement');
 }
 
 /** An expectation, and what a wiki link to its line, or to a copy of it, names. */

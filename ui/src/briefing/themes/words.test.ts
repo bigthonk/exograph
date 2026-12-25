@@ -9,6 +9,7 @@ describe('the words that can name a topic', () => {
     ['The refunds are too slow', ['refund', 'slow']],
     ['Deliveries and boxes', ['delivery', 'box']],
     ['Boxes of a box, caches of a cache', ['box', 'box', 'cach', 'cach']],
+    ['A cookie, two cookies, ties and a tie', ['cooky', 'cooky', 'ty', 'ty']],
     ['Class status analysis', ['class', 'status', 'analysis']],
     // Numbers, dates, hashes and ticket ids are not words; one digit in a name is.
     ['Build 4123 of 2026-03-01 at a1b2c3d4, PR123, 3rd', ['build']],

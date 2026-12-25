@@ -48,17 +48,18 @@ No view answered them before. The tests in this folder ask them over the invente
 
 ## Themes
 
-A topic is a word, or two adjacent words. Plurals count as the singular; function words,
+A topic is a word, or two adjacent words. English plurals count as the singular, by their ending; function words,
 numbers and ids are no topics, nor are the recorded writers' names and the project's own
 name. It is a theme when it is on **three separate days, each with a source of its own**:
 
 - Lines that share two thirds of all their words count once, by their best sourced and then
   earliest line. All numbers are one word for this. So copies and templated logs count once.
 - A cited source counts once, on the day of its first line about the topic.
-- A person's line without a source counts for its day. What an agent wrote down as a
+- A person's line without a source counts for its day. One that cites a source that was not
+  found counts once for that source. What an agent wrote down as a
   person's own words (`#stated`, with `(unsourced - owner fiat, <where>)`) counts once for
   each `<where>`.
-- Everything else one agent wrote without a source counts once, whatever the day or session: a
+- Everything else one agent wrote without a source that was found counts once, whatever the day or session: a
   loop opens a new session for every run, so a session proves nothing.
 
 The day is the one the line gives for itself, else the day it was written down. A line that
@@ -80,7 +81,9 @@ pointer to its line.
 | Cannot tell yet  | No line is about it, and not every note was read to its end                 |
 
 A line counts when it is in effect and cites a source that was found or code that has not
-changed, or is a person's own statement. A hunch does not. A line that cites a source and
+changed, or is a person's own statement with the marker for where it was made
+(`(unsourced - owner fiat, <where>)`). Without that marker the Review inbox calls the line a
+defect too. A hunch does not. A line that cites a source and
 code counts for both.
 
 ## What the browser keeps

@@ -46,6 +46,8 @@ export interface Entry extends LineAt {
 export type Origin =
   /** A note under `sources/` that the line cites and that the server found. */
   | { key: string; kind: 'source'; title: string }
+  /** A source that a person cites and the server did not find: once, whoever cites it. */
+  | { key: string; kind: 'lost'; title: string }
   /** What a person wrote on one day without a source, or said in one place an agent names. */
   | { key: string; kind: 'person' }
   /** Everything one agent wrote without citing a source, on any day and in any session. */
@@ -134,17 +136,22 @@ function readEntries(loaded: Loaded, day: string): Entry[] {
  * one name count once: that can only lower a count.
  */
 export function sourcesOf(record: ObsLine): Origin[] {
+  return cited(record, true);
+}
+
+function cited(record: ObsLine, resolved: boolean): Origin[] {
+  const kind = resolved ? 'source' : 'lost';
   const found = new Map<string, Origin>();
   for (const source of record.sources) {
-    if (!source.resolved) continue;
+    if (source.resolved !== resolved) continue;
     const title = noteName(source.target);
     const name = title
       .normalize('NFKC')
       .toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
       .trim();
-    const key = `source\n${name || source.target}`;
-    if (!found.has(key)) found.set(key, { key, kind: 'source', title });
+    const key = `${kind}\n${name || source.target}`;
+    if (!found.has(key)) found.set(key, { key, kind, title });
   }
   return [...found.values()];
 }
@@ -169,10 +176,17 @@ export function writerOf(entry: Entry): Origin {
   return { key: `agent\n${author.actor}`, kind: 'agent' };
 }
 
-/** Where a line's words come from: the sources it cites, else its writer. */
+/**
+ * Where a line's words come from: the sources it cites, else its writer. A person's line
+ * whose sources were not found counts for those: citing one of them again on another day
+ * is no new occasion. An agent's counts for the agent, which could name any source.
+ */
 export function originsOf(entry: Entry): Origin[] {
   const sources = sourcesOf(entry.record);
-  return sources.length > 0 ? sources : [writerOf(entry)];
+  if (sources.length > 0) return sources;
+  const writer = writerOf(entry);
+  const lost = writer.kind === 'person' ? cited(entry.record, false) : [];
+  return lost.length > 0 ? lost : [writer];
 }
 
 /**

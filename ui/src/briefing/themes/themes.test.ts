@@ -181,6 +181,18 @@ describe('what does not make a theme', () => {
     expect(keys(reading({ A: lines }))).toEqual([]);
   });
 
+  it('a person who cites one source that is not there, again and again', () => {
+    const lost = (source: (i: number) => string) =>
+      reading({
+        A: ['Pump runs hot at night', 'Replace the pump filter', 'Neighbours heard the pump'].map(
+          (text, i) => said(text, i + 1, source(i)),
+        ),
+      });
+    expect(keys(lost(() => 'Lost test'))).toEqual([]);
+    const [theme] = themesOf(lost((i) => `Lost test ${String(i)}`)).themes;
+    expect(theme?.occasions.map(({ origin }) => origin.kind)).toEqual(['lost', 'lost', 'lost']);
+  });
+
   it('a person’s name, or the name of the project', () => {
     const about = (word: string) =>
       reading({
@@ -189,7 +201,9 @@ describe('what does not make a theme', () => {
           said(`Ladders belong to ${word}`, 2),
           said(`${word} closes at noon`, 3),
           said('Unrelated line', 4),
-        ],
+        ].map((line) => line.replace('by:noor', 'by:scout')),
+        // Noor is known as a writer from a line without a word that could be a topic.
+        B: [said('Done', 5)],
       });
     expect(keys(about('Noor'))).toEqual([]);
     expect(keys(about('Orchard'))).toEqual([]);

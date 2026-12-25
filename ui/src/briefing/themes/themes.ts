@@ -241,13 +241,14 @@ interface Candidate {
 
 /** The topics a project keeps coming back to. */
 export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions): Themes {
-  const all = entriesOf(loaded, day).filter((entry) => entry.words.length > 0);
+  const read = entriesOf(loaded, day);
+  const all = read.filter((entry) => entry.words.length > 0);
   const entries = all.filter((entry) => !holds(entry, excluded));
   // A line without a day is on no day, and has no say in what is common either.
   const dated = entries.filter((entry) => entry.day !== undefined);
   const clusters = clustersOf(dated);
 
-  const people = peopleIn(all, loaded.scope);
+  const people = peopleIn(read, loaded.scope);
   const project = projectWords(loaded.scope);
   const isTopic = (topic: string) => {
     const terms = topic.split(' ');

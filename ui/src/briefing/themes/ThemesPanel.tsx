@@ -59,10 +59,12 @@ function originText(origin: Origin): string {
       return `cites “${origin.title}”`;
     case 'code':
       return `cites code in ${origin.title}`;
+    case 'lost':
+      return `cites “${origin.title}”, which was not found`;
     case 'person':
-      return 'a person’s own line, citing no source';
+      return 'a person’s own words, citing no source';
     case 'agent':
-      return 'an agent’s own line, citing no source';
+      return 'an agent’s own line, citing no source that was found';
     case 'unnamed':
       return 'names neither a source nor a writer';
   }
@@ -110,7 +112,7 @@ function ThemeCard({
   onDismiss: () => void;
   onExclude: () => void;
 }) {
-  const { label, near, days, first, last, occasions, lines, repeats } = theme;
+  const { label, near, days, first, last, latest, occasions, lines, repeats } = theme;
   return (
     <article
       aria-labelledby={headingId}
@@ -126,16 +128,29 @@ function ThemeCard({
         {repeats > 0
           ? `; ${count(repeats, 'more line')} ${repeats === 1 ? 'repeats' : 'repeat'} one of these and ${repeats === 1 ? 'is' : 'are'} not counted`
           : ''}
-        .{near.length > 0 ? ` Mostly in the same lines: ${near.join(', ')}.` : ''}
+        .
+        {latest > last
+          ? ` The newest of them is from ${latest}, by a source that had the topic before.`
+          : ''}
+        {near.length > 0 ? ` Mostly in the same lines: ${near.join(', ')}.` : ''}
       </p>
       <Few
         items={occasions.map(({ origin, lines: [line, ...others] }) => (
           <li key={origin.key}>
-            {line ? (
-              <LineLink line={line}>
-                . {sentence(originText(origin))}
-                {others.length > 0 ? ` It has ${count(others.length, 'later line')} too.` : ''}
-              </LineLink>
+            {line ? <LineLink line={line}>. {sentence(originText(origin))}</LineLink> : null}
+            {others.length > 0 ? (
+              <details className="mt-1 ml-4">
+                <summary className="cursor-pointer text-sm text-fg">
+                  {count(others.length, 'later line')} from the same
+                </summary>
+                <ul className="mt-1 flex flex-col gap-2">
+                  {others.map((other) => (
+                    <li key={`${other.note}\n${other.line}`}>
+                      <LineLink line={other}>.</LineLink>
+                    </li>
+                  ))}
+                </ul>
+              </details>
             ) : null}
           </li>
         ))}
@@ -306,7 +321,8 @@ function Method() {
         </li>
         <li>
           A line counts as evidence when it is in effect today and cites a source that was found or
-          code that has not changed, or is a person’s own statement. A hunch does not count.
+          code that has not changed, or is a person’s own statement and says where it was made. A
+          hunch does not count.
         </li>
         <li>Only notes you can read are looked at, and of a source only that a line cites it.</li>
       </ul>
@@ -536,7 +552,7 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
       ) : null}
       <Expectations
         title={`${count(held.covered.length, 'goal, question or item', 'goals, questions or items')} with enough separate sources`}
-        about="Their words are in lines from enough separate sources. That does not say they are answered."
+        about="Lines from enough separate sources have their words, or point at them. That does not say they are answered."
         items={held.covered}
       />
       <Expectations

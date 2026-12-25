@@ -129,7 +129,10 @@ export function parseChoices(value: unknown): Choices {
   };
 }
 
-// ---- the store: the text in storage is the only copy, so tabs never overwrite each other ----
+// ---- the store ----
+//
+// The text in storage is read again before each change, so a change adds to what another
+// tab wrote before it. Two tabs that write at the same moment can still lose one change.
 
 type Stored = Map<string, Map<string, Choices>>;
 
@@ -190,17 +193,17 @@ function write(stored: Stored): void {
   for (const listener of listeners) listener();
 }
 
+// For as long as the page, also while no panel is on it: `refused` outlives the panel.
+window.addEventListener('storage', (event) => {
+  if (event.key !== null && event.key !== STORAGE_KEY) return;
+  refused = undefined;
+  for (const listener of listeners) listener();
+});
+
 function subscribe(listener: () => void): () => void {
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== null && event.key !== STORAGE_KEY) return;
-    refused = undefined;
-    listener();
-  };
   listeners.add(listener);
-  window.addEventListener('storage', onStorage);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
   };
 }
 

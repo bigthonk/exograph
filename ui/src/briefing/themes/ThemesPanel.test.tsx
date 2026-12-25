@@ -42,7 +42,7 @@ describe('what the panel shows', () => {
       ),
     ).toBeVisible();
     expect(frost.getByText(/Cites “Session 2026-03-05”\./)).toBeVisible();
-    expect(frost.getByText(/A person’s own line, citing no source\./)).toBeVisible();
+    expect(frost.getByText(/A person’s own words, citing no source\./)).toBeVisible();
     expect(
       frost.getByRole('link', { name: 'The insurer does not pay for frost damage' }),
     ).toHaveAttribute(
@@ -70,6 +70,17 @@ describe('what the panel shows', () => {
     ).toBeVisible();
     expect(thin.getByText(/Does not count: it is a hunch\./)).toBeVisible();
     expect(screen.queryByRole('list', { name: 'Stale evidence' })).toBeNull();
+  });
+
+  it('every line of a source, and the one that is newer than its last source', async () => {
+    const user = userEvent.setup();
+    const later = '[idea] Frost candles #stated (by:scout 2026-03-09) src:[[Session 2026-02-02]]';
+    show({ loaded: reading({ ...SESSIONS, Later: [later] }) });
+    const frost = within(card('frost'));
+    expect(frost.getByText(/The newest of them is from 2026-03-09/)).toBeVisible();
+    await user.click(frost.getByText('1 earlier source'));
+    await user.click(frost.getByText('1 later line from the same'));
+    expect(frost.getByRole('link', { name: 'Frost candles' })).toBeVisible();
   });
 
   it('stale evidence, with why it does not count', () => {

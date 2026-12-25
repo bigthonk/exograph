@@ -131,6 +131,7 @@ describe('the store', () => {
   });
 
   it('gives way to what another tab stored, so what was forgotten there stays so', () => {
+    // The panel need not be on the page when the other tab writes.
     const hook = renderHook(() => useChoices(ACTOR, VAULT));
     const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('full', 'QuotaExceededError');
@@ -140,10 +141,10 @@ describe('the store', () => {
     });
     expect(hook.result.current.choices.excluded).toHaveLength(1);
     refuse.mockRestore();
-    act(() => {
-      window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }));
-    });
-    expect(hook.result.current.choices).toBe(NO_CHOICES);
+    hook.unmount();
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }));
+    const again = renderHook(() => useChoices(ACTOR, VAULT));
+    expect(again.result.current.choices).toBe(NO_CHOICES);
     updateChoices(OTHER, VAULT, (c) => excludeTopic(c, { key: 'pump', label: 'pump' }));
     expect(window.localStorage.getItem(STORAGE_KEY)).not.toContain('frost');
   });

@@ -42,13 +42,14 @@ const STOP = new Set(
 );
 
 /**
- * A word without its plural ending: `boxes` and `box`, `caches` and `cache` have one stem.
+ * A word without its plural ending: `boxes` and `box`, `caches` and `cache`, `cookies` and
+ * `cookie`, `deliveries` and `delivery` have one stem. By the ending alone: `mice` stays.
  * Only a key (`cach`): a person is shown the word as written.
  */
 function stem(word: string): string {
-  if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`;
   const one =
     word.length > 3 && word.endsWith('s') && !/(?:ss|us|is)$/.test(word) ? word.slice(0, -1) : word;
+  if (one.endsWith('ie')) return `${one.slice(0, -2)}y`;
   return /(?:s|x|z|ch|sh)e$/.test(one) ? one.slice(0, -1) : one;
 }
 
