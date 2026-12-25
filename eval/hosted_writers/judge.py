@@ -165,7 +165,7 @@ def check_history(root, vault):
         problems.append("the last commit is not what is on disk")
     problems += ["commit %s: it has the temporary file %s" % (ident[:12], p) for (ident, _, _), t in zip(commits, trees)
                  for p in t if durable.TEMPORARY.match(os.path.basename(p))]
-    before, everything = set(), []
+    before, everything, earlier = set(), [], {}
     for (ident, people, message), files in zip(commits, kept):
         logged, _ = durable.log({"%s/%s" % (vault, p): content[b] for p, b in files.items()})
         added = [e["id"] for e in logged if e["id"] not in before]
@@ -179,6 +179,13 @@ def check_history(root, vault):
             problems.append("%s: it names the writes %r and its log adds %r and loses %r" % (short, named, added, sorted(gone)))
         if named and message.split("\n")[0] != subject:
             problems.append("%s: its subject is %r" % (short, message.split("\n")[0]))
+        # Notes and logs are only added to, and an author's record is never changed.
+        now = {p: content[b] for p, b in files.items()}
+        for path, old in earlier.items():
+            new = now.get(path, b"")
+            if not new.startswith(old) or path.startswith(".exograph/authors/") and new != old:
+                problems.append("%s: it takes something away from %s" % (short, path))
+        earlier = now
         before |= set(added)
         everything += named
         for note in notes:
@@ -190,6 +197,19 @@ def check_history(root, vault):
     if sorted(everything) != sorted(e["id"] for e in entries if e["vault"] == vault):
         problems.append("the history names the writes %r" % everything)
     return problems
+
+
+def head(root, vault):
+    return git(os.path.join(root, "vaults", vault), "rev-parse", "HEAD").decode().strip()
+
+
+def check_kept(root, vault, old):
+    """The history that ended in the commit `old` is still part of the one there is now."""
+    try:
+        git(os.path.join(root, "vaults", vault), "merge-base", "--is-ancestor", old, "HEAD")
+        return []
+    except subprocess.CalledProcessError:
+        return ["%s: the commit %s is no longer in the history" % (vault, old[:12])]
 
 
 def check_read(root, vault, note, body):

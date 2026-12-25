@@ -82,9 +82,10 @@ class Outcome:
 
     - `written`: the server answered that the line is in the note.
     - `found`: no answer said so, and a later read shows the line.
-    - `not written`: it is not there, and nothing sent can still put it there.
-    - `unknown`: a write has no answer, and may have landed or may still land.
-    - `refused`: the server will not take this call; repeating it would not help.
+    - `not written`: it is not there, and nothing sent can still put it there, by this delivery
+      or by an earlier one of the same attempt.
+    - `unknown`: nothing rules out that it is there, or that a write under way still lands.
+    - `refused`: the note does not have it, and the server will not take this call.
     - `conflict`: the note says something else about this attempt. A person decides."""
     state: str
     why: str = ""
@@ -159,6 +160,7 @@ def locate(body, handoff):
 
 
 NONE_OPEN = object()
+NOT_SEEN = object()
 
 
 class Delivery:
@@ -171,6 +173,9 @@ class Delivery:
         self.session, self.stay = None, stay
         self.tries, self.lost_reads = [], []
         self.open = NONE_OPEN       # the version that a write without an answer was sent on
+        # An earlier delivery of this attempt may have left a write under way, sent on the version
+        # seen first here or on an older one. So this rules it out: a later version without the line.
+        self.first = self.last = NOT_SEEN
 
     def run(self):
         began = time.monotonic()
@@ -182,8 +187,9 @@ class Delivery:
             outcome = Outcome("not written", "%s%s" % (e, last and "; the last read: " + last))
         except Stop as e:
             outcome = Outcome(e.state, str(e))
-        if self.open is not NONE_OPEN and outcome.state in ("not written", "refused"):
-            outcome.state = "unknown"       # what was sent before may be there, or still come
+        if outcome.state == "not written" and self.first == self.last or \
+                self.open is not NONE_OPEN and outcome.state in ("not written", "refused"):
+            outcome.state = "unknown"
         if not self.stay:
             self.leave()
         outcome.tries, outcome.lost_reads = self.tries, self.lost_reads
@@ -206,9 +212,11 @@ class Delivery:
             if line:
                 return Outcome("found", write_id=line.get("write_id"))
             if there and not body:
-                raise Stop("conflict", "the note was there and is gone")
+                raise Stop("conflict", "the note is there or was, and `read` does not find it")
             there = bool(body)
-            version = body["loc"]["checksum"] if body else None
+            version = self.last = body["loc"]["checksum"] if body else None
+            if self.first is NOT_SEEN:
+                self.first = version
             if self.open is not NONE_OPEN and self.open != version:
                 self.open = NONE_OPEN       # the note has moved on: that write can never land
             if len(self.tries) == self.policy.writes:
@@ -222,12 +230,17 @@ class Delivery:
             if outcome == "uncertain":
                 self.wait(nothing_heard)
                 nothing_heard += 1
+            there = there or outcome == "stale"     # a note that could not be created exists
 
     def opened(self):
         """The session. It stays the same after a timeout: its calls run one at a time (7.4), so
         a read in it is answered after a write that reached the server before it."""
         if self.session is None:
-            self.session = self.connect(self.until)
+            try:
+                self.session = self.connect(self.until)
+            except Failure as e:
+                e.step = "session"
+                raise
         return self.session
 
     def call(self, tool, arguments):
@@ -238,7 +251,7 @@ class Delivery:
                 self.session = None
             # A 429 is one session too many for this credential. That passes.
             if e.kind in ("permission", "configuration") and e.numbers.get("http_status") != 429:
-                raise Stop("refused", "%s: %s" % (e.reason, e.detail))
+                raise Stop("unknown", "%s: %s" % (e.reason, e.detail))      # nobody may look
             raise
 
     def look(self):
@@ -252,12 +265,14 @@ class Delivery:
                     return body
                 code = body["error"]["code"]
                 if code == "not_found":
+                    if "8 MiB" in body["error"].get("message", ""):     # it is there (3.3)
+                        raise Stop("conflict", "the note is too large to be read")
                     return None
                 if code not in ("internal", "not_indexed"):
-                    raise Stop("refused", "read: %s: %s" % (code, body["error"].get("message")))
-                self.lost_reads.append(code)
+                    raise Stop("unknown", "read: %s: %s" % (code, body["error"].get("message")))
+                self.lost_reads.append("read: " + code)
             except Failure as e:
-                self.lost_reads.append(e.reason)
+                self.lost_reads.append("%s: %s" % (getattr(e, "step", "read"), e.reason))
             self.wait(turn)
             turn += 1
 

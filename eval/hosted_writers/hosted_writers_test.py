@@ -149,6 +149,8 @@ class Rule(unittest.TestCase):
         self.assertEqual((outcome.state, self.times()), ("unknown", 0))
         self.memory.under_way.pop()()
         self.assertEqual(self.times(), 1)
+        # A later delivery that cannot look, or not at a later version, knows no more than that.
+        self.assertEqual(self.deliver(faults=["timeout"] * 10000).state, "unknown")
         # Once the note has moved on without it, it can never land, and the client may say so.
         self.memory.lines = None
         outcome = self.deliver(faults=[None, "held", lambda: self.memory.add(PACKING, None) and None], writes=1)
@@ -158,7 +160,7 @@ class Rule(unittest.TestCase):
 
     def test_the_time_is_a_bound(self):
         outcome = self.deliver(faults=["timeout"] * 10000, total=60)
-        self.assertEqual(outcome.state, "not written")
+        self.assertEqual(outcome.state, "unknown")
         self.assertLessEqual(outcome.seconds, 60)
         self.assertLess(len(outcome.lost_reads), 40)
 
@@ -187,6 +189,21 @@ class Rule(unittest.TestCase):
             return "request lost"
         self.assertEqual(self.deliver(faults=[None, gone]).state, "conflict")
 
+    def test_a_note_that_is_there_and_not_served(self):
+        self.memory.lines = [(PACKING, line(PACKING))]
+        with mock.patch.object(self.memory, "read", lambda: (False, {"error": {"code": "not_found"}})):
+            outcome = self.deliver()
+        self.assertEqual((outcome.state, self.memory.sent, self.times()), ("conflict", 1, 0))
+        large = {"error": {"code": "not_found", "message": "the note is larger than 8 MiB"}}
+        with mock.patch.object(self.memory, "read", lambda: (False, large)):
+            self.assertEqual((self.deliver().state, self.memory.sent), ("conflict", 1))
+
+    def test_who_may_not_look_does_not_know(self):
+        def refused():
+            raise Failure("permission", "token_refused", "", http_status=401)
+        self.assertEqual(self.deliver(faults=[refused]).state, "unknown")
+        self.assertEqual(self.deliver(faults=[None, "answer lost", refused]).state, "unknown")
+
     def test_random_faults(self):
         """Whatever is lost, held back or written in between: never two lines, and what the client
         says is true, also after everything that was held back has arrived."""
@@ -204,18 +221,20 @@ class Rule(unittest.TestCase):
                     self.memory.under_way.pop(dice.randrange(len(self.memory.under_way)))()
                 return dice.choice([None, None, "answer lost", "request lost", "held", "internal"])
             faults = [fault] * dice.randrange(1, 12)
-            outcomes = [self.deliver(faults=faults, writes=dice.randrange(1, 5), total=dice.choice([0.05, 1, 60]))
-                        for _ in range(dice.randrange(1, 3))]
-            before = self.times()
+            for _ in range(dice.randrange(1, 4)):       # deliveries of the one attempt
+                state = self.deliver(faults=faults, writes=dice.randrange(1, 5), total=dice.choice([0.05, 1, 60])).state
+                ends.add(state)
+                if state in ("written", "found"):
+                    self.assertEqual(self.times(), 1, seed)
+                if state == "not written":      # whatever is still under way
+                    later = copy.copy(self.memory.lines)
+                    for write in self.memory.under_way:
+                        write()
+                    self.assertEqual(self.times(), 0, seed)
+                    self.memory.lines = later
             while self.memory.under_way:
                 self.memory.under_way.pop(dice.randrange(len(self.memory.under_way)))()
-            state = outcomes[-1].state
-            ends.add(state)
             self.assertLessEqual(self.times(), 1, seed)
-            if state in ("written", "found"):
-                self.assertEqual(before, 1, seed)
-            if len(outcomes) == 1 and state == "not written":
-                self.assertEqual(self.times(), 0, seed)
         self.assertEqual(ends, {"written", "found", "not written", "unknown"})
 
 
@@ -378,6 +397,25 @@ class Judge(unittest.TestCase):
         self.finds("the last commit is not what is on disk")
         self.commit([])
         self.finds("it names the writes []")
+
+    def test_a_history_that_went_back_or_was_made_anew(self):
+        whole, old = self.note(), judge.head(self.root, run.VAULT)
+        self.assertEqual(judge.check_kept(self.root, run.VAULT, old), [])
+        self.put(NOTE, whole.replace(line(WELDING) + "\n", ""))
+        self.commit([])
+        self.put(NOTE, whole)
+        self.commit([])
+        self.finds("it takes something away from " + NOTE)
+        # A new history beside the old one, whose commits are still in the repository.
+        env = ("-c", "user.name=exograph", "-c", "user.email=exograph@localhost")
+        anew = judge.git(self.vault, *env, "commit-tree", "HEAD^{tree}", "-m", "anew").decode().strip()
+        judge.git(self.vault, "update-ref", "HEAD", anew)
+        self.assertEqual(len(judge.check_kept(self.root, run.VAULT, old)), 1)
+        shutil.rmtree(os.path.join(self.vault, ".git"))
+        judge.git(self.vault, "init", "-q")
+        self.commit(self.ids)
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(len(judge.check_kept(self.root, run.VAULT, old)), 1)
 
     def test_a_history_by_someone_else(self):
         self.write(run.handoff("cutting", NOTE))

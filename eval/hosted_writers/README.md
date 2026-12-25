@@ -56,12 +56,17 @@ the note has moved on without the marker, a request still on its way can never l
 | `written` | the server said so |
 | `found` | a later read shows the line |
 | `not written` | the line is not there, and nothing that was sent can still put it there |
-| `unknown` | a write had no answer, and may have landed or may still land |
-| `refused` | the server will not take this call; the same call would be refused again |
+| `unknown` | nothing rules out that the line is there, or that a write under way still lands |
+| `refused` | the note does not have the line, and the server will not take this call |
 | `conflict` | the note says something else about this attempt, or could not be read whole |
 
-After `not written` and `unknown` it is safe to deliver again later, with the same marker.
-`refused` and `conflict` go to a person.
+After `not written` and `unknown` it is safe to deliver again later, with the same marker. A worker
+whose credential no longer works also ends with `unknown`: it needs a new one to look. `refused`
+and `conflict` go to a person.
+
+`not written` counts earlier deliveries of the attempt too. One of them may have left a write under
+way. It was sent on the version this delivery saw first or on an older one, so only a later version
+without the line rules it out.
 
 ### How long it waits
 
@@ -111,8 +116,10 @@ judged, a new server reads every note back, and all is judged again.
   that nobody sent. The write log accounts for every version of the note.
 - Each line has the right author id, author record (chain, owner, `credential`) and credential.
 - The history names every write once, in the commit that adds it, by `exograph`. No commit holds a
-  note in a state that no write left, or a temporary file. The last commit is what is on disk.
-- After a restart, `read` gives the same text, lines, write ids and authors.
+  note in a state that no write left, takes a line or a log entry away again, or holds a temporary
+  file. The last commit is what is on disk.
+- A restart changes no file and keeps the history: the old last commit is still in it. `read` then
+  gives the same text, lines, write ids and authors.
 - Each worker was told the truth, and the write id it was given is that of its line.
 
 ## What it found
@@ -127,7 +134,7 @@ restart. Things to know:
   commit names every entry it adds. In five of the ten states of a half-made write, a commit names
   one whose line is not in the note. An `Exograph-Write` line does not prove that a write landed.
 - **In the portable build, search does not lag.** A session builds its index of notes anew on the first
-  read after a write. That read is slow instead, and then a short deadline is what fails.
+  read or search after a write. That call is slow instead, and then a short deadline is what fails.
 
 ## Latency
 
@@ -172,9 +179,10 @@ last row and the write cut short behind `internal`, which are in
 | The adapter gives up while its write waits | the write may land later | report `unknown`; deliver again with the same marker |
 | The credential is revoked after a lost answer | `401` | report `unknown`; another reader of the vault can look |
 | The same attempt under another worker's credential | takes it as another author's line | stop: `conflict` |
-| `read` gives a note cut at 2,000 lines | `truncated: true` | conclude nothing; keep notes short |
+| The note has more than 2,000 lines | `read` says `truncated: true` | conclude nothing; keep notes short |
+| The note is over 8 MiB | `read` says `not_found`, and only the message says why | do not take it for a missing note |
 | A stamp, such as `(by:`, in the words | `invalid_line` | fix the text; a retry will not help |
-| All workers share one credential | the 33rd session gets `429` | a credential for each worker; end sessions |
+| All workers share one credential | the 33rd session gets `429`, or an earlier one where the process may open few files | a credential for each worker; end sessions |
 | The server restarts | the session is `404`, the credential still good | open a new session, then read |
 | `internal` | nothing written, or a write cut short | read, as after no answer |
 | Someone deletes the line by hand | nothing | it is written again; a journal of delivered attempts prevents that |

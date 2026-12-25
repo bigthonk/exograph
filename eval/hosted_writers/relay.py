@@ -24,7 +24,7 @@ FAULTS = {
 
 class Relay:
     def __init__(self, upstream):
-        self.upstream = upstream        # (host, port); change it after a restart
+        self.upstream = upstream        # (host, port), or None; change it after a restart
         self.silent = False             # takes every request and never answers
         self.armed = None
         self.answer = b""               # what the server said to the last armed request
@@ -102,6 +102,8 @@ class Relay:
     def pass_on(self, request, give):
         """One request and its whole answer. The clients here ask for one per connection."""
         try:
+            if self.upstream is None:       # nothing is behind this proxy
+                raise OSError
             server = socket.create_connection(self.upstream, timeout=120)
         except OSError:
             give(GATEWAY)

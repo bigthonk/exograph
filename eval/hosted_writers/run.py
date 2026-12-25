@@ -99,17 +99,9 @@ class Host:
             self.process = subprocess.Popen([self.binary, "serve", "--root", self.root, "--http", "127.0.0.1:0"],
                                             env=self.env, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
                                             start_new_session=True)
-        end = time.monotonic() + START
-        while time.monotonic() < end and self.process.poll() is None:
-            with open(log, errors="replace") as said:
-                serving = SERVING.search(said.read())
-            if serving:
-                self.port = int(serving.group(1))
-                for relay in self.relays:
-                    relay.upstream = ("127.0.0.1", self.port)
-                return
-            time.sleep(0.01)
-        raise RuntimeError("the server did not start")
+        self.port = int(said(log, SERVING, self.process).group(1))
+        for relay in self.relays:
+            relay.upstream = ("127.0.0.1", self.port)
 
     def stop(self):
         """Stops it as an operator does: it finishes its writes and commits once more."""
@@ -168,6 +160,18 @@ class Host:
         return (self.content(handoff.note) or b"").decode().count(handoff.attempt)
 
 
+def said(log, pattern, process):
+    """Waits until a server has written this to its log."""
+    end = time.monotonic() + START
+    while time.monotonic() < end and process.poll() is None:
+        with open(log, errors="replace") as f:
+            found = pattern.search(f.read())
+        if found:
+            return found
+        time.sleep(0.01)
+    raise RuntimeError("the server did not start")
+
+
 def today():
     return datetime.datetime.now(datetime.timezone.utc).date().isoformat()
 
@@ -187,6 +191,7 @@ class Part:
         self.folder = tempfile.mkdtemp(dir=work, prefix="part-")
         self.host = Host(binary, self.folder, **options)
         self.name, self.expected, self.problems, self.facts = name, [], [], {}
+        self.vaults = [VAULT]       # whose history is judged
 
     def check(self, what, got, wanted):
         if got != wanted:
@@ -256,8 +261,10 @@ class Part:
 
     def finish(self):
         """Stops the server, judges the files and the history, and reads all back after a restart."""
+        root = self.host.root
         self.host.stop()
         self.judge("after the server stopped")
+        files, heads = durable.files(root), {v: judge.head(root, v) for v in self.vaults}
         self.host.start()
         reader = self.host.session(self.host.agents[-1])
         for note in sorted({item.note for item, _, _, _ in self.expected}):
@@ -269,11 +276,14 @@ class Part:
                               + judge.check_authors(note, body, self.expected)]
         self.host.stop()
         self.judge("after a restart")
+        self.check("the files are the same after a restart", durable.files(root) == files, True)
+        for vault, old in heads.items():
+            self.problems += ["after a restart: " + p for p in judge.check_kept(root, vault, old)]
 
     def judge(self, when):
         self.problems += ["%s: %s" % (when, p) for p in
                           judge.check_files(self.host.root, VAULT, self.expected, self.host.days)
-                          + judge.check_history(self.host.root, VAULT)]
+                          + [p for v in self.vaults for p in judge.check_history(self.host.root, v)]]
 
 
 # ---- the parts: workers that finish together ----
@@ -469,49 +479,56 @@ def slow_index(part, notes=4000):
     relay.arm("answer lost")
     outcome = part.deliver(item, patient, relay)
     part.check("a patient client whose answer is lost", (outcome.state, len(outcome.tries)), ("found", 1))
-    slow, body = read()
-    part.check("the first read after a write has the line", bool(client.locate(body, item)), True)
-    _, hits = probe.call("search", {"query": item.attempt, "scope": ["notes"], "vault": [VAULT]})
-    part.check("a search after it", len(hits["hits"]), 1)
+    part.check("a search, the first call after the write", hits(probe, item), 1)
     time.sleep(QUIET)
-    part.facts.update({"notes": notes + 1, "first read after a write, ms": round(1000 * slow),
-                       "a read when nothing changed, ms": round(1000 * read()[0])})
-    # Someone else writes, so that every session's index is old, and the worker looks in a hurry.
     other = part.expect(handoff("packing", SHARED, "second finding"))
     part.check("another write", part.deliver(other, patient).state, "written")
+    slow, body = read()
+    part.check("the first read after a write has the line", bool(client.locate(body, other)), True)
+    second, _ = read()
+    time.sleep(QUIET)
+    read()
+    part.facts.update({"notes": notes + 1, "first read after a write, ms": round(1000 * slow),
+                       "the read after that, ms": round(1000 * second),
+                       "a read when nothing changed, ms": round(1000 * read()[0])})
+    # Someone else writes, so that every session's index is old, and the worker looks in a hurry.
+    other = part.expect(handoff("packing", SHARED, "third finding"))
+    part.check("one more write", part.deliver(other, patient).state, "written")
     outcome = part.deliver(item, dataclasses.replace(patient, call=slow / 3))
     part.check("a client that waits a third of that for an answer", (outcome.state, len(outcome.tries)), ("found", 0))
-    part.facts["its reads without an answer"] = len(outcome.lost_reads)
-    if not outcome.lost_reads:
+    timeouts = outcome.lost_reads.count("read: timeout")
+    part.facts["its reads without an answer"] = timeouts
+    if not timeouts:
         part.problems.append("no read was too slow for it, so the index was not slow")
+
+
+def hits(session, item):
+    """How many lines a search for the marker finds."""
+    _, body = session.call("search", {"query": item.attempt, "scope": ["notes"], "vault": [VAULT]})
+    return len(body["hits"])
 
 
 def indexer_stopped(part):
     """Another process holds the indexer lease and has stopped. Notes do not wait for it."""
     part.host.stop()
     args = [part.host.binary, "serve", "--root", part.host.root, "--as", OWNER]
-    other = subprocess.Popen(args, env=part.host.env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.PIPE)
+    log = os.path.join(part.folder, "other.log")
+    with open(log, "wb") as out:
+        other = subprocess.Popen(args, env=part.host.env, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=out)
     try:
-        said = b""
-        while b"as indexer" not in said:        # it has the lease; the part's time bounds this
-            line = other.stderr.readline()
-            if not line:
-                raise RuntimeError("the other process did not take the lease: %r" % said)
-            said += line
+        said(log, re.compile("as indexer"), other)      # it has the lease
         other.send_signal(signal.SIGSTOP)
         part.host.start()
         reader = part.host.session("packing")
         part.check("the role of the hosted server", reader.call("status", {})[1]["server"]["role"], "reader")
         part.begin_note()
         items = [part.expect(handoff(name, SHARED)) for name in part.host.agents[:3]]
+        part.check("search before", [hits(reader, x) for x in items], [0] * 3)
         outcomes = part.together(items)
         part.check("how they ended", {o.state for o in outcomes}, {"written"})
+        part.check("search, at once", [hits(reader, x) for x in items], [1] * 3)
         _, body = reader.call("read", {"vault": VAULT, "note": SHARED, "verbosity": "detailed"})
         part.check("read, at once", [bool(client.locate(body, x)) for x in items], [True] * 3)
-        for item in items:
-            _, hits = reader.call("search", {"query": item.attempt, "scope": ["notes"], "vault": [VAULT]})
-            part.check("search, at once", len(hits["hits"]), 1)
     finally:
         other.kill()
         other.communicate()
@@ -538,7 +555,7 @@ def killed_waiting(part):
         part.host.start()
         outcomes = [job.result() for job in jobs]
     part.check("the first writes", {o.tries[0]["outcome"] for o in outcomes}, {"uncertain"})
-    part.check("sessions that the restart ended", sum("session_lost" in o.lost_reads for o in outcomes), len(items))
+    part.check("sessions that the restart ended", sum("read: session_lost" in o.lost_reads for o in outcomes), len(items))
     part.check("how they ended", {o.state for o in outcomes}, {"written"})
     part.write_ids(items, outcomes)
 
@@ -596,6 +613,7 @@ def cut_short(part):
     host.stop()
     states = durable.cuts(before, durable.files(host.root), VAULT, SHARED)
     clean, facts, start = os.path.join(part.folder, "clean"), {}, part.expected
+    part.vaults.append(private["vault"])        # its history has the read lines, which are no writes
     # `before` again: without the files of the write, the index, and the history that has it.
     for path in set(durable.files(host.root)) - set(before):
         os.remove(os.path.join(host.root, "vaults", path))
@@ -614,8 +632,11 @@ def cut_short(part):
         part.expect(item)
         host.start()
         until = time.monotonic() + 10       # what the dead server left is committed as it is
-        while not judge.history(host.directory) and time.monotonic() < until:
+        homes_now = [os.path.join(host.root, home) for home in homes]
+        while not all(map(judge.history, homes_now)) and time.monotonic() < until:
             time.sleep(0.05)
+        part.problems += ["%s: committed as it was left: %s" % (name, p)
+                          for v in part.vaults for p in judge.check_history(host.root, v)]
         outcome = part.deliver(item)
         whole = name == "note"
         part.check("%s: how the client ended" % name, outcome.state, "found" if whole else "written")
@@ -692,6 +713,10 @@ def not_mine(part):
     with open(path, "w") as f:
         f.write("# Long\n" + "A line.\n" * client.MAX_LINES)
     part.check("a note longer than one read", part.deliver(handoff("welding", "handoffs/long.md")).state, "conflict")
+    with open(path, "w") as f:
+        f.write("# Long\n" + ("A line." * 100 + "\n") * 12500)     # 8.75 MB
+    outcome = part.deliver(handoff("welding", "handoffs/long.md"))
+    part.check("a note too large for `read`", (outcome.state, len(outcome.tries)), ("conflict", 0))
     os.remove(path)
 
 
@@ -706,10 +731,10 @@ def bounded(part):
         if outcome.seconds > policy.total + SLACK:
             part.problems.append("%s: it ended after %.1f seconds, not %g" % (what, outcome.seconds, policy.total))
     relay.silent = True
-    ends("a service that never answers", "not written")
+    ends("a service that never answers", "unknown")
     relay.silent = False
-    working, relay.upstream = relay.upstream, ("127.0.0.1", 1)
-    ends("a proxy with nothing behind it", "not written")
+    working, relay.upstream = relay.upstream, None
+    ends("a proxy with nothing behind it", "unknown")
     relay.upstream = working
     for stay, status, lines in ((False, b"404", 0), (True, b"200", 1)):
         relay.arm("request held back")
@@ -722,14 +747,17 @@ def bounded(part):
 
 
 def one_credential(part):
-    """32 sessions for one credential is the most (7.4). One worker more waits, and gets in when
-    another ends its session."""
+    """One credential has 32 sessions at most, and fewer where a process may open few files (7.4).
+    One worker more waits, and gets in when another ends its session."""
     part.begin_note()
     item, opened = part.expect(handoff("welding", SHARED)), []
-    while len(opened) < 32:
-        opened.append(part.host.session("welding"))
+    with contextlib.suppress(Failure):
+        while len(opened) <= 32:
+            opened.append(part.host.session("welding"))
+    part.check("at most 32 sessions", 1 <= len(opened) <= 32, True)
+    part.facts["sessions"] = len(opened)
     outcome = part.deliver(item, Policy(total=3, call=3, pause=0.05))
-    part.check("one session too many", (outcome.state, set(outcome.lost_reads)), ("not written", {"http_429"}))
+    part.check("one session too many", (outcome.state, set(outcome.lost_reads)), ("unknown", {"session: http_429"}))
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
         job = pool.submit(part.deliver, item)
         time.sleep(0.5)
