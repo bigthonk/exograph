@@ -110,9 +110,13 @@ function Card({
         </ol>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button onClick={() => onReview(item)}>Review</Button>
-        <Button onClick={() => onResume(item)}>Resume</Button>
-        <Button variant="ghost" onClick={() => onDismiss(item)}>
+        <Button aria-describedby={heading} onClick={() => onReview(item)}>
+          Review
+        </Button>
+        <Button aria-describedby={heading} onClick={() => onResume(item)}>
+          Resume
+        </Button>
+        <Button aria-describedby={heading} variant="ghost" onClick={() => onDismiss(item)}>
           Dismiss
         </Button>
       </div>

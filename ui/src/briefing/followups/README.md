@@ -36,7 +36,10 @@ and clear it while switching viewers. Pass whole readable notes, including repla
 outside the digest window. Only in-project replacements can be checked. Unverified
 replacements and withdrawn answers are shown for context only. A note or listing gap
 marks the reading incomplete. The comparison requires exact write days and a strictly
-later stamp. Observation months and years start on their first day. It skips repeated
+later stamp. A replaced original with no comparable answers is omitted, including
+when the only answer was written the same day. A replacement dated to a month or
+year can rule out an answer once that period ends. Observation months and years
+start on their first day. The comparison skips repeated
 questions and simple variations in case, whitespace or trailing punctuation. Missing
 evidence, a drifted or unresolved anchor, or an inference limits the answer to a candidate.
 An explicit owner statement counts as evidence and carries a notice that it has no
@@ -45,7 +48,9 @@ external citation.
 Inspector links use valid time, opening each line at the start of its validity when
 known. If a backdated replacement leaves no valid day, the link explicitly opens
 the line in the current note without the Inspector's date filter. This leaves the
-historical view. Write dates are checked separately here. Source
+historical view. A later correction can affect that link and its `currentNoteOnly`
+flag even before the cutoff reaches the correction's write date. Its words, dates
+and identity stay out of the comparison. Write dates are checked separately here. Source
 availability and anchor drift reflect the supplied reading. The API cannot reconstruct
 deleted text or past permissions. Callbacks receive only the displayed comparison.
 They request review, dismissal or resumption. Any write requires separate confirmation

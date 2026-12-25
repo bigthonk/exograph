@@ -60,7 +60,7 @@ interface Entry {
 
 // Gate all three clocks before pairing. In particular a backdated answer was not known
 // until its stamp. A month or year alone can't give the gap between the two writings.
-function timing(line: ObsLine, day: string) {
+function timing(line: ObsLine, day: string, purpose: 'comparison' | 'replacement' = 'comparison') {
   const written = line.written === undefined ? undefined : daysOf(line.written);
   const observed = line.date === undefined ? undefined : daysOf(line.date);
   if (
@@ -75,7 +75,7 @@ function timing(line: ObsLine, day: string) {
     line.loc.cut ||
     line.valid?.cut ||
     !written ||
-    written.first !== written.last ||
+    (purpose === 'comparison' ? written.first !== written.last : written.last > day) ||
     (line.date !== undefined && !observed) ||
     (line.valid && !isDay(line.valid.from))
   ) {
@@ -145,7 +145,9 @@ export function buildFollowups({ project, asOf, work }: FollowupInput): Followup
         unknown = true;
         continue;
       }
-      const when = timing(replacement.line, asOf);
+      // A replacement needs no day gap. Once the entire stamp period has
+      // passed we can tell that it was written by the cutoff.
+      const when = timing(replacement.line, asOf, 'replacement');
       if (when === 'visible') return 'withdrawn';
       if (when === 'unknown') unknown = true;
     }

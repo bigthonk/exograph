@@ -73,7 +73,9 @@ it('offers a cited answer for review and never acts on its own', async () => {
   for (const [name, callback] of Object.entries(actions)) {
     expect(callback).not.toHaveBeenCalled();
     await user.tab();
-    expect(screen.getByRole('button', { name: name.slice(2) })).toHaveFocus();
+    const control = screen.getByRole('button', { name: name.slice(2) });
+    expect(control).toHaveFocus();
+    expect(control).toHaveAccessibleDescription(question);
     await user.keyboard(' ');
     expect(callback).toHaveBeenCalledExactlyOnceWith(item);
   }
@@ -164,6 +166,9 @@ it('withholds a retracted answer only once its replacement is known and effectiv
   expect(buildFollowups({ ...input, asOf: '2026-06-01' })).toMatchObject([
     { status: 'resolution' },
   ]);
+  correction.written = '2026-05';
+  expect(buildFollowups({ ...input, asOf: '2026-05-15' })[0]?.evidence[0]?.role).toBe('unchecked');
+  expect(buildFollowups({ ...input, asOf: '2026-06-01' })[0]?.evidence[0]?.role).toBe('withdrawn');
   refunds.lines.pop();
   expect(buildFollowups(input)[0]).toMatchObject({
     status: 'review',
@@ -195,6 +200,9 @@ it('links both sides in the current note when neither has a selectable day', asy
   refunds.lines.push(correction);
   refunds.text.set(41, '- [supersedes] The deputy rule was withdrawn.');
   response.superseded_by = [correction.loc];
+  const [earlier] = buildFollowups({ ...input, asOf: '2026-04-11' });
+  expect(earlier).toMatchObject({ status: 'resolution', evidence: [{ currentNoteOnly: true }] });
+  expect(JSON.stringify(earlier)).not.toContain('123456abcdef');
   render(
     <MemoryRouter>
       <Followups {...input} onReview={vi.fn()} onResume={vi.fn()} onDismiss={vi.fn()} />
@@ -215,6 +223,24 @@ it('keeps an item for review when its own replacement is outside the project', a
   const [item] = buildFollowups({ ...input, work: [{ original, kind: 'question', answers: [] }] });
   expect(item).toMatchObject({ status: 'review', originalState: 'unchecked', evidence: [] });
   expect(JSON.stringify(item)).not.toContain('elsewhere');
+});
+
+it('keeps both citations when two observations support the same answer', async () => {
+  const { input, response, refunds } = await example();
+  const second = { ...ref, line: '123456abcdef' };
+  refunds.lines.push({
+    ...response,
+    loc: { ...response.loc, lines: [41, 41], line_id: second.line },
+  });
+  refunds.text.set(41, '- [fact] The deputy signed the last refund.');
+  const [item] = buildFollowups({
+    ...input,
+    work: [
+      { original, kind: 'question', answers: [answer, { ref: second, position: answer.position }] },
+    ],
+  });
+  expect(item?.status).toBe('resolution');
+  expect(item?.evidence.map((e) => e.line)).toEqual([ref.line, second.line]);
 });
 
 it('shows conflicting positions, drift and an explicit owner statement without choosing a winner', async () => {
