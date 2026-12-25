@@ -45,14 +45,15 @@ reduced motion, and to let the keyboard step through them.
 
 ## The two readings of time
 
-|                         | `effective`                                          | `knowledge`                                               |
-| ----------------------- | ---------------------------------------------------- | --------------------------------------------------------- |
-| A line counts on a day  | when it applies then, as the vault records it now    | when its stamp is of that day or before                   |
-| The Harbor correction   | from 16 February, the day it takes effect            | from 10 March, the day it was written down                |
-| A replaced line         | goes on the day the replacement starts               | stays, and stops applying once the replacement is stamped |
-| Asked of the server     | `GET /api/graph` with `as_of`, once a frame and page | `read` and `links` of each note, once for all frames      |
-| `sourceDates`           | starts and ends of effect of the lines that apply    | stamps of the lines that count                            |
-| When requests run short | fewer frames                                         | fewer notes, in path order; the others are `budget`       |
+|                               | `effective`                                                           | `knowledge`                                                                     |
+| ----------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| A line counts on a day        | when it applies then, as the vault records it now                     | when its stamp is of that day or before                                         |
+| The Harbor correction         | from 16 February, the day it takes effect                             | from 10 March, the day it was written down                                      |
+| A replaced line               | goes on the day the replacement starts                                | stops applying on the later of two days: the replacement's stamp, and its start |
+| A line with an end of its own | goes on that day, whatever replaced it                                | stops applying on that day, whatever replaced it                                |
+| Asked of the server           | `GET /api/graph` with `as_of`, once a frame and page                  | `read` and `links` of each note, once for all frames                            |
+| `sourceDates`                 | starts and ends of effect of the lines that apply, of the whole scope | stamps of the lines that count, of the frame's notes                            |
+| When requests run short       | fewer frames                                                          | fewer notes, in path order; the others are `budget`                             |
 
 An effective frame is today's record of a day, not what anybody knew then. A knowledge frame
 rests on stamps. A stamp is what a line says about when it was written down, and a typed one
@@ -64,6 +65,12 @@ proves nothing about when the vault first held the line
 - **Days.** The first and last frame are of the range's ends. The others are of days of
   change. When there are more of those than frames, every so many of them are taken, and
   `skipped` counts those left out before each frame. With one frame, it is the last day.
+- **Days of change by date of effect are candidates.** They are the starts and ends of
+  effect that the server lists, and nothing need change on one: a line that starts on 1 March
+  and was replaced from February never applies, and 1 March still has a frame and is counted
+  in `changes.days` or in `skipped`. By stamp, something changes on each.
+- **Source dates by date of effect are the scope's.** The server gives them for all of it, so
+  one can come from a note that was not listed and that no frame shows.
 - **Ids.** A note's id is the Atlas's own key, of its vault and path. A link's id is its
   kind, name and ends. Both are the same in every frame and every load. A renamed note is
   another note.
@@ -76,6 +83,9 @@ proves nothing about when the vault first held the line
   one removed from the vault while it was read, and one that is not known: no access, past
   the pages read, out of requests, a failed call. `compareFrames` reports the last kind as
   `unknown`, never as ended or removed.
+- **Ended or removed.** A link that ended is still in the vault: a line that no longer applies
+  carries it. One that is in no listing of its note, by `listedLinks`, was `removed`. When the
+  vault's links were not all listed, or it changed on the way, the link is `unknown`.
 - **Undated links.** `undatedEdges` holds links that may be younger than the day. By date
   of effect these are all relations, since the server lists one as soon as both its notes
   have a line that applies, and whatever is listed before the first date of the scope. By
@@ -97,10 +107,11 @@ proves nothing about when the vault first held the line
   every listing are the same. It is in memory until a later load, `forget()` or `dispose()`.
   Nothing is kept when a vault closed or changed on the way, or when the listing at the start
   was `cut`; nor is a day whose own listing was.
-- By stamp, a second load goes on where the first one stopped, also within a note, so a
-  history cut short by its ceiling can be completed by asking again. By date of effect what
-  was kept is used only when it has every day that is wanted, since days of two loads could
-  differ by an edit. Asking again gives no more frames: raise `maxRequests` for that.
+- What two loads read is never put together, since an edit between them need not show in the
+  listing. By stamp, notes are kept only when every note of the scope was listed and read to
+  its end, with its links. By date of effect, days are used again only when all that are
+  wanted were kept. So asking again does not complete a history that its ceiling cut short:
+  what is missing says `budget` each time, and a higher `maxRequests` reads it.
 
 ## Limits
 

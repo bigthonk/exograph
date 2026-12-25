@@ -5,7 +5,7 @@ import type { GraphEdge } from '../../api/generated';
 import { noteKey } from '../../atlas/layout';
 import { isSource } from '../../provenance';
 import { span } from '../model';
-import type { Part } from './listing';
+import type { Listing, Part } from './listing';
 import type {
   Absence,
   Gap,
@@ -32,11 +32,13 @@ export interface PartFrame {
   sourceDates: readonly string[];
   absent: ReadonlyMap<string, Absence>;
   linksUnread: ReadonlyMap<string, Gap>;
+  /** What `HistoryFrame.listedLinks` is made of. */
+  listedLinks: ReadonlyMap<string, readonly GraphEdge[]>;
 }
 
 /** What the reader worked out about one vault for the whole range. */
 export interface PartHistory {
-  /** Days on which something of it changed, of any time. */
+  /** Days on which something of it changed, or by date of effect may have, of any time. */
   changes: readonly string[];
   /** Whether `changes` holds all of them. */
   changesKnown: boolean;
@@ -65,7 +67,18 @@ export function noneOf(part: Part, gap: Gap, total: number | null, time: TimeMea
     sourceDates: [],
     absent: new Map(),
     linksUnread: new Map(),
+    listedLinks: new Map(),
   };
+}
+
+/** The links of each listed note, by the note's id; null when the listing lacks some. */
+export function linksListed(now: Listing): Map<string, readonly GraphEdge[]> | null {
+  if (now.gaps.includes('cut')) return null;
+  const links = new Map(
+    now.notes.map((n): [string, GraphEdge[]] => [noteKey(n.vault, n.path), []]),
+  );
+  for (const edge of now.edges) links.get(noteKey(edge.from.vault, edge.from.note))?.push(edge);
+  return links;
 }
 
 /** `answered` of the `listed` notes have an answer. */
@@ -110,13 +123,17 @@ export function buildFrame(
   const silent = new Set(
     parts.flatMap(({ coverage: { vault, state } }) => (state === 'none' ? [vault] : [])),
   );
+  const told = ({ from, to }: GraphEdge) => {
+    const vault = to.vault ?? from.vault;
+    return to.note === undefined || (!silent.has(vault) && readable.has(vault));
+  };
   const edges = new Map<string, HistoryEdge>();
   const undated = new Map<string, HistoryEdge>();
   for (const { edge, dated, since } of parts.flatMap((p) => p.links)) {
     const { note } = edge.to;
     const vault = edge.to.vault ?? edge.from.vault;
     const far = farEnd(edge);
-    if (note !== undefined && (silent.has(vault) || !readable.has(vault))) continue;
+    if (!told(edge)) continue;
     if (!shown.has(noteKey(edge.from.vault, edge.from.note))) continue;
     if (isOwn(edge)) continue;
     const toNote = note !== undefined && !isSource(note);
@@ -136,7 +153,7 @@ export function buildFrame(
   }
   for (const id of edges.keys()) undated.delete(id);
   const coverage = parts.map((p) => p.coverage);
-  // The dates of lines that no frame shows are not told.
+  // A vault that the frame says nothing of gives it no dates, and no evidence of its links.
   const telling = parts.filter((p) => p.coverage.state !== 'none');
   return {
     day,
@@ -153,6 +170,11 @@ export function buildFrame(
     skipped,
     absent: new Map(parts.flatMap((p) => [...p.absent])),
     linksUnread: new Map(parts.flatMap((p) => [...p.linksUnread])),
+    listedLinks: new Map(
+      telling.flatMap((p) =>
+        [...p.listedLinks].map(([id, links]) => [id, new Set(links.filter(told).map(edgeId))]),
+      ),
+    ),
   };
 }
 

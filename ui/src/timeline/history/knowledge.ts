@@ -19,6 +19,7 @@ import {
   byStamp,
   edgeId,
   isOwn,
+  linksListed,
 } from './frame';
 import { add, listsAll, type HistorySource, type Listing, type Part } from './listing';
 import { MAX_IN_FLIGHT, type Requests } from './requests';
@@ -30,8 +31,8 @@ const FEWEST_LINES = 25;
 /** The most links one answer holds (contract 3.1). */
 const LINKS_PAGE = 200;
 
-/** How far a note was read. A load that ends for want of requests leaves it for the next. */
-export interface Reading {
+/** How far a note was read. */
+interface Reading {
   checksum: string | undefined;
   /** Lines asked for at once. */
   size: number;
@@ -63,24 +64,26 @@ interface NoteRecord {
 export interface Corpus {
   /** By path. */
   records: ReadonlyMap<string, NoteRecord>;
-  /** How far each note was read, by path. */
-  readings: ReadonlyMap<string, Reading>;
   /** Notes that could not be read, by path, and why. */
   unread: ReadonlyMap<string, Absence>;
   /** The vault closed while it was read, or nothing says that it did not. */
   closed: Gap | null;
 }
 
-/** Reads the listed notes that have lines, in path order, each from where `held` (by `noteKey`) stops. */
+/** Whether every note of the scope was listed, and read to its end with its links. */
+export function readsAll(now: Listing, { records, unread, closed }: Corpus): boolean {
+  const linked = [...records.values()].every(({ linksGap }) => linksGap === null);
+  return listsAll(now) && closed === null && unread.size === 0 && linked;
+}
+
+/** Reads the listed notes that have lines, in path order. */
 export async function readCorpus(
   source: HistorySource,
   requests: Requests,
   part: Part,
   now: Listing,
-  held: ReadonlyMap<string, Reading>,
 ): Promise<Corpus> {
   const records = new Map<string, NoteRecord>();
-  const readings = new Map<string, Reading>();
   const unread = new Map<string, Absence>();
   const gone: string[] = [];
   const linking = new Set(now.edges.map((e) => e.from.note));
@@ -93,20 +96,18 @@ export async function readCorpus(
   // out of requests has whole notes to show.
   const work = async () => {
     for (const { path, lines } of waiting) {
-      const from = held.get(noteKey(part.vault, path)) ?? UNREAD;
       const hasLinks = cut || linking.has(path);
       const {
         reading,
         gap,
         gone: isGone,
-      } = await readNote(source, requests, part.vault, path, hasLinks, from);
+      } = await readNote(source, requests, part.vault, path, hasLinks);
       if (isGone) gone.push(path);
       const { lines: read, next } = reading;
       // Another version of the note than was listed: it is not known what else changed.
       if (next === null && read.length !== lines) unread.set(path, 'changed');
       else if (gap && (next !== null || gap === 'changed' || isGone)) unread.set(path, gap);
       else records.set(path, recordOf(reading, gap));
-      readings.set(path, reading);
     }
   };
   await Promise.all(Array.from({ length: MAX_IN_FLIGHT }, work));
@@ -115,10 +116,10 @@ export async function readCorpus(
       ? null
       : await requests.ask((options) => source.get('graph', { vault: part.vault }, options), true);
   requests.keepBack(-1);
-  if (still === null) return { records, readings, unread, closed: null };
+  if (still === null) return { records, unread, closed: null };
   if (!still.ok) {
     const closed = still.error?.code === 'not_found' ? 'access' : still.gap;
-    return { records: new Map(), readings: new Map(), unread, closed };
+    return { records: new Map(), unread, closed };
   }
   const page = still.value;
   const there = page.vaults.flatMap((v) => v.folders?.flatMap((f) => f.notes) ?? []);
@@ -129,7 +130,7 @@ export async function readCorpus(
     const back = there.some((note) => note.path === path);
     unread.set(path, passed && !back ? 'removed' : 'changed');
   }
-  return { records, readings, unread, closed: null };
+  return { records, unread, closed: null };
 }
 
 /** How far a note is read now, and why it is not to its end. */
@@ -145,9 +146,8 @@ async function readNote(
   vault: string,
   note: string,
   hasLinks: boolean,
-  from: Reading,
 ): Promise<NoteRead> {
-  let reading = from;
+  let reading = UNREAD;
   while (reading.next !== null) {
     const { size, next, checksum } = reading;
     const args = { vault, note, verbosity: 'detailed' as const, max_lines: size };
@@ -425,7 +425,19 @@ function frameBy(
     sourceDates: [...dates],
     absent,
     linksUnread,
+    listedLinks: linksListed(now) ?? recordedLinks(now, corpus),
   };
+}
+
+/** The links of the notes whose links were read, for a listing that lacks some. */
+function recordedLinks(now: Listing, { records }: Corpus): Map<string, readonly GraphEdge[]> {
+  return new Map(
+    now.notes.flatMap(({ vault, path }) => {
+      const record = records.get(path);
+      if (!record || record.linksGap) return [];
+      return [[noteKey(vault, path), record.links.map(({ edge }) => edge)] as const];
+    }),
+  );
 }
 
 function nodeOf(

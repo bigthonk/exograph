@@ -20,9 +20,9 @@ export interface Unknown {
 export interface Changes<T> {
   /** Not in the frame before, and now there. */
   entered: T[];
-  /** Still in the vault, with nothing left that counts on the later day. */
+  /** Still in the vault, but nothing that counts on the later day carries it. */
   ended: T[];
-  /** No longer in the vault. */
+  /** No longer in the vault: deleted, not ended. */
   removed: T[];
   /** In one frame, and the other cannot say. */
   unknown: Unknown[];
@@ -121,8 +121,6 @@ function noteFate(vault: string, path: string, { frame }: Side): Fate {
 /** Why a link that is not in a frame is not in it. */
 function edgeFate(edge: HistoryEdge, side: Side): Fate {
   const { from, to } = edge;
-  const near = noteKey(from.vault, from.note);
-  if (!side.shown.has(near)) return noteFate(from.vault, from.note, side);
   if (side.undated.has(edge.id)) return 'undated';
   if (to.note !== undefined && to.vault !== undefined && to.vault !== from.vault) {
     // The server leaves out a link into a vault that closed, and a frame one into a vault it
@@ -131,6 +129,23 @@ function edgeFate(edge: HistoryEdge, side: Side): Fate {
     if (!about) return 'scope';
     if (about.state === 'none') return about.gaps[0] ?? 'failed';
   }
+  const listed = side.frame.listedLinks?.get(noteKey(from.vault, from.note));
+  const gaps = side.frame.coverage.find((c) => covers(c, from.vault, from.note))?.gaps ?? [];
+  if (listed && !listed.has(edge.id)) {
+    // Not in the vault on any day. Were the vault edited on the way, the frame could still
+    // be of another version than the list.
+    return gaps.includes('changed') ? 'changed' : 'removed';
+  }
+  const fate = endFate(edge, side);
+  // Without the list it is not known whether the link ended, or was deleted.
+  return fate === 'ended' && !listed && gaps.includes('cut') ? 'cut' : fate;
+}
+
+/** Why a link that the vault still has, as far as is known, is not in a frame. */
+function endFate(edge: HistoryEdge, side: Side): Fate {
+  const { from, to } = edge;
+  const near = noteKey(from.vault, from.note);
+  if (!side.shown.has(near)) return noteFate(from.vault, from.note, side);
   // Whether the far end is of the scope is for this frame to say, not for the other one.
   const { note, vault = from.vault } = to;
   const isNote = note !== undefined && !isSource(note);

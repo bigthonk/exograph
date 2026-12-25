@@ -36,9 +36,11 @@ export function linksOf(edges: HistoryFrame['edges']): string[] {
     .sort();
 }
 
-/** All that a history or a frame holds, as text: `JSON.stringify` alone leaves out maps. */
+/** All that a history or a frame holds, as text: `JSON.stringify` leaves out maps and sets. */
 export function textOf(value: unknown): string {
-  return JSON.stringify(value, (_, held: unknown) => (held instanceof Map ? [...held] : held));
+  return JSON.stringify(value, (_, held: unknown) =>
+    held instanceof Map || held instanceof Set ? [...(held as Iterable<unknown>)] : held,
+  );
 }
 
 /** `count` days from `from`, `step` days apart. */

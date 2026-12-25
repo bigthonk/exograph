@@ -3,13 +3,12 @@
 
 import { ApiError } from '../../api/client';
 import type { Session } from '../../api/generated';
-import { noteKey } from '../../atlas/layout';
 import { today as localToday } from '../../provenance';
 import { isDay } from '../model';
 import { dayBefore, daysWithin, sampleDays, skippedBefore } from './days';
 import { effectiveOf } from './effective';
 import { buildFrame, noneOf, type PartHistory } from './frame';
-import { knowledgeOf, readCorpus, type Reading } from './knowledge';
+import { knowledgeOf, readCorpus, readsAll, type Corpus } from './knowledge';
 import {
   isListing,
   listPart,
@@ -41,8 +40,11 @@ export type HistoryViewer = Pick<Session, 'vaults'>;
 interface Held {
   /** Whole answers as of a day, by vault and day. */
   days: ReadonlyMap<string, Listing>;
-  /** How far each note was read, by `noteKey`. */
-  readings: ReadonlyMap<string, Reading>;
+  /**
+   * Every note of the scope, by vault; null when one was not read to its end. A listing does
+   * not tell the versions of a note apart, so notes of two loads are never put together.
+   */
+  corpora: ReadonlyMap<string, Corpus> | null;
 }
 
 /** What the reader keeps, if nothing changed under it. */
@@ -189,25 +191,27 @@ export class HistoryReader {
     requests: Requests,
     { from, to, today, maxFrames }: { from: string; to: string; today: string; maxFrames: number },
   ): Promise<Read> {
-    const held = kept?.readings ?? new Map<string, Reading>();
-    const readings = new Map<string, Reading>();
+    const corpora = new Map<string, Corpus>();
     const histories = await Promise.all(
       loading.map(async ({ part, now }) => {
         if (!isListing(now)) return nothing(part, now.none, 'knowledge');
-        const corpus = await readCorpus(this.source, requests, part, now, held);
+        const corpus =
+          kept?.corpora?.get(part.vault) ?? (await readCorpus(this.source, requests, part, now));
         if (corpus.closed) return nothing(part, corpus.closed, 'knowledge');
-        for (const [path, reading] of corpus.readings) {
-          readings.set(noteKey(part.vault, path), reading);
-        }
+        if (readsAll(now, corpus)) corpora.set(part.vault, corpus);
         return knowledgeOf(part, now, corpus, today);
       }),
     );
+    const held: Held = {
+      days: kept?.days ?? new Map(),
+      corpora: corpora.size === loading.length ? corpora : null,
+    };
     const changes = histories.flatMap((h) => h.changes);
     const days =
       to > today
         ? knownDays(from, to, today, changes, maxFrames)
         : sampleDays(from, to, changes, maxFrames);
-    return { days, histories, held: { days: kept?.days ?? new Map(), readings } };
+    return { days, histories, held };
   }
 
   private async effective(
@@ -285,7 +289,7 @@ export class HistoryReader {
       return {
         days,
         histories,
-        held: { days: new Map(whole), readings: kept?.readings ?? new Map() },
+        held: { days: new Map(whole), corpora: kept?.corpora ?? null },
       };
     }
   }

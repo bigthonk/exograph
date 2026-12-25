@@ -11,6 +11,7 @@ import { noteKey } from '../../atlas/layout';
 import {
   covers,
   edgeId,
+  linksListed,
   noneOf,
   stateOf,
   type Link,
@@ -156,5 +157,6 @@ function effectiveFrame(
     ),
     absent,
     linksUnread: new Map(then.gaps.includes('cut') ? nodes.map((n) => [n.id, 'cut']) : []),
+    listedLinks: linksListed(now) ?? new Map(),
   };
 }

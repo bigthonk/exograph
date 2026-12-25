@@ -184,6 +184,39 @@ describe('later evidence never appears early', () => {
     expect(linksOf(april.undatedEdges)).toEqual(undated);
   });
 
+  it('counts each date of effect as a day on which something may have changed', async () => {
+    // The first line was replaced from a day before its own start, so it never applies.
+    const lines = [
+      { id: 'x', date: '2026-03-01' },
+      { id: 'y', date: '2026-02-01', supersedes: 'a.md#x' },
+    ];
+    const reader = readerFor(new SyntheticServer({ eng: [{ path: 'a.md', lines }] }), ['eng']);
+    const range = { scope: { vaults: ['eng'] }, from: '2026-02-15', to: '2026-03-15' };
+    const { frames, changes } = await reader.load({ ...range, time: 'effective' });
+    expect(changes).toEqual({ days: 1, known: true });
+    expect(frames.map((f) => [f.day, ...notesOf(f)])).toEqual([
+      ['2026-02-15', 'a.md 1/1'],
+      ['2026-03-01', 'a.md 1/1'],
+      ['2026-03-15', 'a.md 1/1'],
+    ]);
+  });
+
+  it('gives the dates of the whole scope by effect, of notes past the pages too', async () => {
+    const eng = Array.from({ length: 201 }, (_, i) => ({
+      path: `n${String(i).padStart(3, '0')}.md`,
+      lines: [{ id: `n${String(i)}`, date: i < 200 ? '2026-11-01' : '2026-03-01' }],
+    }));
+    const { frames } = await readerFor(new SyntheticServer({ eng }), ['eng']).load({
+      scope: { vaults: ['eng'] },
+      from: '2026-04-01',
+      to: '2026-04-01',
+      time: 'effective',
+      maxRequests: 4,
+    });
+    expect(frames).toMatchObject([{ state: 'part', nodes: [], sourceDates: ['2026-03-01'] }]);
+    expect(frames[0]?.coverage[0]?.gaps).toEqual(['pages']);
+  });
+
   it('takes no dated link on trust when the listing before the first date fails', async () => {
     const server = new SyntheticServer(HARBOR_VAULTS);
     server.onCall = (call) => {
@@ -349,6 +382,26 @@ describe('lines that cannot be placed', () => {
       ['2026-01-05', ['x']],
       ['2026-03-10', ['x', 'y']],
       ['2026-07-01', ['y']],
+      ['2026-12-31', ['y']],
+    ]);
+  });
+
+  it('ends a line on the start of a replacement that was written before it', async () => {
+    const lines = [
+      { id: 'x', written: '2026-01-01', date: '2026-01-01' },
+      {
+        id: 'y',
+        written: '2026-02-01',
+        date: '2026-02-01',
+        effective: { from: '2026-03-01' },
+        supersedes: 'a.md#x',
+      },
+    ];
+    const { frames } = await load(lines, '2026-01-05', '2026-12-31');
+    expect(frames.map((f) => [f.day, f.nodes[0]?.applyingIds])).toEqual([
+      ['2026-01-05', ['x']],
+      ['2026-02-01', ['x']],
+      ['2026-03-01', ['y']],
       ['2026-12-31', ['y']],
     ]);
   });

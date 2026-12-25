@@ -135,11 +135,16 @@ export interface HistoryFrame {
   undatedEdges: readonly HistoryEdge[];
   coverage: readonly VaultCoverage[];
   /**
-   * The dates on the lines this frame rests on, oldest first and none after its day:
-   * starts and ends of effect, or stamps.
+   * Oldest first and none after its day. In knowledge frames, the stamps on the lines of its
+   * notes. In effective frames, the starts and ends of effect of all lines of the scope that
+   * apply on the day: the server gives them for the scope, so a date can come from a note that
+   * was not listed (`pages`, say) and is not in the frame.
    */
   sourceDates: readonly string[];
-  /** Days of change since the frame before, left out to keep to the budget. */
+  /**
+   * Days of change (see `GraphHistory.changes`) since the frame before, left out to keep to
+   * the budget. In effective frames, days on which something may have changed.
+   */
   skipped: number;
   /**
    * Notes of the scope that are not in the frame, by id, and why. For comparing frames:
@@ -148,6 +153,12 @@ export interface HistoryFrame {
   absent: ReadonlyMap<string, Absence>;
   /** Notes in the frame whose links were not all read, by id, and why. */
   linksUnread: ReadonlyMap<string, Gap>;
+  /**
+   * The ids of the links that each note of the scope has in the vault now, on whatever day,
+   * by the note's id. A note is not here when they are not all known. For comparing frames,
+   * to tell a deleted link from one that ended: as with `absent`, do not show them.
+   */
+  listedLinks?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 export interface GraphHistory {
@@ -160,7 +171,12 @@ export interface GraphHistory {
    * When the request gives a `world` without one of the vaults, that vault's notes have none.
    */
   places: ReadonlyMap<string, { x: number; y: number }>;
-  /** Days within the range on which something changed; `known` is false if some may be missing. */
+  /**
+   * How many days of change the range has; `known` is false if some may be missing. In a
+   * knowledge history, what counts or applies changes on each. In an effective one they are
+   * candidates: each start and end of effect that the server lists. Nothing need change on
+   * one, as when a line was replaced from a day before its own start.
+   */
   changes: { days: number; known: boolean };
   requests: { sent: number; max: number };
   /** The server asked for time: seconds until a load may ask again. */

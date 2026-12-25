@@ -116,7 +116,151 @@ describe('a link into a vault that no frame is about', () => {
     const other = on((await reader.load(ENG)).frames, YEAR.to);
     const { edges } = compareFrames(on(frames, YEAR.to), other);
     expect(edges.unknown).toMatchObject([{ side: 'after', why: 'scope' }]);
-    expect(linksOf(edges.ended)).toEqual(['a citation own']);
+    // The other link is of this vault, whose list of links is whole.
+    expect(linksOf(edges.removed)).toEqual(['a citation own']);
+    expect(edges.ended).toEqual([]);
+  });
+});
+
+describe.each(['effective', 'knowledge'] as const)('a link that is gone, by %s', (time) => {
+  const anchor = { repo: 'r' };
+  const line = { id: 'a', written: '2026-02-01', date: '2026-02-01' };
+  const linked = { eng: [{ path: 'a.md', lines: [{ ...line, links: [anchor] }] }] };
+  const bare = { eng: [{ path: 'a.md', lines: [line] }] };
+  const request = { ...ENG, time };
+  const last = async (reader: ReturnType<typeof readerFor>, more: Partial<HistoryRequest> = {}) =>
+    on((await reader.load({ ...request, ...more })).frames, YEAR.to);
+
+  it('was removed when the vault has it no more', async () => {
+    const server = new SyntheticServer(linked);
+    const reader = readerFor(server, ['eng']);
+    const before = await last(reader);
+    server.edit(bare);
+    const after = await last(reader);
+    const { nodes, edges } = compareFrames(before, after);
+    expect(nodes).toMatchObject({ ended: [], removed: [], unknown: [] });
+    expect(linksOf(edges.removed)).toEqual(['a anchor r']);
+    expect(edges).toMatchObject({ entered: [], ended: [], unknown: [] });
+    // The other way round it is new.
+    expect(linksOf(compareFrames(after, before).edges.entered)).toEqual(['a anchor r']);
+  });
+
+  it('was removed also when its note has nothing that counts on the other day', async () => {
+    const server = new SyntheticServer(linked);
+    const reader = readerFor(server, ['eng']);
+    const before = await last(reader);
+    server.edit(bare);
+    const after = on((await reader.load(request)).frames, YEAR.from);
+    const { nodes, edges } = compareFrames(before, after);
+    expect(ids(nodes.ended)).toEqual(['a.md']);
+    expect(linksOf(edges.removed)).toEqual(['a anchor r']);
+  });
+
+  it('is not known to be removed when the lists of links are cut, or pages are missing', async () => {
+    const server = new SyntheticServer(linked);
+    const before = await last(readerFor(server, ['eng']));
+    server.edit(time === 'effective' ? bare : linked);
+    const gapOf = async (more: Partial<HistoryRequest> = {}) =>
+      compareFrames(before, await last(readerFor(server, ['eng']), more)).edges;
+    server.rewrite = (graph) => ({ ...graph, edges: [], cut: true });
+    const cut = await gapOf({ maxRequests: time === 'effective' ? 120 : 3 });
+    const why = time === 'effective' ? 'cut' : 'budget';
+    expect(cut).toMatchObject({ ended: [], removed: [], unknown: [{ side: 'after', why }] });
+    // The note is on a page that was not read.
+    server.rewrite = (graph) => graph;
+    server.edit({ eng: [{ path: 'A.md', lines: [line] }, ...bare.eng] });
+    server.pageNotes = 1;
+    server.onCall = (call) => {
+      if (call.route === 'graph' && call.query.cursor) throw new Error('lost');
+    };
+    expect(await gapOf()).toMatchObject({ ended: [], removed: [], unknown: [{ why: 'failed' }] });
+  });
+
+  it('is not known to be removed when the vault closed', async () => {
+    const server = new SyntheticServer(linked);
+    const before = await last(readerFor(server, ['eng']));
+    server.closed.add('eng');
+    const shut = await last(readerFor(server, ['eng']));
+    expect(compareFrames(before, shut).edges).toMatchObject({
+      removed: [],
+      unknown: [{ why: 'access' }],
+    });
+  });
+});
+
+describe('a link that ended', () => {
+  const links = [{ repo: 'r' }];
+  const effective = { from: '2026-02-01', to: '2026-03-01' };
+  const vaults = {
+    eng: [
+      {
+        path: 'a.md',
+        lines: [
+          { id: 'a', date: '2026-02-01', effective, links },
+          { id: 'b', date: '2026-02-01' },
+        ],
+      },
+    ],
+  };
+
+  it('is still in the vault', async () => {
+    const frames = await load(vaults);
+    const { nodes, edges } = compareFrames(on(frames, '2026-02-01'), on(frames, '2026-03-01'));
+    expect(nodes).toMatchObject({ ended: [], removed: [], unknown: [] });
+    expect(linksOf(edges.ended)).toEqual(['a anchor r']);
+    expect(edges).toMatchObject({ entered: [], removed: [], unknown: [] });
+  });
+
+  it('is not told from a deleted one without the list of links', async () => {
+    const server = new SyntheticServer(vaults);
+    server.rewrite = (graph, query) => (query.as_of ? graph : { ...graph, edges: [], cut: true });
+    const { frames } = await readerFor(server, ['eng']).load(ENG);
+    // On 1 March its note has another line; on 1 January it has none.
+    for (const day of ['2026-03-01', YEAR.from]) {
+      const { edges } = compareFrames(on(frames, '2026-02-01'), on(frames, day));
+      expect(edges).toMatchObject({ ended: [], removed: [], unknown: [{ why: 'cut' }] });
+    }
+  });
+});
+
+describe('a link by stamp, when the listing lacks links', () => {
+  it('was removed when the links of its note were read, and it is not one', async () => {
+    const line = { id: 'a', written: '2026-02-01', date: '2026-02-01' };
+    const [gone, kept] = [{ repo: 'gone' }, { repo: 'kept' }];
+    const vaults = (...links: Array<{ repo: string }>) => ({
+      eng: [{ path: 'a.md', lines: [{ ...line, links }] }],
+    });
+    const server = new SyntheticServer(vaults(gone, kept));
+    server.rewrite = (graph) => ({ ...graph, edges: [], cut: true });
+    const reader = readerFor(server, ['eng']);
+    const request = { ...ENG, time: 'knowledge' } as const;
+    const before = (await reader.load(request)).frames;
+    server.edit(vaults(kept));
+    const after = (await reader.load(request)).frames;
+    const day = compareFrames(on(before, YEAR.to), on(after, YEAR.to)).edges;
+    expect(linksOf(day.removed)).toEqual(['a anchor gone']);
+    expect(day).toMatchObject({ ended: [], unknown: [] });
+    // Before its note had a line, the other link had not come yet; it is not deleted.
+    const early = compareFrames(on(before, YEAR.to), on(after, YEAR.from)).edges;
+    expect(linksOf(early.removed)).toEqual(['a anchor gone']);
+    expect(linksOf(early.ended)).toEqual(['a anchor kept']);
+  });
+});
+
+describe('a link written while the history was read', () => {
+  it('is not said to be removed, though the listing did not have it', async () => {
+    const line = { id: 'a', date: '2026-02-01' };
+    const server = new SyntheticServer({ eng: [{ path: 'a.md', lines: [line] }] });
+    server.onCall = () => {
+      if (server.calls.length < 2) return;
+      server.onCall = () => undefined;
+      server.edit({ eng: [{ path: 'a.md', lines: [{ ...line, links: [{ repo: 'r' }] }] }] });
+    };
+    const { frames } = await readerFor(server, ['eng']).load(ENG);
+    const [first, last] = [on(frames, YEAR.from), on(frames, YEAR.to)];
+    expect(linksOf(last.edges)).toEqual(['a anchor r']);
+    const { edges } = compareFrames(last, first);
+    expect(edges).toMatchObject({ ended: [], removed: [], unknown: [{ why: 'changed' }] });
   });
 });
 

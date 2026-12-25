@@ -101,84 +101,44 @@ describe('a year with a fixed request ceiling', () => {
     expect(history.changes.known).toBe(false);
   });
 
-  it('goes on from what it kept when asked again, by stamp', async () => {
-    const server = new SyntheticServer({ eng: BUSY });
-    const reader = readerFor(server, ['eng']);
-    const request: HistoryRequest = {
-      ...ENG,
-      time: 'knowledge',
-      maxFrames: 200,
-      maxRequests: 70,
-    };
-    const first = await reader.load(request);
-    const second = await reader.load(request);
-    expect(server.calls.length).toBeLessThanOrEqual(140);
-    expect(second.frames.length).toBeGreaterThan(first.frames.length);
-    expect(second.frames.every((f) => f.state === 'whole')).toBe(true);
-  });
-
-  it.each([
-    ['lines', { count: 401, links: 0 }],
-    ['links', { count: 1, links: 201 }],
-  ] as const)('gets to the end of long notes by asking again: %s', async (_, of) => {
-    const eng = ['a.md', 'b.md'].map((path) => ({
+  const long = (count: number, links: number) =>
+    ['a.md', 'b.md'].map((path) => ({
       path,
-      lines: Array.from({ length: of.count }, (_, i) => ({
+      lines: Array.from({ length: count }, (_, i) => ({
         id: `${path}${String(i)}`,
         written: '2026-02-02',
         date: '2026-02-02',
-        links: Array.from({ length: of.links }, (_, n) => ({ repo: `r${String(n)}` })),
+        links: Array.from({ length: links }, (_, n) => ({ repo: `r${String(n)}` })),
       })),
     }));
-    const reader = readerFor(new SyntheticServer({ eng }), ['eng']);
-    const load = async () =>
-      on((await reader.load({ ...ENG, time: 'knowledge', maxRequests: 3 })).frames, '2026-12-31');
-    // Each load has one request to read with: one lists, and one is kept back.
-    for (let i = 0; i < 5; i += 1) await load();
-    const last = await load();
-    expect(last.state).toBe('whole');
-    expect(notesOf(last)).toEqual(
-      ['a.md', 'b.md'].map((path) => `${path} ${String(of.count)}/${String(of.count)}`),
-    );
-    expect(last.edges).toHaveLength(2 * of.links);
-  });
-
-  it('gets to the links of every note by asking again, by stamp', async () => {
-    const linked = ['a', 'b', 'c'].map((name) => ({
-      path: `${name}.md`,
-      lines: [
-        { id: name, written: '2026-02-02', date: '2026-02-02', links: [{ note: 'sources/s.md' }] },
-      ],
-    }));
-    const reader = readerFor(new SyntheticServer({ eng: linked }), ['eng']);
-    const links = async () => {
-      const request: HistoryRequest = { ...ENG, time: 'knowledge', maxRequests: 4 };
-      const { frames } = await reader.load(request);
-      return on(frames, '2026-12-31').edges.length;
-    };
-    const counts: number[] = [];
-    for (let i = 0; i < 5; i += 1) counts.push(await links());
-    expect(counts.at(-1)).toBe(3);
-  });
-
-  it('reads a note again when what it kept of it is of another version', async () => {
-    const note = (id: string): SyntheticNote => ({
-      path: 'a.md',
-      lines: [{ id, written: '2026-02-02', date: '2026-02-02', links: [{ repo: 'r' }] }],
-    });
-    const server = new SyntheticServer({ eng: [note('one')] });
-    const reader = readerFor(server, ['eng']);
-    const last = async () => {
-      const request: HistoryRequest = { ...ENG, time: 'knowledge', maxRequests: 3 };
-      return on((await reader.load(request)).frames, '2026-12-31');
-    };
-    expect((await last()).linksUnread.get(noteKey('eng', 'a.md'))).toBe('budget');
-    // The listing does not tell the two versions apart.
-    server.edit({ eng: [note('two')] });
-    expect((await last()).absent.get(noteKey('eng', 'a.md'))).toBe('changed');
-    await last();
-    expect((await last()).nodes[0]?.applyingIds).toEqual(['two']);
-  });
+  it.each([
+    ['many notes', { eng: BUSY }, 70, 122],
+    ['long notes', { eng: long(401, 0) }, 4, 6],
+    ['many links', { eng: long(1, 201) }, 5, 8],
+    ['two vaults', { eng: long(1, 0), ops: long(1, 0) }, 5, 8],
+  ] as const)(
+    'says each time what a ceiling left unread by stamp, and a higher one reads it all: %s',
+    async (_, vaults, short, enough) => {
+      const reader = readerFor(new SyntheticServer(vaults), Object.keys(vaults));
+      const last = async (maxRequests: number) => {
+        const scope = { vaults: Object.keys(vaults) };
+        const request: HistoryRequest = { ...ENG, scope, time: 'knowledge', maxRequests };
+        const history = await reader.load(request);
+        expect(history.requests.sent).toBeLessThanOrEqual(maxRequests);
+        return { known: history.changes.known, frame: on(history.frames, '2026-12-31') };
+      };
+      for (let i = 0; i < 3; i += 1) {
+        const { frame } = await last(short);
+        expect(frame.state).not.toBe('whole');
+        expect(new Set(frame.coverage.flatMap((c) => c.gaps))).toEqual(new Set(['budget']));
+        const unread = [...frame.absent.values(), ...frame.linksUnread.values()];
+        expect(new Set(unread)).toEqual(new Set(['budget']));
+      }
+      const { frame, known } = await last(enough);
+      expect(known).toBe(true);
+      expect(frame).toMatchObject({ state: 'whole', absent: new Map(), linksUnread: new Map() });
+    },
+  );
 
   it('takes any number of frames for as many as there are days of change', async () => {
     const server = new SyntheticServer({ eng: BUSY });
@@ -320,6 +280,67 @@ describe('what a reader keeps', () => {
       ['a.md 1/1', 'b.md 1/1'],
       ['a.md 1/1', 'b.md 1/1'],
     ]);
+  });
+
+  // What was written on 1 January and on 1 March changes places, and the listing stays as it
+  // was: it has dates of effect and counts, and no stamps.
+  const swapped = [
+    ['notes', ['eng', 'eng'], 3, undefined],
+    ['vaults', ['eng', 'ops'], 5, undefined],
+    ['notes, one with its links unread', ['eng', 'eng'], 4, [{ repo: 'r' }]],
+  ] as const;
+  it.each(swapped)(
+    'is never one part of a scope, to be put together with another: two %s',
+    async (_, [first, second], short, links) => {
+      const vaults = (a: string, b: string) => {
+        const note = (path: string, written: string, linked = false): SyntheticNote => ({
+          path,
+          lines: [{ id: path, written, date: '2026-01-01', ...(linked && links ? { links } : {}) }],
+        });
+        const [one, two] = [note('a.md', a), note('b.md', b, true)];
+        return first === second ? { [first]: [one, two] } : { [first]: [one], [second]: [two] };
+      };
+      const names = [...new Set([first, second])];
+      const server = new SyntheticServer(vaults('2026-01-01', '2026-03-01'));
+      const reader = readerFor(server, names);
+      const wanted: HistoryRequest = {
+        ...request,
+        scope: { vaults: names },
+        time: 'knowledge',
+        from: '2026-01-01',
+        to: '2026-02-15',
+      };
+      const before = await reader.load({ ...wanted, maxRequests: short });
+      expect(notesOf(on(before.frames, '2026-02-15'))).toEqual(['a.md 1/1']);
+      expect(on(before.frames, '2026-02-15').state).toBe('part');
+      server.edit(vaults('2026-03-01', '2026-01-01'));
+      // Again with too few: the first note is of March now, and is not shown as it was.
+      const retry = await reader.load({ ...wanted, maxRequests: short });
+      expect(on(retry.frames, '2026-02-15').nodes.map((n) => n.path)).not.toContain('a.md');
+      const after = await reader.load({ ...wanted, maxRequests: 120 });
+      const fresh = await readerFor(server, names).load({ ...wanted, maxRequests: 120 });
+      expect(after).toEqual(fresh);
+      expect(notesOf(on(after.frames, '2026-02-15'))).toEqual(['b.md 1/1']);
+    },
+  );
+
+  it('is not used by stamp when some notes were not listed', async () => {
+    // Every note that was listed is read: only the first has a line. The last is past the page.
+    const eng = Array.from({ length: 201 }, (_, i): SyntheticNote => {
+      const path = `n${String(i).padStart(3, '0')}.md`;
+      return i === 0 ? dated(path, '2026-02-02') : { path, lines: [] };
+    });
+    const reader = readerFor(new SyntheticServer({ eng }), ['eng']);
+    const wanted: HistoryRequest = { ...request, time: 'knowledge', maxRequests: 4 };
+    const first = await reader.load(wanted);
+    expect(on(first.frames, '2026-12-31').coverage[0]).toMatchObject({
+      gaps: ['pages'],
+      listed: 200,
+      total: 201,
+      answered: 200,
+    });
+    expect(first.requests.sent).toBe(2);
+    expect((await reader.load(wanted)).requests.sent).toBe(2);
   });
 
   it('is of the last load of each reading of time', async () => {
