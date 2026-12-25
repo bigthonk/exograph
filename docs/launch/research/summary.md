@@ -18,7 +18,8 @@ Study build ___ · USD/hour fixed on day 1 ___
 | Local | | | |
 | Managed pilot | | | |
 
-[First matching rule](README.md#day-30) ___
+First matching day-30 rule (incomplete or low repeat use / affordable pilot
+with enough commitments / affordable local work / neither option qualifies) ___
 
 Decision (plan pilot / improve local / pause) ___ · product action only ___
 

@@ -3,7 +3,7 @@
 ## Invitation draft
 
 > How do you pick up work from an earlier coding session? We're studying how
-> people use Exograph with a made-up project. Would you try a 25-minute offline
+> people use Exograph with a made-up project. Would you try a 35-minute offline
 > session and a 10-minute return a week later? No preparation, personal files,
 > accounts or purchase needed. Participation is optional.
 
@@ -48,7 +48,8 @@ Make one paper card per consenting person. Lock the cards away between visits.
 
 ## First visit
 
-Allow five minutes per task. Start each clock at the prompt. Allow local
+Reserve ten minutes for consent, scheduling and transitions. Allow five
+minutes per task. Start each clock at the prompt. Allow local
 `exograph --help`. Observe silently. Mark **pass** only for an independent
 demonstration within time, **help** for any hint or rescue, **fail** for other
 incomplete attempts, **skip** for a declined task. After scoring, supply the
@@ -66,11 +67,10 @@ flag, interpreting output, other or unclear). Use fictional inputs throughout.
    on the calendar? Now run `exograph demo`. What would you tell the next
    person, whose decision was it and what happened to the earlier date?”
    Look for Thursday initially, then Alice's Friday decision with Thursday
-   identified as superseded. Relay is
-   the fresh simulated reader.
+   identified as superseded. Relay is the fresh simulated reader.
 3. **Source.** “Open the full source record in the JSON replay and show me
    its text. What, if anything, can you establish about the reason? Who
-   suggested it?” Require opening the detailed replay
+   suggested that reason?” Require opening the detailed replay
    (`exograph demo --json`) and pointing to `source.text` in the Review checklist
    (`sources/checklist.md`). It says the accessibility review is pending.
    Scout inferred a connection. Alice gave no reason. Reading a date alone fails.

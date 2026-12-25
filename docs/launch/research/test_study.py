@@ -37,7 +37,10 @@ class Study(unittest.TestCase):
         self.assertEqual(decide(rows, 0, 0), "pause")
 
     def test_portable_rehearsal(self):
-        binary = Path(os.environ["EXOGRAPH_BIN"]).resolve()
+        executable = os.environ.get("EXOGRAPH_BIN")
+        if not executable or not Path(executable).is_file():
+            self.fail("Set EXOGRAPH_BIN to the portable build as shown in the study README")
+        binary = Path(executable).resolve()
         with tempfile.TemporaryDirectory() as scratch:
             def run(*args):
                 return subprocess.check_output(
@@ -45,6 +48,10 @@ class Study(unittest.TestCase):
                     env={"PATH": os.environ["PATH"], "HOME": scratch, "TMPDIR": scratch},
                 )
 
+            usage = run("--help")
+            for flag in ("--root", "--name", "--no-clients", "--json", "--same-client",
+                         "--without-correction"):
+                self.assertIn(flag, usage)
             setup = run("init", "--root", "study", "--name", "alice", "--no-clients")
             self.assertIn("person:alice", setup)
             self.assertIn("No client was registered", setup)
@@ -55,6 +62,7 @@ class Study(unittest.TestCase):
             self.assertEqual(replay["reader"], "agent:relay")
             self.assertEqual(replay["events"][2]["actor"], "person:alice")
             self.assertEqual(replay["events"][2]["supersedes"], "launch-1")
+            self.assertEqual(replay["events"][1]["actor"], "agent:scout")
             self.assertEqual(replay["events"][1]["provenance"], "inferred")
             self.assertEqual(replay["answer"], {
                 "current": "launch-3", "history": ["launch-1"], "unconfirmed": ["launch-2"],
