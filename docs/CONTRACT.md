@@ -680,7 +680,8 @@ without `target` and `line_id` for such a line without a pointer. `elsewhere` na
 notes, in the vaults the caller may read, that hold a line with that id: at most 5, by
 vault and then path. A place there is not counted as served. The member is left out when
 every such line finds its line, and also when the server could not read the written lines
-back, or somebody changed them at once; the write has landed all the same.
+back; one that somebody else changed or moved by then has no entry. The write has landed
+all the same.
 
 ## 5. Authorship
 

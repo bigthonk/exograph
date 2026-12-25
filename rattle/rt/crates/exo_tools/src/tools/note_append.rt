@@ -13,8 +13,8 @@
 //! from `TZ` and the system's TZif file), as the reference stamps it.
 //!
 //! Everything here is total but the write, the look at the write logs after a failed
-//! one and the look at the notes after one that landed ([`run`], [`number_is_free`],
-//! [`unresolved`]), which are IO.
+//! one and the look at the notes after one that landed ([`write`], [`number_is_free`],
+//! [`unresolved`], and [`run`] over them), which are IO.
 
 use std::collections::BTreeMap;
 use std::path::Path;

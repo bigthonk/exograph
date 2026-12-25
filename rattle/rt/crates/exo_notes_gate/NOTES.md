@@ -115,7 +115,7 @@ module, no axiom.
    - `holders_of(line_id, limit)`: every place is one of an observation line whose id is
      `line_id`, in a note that is `NoteSeen`: the vault's name, the note's path and
      checksum, and the line's number (`Holds`); at most `limit` places. That every
-     note with such a line is there, at its first one and in order, is held by the
+     note with such a line is there, once, at its first one and in order, is held by the
      comparison with the twin.
    - `code_reads(repo)` and `served_to(note)`: every `(note, line, read)` has `line` in
      the lines table with `line.note` the note, which is `NoteSeen`; the line's write is
