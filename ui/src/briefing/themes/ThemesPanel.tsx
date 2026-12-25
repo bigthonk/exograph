@@ -28,6 +28,7 @@ import {
   includeTopic,
   isGapDismissed,
   isThemeDismissed,
+  keysOf,
   restoreGap,
   restoreTheme,
   useChoices,
@@ -387,11 +388,34 @@ export function ThemesPanel(props: ThemesPanelProps) {
   );
 }
 
-/** What a press on Dismiss or Exclude did, for as long as that choice holds. */
-interface Notice {
+/** What a press on Dismiss or Exclude did, and what it was pressed for. */
+type Notice = {
   text: string;
   undo: (choices: Choices) => Choices;
-  holds: (choices: Choices) => boolean;
+} & ({ dismissed: Theme } | { excluded: Theme } | { gap: EvidenceGap });
+
+/**
+ * Whether the choice still does what its notice says. A dismissal is held against the
+ * finding as it is now, by any of its names: the project may have been read again since.
+ * One that is not found now is as it was dismissed.
+ */
+function stillHolds(
+  notice: Notice,
+  choices: Choices,
+  themes: readonly Theme[],
+  gaps: readonly EvidenceGap[],
+): boolean {
+  if ('excluded' in notice) {
+    return choices.excluded.some(([key]) => key === notice.excluded.key);
+  }
+  if ('dismissed' in notice) {
+    const { dismissed } = notice;
+    const now = themes.find((theme) => keysOf(theme).has(dismissed.key));
+    return isThemeDismissed(choices, now ?? dismissed);
+  }
+  const { gap } = notice;
+  const now = gaps.find(({ expectation }) => keysOf(expectation).has(gap.expectation.key));
+  return isGapDismissed(choices, now ?? gap);
 }
 
 function Panel({
@@ -413,22 +437,17 @@ function Panel({
   );
 
   const [last, setLast] = useState<Notice>();
-  // Taken back in another tab, it says nothing any more.
-  const notice = last?.holds(choices) ? last : undefined;
+  // Taken back in another tab, or overtaken by a new reading, it says nothing any more.
+  const notice = last && stillHolds(last, choices, found.themes, held.gaps) ? last : undefined;
   const undo = useRef<HTMLButtonElement>(null);
   useLayoutEffect(keepFocus);
   // After a press the focus goes on from the heading to Undo.
   useEffect(() => {
     if (last) undo.current?.focus();
   }, [last]);
-  const hide = (
-    text: string,
-    change: (choices: Choices) => Choices,
-    back: Notice['undo'],
-    holds: Notice['holds'],
-  ) => {
+  const hide = (change: (choices: Choices) => Choices, done: Notice) => {
     update(change);
-    setLast({ text, undo: back, holds });
+    setLast(done);
   };
   const show = (change: (choices: Choices) => Choices) => {
     update(change);
@@ -504,20 +523,18 @@ function Panel({
                 theme={theme}
                 headingId={`${id}-theme-${String(i)}`}
                 onDismiss={() => {
-                  hide(
-                    `Dismissed “${theme.label}” until a later day brings something new about it.`,
-                    (c) => dismissTheme(c, theme),
-                    (c) => restoreTheme(c, theme),
-                    (c) => isThemeDismissed(c, theme),
-                  );
+                  hide((c) => dismissTheme(c, theme), {
+                    text: `Dismissed “${theme.label}” until a later day brings something new about it.`,
+                    undo: (c) => restoreTheme(c, theme),
+                    dismissed: theme,
+                  });
                 }}
                 onExclude={() => {
-                  hide(
-                    `Excluded “${theme.label}”. Lines that have it are left out.`,
-                    (c) => excludeTopic(c, theme),
-                    (c) => includeTopic(c, theme.key),
-                    (c) => c.excluded.some(([key]) => key === theme.key),
-                  );
+                  hide((c) => excludeTopic(c, theme), {
+                    text: `Excluded “${theme.label}”. Lines that have it are left out.`,
+                    undo: (c) => includeTopic(c, theme.key),
+                    excluded: theme,
+                  });
                 }}
               />
             </li>
@@ -586,12 +603,11 @@ function Panel({
                     headingId={`${id}-${verdict}-${String(i)}`}
                     partial={partial}
                     onDismiss={() => {
-                      hide(
-                        'Dismissed the gap. It comes back if the finding changes.',
-                        (c) => dismissGap(c, gap),
-                        (c) => restoreGap(c, gap),
-                        (c) => isGapDismissed(c, gap),
-                      );
+                      hide((c) => dismissGap(c, gap), {
+                        text: 'Dismissed the gap. It comes back if the finding changes.',
+                        undo: (c) => restoreGap(c, gap),
+                        gap,
+                      });
                     }}
                   />
                 </li>

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Gap, Loaded } from '../load';
 import { findGaps, type Checklist, type GapOptions } from './gaps';
-import { DAY, SESSIONS, idOf, reading, type Line } from './testing';
+import { DAY, SESSIONS, idOf, reading, type Extra, type Line } from './testing';
 
 const gapsOf = (loaded: Loaded, options: Partial<GapOptions> = {}) =>
   findGaps(loaded, { day: DAY, ...options });
@@ -191,6 +191,37 @@ describe('missing, stale and thin evidence are told apart', () => {
       verdict: 'thin',
       lines: [{ why: 'it is a hunch' }],
     });
+  });
+
+  it('a result that was called off before it applied never was evidence', () => {
+    const planned = (from: string): Line => [
+      `[fact] @effective:${from} Bronze pump survives salty water #stated (by:scout 2026-03-01) src:[[Test 1]]`,
+      { replacedBy: ['Pumps:3'] },
+    ];
+    const off = '[supersedes] Trial called off #stated (by:noor 2026-03-05) (2026-03-05)';
+    const on = (day: string, from: string, extra: Extra = {}) => {
+      const [text, more] = planned(from) as readonly [string, Extra];
+      const notes = { Pumps: [ASK, [text, { ...more, ...extra }], off] as Line[] };
+      const [gap] = gapsOf(reading(notes), { day }).gaps;
+      return [gap?.verdict, gap?.lines[0]?.why];
+    };
+    const never = ['thin', 'a newer line replaced it before it applied'];
+    // Also on the days between, and after the day it would have started.
+    expect(on('2026-03-08', '2026-03-12')).toEqual(never);
+    expect(on('2026-03-20', '2026-03-12')).toEqual(never);
+    // It applied, if only on the day it was replaced.
+    expect(on('2026-03-20', '2026-03-05')).toEqual(['stale', 'a newer line replaces it']);
+    expect(on('2026-03-20', '2026-03-04')).toEqual(['stale', 'a newer line replaces it']);
+  });
+
+  it('nor was one whose code changed, when it was called off first', () => {
+    const text =
+      '[fact] @effective:2026-03-12 Bronze pump survives salty water #stated (by:scout 2026-03-01) code://pump.rs@a1b2c3d';
+    const off = '[supersedes] Trial called off #stated (by:noor 2026-03-05) (2026-03-05)';
+    const notes = {
+      Pumps: [ASK, [text, { replacedBy: ['Pumps:3'], drift: 'changed' }], off] as Line[],
+    };
+    expect(gapsOf(reading(notes)).gaps[0]?.verdict).toBe('thin');
   });
 
   it('a checklist item says how many sources it needs', () => {

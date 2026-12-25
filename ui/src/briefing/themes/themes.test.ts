@@ -357,6 +357,91 @@ describe('grouping', () => {
       lines: 3,
       repeats: 1,
     });
+    // The agent that echoes it is no source beside it.
+    expect(themesOf(loaded).themes[0]?.occasions).toHaveLength(3);
+  });
+
+  describe('copies of one day, whichever note is listed first', () => {
+    const line = (text: string, day: number, rest: string, by = 'noor') =>
+      `[fact] ${text} #stated (by:${by} 2026-03-0${String(day)}) ${rest} (2026-03-0${String(day)})`;
+    /** The themes with the two copies in notes A and B, then in B and A. */
+    const bothWays = (one: string, two: string, rest: readonly string[]) =>
+      [
+        { A: [one], B: [two], C: rest },
+        { A: [two], B: [one], C: rest },
+      ].map((notes) => themesOf(reading(notes)).themes);
+
+    it('counts what each copy cites on that day, with the line that cites it', () => {
+      const alpha = line('Pump rattles', 1, 'src:[[Alpha]]');
+      const beta = line('Pump rattles', 1, 'src:[[Beta]]');
+      const gamma = line('Pump motor overheats', 3, 'src:[[Gamma]]');
+      // Beta is on the first day already, so its line of the second day is no new source.
+      const again = line('Replace the pump filter', 2, 'src:[[Beta]]');
+      expect(bothWays(alpha, beta, [again, gamma])).toEqual([[], []]);
+
+      const delta = line('Replace the pump filter', 2, 'src:[[Delta]]');
+      const shown = bothWays(alpha, beta, [delta, gamma]).map(([theme]) => ({
+        key: theme?.key,
+        days: theme?.days,
+        first: theme?.occasions
+          .filter(({ day }) => day === '2026-03-01')
+          .map(({ origin, lines }) => [
+            'title' in origin ? origin.title : origin.kind,
+            lines.map(({ title }) => title),
+          ]),
+      }));
+      const as = (first: unknown) => ({ key: 'pump', days: 3, first });
+      expect(shown).toEqual([
+        as([
+          ['Alpha', ['A']],
+          ['Beta', ['B']],
+        ]),
+        as([
+          ['Alpha', ['B']],
+          ['Beta', ['A']],
+        ]),
+      ]);
+    });
+
+    it('counts a copy only for a topic that it has itself', () => {
+      // The second line is like the first and does not say "alarm", so Beta says that anew.
+      const notes = {
+        A: [line('Alarm rattles all night by the old orchard gate', 1, 'src:[[Alpha]]')],
+        B: [line('It rattles all night by the old orchard gate', 1, 'src:[[Beta]]')],
+        C: [
+          line('Replace the alarm battery', 2, 'src:[[Beta]]'),
+          line('False alarm again', 3, 'src:[[Gamma]]'),
+        ],
+      };
+      const [theme] = themesOf(reading(notes)).themes;
+      expect(theme).toMatchObject({ key: 'alarm', days: 3, repeats: 1 });
+      expect(theme?.occasions).toHaveLength(3);
+    });
+
+    it('counts who wrote each copy, where neither cites a source', () => {
+      const own = (text: string, day: number, by: string) =>
+        line(text, day, '', by).replace('#stated', '#inferred');
+      const rest = [
+        own('Replace the pump filter', 2, 'quill'),
+        line('Pump motor overheats', 3, 'src:[[Gamma]]'),
+      ];
+      expect(
+        bothWays(own('Pump rattles', 1, 'scout'), own('Pump rattles', 1, 'quill'), rest),
+      ).toEqual([[], []]);
+    });
+
+    it('takes the same one of two wordings to stand for both', () => {
+      const rest = [
+        line('Replace the valve filter', 2, 'src:[[Beta]]'),
+        line('Old valve overheats', 3, 'src:[[Gamma]]'),
+      ];
+      const [one, two] = bothWays(
+        line('Orchard pump rattles loudly by night valve', 1, 'src:[[Alpha]]'),
+        line('Orchard pump rattles loudly by night again', 1, 'src:[[Alpha]]'),
+        rest,
+      ).map((themes) => themes.map(({ key, days, lines }) => ({ key, days, lines })));
+      expect(one).toEqual(two);
+    });
   });
 
   it('leaves out a word that most lines of a larger project have, and says so', () => {

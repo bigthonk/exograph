@@ -72,7 +72,7 @@ export type Worth =
   | 'counts'
   /** It was replaced, it ended, or what it cites changed or is not there. */
   | 'stale'
-  /** A guess, or a line that cites nothing. */
+  /** A guess, a line that cites nothing, or one replaced before it applied. */
   | 'weak'
   /** It applies from a later day. */
   | 'later';
@@ -146,6 +146,7 @@ function judge(entry: Entry): Weight {
   const own = weigh(entry);
   // What never was evidence did not stop being it.
   if (own.worth === 'weak') return own;
+  if (entry.calledOff) return no('weak', 'a newer line replaced it before it applied');
   if (entry.standing === 'replaced') return no('stale', 'a newer line replaces it');
   if (entry.standing === 'ended') return no('stale', 'it no longer applies');
   if (entry.standing === 'later') return no('later', 'it applies from a later day');

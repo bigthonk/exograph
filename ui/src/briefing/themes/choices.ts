@@ -66,12 +66,14 @@ export function restoreTheme(choices: Choices, theme: Theme): Choices {
 }
 
 /** Every key a theme or an expectation goes by. */
-function keysOf({ key, also }: { key: string; also: readonly string[] }): Set<string> {
+export function keysOf({ key, also }: { key: string; also: readonly string[] }): Set<string> {
   return new Set([key, ...also]);
 }
 
+/** One finding is dismissed at a time, whichever copy of the question it was dismissed under. */
 export function dismissGap(choices: Choices, gap: EvidenceGap): Choices {
-  return { ...choices, gaps: withPair(choices.gaps, gap.expectation.key, gap.verdict) };
+  const { gaps } = restoreGap(choices, gap);
+  return { ...choices, gaps: withPair(gaps, gap.expectation.key, gap.verdict) };
 }
 
 export function restoreGap(choices: Choices, { expectation }: EvidenceGap): Choices {

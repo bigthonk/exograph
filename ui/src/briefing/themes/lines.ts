@@ -10,7 +10,7 @@ import {
   standing,
   type Standing,
 } from '../../provenance';
-import { isNamed, principalOf } from '../../provenance/plain';
+import { isNamed, principalOf, replacementStart } from '../../provenance/plain';
 import type { Loaded } from '../load';
 import { inScope, noteName, topFolder, type Scope } from '../scope';
 import { daysOf } from '../time';
@@ -40,6 +40,8 @@ export interface Entry extends LineAt {
   day: string | undefined;
   /** Whether it is current on the day the view shows, as the Inspector says it. */
   standing: Standing['state'];
+  /** Whether a newer line replaced it before the day it was to start, so it never held. */
+  calledOff: boolean;
 }
 
 /** Where a line's words come from. Two origins with one `key` are the same origin. */
@@ -131,6 +133,9 @@ function readEntries(loaded: Loaded, day: string): Entry[] {
       met.add(line);
       const { body, effective } = parseLine(raw);
       const words = wordsOf(body);
+      const asOf = asKnown(record, effective?.to !== undefined);
+      const { state } = standing(asOf, day, { raw, startOf });
+      const replacedOn = replacementStart(asOf, { raw, startOf })?.day;
       entries.push({
         vault: note.vault,
         note: note.path,
@@ -142,8 +147,10 @@ function readEntries(loaded: Loaded, day: string): Entry[] {
         words,
         topics: topicsOf(words),
         day: isDay(record.date) ? record.date : isDay(record.written) ? record.written : undefined,
-        standing: standing(asKnown(record, effective?.to !== undefined), day, { raw, startOf })
-          .state,
+        standing: state,
+        // As `standing` says "It was never current" in the Inspector.
+        calledOff:
+          state === 'replaced' && replacedOn !== undefined && replacedOn < (asOf.valid?.from ?? ''),
       });
     }
   }

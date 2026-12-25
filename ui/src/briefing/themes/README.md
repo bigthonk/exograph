@@ -49,12 +49,14 @@ No view answered them before. The tests in this folder ask them over the invente
 ## Themes
 
 A topic is a word, or two adjacent words. English plurals count as the singular, by their
-ending. Function words, numbers and ids are no topics, nor are the recorded writers' names
-and the project's own name. It is a theme when it is on **three separate days, each with a source of its own**:
+ending. Function words, numbers and ids are no topics, nor are the names of the people
+who wrote lines and the project's own name. It is a theme when it is on **three separate
+days, each with a source of its own**:
 
 - Lines that share two thirds of all their words count once, by their earliest line. All
   numbers are one word for this. So copies and templated logs count once.
-- A cited source counts once, on the day of its first line about the topic.
+- A cited source counts once, on the day of its first line about the topic. Copies of one
+  day each count what they cite.
 - A person's line without a source counts for its day. One that cites a source that was not
   found counts once for that source.
 - What an agent wrote down as a person's own words (`#stated`, with
@@ -83,8 +85,9 @@ pointer to its line.
 A line counts when it is in effect and cites a source that was found or code that has not
 changed, or is a person's own statement with the marker for where it was made
 (`(unsourced - owner fiat, <where>)`). Without that marker the Review inbox calls the line a
-defect too. A hunch never counts. A line that cites a source and code counts for both. One
-person is one source, however often they said it and whoever wrote it down.
+defect too. A hunch never counts, nor does a line that was replaced before it applied. A
+line that cites a source and code counts for both. One person is one source, however often
+they said it and whoever wrote it down.
 
 ## What the browser keeps
 
@@ -105,12 +108,17 @@ line had said. A dismissed gap comes back when its finding changes.
   lines is left out and named. Scripts without spaces between words are not split.
 - A person who is only mentioned in a line cannot be told from any other word: exclude the
   name.
+- The names of agents are words like any other and can be a topic: exclude the name.
+- A line that only points at a question counts for it, but the card of the gap names just
+  the words it looked for.
 - Only the project's notes are read. What only a source says, and no line cites, is not seen.
 - A title and a path name one source when the file name reads like the title. Two sources of
   one name count once.
 - "Enough sources" does not say that a question is answered or that the sources agree.
 - `day` leaves out later lines, and what they replace holds again. It does not bring back
-  what a note said before an edit: for an earlier day, read the notes `as_of` it.
+  what a note said before an edit: for an earlier day, read the notes `as_of` it. In a
+  folder, a question replaced by a line of another folder counts as closed from the day that
+  line applies, also when it was written later: the reading does not hold that line.
 - Everything is worked out in the browser when the reading arrives. On a busy server
   with Node 24, invented projects of 1,500 lines took about 0.3 seconds and of 6,000 lines
   0.5 to 3 seconds: the more topics recur, the longer.

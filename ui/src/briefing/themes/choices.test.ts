@@ -99,6 +99,24 @@ describe('dismissing', () => {
     expect(isGapDismissed(restoreGap(choices, copied), copied)).toBe(false);
   });
 
+  it('keeps one finding per question, whichever copy it was dismissed under', () => {
+    const ask = '[question] Which pump survives salty water? #stated';
+    const test =
+      '[fact] Bronze pump survives salty water #stated (by:scout 2026-03-02) src:[[Test 1]]';
+    const gapOf = (notes: Record<string, string[]>) => {
+      const [gap] = findGaps(reading(notes), { day: DAY }).gaps;
+      if (!gap) throw new Error('no gap');
+      return gap;
+    };
+    const missing = dismissGap(NO_CHOICES, gapOf({ B: [ask] }));
+    const thin = gapOf({ A: [ask], B: [ask], Tests: [test] });
+    const both = dismissGap(missing, thin);
+    expect(isGapDismissed(both, thin)).toBe(true);
+    expect(both.gaps).toHaveLength(1);
+    // The test result is gone again: that is another finding than the one dismissed last.
+    expect(isGapDismissed(both, gapOf({ A: [ask], B: [ask] }))).toBe(false);
+  });
+
   it('holds when the theme goes by another name since', () => {
     const renamed = { ...frost, key: 'late frost', also: ['frost'] };
     const choices = dismissTheme(NO_CHOICES, frost);

@@ -107,12 +107,22 @@ export interface ThemeOptions {
   excluded?: readonly string[];
 }
 
-/** Lines alike, and the one that stands for them, with its words and its origins. */
+/** Lines alike, and the one that stands for them, with its words. */
 interface Cluster {
   entry: Entry;
   terms: ReadonlySet<string>;
-  origins: readonly Origin[];
+  /**
+   * Its origins, each with the line that has it: those of the line that stands for the
+   * group, and of the lines like it of the same day that are as well sourced.
+   */
+  said: Array<{ entry: Entry; origin: Origin }>;
   members: Entry[];
+}
+
+/** How well a line is sourced: a source before a person's word, and that before the rest. */
+function rankOf(origins: readonly Origin[]): number {
+  const kind = origins[0]?.kind;
+  return kind === 'source' ? 0 : kind === 'person' ? 1 : 2;
 }
 
 export function exampleOf(entry: Entry): Example {
@@ -135,21 +145,20 @@ function alike(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
 
 /**
  * Puts together lines that say the same (`ALIKE`). The line that stands for a group is its
- * earliest, and of that day the best sourced one: so a later repeat adds no day. A line
- * joins the first group it is like, by that group's one line, so groups do not grow from
- * neighbour to neighbour.
+ * earliest, and of that day the best sourced one: so a later repeat adds no day. Of
+ * several as good, their words decide and not the names of their notes, and what each of
+ * them cites counts. A line joins the first group it is like, by that group's one line, so
+ * groups do not grow from neighbour to neighbour.
  */
 function clustersOf(entries: readonly Entry[]): Cluster[] {
   const origins = new Map(entries.map((entry) => [entry, originsOf(entry)]));
-  const rank = new Map(
-    entries.map((entry) => {
-      const kind = origins.get(entry)?.[0]?.kind;
-      return [entry, kind === 'source' ? 0 : kind === 'person' ? 1 : 2];
-    }),
-  );
+  const rank = (entry: Entry) => rankOf(origins.get(entry) ?? []);
   const order = [...entries].sort(
     (a, b) =>
-      compare(a.day ?? '', b.day ?? '') || (rank.get(a) ?? 0) - (rank.get(b) ?? 0) || byPlace(a, b),
+      compare(a.day ?? '', b.day ?? '') ||
+      rank(a) - rank(b) ||
+      compare(a.body, b.body) ||
+      byPlace(a, b),
   );
   // Two lines alike share one of their rarest words, so only lines found under those are
   // compared: `rarest` keeps as many as two sets this alike cannot both leave out.
@@ -171,11 +180,16 @@ function clustersOf(entries: readonly Entry[]): Cluster[] {
     const joined = keys
       .flatMap((key) => under.get(key) ?? [])
       .find((cluster) => alike(cluster.terms, terms) >= ALIKE);
+    const said = (origins.get(entry) ?? []).map((origin) => ({ entry, origin }));
     if (joined) {
       joined.members.push(entry);
+      if (joined.entry.day === entry.day && rank(joined.entry) === rank(entry)) {
+        const known = new Set(joined.said.map(({ origin }) => origin.key));
+        joined.said.push(...said.filter(({ origin }) => !known.has(origin.key)));
+      }
       continue;
     }
-    const cluster = { entry, terms, origins: origins.get(entry) ?? [], members: [entry] };
+    const cluster: Cluster = { entry, terms, said, members: [entry] };
     clusters.push(cluster);
     for (const key of keys) {
       const held = under.get(key);
@@ -237,26 +251,28 @@ function lastNews(said: readonly Said[]): string {
   return '';
 }
 
+/** The origins of a topic. A line that is like another can still lack its topic. */
+function saidOf(clusters: readonly Cluster[], topic: string): Cluster['said'] {
+  return clusters.flatMap(({ said }) => said.filter(({ entry }) => entry.topics.has(topic)));
+}
+
 /** The first day of each separate source of these lines, which are in order of day. */
-function firstDays(clusters: readonly Cluster[]): Map<string, string> {
+function firstDays(clusters: readonly Cluster[], topic: string): Map<string, string> {
   const days = new Map<string, string>();
-  for (const { entry, origins } of clusters) {
-    if (entry.day === undefined) continue;
-    for (const { key } of origins) if (!days.has(key)) days.set(key, entry.day);
+  for (const { entry, origin } of saidOf(clusters, topic)) {
+    if (entry.day !== undefined && !days.has(origin.key)) days.set(origin.key, entry.day);
   }
   return days;
 }
 
 /** The same with their lines, newest first. */
-function occasionsOf(clusters: readonly Cluster[]): Occasion[] {
+function occasionsOf(clusters: readonly Cluster[], topic: string): Occasion[] {
   const found = new Map<string, Occasion>();
-  for (const { entry, origins } of clusters) {
+  for (const { entry, origin } of saidOf(clusters, topic)) {
     if (entry.day === undefined) continue;
-    for (const origin of origins) {
-      const occasion = found.get(origin.key);
-      if (occasion) occasion.lines.push(exampleOf(entry));
-      else found.set(origin.key, { day: entry.day, origin, lines: [exampleOf(entry)] });
-    }
+    const occasion = found.get(origin.key);
+    if (occasion) occasion.lines.push(exampleOf(entry));
+    else found.set(origin.key, { day: entry.day, origin, lines: [exampleOf(entry)] });
   }
   return [...found.values()].sort(
     (a, b) => compare(b.day, a.day) || compare(a.origin.key, b.origin.key),
@@ -317,7 +333,7 @@ export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions)
       common.push(labelOf(key, held));
       continue;
     }
-    const first = firstDays(held);
+    const first = firstDays(held, key);
     const days = new Set(first.values()).size;
     if (days >= MIN_DAYS) candidates.push({ key, clusters: held, sources: first.size, days });
   }
@@ -360,7 +376,7 @@ export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions)
   return {
     themes: taken.map(({ candidate, also }) => {
       const { key, clusters: held, days } = candidate;
-      const occasions = occasionsOf(held);
+      const occasions = occasionsOf(held, key);
       return {
         key,
         label: labelOf(key, held),

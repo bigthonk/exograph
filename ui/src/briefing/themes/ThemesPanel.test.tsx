@@ -224,6 +224,35 @@ describe('the controls, by keyboard', () => {
     expect(screen.getByRole('heading', { name: 'Themes and gaps' })).toHaveFocus();
   });
 
+  it('drops the notice when a new reading brings the theme back', async () => {
+    const user = userEvent.setup();
+    const view = show();
+    await user.click(screen.getByRole('button', { name: 'Dismiss frost' }));
+    // Read again with nothing new: it stays dismissed, and the notice stays true.
+    view.rerender(panel({ loaded: reading({ ...SESSIONS, Other: ['[fact] Rain #stated'] }) }));
+    expect(screen.queryByRole('article', { name: 'frost' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Undo' })).toHaveFocus();
+    const later = '[idea] Frost candles #stated (by:scout 2026-03-09) src:[[Session 2026-02-02]]';
+    view.rerender(panel({ loaded: reading({ ...SESSIONS, Later: [later] }) }));
+    expect(card('frost')).toBeVisible();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Themes and gaps' })).toHaveFocus();
+  });
+
+  it('drops the notice when a new reading changes a gap, also one copied since', async () => {
+    const user = userEvent.setup();
+    const view = show({ loaded: reading({ Pumps: [QUESTION] }) });
+    const name = 'Which pump survives salty water?';
+    await user.click(screen.getByRole('button', { name: `Dismiss the gap: ${name}` }));
+    expect(screen.getByRole('status')).not.toBeEmptyDOMElement();
+    const test = '[fact] Bronze pump survives salty water #stated (by:scout 2026-03-02) src:[[T]]';
+    view.rerender(panel({ loaded: reading({ A: [QUESTION], Pumps: [QUESTION, test] }) }));
+    expect(card(name)).toBeVisible();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
   it('leaves the focus to a control that took it as the card went', () => {
     const page = (asks: boolean, loaded = reading(SESSIONS)) => (
       <>
