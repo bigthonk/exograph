@@ -1,0 +1,391 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  BEAT_MS,
+  DisplayEngine,
+  PULSE_MS,
+  PULSES_PER_SECOND,
+  STILL_MS,
+  type Surfaces,
+} from './engine';
+import { illustration } from './illustration';
+import { MAX_NODES } from './paint';
+import { drivenSource, fakePage, fakeSize, FRAME, paperCanvases } from './testing';
+import type { DisplaySound } from './types';
+
+const INVENTED = illustration().nodes.length;
+const HOUR = 3_600_000;
+
+let page: ReturnType<typeof fakePage>;
+let papers: ReturnType<typeof paperCanvases>;
+let engine: DisplayEngine;
+let surfaces: Surfaces;
+let detach: () => void;
+
+const still = () => papers.paper(surfaces.still);
+const moving = () => papers.paper(surfaces.moving);
+
+function openPrivate(driven = drivenSource()) {
+  engine.setSource(driven.source);
+  engine.showPrivate();
+  driven.last.sink.frame(FRAME);
+  driven.last.sink.status('live');
+  vi.advanceTimersByTime(100);
+  expect(still().arcs).toHaveLength(FRAME.nodes.length);
+  return driven;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  document.documentElement.dataset['motion'] = 'full';
+  fakeSize();
+  page = fakePage();
+  papers = paperCanvases();
+  engine = new DisplayEngine();
+  surfaces = {
+    box: document.createElement('div'),
+    still: document.createElement('canvas'),
+    moving: document.createElement('canvas'),
+  };
+  detach = engine.attach(surfaces);
+});
+
+afterEach(() => {
+  detach();
+  vi.useRealTimers();
+  delete document.documentElement.dataset['motion'];
+});
+
+describe('starting', () => {
+  it('shows the illustration and leaves the private source closed', () => {
+    const driven = drivenSource();
+    engine.setSource(driven.source);
+    vi.advanceTimersByTime(HOUR);
+    expect(driven.source.open).not.toHaveBeenCalled();
+    expect(engine.getState()).toMatchObject({ view: 'illustration', notes: null, sound: false });
+    expect(still().arcs).toHaveLength(INVENTED);
+  });
+
+  it('shows nothing invented while the private graph is on its way', () => {
+    const driven = drivenSource();
+    engine.setSource(driven.source);
+    engine.showPrivate();
+    expect(engine.getState()).toMatchObject({ view: 'private', stream: 'connecting' });
+    expect(still().arcs).toHaveLength(0);
+    vi.advanceTimersByTime(BEAT_MS * 3);
+    expect(moving().arcs).toHaveLength(0);
+  });
+
+  it('does not open the private graph in a window without the focus', () => {
+    const driven = drivenSource();
+    engine.setSource(driven.source);
+    page.blur();
+    engine.showPrivate();
+    expect(driven.source.open).not.toHaveBeenCalled();
+    expect(engine.getState()).toMatchObject({ view: 'illustration', ended: 'away' });
+  });
+});
+
+describe('hiding the private graph', () => {
+  it.each<[string, (d: ReturnType<typeof drivenSource>) => void, string | null]>([
+    ['the window loses the focus', () => page.blur(), 'away'],
+    ['the tab is hidden', () => page.hide(), 'away'],
+    ['the page is put away', () => window.dispatchEvent(new Event('pagehide')), 'away'],
+    ['the cover is put on', () => engine.cover(), 'covered'],
+    ['the stream is denied', (d) => d.last.sink.status('denied'), 'session'],
+    ['the viewer signs out', () => engine.setSource(null), 'session'],
+    [
+      'another viewer signs in',
+      () => engine.setSource(drivenSource('person:blair').source),
+      'session',
+    ],
+    ['it is asked for', () => engine.hidePrivate(), null],
+  ])('takes it off both canvases in the same call when %s', (_, leave, ended) => {
+    const driven = openPrivate();
+    driven.last.sink.activity({ kind: 'read', nodes: ['secret-1'] });
+    vi.advanceTimersByTime(100);
+    expect(moving().arcs).toHaveLength(1);
+    // A frame that waits for the next tick must not come back either.
+    driven.last.sink.frame({ ...FRAME, nodes: FRAME.nodes.slice(0, 3) });
+
+    leave(driven);
+    // No timer has run since: a hidden tab would not run one.
+    expect(still().arcs).toHaveLength(INVENTED);
+    expect(moving().arcs).toHaveLength(0);
+    expect(driven.last.signal.aborted).toBe(true);
+    expect(engine.getState()).toMatchObject({ view: 'illustration', notes: null, ended });
+
+    // What the source still sends goes nowhere, now and once the person is back.
+    driven.last.sink.frame(FRAME);
+    driven.last.sink.activity({ kind: 'read', nodes: ['secret-1'] });
+    driven.last.sink.status('live');
+    page.show();
+    page.focus();
+    vi.advanceTimersByTime(1000);
+    expect(still().arcs).toHaveLength(INVENTED);
+    expect(engine.getState()).toMatchObject({ view: 'illustration', stream: null, notes: null });
+    expect(driven.source.open).toHaveBeenCalledTimes(1);
+  });
+
+  it('comes back when it is asked for again, through a new connection', () => {
+    const driven = openPrivate();
+    const before = driven.last;
+    page.blur();
+    page.focus();
+    engine.showPrivate();
+    expect(driven.opened).toHaveLength(2);
+    expect(driven.last.signal.aborted).toBe(false);
+    driven.last.sink.frame(FRAME);
+    // The connection that was closed has no say in the new view.
+    before.sink.frame({ nodes: [], links: [] });
+    vi.advanceTimersByTime(100);
+    expect(still().arcs).toHaveLength(FRAME.nodes.length);
+    before.sink.activity({ kind: 'read', nodes: ['secret-1'] });
+    before.sink.status('denied');
+    vi.advanceTimersByTime(100);
+    expect(moving().arcs).toHaveLength(0);
+    expect(engine.getState()).toMatchObject({ view: 'private', stream: 'connecting' });
+    expect(engine.getState().ended).toBeNull();
+  });
+
+  it('keeps the view when the same viewer hands over a new source', () => {
+    const driven = openPrivate();
+    engine.setSource(drivenSource().source);
+    expect(driven.last.signal.aborted).toBe(false);
+    expect(engine.getState().view).toBe('private');
+  });
+
+  it('says so when the source cannot be opened', () => {
+    engine.setSource({
+      viewer: 'person:alex',
+      open: () => {
+        throw new Error('secret reason');
+      },
+    });
+    engine.showPrivate();
+    expect(engine.getState()).toMatchObject({ view: 'illustration', ended: 'failed' });
+    expect(still().arcs).toHaveLength(INVENTED);
+  });
+});
+
+describe('a lost stream', () => {
+  it('keeps the last picture with its time, and goes on when the source is back', () => {
+    const driven = openPrivate();
+    const at = engine.getState().notes?.at;
+    driven.last.sink.status('lost');
+    vi.advanceTimersByTime(HOUR);
+    expect(engine.getState()).toMatchObject({ view: 'private', stream: 'lost', notes: { at } });
+    expect(still().arcs).toHaveLength(FRAME.nodes.length);
+
+    driven.last.sink.frame({ ...FRAME, nodes: FRAME.nodes.slice(0, 3) });
+    driven.last.sink.status('live');
+    vi.advanceTimersByTime(100);
+    expect(engine.getState()).toMatchObject({ stream: 'live', notes: { drawn: 3, total: 3 } });
+    expect(still().arcs).toHaveLength(3);
+  });
+});
+
+describe('activity', () => {
+  it('runs along a link the frame has, and draws none between other notes', () => {
+    const { last } = openPrivate();
+    last.sink.activity({ kind: 'traverse', from: 'secret-0', nodes: ['secret-1'] });
+    vi.advanceTimersByTime(100);
+    expect(moving().curves).toBe(1);
+    vi.advanceTimersByTime(PULSE_MS + 100);
+    last.sink.activity({ kind: 'traverse', from: 'secret-0', nodes: ['secret-4'] });
+    vi.advanceTimersByTime(100);
+    expect(moving().curves).toBe(0);
+    expect(moving().arcs).toHaveLength(1);
+  });
+
+  it('shows and sounds nothing for a note the frame lacks', () => {
+    const { last } = openPrivate();
+    const sound: DisplaySound = { start: vi.fn(), play: vi.fn(), stop: vi.fn() };
+    engine.setSound(sound);
+    engine.toggleSound();
+    const { paints } = moving();
+    last.sink.activity({ kind: 'read', nodes: ['somebody-elses'] });
+    vi.advanceTimersByTime(PULSE_MS);
+    expect(moving().paints).toBe(paints);
+    expect(sound.play).not.toHaveBeenCalled();
+  });
+
+  it('drops a pulse whose note has left the frame', () => {
+    const { last } = openPrivate();
+    last.sink.activity({ kind: 'read', nodes: ['secret-4'] });
+    vi.advanceTimersByTime(100);
+    expect(moving().arcs).toHaveLength(1);
+    last.sink.frame({ ...FRAME, nodes: FRAME.nodes.slice(0, 4) });
+    vi.advanceTimersByTime(100);
+    expect(moving().arcs).toHaveLength(0);
+  });
+});
+
+describe('pause', () => {
+  it('holds the picture still and shows the newest one after', () => {
+    const { last } = openPrivate();
+    engine.togglePause();
+    for (const n of [1, 2, 3]) last.sink.frame({ ...FRAME, nodes: FRAME.nodes.slice(0, n) });
+    last.sink.activity({ kind: 'read', nodes: ['secret-0'] });
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(HOUR);
+    expect(still().arcs).toHaveLength(FRAME.nodes.length);
+    engine.togglePause();
+    vi.advanceTimersByTime(100);
+    expect(still().arcs).toHaveLength(3);
+    expect(moving().arcs).toHaveLength(0);
+  });
+});
+
+describe('sound', () => {
+  const quiet = () => ({
+    start: vi.fn<DisplaySound['start']>(),
+    play: vi.fn<DisplaySound['play']>(),
+    stop: vi.fn<DisplaySound['stop']>(),
+  });
+
+  it('is off until asked for, has none for the illustration, and ends with the view', () => {
+    const sound = quiet();
+    engine.setSound(sound);
+    engine.toggleSound();
+    vi.advanceTimersByTime(BEAT_MS * 2);
+    const { last } = openPrivate();
+    last.sink.activity({ kind: 'write', nodes: ['secret-0'] });
+    expect(sound.start).not.toHaveBeenCalled();
+    expect(sound.play).not.toHaveBeenCalled();
+
+    engine.toggleSound();
+    last.sink.activity({ kind: 'write', nodes: ['secret-0'] });
+    expect(sound.play.mock.calls).toEqual([['write']]);
+    page.blur();
+    expect(sound.stop).toHaveBeenCalledTimes(1);
+    page.focus();
+    engine.showPrivate();
+    expect(engine.getState().sound).toBe(false);
+  });
+
+  it.each<[string, DisplaySound['start']]>([
+    ['refuses', () => Promise.reject(new Error('no audio'))],
+    [
+      'throws',
+      () => {
+        throw new Error('no audio');
+      },
+    ],
+  ])('says off again when the browser %s', async (_, start) => {
+    engine.setSound({ ...quiet(), start });
+    openPrivate();
+    engine.toggleSound();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.getState().sound).toBe(false);
+  });
+});
+
+describe('reduced motion', () => {
+  beforeEach(async () => {
+    document.documentElement.dataset['motion'] = 'reduce';
+    // The observer hears of it in a microtask.
+    await Promise.resolve();
+  });
+
+  it('leaves the illustration wholly still', () => {
+    expect(vi.getTimerCount()).toBe(0);
+    const { paints } = moving();
+    vi.advanceTimersByTime(HOUR);
+    expect(moving().paints).toBe(paints);
+  });
+
+  it('outlines a call for two seconds without a frame between', () => {
+    const { last } = openPrivate();
+    last.sink.activity({ kind: 'read', nodes: ['secret-1'] });
+    vi.advanceTimersByTime(100);
+    const { paints } = moving();
+    expect(moving().arcs).toHaveLength(1);
+    vi.advanceTimersByTime(STILL_MS - 200);
+    expect(moving().arcs).toHaveLength(1);
+    expect(moving().paints).toBe(paints);
+    vi.advanceTimersByTime(300);
+    expect(moving().arcs).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('a long session', () => {
+  it('runs eight hours on one timer or frame at a time, and stops when hidden', () => {
+    const start = moving().paints;
+    let most = 0;
+    for (let t = 0; t < 8 * HOUR; t += 60_000) {
+      vi.advanceTimersByTime(60_000);
+      most = Math.max(most, vi.getTimerCount());
+    }
+    expect(most).toBeLessThanOrEqual(2);
+    // A pulse of 1.8 s at 20 pictures a second, once every six seconds.
+    const beats = (8 * HOUR) / BEAT_MS;
+    const painted = moving().paints - start;
+    expect(painted).toBeGreaterThan(beats * 10);
+    expect(painted).toBeLessThan(beats * 60);
+
+    page.hide();
+    expect(vi.getTimerCount()).toBe(0);
+    const hidden = moving().paints;
+    vi.advanceTimersByTime(8 * HOUR);
+    expect(moving().paints).toBe(hidden);
+    page.show();
+    vi.advanceTimersByTime(BEAT_MS + 200);
+    expect(moving().paints).toBeGreaterThan(hidden);
+  });
+
+  it('drops what a burst has over the limit', () => {
+    const { last } = openPrivate();
+    const sound: DisplaySound = { start: vi.fn(), play: vi.fn(), stop: vi.fn() };
+    engine.setSound(sound);
+    engine.toggleSound();
+    for (let s = 0; s < 60; s++) {
+      for (let i = 0; i < 1000; i++) {
+        last.sink.activity({ kind: 'hit', nodes: FRAME.nodes.map((n) => n.id) });
+      }
+      vi.advanceTimersByTime(1000);
+      expect(moving().arcs.length).toBeLessThanOrEqual(PULSES_PER_SECOND * 2 * 5);
+    }
+    expect(sound.play).toHaveBeenCalledTimes(PULSES_PER_SECOND * 60);
+    vi.advanceTimersByTime(PULSE_MS + 100);
+    expect(moving().arcs).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('draws at most the limit of a very large graph and counts the rest', () => {
+    const driven = openPrivate();
+    const nodes = Array.from({ length: MAX_NODES + 500 }, (_, i) => ({
+      id: String(i),
+      x: i % 60,
+      y: i / 60,
+      r: 1,
+    }));
+    driven.last.sink.frame({ nodes, links: [] });
+    vi.advanceTimersByTime(100);
+    expect(still().arcs).toHaveLength(MAX_NODES);
+    expect(engine.getState().notes).toMatchObject({ drawn: MAX_NODES, total: MAX_NODES + 500 });
+  });
+
+  it('gives everything back when closed, and starts afresh each time it is opened', () => {
+    detach();
+    const added = vi.spyOn(window, 'addEventListener');
+    const removed = vi.spyOn(window, 'removeEventListener');
+    for (let i = 0; i < 50; i++) {
+      detach = engine.attach(surfaces);
+      const driven = openPrivate();
+      engine.togglePause();
+      detach();
+      expect(driven.last.signal.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(surfaces.still.width).toBe(0);
+      expect(engine.getState()).toMatchObject({ view: 'illustration', paused: false, ended: null });
+    }
+    expect(added.mock.calls.length).toBeGreaterThan(0);
+    expect(removed.mock.calls.length).toBe(added.mock.calls.length);
+    detach = engine.attach(surfaces);
+    vi.advanceTimersByTime(BEAT_MS + 200);
+    expect(still().arcs).toHaveLength(INVENTED);
+    expect(moving().curves).toBe(1);
+  });
+});

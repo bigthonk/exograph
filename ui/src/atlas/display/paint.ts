@@ -1,0 +1,209 @@
+// Draws a frame, and the pulses over it, on a 2D canvas: dots, thin links and two colours
+// from the token sheet, so it follows the theme.
+
+import { worldToScreen, type Camera, type Viewport } from '../camera';
+import type { Bounds } from '../layout';
+import type { DisplayActivity, DisplayFrame, DisplayNode } from './types';
+
+/** The most a frame may cost to draw. The Atlas holds as many notes (DESIGN, section 12). */
+export const MAX_NODES = 2000;
+export const MAX_LINKS = 8000;
+/** A canvas never holds more pixels than a 4K screen has. */
+export const MAX_PIXELS = 3840 * 2160;
+/** A few notes are not blown up to fill the screen. */
+const MAX_ZOOM = 2;
+
+type Dot = Pick<DisplayNode, 'x' | 'y' | 'r'>;
+
+/** A frame checked and cut to what is drawn. */
+export interface Picture {
+  dots: ReadonlyMap<string, Dot>;
+  links: ReadonlyArray<readonly [Dot, Dot]>;
+  /** The links drawn, by the ids of their ends in either order. */
+  joined: ReadonlySet<string>;
+  bounds: Bounds;
+  /** How many notes the frame had, drawn or not. */
+  total: number;
+}
+
+const pair = (a: string, b: string) => JSON.stringify(a < b ? [a, b] : [b, a]);
+
+export function linked(picture: Picture, a: string, b: string): boolean {
+  return picture.joined.has(pair(a, b));
+}
+
+export function compose(frame: DisplayFrame): Picture {
+  const dots = new Map<string, Dot>();
+  const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const { id, x, y, r } of frame.nodes) {
+    if (dots.size >= MAX_NODES) break;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !(r > 0 && r < Infinity)) continue;
+    dots.set(id, { x, y, r });
+    bounds.minX = Math.min(bounds.minX, x - r);
+    bounds.minY = Math.min(bounds.minY, y - r);
+    bounds.maxX = Math.max(bounds.maxX, x + r);
+    bounds.maxY = Math.max(bounds.maxY, y + r);
+  }
+  const links: Array<readonly [Dot, Dot]> = [];
+  const joined = new Set<string>();
+  for (const { from, to } of frame.links) {
+    if (links.length >= MAX_LINKS) break;
+    const a = dots.get(from);
+    const b = dots.get(to);
+    if (!a || !b || a === b) continue;
+    const key = pair(from, to);
+    if (joined.has(key)) continue;
+    joined.add(key);
+    links.push([a, b]);
+  }
+  return {
+    dots,
+    links,
+    joined,
+    bounds: dots.size > 0 ? bounds : { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+    total: frame.nodes.length,
+  };
+}
+
+/** The camera that shows the whole picture with room around it. */
+export function fit({ bounds }: Picture, view: Viewport): Camera {
+  const margin = Math.min(view.width, view.height) * 0.12;
+  return {
+    x: (bounds.minX + bounds.maxX) / 2,
+    y: (bounds.minY + bounds.maxY) / 2,
+    zoom: Math.min(
+      MAX_ZOOM,
+      (view.width - margin * 2) / Math.max(1, bounds.maxX - bounds.minX),
+      (view.height - margin * 2) / Math.max(1, bounds.maxY - bounds.minY),
+    ),
+  };
+}
+
+/** Device pixels to a CSS pixel, held under the canvas's limit. */
+export function pixelScale(view: Viewport, wanted = window.devicePixelRatio || 1): number {
+  return Math.min(wanted, Math.sqrt(MAX_PIXELS / Math.max(1, view.width * view.height)));
+}
+
+export interface Ink {
+  ground: string;
+  ink: string;
+}
+
+export function readInk(): Ink {
+  const style = getComputedStyle(document.documentElement);
+  return {
+    ground: style.getPropertyValue('--bg').trim() || 'Canvas',
+    ink: style.getPropertyValue('--fg').trim() || 'CanvasText',
+  };
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** The Atlas's gentle arc: where it bends. */
+function bend(a: Point, b: Point): Point {
+  return { x: (a.x + b.x) / 2 - (b.y - a.y) * 0.12, y: (a.y + b.y) / 2 + (b.x - a.x) * 0.12 };
+}
+
+/** Fills the canvas with the ground, and the picture if there is one. */
+export function paintPicture(
+  ctx: CanvasRenderingContext2D,
+  picture: Picture | null,
+  view: Viewport,
+  scale: number,
+  { ground, ink }: Ink,
+) {
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = ground;
+  ctx.fillRect(0, 0, view.width, view.height);
+  if (!picture) return;
+  const camera = fit(picture, view);
+  const at = (p: Point) => worldToScreen(camera, view, p.x, p.y);
+  ctx.beginPath();
+  for (const [from, to] of picture.links) {
+    const a = at(from);
+    const b = at(to);
+    const c = bend(a, b);
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo(c.x, c.y, b.x, b.y);
+  }
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = 0.26;
+  ctx.stroke();
+  ctx.beginPath();
+  for (const dot of picture.dots.values()) {
+    const p = at(dot);
+    const r = Math.max(1.2, dot.r * camera.zoom);
+    ctx.moveTo(p.x + r, p.y);
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+  }
+  ctx.fillStyle = ink;
+  ctx.globalAlpha = 0.9;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+/** An activity being shown, from 0 to 1 of its time; or null for a still outline. */
+export interface Pulse {
+  activity: DisplayActivity;
+  progress: number | null;
+}
+
+/** Clears the upper canvas and draws the pulses on it. */
+export function paintPulses(
+  ctx: CanvasRenderingContext2D,
+  picture: Picture | null,
+  pulses: readonly Pulse[],
+  view: Viewport,
+  scale: number,
+  { ink }: Ink,
+) {
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, view.width, view.height);
+  if (!picture) return;
+  const camera = fit(picture, view);
+  ctx.strokeStyle = ink;
+  for (const { activity, progress } of pulses) {
+    const from = activity.from === undefined ? undefined : picture.dots.get(activity.from);
+    for (const id of activity.nodes) {
+      const dot = picture.dots.get(id);
+      if (!dot) continue;
+      const p = worldToScreen(camera, view, dot.x, dot.y);
+      const r = Math.max(1.2, dot.r * camera.zoom);
+      // Only along a link the frame has: a call that touched two notes does not join them.
+      const start =
+        from && activity.from !== undefined && linked(picture, activity.from, id)
+          ? worldToScreen(camera, view, from.x, from.y)
+          : null;
+      if (start) {
+        const reach = progress === null ? 1 : Math.min(1, progress * 2);
+        // The link's own arc, cut at `reach` (de Casteljau).
+        const c = bend(start, p);
+        const mix = (a: Point, b: Point) => ({
+          x: a.x + (b.x - a.x) * reach,
+          y: a.y + (b.y - a.y) * reach,
+        });
+        const c1 = mix(start, c);
+        const head = mix(c1, mix(c, p));
+        ctx.globalAlpha = progress === null ? 0.8 : 0.8 * (1 - progress);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(start.x, start.y);
+        ctx.quadraticCurveTo(c1.x, c1.y, head.x, head.y);
+        ctx.stroke();
+      }
+      const t = progress === null ? 0.25 : start ? Math.max(0, progress * 2 - 1) : progress;
+      if (t === 0) continue;
+      ctx.globalAlpha = progress === null ? 0.9 : 0.8 * (1 - t);
+      ctx.lineWidth = activity.kind === 'write' ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r + 3 + 14 * t, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
