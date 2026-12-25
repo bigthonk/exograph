@@ -1,0 +1,174 @@
+/* Over the display that a shared class gives, such as .button's. */
+[hidden] {
+  display: none !important;
+}
+
+.band {
+  max-width: var(--width-page, 900px);
+}
+
+h1 {
+  font-size: var(--text-title, clamp(2.3rem, 6vw, 3.6rem));
+}
+
+h2 {
+  margin-top: 2.5em;
+  font-size: var(--text-heading, clamp(1.7rem, 3.6vw, 2.3rem));
+}
+
+.ways {
+  margin: var(--space-4, 1.5rem) 0 0;
+}
+
+.ways > div {
+  padding-block: var(--space-3, 1rem);
+  border-top: var(--rule, 1px solid var(--line));
+}
+
+.ways dd {
+  max-width: var(--measure, 66ch);
+}
+
+.notice {
+  margin-top: var(--space-4, 1.5rem);
+  padding: var(--space-4, 1.5rem);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-large, 14px);
+}
+
+.notice > :first-child {
+  margin-top: 0;
+}
+
+form {
+  margin-top: var(--space-5, 2rem);
+}
+
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.question {
+  margin-bottom: var(--space-5, 2rem);
+}
+
+.question legend,
+.question > label {
+  display: block;
+  padding: 0;
+  font-weight: 700;
+}
+
+.question :is(legend, label) > span:not(#agreement) {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.question .small {
+  margin-top: 0;
+}
+
+:is(input[type="email"], textarea) {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin-top: var(--space-1, .5rem);
+  padding: 10px 12px;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius-small, 5px);
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+}
+
+textarea {
+  resize: vertical;
+}
+
+[aria-invalid="true"] {
+  border-width: 3px;
+}
+
+/* A box or a dot, with its words beside it. */
+.question label:has(> :is([type="radio"], [type="checkbox"])) {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2, .75rem);
+  max-width: var(--measure, 66ch);
+  padding-block: 8px;
+  font-weight: 400;
+}
+
+:is([type="radio"], [type="checkbox"]) {
+  flex: none;
+  width: 1.2em;
+  height: 1.2em;
+  margin: 0;
+  accent-color: var(--action);
+  /* The box itself has no baseline of its own. */
+  transform: translateY(.2em);
+}
+
+.wrong {
+  font-weight: 700;
+}
+
+.wrong:empty,
+#outcome:empty {
+  display: none;
+}
+
+#terms h3 {
+  margin-top: 0;
+}
+
+#terms ul {
+  max-width: var(--measure, 66ch);
+  margin: var(--space-3, 1rem) 0 0;
+  padding-inline-start: 1.2em;
+}
+
+#terms li + li {
+  margin-top: var(--space-1, .5rem);
+}
+
+#outcome {
+  margin-bottom: var(--space-4, 1.5rem);
+  padding: var(--space-4, 1.5rem);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-large, 14px);
+}
+
+/* Room for the focus ring at the edge of the screen. */
+:is(input, textarea, button, #outcome) {
+  scroll-margin-block: 1rem;
+}
+
+#outcome > :first-child {
+  margin-top: 0;
+}
+
+.button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* Closed or sending. The questions stay as easy to read as the rest of the page. */
+:disabled {
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.button:disabled {
+  border: 1px dashed var(--muted);
+  background: transparent;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.hidden {
+  position: absolute;
+  clip-path: inset(50%);
+}

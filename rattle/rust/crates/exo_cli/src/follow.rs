@@ -2,12 +2,11 @@
 //! (`src/store/mod.rs`), issue #329.
 //!
 //! A server reads `exograph.toml` again before each tool call and at every tick of its
-//! indexer thread, and puts a changed `[[repo]]` list in force without a restart. Only
-//! that list follows. The poller's pace and the index's limits belong to the running
-//! process and stay as they were when the server started, and so does the identity of
-//! a stdio session. A session of an HTTP server has the rest of its config from the
-//! file as it was when the session was opened (`CliHost::open` in `serve`), not from
-//! the start of the server.
+//! indexer thread, and puts a changed `[[repo]]` list in force without a restart.
+//! The poller's pace, the index's limits and the identity of a stdio session stay as
+//! they were when the server started. MCP sessions over HTTP take the people, agents
+//! and organisation from each request's credential check. Other settings in those
+//! sessions stay as they were when the session opened.
 //!
 //! One [`Follow`] serves one process: its sessions and its indexer thread share it, so
 //! what one has taken the others take, even when the file is bad by the time they look.

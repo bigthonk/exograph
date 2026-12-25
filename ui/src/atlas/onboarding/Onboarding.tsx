@@ -1,0 +1,447 @@
+// What the Atlas says while no note is on the map: how to save the first one and where it
+// will show, or why this is no empty memory. It goes for good once a note is there. It
+// calls no server and writes nothing; every note it speaks of came from the store or the
+// live stream.
+
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { Link } from 'react-router';
+
+import type { Session } from '../../api/generated';
+import { Button } from '../../components/Button';
+import { ServerError } from '../../components/RetryLater';
+import { LoadingState } from '../../components/states';
+import { isSinglePerson } from '../../inspector/gate';
+import type { StreamStatus } from '../../live/types';
+import type { AtlasSnapshot } from '../data';
+import { CopyPrompt } from './CopyPrompt';
+import { FirstPlace } from './FirstPlace';
+import { destinationOf, firstMemoryOf, hasNotes, stageOf } from './stage';
+import type { FirstMemory, Stage } from './stage';
+import { useFirstWrite } from './useFirstWrite';
+
+export interface OnboardingProps {
+  session: Session;
+  snapshot: AtlasSnapshot;
+  /** The filters hide every note on the map (`hidesEveryNote`). */
+  filteredOut: boolean;
+  /** The live stream's status, when the page knows it. */
+  stream?: StreamStatus;
+  /** Reads the map again, as the person asked. */
+  onCheck: () => void;
+  onClearFilters: () => void;
+  /** Leaves the past date. */
+  onNow: () => void;
+  /** Opens quick capture. Without it, only the assistant's way is offered. */
+  onAdd?: () => void;
+  /** The empty map has its first note. Called once. */
+  onFirstMemory?: (memory: FirstMemory) => void;
+  /** Takes the focus when the panel goes while it has it. */
+  returnFocus: RefObject<HTMLElement | null>;
+}
+
+const PROMPT =
+  'Remember one of my decisions in Exograph. Ask me which one first, save it in my words, then tell me which note it is in.';
+const FIND_PROMPT = 'What did I decide? Check Exograph.';
+/** Invented notes on a page of their own. It reads and writes no vault. */
+const SAMPLE = '/atlas/fixture/map';
+
+const LINK = 'text-accent underline underline-offset-2';
+
+/**
+ * The panel. When it goes with the focus in it, it says so in `held` before its nodes leave
+ * the page, so that the focus can go on instead of falling to the body.
+ */
+function Panel({
+  panel,
+  held,
+  title,
+  children,
+}: {
+  panel: RefObject<HTMLElement | null>;
+  held: RefObject<boolean>;
+  title: string;
+  children?: ReactNode;
+}) {
+  const id = useId();
+  useLayoutEffect(() => {
+    const node = panel.current;
+    return () => {
+      held.current = node?.contains(document.activeElement) ?? false;
+    };
+  }, [panel, held]);
+  return (
+    <section
+      ref={panel}
+      tabIndex={-1}
+      aria-labelledby={id}
+      className="pointer-events-auto max-h-full w-full max-w-xl space-y-4 overflow-y-auto rounded-lg border border-line bg-surface p-5 text-md wrap-anywhere text-fg-muted shadow-md"
+    >
+      <h2 id={id} className="text-xl text-fg">
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+function CheckAgain({
+  reading,
+  found = 'Nothing new yet.',
+  onCheck,
+}: {
+  reading: boolean;
+  /** What a check that changed nothing found. */
+  found?: string;
+  onCheck: () => void;
+}) {
+  const [asked, setAsked] = useState(false);
+  return (
+    <>
+      <Button
+        onClick={() => {
+          setAsked(true);
+          onCheck();
+        }}
+      >
+        Check again
+      </Button>
+      <span role="status" className="text-sm">
+        {asked ? (reading ? 'Checking…' : `Checked. ${found}`) : ''}
+      </span>
+    </>
+  );
+}
+
+function Storage({ session, vault }: { session: Session; vault: string }) {
+  const folder = <code>vaults/{vault}/</code>;
+  return (
+    <p>
+      {session.mode === 'local' ? (
+        <>
+          Notes are Markdown files on the computer that runs Exograph. This one goes under {folder}{' '}
+          in your Exograph folder, which is <code>~/exograph</code> unless you chose another. You
+          can open and copy the files without Exograph.
+        </>
+      ) : (
+        <>
+          Notes are Markdown files on the server you’re signed in to, not on this computer. This one
+          goes under {folder} there. Whoever can read that server’s disk can read it.
+        </>
+      )}{' '}
+      What your assistant reads from them goes to its provider, like the rest of the chat.
+    </p>
+  );
+}
+
+function Steps({
+  session,
+  snapshot,
+  vault,
+}: {
+  session: Session;
+  snapshot: AtlasSnapshot;
+  vault: string;
+}) {
+  return (
+    <div className="space-y-5">
+      <section className="space-y-2">
+        <h3 className="text-lg text-fg">1. Ask your assistant to save one</h3>
+        <CopyPrompt label="Prompt for your assistant" prompt={PROMPT} />
+        <p>
+          Keep the word “Exograph” in it. Without it, an assistant may use a memory of its own.{' '}
+          {session.mode === 'local' ? (
+            <>
+              No assistant connected yet?{' '}
+              <Link to="/setup" className={LINK}>
+                Open Setup
+              </Link>
+              .
+            </>
+          ) : (
+            'Your assistant needs its own credential from whoever runs this server.'
+          )}
+        </p>
+      </section>
+      <section className="space-y-2">
+        <h3 className="text-lg text-fg">2. See it land here</h3>
+        <FirstPlace vaults={snapshot.overview?.vaults ?? []} destination={vault} waiting={false} />
+        <p>
+          Nothing is there yet. Your note will be a disc in <strong>{vault}</strong>, unless you ask
+          for another vault.
+        </p>
+        <Storage session={session} vault={vault} />
+      </section>
+      <section className="space-y-2">
+        <h3 className="text-lg text-fg">3. Find it again</h3>
+        <p>
+          Start a new chat and ask: <q>{FIND_PROMPT}</q>
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function Empty({
+  stage,
+  props: { session, snapshot, stream, onCheck, onAdd },
+  guide,
+}: {
+  stage: Extract<Stage, { kind: 'empty' }>;
+  props: OnboardingProps;
+  /** No note has been on this map yet, so say how to make one. */
+  guide: boolean;
+}) {
+  const [open, setOpen] = useState(true);
+  const stepsId = useId();
+  const vault = destinationOf(session);
+  const teach = guide && !stage.cut;
+  return (
+    <>
+      {stage.cut ? (
+        <p>The server left out part of this map to keep its answer small, so there may be more.</p>
+      ) : vault === null ? (
+        <p>You can read here but not write. Notes that others save show here.</p>
+      ) : null}
+      {teach && vault !== null ? (
+        <>
+          <Button
+            variant="ghost"
+            className="-ms-3"
+            aria-expanded={open}
+            aria-controls={stepsId}
+            onClick={() => {
+              setOpen(!open);
+            }}
+          >
+            {open ? 'Hide the steps' : 'Show how to save the first one'}
+          </Button>
+          <div id={stepsId} hidden={!open}>
+            <Steps session={session} snapshot={snapshot} vault={vault} />
+          </div>
+        </>
+      ) : null}
+      <p className="text-sm">
+        {stream === 'lost'
+          ? 'Live updates have stopped, so this page may not notice a new note. Check again once one is saved.'
+          : 'This page looks again when a note is saved and when you come back to it.'}
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        {onAdd && vault !== null && isSinglePerson(session) ? (
+          <Button onClick={onAdd}>Write one yourself</Button>
+        ) : null}
+        <CheckAgain reading={snapshot.pendingAsOf !== undefined} onCheck={onCheck} />
+      </div>
+      {teach ? (
+        <p className="text-sm">
+          Curious first?{' '}
+          <Link to={SAMPLE} className={LINK}>
+            See a sample decision
+          </Link>
+          . It is invented and adds nothing to your memory.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function Saved({
+  write,
+  late,
+  props: { snapshot, onCheck },
+}: {
+  write: Extract<Stage, { kind: 'first-write' }>['write'];
+  late: boolean;
+  props: OnboardingProps;
+}) {
+  return (
+    <>
+      <p>
+        The note is <code>{write.note}</code>.{' '}
+        {late
+          ? 'It is taking longer than usual to reach the map. The note is saved either way.'
+          : 'It shows on the map once it is indexed, usually within 15 seconds.'}
+      </p>
+      <FirstPlace vaults={snapshot.overview?.vaults ?? []} destination={write.vault} waiting />
+      <div className="flex flex-wrap items-center gap-3">
+        <CheckAgain
+          reading={snapshot.pendingAsOf !== undefined}
+          found="Not on the map yet."
+          onCheck={onCheck}
+        />
+      </div>
+    </>
+  );
+}
+
+function titleOf(stage: Stage): string {
+  switch (stage.kind) {
+    case 'loading':
+      return stage.indexing ? 'The index is not ready yet' : 'Loading the map';
+    case 'denied':
+      return stage.error?.status === 401
+        ? 'Sign in again to see this map'
+        : 'You can’t see this map';
+    case 'disconnected':
+      return 'Not connected to Exograph';
+    case 'failed':
+      return 'The map could not be read';
+    case 'filtered':
+      return stage.by === 'date'
+        ? 'No notes on the map at this date'
+        : 'No notes match these filters';
+    case 'empty':
+      return 'No notes on the map yet';
+    case 'first-write':
+      return `Saved in ${stage.write.vault}`;
+    case 'shown':
+      return '';
+  }
+}
+
+function Body({
+  stage,
+  props,
+  guide,
+  late,
+}: {
+  stage: Stage;
+  props: OnboardingProps;
+  guide: boolean;
+  late: boolean;
+}) {
+  const reading = props.snapshot.pendingAsOf !== undefined;
+  switch (stage.kind) {
+    case 'loading':
+      return stage.indexing ? (
+        <>
+          <p>Exograph is still reading this memory. That usually takes a few seconds.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <CheckAgain reading={reading} found="Not ready yet." onCheck={props.onCheck} />
+          </div>
+        </>
+      ) : (
+        <LoadingState label="Loading the map" />
+      );
+    case 'denied':
+      return (
+        <>
+          {stage.error ? <ServerError error={stage.error} onRetry={props.onCheck} /> : null}
+          <p>
+            This does not say whether there are notes. Ask whoever runs this Exograph for access.
+          </p>
+        </>
+      );
+    case 'disconnected':
+    case 'failed':
+      return (
+        <>
+          <ServerError error={stage.error} onRetry={props.onCheck} />
+          <p>
+            Until the server answers, this page can’t tell what is saved. It has changed nothing.
+          </p>
+        </>
+      );
+    case 'filtered':
+      return stage.by === 'date' ? (
+        <Button onClick={props.onNow}>Back to now</Button>
+      ) : (
+        <Button onClick={props.onClearFilters}>Clear filters</Button>
+      );
+    case 'empty':
+      return <Empty stage={stage} props={props} guide={guide} />;
+    case 'first-write':
+      return <Saved write={stage.write} late={late} props={props} />;
+    case 'shown':
+      return null;
+  }
+}
+
+/** One panel for each thing to say, so that a new one starts afresh and can be told apart. */
+function keyOf(stage: Stage): string {
+  const more =
+    'error' in stage && stage.error
+      ? `${stage.error.status} ${stage.error.code}`
+      : stage.kind === 'filtered'
+        ? stage.by
+        : stage.kind === 'loading'
+          ? stage.indexing
+          : '';
+  return `${stage.kind} ${more}`;
+}
+
+export function Onboarding(props: OnboardingProps) {
+  const { session, snapshot, filteredOut, onFirstMemory, returnFocus } = props;
+  const readable = session.vaults.read;
+  const { write, late } = useFirstWrite(readable);
+  // An empty map at Now was shown; then notes came, and that is said once.
+  const [waited, setWaited] = useState(false);
+  const [arrival, setArrival] = useState<{ first: FirstMemory | null; told: boolean } | null>(null);
+  const onMap = hasNotes(snapshot);
+  // Once a note was there, a write seen before it is no longer awaited.
+  const awaited = arrival === null ? write : null;
+  const stage = stageOf({ readable, snapshot, filteredOut, write: awaited });
+
+  if (onMap && arrival === null) {
+    setArrival({
+      first: waited && snapshot.asOf === null ? firstMemoryOf(snapshot, write) : null,
+      told: false,
+    });
+  } else if (!waited && (stage.kind === 'first-write' || (stage.kind === 'empty' && !stage.cut))) {
+    setWaited(true);
+  }
+  // Coming back from a filter, a date or an emptied map is no first note.
+  if (arrival && !arrival.told && stage.kind !== 'shown') setArrival({ ...arrival, told: true });
+  const report = useRef(onFirstMemory);
+  useLayoutEffect(() => {
+    report.current = onFirstMemory;
+  });
+  const first = arrival?.first ?? null;
+  useEffect(() => {
+    if (first) report.current?.(first);
+  }, [first]);
+
+  // The panel changed or went with the focus in it: the focus goes to the next one, or on.
+  const panel = useRef<HTMLElement>(null);
+  const held = useRef(false);
+  const key = keyOf(stage);
+  useLayoutEffect(() => {
+    if (!held.current) return;
+    held.current = false;
+    (panel.current ?? returnFocus.current)?.focus({ preventScroll: true });
+  }, [key, returnFocus]);
+
+  let said = '';
+  if (stage.kind === 'first-write') said = `Saved in ${stage.write.vault}. Waiting for the map.`;
+  else if (stage.kind === 'shown' && first && !arrival?.told && readable.includes(first.vault)) {
+    said =
+      first.note === undefined
+        ? `The first note is on the map, in ${first.vault}.`
+        : `The first note is on the map: ${first.note}, in ${first.vault}.`;
+  }
+  return (
+    <>
+      {/* Mounted before its words, so that they are read out. */}
+      <p role="status" className="sr-only">
+        {said}
+      </p>
+      {stage.kind === 'shown' ? null : (
+        <div
+          data-onboarding={stage.kind}
+          className="pointer-events-none absolute inset-0 flex items-center justify-center p-4"
+        >
+          <Panel key={key} panel={panel} held={held} title={titleOf(stage)}>
+            <Body stage={stage} props={props} guide={arrival === null} late={late} />
+          </Panel>
+        </div>
+      )}
+    </>
+  );
+}

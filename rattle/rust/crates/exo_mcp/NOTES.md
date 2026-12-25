@@ -28,7 +28,9 @@ Not done, on purpose (they belong to the crate that implements the tools or the 
 - `fit_answer` (cutting a *successful* answer to 256 KiB), the read set, `without_root_paths`.
   Error bodies are bounded here (`ToolError::to_json`), successes are passed through.
   `Host::public_text` is the hook for removing root paths from log lines.
-- Reading `exograph.toml`: `Host::org` supplies the `Org`.
+- Reading `exograph.toml`. `Host::config` supplies the config for the credential
+  check and the call. A queued call carries its own copy until its turn, when
+  `HostedTools::refresh_access` applies the people and agents to the session.
 - Measuring free file descriptors: `SessionCaps::for_free_descriptors(n)` is the
   reference's arithmetic; the embedder supplies `n` (default: the contract's 128 / 32).
 - The ten-minute prune timer: `Hosted::prune` is the body; the embedder calls it.
@@ -44,7 +46,7 @@ Each group depends only on the ones above it and could be cut out as it stands.
 | `exo_mcp_schema` | `schema`, `rules`, `error`, `contract` | 633 + 290 + 120 + 232 | exo_json, exo_regex |
 | `exo_mcp_session` | `session` | 692 | the two above, exo_access (`Caller` only) |
 | `exo_mcp_stdio` | `stdio` | 227 | session |
-| `exo_mcp_http` | `http`, `http_checks`, `limits`, `serde_text` | 1138 + 472 + 311 + 380 | session, exo_http, exo_access |
+| `exo_mcp_http` | `http`, `http_checks`, `limits`, `serde_text` | 1138 + 472 + 311 + 380 | session, exo_http, exo_access, exo_config |
 
 5,040 lines of code (232 of them the embedded contract), 3,463 lines of tests (1,141 of
 them tables generated from the reference binary's answers). `http.rs` is over the
@@ -92,10 +94,10 @@ on_line(Session, &[u8], caller, &mut tools) -> LineStep      // one line, no I/O
 
 // http.rs
 pub trait Host: Send + Sync + 'static {
-    type Tools: Tools + Send + 'static; type Store: CredentialStore; type Random: RandomSource;
+    type Tools: HostedTools + Send + 'static; type Store: CredentialStore; type Random: RandomSource;
     fn now(&self) -> i64; fn store(&self) -> Self::Store; fn random(&self) -> Self::Random;
-    fn org(&self) -> Result<Org, String>;    // read again for every request, as the reference does
-    fn open(&self) -> Self::Tools;           // one per session, one per sessionless request
+    fn config(&self) -> Result<exo_config::Config, String>;    // read again for every request
+    fn open(&self, config: exo_config::Config) -> Self::Tools; // one per session or sessionless request
     fn log(&self, line: &str) {}  fn public_text(&self, text: &str) -> String
 }
 Hosted::new(host, Settings::contract(server, local_ip, &extra_hosts))   // implements exo_http::Handler

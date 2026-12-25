@@ -135,6 +135,48 @@
       "areas": ["editing"]
     },
     {
+      "file": "hosted-memory/hosted-memory.e2e.ts",
+      "title": "a write from another HTTP session, on one hosted server › reaches Activity and the open Atlas with its author, as a new linked note",
+      "mode": "hosted",
+      "areas": ["live activity", "attribution", "graph"]
+    },
+    {
+      "file": "hosted-memory/hosted-memory.e2e.ts",
+      "title": "a write from another HTTP session, on one hosted server › reaches them as a line too, and lights up the note it joins",
+      "mode": "hosted",
+      "areas": ["live activity", "attribution", "graph"]
+    },
+    {
+      "file": "hosted-memory/hosted-memory.e2e.ts",
+      "title": "a write from another HTTP session, on one hosted server › a missing animation and missing data are told apart",
+      "mode": "hosted",
+      "areas": ["live activity", "graph"]
+    },
+    {
+      "file": "hosted-memory/hosted-memory.e2e.ts",
+      "title": "a write from another HTTP session, on one hosted server › made while the connection was lost arrives once, however often it is delivered",
+      "mode": "hosted",
+      "areas": ["live activity"]
+    },
+    {
+      "file": "hosted-memory/hosted-memory.e2e.ts",
+      "title": "a write from another HTTP session, on one hosted server › is replayed from the trace without another call or another record",
+      "mode": "hosted",
+      "areas": ["live activity"]
+    },
+    {
+      "file": "hosted-memory/hosted-memory.e2e.ts",
+      "title": "a write from another HTTP session, on one hosted server › reaches the open views after a restart whose index starts from nothing",
+      "mode": "hosted",
+      "areas": ["live activity", "disposable index"]
+    },
+    {
+      "file": "hosted-memory/hosted-memory.e2e.ts",
+      "title": "a write from another HTTP session, on one hosted server › stays out of the views of a person who cannot read its vault",
+      "mode": "hosted",
+      "areas": ["live activity", "access"]
+    },
+    {
       "file": "journeys.e2e.ts",
       "title": "one note across the views › the sidebar keeps the note, and Back returns through every step",
       "areas": ["graph", "search"]
@@ -607,16 +649,6 @@
     }
   ],
   "missing": [
-    {
-      "area": "live activity",
-      "what": "A note that an agent touches lights up on the atlas. The journey to Live firing only turns it on.",
-      "checked_by": "`ui/src/atlas/live/pulse.test.ts` and `useLiveFiring.test.ts`"
-    },
-    {
-      "area": "live activity",
-      "what": "The event stream is cut and Retry reconnects.",
-      "checked_by": "`ui/src/live/live.test.tsx`"
-    },
     {
       "area": "review",
       "what": "A drift item whose `code://` anchor resolves and no longer matches the code. (One that does not resolve has a journey.)",

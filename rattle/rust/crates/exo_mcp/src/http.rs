@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use exo_access::{Caller, Credential, CredentialStore, Org, RandomSource, credential, reach};
+use exo_access::{Caller, Credential, CredentialStore, RandomSource, credential, reach};
+use exo_config::Config;
 use exo_http::policy::{self, AllowedHost};
 use exo_http::{Admission, Event, EventStream, Head, Next, Response};
 use exo_json::{ObjectBuilder, Value};
@@ -40,10 +41,16 @@ pub const RETRY_MS: u64 = 3000;
 /// What a request gets, with status 503, once the server is stopping.
 const STOPPING: &str = "the server is stopping";
 
+/// Session tools used over HTTP. Each call gets the access rules from its own
+/// credential check, even when it waits for another call to finish.
+pub trait HostedTools: Tools {
+    fn refresh_access(&mut self, config: &Config);
+}
+
 /// What the transport needs from the server around it. One value serves every
 /// connection, from many threads.
 pub trait Host: Send + Sync + 'static {
-    type Tools: Tools + Send + 'static;
+    type Tools: HostedTools + Send + 'static;
     type Store: CredentialStore;
     type Random: RandomSource;
 
@@ -52,12 +59,12 @@ pub trait Host: Send + Sync + 'static {
     /// The credentials of the root.
     fn store(&self) -> Self::Store;
     fn random(&self) -> Self::Random;
-    /// The organisation, read again for each request, so that an edit to
+    /// The config, read again for each request, so that an edit to
     /// `exograph.toml` holds from the next one. `Err` says why it cannot be read; the
     /// text goes to the log, never to a client.
-    fn org(&self) -> Result<Org, String>;
+    fn config(&self) -> Result<Config, String>;
     /// The tools of one new session.
-    fn open(&self) -> Self::Tools;
+    fn open(&self, config: Config) -> Self::Tools;
     /// Open UI write sessions in the given credential line and in total.
     /// Called under the MCP session lock, also held while a write session opens.
     fn write_sessions(&self, _line: &str) -> (usize, usize) {
@@ -224,6 +231,8 @@ struct Turn {
     asked: Arc<Asked>,
     call: ToolCall,
     caller: Caller,
+    /// The config used to check this request before it joined the queue.
+    config: Box<Config>,
     /// Shared with the call's stream, so that a stop waits for a call whose client is
     /// gone, and counts it once.
     _in_flight: Arc<InFlight>,
@@ -310,29 +319,31 @@ impl<T> Live<T> {
 /// The turn of one call. Dropping it answers the call and gives the turn to the next one.
 /// A call can have no answer if it was cancelled, its tool panicked or no thread
 /// could be started for it.
-struct Running<T: Tools + Send + 'static> {
+struct Running<T: HostedTools + Send + 'static> {
     live: Arc<Live<T>>,
     turn: Turn,
     answer: Option<Outgoing>,
 }
 
-impl<T: Tools + Send + 'static> Running<T> {
+impl<T: HostedTools + Send + 'static> Running<T> {
     fn run(&mut self) {
         let Turn {
             call,
             caller,
+            config,
             asked,
             ..
         } = &self.turn;
         self.answer =
             lock(&self.live.tools).with_http_admission(&call.name, &asked.cancelled, |tools| {
+                tools.refresh_access(config);
                 let client = call.announce(&mut lock(&self.live.state));
                 call.run(client.as_ref(), Some(caller), tools)
             });
     }
 }
 
-impl<T: Tools + Send + 'static> Drop for Running<T> {
+impl<T: HostedTools + Send + 'static> Drop for Running<T> {
     fn drop(&mut self) {
         let answer = match self.answer.take() {
             Some(answer) => answer,
@@ -348,7 +359,7 @@ impl<T: Tools + Send + 'static> Drop for Running<T> {
 /// Ends the call `number`, which had its turn, and gives the turn to the first waiting
 /// one, on a thread of its own; without one, the session is idle. Under one lock, so a
 /// client that has read an answer finds its place in the queue free.
-fn next_turn<T: Tools + Send + 'static>(live: &Arc<Live<T>>, number: u64, answer: &Outgoing) {
+fn next_turn<T: HostedTools + Send + 'static>(live: &Arc<Live<T>>, number: u64, answer: &Outgoing) {
     let next = {
         let mut signal = lock(&live.signal);
         signal.end(number, Some(answer.to_json()));
@@ -364,7 +375,7 @@ fn next_turn<T: Tools + Send + 'static>(live: &Arc<Live<T>>, number: u64, answer
 }
 
 /// Runs the call whose turn it is on a thread of its own.
-fn start<T: Tools + Send + 'static>(live: &Arc<Live<T>>, turn: Turn) {
+fn start<T: HostedTools + Send + 'static>(live: &Arc<Live<T>>, turn: Turn) {
     let mut running = Running {
         live: live.clone(),
         turn,
@@ -537,10 +548,11 @@ fn fixed<T: Tools>(mut events: Vec<Event>) -> Stream<T> {
 /// Puts a request to its session: a tool call into the queue, or straight to its turn;
 /// any other is answered now. The stream that gives the answer, or `None` when the session
 /// has just been deleted.
-fn ask<T: Tools + Send + 'static>(
+fn ask<T: HostedTools + Send + 'static>(
     live: &Arc<Live<T>>,
     request: Request,
     caller: Caller,
+    config: Box<Config>,
     in_flight: InFlight,
 ) -> Option<Stream<T>> {
     let in_flight = Arc::new(in_flight);
@@ -585,6 +597,7 @@ fn ask<T: Tools + Send + 'static>(
                     asked: asked.clone(),
                     call,
                     caller,
+                    config,
                     _in_flight: in_flight.clone(),
                 };
                 if signal.running {
@@ -753,7 +766,7 @@ pub struct Ticket {
     credential: Credential,
     /// The issued credential at the top of the caller's line.
     top: String,
-    org: Org,
+    config: Box<Config>,
     now: i64,
 }
 
@@ -1177,7 +1190,7 @@ impl<H: Host> Hosted<H> {
         &self,
         head: &Head,
         peer: SocketAddr,
-    ) -> Result<(Credential, String, Org, i64), Response<S>> {
+    ) -> Result<(Credential, String, Box<Config>, i64), Response<S>> {
         if self.stopping.load(Ordering::SeqCst) {
             return Err(Response::text(503, STOPPING));
         }
@@ -1209,8 +1222,8 @@ impl<H: Host> Hosted<H> {
             };
             return Err(self.refuse(source, presented.as_deref(), locked, started));
         };
-        let org = match self.host.org() {
-            Ok(org) => org,
+        let config = match self.host.config() {
+            Ok(config) => Box::new(config),
             Err(why) => {
                 self.host.log(&format!(
                     "cannot read exograph.toml, refusing requests: {why}"
@@ -1221,13 +1234,13 @@ impl<H: Host> Hosted<H> {
                 ));
             }
         };
-        if reach(&org, &credential.chain).is_err() {
+        if reach(&config.org, &credential.chain).is_err() {
             return Err(self.refuse(Some(&source), presented.as_deref(), locked, started));
         }
         if let Some(key) = &presented {
             lock(&self.attempts).succeeded(key);
         }
-        Ok((credential, top, org, now))
+        Ok((credential, top, config, now))
     }
 
     /// The Inspector also checks this before serving static assets.
@@ -1375,7 +1388,7 @@ impl<H: Host> Hosted<H> {
     }
 
     /// `POST /mcp`.
-    fn post(&self, ticket: &Ticket, request: &exo_http::Request) -> Result<Answered<H>, Answer> {
+    fn post(&self, ticket: Ticket, request: &exo_http::Request) -> Result<Answered<H>, Answer> {
         let head = &request.head;
         let message = match jsonrpc::decode(&request.body) {
             Ok(message) => message,
@@ -1426,7 +1439,9 @@ impl<H: Host> Hosted<H> {
             checks::validate_standard_headers(head, &message)?;
             checks::validate_request_meta_version(head, &message)?;
             return match message {
-                Incoming::Request(request) => Ok(self.direct(request, head, &caller, in_flight)),
+                Incoming::Request(request) => {
+                    Ok(self.direct(request, head, &caller, *ticket.config, in_flight))
+                }
                 Incoming::Notification(_) => Ok(Response::new(202)),
                 Incoming::Response { .. } | Incoming::Error { .. } => Err(Answer::Rpc {
                     status: 400,
@@ -1451,7 +1466,7 @@ impl<H: Host> Hosted<H> {
                 }
                 return Ok(Response::new(202));
             };
-            return match ask(&live, request, caller, in_flight) {
+            return match ask(&live, request, caller, ticket.config, in_flight) {
                 Some(events) => Ok(Response::events(events)),
                 None => Err(checks::session_not_found()),
             };
@@ -1468,7 +1483,7 @@ impl<H: Host> Hosted<H> {
             let Incoming::Request(request) = message else {
                 return Err(checks::session_id_required());
             };
-            return Ok(self.direct(request, head, &caller, in_flight));
+            return Ok(self.direct(request, head, &caller, *ticket.config, in_flight));
         }
         let message = Incoming::Request(request);
         checks::validate_standard_headers(head, &message)?;
@@ -1482,13 +1497,13 @@ impl<H: Host> Hosted<H> {
     }
 
     /// Opens a session on an `initialize` request and answers it.
-    fn open_session(&self, ticket: &Ticket, message: Incoming, caller: &Caller) -> Answered<H> {
+    fn open_session(&self, ticket: Ticket, message: Incoming, caller: &Caller) -> Answered<H> {
         let mut bytes = [0u8; 16];
         if self.host.random().fill(&mut bytes).is_err() {
             return plain(500, "Internal Server Error: create session");
         }
         let id = uuid_v4(bytes);
-        let mut tools = self.host.open();
+        let mut tools = self.host.open(*ticket.config);
         let step = session::handle(
             Session::new(self.settings.server.clone()),
             message,
@@ -1534,6 +1549,7 @@ impl<H: Host> Hosted<H> {
         request: Request,
         head: &Head,
         caller: &Caller,
+        config: Config,
         in_flight: InFlight,
     ) -> Answered<H> {
         let malformed = !session::missing_meta(&request.meta).is_empty();
@@ -1542,7 +1558,7 @@ impl<H: Host> Hosted<H> {
             None => checks::DEFAULT_VERSION,
         };
         let state = Session::direct(self.settings.server.clone(), version);
-        let mut tools = self.host.open();
+        let mut tools = self.host.open(config);
         // Stateless calls have no session queue or cancellation notification,
         // but take the same server-wide permit before validating arguments.
         let answer = match session::begin(state, Incoming::Request(request), tools.catalog()) {
@@ -1599,7 +1615,7 @@ impl<H: Host> Hosted<H> {
         let made = credential::exchange(
             &mut store,
             &mut random,
-            &ticket.org,
+            &ticket.config.org,
             &ticket.credential,
             &agent,
             now,
@@ -1661,7 +1677,7 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
     /// path, and for `/mcp` everything that can be said from the head.
     fn admit(&self, head: &Head, peer: SocketAddr) -> Admission<Ticket, Stream<H::Tools>> {
         let started = Instant::now();
-        let (credential, top, org, now) = match self.authenticate(head, peer) {
+        let (credential, top, config, now) = match self.authenticate(head, peer) {
             Ok(access) => access,
             Err(refused) => return Admission::Reject(refused),
         };
@@ -1676,7 +1692,7 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
                     route: Route::Mcp,
                     credential,
                     top,
-                    org,
+                    config,
                     now,
                 },
             );
@@ -1711,7 +1727,7 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
                 route: Route::Exchange,
                 credential,
                 top,
-                org,
+                config,
                 now,
             },
             max_body: EXCHANGE_BODY_LIMIT,
@@ -1721,7 +1737,7 @@ impl<H: Host> exo_http::Handler for Hosted<H> {
     fn handle(&self, ticket: Ticket, request: exo_http::Request, _peer: SocketAddr) -> Answered<H> {
         match ticket.route {
             Route::Exchange => self.exchange(&ticket, &request.body),
-            Route::Mcp => match self.post(&ticket, &request) {
+            Route::Mcp => match self.post(ticket, &request) {
                 Ok(response) => response,
                 Err(refusal) => answer(refusal),
             },
