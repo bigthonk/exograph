@@ -21,6 +21,7 @@ import {
   inspectLineHref,
   rawLine,
 } from '../provenance';
+import { currentSentence } from '../provenance/plain';
 import { useRepositoryNames } from './code/names';
 import { decisionText } from './decisionText';
 import type { ShownLine } from './NoteLines';
@@ -131,8 +132,7 @@ function Fact({
         <p ref={start} className="flex scroll-mb-4 flex-wrap gap-x-2 text-fg-muted">
           {line.valid ? (
             <span>
-              From {line.valid.from}
-              {line.valid.to && !asOf ? ` until ${line.valid.to} (exclusive)` : ''}
+              {asOf ? `From ${line.valid.from}` : currentSentence(line, { raw, startOf })}
             </span>
           ) : null}
           {line.written && <span>Written {line.written}</span>}

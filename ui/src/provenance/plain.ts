@@ -281,6 +281,14 @@ export function currentText(
   return latest ? `${range} at the latest: a newer line replaces it` : range;
 }
 
+/** The same range where there is no separate "Current" label. */
+export function currentSentence(
+  line: Pick<ObsLine, 'valid' | 'superseded_by'>,
+  known: Known,
+): string {
+  return `Current ${currentText(line, known)}`.replace(/^Current never/, 'Never current');
+}
+
 /** Today where the reader is, as a note writes a day. */
 export function today(now = new Date()): string {
   const two = (n: number) => String(n).padStart(2, '0');

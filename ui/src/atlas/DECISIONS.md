@@ -23,8 +23,9 @@ retains its existing address and scrubber.
 
 Import `DecisionFocus` from `./DecisionFocus`. It takes the selection, visible
 lines, related graph edges, the current time filter and an overview callback.
-For history, pass `asOf` for links, `lineDay` for the resolved UTC day and
-`startOf` to look up the dates of replacements in the original read. Set
+Pass `startOf` on both live and historical maps to look up the dates of
+replacements in the original read. For history, also pass `asOf` for links
+and `lineDay` for the resolved UTC day. Set
 `partial` to `vault` if the selection's vault is incomplete, or `other-vaults`
 if only other vaults are incomplete. The graph can return links to other
 readable vaults (see `src/mcp/api/graph.rs`).

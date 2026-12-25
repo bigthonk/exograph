@@ -228,6 +228,47 @@ describe('a selected note beside the atlas', () => {
     expect(treeOf()).toContainElement(document.activeElement as HTMLElement);
   });
 
+  it('says a line corrected on its first day was current that day only', async () => {
+    const before = must(READ.lines?.[0]);
+    const after = must(READ.lines?.[2]);
+    const day = '2026-11-28';
+    const client = withTools(graphClient({ world }), {
+      read: {
+        ...READ,
+        text: NOTE_TEXT.replace('2026-11-01', day)
+          .replace('2026-11-02', day)
+          .replace('2026-11-30', day),
+        lines: [
+          { ...before, written: day, date: day, valid: { from: day, to: day } },
+          { ...after, written: day },
+        ],
+      },
+    });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`);
+    const focus = await screen.findByRole('region', { name: 'Decision focus' });
+    expect(focus).toHaveTextContent(
+      'Current on 2026-11-28 only: a newer line replaces it that day',
+    );
+    expect(focus).not.toHaveTextContent('exclusive');
+  });
+
+  it('uses the replacement start even when the line has its own later end', async () => {
+    const before = must(READ.lines?.[0]);
+    const after = must(READ.lines?.[2]);
+    const client = withTools(graphClient({ world }), {
+      read: {
+        ...READ,
+        text: NOTE_TEXT.replace('[decision]', '[decision] @effective[2026-12-01,2026-12-31)'),
+        lines: [{ ...before, valid: { from: '2026-12-01', to: '2026-12-31' } }, after],
+      },
+    });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${FIRST_LINE}`);
+    const focus = await screen.findByRole('region', { name: 'Decision focus' });
+    expect(focus).toHaveTextContent(
+      'Never current: a newer line replaces it from 2026-11-28, and it would start on 2026-12-01',
+    );
+  });
+
   it('keeps evidence defects, dates and broken replacement pointers in focus', async () => {
     const after = must(READ.lines?.[2]);
     const client = withTools(graphClient({ world }), {
@@ -499,10 +540,10 @@ describe('a selected note beside the atlas', () => {
         // The list has said the sentence, so the card starts with what is new.
         const sentence = must(focus.getAllByText(words)[0]);
         const start = dated
-          ? must(focus.getAllByText(/^From /)[0]?.closest('p') ?? undefined)
+          ? must(focus.getByText('Current 2026-11-01 until 2026-11-28').closest('p') ?? undefined)
           : sentence;
         if (dated) {
-          expect(start).toHaveTextContent(/^From .*Written .*Observed /);
+          expect(start).toHaveTextContent(/^Current .*Written .*Observed /);
           expect(start.compareDocumentPosition(sentence)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
         }
         const panel = must(list.closest('aside') ?? undefined);
@@ -777,6 +818,7 @@ describe('a note on a past date', () => {
     );
     const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
     expect(focus.queryByText('Replaced by')).toBeNull();
+    expect(focus.getByText('From 2026-11-01')).toBeVisible();
     expect(focus.getByRole('link', { name: 'Pricing review 2026-11-28' })).toHaveAttribute(
       'href',
       '/inspect?vault=eng&note=Pricing+review+2026-11-28&as_of=2026-11-25',
