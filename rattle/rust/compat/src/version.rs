@@ -95,14 +95,16 @@ impl Change {
     }
 }
 
-/// Every version that `value` says at `node`, in the fields that carry the program's own.
+/// Every version that `value` says at `node`, in the fields that carry the program's own,
+/// and in the record of any client that gave the web UI's name: which of them is the web
+/// UI's cannot be told when it says a version of its own.
 pub fn said(node: &Value, value: &Value) -> Vec<String> {
     let mut versions = Vec::new();
     walk(node, &mut value.clone(), &mut |field, said| {
         if let Field::Version = field {
             versions.push(said.to_string());
         }
-        None
+        Some(said.to_string())
     });
     versions
 }
@@ -265,17 +267,17 @@ fn files(tree: &mut Value, see: See) {
             let made = [&format!("harness_trust: {REPORTED}"), "created: {today}"]
                 .iter()
                 .all(|field| lines.iter().any(|line| line.as_str() == Some(field)));
-            if made {
+            // Another client may give the web UI's name, but gets another id by it.
+            if made
+                && let Some(id) = file.strip_suffix(".md")
+                && let Some(id) = see(Field::Author, id)
+            {
                 for line in lines {
                     visit(line, &format!("harness: {UI}"), Field::Version, see);
                     record_id(line, see);
                 }
-                if let Some(id) = file.strip_suffix(".md")
-                    && let Some(id) = see(Field::Author, id)
-                {
-                    name = format!("{dir}/{id}.md{private}");
-                    renamed = true;
-                }
+                name = format!("{dir}/{id}.md{private}");
+                renamed = true;
             }
         } else if within_dir(dir, ".exograph/writes/{month}") && file.starts_with("{session") {
             // The log of a session of this run.
@@ -594,14 +596,14 @@ mod tests {
             let record = format!(
                 r#"".exograph/authors/{id}.md (private)":["---","id: {id}","harness: exograph-ui {v}","harness_trust: client-reported","created: {{today}}",""]"#
             );
-            let other = r#"".exograph/authors/c0000000.md":["id: c0000000","harness: exograph-ui 0.1.0","harness_trust: configured","created: {today}",""],".exograph/authors/c0000001.md":["id: c0000001","harness: exograph-ui 0.1.0","harness_trust: client-reported","created: 2026-01-10",""]"#;
+            let other = r#"".exograph/authors/c0000000.md":["id: c0000000","harness: exograph-ui 0.1.0","harness_trust: configured","created: {today}",""],".exograph/authors/c0000001.md":["id: c0000001","harness: exograph-ui 0.1.0","harness_trust: client-reported","created: 2026-01-10",""],".exograph/authors/c0000002.md":["id: c0000002","harness: exograph-ui 0.1.0","harness_trust: client-reported","created: {today}",""]"#;
             let records = if id < "c0" {
                 format!("{record},{other}")
             } else {
                 format!("{other},{record}")
             };
             format!(
-                r#"{{{records},".exograph/writes/{{month}}/{{session1}}.jsonl":[{},""],"a.md":["- [fact] x (by:alex@{id} {{today}})",""],"b/.exograph/writes/2026-01/d4d4d4d4d4d4.jsonl":["{{\"author\":\"{OLD}\",\"lines\":[]}}",""],"docs.md/a.txt":["- [fact] x (by:alex@{OLD} {{today}})",""],"not.exograph/authors/{OLD}.md":["id: {OLD}","harness_trust: client-reported","created: {{today}}",""],"plain.txt":["{OLD}","- [fact] x (by:alex@{OLD} {{today}})"],"prose.md":["See @{OLD} and authors/{OLD}.md","id: {OLD}","- [example] literal (by:alex@{OLD} in documentation","- [fact] old (by:alex@{OLD} 2026-01-10)",""]}}"#,
+                r#"{{{records},".exograph/writes/{{month}}/{{session1}}.jsonl":[{},""],"a.md":["- [fact] x (by:alex@{id} {{today}})",""],"b/.exograph/writes/2026-01/d4d4d4d4d4d4.jsonl":["{{\"author\":\"{OLD}\",\"lines\":[]}}",""],"docs.md/a.txt":["- [fact] x (by:alex@{OLD} {{today}})",""],"not.exograph/authors/{OLD}.md":["id: {OLD}","harness_trust: client-reported","created: {{today}}",""],"old/.exograph/authors/{OLD}.md":["id: {OLD}","harness: exograph-ui 0.1.0","harness_trust: client-reported","created: 2026-01-10",""],"plain.txt":["{OLD}","- [fact] x (by:alex@{OLD} {{today}})"],"prose.md":["See @{OLD} and authors/{OLD}.md","id: {OLD}","- [example] literal (by:alex@{OLD} in documentation","- [fact] old (by:alex@{OLD} 2026-01-10)",""]}}"#,
                 Value::from(log)
             )
         };
@@ -623,7 +625,10 @@ mod tests {
             let change = Change::new(&fixture, new);
             let shown = change.apply(node, &node["expect"]);
             assert_eq!(exo_json::to_string(&shown), built, "{what}");
-            assert_eq!(said(node, &shown), vec![new; says], "{what}");
+            let mut versions = said(node, &shown);
+            // `c0000002` gave the web UI's name for its own.
+            versions.retain(|version| !what.contains("files") || version != old);
+            assert_eq!(versions, vec![new; says], "{what}");
             assert_eq!(change.back().apply(node, &shown), node["expect"], "{what}");
         }
     }
