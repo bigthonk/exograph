@@ -98,14 +98,15 @@ refuses what is not a regular file (a pipe would block the server), and
 `Follow::refresh_from` is `refresh` with the reads and the pause handed in
 (`ConfigText`), for tests of what happens between the two reads; that `refresh`
 itself takes the pause is `refresh_waits_for_a_changed_file_to_settle`, which times
-it over a real file and has an editor finish the file within it. Only that list
-follows. What belongs to the process (the poller's pace, the limits of the index) stays
+it over a real file and has an editor finish the file within it. What belongs to
+the process (the poller's pace, the limits of the index) stays
 as it was when the server started, and so does the identity of a stdio session, with
-the people and agents it was checked against. A session of an HTTP server has those
-from the file as it was when the session was opened (`CliHost::open` loads the config
-then), not from the start of the server, and the request that opens or uses it is
-checked against the file as it is at that request. A file that cannot be read or does not parse changes nothing, and
-`Looked::refused` says why on one line: at most 500 characters, without the lines of
+the people and agents it was checked against. Over HTTP, each MCP call carries the
+config used to check its credential (#744). When its turn comes, `refresh_access`
+replaces the session's people, agents and derived organisation together. The same
+tool set keeps the read-set and write count. If the file cannot be read or parsed,
+the list stays in force. `Looked::refused` says why in at most 500 characters on
+one line, without the lines of
 the file a TOML error quotes, and with `<root>` for the root's path
 (`follow::one_line`). A stdio session hands that to the set as
 `SessionInfo::config_error`, and `status` shows it as `server.config_error`; a session
@@ -237,8 +238,8 @@ added (difference 18).
 |---|---|
 | cut a successful answer to 256 KiB | `fit::fit_answer`, a port; applied in `SessionTools::call` |
 | take the root's path out of errors | `tools::public_error`; `Host::public_text` for log lines |
-| read `exograph.toml` for each HTTP request | `CliHost::org` calls `Config::load` |
-| the tools of a new HTTP session | `CliHost::open`: the config as it is then; a config that cannot be read gives a session whose calls answer `internal` with the reason |
+| read `exograph.toml` for each HTTP request | `CliHost::config` calls `Config::load` |
+| the tools of a new HTTP session | `CliHost::open` uses the config that admitted the request |
 | remove expired exchanged credentials | at start, then every ten minutes (`PRUNE_EVERY`) on a thread that ends with the server |
 | free file descriptors for the session caps | measured on hosted startup with the same bounded file-open probe as the reference |
 | signals | the `Shutdown` seam above |
@@ -417,10 +418,8 @@ which the skeleton never is.
 19. **A running server follows the `[[repo]]` list of `exograph.toml`** (#329; "The
     seam for the tools crate"). The reference does since its PR 339, which is after
     the tag: the tag serves the list it started with until it is restarted, and its
-    `status` has no `server.config_error`. Only the list follows, here as there; which
-    config a session has the rest from is said under "The seam for the tools crate"
-    (a stdio session from the start of the server, a hosted one from when it was
-    opened, which is older than this change: `exo_tools`' difference 12). Against the
+    `status` has no `server.config_error`. "The seam for the tools crate" describes
+    how hosted requests also follow the people and agents (#744). Against the
     reference as it is on `main` one thing of the following itself differs in this
     crate: the reference is handed the text of the file it parsed, and a server here is handed the parsed file and reads the text a moment
     later (`Follow::new`). It keeps that text as its starting text when it lists the

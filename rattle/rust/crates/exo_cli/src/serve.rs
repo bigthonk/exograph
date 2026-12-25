@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use exo_access::{Caller, DirStore, Error, Org, OsRandom, Result};
+use exo_access::{Caller, DirStore, Error, OsRandom, Result};
 use exo_config::Config;
 use exo_http::policy::AllowedHost;
 use exo_http::{Server, Stopper};
@@ -531,26 +531,19 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
         OsRandom
     }
 
-    fn org(&self) -> std::result::Result<Org, String> {
+    fn config(&self) -> std::result::Result<Config, String> {
         match Config::load(&self.root_dir) {
-            Ok(config) => Ok(config.org),
+            Ok(config) => Ok(config),
             Err(e) => Err(e.to_string()),
         }
     }
 
-    fn open(&self) -> SessionTools<S::Set> {
-        let tools = match Config::load(&self.root_dir) {
-            Ok(config) => {
-                let set = self.source.open(&self.root_dir, &config);
-                // The caller of each request is judged by the file as it is then, and a
-                // bad file refuses the request, so nothing refused is ever reported here.
-                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
-                    .following(self.follow.clone(), false)
-            }
-            Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.to_string()),
-        };
-        // Even a failed reload after authentication must wait for admission before validation.
-        tools.via("http").with_slots(self.api.calls.clone())
+    fn open(&self, config: Config) -> SessionTools<S::Set> {
+        let set = self.source.open(&self.root_dir, &config);
+        SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
+            .following(self.follow.clone(), false)
+            .via("http")
+            .with_slots(self.api.calls.clone())
     }
 
     fn log(&self, line: &str) {

@@ -1811,6 +1811,40 @@ impl Hosted {
     }
 }
 
+/// The same session follows membership changes and the agent's ceiling.
+#[test]
+#[unconfined]
+fn an_open_http_session_follows_people_and_agents_in_both_builds() {
+    let member = DAN_CONFIG.replace("[people.dan]", "[people.dan]\nteams = [\"platform\"]");
+    let limited = member.replace("[agents.claude-code]", "[agents.claude-code]\nceiling = [\"person\"]");
+    let mut answers = Vec::new();
+    for native in [true, false] {
+        let server = hosted(native);
+        let session = server.open();
+        // Access follows the file, but the session keeps its opening principal.
+        server.write_config(&member.replace("organisation = \"dan\"", "organisation = \"acme\""));
+        let added = server.call(&session, "status", "{}");
+        assert!(added.contains("\"principal\":\"dan\""), "{added}");
+        assert!(added.contains("\"write_vaults\":[\"person/dan\",\"org\",\"team/platform\"]"), "{added}");
+        server.write_config(DAN_CONFIG);
+        let left = server.call(&session, "status", "{}");
+        assert!(left.contains("\"write_vaults\":[\"person/dan\",\"org\"]"), "{left}");
+        server.write_config(&member);
+        assert_eq!(server.call(&session, "status", "{}"), added);
+        server.write_config(&limited);
+        let removed = server.call(&session, "status", "{}");
+        assert!(removed.contains("\"write_vaults\":[\"person/dan\"]"), "{removed}");
+
+        answers.push((added, left, removed));
+
+        let Hosted { root, addr: _, token: _, tell, serving, log: _ } = server;
+        tell.send(()).unwrap();
+        serving.join().unwrap();
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+    assert_eq!(answers[0], answers[1]);
+}
+
 /// A session of an HTTP server that is open while `exograph.toml` changes follows its
 /// `[[repo]]` list, in this build as in the twin (issue #329; the program is run
 /// through the same scenario by the twin's `exograph/tests/follow.rs`): a repository

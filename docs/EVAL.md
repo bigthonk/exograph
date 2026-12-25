@@ -277,8 +277,8 @@ CI does not run it.
 ## Comparison set 2: a generated organisation
 
 For the packaged Cargo rewrite, see the [retirement benchmark](../eval/compare/retirement/README.md).
-It records the binary hashes, indexed heads, direct checks and a replay of
-423 tool requests. The historical agent scores below remain separate.
+It records the binary hashes, indexed heads, direct checks and a comparison
+of 423 tool replies. The historical agent scores below remain separate.
 
 `eval/compare/` scores systems with one agent loop (stage 3 in
 `docs/landscape/hands-on.md`). Its first set, 22 questions plus a1 to a8 over fourteen
@@ -427,7 +427,10 @@ place of the model and hashed words in place of the embedder; CI runs it through
 ## Comparison set 3: a larger organisation, conflicts, and code across repositories
 
 Set 2 stopped failing Exograph (62 of 64 on the sample). Set 3 asks what Exograph does
-not do yet. It is generated and checked but has **not been seeded or run**.
+not do yet. It is generated and checked. The [retirement benchmark](../eval/compare/retirement/README.md)
+explains how to seed both stores and verify them without asking a model any questions.
+[Issue #571](https://github.com/bigthonk/exograph/issues/571) tracks the agent trials.
+There are no Set 3 agent scores here.
 
 - **Corpus 3**: the eight repositories of set 2 and nine more, full clones. Licences
   checked from each repository's own licence file and GitHub's licence field

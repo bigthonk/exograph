@@ -1428,6 +1428,73 @@ fn keep(name: &str, report: &str) {
     let _ = std::fs::write(dir.join(name), report);
 }
 
+#[unconfined]
+#[partial]
+fn team_session(dir: &std::path::Path) -> exo_cli_rt::SessionTools<crate::source::Set> {
+    let config = exo_config_rt::Config::load(dir).ok().unwrap();
+    let set = exo_cli_rt::ToolSource::open(&crate::Source::new(), dir, &config);
+    let catalog = exo_cli_rt::serve::contract_catalog().ok().unwrap();
+    exo_cli_rt::SessionTools::new(catalog, dir, std::sync::Arc::new(config), set)
+}
+
+#[unconfined]
+#[partial]
+fn team_call(session: &mut exo_cli_rt::SessionTools<crate::source::Set>, name: &str, args: &str) -> String {
+    let caller = exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:alex").ok().unwrap());
+    let exo_json_rt::Value::Object(given) = exo_json_rt::parse(args).unwrap() else { panic!("not an object") };
+    let id = exo_mcp_rt::RequestId::Number(1);
+    let context = exo_mcp_rt::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+    match exo_mcp_rt::session::run_tool(session, name, &given, Some(&caller), &context) {
+        Ok(value) => exo_json_rt::to_string(&value),
+        Err(error) => error.code,
+    }
+}
+
+/// The native tools stay open when a hosted session takes a new set of identities.
+#[unconfined]
+#[partial]
+#[test]
+fn team_access_changes_on_the_same_set_of_tools() {
+    let dir = root("membership");
+    let file = dir.join("exograph.toml");
+    let member = CONFIG.replace("[people.alex]", "[people.alex]\nteams = [\"platform\"]");
+    std::fs::write(&file, &member).unwrap();
+    let mut session = team_session(&dir);
+
+    let append = r#"{"vault":"team/platform","note":"rota.md","title":"Rota",
+        "observations":[{"category":"fact","text":"Handoff is Monday",
+        "provenance":"stated","unsourced":"the test"}]}"#;
+    let read = r#"{"vault":"team/platform","note":"rota.md"}"#;
+    let search = r#"{"query":"Handoff","scope":["notes"]}"#;
+    let first = exo_json::parse(&team_call(&mut session, "note_append", append)).unwrap();
+    let prefix = first.get("write_id").unwrap().as_str().unwrap().strip_suffix(".1").unwrap();
+    assert!(team_call(&mut session, "read", read).contains("Handoff is Monday"));
+    assert!(team_call(&mut session, "search", search).contains("rota.md"));
+
+    std::fs::write(&file, CONFIG).unwrap();
+    exo_mcp_rt::http::HostedTools::refresh_access(&mut session, exo_config_rt::Config::load(&dir).ok().unwrap());
+    assert_eq!(team_call(&mut session, "read", read), "not_found");
+    assert!(team_call(&mut session, "search", search).contains(r#""hits":[]"#));
+    let other = append.replace("rota.md", "other.md").replace("Rota", "Other");
+    assert_eq!(team_call(&mut session, "note_append", &other), "refused");
+    assert!(!dir.join("vaults/team/platform/other.md").exists());
+
+    let mut outside = team_session(&dir);
+    assert!(team_call(&mut outside, "search", search).contains(r#""hits":[]"#));
+    std::fs::write(&file, &member).unwrap();
+    exo_mcp_rt::http::HostedTools::refresh_access(&mut outside, exo_config_rt::Config::load(&dir).ok().unwrap());
+    assert!(team_call(&mut outside, "read", read).contains("Handoff is Monday"));
+
+    // Before reading again, check that the session still remembers the first read.
+    exo_mcp_rt::http::HostedTools::refresh_access(&mut session, exo_config_rt::Config::load(&dir).ok().unwrap());
+    let detailed = other.replace(r#""title":"Other""#, r#""title":"Other","verbosity":"detailed""#);
+    let second = exo_json::parse(&team_call(&mut session, "note_append", &detailed)).unwrap();
+    assert_eq!(second.get("write_id").unwrap().as_str().unwrap(), format!("{prefix}.2"));
+    assert_eq!(second.pointer("/served/notes/0/path").unwrap().as_str(), Some("rota.md"));
+    assert!(team_call(&mut session, "read", read).contains("Handoff is Monday"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// One session's calls through `Source`'s `Set` and through the twin's `Tools`, each on
 /// a root of its own: a read, then a write citing what was read, twice. The writes are
 /// numbered 1 and 2 in both, so the write count is carried from call to call, and each
