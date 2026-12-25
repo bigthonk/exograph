@@ -63,6 +63,9 @@ answered by `post::answer_direct`. Each of the three takes the one answer
 
 ## API differences from the twin
 
+- `HostedTools::refresh_access` takes the checked `Config` by value so the
+  session can move the organisation into place. The twin takes `&Config`
+  and clones the organisation.
 - Native HTTP serves MCP alone. The dialect twin shares its session cap
   with Inspector writers. The comparison checks the exact extra phrase in
   the refusal, along with the limit, status and remaining message.

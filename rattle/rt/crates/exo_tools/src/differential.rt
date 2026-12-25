@@ -1430,6 +1430,15 @@ fn keep(name: &str, report: &str) {
 
 #[unconfined]
 #[partial]
+fn team_session(dir: &std::path::Path) -> exo_cli_rt::SessionTools<crate::source::Set> {
+    let config = exo_config_rt::Config::load(dir).ok().unwrap();
+    let set = exo_cli_rt::ToolSource::open(&crate::Source::new(), dir, &config);
+    let catalog = exo_cli_rt::serve::contract_catalog().ok().unwrap();
+    exo_cli_rt::SessionTools::new(catalog, dir, std::sync::Arc::new(config), set)
+}
+
+#[unconfined]
+#[partial]
 fn team_call(session: &mut exo_cli_rt::SessionTools<crate::source::Set>, name: &str, args: &str) -> String {
     let caller = exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:alex").ok().unwrap());
     let exo_json_rt::Value::Object(given) = exo_json_rt::parse(args).unwrap() else { panic!("not an object") };
@@ -1450,10 +1459,7 @@ fn team_access_changes_on_the_same_set_of_tools() {
     let file = dir.join("exograph.toml");
     let member = CONFIG.replace("[people.alex]", "[people.alex]\nteams = [\"platform\"]");
     std::fs::write(&file, &member).unwrap();
-    let config = exo_config_rt::Config::load(&dir).ok().unwrap();
-    let set = exo_cli_rt::ToolSource::open(&crate::Source::new(), &dir, &config);
-    let catalog = exo_cli_rt::serve::contract_catalog().ok().unwrap();
-    let mut session = exo_cli_rt::SessionTools::new(catalog, &dir, std::sync::Arc::new(config), set);
+    let mut session = team_session(&dir);
 
     let append = r#"{"vault":"team/platform","note":"rota.md","title":"Rota",
         "observations":[{"category":"fact","text":"Handoff is Monday",
@@ -1471,9 +1477,13 @@ fn team_access_changes_on_the_same_set_of_tools() {
     assert_eq!(team_call(&mut session, "note_append", &other), "refused");
     assert!(!dir.join("vaults/team/platform/other.md").exists());
 
+    let mut outside = team_session(&dir);
+    assert!(team_call(&mut outside, "search", search).contains(r#""hits":[]"#));
     std::fs::write(&file, &member).unwrap();
-    exo_mcp_rt::http::HostedTools::refresh_access(&mut session, exo_config_rt::Config::load(&dir).ok().unwrap());
-    assert!(team_call(&mut session, "read", read).contains("Handoff is Monday"));
+    for tools in [&mut session, &mut outside] {
+        exo_mcp_rt::http::HostedTools::refresh_access(tools, exo_config_rt::Config::load(&dir).ok().unwrap());
+        assert!(team_call(tools, "read", read).contains("Handoff is Monday"));
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

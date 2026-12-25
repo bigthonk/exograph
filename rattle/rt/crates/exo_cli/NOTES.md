@@ -427,9 +427,9 @@ crate; `exo_tools_rt::Source` does.
 
 The servers are `exo_mcp_rt`'s, so nothing crosses at the seam:
 
-- `init::load_config` reads `exograph.toml` with `exo_config_rt` and returns it in an
-  `Arc`, since `exo_config_rt::Config` has no `Clone`. `OpenRoot::config`, every stdio
-  and HTTP session and `SessionTools` share it.
+- `init::load_config` reads `exograph.toml` into an `Arc` shared with the stdio
+  session. Over HTTP, `CliHost::config` reads it for each request and
+  `CliHost::open` gives each new session its own `Arc`.
 - `SessionTools` implements `exo_mcp_rt::Tools`. Its `call` hands the set the native
   arguments, caller, client and request id, sorts the answer's keys, and cuts it with
   `fit_or_size`.

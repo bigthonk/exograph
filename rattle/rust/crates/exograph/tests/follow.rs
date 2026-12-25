@@ -1037,7 +1037,18 @@ fn an_open_session_follows_team_membership_on_the_next_call() {
         &parse(r#"["person/alex","org"]"#)
     );
 
+    // Load the notes in another session that has never had access to the team.
+    let outside = server.open();
+    assert_eq!(
+        at(
+            &server.call(&outside, "search", search).unwrap(),
+            "/structuredContent/hits"
+        ),
+        &Value::Array(vec![])
+    );
     f.write_config(&member);
+    let joined = server.call(&outside, "read", read).unwrap();
+    assert!(string(&joined, "/structuredContent/text").contains("Handoff is Monday"));
     let restored = call("read", read);
     assert_eq!(at(&restored, "/isError"), &Value::Bool(false));
     assert!(string(&restored, "/structuredContent/text").contains("Handoff is Monday"));

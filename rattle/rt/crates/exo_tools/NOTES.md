@@ -52,8 +52,8 @@ too.
 
 The three stages, the cursor, page and plan helpers and `call.rt` use only the native
 `exo_json_rt`, `exo_hash_rt` and `exo_mcp_rt`, all plain `#![total]` crates.
-(`exo_mcp_rt` stands on `exo_http_rt`, `exo_access_rt`, `exo_json_rt` and
-`exo_regex_rt`.)
+(`exo_mcp_rt` stands on `exo_http_rt`, `exo_access_rt`, `exo_config_rt`, `exo_json_rt`
+and `exo_regex_rt`.)
 
 The native dispatch's helpers also need, all native: `exo_cli_rt` for its answer cut
 (`fit::fit_or_size`, in `answer.rt`), and `exo_write_rt` (the `ReadSet` a session
@@ -394,7 +394,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 140 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 192 tests.
 
 Unit tests (`src/tests.rt`):
 

@@ -1820,8 +1820,10 @@ fn an_open_http_session_follows_people_and_agents_in_both_builds() {
     for native in [true, false] {
         let server = hosted(native);
         let session = server.open();
-        server.write_config(&member);
+        // Access follows the file, but the session keeps its opening principal.
+        server.write_config(&member.replace("organisation = \"dan\"", "organisation = \"acme\""));
         let added = server.call(&session, "status", "{}");
+        assert!(added.contains("\"principal\":\"dan\""), "{added}");
         assert!(added.contains("\"write_vaults\":[\"person/dan\",\"org\",\"team/platform\"]"), "{added}");
         server.write_config(DAN_CONFIG);
         let left = server.call(&session, "status", "{}");
