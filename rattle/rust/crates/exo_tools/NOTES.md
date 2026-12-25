@@ -52,6 +52,11 @@ outside `exo_notes::gate` can make. Code is read only from repositories of
 `exograph.toml` (`Views::repo` refuses any other id with `not_found`), which is the
 reference's rule: it does not limit code by caller either.
 
+For hosted MCP, the gate uses the people and agents checked for this request.
+That check is independent of the notes cache. An identity edit alone leaves a
+cached index in place, so an implicit author's kind can still reflect the config
+used to build the index.
+
 ## The index on disk
 
 ```text
@@ -510,17 +515,6 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    - The record of a remote is written best effort after the heads, and one that
      cannot be read is read as none ("Which URL"): the reference keeps both in its
      catalog, in one transaction with the heads.
-   - A session of an HTTP server that could not load the config when it was opened
-     (the file was bad at that moment, after the request's own check read a good one)
-     answers every call with that failure, also once the file is good: `CliHost::open`
-     has no config to give such a session, which is so since before this change. The
-     client opens another session. A stdio session and a session that was opened on a
-     good file keep the last good list.
-   - The tools of a hosted session are called with the people and agents of the
-     config that was on disk when the session was opened (`CliHost::open` loads it
-     then): the reference reads them per request since before its PR 339, and this
-     build's MCP route never did. Within a session only the `[[repo]]` list follows,
-     here as there.
    - With the in-process transport (the Rattle build), a repository at a local path or
      an SSH URL is indexed from its mirror as it is on disk (1), whether the file
      added it or changed its URL.

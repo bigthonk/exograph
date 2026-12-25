@@ -4,9 +4,9 @@ Native Rattle port of `rattle/rust/crates/exo_mcp` (issue #10). The Bazel target
 crate name are `exo_mcp_rt` (`//rt/crates/exo_mcp:exo_mcp_rt`), so the differential
 tests can link the Rust-dialect twin `//rust/crates/exo_mcp` beside it.
 
-The twin depends on `//rust/crates/exo_json`, `exo_http`, `exo_regex` and
-`exo_access`. This crate depends only on their native rewrites `exo_json_rt`,
-`exo_http_rt`, `exo_regex_rt` and `exo_access_rt`. The crate root is plain and
+The twin depends on `//rust/crates/exo_json`, `exo_http`, `exo_regex`, `exo_config`
+and `exo_access`. This crate depends only on their native rewrites `exo_json_rt`,
+`exo_http_rt`, `exo_regex_rt`, `exo_config_rt` and `exo_access_rt`. The crate root is plain and
 `#![total]`: a function is total unless it says `#[partial]`, and does no IO unless it
 says `#[unconfined]`. The differential tests depend on `//rust/crates/exo_mcp`,
 `exo_json`, `exo_http` and `exo_access` (`exo_regex` comes in through `exo_mcp`). It
@@ -36,7 +36,7 @@ does not depend on `exo_tools`: the twin does not, and `exo_tools` depends on
 | `http.rt` | plain Rattle | `Host`, `Settings`, `Hosted` (an `exo_http_rt::Handler`), the sessions and their event streams. What reads the clock, the store or the tools is `#[unconfined]`; what locks or waits is `#[partial]`; the response builders are `#[total]` |
 | `contract.rt` | plain Rattle | `TOOLS_V2_JSON`, one constant |
 | `show.rt` | Rust dialect | `Debug` and `PartialEq` for the types that hold JSON values, for the tests |
-| `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt`, `validation.rt`, `counters.rt` and `transport.rt`; every function is `#[partial]` and `#[unconfined]` |
+| `src/tests.rt` and `src/tests/` | Rust dialect | the twin's tests, plus `differential.rt`, `validation.rt`, `counters.rt` and `transport.rt`; each test is `#[partial]` and `#[unconfined]` |
 
 `jsonrpc` calls the proved scanners. Its wrappers keep the twin's answers on the two
 edges the proved scanners refuse: `skip_space` past the end returns `at`, and
@@ -63,6 +63,9 @@ answered by `post::answer_direct`. Each of the three takes the one answer
 
 ## API differences from the twin
 
+- `HostedTools::refresh_access` takes the checked `Config` by value so the
+  session can move the organisation into place. The twin takes `&Config`
+  and clones the organisation.
 - Native HTTP serves MCP alone. The dialect twin shares its session cap
   with Inspector writers. The comparison checks the exact extra phrase in
   the refusal, along with the limit, status and remaining message.

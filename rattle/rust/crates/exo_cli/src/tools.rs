@@ -30,8 +30,9 @@ use crate::status;
 pub struct SessionInfo<'a> {
     /// The root, absolute.
     pub root_dir: &'a Path,
-    /// `exograph.toml` as it was when the session opened, with the `[[repo]]` list
-    /// that is in force now ([`crate::follow`]).
+    /// The config in force for this call. MCP sessions keep the opening settings
+    /// with the current `[[repo]]` list ([`crate::follow`]). For MCP over HTTP,
+    /// people, agents and organisation come from this request's credential check.
     pub config: &'a Config,
     /// Why the `exograph.toml` on disk is not in force, when the server goes on with the
     /// last good one and this session may say so: what `status` reports as
@@ -260,7 +261,7 @@ pub struct SessionTools<S: ToolSet> {
     catalog: Arc<Catalog>,
     root_dir: PathBuf,
     roots: Vec<String>,
-    /// The config as the session found it and the tools opened over it, or why the
+    /// The session's current config and the tools opened for it, or why the
     /// config could not be read.
     open: Result<(Config, S), String>,
     via: Option<&'static str>,
@@ -414,6 +415,16 @@ impl<S: ToolSet> SessionTools<S> {
             config_error: session.config_error,
         };
         status::run(config, &who, args)
+    }
+}
+
+impl<S: ToolSet> exo_mcp::http::HostedTools for SessionTools<S> {
+    fn refresh_access(&mut self, config: &Config) {
+        if let Ok((current, _)) = &mut self.open {
+            current.people = config.people.clone();
+            current.agents = config.agents.clone();
+            current.org = config.org.clone();
+        }
     }
 }
 
