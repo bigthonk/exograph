@@ -120,9 +120,12 @@ export function replacedLaterThan(
         loc.vault === item.vault && loc.note === item.note && loc.line_id === item.lineId,
     ),
   );
-  // It starts on one day, whichever of the lines it replaces tells it.
-  if (found.length === 0 || found.some(({ started }) => started)) return undefined;
-  return { from: found.find(({ from }) => from !== undefined)?.from };
+  // It starts on one day. A line that cannot tell it counts it as started, so one that says
+  // it comes later is right.
+  const later = found.filter(({ started }) => !started);
+  return later.length > 0
+    ? { from: later.find(({ from }) => from !== undefined)?.from }
+    : undefined;
 }
 
 /** What stands before a replacement that starts later: the line it replaces still holds. */

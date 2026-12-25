@@ -254,6 +254,8 @@ export function DecisionFocus({
       (asOf === null || lines.some((l) => sameLine(l.line.loc, by))),
   );
   const on = replacementsOn(selection.line, lineDay, { raw: selection.raw, startOf });
+  const started = on.filter((by) => by.started).length;
+  const replaced = replacedCount(selection.line, lineDay, { raw: selection.raw, startOf });
   const laterOf = (loc: NoteLoc) => on.find((by) => by.loc === loc && !by.started);
   // What holds now is shown before what only holds later.
   const [index, setIndex] = useState<number | null>(null);
@@ -281,7 +283,7 @@ export function DecisionFocus({
           sample={sample}
           start={start}
         />
-        {on.filter((by) => asOf === null || by.started).length > choices.length ? (
+        {replaced > started || (asOf === null ? on.length : started) > choices.length ? (
           <p>
             {asOf
               ? 'Some replacements are outside the lines shown for this date.'

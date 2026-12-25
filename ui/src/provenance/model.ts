@@ -191,32 +191,42 @@ export function replacementsOn(
   known: KnownOfLine = {},
 ): ReplacementOn[] {
   const by = line.superseded_by ?? [];
-  const day = date?.slice(0, 10);
-  const firstStart =
-    by.length > 0 &&
-    line.valid?.to !== undefined &&
-    known.raw !== undefined &&
-    parseLine(known.raw).effective?.to === undefined
-      ? line.valid.to
-      : undefined;
+  const first = firstStart(line, known);
   return by.map((loc) => {
     const own = known.startOf?.(loc);
-    const start = own ?? firstStart;
     return {
       loc,
-      started: day === undefined || start === undefined || start.slice(0, 10) <= day,
-      from: own ?? (by.length === 1 ? firstStart : undefined),
+      started: startedBy(own ?? first, date),
+      from: own ?? (by.length === 1 ? first : undefined),
     };
   });
 }
 
-/** How many lines had replaced `line` by `date`, by the rule of `replacementsOn`. */
+/** Where the server ended `line` because its first replacement starts, if that is why. */
+function firstStart(line: ReplacedFields, { raw }: KnownOfLine): string | undefined {
+  const to = line.superseded_by?.length ? line.valid?.to : undefined;
+  if (to === undefined || raw === undefined) return undefined;
+  return parseLine(raw).effective?.to === undefined ? to : undefined;
+}
+
+/** What is not known to come later has started. */
+function startedBy(start: string | undefined, date: string | undefined): boolean {
+  return date === undefined || start === undefined || start.slice(0, 10) <= date.slice(0, 10);
+}
+
+/**
+ * How many lines had replaced `line` by `date`, by the rule of `replacementsOn`. At least
+ * one when the first replacement has started, though the byte cap may have left it out of
+ * `superseded_by`.
+ */
 export function replacedCount(
   line: ReplacedFields,
   date?: string,
   known: KnownOfLine = {},
 ): number {
-  return replacementsOn(line, date, known).filter(({ started }) => started).length;
+  const started = replacementsOn(line, date, known).filter((by) => by.started).length;
+  const first = firstStart(line, known);
+  return started === 0 && first !== undefined && startedBy(first, date) ? 1 : started;
 }
 
 /** The first file line of a line's span, if the server gave one. */

@@ -221,6 +221,33 @@ describe('replaced lines on the map', () => {
     }
   });
 
+  it('counts and links the replacement that holds, and not one still to come', async () => {
+    const { user } = open('/atlas?q=Monday', [
+      {
+        ...orchid,
+        lines: [
+          {
+            text: 'Orchid opens on Monday.',
+            from: '2026-10-01',
+            to: '2026-10-20',
+            replacedBy: [{ index: 2 }, { index: 1 }],
+          },
+          { text: 'Orchid opens on Tuesday.', from: '2026-10-20' },
+          { text: 'Orchid opens on Sunday.', from: '2999-01-14' },
+        ],
+      },
+    ]);
+    await section(/^Matching notes/);
+    await user.click(row(/^Orchid/));
+    const lines = within(screen.getByRole('list', { name: 'Matching lines' }));
+    expect(lines.getByText('superseded')).toBeVisible();
+    expect(lines.getByRole('link', { name: /^Open replacement/ })).toHaveAttribute(
+      'href',
+      '/inspect?vault=org&note=orchid.md&line=orchid.md%3A1',
+    );
+    expect(lines.queryByText(/Will be replaced/)).toBeNull();
+  });
+
   it('keeps the line current before its replacement starts', async () => {
     const { user } = open('/atlas?q=Monday&as_of=2026-10-19', [orchid]);
     await section(/^Matching notes/);

@@ -361,6 +361,11 @@ describe('the shared rules', () => {
       { loc: a, started: true, from: '2026-12-20' },
       { loc: b, started: false, from: '2027-01-14' },
     ]);
+    // The byte cap took the one that has started: the end of the line still tells of it.
+    const short = { superseded_by: [b], valid: { from: '2026-12-01', to: '2026-12-20' } };
+    expect(replacementsOn(short, '2026-12-25', { raw, startOf })[0]?.started).toBe(false);
+    expect(replacedCount(short, '2026-12-25', { raw, startOf })).toBe(1);
+    expect(replacedCount(short, '2026-12-19', { raw, startOf })).toBe(0);
     // Neither a day nor a start: the replacement counts.
     expect(replacementsOn(line, undefined, { raw })[0]?.started).toBe(true);
     expect(replacementsOn(line, '2026-12-25')[0]?.started).toBe(true);

@@ -14,14 +14,7 @@ import type {
   ReadResult,
   SearchResult,
 } from '../../api/generated';
-import {
-  anchorFor,
-  noteTitle,
-  replacedCount,
-  textByLine,
-  textPlace,
-  type DriftState,
-} from '../../provenance';
+import { anchorFor, noteTitle, textByLine, textPlace, type DriftState } from '../../provenance';
 import { filterHits, hitReplacements } from '../../search/filters';
 import { toSearchArgs, type SearchState } from '../../search/grammar';
 import { isNoteLoc, notePlace } from '../../search/loc';
@@ -57,9 +50,10 @@ export interface MatchLine {
   /** The line as the file holds it. */
   raw: string;
   line: ObsLine | undefined;
+  /** Whatever their dates (contract 4.4). */
   replacements: NoteLoc[];
   /** From when each of them holds, in the same order, where its line was read. */
-  starts?: Array<string | undefined>;
+  starts: Array<string | undefined>;
   /** The byte cap may have removed other replacements. */
   cut: boolean;
 }
@@ -362,6 +356,7 @@ class Reading {
       raw: (hit.text ?? []).join('\n'),
       line: hit.line,
       replacements: hitReplacements(hit),
+      starts: [],
       cut: Boolean(hit.cut || hit.line?.cut),
     });
   }
@@ -408,13 +403,15 @@ class Reading {
     onWait: (error: ApiError) => void,
   ): Promise<boolean> {
     let lost = false;
-    // A replacement linked from a match need not be a node on the map.
+    // A replacement linked from a match need not be a node on the map. Which one is linked
+    // depends on the day, so each that can be counts.
     const named = new Map<string, Pick<FocusNode, 'vault' | 'path'>>();
     for (const node of earlier.nodes) {
       named.set(node.key, node);
       for (const line of node.lines) {
-        const by = linkedReplacement(line);
-        if (by) named.set(noteKey(by.vault, by.note), { vault: by.vault, path: by.note });
+        for (const by of line.replacements)
+          if (linkedReplacement({ ...line, replacements: [by] }))
+            named.set(noteKey(by.vault, by.note), { vault: by.vault, path: by.note });
       }
     }
     await each([...named], async ([key, { vault, path }]) => {
@@ -801,7 +798,6 @@ class Reading {
   private matchNode(match: Match): FocusNode {
     // A replacement may be in the note without matching the query. Use the full
     // read for its start date, just as the note panel does.
-    const day = this.day;
     const startOf = (loc: NoteLoc) =>
       this.reads
         .get(noteKey(loc.vault, loc.note))
@@ -816,21 +812,9 @@ class Reading {
       path: match.path,
       anchor: null,
       drift: null,
-      // Now, which replacements have started is told when the lines are shown: the day may
+      // Which of them have started is told when the lines are shown: for now, the day may
       // change while they are.
-      lines:
-        day === null
-          ? match.lines.map((line) => ({ ...line, starts: line.replacements.map(startOf) }))
-          : match.lines.map((matchLine) => ({
-              ...matchLine,
-              replacements: matchLine.replacements.filter(
-                (by) =>
-                  replacedCount({ valid: matchLine.line?.valid, superseded_by: [by] }, day, {
-                    raw: matchLine.raw,
-                    startOf,
-                  }) > 0,
-              ),
-            })),
+      lines: match.lines.map((line) => ({ ...line, starts: line.replacements.map(startOf) })),
       alsoMatches: false,
     };
   }

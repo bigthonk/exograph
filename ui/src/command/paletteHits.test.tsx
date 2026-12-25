@@ -148,34 +148,49 @@ describe('palette note hits', () => {
     );
   });
 
-  it('leaves a hit unmarked while its replacement is still to come, and gives the day', async () => {
-    const user = userEvent.setup();
-    const coming = (to: string, id: string, text: string): Hit => ({
-      ...NOTE,
-      loc: { ...NOTE.loc, line_id: id },
-      text: [text],
-      line: { ...NOTE.line, valid: { from: '2026-10-01', to } },
-      superseded_by: [{ ...NOTE.line.loc, line_id: 'bbbbbbbbbbbb' }],
+  it('leaves a hit unmarked until its replacement starts, and gives the day', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout'],
+      now: new Date(2027, 0, 13, 23, 58),
+      shouldAdvanceTime: true,
     });
-    const hits = [
-      coming('2999-01-14', 'aaaaaaaaaaaa', '- [decision] The refund window is 30 days #stated'),
-      // An end of its own does not tell when the replacement starts.
-      coming(
-        '2999-01-14',
-        'cccccccccccc',
-        '- [decision] @effective[2026-10-01,2999-01-14) The refund window is 45 days #stated',
-      ),
-      coming('2026-10-20', 'dddddddddddd', '- [decision] The refund window is 60 days #stated'),
-    ];
-    renderApp(fakeClient({ search: { more: false, hits } }));
-    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
-    await user.keyboard('{Control>}k{/Control}refund');
-    const row = await screen.findByRole('option', { name: /30 days/ });
-    expect(row).not.toHaveTextContent('superseded');
-    expect(row).toHaveTextContent('Will be replaced from 2999-01-14');
-    for (const name of [/45 days/, /60 days/]) {
-      expect(screen.getByRole('option', { name })).toHaveTextContent('superseded');
-      expect(screen.getByRole('option', { name })).not.toHaveTextContent('Will be replaced');
+    try {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      const hit = (to: string, id: string, text: string): Hit => ({
+        ...NOTE,
+        loc: { ...NOTE.loc, line_id: id },
+        text: [text],
+        line: { ...NOTE.line, valid: { from: '2026-10-01', to } },
+        superseded_by: [{ ...NOTE.line.loc, line_id: 'bbbbbbbbbbbb' }],
+      });
+      const hits = [
+        hit('2027-01-14', 'aaaaaaaaaaaa', '- [decision] The refund window is 30 days #stated'),
+        // An end of its own does not tell when the replacement starts.
+        hit(
+          '2027-01-14',
+          'cccccccccccc',
+          '- [decision] @effective[2026-10-01,2027-01-14) The refund window is 45 days #stated',
+        ),
+        hit('2026-10-20', 'dddddddddddd', '- [decision] The refund window is 60 days #stated'),
+      ];
+      renderApp(fakeClient({ search: { more: false, hits } }));
+      await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+      await user.keyboard('{Control>}k{/Control}refund');
+      await screen.findByRole('option', { name: /30 days/ });
+      const row = (name: RegExp) => screen.getByRole('option', { name });
+      expect(row(/30 days/)).not.toHaveTextContent('superseded');
+      expect(row(/30 days/)).toHaveTextContent('Will be replaced from 2027-01-14');
+      for (const name of [/45 days/, /60 days/]) {
+        expect(row(name)).toHaveTextContent('superseded');
+        expect(row(name)).not.toHaveTextContent('Will be replaced');
+      }
+      act(() => {
+        vi.advanceTimersByTime(3 * 60_000);
+      });
+      expect(row(/30 days/)).toHaveTextContent('superseded');
+      expect(row(/30 days/)).not.toHaveTextContent('Will be replaced');
+    } finally {
+      vi.useRealTimers();
     }
   });
 

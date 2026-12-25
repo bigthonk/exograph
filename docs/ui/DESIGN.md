@@ -1059,8 +1059,9 @@ kind, provenance, and a drift or defect mark when present. `superseded_by` shows
 "superseded" on the row once its line has started, by the rule of section 8.3,
 and "Will be replaced from <day>" until then. The command palette and the search
 on the map do the same. The `is:superseded` filter keeps every line with a
-recorded replacement. A hit does not say when its replacement starts. Where its
-line has an end of its own, Search and the palette mark it at once.
+recorded replacement. A line with an end of its own does not tell when its
+replacement starts: Search and the palette mark it at once, and so does the map
+when the replacement is in another note.
 
 `skipped`, `unindexed`, `partial`, `cut` and `match: "partial"` each
 produce a banner in the server's terms, never a silent omission.

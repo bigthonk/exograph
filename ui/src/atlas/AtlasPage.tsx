@@ -1018,17 +1018,19 @@ function LiveAtlas({
   // it moves on at midnight while the map is open.
   useLocalDay();
   const markDay = lineDay ?? currentDay((readData?.lines ?? []).map((line) => line.written));
-  const shownLines = useMemo(
+  const allLines = useMemo(
     () =>
-      readData
-        ? currentFirst(
-            (readLines ?? []).map((line) => ({ line, raw: rawLine(readData, line) })),
-            markDay,
-            startOf,
-          )
-        : [],
-    [readData, readLines, markDay, startOf],
+      (readData?.lines ?? []).map((line) => ({ line, raw: readData && rawLine(readData, line) })),
+    [readData],
   );
+  const shownLines = useMemo(() => {
+    const shown = new Set(readLines);
+    return currentFirst(
+      allLines.filter(({ line }) => shown.has(line)),
+      markDay,
+      startOf,
+    );
+  }, [allLines, readLines, markDay, startOf]);
   const superseded = useMemo(
     () =>
       readData && !readData.truncated && !readData.cut && !shownLines.some(({ line }) => line.cut)
@@ -2072,7 +2074,7 @@ function LiveAtlas({
               ) : null}
               <Replacements
                 items={supersedes?.items ?? []}
-                laterOf={(item) => replacedLaterThan(item, shownLines, markDay, startOf)}
+                laterOf={(item) => replacedLaterThan(item, allLines, markDay, startOf)}
                 more={replacedData?.more ?? false}
                 error={replacedLinks.error}
                 onSelectNote={(key) => {

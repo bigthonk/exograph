@@ -406,6 +406,12 @@ describe('replacedLater', () => {
     expect(replacedLater(line, '2026-12-25', { raw: own, startOf })).toBe('2027-01-02');
   });
 
+  it('is never a day that has passed', () => {
+    const cut = { ...line, valid: { from: '2026-12-01', to: '2026-12-20' } };
+    const startOf = () => '2027-01-14';
+    expect(replacedLater(cut, '2026-12-25', { raw, startOf })).toBeUndefined();
+  });
+
   it('is undefined once one of several has started', () => {
     const valid = { from: '2026-12-01', to: '2026-12-20' };
     const two = { valid, superseded_by: [by('a'), by('b')] };
