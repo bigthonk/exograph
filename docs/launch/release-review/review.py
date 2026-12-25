@@ -161,8 +161,8 @@ def run(suite, logs):
         wrong = None if code == 0 else "exit %d" % code
         if name in JOURNEYS:
             try:
-                # The other journeys of a suite do not decide this one.
-                wrong = judged(load(pathlib.Path(extra["E2E_OUT"]) / "results.json"), JOURNEYS[name])
+                # A named reason first. Without one, the suite's own exit still counts.
+                wrong = judged(load(pathlib.Path(extra["E2E_OUT"]) / "results.json"), JOURNEYS[name]) or wrong
             except (OSError, ValueError, KeyError):
                 wrong = "no report"
         results[name] = dict(result="FAIL" if wrong else "PASS", seconds=seconds, **({"why": wrong} if wrong else {}))
@@ -213,6 +213,11 @@ def missing(candidate, pinned, target, result):
 
 def decide(candidate, pinned, results):
     """One row per platform. A platform is go only with every check and no open hold."""
+    for h in candidate["holds"]:
+        # A misspelt hold must not turn into a go.
+        known = h["targets"] == "all" or (isinstance(h["targets"], list) and h["targets"] and set(h["targets"]) <= set(TARGETS))
+        if h["holds"] not in ("distribution", "retirement") or not known:
+            raise Refused("hold %s has an unknown kind or platform" % h["id"])
     rows = []
     for target in TARGETS:
         lacks = missing(candidate, pinned, target, results.get(target))
@@ -228,7 +233,7 @@ def table(rows):
     lines = ["| Platform | Checks on this archive | Open holds | Decision |", "| --- | --- | --- | --- |"]
     for target, lacks, holds, verdict in rows:
         said = "All %d passed" % len(CHECKS) if not lacks else (
-            "None run" if len(lacks) >= len(CHECKS) else "Without a pass: " + ", ".join(lacks))
+            "None passed" if set(CHECKS) <= set(lacks) else "Without a pass: " + ", ".join(lacks))
         lines.append("| %s `%s` | %s | %s | **%s** |" % (TARGETS[target], target, said, ", ".join(holds) or "None", verdict))
     return "\n".join(lines) + "\n"
 
@@ -247,19 +252,20 @@ def main():
     c.add_argument("--original", type=lambda p: pathlib.Path(p).resolve(), required=True, help="the files of v0.1.0")
     c.add_argument("--source", type=lambda p: pathlib.Path(p).resolve(), required=True,
                    help="a clean checkout of the candidate's commit, with ui/ built")
-    c.add_argument("--out", type=pathlib.Path, default=HERE / "results")
+    c.add_argument("--out", type=pathlib.Path, help="folder for the record; results/ beside the candidate by default")
     c.add_argument("--jobs", type=int, default=max(1, min(7, (os.cpu_count() or 1) // 4)), help="suites at a time")
     sub.add_parser("decide", help="print the decision for each platform")
     args = ap.parse_args()
+    folder = args.candidate.parent
     try:
         if args.do == "check":
+            args.out = args.out or folder / "results"
             return check(args)
+        print(table(decide(load(args.candidate), (folder / "SHA256SUMS").read_text(), stored(folder / "results"))), end="")
+        return 0
     except (Refused, OSError, KeyError) as e:
         print("refused: %s" % e, file=sys.stderr)
         return 2
-    pinned = (args.candidate.parent / "SHA256SUMS").read_text()
-    print(table(decide(load(args.candidate), pinned, stored(HERE / "results"))), end="")
-    return 0
 
 
 if __name__ == "__main__":

@@ -16,31 +16,31 @@
   },
   "upgrade": {
    "result": "PASS",
-   "seconds": 27
+   "seconds": 25
   },
   "first_atlas": {
    "result": "PASS",
-   "seconds": 4
+   "seconds": 3
   },
   "first_minutes": {
    "result": "PASS",
-   "seconds": 30
+   "seconds": 29
   },
   "access": {
    "result": "PASS",
-   "seconds": 72
+   "seconds": 73
   },
   "atlas_704": {
    "result": "PASS",
-   "seconds": 32
+   "seconds": 33
   },
   "atlas_705": {
    "result": "PASS",
-   "seconds": 32
+   "seconds": 33
   },
   "atlas_706": {
    "result": "PASS",
-   "seconds": 32
+   "seconds": 33
   }
  }
 }

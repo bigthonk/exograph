@@ -127,19 +127,26 @@ person publishes it.
    ```sh
    gh workflow run release.yml -R bigthonk/exograph --ref main
    ```
-3. When every platform says GO, tag that commit. The tag builds everything again, so save the
-   tag run's `SHA256SUMS` and repeat the checks on its files before publishing.
+3. When every platform says GO, tag that commit.
 
    ```sh
    git tag -a v0.2.0 -m "exograph 0.2.0" <commit> && git push origin v0.2.0
+   ```
+
+   The tag builds everything again and then makes the draft. **Wait until that Release run has
+   passed.** Then save its files and put the notes in the draft, which stays a draft:
+
+   ```sh
+   gh run list -R bigthonk/exograph --workflow release.yml --branch v0.2.0   # its number
+   gh run download <number> -R bigthonk/exograph -n exograph-release -D reviewed
    gh release edit v0.2.0 -R bigthonk/exograph --notes-file docs/launch/next-release/release-notes.md
    ```
 
-   The second command replaces the short text that the workflow writes. It leaves the release a draft.
+   Repeat step 2's records and checks for the files in `reviewed/`, under the name `v0.2.0`.
 4. Publish the draft by hand on GitHub. That starts
    [`publish.yml`](../../../.github/workflows/publish.yml), which pushes the Homebrew formula.
    crates.io stays at 0.1.0 while `publish = false`.
-5. Check the public files, from a machine that is not signed in as well. The
+5. Check the public files against the `reviewed/` of step 3, from a machine that is not signed in as well. The
    [guide](../next-release/README.md#after-publishing) has the rest, done by hand.
 
    ```sh

@@ -6,12 +6,16 @@
 No network and no build. The records in this folder are held to the README as well.
 """
 
+import contextlib
 import copy
 import io
+import json
 import pathlib
+import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 import review
 
@@ -73,6 +77,27 @@ class Decision(unittest.TestCase):
         # Retiring the original waits for more than a release does.
         self.assertEqual(set(verdicts(candidate(hold(holds="retirement")), results).values()), {"GO"})
 
+    def test_a_hold_it_does_not_know_is_refused(self):
+        for wrong in (hold(holds="release"), hold("linux"), hold([]), hold(["linux"])):
+            with self.assertRaises(review.Refused):
+                review.decide(candidate(wrong), PINNED, {})
+
+    def test_decide_reads_the_results_beside_the_candidate(self):
+        # A tagged build has a plain version, and may be reviewed in a folder of its own.
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            pinned = PINNED.replace(NAME, "v9.9.9")
+            (folder / "SHA256SUMS").write_text(pinned)
+            (folder / "candidate.json").write_text(json.dumps(dict(candidate(), name="v9.9.9")))
+            (folder / "results").mkdir()
+            for t in review.TARGETS:
+                (folder / "results" / (t + ".json")).write_text(json.dumps(passed(t)))
+            out = io.StringIO()
+            with mock.patch("sys.argv", ["review.py", "--candidate", str(folder / "candidate.json"), "decide"]), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(review.main(), 0)
+            self.assertEqual(out.getvalue().count("**GO**"), 4)
+
 
 class Journeys(unittest.TestCase):
     PART = "a journey"
@@ -90,6 +115,16 @@ class Journeys(unittest.TestCase):
 
     def test_a_local_journey_needs_no_hosted_run(self):
         self.assertIsNone(review.judged(self.report(local="expected"), [self.PART], [self.PART]))
+
+    def test_a_suite_that_failed_elsewhere_passes_nothing(self):
+        # Every named journey passed, and Playwright still said no: another journey or its teardown.
+        with tempfile.TemporaryDirectory() as tmp:
+            report = {"suites": [{"specs": [{"title": part, "tests": [
+                {"projectName": m, "status": "expected"} for m in ("local", "hosted")]} for part in review.JOURNEYS["first_minutes"]]}]}
+            (pathlib.Path(tmp) / "results.json").write_text(json.dumps(report))
+            for code, wanted in ((0, "PASS"), (1, "FAIL")):
+                suite = (["first_minutes"], [sys.executable, "-c", "raise SystemExit(%d)" % code], tmp, {"E2E_OUT": tmp})
+                self.assertEqual(review.run(suite, pathlib.Path(tmp))["first_minutes"]["result"], wanted)
 
     def test_the_titles_are_those_of_the_suites(self):
         e2e = review.HERE.parents[2] / "ui/e2e"
@@ -147,7 +182,8 @@ class Records(unittest.TestCase):
     def test_sums_name_the_candidates_files(self):
         wanted = {"exograph-%s-%s.tar.gz" % (self.candidate["name"], t) for t in review.TARGETS} | {"install.sh"}
         self.assertEqual(set(review.sums(self.pinned)), wanted)
-        self.assertTrue(self.candidate["name"].endswith("-dev." + self.candidate["revision"][:12]))
+        # A run by hand names its commit. A tag's run has the plain version.
+        self.assertRegex(self.candidate["name"], r"^v\d+\.\d+\.\d+(-dev\.%s)?$" % self.candidate["revision"][:12])
 
     def test_every_hold_can_be_acted_on(self):
         for h in self.candidate["holds"]:
