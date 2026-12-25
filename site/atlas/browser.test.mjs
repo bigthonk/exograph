@@ -27,7 +27,7 @@ async function open(t, options) {
 }
 
 async function checkMap(page, count, links) {
-  const points = page.locator('.node:visible');
+  const points = page.locator('.node:visible:not([inert])');
   await expect(points).toHaveCount(count);
   await expect(page.locator('#world path:visible')).toHaveCount(links);
   const clippedOrOverlapping = await points.evaluateAll(buttons => {
@@ -58,7 +58,12 @@ for (const [width, height, colorScheme] of [
     await expect(detail).toContainText('unconfirmed');
     const scan = await new AxeBuilder({ page }).analyze();
     assert.deepEqual(scan.violations.map(v => [v.id, v.nodes.map(n => n.target)]), []);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    const overflow = await page.locator('.tools button:visible, .timeline button, #detail, blockquote')
+      .evaluateAll(elements => elements.filter(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left < 0 || rect.right > innerWidth || el.scrollWidth > el.clientWidth;
+      }).map(el => el.textContent));
+    assert.deepEqual(overflow, []);
     await checkMap(page, 9, 10);
     const projectPosition = () => button('Kestrel').evaluate(b => [b.style.left, b.style.top]);
     const start = await projectPosition();
@@ -68,6 +73,7 @@ for (const [width, height, colorScheme] of [
     await expect(detail).toContainText('Friday replaces Thursday');
     await expect(button('Scout')).toHaveCount(0);
     await expect.poll(() => button('Friday').evaluate(b => b.style.left)).toBe('50%');
+    await checkMap(page, 5, 10);
     await button('Thursday').press('Enter');
     await expect(detail).toContainText(plan.text);
     await expect(detail).toContainText('Replaced');
@@ -85,7 +91,9 @@ for (const [width, height, colorScheme] of [
     await button('Kestrel').tap();
     await button('Back to atlas').click();
     assert.deepEqual(await scroll(), offset);
-    await button('Zoom out').click();
+    await button('Zoom out').press('Enter');
+    await expect(button('Zoom out')).toBeFocused();
+    await expect(button('Zoom out')).toBeDisabled();
     await expect(button('100% · Fit atlas')).toHaveText('100%');
     await button('Scout').press('Space');
     await button('Review?').tap();
@@ -94,8 +102,32 @@ for (const [width, height, colorScheme] of [
     await expect(detail).toContainText(sample.source.text.trim().split('\n').at(-1));
     await button('Back to atlas').click();
     await expect(button('Scout')).toBeFocused();
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await button('Meeting').click();
+    await expect(detail).toContainText('replaced the Thursday decision');
+    await button('Plan').click();
+    await checkMap(page, 4, 3);
+    await button('Growth').click();
+    await checkMap(page, 7, 6);
+    assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
   });
 }
+
+test('focus moves through intermediate positions without reduced motion', async t => {
+  const page = await open(t, { reducedMotion: 'no-preference' });
+  const friday = page.getByRole('button', { name: 'Friday', exact: true });
+  const x = () => friday.evaluate(b => parseFloat(b.style.left));
+  const start = await x();
+  const now = new Date('2026-01-01T00:00:00Z');
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1000));
+  await friday.press('Enter');
+  await page.clock.runFor(200);
+  const middle = await x();
+  await page.clock.runFor(300);
+  assert.ok(start < middle && middle < await x());
+});
 
 test('step through growth and correction, pause and replay without motion', async t => {
   const page = await open(t, { reducedMotion: 'reduce' });
@@ -109,8 +141,12 @@ test('step through growth and correction, pause and replay without motion', asyn
   await expect(detail).toContainText(plan.text);
   await expect(button('Scout')).toHaveCount(0);
   await expect(button('Friday')).toHaveCount(0);
+  await button('Zoom in').click();
   await button('Resume').click();
+  await expect(button('125% · Fit atlas')).toBeVisible();
   await page.clock.fastForward(6000);
+  await expect(button('125% · Fit atlas')).toBeVisible();
+  await button('125% · Fit atlas').click();
   await checkMap(page, 7, 6);
   await expect(detail).toContainText(guess.text);
   await expect(button('Scout')).toBeVisible();

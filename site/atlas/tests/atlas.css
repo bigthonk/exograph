@@ -43,12 +43,12 @@ button {
   touch-action: manipulation;
 }
 
-button:disabled {
+button[aria-disabled="true"] {
   opacity: .45;
   cursor: default;
 }
 
-button:hover:enabled {
+button:hover:not([aria-disabled="true"]) {
   background-color: var(--code);
 }
 
@@ -140,7 +140,7 @@ path[data-kind="replaces"] {
   line-height: 1.35;
 }
 
-.node:hover:enabled {
+.node:hover:not([aria-disabled="true"]) {
   background: transparent;
 }
 

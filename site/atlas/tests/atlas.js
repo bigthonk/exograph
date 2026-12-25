@@ -96,14 +96,18 @@ function describe(relations) {
   const event = events[step];
   const first = events.find(e => e.nodeIds.includes(selected));
   const corrected = event.kind === 'correction';
-  const replaced = corrected && (selected === 'thu' || selected === 'meeting');
   let record = sources[first?.id ?? event.id];
   if (selected === 'check') record = sources.check;
   if (corrected && (selected === 'project' || selected === 'alice')) record = sources[event.id];
   const node = nodes.find(n => n.id === selected);
   byId('kind').textContent = node ? node.kind : `0${step + 1} / 0${events.length} · ${event.kind}`;
   byId('title').textContent = node ? node.label : record.title;
-  byId('summary').textContent = replaced ? 'Replaced by Alice’s Friday update.' : record.summary;
+  let summary = record.summary;
+  if (corrected && selected === 'thu') summary = 'Replaced by Alice’s Friday update.';
+  if (corrected && selected === 'meeting') {
+    summary = 'Alice set the date here. Her Friday update replaced the Thursday decision.';
+  }
+  byId('summary').textContent = summary;
   byId('excerpt').textContent = '“' + record.excerpt + '”';
   byId('source').textContent = record.source;
   byId('relations').replaceChildren(...relations.map(({ source, target, kind }) => {
@@ -148,6 +152,7 @@ function render() {
 // Same 1.25 zoom step as ui/src/atlas/camera.ts. Native scrolling pans the
 // enlarged map. Preserve the viewport centre on each step.
 function scale(value) {
+  if (value < 1 || value > 1.25 ** 4) return;
   const ratio = value / zoom;
   const left = (viewport.scrollLeft + viewport.clientWidth / 2) * ratio - viewport.clientWidth / 2;
   const top = (viewport.scrollTop + viewport.clientHeight / 2) * ratio - viewport.clientHeight / 2;
@@ -156,8 +161,8 @@ function scale(value) {
   viewport.scrollTo(left, top);
   byId('fit').textContent = Math.round(zoom * 100) + '%';
   byId('fit').setAttribute('aria-label', byId('fit').textContent + ' · Fit atlas');
-  byId('out').disabled = zoom <= 1;
-  byId('in').disabled = zoom >= 1.25 ** 4;
+  byId('out').setAttribute('aria-disabled', String(zoom === 1));
+  byId('in').setAttribute('aria-disabled', String(zoom === 1.25 ** 4));
 }
 
 function focusPoint(id) {
@@ -170,11 +175,15 @@ function focusPoint(id) {
   points[id].focus({ preventScroll: true });
 }
 
-function back() {
+function restoreView() {
   selected = null;
   render();
   scale(origin.zoom);
   viewport.scrollTo(origin.left, origin.top);
+}
+
+function back() {
+  restoreView();
   points[origin.id].focus({ preventScroll: true });
 }
 
@@ -194,18 +203,20 @@ function seek(index) {
 }
 
 function advance() {
-  if (step === events.length - 1) return;
+  if (step === events.length - 1) return pause();
   play.textContent = 'Pause';
   play.classList.add('playing');
   timer = setTimeout(() => {
-    seek(step + 1);
+    step++;
+    render();
     advance();
   }, 5000);
 }
 
 play.onclick = () => {
   if (timer) return pause();
-  seek(step === events.length - 1 ? 0 : step);
+  if (step === events.length - 1) seek(0);
+  else if (selected) restoreView();
   advance();
 };
 steps.forEach((button, i) => { button.onclick = () => seek(i); });
