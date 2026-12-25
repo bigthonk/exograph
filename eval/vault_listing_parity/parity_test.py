@@ -141,7 +141,8 @@ class Checker(unittest.TestCase):
         self.assertEqual(after(lambda p: p[0].update(cut=True)), {"shape"})
         self.assertEqual(after(lambda p: p[0].pop("cursor")), {"shape"})
         self.assertEqual(after(lambda p: p[-1].update(more=True)), {"shape"})
-        self.assertEqual(after(lambda p: p[1]["vaults"][0].update(sources=p[0]["vaults"][0]["sources"])), {"shape"})
+        self.assertEqual(after(lambda p: p[1]["vaults"][0].update(sources=p[0]["vaults"][0]["sources"])),
+                         {"shape", "repeated", "order"})
         self.assertEqual(after(lambda p: p[0]["vaults"][0]["folders"][0].update(path="f9")), {"shape"})
         self.assertEqual(after(lambda p: p[1]["vaults"][0].update(notes=400)), {"count"})
         self.assertEqual(after(lambda p: p[0]["vaults"][0]["folder_index"].pop()), {"count"})
@@ -165,6 +166,30 @@ class Checker(unittest.TestCase):
         self.assertEqual(of(checker.Refusal(403, refusal("person/bob").body)), {"wording"})
         self.assertEqual(of(checker.Refusal(404, {"error": {
             "code": "not_found", "message": "person/bob is private"}})), {"wording"})
+        # Also when the other refusal says nothing.
+        never = checker.Refusal(404, {"error": {"code": "not_found"}})
+        self.assertEqual(of(refusal("person/bob")), {"wording"})
+        self.assertEqual(of(never), set())
+
+    def test_a_listing_in_another_vaults_name_is_still_read(self):
+        root = fixtures.MIXED
+        got = checker.check_listing(root, "alice", "org", listing(root, "bob", "person/bob"))
+        for kind in ("hidden", "elsewhere"):
+            self.assertEqual([text.split(" ")[0] for k, text in got if k == kind],
+                             ["person/bob/diary.md", "person/bob/same.md"])
+        got = checker.check_listing(root, "alice", "org", listing(root, "bob", "team/ops"))
+        self.assertIn("team/ops/sources/outage.md", {text.split(" ")[0] for k, text in got if k == "hidden"})
+        self.assertEqual(kinds(checker.check_listing(root, "alice", "org", [{"vaults": [], "more": False}])),
+                         {"shape", "count", "missing"})
+
+    def test_the_bytes_received_are_what_counts(self):
+        page = checker.Answer(listing(PAGED, "alice", "team/even")[0])
+        self.assertEqual(checker.check_listing(PAGED, "alice", "team/even", [page]), [])
+        page.size = fixtures.ANSWER_BYTES + 1
+        self.assertEqual(kinds(checker.check_listing(PAGED, "alice", "team/even", [page])), {"shape"})
+        body = checker.Answer(overview(PAGED, "alice"))
+        body.size = fixtures.ANSWER_BYTES + 1
+        self.assertEqual(kinds(checker.check_overview(PAGED, "alice", body)), {"shape"})
 
     def test_the_overview(self):
         def after(change):
@@ -233,7 +258,25 @@ class Runner(unittest.TestCase):
         self.assertEqual(after(lambda a: a.update({("alice", "team/quiet"): refusal("team/quiet")})), [])
         self.assertEqual(after(lambda a: a.update({("alice", "org"): refusal("org")})),
                          ["`complete`: which rows", "`member`"])
-        self.assertEqual(after(private), ["unnamed: `Visible g v`"])
+        def envelope(answers):
+            answers["alice", "org"] = listing(root, "bob", "person/bob")
+
+        def leak(answers):
+            answers["alice", "org"][0]["vaults"][0]["folders"][0]["notes"].append(
+                {"vault": "person/bob", "path": "same.md", "title": "person/bob same.md"})
+
+        def index(answers):
+            answers["alice", "org"][0]["vaults"][0]["folder_index"].pop()
+
+        row, vault, visible = [c.id for c in clauses.CLAUSES[:3]]
+        which = "`complete`: which rows"
+        self.assertEqual(after(private), [visible])
+        self.assertEqual(after(envelope), [vault, which, "`member`"])
+        self.assertEqual(after(lambda a: [a["alice", "org"][0]["vaults"][0]["folders"][0]["notes"].append(
+            {"vault": "org", "path": "ÿ.md", "title": "Invented"})]), [row, which])
+        self.assertNotIn(visible, after(leak))
+        self.assertIn(vault, after(leak))
+        self.assertEqual(after(index), [])
 
     def test_an_unexpected_refusal_or_answer_is_judged_not_a_crash(self):
         root = fixtures.MIXED

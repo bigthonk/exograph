@@ -9,6 +9,7 @@ Python standard library only.
 """
 
 from dataclasses import dataclass
+from functools import cached_property
 import hashlib
 import json
 
@@ -79,13 +80,15 @@ class Root:
     def all_expected(self, caller):
         return [n for name in self.readable(caller) for n in self.expected(caller, name)]
 
-    def owner(self, path, title):
-        """The note with this path and title, in whichever vault. Every title is unique."""
-        for vault in self.vaults:
-            for note in vault.notes:
-                if (note.path, note.title) == (path, title):
-                    return note
-        return None
+    @cached_property
+    def by_title(self):
+        """Each note by path and title. Every title is unique, so this names its vault."""
+        return {(n.path, n.title): n for v in self.vaults for n in v.notes}
+
+    @cached_property
+    def by_place(self):
+        """Each note by vault, path and checksum, as a search hit names it."""
+        return {(n.vault, n.path, n.checksum): n for v in self.vaults for n in v.notes}
 
 
 def notes(vault, paths, pad=""):

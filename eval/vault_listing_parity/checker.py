@@ -2,8 +2,9 @@
 
 A listing is the whole answer of `GET /api/graph?vault=<id>`: the list of its pages, or
 the refusal. A search is the list of the pages of `POST /api/search` for a phrase that
-stands once in every note, with no vault named. Every problem has a kind, and `clauses.py` says which clause of the proved
-contract a problem of that kind contradicts.
+stands once in every note, with no vault named. Every problem has a kind, and
+`clauses.py` says which clause of the proved contract a problem of that kind
+contradicts.
 """
 
 from dataclasses import dataclass, replace
@@ -18,7 +19,8 @@ KINDS = {
     "unknown": "a listed note is in no vault",
     "repeated": "a note is listed twice",
     "order": "notes are not in path order",
-    "served": "a vault the caller may not read is answered",
+    "served": "a vault the caller may not read is answered or named",
+    "unadmitted": "notes are listed for a vault the caller may not read",
     "refused": "a vault the caller may read is refused",
     "wording": "a refusal differs from that of a vault that never existed",
     "count": "a count in the answer differs from the notes it lists",
@@ -41,8 +43,15 @@ class Refusal:
     body: dict
 
 
-def over_limits(page, count):
-    size = len(json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode())
+class Answer(dict):
+    """The object a server sent, with the bytes its body took."""
+    size = None
+
+
+def over_limits(page, count=0):
+    size = getattr(page, "size", None)
+    if size is None:  # made here, not received
+        size = len(json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode())
     return count > fixtures.PAGE_NOTES or size > fixtures.ANSWER_BYTES
 
 
@@ -52,7 +61,8 @@ def top_folder(path):
 
 def parse(name, pages):
     """The sources and the derived notes of each page, with what is wrong with the
-    answer whatever the fixture holds."""
+    answer whatever the fixture holds. Every note is returned, also from a vault that the
+    page should not hold."""
     problems, sources, derived, totals, index = [], [], [], set(), None
 
     def wrong(kind, text):
@@ -69,27 +79,26 @@ def parse(name, pages):
         vaults = page.get("vaults") or []
         if [v.get("id") for v in vaults] != [name]:
             wrong("shape", f"page {number} is not of {name} alone")
-            continue
-        vault, = vaults
-        totals.add(vault.get("notes"))
-        rows = [Item(s["path"], s["title"], True, name) for s in vault.get("sources", ())]
-        if number == 1:
-            sources = rows
-            index = vault.get("folder_index")
-        elif rows or "folder_index" in vault:
-            wrong("shape", f"page {number} repeats what belongs on the first page")
-        groups = vault.get("folders") or []
-        folders = [g["path"] for g in groups]
-        if folders != sorted(set(folders), key=str.encode):
-            wrong("shape", f"page {number}: folders {folders} are not in order")
         items = []
-        for group in groups:
-            if not group["notes"]:
-                wrong("shape", f"page {number}: folder {group['path']!r} is empty")
-            for note in group["notes"]:
-                if top_folder(note["path"]) != group["path"]:
-                    wrong("shape", f"{note['path']} is under folder {group['path']!r}")
-                items.append(Item(note["path"], note["title"], False, note["vault"]))
+        for vault in vaults:
+            totals.add(vault.get("notes"))
+            rows = [Item(s["path"], s["title"], True, vault.get("id")) for s in vault.get("sources", ())]
+            sources += rows
+            if number == 1:
+                index = vault.get("folder_index")
+            elif rows or "folder_index" in vault:
+                wrong("shape", f"page {number} repeats what belongs on the first page")
+            groups = vault.get("folders") or []
+            folders = [g["path"] for g in groups]
+            if folders != sorted(set(folders), key=str.encode):
+                wrong("shape", f"page {number}: folders {folders} are not in order")
+            for group in groups:
+                if not group["notes"]:
+                    wrong("shape", f"page {number}: folder {group['path']!r} is empty")
+                for note in group["notes"]:
+                    if top_folder(note["path"]) != group["path"]:
+                        wrong("shape", f"{note['path']} is under folder {group['path']!r}")
+                    items.append(Item(note["path"], note["title"], False, note["vault"]))
         if not last and not items:
             wrong("shape", f"page {number} is empty and not the last")
         if over_limits(page, len(items)):
@@ -172,6 +181,8 @@ def check_listing(root, caller, name, answer, never=None):
     sources, derived, problems = parse(name, answer)
     if expected is None:
         problems.append(("served", f"{caller} may not read {name}"))
+        if sources or any(derived):
+            problems.append(("unadmitted", f"{caller} was given notes for {name}"))
     allowed = {Item(n.path, n.title, n.source, n.vault) for n in expected or ()}
     seen = set()
     for item in sources + [i for items in derived for i in items]:
@@ -181,7 +192,7 @@ def check_listing(root, caller, name, answer, never=None):
         seen.add(item)
         if item in allowed:
             continue
-        owner = root.owner(item.path, item.title)
+        owner = root.by_title.get((item.path, item.title))
         if owner is None or owner.source != item.source:
             problems.append(("unknown", f"{item}"))
             continue
@@ -195,15 +206,15 @@ def check_listing(root, caller, name, answer, never=None):
 
 
 def check_refusal(name, answer, never):
-    """Contract 7.3: exactly as a vault that does not exist."""
-    error = answer.body.get("error", {})
-    # When that vault is answered, its own listing is the problem, not this refusal.
-    known = never.body.get("error", {}).get("message") if isinstance(never, Refusal) else None
-    want = known.replace(fixtures.NEVER, name) if known else None
-    if (answer.status, error.get("code"), set(answer.body)) != (404, "not_found", {"error"}):
+    """Contract 7.3: exactly as a vault that does not exist, but for the name."""
+    if (answer.status, set(answer.body), answer.body.get("error", {}).get("code")) != (
+            404, {"error"}, "not_found"):
         return [("wording", f"{name}: {answer.status} {answer.body}")]
-    if want is not None and error != {"code": "not_found", "message": want}:
-        return [("wording", f"{name}: {error}, expected {want!r}")]
+    # When that vault is answered, its own listing is the problem, not this refusal.
+    if isinstance(never, Refusal):
+        want = json.loads(json.dumps(never.body).replace(fixtures.NEVER, name))
+        if (answer.status, answer.body) != (never.status, want):
+            return [("wording", f"{name}: {answer.body}, expected {want}")]
     return []
 
 
@@ -213,8 +224,8 @@ def check_overview(root, caller, body):
     if isinstance(body, Refusal):
         return [("refused", f"the overview for {caller}: {body.body}")]
     problems = []
-    if "cut" in body or body.get("more") is not False:
-        problems.append(("shape", "the overview is cut or paged"))
+    if "cut" in body or body.get("more") is not False or over_limits(body):
+        problems.append(("shape", "the overview is cut, paged or too long"))
     listed = [(v.get("id"), v.get("notes")) for v in body.get("vaults", ())]
     names = [name for name, _ in listed]
     readable = root.readable(caller)
@@ -230,12 +241,6 @@ def check_overview(root, caller, body):
             if count != want:
                 problems.append(("count", f"the overview gives {name} {count} notes, not {want}"))
     return problems
-
-
-def note_of(root, loc):
-    """The fixture's note at a hit's place, by vault, path and checksum."""
-    return next((n for v in root.vaults for n in v.notes
-                 if (n.vault, n.path, n.checksum) == (loc["vault"], loc["note"], loc["checksum"])), None)
 
 
 def check_search(root, caller, pages):
@@ -257,9 +262,10 @@ def check_search(root, caller, pages):
         problems += [("refused", f"the search for {caller} leaves out {v}")
                      for v in readable if v not in page["vaults"]]
         for hit in page["hits"]:
-            note = note_of(root, hit["loc"])
+            loc = hit["loc"]
+            note = root.by_place.get((loc["vault"], loc["note"], loc["checksum"]))
             if note is None:
-                problems.append(("unknown", f"{hit['loc']}"))
+                problems.append(("unknown", f"{loc}"))
             elif note.vault not in readable:
                 problems.append(("hidden", f"{note.vault}/{note.path} to {caller}"))
             elif note in seen:
@@ -323,7 +329,7 @@ def controls(root, caller, name, pages, refused):
         ("a vault the caller may not read, answered with nothing in it", refused,
          render(refused, [], [[]]), {"served"}),
         ("a vault the caller may not read, listed", refused,
-         render(refused, [], [[item(private)]]), {"served", "hidden"}),
+         render(refused, [], [[item(private)]]), {"served", "unadmitted", "hidden"}),
         ("a readable vault refused", name, Refusal(404, {"error": {
             "code": "not_found", "message": "no vault"}}), {"refused", "missing"}),
     ]
@@ -332,23 +338,22 @@ def controls(root, caller, name, pages, refused):
 def search_controls(root, caller, pages, refused):
     """The same for a search of at least two pages: (what was done, the pages, the kinds)."""
     assert len(pages) >= 2 and not check_search(root, caller, pages)
-    hits = [hit for page in pages for hit in page["hits"]]
-    vaults = pages[0]["vaults"]
+    first, rest, vaults = pages[0], pages[1:], pages[0]["vaults"]
     private = root.vault(refused).notes[0]
     leak = {"loc": {"vault": private.vault, "note": private.path, "checksum": private.checksum}}
 
-    def answer(hits, vaults=vaults, size=fixtures.PAGE_NOTES):
-        parts = [hits[i:i + size] for i in range(0, len(hits), size)]
-        return [{"hits": part, "vaults": vaults, "more": number < len(parts)}
-                for number, part in enumerate(parts, 1)]
+    def adding(hit):
+        """On a page of its own, so that no page grows past its limits."""
+        return [*pages[:-1], {**pages[-1], "more": True}, {"hits": [hit], "vaults": vaults, "more": False}]
 
     return [
-        ("nothing changed", answer(hits), set()),
-        ("an allowed hit dropped", answer(hits[1:]), {"missing"}),
-        ("the last page dropped", answer(hits[:-len(pages[-1]["hits"])]), {"missing"}),
-        ("a hit in a private vault added", answer([leak] + hits), {"hidden"}),
+        ("nothing changed", pages, set()),
+        ("an allowed hit dropped", [{**first, "hits": first["hits"][1:]}, *rest], {"missing"}),
+        ("the last page dropped", [*pages[:-2], {**pages[-2], "more": False}], {"missing"}),
+        ("a hit in a private vault added", adding(leak), {"hidden"}),
         ("a hit that names no note added",
-         answer([{"loc": {**leak["loc"], "note": "invented.md"}}] + hits), {"unknown"}),
-        ("a hit given twice", answer(hits + hits[:1]), {"repeated"}),
-        ("a private vault named among those searched", answer(hits, vaults + [refused]), {"served"}),
+         adding({"loc": {**leak["loc"], "note": "invented.md"}}), {"unknown"}),
+        ("a hit given twice", adding(first["hits"][0]), {"repeated"}),
+        ("a private vault named among those searched",
+         [{**first, "vaults": [*vaults, refused]}, *rest], {"served"}),
     ]

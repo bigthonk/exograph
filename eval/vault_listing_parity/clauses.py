@@ -98,17 +98,19 @@ CLAUSES = (
            "The fixture's files stand for the rows. That the table holds what the files say "
            "is outside the proof"),
     Clause("unnamed: `r.vault ≡ v`",
-           "That row belongs to the vault asked for", {"listing": ("elsewhere",)},
-           "None on these examples: a title names its vault, so another vault's note at the "
-           "same path shows"),
+           "That row belongs to the vault asked for",
+           {"listing": ("elsewhere",), "search": ("hidden",)},
+           "`search` names no vault, so it shows only a row of a vault that is not the "
+           "caller's, and not whether this clause or the next let it out"),
     Clause("unnamed: `Visible g v`",
-           "The read list admits that vault", {"listing": ("hidden",), "search": ("hidden",)},
+           "The read list admits the vault asked for",
+           {"listing": ("unadmitted",), "search": ("hidden",)},
            "Only `search` can show it, and it adds matching and ranking of its own. "
            "`GET /api/graph` refuses the vault's name with `404` before it asks the gate. In "
            "the Cargo code the gate decides when it gives the handle, not again in `notes`"),
     Clause("`complete`: which rows",
            "For an admitted vault, the result is exactly the rows of that vault, each once",
-           {"listing": ("missing", "repeated", "unknown", "elsewhere", "count"),
+           {"listing": ("missing", "repeated", "unknown", "elsewhere"),
             "overview": ("count",), "search": ("missing", "repeated", "unknown")},
            "The route splits, groups and pages the list. No clause covers that code"),
     Clause("`complete`: their order",

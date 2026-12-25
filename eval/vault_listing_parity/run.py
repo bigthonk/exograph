@@ -118,10 +118,14 @@ class Client:
             connection.request(method, path, body and json.dumps(body), {
                 "Authorization": "Bearer " + self.token, "Content-Type": "application/json"})
             response = connection.getresponse()
-            answer = json.loads(response.read())
+            body = response.read()
         finally:
             connection.close()
-        return answer if response.status == 200 else checker.Refusal(response.status, answer)
+        if response.status != 200:
+            return checker.Refusal(response.status, json.loads(body))
+        answer = checker.Answer(json.loads(body))
+        answer.size = len(body)
+        return answer
 
     def overview(self):
         return self.ask("GET", "/api/graph")
@@ -359,8 +363,8 @@ def report(record, asked, planted, faults):
                for root in fixtures.ROOTS for s, found in [asked[root.name]]]),
         "Some problems fail the run and contradict no clause above, because contract 7.3 or the "
         "route's own documentation is what they break: a vault that is wrongly refused, answered "
-        "or named, a refusal that does not read like that of a vault that never existed, and a "
-        "page that is cut or over its limits.",
+        "or named, a refusal that does not read like that of a vault that never existed, a page "
+        "that is cut or over its limits, and counts in a listing that differ from its notes.",
         "## Does the checker notice?",
         "**Changed answers.** Each row changes what Alice was given in the `paged` root: her "
         "listing of `org`, the refusal of Bob's private vault, or her search. The counts in a "
