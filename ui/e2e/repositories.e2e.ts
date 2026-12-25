@@ -527,6 +527,79 @@ test.describe('exploring a repository on the Atlas', () => {
     });
   });
 
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('swipes pan the full screen map and scroll past the inline map to files and notes', async ({
+      page,
+    }) => {
+      const root = bareRoot('swipe', (at) => {
+        const commit = addRepository(at);
+        write(
+          at,
+          'team/platform/pricing.md',
+          `- [rule] Ten items earn the bulk price #stated (unsourced - pricing desk) code://${TIDEPOOL}/${KNOWN.path}#${KNOWN.symbol}@${commit} (2026-12-01)`,
+        );
+      });
+      await serving(root, [ALICE], async (alice) => {
+        await open(page, alice, place({ repo: TIDEPOOL }));
+        const map = page.getByRole('region', { name: 'Code map' });
+        const drawing = map.locator('svg > g').first();
+        const touch = await page.context().newCDPSession(page);
+        // Start on the map background. Keep swiping at that point in the panel
+        // even as the map scrolls away, without Playwright scrolling to a target.
+        const swipe = async (y: number) => {
+          for (let i = 0; i <= 6; i++) {
+            await touch.send('Input.dispatchTouchEvent', {
+              type: i === 0 ? 'touchStart' : 'touchMove',
+              touchPoints: [{ x: 30, y: y - 30 * i }],
+            });
+          }
+          // Lift after a pause so the panel does not coast past the files.
+          await page.waitForTimeout(150);
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        };
+        await map.getByRole('button', { name: 'Full screen' }).tap();
+        const exit = map.getByRole('button', { name: 'Exit full screen' });
+        await expect(exit).toBeInViewport();
+        const full = await drawing.getAttribute('transform');
+        await swipe(400);
+        await expect(drawing).not.toHaveAttribute('transform', String(full));
+        // Escape can remove the full screen SVG before the drag ends.
+        await page.mouse.move(30, 400);
+        await page.mouse.down();
+        await page.mouse.move(30, 350);
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await expect(exit).toBeHidden();
+
+        const file = level(page, `In ${TIDEPOOL}`).getByRole('button', { name: /^README\.md/ });
+        const note = linked(page).getByRole('link', { name: 'pricing' });
+        await expect(note).toBeVisible();
+        await expect(file).not.toBeInViewport();
+        const inline = await drawing.getAttribute('transform');
+        const y = await map.evaluate((el) => el.getBoundingClientRect().top + 235);
+        await page.mouse.move(30, y);
+        await expect(drawing).toHaveAttribute('transform', String(inline));
+        await page.mouse.down();
+        await page.mouse.move(30, y - 60);
+        await page.mouse.up();
+        await expect(drawing).not.toHaveAttribute('transform', String(inline));
+        await map.getByRole('button', { name: 'Fit' }).tap();
+        await expect(drawing).toHaveAttribute('transform', String(inline));
+
+        for (let i = 0; i < 4; i++) await swipe(y);
+        await expect(file).toBeInViewport();
+        await expect(drawing).toHaveAttribute('transform', String(inline));
+        for (let i = 0; i < 4; i++) await swipe(y);
+        await expect(note).toBeInViewport();
+
+        await map.getByRole('button', { name: /^Explore src,/ }).tap();
+        await expect(level(page, 'In src')).toBeVisible();
+      });
+    });
+  });
+
   test('the code map fills its panel and keeps its height, with the files below it', async ({
     page,
   }) => {
