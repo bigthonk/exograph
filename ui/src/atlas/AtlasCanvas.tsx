@@ -5,6 +5,9 @@
 
 import { useState, useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
 
+import { AmbientCanvas, engineView, type AmbientHandle } from './ambient';
+import { useLiveState } from '../live/state';
+import { subscribeActivity } from './presentation/stream';
 import { SelectionGraph } from './SelectionGraph';
 import { AtlasEngine, type EngineInputs } from './engine';
 import type { ShelfCell } from './layout';
@@ -35,12 +38,21 @@ const OFF_MAP = { x: -10_000, y: -10_000 };
 export function AtlasCanvas({
   ref,
   live = false,
+  idleMotion = false,
+  displayOpen = false,
   ...inputs
 }: EngineInputs & {
   ref?: Ref<AtlasCanvasHandle>;
   /** Tell over the map what each live call does (liveOverlay/). */
   live?: boolean;
+  idleMotion?: boolean;
+  displayOpen?: boolean;
 }) {
+  const ambient = useRef<AmbientHandle>(null);
+  const { replaying } = useLiveState();
+  useLayoutEffect(() => {
+    if (idleMotion) return subscribeActivity(() => ambient.current?.activity());
+  }, [idleMotion]);
   const [traceOnly, setTraceOnly] = useState(false);
   const [legend, setLegend] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -86,6 +98,10 @@ export function AtlasCanvas({
       ...inputs,
       ...(selected ? { selected: null, treeFocus: null, neighbourhood: null, extraEdges: [] } : {}),
       traceOnly,
+      onCamera: (camera) => {
+        ambient.current?.activity();
+        inputs.onCamera?.(camera);
+      },
       onSelectNote: choose,
       ...(live ? { onGrowth: story.grew } : {}),
     };
@@ -135,6 +151,13 @@ export function AtlasCanvas({
         data-testid="atlas-canvas"
         className="block cursor-grab touch-none select-none"
       />
+      <AmbientCanvas
+        {...inputs}
+        ref={ambient}
+        enabled={idleMotion}
+        replaying={replaying}
+        view={() => engineView(engine.current, canvasRef.current)}
+      />
       {live && (
         <LiveOverlay
           story={story}
@@ -143,7 +166,7 @@ export function AtlasCanvas({
           focusedVault={inputs.focusedVault}
           asOf={inputs.asOf}
           camera={camera}
-          covered={!!selected}
+          covered={!!selected || displayOpen}
         />
       )}
       <div

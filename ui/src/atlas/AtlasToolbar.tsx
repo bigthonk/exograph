@@ -7,6 +7,7 @@ import { PAN_STEP } from './camera';
 import { ArrowIcon, FilterIcon, FitIcon, FocusIcon, LiveIcon, MinusIcon, PlusIcon } from './icons';
 
 export interface AtlasToolbarProps {
+  presentation?: ReactNode;
   zoom: number;
   filtersOpen: boolean;
   filterCount: number;
@@ -142,7 +143,7 @@ export function AtlasToolbar(props: AtlasToolbarProps) {
       aria-label="Atlas controls"
       data-atlas-keys=""
       onKeyDown={panKeys(props.onPan)}
-      className="flex items-center gap-1"
+      className="flex flex-wrap items-center gap-1"
     >
       <ToolButton
         label="Atlas filters"
@@ -185,6 +186,7 @@ export function AtlasToolbar(props: AtlasToolbarProps) {
           </ToolButton>
         </>
       ) : null}
+      {props.presentation}
     </div>
   );
 }

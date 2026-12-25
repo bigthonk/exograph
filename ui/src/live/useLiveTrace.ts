@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isEvidenceLookup } from '../atlas/live/evidence';
+import { publishActivity } from '../atlas/presentation/stream';
 import { publishLiveEvent } from './bus';
 import { publishMemoryChange, WRITE_SETTLE_MS } from './changes';
 import { agentName, spokenSummary } from './format';
@@ -235,6 +236,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         },
         onEvent: (event) => {
           if (cancelled) return;
+          publishActivity();
           const key = `${event.session}-${String(event.seq)}`;
           if (seen.current.has(key)) return;
           seen.current.add(key);

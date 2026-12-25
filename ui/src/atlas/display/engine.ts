@@ -159,7 +159,7 @@ export class DisplayEngine {
   /** Starts the display on these canvases, with the illustration. Returns the way to stop. */
   attach(surfaces: Surfaces): () => void {
     this.surfaces = surfaces;
-    this.picture = compose(illustration());
+    this.picture = compose(this.ring ?? illustration());
     this.beat = illustrationBeats();
     const away = () => {
       this.endPrivate('away');
@@ -211,6 +211,18 @@ export class DisplayEngine {
     if (source?.viewer !== this.source?.viewer) this.endPrivate('session');
     this.source = source;
     if (this.state.available !== (source !== null)) this.set({ available: source !== null });
+  }
+
+  private ring: DisplayFrame | null = null;
+
+  /** A static public size band, supplied instead of the animated sample. */
+  setRing(frame: DisplayFrame | null) {
+    if (this.ring === frame) return;
+    this.ring = frame;
+    if (!this.session && this.surfaces) {
+      this.show(compose(frame ?? illustration()));
+      this.settle();
+    }
   }
 
   setSound(sound: DisplaySound | null) {
@@ -274,7 +286,7 @@ export class DisplayEngine {
     const session = this.session;
     if (!session) return;
     this.session = null;
-    this.show(compose(illustration()));
+    this.show(compose(this.ring ?? illustration()));
     const sounding = this.state.sound;
     this.set({ view: 'illustration', stream: null, notes: null, sound: false, ended });
     this.settle();
@@ -303,7 +315,7 @@ export class DisplayEngine {
   }
 
   /** Sound belongs to one private view: each starts quiet, and the illustration has none. */
-  toggleSound() {
+  toggleSound(event?: MouseEvent, onRefused?: () => void) {
     const { sound, session } = this;
     if (this.state.sound) {
       this.silence();
@@ -315,10 +327,12 @@ export class DisplayEngine {
     this.set({ sound: true });
     // Only this press: by the time it fails, sound may be off, or on again through another.
     const refused = () => {
-      if (this.sounding === press) this.silence();
+      if (this.sounding !== press) return;
+      this.silence();
+      onRefused?.();
     };
     try {
-      void Promise.resolve(sound.start()).catch(refused);
+      void Promise.resolve(sound.start(event)).catch(refused);
     } catch {
       refused();
     }
@@ -360,7 +374,7 @@ export class DisplayEngine {
       return;
     }
     if (this.next || this.waiting.length > 0 || this.pulses.length > 0) this.wake();
-    const beats = this.session === null && !motionReduced();
+    const beats = !this.ring && this.session === null && !motionReduced();
     if (beats && this.beatTimer === 0) {
       this.beatTimer = window.setTimeout(() => {
         this.beatTimer = 0;

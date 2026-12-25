@@ -34,7 +34,7 @@ export function useFrameKeys(keys: FrameKeys) {
       if (isPaletteChord(event)) {
         event.preventDefault();
         chordSince = null;
-        k.onPalette();
+        if (!document.getElementById('root')?.inert) k.onPalette();
         return;
       }
       if (k.overlayOpen || !k.characterKeys || event.defaultPrevented || !isCharacterKey(event)) {

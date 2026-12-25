@@ -36,6 +36,7 @@ import type { NoteLoc } from '../api/generated';
 import { AtlasCanvas, type AtlasCanvasHandle, type ViewInfo } from './AtlasCanvas';
 import { AtlasFilters, FilterSummary } from './AtlasFilters';
 import { AtlasToolbar } from './AtlasToolbar';
+import { Presentation } from './presentation/Presentation';
 import { AtlasTree } from './AtlasTree';
 import { ZOOM_STEP, type Camera } from './camera';
 import { Mentions, useMentions } from './code/mentions';
@@ -819,6 +820,8 @@ function LiveAtlas({
   // served, Live is hidden.
   const liveServed = liveBackendServed();
   const live = liveServed && loc.live;
+  const [idleMotion, setIdleMotion] = useState(false);
+  const [display, setDisplay] = useState(false);
   const toggleLive = useCallback(() => {
     update({ live: !locRef.current.live });
   }, [update]);
@@ -1596,7 +1599,7 @@ function LiveAtlas({
           : `The notes of ${only} by folder. Choose a group to see its notes and how they connect, or a repository to explore its code.`
       }
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2">
           <button
             ref={vaultButton}
             type="button"
@@ -1626,8 +1629,25 @@ function LiveAtlas({
             Repositories
           </button>
           {/* It moves the map, so it is out of reach while code covers that. */}
-          <div inert={code !== null} className={code !== null ? 'invisible' : ''}>
+          <div
+            inert={code !== null}
+            className={code !== null ? 'hidden md:invisible md:block' : ''}
+          >
             <AtlasToolbar
+              presentation={
+                <Presentation
+                  scene={scene}
+                  hasNotes={shown > 0}
+                  mapOpen={code === null}
+                  snapshot={snapshot}
+                  filters={filters}
+                  focusedVault={focusedVault}
+                  idleMotion={idleMotion}
+                  setIdleMotion={setIdleMotion}
+                  display={display}
+                  setDisplay={setDisplay}
+                />
+              }
               zoom={view.zoom}
               filtersOpen={filtersOpen}
               filterCount={filterCount}
@@ -1766,6 +1786,7 @@ function LiveAtlas({
                   />
                 ) : null}
                 <AtlasCanvas
+                  idleMotion={idleMotion && !display && code === null}
                   ref={canvas}
                   scene={scene}
                   selected={selected ? selected.key : null}
@@ -1806,6 +1827,7 @@ function LiveAtlas({
                   start={kept?.camera ?? null}
                   onCamera={onCamera}
                   live={live}
+                  displayOpen={display}
                 />
                 {(snapshot.status === 'loading' && !overview && failure === null) ||
                 (groups === null && focusedState?.status === 'loading' && only !== null) ||

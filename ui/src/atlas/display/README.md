@@ -2,7 +2,7 @@
 
 A fullscreen surface that keeps a graph on a spare screen during a work session (issue
 694). It opens with an anonymous illustration. The person's own graph appears only when
-they ask for it. Nothing in the app mounts it yet; issue 701 does that.
+they ask for it. In Atlas, choose **Display and sound** and then **Open display**.
 
 ## Use it
 
@@ -37,14 +37,17 @@ const source: PrivateSource = {
 ```
 
 - `sink.status` needs the live stream's own status: `connecting`, `live`, `lost` and
-  `denied`. The live bus (`subscribeLiveEvents`) carries calls only, and today the status
-  stays inside `LiveHost` (`useLiveTrace`). Issue 701 has to bring it here. Until a source
-  reports `live`, the label says "connecting", and without `denied` a session that ends is
-  noticed only through `privateSource`.
+  `denied`. The live bus (`subscribeLiveEvents`) carries calls. The Atlas adapter in
+  [presentation/feed.ts](../presentation/feed.ts) reads connection status from
+  [live/state.ts](../../live/state.ts), published by `useLiveTrace`.
 - `sink.frame` replaces the whole picture. Send a new one when the graph changes, and
   send it before the activity on a new note.
 - `privateSource={null}` when nobody is signed in: then there is no private view.
-- `sound` takes a `DisplaySound`. Without one there is no sound control.
+- `sound` takes a `DisplaySound`. Its `start` receives the native button click to unlock audio.
+- Atlas sets `privateSource.loadedOnly` to label the subset of loaded notes matching filters.
+  It omits the source on an empty map or a past day.
+- For a confirmed public size band, Atlas passes the [public model](../../sharing/privacy/README.md)
+  as `ring` and leaves out the private source. The ring is static and has no download button.
 - `renderWallpaper({ width, height })` gives the illustration as a PNG.
 
 The example needs no server and holds only invented data:
@@ -89,8 +92,8 @@ is the main limit of the private view as an ambient one.
 - A call shows only on notes the frame has, and runs only along links it has. Any other is
   dropped in silence, so nothing hints at a note the viewer cannot read.
 - The illustration is made from constants, and the wallpaper from the illustration.
-  Neither takes a graph. Saving a picture of a real graph has to wait for the export
-  boundary of issue 691.
+  Neither takes a graph. The public size ring uses the export boundary from issue 691.
+  A real graph cannot be saved here.
 - The display makes no request and stores nothing.
 
 The limits of that:

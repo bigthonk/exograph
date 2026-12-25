@@ -12,6 +12,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import type { GraphExport } from '../../sharing/privacy';
+import { ringFrame } from '../presentation/ring';
 import { Button } from '../../components/Button';
 import { KeyboardContext } from '../../keyboard/context';
 import { isCharacterKey } from '../../keyboard/keys';
@@ -29,6 +31,7 @@ const ENDED: Record<Ended, string> = {
   failed: 'Your graph could not be opened.',
 };
 const NO_FULLSCREEN = 'The browser refused full screen. The display still fills this window.';
+const NO_SOUND = 'Sound unavailable. Try again in this window.';
 const NO_WALLPAPER = 'The wallpaper could not be saved.';
 
 const plural = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`;
@@ -65,6 +68,7 @@ export interface AmbientDisplayProps {
    * `open` for the same viewer is used the next time they ask.
    */
   privateSource?: PrivateSource | null;
+  ring?: GraphExport | null;
   /** Without it there is no sound control. */
   sound?: DisplaySound | null;
 }
@@ -72,6 +76,7 @@ export interface AmbientDisplayProps {
 export function AmbientDisplay({
   onExit,
   privateSource = null,
+  ring = null,
   sound = null,
 }: AmbientDisplayProps) {
   const viewer = privateSource?.viewer;
@@ -84,11 +89,16 @@ export function AmbientDisplay({
   const uncover = useRef<HTMLButtonElement>(null);
   const [full, setFull] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [announceRingEnd, setAnnounceRingEnd] = useState(() => ring !== null);
   const [controls, setControls] = useState(true);
   // Outside the app's frame (the example page) there is no provider, and the keys are on.
   const keyboard = useContext(KeyboardContext);
   const registerOverlay = keyboard?.registerOverlay;
   const characterKeys = keyboard?.characterKeys ?? true;
+
+  useLayoutEffect(() => {
+    engine.setRing(ring && ringFrame(ring));
+  }, [engine, ring]);
 
   // Before the paint, so that a viewer who has changed never sees the last one's graph.
   useLayoutEffect(() => {
@@ -255,7 +265,16 @@ export function AmbientDisplay({
 
   const isPrivate = state.view === 'private';
   // Both, if there are both: an older refusal must not hide why the graph has gone.
-  const message = [state.ended && ENDED[state.ended], problem].filter(Boolean).join(' ');
+  if (isPrivate && announceRingEnd) setAnnounceRingEnd(false);
+  const ringEnded = announceRingEnd && !ring && !isPrivate;
+  const message = [
+    state.ended && ENDED[state.ended],
+    ringEnded && 'The size ring ended because the selection or connection changed.',
+    problem,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (!isPrivate && problem === NO_SOUND) setProblem(null);
   return createPortal(
     <div
       ref={root}
@@ -282,7 +301,10 @@ export function AmbientDisplay({
       ) : (
         <>
           <p className="absolute top-4 left-4 rounded-sm bg-bg px-2 py-1 text-sm text-fg-muted tabular-nums">
-            {caption(state)}
+            {ring && !isPrivate
+              ? `${ring.summary} ${ring.warning}${state.paused ? ' · paused' : ''}`
+              : caption(state)}
+            {isPrivate && privateSource?.loadedOnly && ' · Loaded notes matching Atlas filters'}
           </p>
           <div
             ref={bar}
@@ -328,14 +350,15 @@ export function AmbientDisplay({
             {isPrivate && sound ? (
               <Button
                 aria-pressed={state.sound}
-                onClick={() => {
-                  engine.toggleSound();
+                onClick={(event) => {
+                  setProblem(null);
+                  engine.toggleSound(event.nativeEvent, () => setProblem(NO_SOUND));
                 }}
               >
                 Sound
               </Button>
             ) : null}
-            {isPrivate ? null : (
+            {isPrivate || ring ? null : (
               <Button
                 onClick={() => {
                   setProblem(null);
