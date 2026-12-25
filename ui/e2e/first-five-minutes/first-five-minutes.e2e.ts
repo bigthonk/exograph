@@ -497,12 +497,17 @@ test.describe('a first note that is on the map before its live event', () => {
 
       client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
       await record(client);
-      // The page's first listing can still be under way, and find it with nothing pressed.
+      // Once the page's own server has it, one check finds it.
+      const server = ui;
+      await expect
+        .poll(async () => JSON.stringify((await server.get('graph', { vault: VAULT })).body), SHOWN)
+        .toContain(NOTE);
+      // A reading of the page's own can be first, and then there is nothing left to press.
       await expect(async () => {
-        const check = panel(page).getByRole('button', { name: 'Check again' });
-        if (await check.isVisible()) await check.click({ timeout: 500 });
-        await expect(panel(page)).toHaveCount(0, { timeout: 500 });
+        if ((await panel(page).count()) === 0) return;
+        await panel(page).getByRole('button', { name: 'Check again' }).click({ timeout: 500 });
       }).toPass(SHOWN);
+      await expect(panel(page)).toHaveCount(0, SHOWN);
       const said = (words: string) => page.getByRole('status').filter({ hasText: words });
       await expect(said(`The first note is on the map, in ${VAULT}.`)).toHaveCount(1);
       await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');

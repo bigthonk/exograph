@@ -446,6 +446,9 @@ LATE = {
     "nothing else": (lambda *_: None, None),
     "loses the answered line": (lose, "a write that was answered is lost"),
     "the server ends": (end(signal.SIGTERM), "the server ended by itself with 0"),
+    "the server ends at the kill": (
+        lambda _, session: setattr(session, "kill", lambda: end(signal.SIGTERM)(None, session)),
+        "the server ended by itself with 0"),
     "the server is killed": (end(signal.SIGKILL), "the server ended by itself with -9"),
 }
 
@@ -465,6 +468,7 @@ def too_late(args, base, name):
                     late.add(n)
                     while not stamp.exists() and time.monotonic() < until:
                         time.sleep(0.001)
+                    made.require(stamp.exists(), "the first index was never whole")
                     LATE[name][0](drill, session)
                 return answer
             return then

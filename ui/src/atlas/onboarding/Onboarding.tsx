@@ -423,8 +423,11 @@ export function Onboarding(props: OnboardingProps) {
   const [waited, setWaited] = useState(false);
   const [arrival, setArrival] = useState<{
     first: FirstMemory | null;
-    /** The note it was, while no live event has told of its write. */
-    only: string | null;
+    /**
+     * The note it is, while the live event of its write is awaited. Undefined until it is
+     * listed, and null once no event is awaited.
+     */
+    only: string | null | undefined;
     told: boolean;
   } | null>(null);
   const onMap = hasNotes(snapshot);
@@ -436,7 +439,7 @@ export function Onboarding(props: OnboardingProps) {
     setArrival({
       first:
         (props.waited ?? waited) && snapshot.asOf === null ? firstMemoryOf(snapshot, write) : null,
-      only: null,
+      only: undefined,
       told: false,
     });
   } else if (!waited && (stage.kind === 'first-write' || (stage.kind === 'empty' && !stage.cut))) {
@@ -445,17 +448,19 @@ export function Onboarding(props: OnboardingProps) {
   // The map can be read before the event of the write comes, which then says that this note is
   // the one. Another in its place is not the first, and nor is it told of after a past date.
   const unnamed =
-    arrival?.first && arrival.first.note === undefined && !arrival.told ? arrival : null;
+    arrival?.first && arrival.first.note === undefined && arrival.only !== null && !arrival.told
+      ? arrival
+      : null;
   if (unnamed) {
     const now = onlyNoteOf(snapshot);
-    const another =
-      now !== null &&
-      (now.vault !== unnamed.first?.vault || now.note !== (unnamed.only ?? now.note));
-    if (snapshot.asOf !== null || another) {
-      setArrival({ ...unnamed, told: true });
+    if (
+      now === null ||
+      (now && (now.vault !== unnamed.first?.vault || now.note !== (unnamed.only ?? now.note)))
+    ) {
+      setArrival({ ...unnamed, only: null });
     } else if (now && write?.vault === now.vault && write.note === now.note) {
       setArrival({ ...unnamed, first: write });
-    } else if (now && unnamed.only === null) {
+    } else if (now && unnamed.only === undefined) {
       setArrival({ ...unnamed, only: now.note });
     }
   }
@@ -474,7 +479,7 @@ export function Onboarding(props: OnboardingProps) {
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setTimeout(() => {
-      setArrival((now) => now && { ...now, told: true });
+      setArrival((now) => now && { ...now, only: null });
     }, LATE_MS);
     return () => {
       window.clearTimeout(timer);
