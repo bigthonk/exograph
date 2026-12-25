@@ -13,6 +13,11 @@ export function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
 }
 
+/** No request before `until` (`Date.now()`): the server asked for time. */
+export interface Rest {
+  until: number;
+}
+
 export class Requests {
   sent = 0;
   /** How long the server asked to wait, in seconds, when it did. */
@@ -26,8 +31,8 @@ export class Requests {
   constructor(
     readonly max: number,
     readonly signal: AbortSignal,
-    /** Told at once when the server asks for time, also by a load that is superseded. */
-    private readonly onRest: (seconds: number) => void = () => undefined,
+    /** Shared by the loads of a reader, since a superseded one can still be told to wait. */
+    private readonly rest: Rest = { until: 0 },
   ) {}
 
   get left(): number {
@@ -58,6 +63,8 @@ export class Requests {
     else await new Promise<void>((resolve) => this.waiting.push(resolve));
     try {
       this.signal.throwIfAborted();
+      const wait = Math.ceil((this.rest.until - Date.now()) / 1000);
+      if (wait > 0) this.stop('busy', wait);
       if (this.stopped) return { ok: false, gap: this.stopped };
       if (this.sent >= this.max - (last ? 0 : this.reserve)) return { ok: false, gap: 'budget' };
       this.sent += 1;
@@ -69,7 +76,7 @@ export class Requests {
     } catch (error) {
       const busy = error instanceof ApiError && (error.status === 429 || error.status === 503);
       const rest = busy ? Math.min(error.retryAfter ?? 0, MAX_RETRY_AFTER) : 0;
-      if (rest > 0) this.onRest(rest);
+      if (rest > 0) this.rest.until = Math.max(this.rest.until, Date.now() + rest * 1000);
       this.signal.throwIfAborted();
       if (isAbort(error)) throw error;
       if (!(error instanceof ApiError)) return { ok: false, gap: 'failed' };

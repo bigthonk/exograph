@@ -157,6 +157,7 @@ export interface GraphHistory {
   /**
    * Where each listed note sits, by id: one place for the whole history, so a note that
    * does not change does not move. It names notes that no frame shows yet, too.
+   * When the request gives a `world` without one of the vaults, that vault's notes have none.
    */
   places: ReadonlyMap<string, { x: number; y: number }>;
   /** Days within the range on which something changed; `known` is false if some may be missing. */

@@ -8,31 +8,50 @@
 // answer holds, no date put there. Both go to `undatedEdges`.
 
 import { noteKey } from '../../atlas/layout';
-import { edgeId, noneOf, type Link, type PartFrame } from './frame';
+import { edgeId, noneOf, type Link, type PartFrame, type PartHistory } from './frame';
 import { add, isListing, listsAll, type Listed, type Listing, type Part } from './listing';
 import type { Absence, Gap, HistoryNode } from './types';
 
-/** The links of a listing that no date put there; null when that is not known. */
-export function undatedOf(before: Listed | undefined): ReadonlySet<string> | null {
-  if (!isListing(before) || before.gaps.length > 0) return null;
-  return new Set(before.edges.map(edgeId));
+/**
+ * The history of `part` from its listings as of each day. `now` is the one at the start of
+ * the load, `before` the day whose listing holds only links that no date put there.
+ */
+export function effectiveOf(
+  part: Part,
+  now: Listing,
+  before: string,
+  days: readonly string[],
+  answer: (day: string) => Listed | undefined,
+): PartHistory {
+  const probe = answer(before);
+  const frames = new Map(
+    [before, ...days].map((day) => [day, effectiveFrame(part, day, now, answer(day), probe)]),
+  );
+  const steady = [...frames.values()].every((f) => !f.coverage.gaps.includes('changed'));
+  return {
+    changes: now.ticks,
+    changesKnown: steady && !now.gaps.includes('cut'),
+    steady,
+    frame: (day) => frames.get(day) ?? noneOf(part, 'budget', now.total, 'effective'),
+  };
 }
 
-/**
- * `part` on `day`. `now` is its listing at the start of the load, `then` its listing as of
- * the day, `undated` the links no date put there.
- */
-export function effectiveFrame(
+/** `then` is the listing as of the day, `probe` the one with only undated links. */
+function effectiveFrame(
   part: Part,
   day: string,
   now: Listing,
   then: Listed | undefined,
-  undated: ReadonlySet<string> | null,
+  probe: Listed | undefined,
 ): PartFrame {
   if (!isListing(then)) return noneOf(part, then?.none ?? 'budget', now.total, 'effective');
   const listed = new Map(then.notes.map((note) => [note.path, note]));
   const gaps: Gap[] = [];
   add(gaps, ...now.gaps, ...then.gaps);
+  // Without the whole probe no link can be told to be dated, and the frame says why.
+  const probed = isListing(probe) ? probe.gaps : [probe?.none ?? 'budget'];
+  add(gaps, ...probed);
+  const undated = isListing(probe) && probed.length === 0 ? new Set(probe.edges.map(edgeId)) : null;
   // Why a note that this listing leaves out is not in it.
   const left: Absence = listsAll(then)
     ? 'removed'
@@ -79,7 +98,10 @@ export function effectiveFrame(
     nodes,
     links,
     // An end of effect after the day is on record today, and says nothing of the day.
-    sourceDates: then.ticks.filter((tick) => tick <= day),
+    // One that the listing at the start does not have is of a line written since.
+    sourceDates: then.ticks.filter(
+      (tick) => tick <= day && (now.gaps.includes('cut') || now.ticks.includes(tick)),
+    ),
     absent,
     linksUnread: new Map(then.gaps.includes('cut') ? nodes.map((n) => [n.id, 'cut']) : []),
   };

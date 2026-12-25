@@ -122,6 +122,11 @@ function edgeFate(edge: HistoryEdge, side: Side): Fate {
   const { from, to } = edge;
   const near = noteKey(from.vault, from.note);
   if (!side.shown.has(near)) return noteFate(from.vault, from.note, side);
+  // A frame shows no link into a vault it says nothing of, to a source neither.
+  const silent = side.frame.coverage.find(
+    (c) => c.state === 'none' && c.vault === (to.vault ?? from.vault),
+  );
+  if (to.note !== undefined && silent) return silent.gaps[0] ?? 'failed';
   if (side.undated.has(edge.id)) return 'undated';
   const isNote = to.note !== undefined && !isSource(to.note) && !edge.outside;
   if (isNote && !side.shown.has(farEnd(edge))) {

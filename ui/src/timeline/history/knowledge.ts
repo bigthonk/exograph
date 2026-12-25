@@ -10,7 +10,7 @@ import { noteKey } from '../../atlas/layout';
 import { parseLine, rawLine } from '../../provenance';
 import { span, stampedBy, type Side } from '../model';
 import { dayBefore } from './days';
-import { noneOf, type Link, type PartFrame, type PartHistory } from './frame';
+import { noneOf, type Link, type PartFrame, type PartHistory, byStamp } from './frame';
 import { add, listsAll, type HistorySource, type Listing, type Part } from './listing';
 import { MAX_IN_FLIGHT, type Requests } from './requests';
 import type { Absence, Gap, HistoryNode } from './types';
@@ -63,7 +63,14 @@ export async function readCorpus(
   const work = async () => {
     for (const { path, lines } of waiting) {
       const hasLinks = cut || linking.has(path);
-      const read = await readNote(source, requests, part.vault, path, hasLinks, held.get(path));
+      const read = await readNote(
+        source,
+        requests,
+        part.vault,
+        path,
+        hasLinks,
+        held.get(noteKey(part.vault, path)),
+      );
       if (!read.ok) {
         unread.set(path, read.gap);
         if (read.gone) gone.push(path);
@@ -234,27 +241,44 @@ type Find = (loc: NoteLoc) => Side | undefined;
 
 type Standing = 'applies' | 'does-not' | 'unclear';
 
-/**
- * Whether a line applies on `day` by what is stamped by that day. `valid.to` is worked out
- * from today's vault: before it the line applies whatever ended it. From it on, an end of
- * the line's own holds, and one that a replacement set holds only when that replacement is
- * stamped by the day.
- */
-function standingOn({ line, raw }: Side, day: string, find: Find): Standing {
-  const { valid } = line;
-  if (!valid || day < valid.from) return 'does-not';
-  if (valid.to === undefined || day < valid.to) return 'applies';
-  if (raw === undefined) return 'unclear';
-  if (parseLine(raw).effective?.to !== undefined) return 'does-not';
-  const by = line.superseded_by ?? [];
-  if (by.length === 0) return 'unclear';
-  let unclear = false;
-  for (const loc of by) {
+/** The lines that replaced a line, with their stamps; those that cannot be placed are left out. */
+function replacementsOf({ line }: Side, find: Find) {
+  return (line.superseded_by ?? []).flatMap((loc) => {
     const later = find(loc)?.line;
+    const written = span(later?.written);
     // Without a start, a replacement counts from its stamp (contract 4.2).
-    const start = later?.valid?.from ?? span(later?.written)?.first;
-    if (start !== undefined && start > day) continue;
-    const stamped = later && start !== undefined ? stampedBy(later, day) : 'unknown';
+    return later && written ? [{ later, written, start: later.valid?.from ?? written.first }] : [];
+  });
+}
+
+/** Whether a line's own text gives its end; null when its text is not there. */
+function endsItself({ raw }: Side): boolean | null {
+  return raw === undefined ? null : parseLine(raw).effective?.to !== undefined;
+}
+
+/**
+ * Whether nothing read says when a line stopped applying: its end comes from a replacement
+ * that was not read, or has no stamp. The end that the server gives it today is no day of
+ * the past, so it is not used.
+ */
+function endUntold(side: Side, find: Find): boolean {
+  if (side.line.valid?.to === undefined || endsItself(side) === true) return false;
+  const all = side.line.superseded_by?.length ?? 0;
+  return all === 0 || endsItself(side) === null || replacementsOf(side, find).length < all;
+}
+
+/**
+ * Whether a line applies on `day` by what is stamped by that day. An end of the line's own
+ * holds; one that a replacement set holds only when that replacement is stamped by the day.
+ */
+function standingOn(side: Side, day: string, find: Find): Standing {
+  const { valid } = side.line;
+  if (!valid || day < valid.from) return 'does-not';
+  if (valid.to !== undefined && day >= valid.to && endsItself(side) === true) return 'does-not';
+  let unclear = endUntold(side, find);
+  for (const { later, start } of replacementsOf(side, find)) {
+    if (start > day) continue;
+    const stamped = stampedBy(later, day);
     if (stamped === 'by') return 'does-not';
     if (stamped !== 'after') unclear = true;
   }
@@ -270,14 +294,10 @@ function changeDays(side: Side, find: Find): string[] {
   const written = span(line.written);
   if (written === undefined) return [];
   const stamp = written.last;
-  const later = (line.superseded_by ?? []).map((loc) => find(loc)?.line);
   const days = [
     line.valid?.from,
     line.valid?.to,
-    ...later.flatMap((l) => {
-      const its = span(l?.written);
-      return [l?.valid?.from, its?.first, its?.last];
-    }),
+    ...replacementsOf(side, find).flatMap((r) => [r.start, r.written.first, r.written.last]),
   ];
   const changed = days.filter(
     (day): day is string =>
@@ -306,13 +326,18 @@ export function knowledgeOf(part: Part, now: Listing, corpus: Corpus, today: str
     add(gaps, why === 'removed' ? 'changed' : (why as Gap));
   }
   const changes = new Set<string>();
+  let placed = true;
   for (const record of corpus.records.values()) {
     if (record.linksGap) add(gaps, record.linksGap);
-    for (const side of record.lines) for (const day of changeDays(side, find)) changes.add(day);
+    for (const side of record.lines) {
+      for (const day of changeDays(side, find)) changes.add(day);
+      if (span(side.line.written) === undefined || endUntold(side, find)) placed = false;
+    }
   }
   return {
     changes: [...changes],
-    changesKnown: listsAll(now) && corpus.unread.size === 0,
+    changesKnown: placed && listsAll(now) && corpus.unread.size === 0,
+    steady: !gaps.includes('changed'),
     frame: (day) =>
       day > today
         ? noneOf(part, 'future', now.total, 'knowledge')
@@ -420,6 +445,6 @@ function nodeOf(
     applies: count.applies,
     unclear: count.unclear,
     applyingIds: applying.filter((line) => line !== ''),
-    stamps: [...new Set(held.flatMap((side) => side.line.written ?? []))].sort(),
+    stamps: [...new Set(held.flatMap((side) => side.line.written ?? []))].sort(byStamp),
   };
 }

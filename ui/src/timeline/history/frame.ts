@@ -4,6 +4,7 @@
 import type { GraphEdge } from '../../api/generated';
 import { noteKey } from '../../atlas/layout';
 import { isSource } from '../../provenance';
+import { span } from '../model';
 import type { Part } from './listing';
 import type {
   Absence,
@@ -41,6 +42,8 @@ export interface PartHistory {
   changesKnown: boolean;
   /** Nothing of the vault may be shown, its notes' places included. */
   closed?: true;
+  /** It was found as it was listed at the start, so what was read may be used again. */
+  steady: boolean;
   frame(day: string): PartFrame;
 }
 
@@ -90,9 +93,9 @@ export function buildFrame(
 ): HistoryFrame {
   const nodes = parts.flatMap((p) => p.nodes).sort(byId);
   const shown = new Set(nodes.map((n) => n.id));
-  // Another vault may have named a note of one that closed since: that goes with it.
-  const closed = new Set(
-    parts.flatMap(({ coverage: { vault, gaps } }) => (gaps.includes('access') ? [vault] : [])),
+  // Another vault may name a note or a source of one that closed on the way.
+  const silent = new Set(
+    parts.flatMap(({ coverage: { vault, state } }) => (state === 'none' ? [vault] : [])),
   );
   const edges = new Map<string, HistoryEdge>();
   const undated = new Map<string, HistoryEdge>();
@@ -100,7 +103,7 @@ export function buildFrame(
     const { note } = edge.to;
     const vault = edge.to.vault ?? edge.from.vault;
     const far = farEnd(edge);
-    if (note !== undefined && closed.has(vault)) continue;
+    if (note !== undefined && silent.has(vault)) continue;
     if (!shown.has(noteKey(edge.from.vault, edge.from.note))) continue;
     // A line about another line of its own note is no link between notes.
     if (far === noteKey(edge.from.vault, edge.from.note)) continue;
@@ -117,7 +120,7 @@ export function buildFrame(
     // Nothing read says when a note outside the scope was written down.
     const into = dated && !(outside && time === 'knowledge') ? edges : undated;
     const had = into.get(id);
-    if (!had || (since ?? '') < (had.since ?? '')) into.set(id, whole);
+    if (!had || byStamp(since ?? '', had.since ?? '') < 0) into.set(id, whole);
   }
   for (const id of edges.keys()) undated.delete(id);
   const coverage = parts.map((p) => p.coverage);
@@ -132,11 +135,17 @@ export function buildFrame(
     edges: [...edges.values()].sort(byId),
     undatedEdges: [...undated.values()].sort(byId),
     coverage,
-    sourceDates: [...new Set(parts.flatMap((p) => p.sourceDates))].sort(),
+    sourceDates: [...new Set(parts.flatMap((p) => p.sourceDates))].sort(byStamp),
     skipped,
     absent: new Map(parts.flatMap((p) => [...p.absent])),
     linksUnread: new Map(parts.flatMap((p) => [...p.linksUnread])),
   };
+}
+
+/** Oldest first; a month or a year goes by its last day, from when it counts. */
+export function byStamp(a: string, b: string): number {
+  const [x, y] = [span(a)?.last ?? a, span(b)?.last ?? b];
+  return x < y ? -1 : x > y ? 1 : 0;
 }
 
 function byId(a: { id: string }, b: { id: string }): number {

@@ -197,6 +197,7 @@ describe('later evidence never appears early', () => {
     expect(frames[0]?.nodes).toHaveLength(2);
     expect(frames.flatMap((f) => f.edges)).toEqual([]);
     expect(frames[0]?.undatedEdges).toHaveLength(5);
+    expect(frames[0]).toMatchObject({ state: 'part', coverage: [{ gaps: ['failed'] }] });
   });
 
   it('shows a link by stamp only once the note at its far end counts too', async () => {
@@ -290,12 +291,69 @@ describe('lines that cannot be placed', () => {
       { id: 'x', written: '2026-01-01', date: '2026-01-01' },
       { id: 'y', date: '2026-02-01', supersedes: 'a.md#x' },
     ];
-    const { frames } = await load(lines, '2026-01-31', '2026-02-02');
-    expect(frames.map((f) => f.nodes[0])).toMatchObject([
-      { lines: 1, applies: 1, unclear: 0 },
-      { lines: 1, applies: 0, unclear: 1 },
-      { lines: 1, applies: 0, unclear: 1 },
+    const { frames, changes } = await load(lines, '2026-01-31', '2026-02-02');
+    // Nor is the day that the replacement takes effect a day of change.
+    expect(frames.map((f) => [f.day, f.nodes[0]?.applies, f.nodes[0]?.unclear])).toEqual([
+      ['2026-01-31', 0, 1],
+      ['2026-02-02', 0, 1],
     ]);
+    expect(changes).toEqual({ days: 0, known: false });
+  });
+
+  it('does not date a replacement that it did not read', async () => {
+    const [refunds] = HARBOR_VAULTS[HARBOR] ?? [];
+    const [fifty, eighty] = refunds?.lines ?? [];
+    if (!fifty || !eighty) throw new Error('the note has two lines');
+    const server = new SyntheticServer({
+      [HARBOR]: [
+        { path: 'plans/a.md', lines: [fifty] },
+        { path: 'reviews/b.md', lines: [{ ...eighty, supersedes: 'plans/a.md#limit-50' }] },
+      ],
+    });
+    const { frames, changes } = await readerFor(server, [HARBOR]).load({
+      scope: { vaults: [HARBOR], folder: 'plans' },
+      ...YEAR,
+      time: 'knowledge',
+    });
+    // The replacement starts on 16 February, and was written on 10 March.
+    expect(frames.map((f) => f.day)).toEqual(['2026-01-01', '2026-02-02', '2026-12-31']);
+    expect(frames.map((f) => f.nodes[0]?.unclear)).toEqual([undefined, 1, 1]);
+    expect(changes).toEqual({ days: 1, known: false });
+  });
+
+  it('orders a month’s stamp among days by its last day', async () => {
+    const links = [{ repo: 'r' }];
+    const { frames } = await load(
+      [
+        { id: 'x', written: '2026-02', date: '2026-02-01', links },
+        { id: 'y', written: '2026-02-02', date: '2026-02-02', links },
+      ],
+      '2026-02-02',
+      '2026-03-01',
+    );
+    const last = on(frames, '2026-03-01');
+    expect(last.edges.map((e) => e.since)).toEqual(['2026-02-02']);
+    expect(last.nodes[0]?.stamps).toEqual(['2026-02-02', '2026-02']);
+    expect(last.sourceDates).toEqual(['2026-02-02', '2026-02']);
+  });
+
+  it('knows the day on which a line ends by itself', async () => {
+    const effective = { from: '2026-01-01', to: '2026-01-10' };
+    const line = { id: 'x', written: '2026-01-01', date: '2026-01-01', effective };
+    const { frames, changes } = await load([line], '2026-01-05', '2026-02-01');
+    expect(frames.map((f) => [f.day, f.nodes[0]?.applies, f.nodes[0]?.unclear])).toEqual([
+      ['2026-01-05', 1, 0],
+      ['2026-01-10', 0, 0],
+      ['2026-02-01', 0, 0],
+    ]);
+    expect(changes).toEqual({ days: 1, known: true });
+  });
+
+  it('does not know on which day a line without a stamp came', async () => {
+    const lines = [{ id: 'x', date: '2026-01-01' }];
+    const { frames, changes } = await load(lines, '2026-01-05', '2026-02-01');
+    expect(frames.map((f) => f.coverage[0]?.unplacedLines)).toEqual([1, 1]);
+    expect(changes).toEqual({ days: 0, known: false });
   });
 
   it('keeps an end that the line gives itself, whatever replaces it later', async () => {

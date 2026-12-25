@@ -80,19 +80,24 @@ proves nothing about when the vault first held the line
   of effect these are all relations, since the server lists one as soon as both its notes
   have a line that applies, and whatever is listed before the first date of the scope. By
   stamp they are links of a line with no usable stamp or of no observation line, and links
-  to a note outside the scope.
+  to a note outside the scope. When the listing before the first date could not be loaded,
+  every link is here, and `coverage` says so.
 
 ## Requests, access and what is kept
 
 - At most `maxRequests` in all and four at a time. After a 429 or a 503 nothing more is
   asked, and a load before `retryAfter` has passed sends nothing. A 401 rejects the load.
 - A vault that the session does not list is not asked for. When a vault stops being
-  readable during a load, everything of it leaves every frame, and what was kept of it is
-  dropped.
-- Answers are kept in memory, in the reader, for a minute, for each vault and folder. Each
-  load lists the vault again first, and uses what it kept only if that listing is the same.
-- A second load soon after goes on from what the first one read, so a history cut short by
-  its ceiling can be completed by asking again.
+  readable during a load, everything of it leaves every frame, with the links into it, and
+  the days are chosen again without its days of change. A frame shows no link into a vault
+  that it says nothing of.
+- The reader keeps what its last load read, in memory and for a minute. The next load lists
+  the scope again first, and uses what was kept only if the scope and every listing are the
+  same. Nothing is kept when a vault closed or changed on the way, or when a listing was
+  `cut`.
+- So a second load soon after costs less, and by stamp it goes on from the notes that the
+  first one read. A note that alone takes more requests than the ceiling is never read. By
+  date of effect, asking again need not give more frames: raise `maxRequests` for that.
 
 ## Limits
 
@@ -116,6 +121,10 @@ proves nothing about when the vault first held the line
 - By date of effect, a frame has a note's counts. A line replaced by one of the same category,
   provenance and kind of author changes none of them, so `compareFrames` does not list the
   note as changed. By stamp it does, from `applyingIds`.
+- By stamp, a line whose replacement was not read (it is outside the scope, or past the
+  ceiling) or has no stamp is `unclear` on every day: nothing says when it stopped applying.
+- `changes.known` is false when a line has no stamp, too. By date of effect a listing does not
+  tell of lines without a date.
 - `absent` and `places` name notes that no frame shows yet. Do not show those names.
 
 ## Check it

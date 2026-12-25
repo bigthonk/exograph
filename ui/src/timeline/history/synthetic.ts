@@ -348,12 +348,14 @@ export class SyntheticServer implements HistorySource {
           : { repo: link.repo },
       ...(link.repo === undefined ? { name: link.name ?? 'src' } : {}),
     });
+    const edges = [
+      ...note.lines.flatMap((line) => (line.links ?? []).map((link) => linkOf(link, line.id))),
+      ...(note.relations ?? []).map((link) => linkOf(link)),
+    ];
+    // As in the graph, a link into a vault that the viewer may not read is not told.
     return {
       more: false,
-      edges: [
-        ...note.lines.flatMap((line) => (line.links ?? []).map((link) => linkOf(link, line.id))),
-        ...(note.relations ?? []).map((link) => linkOf(link)),
-      ],
+      edges: edges.filter(({ to }) => !('vault' in to && this.closed.has(to.vault))),
     };
   }
 }

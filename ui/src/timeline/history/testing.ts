@@ -34,6 +34,11 @@ export function linksOf(edges: HistoryFrame['edges']): string[] {
     .sort();
 }
 
+/** All that a history or a frame holds, as text: `JSON.stringify` alone leaves out maps. */
+export function textOf(value: unknown): string {
+  return JSON.stringify(value, (_, held: unknown) => (held instanceof Map ? [...held] : held));
+}
+
 /** `count` days from `from`, `step` days apart. */
 export function daysFrom(from: string, count: number, step = 1): string[] {
   const start = Date.parse(`${from}T00:00:00Z`);

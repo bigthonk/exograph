@@ -3,10 +3,11 @@
 
 import { ApiError } from '../../api/client';
 import type { Session } from '../../api/generated';
+import { noteKey } from '../../atlas/layout';
 import { today as localToday } from '../../provenance';
 import { isDay } from '../model';
 import { dayBefore, daysWithin, sampleDays, skippedBefore } from './days';
-import { effectiveFrame, undatedOf } from './effective';
+import { effectiveOf } from './effective';
 import { buildFrame, noneOf, type PartHistory } from './frame';
 import { knowledgeOf, readCorpus, type NoteRecord } from './knowledge';
 import {
@@ -19,8 +20,8 @@ import {
   type Part,
 } from './listing';
 import { placesOf } from './places';
-import { Requests } from './requests';
-import type { GraphHistory, HistoryRequest } from './types';
+import { Requests, type Rest } from './requests';
+import type { Gap, GraphHistory, HistoryRequest } from './types';
 
 export const DEFAULT_FRAMES = 24;
 export const DEFAULT_REQUESTS = 120;
@@ -36,20 +37,25 @@ const KEEP_MS = 60_000;
 /** Who the reader reads for: a session, or the part of one that matters here. */
 export type HistoryViewer = Pick<Session, 'vaults'>;
 
-/** What is kept of one vault, or one folder, for as long as its listing stays the same. */
-interface Kept {
-  since: number;
-  /** The listing at the start of the load, as text: another one makes the rest stale. */
-  print: string;
-  days: Map<string, Listing>;
-  records: Map<string, NoteRecord>;
+/** What a load read, for the next one. */
+interface Held {
+  /** Whole answers as of a day, by vault and day. */
+  days: ReadonlyMap<string, Listing>;
+  /** Notes with their lines, by `noteKey`. */
+  records: ReadonlyMap<string, NoteRecord>;
 }
 
-/** One vault of a load, once its listing at the start is in. */
+/** What the reader keeps: of the last load only, and only if nothing changed under it. */
+interface Kept extends Held {
+  since: number;
+  /** The scope and its listings, as text: when they are not the same, the rest is stale. */
+  print: string;
+}
+
+/** One vault of a load, with its listing at the start. */
 interface Loading {
   part: Part;
   now: Listed;
-  kept: Kept | null;
 }
 
 /**
@@ -57,12 +63,13 @@ interface Loading {
  * session ends: what it keeps is its own, so no other viewer is ever answered from it.
  */
 export class HistoryReader {
-  private readonly kept = new Map<string, Kept>();
+  private kept: Kept | null = null;
+  /** How often it was told to forget: a load under way then keeps nothing. */
+  private forgotten = 0;
   private readonly readable: ReadonlySet<string>;
   private readonly today: () => string;
   private current: AbortController | null = null;
-  /** The server asked for time: no request before this (`Date.now()`). */
-  private restUntil = 0;
+  private readonly rest: Rest = { until: 0 };
 
   constructor(
     private readonly source: HistorySource,
@@ -103,7 +110,8 @@ export class HistoryReader {
 
   /** Drops what is kept: the memory changed, so the next load asks for all of it again. */
   forget() {
-    this.kept.clear();
+    this.kept = null;
+    this.forgotten += 1;
   }
 
   /** Ends the load under way and drops what is kept. */
@@ -118,12 +126,9 @@ export class HistoryReader {
     signal: AbortSignal,
   ): Promise<GraphHistory> {
     const { from, to, time, maxFrames = DEFAULT_FRAMES, maxRequests = DEFAULT_REQUESTS } = request;
-    const requests = new Requests(maxRequests, signal, (seconds) => {
-      this.restUntil = Math.max(this.restUntil, Date.now() + seconds * 1000);
-    });
-    const rest = Math.ceil((this.restUntil - Date.now()) / 1000);
-    if (rest > 0) requests.stop('busy', rest);
+    const requests = new Requests(maxRequests, signal, this.rest);
     const today = this.today();
+    const { forgotten } = this;
 
     const share = Math.floor(maxRequests / (LEAST_LISTINGS * parts.length));
     const maxNotes = Math.min(MAX_NOTES, Math.max(1, share) * PAGE_NOTES);
@@ -132,40 +137,20 @@ export class HistoryReader {
         const now: Listed = this.readable.has(part.vault)
           ? await listPart(this.source, requests, part, null, maxNotes)
           : { none: 'access' };
-        return { part, now, kept: this.keptFor(part, now) };
+        return { part, now };
       }),
     );
-
-    const plan = (changes: readonly string[], max: number) =>
-      time === 'knowledge' && to > today
-        ? knownDays(from, to, today, changes, max)
-        : sampleDays(from, to, changes, max);
-    let histories: PartHistory[];
-    let days: string[];
-    if (time === 'knowledge') {
-      histories = await Promise.all(loading.map((l) => this.knowledge(l, requests, today)));
-      days = plan(
-        histories.flatMap((h) => h.changes),
-        maxFrames,
-      );
-    } else {
-      const ticks = loading.flatMap(({ now }) => (isListing(now) ? now.ticks : []));
-      // No more days than there are to show, or than could be asked for or were kept.
-      const kept = loading.reduce((n, l) => n + (l.kept?.days.size ?? 0), 0);
-      let max = Math.min(maxFrames, new Set(ticks).size + 2, requests.left + kept + 2);
-      days = plan(ticks, max);
-      // Fewer frames, each of them whole, rather than more with holes in them.
-      while (max > 1 && costOf(loading, days, from) > requests.left) {
-        max -= 1;
-        days = plan(ticks, max);
-      }
-      const asked = days;
-      histories = await Promise.all(loading.map((l) => this.effective(l, asked, from, requests)));
-      // The days of change of a vault that closed on the way are not told either.
-      const told = new Set([from, to, ...histories.flatMap((h) => h.changes)]);
-      days = days.filter((day) => told.has(day));
-    }
+    const print = printOf(loading);
+    const kept = this.keptFor(print);
+    const { days, histories, held } =
+      time === 'knowledge'
+        ? await this.knowledge(loading, kept, requests, { from, to, today, maxFrames })
+        : await this.effective(loading, kept, requests, { from, to, maxFrames });
     signal.throwIfAborted();
+    if (this.forgotten === forgotten) {
+      const steady = print !== null && histories.every((h) => h.steady);
+      this.kept = steady ? { since: kept?.since ?? Date.now(), print, ...held } : null;
+    }
 
     const changes = daysWithin(
       histories.flatMap((h) => h.changes),
@@ -195,102 +180,134 @@ export class HistoryReader {
   }
 
   private async knowledge(
-    { part, now, kept }: Loading,
+    loading: readonly Loading[],
+    kept: Held | null,
     requests: Requests,
-    today: string,
-  ): Promise<PartHistory> {
-    if (!isListing(now)) return this.nothing(part, now.none, 'knowledge');
-    const corpus = await readCorpus(this.source, requests, part, now, kept?.records ?? new Map());
-    if (corpus.closed) return this.nothing(part, corpus.closed, 'knowledge');
-    for (const [path, record] of corpus.records) kept?.records.set(path, record);
-    // What was kept of a note that changed is of a version that is gone.
-    for (const path of corpus.unread.keys()) kept?.records.delete(path);
-    return knowledgeOf(part, now, corpus, today);
+    { from, to, today, maxFrames }: { from: string; to: string; today: string; maxFrames: number },
+  ): Promise<Read> {
+    const records = new Map(kept?.records);
+    const histories = await Promise.all(
+      loading.map(async ({ part, now }) => {
+        if (!isListing(now)) return nothing(part, now.none, 'knowledge');
+        const corpus = await readCorpus(this.source, requests, part, now, records);
+        if (corpus.closed) return nothing(part, corpus.closed, 'knowledge');
+        for (const [path, record] of corpus.records) records.set(noteKey(part.vault, path), record);
+        return knowledgeOf(part, now, corpus, today);
+      }),
+    );
+    const changes = histories.flatMap((h) => h.changes);
+    const days =
+      to > today
+        ? knownDays(from, to, today, changes, maxFrames)
+        : sampleDays(from, to, changes, maxFrames);
+    return { days, histories, held: { days: kept?.days ?? new Map(), records } };
   }
 
   private async effective(
-    { part, now, kept }: Loading,
-    days: readonly string[],
-    from: string,
+    loading: readonly Loading[],
+    kept: Held | null,
     requests: Requests,
-  ): Promise<PartHistory> {
-    if (!isListing(now)) return this.nothing(part, now.none, 'effective');
-    const before = undatedDay(now, from);
-    const wanted = [...new Set([before, days[0] ?? before, days.at(-1) ?? before, ...days])];
-    const answers = new Map<string, Listed>();
-    await Promise.all(
-      wanted.map(async (day) => {
-        const had = kept?.days.get(day);
-        // As far as the first listing went: past its end, a note would be new.
-        const most = listsAll(now) ? Infinity : now.notes.length;
-        const listed = had ?? (await listPart(this.source, requests, part, day, most));
-        answers.set(day, listed);
-        const complete =
-          isListing(listed) && listed.gaps.every((gap) => gap === 'cut' || gap === 'pages');
-        if (complete) kept?.days.set(day, listed);
-      }),
-    );
-    // The vault closed on the way: what was read before that is not shown either.
-    if ([...answers.values()].some((a) => !isListing(a) && a.none === 'access')) {
-      return this.nothing(part, 'access', 'effective');
-    }
-    const undated = undatedOf(answers.get(before));
-    return {
-      changes: now.ticks,
-      changesKnown: !now.gaps.includes('cut'),
-      frame: (day) => effectiveFrame(part, day, now, answers.get(day), undated),
-    };
-  }
-
-  /** A vault that no frame says anything of. */
-  private nothing(
-    part: Part,
-    gap: Parameters<typeof noneOf>[1],
-    time: HistoryRequest['time'],
-  ): PartHistory {
-    if (gap === 'access') {
-      for (const key of [...this.kept.keys()]) {
-        if (key.startsWith(`${part.vault}\n`)) this.kept.delete(key);
+    { from, to, maxFrames }: { from: string; to: string; maxFrames: number },
+  ): Promise<Read> {
+    const answers = new Map<string, Listed>(kept?.days);
+    const closed = new Set<Part>();
+    for (;;) {
+      const open = loading.flatMap(({ part, now }) =>
+        isListing(now) && !closed.has(part) ? [{ part, now, before: undatedDay(now, from) }] : [],
+      );
+      const ticks = open.flatMap(({ now }) => now.ticks);
+      const missing = (days: readonly string[]) =>
+        open.flatMap((o) =>
+          // Those that a comparison needs first, should the requests run out.
+          [...new Set([o.before, days[0] ?? to, days.at(-1) ?? to, ...days])]
+            .filter((day) => !answers.has(dayKey(o.part, day)))
+            .map((day) => ({ ...o, day })),
+        );
+      const costOf = (days: readonly string[]) =>
+        missing(days).reduce((sum, { now }) => sum + now.pages, 0);
+      // No more days than there are to show, or than could be asked for or are there.
+      let max = Math.min(maxFrames, new Set(ticks).size + 2, requests.left + answers.size + 2);
+      let days = sampleDays(from, to, ticks, max);
+      // Fewer frames, each of them whole, rather than more with holes in them.
+      while (max > 1 && costOf(days) > requests.left) {
+        max -= 1;
+        days = sampleDays(from, to, ticks, max);
       }
+      const closing = await Promise.all(
+        missing(days).map(async ({ part, now, day }) => {
+          // As far as the first listing went: past its end, a note would be new.
+          const most = listsAll(now) ? Infinity : now.notes.length;
+          const listed = await listPart(this.source, requests, part, day, most);
+          answers.set(dayKey(part, day), listed);
+          return !isListing(listed) && listed.none === 'access' ? [part] : [];
+        }),
+      );
+      // A vault closed on the way. What was read of it goes, and the days are chosen again
+      // without its own: which days those were is not for this viewer either.
+      if (closing.some((parts) => parts.length > 0)) {
+        for (const part of closing.flat()) closed.add(part);
+        continue;
+      }
+      const histories = loading.map(({ part, now }) => {
+        if (!isListing(now)) return nothing(part, now.none, 'effective');
+        if (closed.has(part)) return nothing(part, 'access', 'effective');
+        const before = undatedDay(now, from);
+        return effectiveOf(part, now, before, days, (day) => answers.get(dayKey(part, day)));
+      });
+      const whole = [...answers].flatMap(([key, listed]) =>
+        isListing(listed) && listsWhole(listed) ? [[key, listed] as const] : [],
+      );
+      return {
+        days,
+        histories,
+        held: { days: new Map(whole), records: kept?.records ?? new Map() },
+      };
     }
-    return {
-      changes: [],
-      changesKnown: false,
-      closed: true,
-      frame: () => noneOf(part, gap, null, time),
-    };
   }
 
-  /** What is kept for `part`, if its listing is still the one it was read under. */
-  private keptFor(part: Part, now: Listed): Kept | null {
-    const at = Date.now();
-    for (const [key, kept] of this.kept) if (at - kept.since >= KEEP_MS) this.kept.delete(key);
-    if (!isListing(now)) return null;
-    const key = `${part.vault}\n${part.folder ?? ''}`;
-    const print = JSON.stringify([now.total, now.gaps, now.ticks, now.notes, now.edges]);
-    const had = this.kept.get(key);
-    if (had?.print === print) return had;
-    const kept: Kept = { since: at, print, days: new Map(), records: new Map() };
-    this.kept.set(key, kept);
-    return kept;
+  /** What is kept, if the scope and all its listings are what it was read under. */
+  private keptFor(print: string | null): Kept | null {
+    if (!this.kept || this.kept.print !== print) return null;
+    return Date.now() - this.kept.since < KEEP_MS ? this.kept : null;
   }
+}
+
+/** What a load read: the days to show, each vault's history, and what may be kept. */
+interface Read {
+  days: string[];
+  histories: PartHistory[];
+  held: Held;
+}
+
+const dayKey = (part: Part, day: string) => `${part.vault}\n${day}`;
+
+/** Whether the server gave all that was asked of it. */
+const listsWhole = (listed: Listing) => listed.gaps.every((gap) => gap === 'pages');
+
+/**
+ * The scope and its listings as text. Null when one is missing, or lacks links or dates: an
+ * edit, or a vault that closed at the far end of a link, could then go unseen.
+ */
+function printOf(loading: readonly Loading[]): string | null {
+  const whole = loading.every(({ now }) => isListing(now) && listsWhole(now));
+  return whole ? JSON.stringify(loading) : null;
+}
+
+/** A vault that no frame says anything of. */
+function nothing(part: Part, gap: Gap, time: HistoryRequest['time']): PartHistory {
+  return {
+    changes: [],
+    changesKnown: false,
+    closed: true,
+    steady: false,
+    frame: () => noneOf(part, gap, null, time),
+  };
 }
 
 /** The day whose listing shows only links that no date put there. */
 function undatedDay(now: Listing, from: string): string {
   const first = now.ticks[0];
   return first === undefined || from < first ? from : dayBefore(first);
-}
-
-/** The requests that listing `days` of every vault still takes. */
-function costOf(loading: readonly Loading[], days: readonly string[], from: string): number {
-  let cost = 0;
-  for (const { now, kept } of loading) {
-    if (!isListing(now)) continue;
-    const wanted = new Set([undatedDay(now, from), ...days]);
-    for (const day of wanted) if (!kept?.days.has(day)) cost += now.pages;
-  }
-  return cost;
 }
 
 /** `sampleDays` up to today, and the end of the range, which has not come yet. */
