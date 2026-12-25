@@ -169,7 +169,7 @@ function Items({
               <Parted
                 items={item.cited}
                 size={CITED}
-                what={`the records of ${wordsOf?.(item.place) ?? item.place.note}`}
+                what={`the records of ${wordsOf?.(item.place) || item.place.note}`}
                 className="mt-1 list-disc space-y-1 pl-5 text-sm break-words text-fg-muted"
                 keyOf={(record) => JSON.stringify(record)}
               >

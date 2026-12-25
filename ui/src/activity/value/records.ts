@@ -140,6 +140,8 @@ export interface Line {
   /** The session that wrote it; undefined for a line no recorded write made. */
   session: string | undefined;
   when: Moment;
+  /** Activity gives the time of its write; else only the day of its stamp is known. */
+  exact: boolean;
 }
 
 /** `8c41d2e09a7b.3` → `8c41d2e09a7b`. */
@@ -219,6 +221,7 @@ export function linesOf(input: ValueInput): Lines {
         obs,
         session: sessionOf(obs.write_id),
         when,
+        exact: exact !== undefined,
       };
       // The same words written again to a note share an id: the first writing stands, by
       // the latest moment each can have been made.
@@ -241,8 +244,7 @@ export function linesOf(input: ValueInput): Lines {
 
 export function citeLine(role: Role, line: Line): Cited {
   const { write_id, written } = line.obs;
-  const exact = line.when.to - line.when.from < 1000 && Number.isFinite(line.when.from);
-  const t = exact ? new Date(line.when.from).toISOString() : written;
+  const t = line.exact ? new Date(line.when.from).toISOString() : written;
   return {
     kind: 'place',
     role,

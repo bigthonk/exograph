@@ -684,7 +684,7 @@ function avoided(ctx: Context, reuse: Value): Value {
         reasons,
       };
     }
-    why.push(...(blocked ?? []));
+    why.push(...(blocked ?? reasons));
   }
   if (!counterfactual) return unavailable('avoided', [...why, { kind: 'no-basis' }]);
   const { perReuse, sessions, validated } = counterfactual;

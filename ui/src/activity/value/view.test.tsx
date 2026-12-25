@@ -103,7 +103,10 @@ describe('the value view', () => {
     for (let i = 0; i < CITED + 1; i += 1) {
       calls.push(readCall(100 + i, 'note-00.md', { session: `session-${String(i)}` }));
     }
-    show(inputOf({ calls }));
+    // A caller may have no words for a note: its path names it then.
+    render(<ActivityValue input={inputOf({ calls })} wordsOf={() => ''} />, {
+      wrapper: MemoryRouter,
+    });
     const recalled = card('Memories recalled');
     await user.click(within(recalled).getByRole('button'));
     expect(within(recalled).getAllByRole('link')).toHaveLength(LISTED);

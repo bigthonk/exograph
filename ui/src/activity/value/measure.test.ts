@@ -32,7 +32,7 @@ import {
   written,
 } from './fixture';
 import { measureValue } from './measure';
-import { momentOfDay } from './records';
+import { citeLine, linesOf, momentOfDay } from './records';
 import type {
   Counterfactual,
   CrossAgentRecord,
@@ -530,6 +530,16 @@ describe('records that leave something open', () => {
     expect(short(input, 'reused')).toBe('complete 0/0');
   });
 
+  it('gives a day for a line whose time is not known, however short the time it leaves', () => {
+    // Read at the very start of the day in UTC+14.
+    const obs = byPerson(written(BERTH, `${S1}.1`, '2026-03-02T00:00:00Z'));
+    const line = linesOf({
+      ...HARBOR,
+      lines: { state: 'read', at: '2026-03-01T10:00:00.500Z', records: [obs] },
+    }).get(BERTH);
+    expect(line && citeLine('memory', line)).toMatchObject({ t: '2026-03-02' });
+  });
+
   it('keeps the exact time of a line that is there twice', () => {
     const first = written(BERTH, `${S1}.1`, '2026-03-04T08:00:00Z');
     const again = byPerson(written(BERTH, `${S3}.1`, '2026-03-04T20:00:00Z'));
@@ -845,6 +855,11 @@ describe('explanations avoided', () => {
     ]) {
       expect(kinds({ ...HARBOR, counterfactual: bad }, 'avoided')).toEqual(['bad-study']);
     }
+  });
+
+  it('says when confirmations were not read to the end', () => {
+    const cut = { state: 'read', since: SINCE, until: UNTIL, records: [], gaps: ['more'] } as const;
+    expect(kinds({ ...HARBOR, confirmations: cut }, 'avoided')).toEqual(['gap', 'no-basis']);
   });
 
   it('counts a person’s confirmation once for a memory and a session', () => {
