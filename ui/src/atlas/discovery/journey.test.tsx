@@ -554,7 +554,7 @@ describe('a source that changes on the way', () => {
     change(afterEdit);
     expect(drawn()).toEqual(['unconfirmed']);
     expect(status()).toMatch(/^Step 1 of 3\. Unconfirmed/);
-    expect(screen.getByText(/has changed since\. It is marked below/)).toBeVisible();
+    expect(screen.getByText(/has changed since\. Look for “Changed since”/)).toBeVisible();
     expect(screen.getByText(/Check that it still holds/)).toBeVisible();
     expect(store.read()).toEqual(camera);
   });
@@ -608,7 +608,7 @@ describe('as text', () => {
     render(<JourneyText suggestion={mixed} access={afterEdit} {...actions} />);
     const region = screen.getByRole('region', { name: 'A possible connection' });
     for (const words of [
-      'Written 2025-12-09',
+      'Written 2025-12-09 · Unchanged',
       'Written 2026-12-02',
       mixed.explanation,
       'Uncertainty is high.',
@@ -624,6 +624,14 @@ describe('as text', () => {
     expect(actions.onReview).toHaveBeenCalledExactlyOnceWith(mixed);
     press('Dismiss');
     expect(actions.onDismiss).toHaveBeenCalledExactlyOnceWith('mixed');
+  });
+
+  it('marks changed code with the words the notice points to', () => {
+    const loc = { repo: 'example.test/shop', path: 'pay.ts', commit: 'a'.repeat(40) };
+    const evidence = [{ loc, title: 'pay.ts', drift: 'gone' as const }];
+    render(<JourneyText suggestion={{ ...noPath, evidence }} access={access} {...actions} />);
+    expect(screen.getByText(/Look for “Changed since”/)).toBeVisible();
+    expect(screen.getByText('Changed since')).toBeVisible();
   });
 
   it('is the same for a hidden note between as for none', () => {

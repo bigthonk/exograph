@@ -277,7 +277,8 @@ export class JourneyPlayer {
       if (t >= 1) this.drawing = null;
       this.send(this.shot.camera, t);
     } else if (this.progress.playing) {
-      // Counted in frames shown, so the journey waits while the tab is in the background.
+      // A tab in the background draws no frames, so there the journey does not go on. Back in
+      // view, it takes at most one step at once.
       this.restSince ??= now;
       if (now - this.restSince >= REST_MS) {
         if (this.progress.step >= this.script.steps - 1) this.set({ playing: false });

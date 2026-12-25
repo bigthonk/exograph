@@ -79,11 +79,8 @@ function Evidence({
             {item.title} · <span className="font-mono text-mono">{locatorText(item)}</span>
           </span>
           <span className="flex flex-wrap items-center gap-2">
-            {item.drift ? (
-              <DriftChip drift={item.drift} compact />
-            ) : (
-              <StateNote state={item.state} />
-            )}
+            {item.drift ? <DriftChip drift={item.drift} compact /> : null}
+            {item.drift && item.state !== 'changed' ? null : <StateNote state={item.state} />}
             <button
               type="button"
               aria-label={`Inspect evidence: ${item.title}`}
@@ -119,8 +116,7 @@ function Idea({
         <span className="font-medium text-fg">{idea.title}</span>
         {idea.text ? <span className="text-fg">{idea.text}</span> : null}
         <span className="flex flex-wrap items-center gap-x-2 text-fg-muted">
-          {dateText(idea)}
-          <StateNote state={state} />
+          {dateText(idea)} · <StateNote state={state} />
           <button
             type="button"
             aria-label={`Inspect note: ${idea.title}`}
@@ -192,7 +188,7 @@ export function JourneyDetails({
       <p className="text-fg-muted">{uncertaintyText(suggestion)}</p>
       {hasChanged(route) ? (
         <p className="rounded-md bg-warning-soft p-2 text-warning">
-          Something this suggestion was made from has changed since. It is marked below.
+          Something this suggestion was made from has changed since. Look for “Changed since”.
         </p>
       ) : null}
       <Evidence items={route.evidence} onInspect={onInspect} />
