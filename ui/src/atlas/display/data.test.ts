@@ -81,7 +81,7 @@ describe('a picture', () => {
       ],
     });
     expect([...picture.dots.keys()]).toEqual(['a', 'b']);
-    expect(picture.links).toHaveLength(1);
+    expect(picture.links.size).toBe(1);
   });
 
   it.each([
@@ -140,7 +140,10 @@ describe('the wallpaper', () => {
     const revoke = vi.fn();
     vi.stubGlobal(
       'URL',
-      Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: revoke }),
+      class extends URL {
+        static override createObjectURL = () => 'blob:x';
+        static override revokeObjectURL = revoke;
+      },
     );
     const names: string[] = [];
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (

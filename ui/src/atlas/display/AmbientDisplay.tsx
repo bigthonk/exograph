@@ -156,29 +156,41 @@ export function AmbientDisplay({
     }
   };
 
-  // Controls step aside when nobody has moved or typed for a while, unless the keyboard's
-  // focus is on one of them.
+  // Controls step aside when nobody has moved or typed for a while. One the keyboard went to
+  // keeps them; one that was pressed by hand gives the focus up, so that no key can reach a
+  // control that cannot be seen.
   const wakeControls = useRef(() => {});
   useEffect(() => {
     let timer = 0;
     let typed = false;
     const hide = () => {
       timer = 0;
-      if (typed && bar.current?.contains(document.activeElement)) return;
+      if (bar.current?.contains(document.activeElement)) {
+        if (typed) return;
+        root.current?.focus({ preventScroll: true });
+      }
       setControls(false);
     };
     const seen = (event?: Event) => {
-      if (event) typed = event.type === 'keydown';
+      // A pointer that only moves leaves the focus where the keyboard put it.
+      if (event && event.type !== 'pointermove') typed = event.type === 'keydown';
       window.clearTimeout(timer);
+      timer = 0;
+      if (document.visibilityState === 'hidden') return;
       setControls(true);
       timer = window.setTimeout(hide, CONTROLS_MS);
+    };
+    const visibility = () => {
+      seen();
     };
     wakeControls.current = seen;
     const kinds = ['pointermove', 'pointerdown', 'keydown'] as const;
     for (const kind of kinds) window.addEventListener(kind, seen, true);
+    document.addEventListener('visibilitychange', visibility);
     seen();
     return () => {
       window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visibility);
       for (const kind of kinds) window.removeEventListener(kind, seen, true);
     };
   }, []);
@@ -186,6 +198,12 @@ export function AmbientDisplay({
   const onKey = (event: KeyboardEvent) => {
     // The page behind hears nothing while the display is up.
     event.stopPropagation();
+    // A held Enter presses a button again and again, and by then it may be another button:
+    // Uncover takes the focus from Cover.
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === 'Tab') {
       const stops = [...(root.current?.querySelectorAll<HTMLElement>('button') ?? [])];
       const first = stops[0];
@@ -293,7 +311,10 @@ export function AmbientDisplay({
               {full ? 'Leave full screen' : 'Full screen'}
             </Button>
             {state.available ? (
+              // A button for each, not one that changes: a Space held on Hide while the
+              // session ends must not come up on Show.
               <Button
+                key={state.view}
                 onClick={() => {
                   if (isPrivate) engine.hidePrivate();
                   else engine.showPrivate();

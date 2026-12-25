@@ -8,7 +8,7 @@
 //   another viewer, closing) goes through `endPrivate`. It forgets the graph, repaints both
 //   canvases in the same call and aborts the source. The graph comes back only by asking.
 // - A frame or a timer is asked for only when something is due to change. Hidden, paused or
-//   covered, there is none.
+//   covered, there is none, and a hidden page paints nothing but that repaint.
 
 import type { Viewport } from '../camera';
 import { illustration, illustrationBeats } from './illustration';
@@ -21,7 +21,13 @@ import {
   type Ink,
   type Picture,
 } from './paint';
-import type { DisplayActivity, DisplaySink, DisplaySound, PrivateSource } from './types';
+import type {
+  DisplayActivity,
+  DisplayFrame,
+  DisplaySink,
+  DisplaySound,
+  PrivateSource,
+} from './types';
 
 /** Between two invented pulses of the illustration. */
 export const BEAT_MS = 6000;
@@ -37,6 +43,8 @@ const FRAME_MS = 50;
 export const PULSES_PER_SECOND = 3;
 /** Notes one call may light: a search can hit very many. */
 const NODES_PER_PULSE = 8;
+/** How far into a call's list of notes to look for them. */
+const NODES_LOOKED_AT = 200;
 
 /** Why the private view ended, when it was not the person who closed it. */
 export type Ended = 'away' | 'covered' | 'session' | 'failed';
@@ -74,6 +82,20 @@ export interface Surfaces {
   moving: HTMLCanvasElement;
 }
 
+/** The part of a call that `picture` can show, or null. What it lacks is never kept. */
+function shownIn(
+  { dots }: Picture,
+  { kind, nodes, from }: DisplayActivity,
+): DisplayActivity | null {
+  const lit: string[] = [];
+  for (let i = 0; i < Math.min(nodes.length, NODES_LOOKED_AT); i++) {
+    const id = nodes[i];
+    if (id !== undefined && dots.has(id) && lit.push(id) === NODES_PER_PULSE) break;
+  }
+  if (lit.length === 0) return null;
+  return { kind, nodes: lit, ...(from !== undefined && dots.has(from) ? { from } : {}) };
+}
+
 function motionReduced(): boolean {
   const choice = document.documentElement.dataset['motion'];
   if (choice !== undefined) return choice === 'reduce';
@@ -93,9 +115,12 @@ export class DisplayEngine {
   /** The open private view. A sink that belongs to another one is dead. */
   private session: AbortController | null = null;
 
-  /** What the lower canvas shows, and what takes its place at the next tick. */
+  /** What the lower canvas shows. */
   private picture: Picture | null = null;
-  private next: Picture | null = null;
+  /** The newest frame and when it came. It is worked out once, when it is needed. */
+  private next: { frame: DisplayFrame; at: number; picture?: Picture } | null = null;
+  /** The size or the colours changed while the page was hidden. */
+  private stale = false;
   private pulses: Array<{ activity: DisplayActivity; start: number }> = [];
   private recent: number[] = [];
   private beat: () => DisplayActivity = illustrationBeats();
@@ -131,14 +156,14 @@ export class DisplayEngine {
     };
     const visibility = () => {
       if (document.visibilityState === 'hidden') this.endPrivate('away');
+      else if (this.stale) this.refresh();
       this.settle();
     };
     window.addEventListener('blur', away);
     window.addEventListener('pagehide', away);
     document.addEventListener('visibilitychange', visibility);
     const looks = new MutationObserver(() => {
-      this.ink = null;
-      this.paint();
+      this.refresh();
       this.settle();
     });
     looks.observe(document.documentElement, {
@@ -149,10 +174,10 @@ export class DisplayEngine {
       typeof ResizeObserver === 'undefined'
         ? null
         : new ResizeObserver(() => {
-            this.resize();
+            this.refresh();
           });
     sizes?.observe(surfaces.box);
-    this.resize();
+    this.refresh();
     this.settle();
     return () => {
       window.removeEventListener('blur', away);
@@ -180,7 +205,7 @@ export class DisplayEngine {
 
   setSound(sound: DisplaySound | null) {
     if (sound === this.sound) return;
-    this.silence();
+    if (this.state.sound) this.silence();
     this.sound = sound;
   }
 
@@ -203,7 +228,7 @@ export class DisplayEngine {
     const sink: DisplaySink = {
       frame: (frame) => {
         if (!open()) return;
-        this.next = compose(frame);
+        this.next = { frame, at: Date.now() };
         this.settle();
       },
       activity: (activity) => {
@@ -226,16 +251,20 @@ export class DisplayEngine {
     this.endPrivate(null);
   }
 
-  /** The only way out of the private view. */
+  /**
+   * The only way out of the private view. The graph goes first, then the source, then the
+   * sound, so that nothing outside can fail in time to keep it on screen.
+   */
   private endPrivate(ended: Ended | null) {
     const session = this.session;
     if (!session) return;
     this.session = null;
-    this.silence();
     this.show(compose(illustration()));
-    this.set({ view: 'illustration', stream: null, notes: null, ended });
+    const sounding = this.state.sound;
+    this.set({ view: 'illustration', stream: null, notes: null, sound: false, ended });
     this.settle();
     session.abort();
+    if (sounding) this.silence();
   }
 
   cover() {
@@ -276,9 +305,12 @@ export class DisplayEngine {
   }
 
   private silence() {
-    if (!this.state.sound) return;
-    this.set({ sound: false });
-    this.sound?.stop();
+    if (this.state.sound) this.set({ sound: false });
+    try {
+      this.sound?.stop();
+    } catch {
+      // Its own fault, and there is nothing to add: the display asks it for no more.
+    }
   }
 
   // ---- the clock ----
@@ -346,10 +378,17 @@ export class DisplayEngine {
     this.lastTick = now;
     const { next, session } = this;
     if (next && session) {
+      const picture = this.latest();
       this.next = null;
-      this.picture = next;
+      this.picture = picture;
+      this.pulses = this.pulses.flatMap(({ activity, start }) => {
+        const left = picture && shownIn(picture, activity);
+        return left ? [{ activity: left, start }] : [];
+      });
       this.paintStill();
-      this.set({ notes: { drawn: next.dots.size, total: next.total, at: Date.now() } });
+      if (picture) {
+        this.set({ notes: { drawn: picture.dots.size, total: picture.total, at: next.at } });
+      }
     }
     const still = motionReduced();
     const lasts = still ? STILL_MS : PULSE_MS;
@@ -360,21 +399,30 @@ export class DisplayEngine {
     if (first) this.wake(still ? first.start + STILL_MS - now : 0);
   }
 
-  private pulse({ kind, nodes, from }: DisplayActivity) {
-    const known = (this.next ?? this.picture)?.dots;
-    if (!this.running || !known) return;
-    const lit = nodes.filter((id) => known.has(id)).slice(0, NODES_PER_PULSE);
-    if (lit.length === 0) return;
+  /** The picture of the newest frame, drawn yet or not. */
+  private latest(): Picture | null {
+    if (!this.next) return this.picture;
+    this.next.picture ??= compose(this.next.frame);
+    return this.next.picture;
+  }
+
+  private pulse(activity: DisplayActivity) {
+    if (!this.running) return;
     const now = performance.now();
     this.recent = this.recent.filter((t) => now - t < 1000);
     if (this.recent.length >= PULSES_PER_SECOND) return;
+    const picture = this.latest();
+    const shown = picture && shownIn(picture, activity);
+    if (!shown) return;
     this.recent.push(now);
-    this.pulses.push({
-      activity: { kind, nodes: lit, ...(from === undefined ? {} : { from }) },
-      start: now,
-    });
-    if (this.state.sound) this.sound?.play(kind);
+    this.pulses.push({ activity: shown, start: now });
     this.wake();
+    if (!this.state.sound) return;
+    try {
+      this.sound?.play(shown.kind);
+    } catch {
+      this.silence();
+    }
   }
 
   // ---- painting ----
@@ -387,9 +435,13 @@ export class DisplayEngine {
     this.paint();
   }
 
-  private resize() {
+  /** Takes the page's present size and colours, once somebody can see them. */
+  private refresh() {
     const { surfaces } = this;
     if (!surfaces) return;
+    this.stale = document.visibilityState === 'hidden';
+    if (this.stale) return;
+    this.ink = null;
     this.view = { width: surfaces.box.clientWidth, height: surfaces.box.clientHeight };
     this.scale = pixelScale(this.view);
     for (const canvas of [surfaces.still, surfaces.moving]) {

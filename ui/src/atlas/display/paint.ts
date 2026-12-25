@@ -18,19 +18,14 @@ type Dot = Pick<DisplayNode, 'x' | 'y' | 'r'>;
 /** A frame checked and cut to what is drawn. */
 export interface Picture {
   dots: ReadonlyMap<string, Dot>;
-  links: ReadonlyArray<readonly [Dot, Dot]>;
-  /** The links drawn, by the ids of their ends in either order. */
-  joined: ReadonlySet<string>;
+  /** By the ids of their ends in either order. The ends keep the frame's own order. */
+  links: ReadonlyMap<string, readonly [Dot, Dot]>;
   bounds: Bounds;
   /** How many notes the frame had, drawn or not. */
   total: number;
 }
 
 const pair = (a: string, b: string) => JSON.stringify(a < b ? [a, b] : [b, a]);
-
-export function linked(picture: Picture, a: string, b: string): boolean {
-  return picture.joined.has(pair(a, b));
-}
 
 export function compose(frame: DisplayFrame): Picture {
   const dots = new Map<string, Dot>();
@@ -44,22 +39,18 @@ export function compose(frame: DisplayFrame): Picture {
     bounds.maxX = Math.max(bounds.maxX, x + r);
     bounds.maxY = Math.max(bounds.maxY, y + r);
   }
-  const links: Array<readonly [Dot, Dot]> = [];
-  const joined = new Set<string>();
+  const links = new Map<string, readonly [Dot, Dot]>();
   for (const { from, to } of frame.links) {
-    if (links.length >= MAX_LINKS) break;
+    if (links.size >= MAX_LINKS) break;
     const a = dots.get(from);
     const b = dots.get(to);
     if (!a || !b || a === b) continue;
     const key = pair(from, to);
-    if (joined.has(key)) continue;
-    joined.add(key);
-    links.push([a, b]);
+    if (!links.has(key)) links.set(key, [a, b]);
   }
   return {
     dots,
     links,
-    joined,
     bounds: dots.size > 0 ? bounds : { minX: 0, minY: 0, maxX: 0, maxY: 0 },
     total: frame.nodes.length,
   };
@@ -123,7 +114,7 @@ export function paintPicture(
   const camera = fit(picture, view);
   const at = (p: Point) => worldToScreen(camera, view, p.x, p.y);
   ctx.beginPath();
-  for (const [from, to] of picture.links) {
+  for (const [from, to] of picture.links.values()) {
     const a = at(from);
     const b = at(to);
     const c = bend(a, b);
@@ -168,24 +159,26 @@ export function paintPulses(
   const camera = fit(picture, view);
   ctx.strokeStyle = ink;
   for (const { activity, progress } of pulses) {
-    const from = activity.from === undefined ? undefined : picture.dots.get(activity.from);
     for (const id of activity.nodes) {
       const dot = picture.dots.get(id);
       if (!dot) continue;
       const p = worldToScreen(camera, view, dot.x, dot.y);
       const r = Math.max(1.2, dot.r * camera.zoom);
       // Only along a link the frame has: a call that touched two notes does not join them.
-      const start =
-        from && activity.from !== undefined && linked(picture, activity.from, id)
-          ? worldToScreen(camera, view, from.x, from.y)
-          : null;
-      if (start) {
+      const link =
+        activity.from === undefined ? undefined : picture.links.get(pair(activity.from, id));
+      if (link) {
+        const [a, b] = link.map((end) => worldToScreen(camera, view, end.x, end.y)) as [
+          Point,
+          Point,
+        ];
+        const start = link[1] === dot ? a : b;
         const reach = progress === null ? 1 : Math.min(1, progress * 2);
-        // The link's own arc, cut at `reach` (de Casteljau).
-        const c = bend(start, p);
-        const mix = (a: Point, b: Point) => ({
-          x: a.x + (b.x - a.x) * reach,
-          y: a.y + (b.y - a.y) * reach,
+        // The link's own arc whichever way it is run, cut at `reach` (de Casteljau).
+        const c = bend(a, b);
+        const mix = (v: Point, w: Point) => ({
+          x: v.x + (w.x - v.x) * reach,
+          y: v.y + (w.y - v.y) * reach,
         });
         const c1 = mix(start, c);
         const head = mix(c1, mix(c, p));
@@ -196,7 +189,7 @@ export function paintPulses(
         ctx.quadraticCurveTo(c1.x, c1.y, head.x, head.y);
         ctx.stroke();
       }
-      const t = progress === null ? 0.25 : start ? Math.max(0, progress * 2 - 1) : progress;
+      const t = progress === null ? 0.25 : link ? Math.max(0, progress * 2 - 1) : progress;
       if (t === 0) continue;
       ctx.globalAlpha = progress === null ? 0.9 : 0.8 * (1 - t);
       ctx.lineWidth = activity.kind === 'write' ? 2.5 : 1.5;

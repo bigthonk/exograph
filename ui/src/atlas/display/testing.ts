@@ -8,8 +8,8 @@ import type { DisplayFrame, DisplaySink, PrivateSource } from './types';
 interface Paper {
   /** The circles on the canvas now: a full fill or clear takes the old ones away. */
   arcs: Array<{ x: number; y: number; r: number }>;
-  /** The curves on it now. */
-  curves: number;
+  /** The curves on it now: where each bends. */
+  curves: Array<{ x: number; y: number }>;
   /** How often it was painted afresh. */
   paints: number;
 }
@@ -19,7 +19,7 @@ export function paperCanvases() {
   const papers = new Map<HTMLCanvasElement, Paper>();
   const paper = (canvas: HTMLCanvasElement) => {
     let found = papers.get(canvas);
-    if (!found) papers.set(canvas, (found = { arcs: [], curves: 0, paints: 0 }));
+    if (!found) papers.set(canvas, (found = { arcs: [], curves: [], paints: 0 }));
     return found;
   };
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
@@ -28,7 +28,7 @@ export function paperCanvases() {
     const on = paper(this);
     const fresh = () => {
       on.arcs = [];
-      on.curves = 0;
+      on.curves = [];
       on.paints += 1;
     };
     const nothing = () => undefined;
@@ -41,7 +41,7 @@ export function paperCanvases() {
       fillRect: fresh,
       clearRect: fresh,
       arc: (x: number, y: number, r: number) => on.arcs.push({ x, y, r }),
-      quadraticCurveTo: () => (on.curves += 1),
+      quadraticCurveTo: (x: number, y: number) => on.curves.push({ x, y }),
     } as unknown as CanvasRenderingContext2D;
   });
   return { paper };

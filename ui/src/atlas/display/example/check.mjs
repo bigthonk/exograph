@@ -30,26 +30,32 @@ const check = (what, ok, detail = '') => {
 const vite = await createServer({
   root: ui,
   logLevel: 'error',
-  server: { port: 0, strictPort: false, hmr: false, watch: null },
+  // Nothing is edited while it runs (a null `watch` is lost when the settings are merged).
+  server: { port: 0, strictPort: false, hmr: false, watch: { ignored: ['**'] } },
 });
 await vite.listen();
 const origin = `http://localhost:${vite.httpServer.address().port}`;
 const example = `${origin}/src/atlas/display/example/`;
 const browser = await chromium.launch();
 
-/** Counts what the page asks the browser to run later. */
+/** Counts what runs later on the page, and what it paints. */
 function countWork() {
-  window.work = { frames: 0, timers: 0 };
+  window.work = { frames: 0, timers: 0, paints: 0 };
+  const count = (kind, run) =>
+    function (...args) {
+      window.work[kind] += 1;
+      return run.apply(this, args);
+    };
   const frame = window.requestAnimationFrame.bind(window);
-  window.requestAnimationFrame = (run) => {
-    window.work.frames += 1;
-    return frame(run);
-  };
-  const timeout = window.setTimeout.bind(window);
-  window.setTimeout = (run, ms, ...rest) => {
-    window.work.timers += 1;
-    return timeout(run, ms, ...rest);
-  };
+  window.requestAnimationFrame = (run) => frame(count('frames', run));
+  for (const name of ['setTimeout', 'setInterval']) {
+    const later = window[name].bind(window);
+    // All but the development server's own: its client pings the server every 30 seconds.
+    window[name] = (run, ms, ...rest) =>
+      later(new Error().stack.includes('/@vite/client') ? run : count('timers', run), ms, ...rest);
+  }
+  const canvas = CanvasRenderingContext2D.prototype;
+  for (const name of ['fillRect', 'clearRect']) canvas[name] = count('paints', canvas[name]);
 }
 
 async function visit({ open = true, ...options } = {}) {
@@ -69,11 +75,11 @@ async function visit({ open = true, ...options } = {}) {
   return { page, errors, press: (name) => page.getByRole('button', { name }).click() };
 }
 
-/** What the page does in `seconds`, once the controls have stepped aside. */
-async function measure(page) {
+/** What the page does in `seconds`, from now or once the controls have stepped aside. */
+async function measure(page, settle = 5000) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Performance.enable');
-  await new Promise((done) => setTimeout(done, 5000));
+  await new Promise((done) => setTimeout(done, settle));
   const read = async () => {
     await cdp.send('HeapProfiler.collectGarbage');
     const { metrics } = await cdp.send('Performance.getMetrics');
@@ -93,13 +99,14 @@ async function measure(page) {
   return {
     frames: (after.frames - before.frames) / seconds,
     timers: after.timers - before.timers,
+    paints: after.paints - before.paints,
     cpu: cpu * 100,
     heap: (after.heap - before.heap) / 1024,
     listeners: after.listeners - before.listeners,
   };
 }
 const told = (m) =>
-  `${m.frames.toFixed(1)} frames/s, ${m.timers} timers, main thread ${m.cpu.toFixed(2)}%, heap ${m.heap >= 0 ? '+' : ''}${m.heap.toFixed(0)} KiB in ${seconds} s`;
+  `${m.frames.toFixed(1)} frames/s, ${m.timers} timers, ${m.paints} paints, main thread ${m.cpu.toFixed(2)}%, heap ${m.heap >= 0 ? '+' : ''}${m.heap.toFixed(0)} KiB in ${seconds} s`;
 
 const hide = (page, hidden) =>
   page.evaluate((value) => {
@@ -133,8 +140,13 @@ const scenarios = {
     const { page, press } = await visit();
     await press('Show my graph');
     await hide(page, true);
-    const m = await measure(page);
-    check('hidden: no frame and no timer', m.frames === 0 && m.timers === 0, told(m));
+    // At once, so that a timer or a paint still on its way would count.
+    const measured = measure(page, 0);
+    await page.evaluate(() => {
+      document.documentElement.dataset.theme = 'dark';
+    });
+    const m = await measured;
+    check('hidden: no frame, timer or paint', m.frames + m.timers + m.paints === 0, told(m));
     const stats = await page.evaluate(() => window.ambientExample.stats());
     check('hidden: the private source is closed', !stats.open);
     await hide(page, false);
@@ -146,7 +158,7 @@ const scenarios = {
   async 'reduced motion'() {
     const { page } = await visit({ reducedMotion: 'reduce' });
     const m = await measure(page);
-    check('reduced motion: no frame and no timer', m.frames === 0 && m.timers === 0, told(m));
+    check('reduced motion: no frame, timer or paint', m.frames + m.timers + m.paints === 0, told(m)); // prettier-ignore
   },
 
   async 'privacy, recovery and files'() {
@@ -181,6 +193,23 @@ const scenarios = {
     await page.keyboard.press('Escape');
     check('cover: Escape leaves it on', await page.getByText('Display covered').isVisible());
     await press('Uncover');
+
+    // A held Enter covers once: its repeats do not press Uncover, which has the focus now.
+    await page.getByRole('button', { name: 'Cover' }).focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    check('held Enter: the cover stays', await page.getByText('Display covered').isVisible());
+    await press('Uncover');
+
+    // A Space that went down on Hide, and comes up after the session ended, shows nothing.
+    await press('Show my graph');
+    await page.getByRole('button', { name: 'Hide my graph' }).focus();
+    await page.keyboard.down('Space');
+    await page.evaluate(() => window.ambientExample.deny());
+    await page.getByRole('button', { name: 'Show my graph' }).waitFor();
+    await page.keyboard.up('Space');
+    await page.waitForTimeout(100);
+    check('held Space: the next viewer decides anew', !(await page.evaluate(() => window.ambientExample.stats().open))); // prettier-ignore
 
     await press('Full screen');
     await page.waitForFunction(() => document.fullscreenElement?.getAttribute('role') === 'dialog');

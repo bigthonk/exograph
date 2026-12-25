@@ -1,5 +1,6 @@
-// From what the Atlas already holds to what the display takes. Titles, paths, authors,
-// vault names, sources and repositories stay behind.
+// From what the Atlas already holds to what the display takes. Titles, authors, sources and
+// repositories stay behind. The ids are the Atlas's note keys, a vault and a path, so they
+// are private too: the display matches them in memory and never shows them.
 
 import type { AtlasPulse, FiringPlace } from '../firing';
 import { noteKey, type PlacedNote } from '../layout';

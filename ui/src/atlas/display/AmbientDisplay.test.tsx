@@ -158,6 +158,23 @@ describe('the cover', () => {
   });
 });
 
+describe('a held key', () => {
+  it('does not press Uncover after Cover, nor Show after Hide', () => {
+    const { driven } = openGraph();
+    const held = fireEvent.keyDown(button('Cover'), { key: 'Enter', repeat: true });
+    expect(held).toBe(false);
+    const hide = button('Hide my graph');
+    hide.focus();
+    act(() => {
+      driven.last.sink.status('denied');
+    });
+    // The button the key went down on is gone, and the focus is on no other button.
+    expect(hide.isConnected).toBe(false);
+    expect(button('Show my graph')).not.toBe(hide);
+    expect(screen.getByRole('dialog')).toHaveFocus();
+  });
+});
+
 describe('the keyboard', () => {
   it('closes on Escape and gives the focus back', () => {
     open();
@@ -238,6 +255,30 @@ describe('the controls', () => {
     wait();
     expect(button('Close')).toHaveFocus();
     expect(bar()).not.toHaveClass('opacity-0');
+    fireEvent.pointerMove(window);
+    wait();
+    expect(bar()).not.toHaveClass('opacity-0');
+    // Pressed by hand, it lets go of the focus before it goes.
+    fireEvent.pointerDown(button('Pause'));
+    button('Pause').focus();
+    wait();
+    expect(bar()).toHaveClass('opacity-0');
+    expect(screen.getByRole('dialog')).toHaveFocus();
+  });
+
+  it('leave no timer behind in a hidden tab', () => {
+    open();
+    act(() => {
+      page.hide();
+      // What React and the testing library queued for "now" is not the display's.
+      vi.advanceTimersByTime(1);
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => {
+      page.show();
+      vi.advanceTimersByTime(CONTROLS_MS + 10);
+    });
+    expect(bar()).toHaveClass('opacity-0');
   });
 });
 

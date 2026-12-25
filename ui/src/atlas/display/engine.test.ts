@@ -155,6 +155,29 @@ describe('hiding the private graph', () => {
     expect(engine.getState().view).toBe('private');
   });
 
+  it.each<[string, () => void]>([
+    ['blur', () => page.blur()],
+    ['the cover', () => engine.cover()],
+    ['a new viewer', () => engine.setSource(null)],
+  ])('is complete on %s even when the sound fails to stop', (_, leave) => {
+    const driven = openPrivate();
+    engine.setSound({
+      start: vi.fn(),
+      play: vi.fn(),
+      stop: () => {
+        // The graph and its source are gone before anything outside is asked.
+        expect(still().arcs).toHaveLength(INVENTED);
+        expect(driven.last.signal.aborted).toBe(true);
+        throw new Error('the sound is stuck');
+      },
+    });
+    engine.toggleSound();
+    expect(leave).not.toThrow();
+    expect(engine.getState()).toMatchObject({ view: 'illustration', sound: false });
+    expect(still().arcs).toHaveLength(INVENTED);
+    expect(driven.last.signal.aborted).toBe(true);
+  });
+
   it('says so when the source cannot be opened', () => {
     engine.setSource({
       viewer: 'person:alex',
@@ -185,16 +208,31 @@ describe('a lost stream', () => {
   });
 });
 
+describe('the time of a frame', () => {
+  it('is when it came, not when a paused display drew it', () => {
+    const { last } = openPrivate();
+    engine.togglePause();
+    vi.advanceTimersByTime(60_000);
+    const came = Date.now();
+    last.sink.frame({ ...FRAME, nodes: FRAME.nodes.slice(0, 3) });
+    last.sink.status('lost');
+    vi.advanceTimersByTime(HOUR);
+    engine.togglePause();
+    vi.advanceTimersByTime(100);
+    expect(engine.getState().notes).toEqual({ drawn: 3, total: 3, at: came });
+  });
+});
+
 describe('activity', () => {
   it('runs along a link the frame has, and draws none between other notes', () => {
     const { last } = openPrivate();
     last.sink.activity({ kind: 'traverse', from: 'secret-0', nodes: ['secret-1'] });
     vi.advanceTimersByTime(100);
-    expect(moving().curves).toBe(1);
+    expect(moving().curves).toHaveLength(1);
     vi.advanceTimersByTime(PULSE_MS + 100);
     last.sink.activity({ kind: 'traverse', from: 'secret-0', nodes: ['secret-4'] });
     vi.advanceTimersByTime(100);
-    expect(moving().curves).toBe(0);
+    expect(moving().curves).toHaveLength(0);
     expect(moving().arcs).toHaveLength(1);
   });
 
@@ -208,6 +246,57 @@ describe('activity', () => {
     vi.advanceTimersByTime(PULSE_MS);
     expect(moving().paints).toBe(paints);
     expect(sound.play).not.toHaveBeenCalled();
+  });
+
+  it('runs along the same arc whichever way the link is told', () => {
+    const { last } = openPrivate();
+    // At the end of its run the pulse has the whole arc, so the bends are the link's own.
+    const run = (from: string, to: string) => {
+      last.sink.activity({ kind: 'traverse', from, nodes: [to] });
+      // It sets out from the note it is said to come from.
+      vi.advanceTimersByTime(100);
+      const at = (id: string) => still().arcs[Number(id.slice(-1))]?.x ?? Number.NaN;
+      const near = moving().curves[0]?.x ?? Number.NaN;
+      expect(Math.abs(near - at(from))).toBeLessThan(Math.abs(near - at(to)));
+      vi.advanceTimersByTime(PULSE_MS * 0.7);
+      const [bend] = moving().curves;
+      vi.advanceTimersByTime(PULSE_MS);
+      return bend;
+    };
+    const drawn = still().curves[0];
+    expect(drawn).toBeDefined();
+    expect(run('secret-0', 'secret-1')).toEqual(drawn);
+    expect(run('secret-1', 'secret-0')).toEqual(drawn);
+  });
+
+  it('forgets what a frame lacked, and does not bring it back with a later one', () => {
+    const { last } = openPrivate();
+    const less = { nodes: FRAME.nodes.slice(1), links: FRAME.links.slice(1) };
+    last.sink.frame(less);
+    last.sink.activity({ kind: 'traverse', from: 'secret-0', nodes: ['secret-1'] });
+    last.sink.activity({ kind: 'read', nodes: ['secret-4'] });
+    vi.advanceTimersByTime(100);
+    expect(moving().curves).toHaveLength(0);
+    last.sink.frame({ ...FRAME, nodes: FRAME.nodes.slice(0, 4) });
+    vi.advanceTimersByTime(100);
+    last.sink.frame(FRAME);
+    vi.advanceTimersByTime(100);
+    // The origin was unknown when the call came, and the fourth note left in between.
+    expect(moving().curves).toHaveLength(0);
+    expect(moving().arcs).toHaveLength(1);
+  });
+
+  it('looks no further than it has to into a huge call', () => {
+    const { last } = openPrivate();
+    let read = 0;
+    const nodes = new Proxy(new Array<string>(100_000).fill('secret-1'), {
+      get: (list, name, self) => {
+        if (typeof name === 'string' && /^\d+$/.test(name)) read += 1;
+        return Reflect.get(list, name, self) as unknown;
+      },
+    });
+    for (let i = 0; i < 1000; i++) last.sink.activity({ kind: 'hit', nodes });
+    expect(read).toBe(8 * PULSES_PER_SECOND);
   });
 
   it('drops a pulse whose note has left the frame', () => {
@@ -335,6 +424,17 @@ describe('a long session', () => {
     expect(moving().paints).toBeGreaterThan(hidden);
   });
 
+  it('paints nothing for a new theme while hidden, and has it once back', async () => {
+    page.hide();
+    const before = [still().paints, moving().paints];
+    document.documentElement.dataset['theme'] = 'dark';
+    await Promise.resolve();
+    expect([still().paints, moving().paints]).toEqual(before);
+    page.show();
+    expect(still().paints).toBe((before[0] ?? 0) + 1);
+    delete document.documentElement.dataset['theme'];
+  });
+
   it('drops what a burst has over the limit', () => {
     const { last } = openPrivate();
     const sound: DisplaySound = { start: vi.fn(), play: vi.fn(), stop: vi.fn() };
@@ -386,6 +486,6 @@ describe('a long session', () => {
     detach = engine.attach(surfaces);
     vi.advanceTimersByTime(BEAT_MS + 200);
     expect(still().arcs).toHaveLength(INVENTED);
-    expect(moving().curves).toBe(1);
+    expect(moving().curves).toHaveLength(1);
   });
 });
