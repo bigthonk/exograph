@@ -1,7 +1,7 @@
 // What stands in the timelapse's sheet (#696): the reader chooses a range of days, plays it,
 // stops on a change and opens the evidence behind it. Loaded when the sheet first opens.
 
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { useApi, useReadySession } from '../../app/session-context';
@@ -200,7 +200,8 @@ function Shown({
   onEvidence: (close: (() => void) | null) => void;
   onAgain: () => void;
 }) {
-  const { history, error, loading, closed, recheck } = useHistory(api, session, ask);
+  const { history, error, loading, closed, checking, recheck } = useHistory(api, session, ask);
+  const days = useKeptFocus(checking);
   if (closed.length > 0) {
     return (
       <p role="alert" className="text-md">
@@ -215,26 +216,51 @@ function Shown({
   const wait = retryAfter > 0 ? count(Math.ceil(retryAfter), 'second') : undefined;
   return (
     <>
-      <p role="status" className="text-fg-muted">
-        {of}, {shownText(history, ask)}
-        {wait === undefined ? '' : ` The server asked for time: choose Show again after ${wait}.`}
-      </p>
-      <Player
-        history={history}
-        onDay={onDay}
-        today={today}
-        onEvidence={onEvidence}
-        onRefused={recheck}
-      >
-        <div className="flex flex-col gap-1 text-fg-muted">
-          <p>{READINGS[history.time].says} All of it is read from the notes as they are today.</p>
-          {rangeNotes(history).map((note) => (
-            <p key={note}>{note}</p>
-          ))}
-        </div>
-      </Player>
+      {checking ? <LoadingState label="Asking what you may read" lines={4} /> : null}
+      {/* Out of sight and out of reach, but not gone: the reader's place is kept. */}
+      <div ref={days} hidden={checking} className={checking ? '' : 'flex flex-col gap-3'}>
+        <p role="status" className="text-fg-muted">
+          {of}, {shownText(history, ask)}
+          {wait === undefined ? '' : ` The server asked for time: choose Show again after ${wait}.`}
+        </p>
+        <Player
+          history={history}
+          onDay={onDay}
+          today={today}
+          onEvidence={onEvidence}
+          onRefused={recheck}
+        >
+          <div className="flex flex-col gap-1 text-fg-muted">
+            <p>{READINGS[history.time].says} All of it is read from the notes as they are today.</p>
+            {rangeNotes(history).map((note) => (
+              <p key={note}>{note}</p>
+            ))}
+          </div>
+        </Player>
+      </div>
     </>
   );
+}
+
+/** The focus goes back to where it was in the element once it is no longer `away`. */
+function useKeptFocus(away: boolean) {
+  const ref = useRef<HTMLDivElement>(null);
+  const last = useRef<Element | null>(null);
+  // While nothing is hidden: what is hidden has lost the focus by the time an effect runs.
+  useEffect(() => {
+    if (away) return;
+    const note = (event: FocusEvent) => {
+      last.current = event.target instanceof Element ? event.target : null;
+    };
+    const kept = last.current;
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (lost && kept instanceof HTMLElement && ref.current?.contains(kept)) kept.focus();
+    document.addEventListener('focusin', note);
+    return () => {
+      document.removeEventListener('focusin', note);
+    };
+  }, [away]);
+  return ref;
 }
 
 function shownText({ frames, changes, time }: GraphHistory, { from, to }: Ask): string {

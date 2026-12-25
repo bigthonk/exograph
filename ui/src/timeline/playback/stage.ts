@@ -13,6 +13,8 @@ import {
   type GraphHistory,
   type HistoryEdge,
   type HistoryFrame,
+  type HistoryNode,
+  type TimeMeaning,
 } from '../history';
 
 /** How long a day stays up, and how much of that its changes take to land. */
@@ -44,13 +46,17 @@ interface StageEdge {
   way: Way;
 }
 
-/** How much is known of what lies between two days. */
-export type Sure = 'whole' | 'part' | 'missing';
+/**
+ * How much is known of what lies between two days. `counts`: both are whole, but by effect a
+ * day has only counts, so a line may have given way to another like it.
+ */
+export type Sure = 'whole' | 'counts' | 'part' | 'missing';
 
-export function sureOf(before: HistoryFrame, after: HistoryFrame): Sure {
+export function sureOf(before: HistoryFrame, after: HistoryFrame, time: TimeMeaning): Sure {
   const states = [before.state, after.state];
   if (states.includes('missing')) return 'missing';
-  return states.includes('part') ? 'part' : 'whole';
+  if (states.includes('part')) return 'part';
+  return time === 'effective' ? 'counts' : 'whole';
 }
 
 export interface Step {
@@ -62,7 +68,12 @@ export interface Step {
   notes: readonly StageNote[];
   edges: readonly StageEdge[];
   /** Links that nothing dates: they may be younger than the day. */
-  undated: ReadonlyArray<{ from: Point; to: Point }>;
+  undated: ReadonlyArray<{ from: Point; to: Point; comes: boolean }>;
+  /**
+   * What each note is called, by id: those of this day and of earlier ones. Two of one title
+   * are told apart by their vault and path.
+   */
+  names: ReadonlyMap<string, string>;
   /** Notes of the day that the map has no place for. */
   unplaced: number;
 }
@@ -77,7 +88,7 @@ export interface Stage {
 /** What the map shows at one moment. */
 export interface Picture {
   frame: RecapFrame;
-  undated: Step['undated'];
+  undated: ReadonlyArray<{ from: Point; to: Point }>;
 }
 
 /** The bend of a link, as the Atlas and the recap draw one: to the right of its direction. */
@@ -88,10 +99,11 @@ function bend(a: Point, b: Point): Point {
   };
 }
 
-export function stageOf({ frames, places }: GraphHistory): Stage {
+export function stageOf({ frames, places, time }: GraphHistory): Stage {
   /** What came or changed in an earlier step. */
   const touched = new Set<string>();
   const drawn: Point[] = [];
+  const titled = new Map<string, HistoryNode>();
   const steps = frames.map((frame, i): Step => {
     const before = frames[i - 1];
     const changes = before ? compareFrames(before, frame) : null;
@@ -150,16 +162,35 @@ export function stageOf({ frames, places }: GraphHistory): Stage {
       const control = bend(pair.from, pair.to);
       edges.push({ id: edge.id, ...pair, control, tone: 'before', way: 'goes' });
     }
-    const undated = frame.undatedEdges.flatMap((edge) => ends(edge, here) ?? []);
+    const undated = frame.undatedEdges.flatMap((edge) => {
+      const pair = ends(edge, here);
+      const { note, vault = edge.from.vault } = edge.to;
+      const comes =
+        came.has(noteKey(edge.from.vault, edge.from.note)) ||
+        (note !== undefined && came.has(noteKey(vault, note)));
+      return pair ? [{ ...pair, comes }] : [];
+    });
+    for (const node of frame.nodes) titled.set(node.id, node);
     for (const id of [...came, ...changed]) touched.add(id);
-    const sure = before ? sureOf(before, frame) : 'whole';
-    return { frame, changes, sure, notes, edges, undated, unplaced };
+    const sure = before ? sureOf(before, frame, time) : 'whole';
+    return { frame, changes, sure, notes, edges, undated, unplaced, names: namesOf(titled) };
   });
   return {
     steps,
     duration: steps.length > 1 ? (steps.length - 1) * STEP_MS + LAND_MS : 0,
     bounds: boundsOf(drawn),
   };
+}
+
+function namesOf(nodes: ReadonlyMap<string, HistoryNode>): ReadonlyMap<string, string> {
+  const times = new Map<string, number>();
+  for (const { title } of nodes.values()) times.set(title, (times.get(title) ?? 0) + 1);
+  return new Map(
+    [...nodes].map(([id, { title, vault, path }]) => [
+      id,
+      (times.get(title) ?? 0) > 1 ? `${title} (${vault}, ${path})` : title,
+    ]),
+  );
 }
 
 function boundsOf(points: readonly Point[]): Bounds {
@@ -208,6 +239,7 @@ export function pictureAt(stage: Stage, ms: number, still: boolean): Picture {
           ? []
           : step.notes.flatMap(({ x, y, ring }) => (ring ? [{ x, y, progress: landed }] : [])),
     },
-    undated: step.undated,
+    // Not before both of its notes are there.
+    undated: step.undated.filter(({ comes }) => landed === 1 || !comes),
   };
 }

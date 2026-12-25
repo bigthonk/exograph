@@ -77,6 +77,7 @@ import {
   type Side,
   type WordPart,
 } from './model';
+import { rest } from './rest';
 
 /** The most lines one `read` gives (its schema's `max_lines` maximum), as the atlas asks. */
 const READ_MAX_LINES = 2000;
@@ -185,7 +186,7 @@ function useCovered() {
   useLayoutEffect(() => {
     const above = ref.current?.parentElement?.previousElementSibling;
     if (!(above instanceof HTMLElement)) return;
-    above.setAttribute('inert', '');
+    const wake = rest(above);
     const measure = () => {
       setRoom(above.clientHeight || null);
     };
@@ -194,7 +195,7 @@ function useCovered() {
     observer?.observe(above);
     return () => {
       observer?.disconnect();
-      above.removeAttribute('inert');
+      wake();
     };
   }, []);
   return { ref, room };

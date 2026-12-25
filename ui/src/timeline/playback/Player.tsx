@@ -151,11 +151,11 @@ function Days({
     if (since === 'first' && first && step && index > 1) {
       return {
         changes: compareFrames(first.frame, step.frame),
-        sure: sureOf(first.frame, step.frame),
+        sure: sureOf(first.frame, step.frame, history.time),
       };
     }
     return step ?? { changes: null, sure: 'missing' };
-  }, [since, first, step, index]);
+  }, [since, first, step, index, history.time]);
   const details = useRef<HTMLHeadingElement>(null);
   /** Counts the days chosen from the list below, each of which the focus follows. */
   const [chosen, setChosen] = useState(0);
@@ -350,9 +350,8 @@ function Changed({
       : [firstNotes(frame), frame.edges.map((edge) => ({ edge, says: '' }))];
   }, [changes, step]);
   if (!step) return null;
-  const { frame } = step;
+  const { frame, names } = step;
   const skipped = since === 'first' && index > 1 ? null : skippedText(frame, history.time);
-  const titles = titlesOf(steps, index);
   return (
     <section
       aria-labelledby={heading}
@@ -403,7 +402,7 @@ function Changed({
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
               <p className="text-md font-medium text-fg">
-                {node.title}
+                {names.get(node.id)}
                 {tags.map((tag) => (
                   <span
                     key={tag}
@@ -417,9 +416,10 @@ function Changed({
             </div>
             <Button
               className="h-7 shrink-0 text-sm"
-              aria-label={`Evidence: ${node.title}`}
+              aria-label={`Evidence: ${names.get(node.id) ?? ''}`}
               onClick={(event) => {
-                const { vault, path, title } = node;
+                const { vault, path, id } = node;
+                const title = names.get(id) ?? node.title;
                 onEvidence({ vault, path, title }, frame.day, event.currentTarget);
               }}
             >
@@ -436,7 +436,7 @@ function Changed({
       >
         {({ edge, says }) => (
           <p className="text-fg-muted">
-            {linkText(edge, titles)}
+            {linkText(edge, names)}
             {says ? `, ${says}` : ''}
           </p>
         )}
@@ -447,7 +447,7 @@ function Changed({
         more={(n) => `Show ${count(n, 'more link')} with no date`}
         keyOf={({ id }) => id}
       >
-        {(edge) => <p className="text-fg-muted">{linkText(edge, titles)}, no date</p>}
+        {(edge) => <p className="text-fg-muted">{linkText(edge, names)}, no date</p>}
       </Some>
       {onDay && frame.state !== 'missing' ? (
         <p>
@@ -462,13 +462,6 @@ function Changed({
         </p>
       ) : null}
     </section>
-  );
-}
-
-/** Titles of the notes that the days up to `index` show. A later one is nobody's to see yet. */
-function titlesOf(steps: readonly Step[], index: number): ReadonlyMap<string, string> {
-  return new Map(
-    steps.slice(0, index + 1).flatMap(({ frame }) => frame.nodes.map((n) => [n.id, n.title])),
   );
 }
 
@@ -547,8 +540,10 @@ const EveryDay = memo(function EveryDay({
         Every day in words
       </h2>
       <ol className="flex flex-col gap-3">
-        {steps.map(({ frame, changes, sure }, i) => {
-          const names = changes ? changedNotes(changes, frame).map(({ node }) => node.title) : [];
+        {steps.map(({ frame, changes, sure, names: called }, i) => {
+          const names = changes
+            ? changedNotes(changes, frame).map(({ node }) => called.get(node.id))
+            : [];
           const rest = names.length - NAMES;
           return (
             <li key={frame.day} className="flex items-start gap-3">

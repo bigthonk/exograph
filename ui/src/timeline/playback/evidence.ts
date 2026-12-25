@@ -9,6 +9,8 @@ import type { Reflections } from '../reflections';
 
 /** The most lines one `read` gives. */
 const MAX_LINES = 2000;
+/** What the server answers for a vault or a note that the viewer cannot read. */
+const REFUSED: ReadonlySet<number> = new Set([403, 404]);
 /** The most links asked for. */
 const MAX_LINKS = 200;
 /** The most other notes read for one note. */
@@ -41,7 +43,7 @@ function pathOf(read: ReadResult): string | undefined {
  * Reads `note`, then the notes that replace a line of it, and those linked with it either way
  * as the vault is now: an outcome points at its prediction, and not the other way round.
  * Rejects when the note itself cannot be read, when `signal` stops, and when the viewer is
- * signed out. Another call that fails is counted. `onRefused` hears of each failure at once,
+ * signed out. Another call that fails is counted. `onRefused` hears of each refusal at once,
  * also when nobody waits for the rest: it may be the first sign that the vault closed.
  */
 export async function readEvidence(
@@ -52,7 +54,8 @@ export async function readEvidence(
 ): Promise<Evidence> {
   const { vault } = note;
   const heard = (error: unknown) => {
-    if (!signal.aborted) onRefused();
+    // Also when the reader has left: a call that was only called off gives no such answer.
+    if (error instanceof ApiError && REFUSED.has(error.status)) onRefused();
     throw error;
   };
   /** Null for a call the evidence can do without. */

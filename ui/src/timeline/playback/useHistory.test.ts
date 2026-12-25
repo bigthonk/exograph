@@ -40,10 +40,11 @@ function setup() {
       }),
   } as unknown as ApiClient;
   const first = ask('2026-02-01');
-  const hook = renderHook(({ of }: { of: Ask }) => useHistory(api, SIGNED, of), {
-    initialProps: { of: first },
+  type Props = { of: Ask; session?: Session };
+  const hook = renderHook(({ of, session = SIGNED }: Props) => useHistory(api, session, of), {
+    initialProps: { of: first } as Props,
   });
-  return { looks, ...hook };
+  return { looks, first, ...hook };
 }
 type Setup = ReturnType<typeof setup>;
 
@@ -140,4 +141,29 @@ it('takes the days away when a refusal cannot be explained, but not after a plai
   await refuse(looks, 2);
   expect(result.current.history).toBeUndefined();
   expect(result.current.error?.message).toBe('no answer');
+});
+
+it('holds the days back from a refusal until the server has said what may be read', async () => {
+  const { looks, result } = await shown();
+  act(() => {
+    result.current.recheck();
+    result.current.recheck();
+  });
+  expect(result.current.checking).toBe(true);
+  // The first answer may be older than the second refusal.
+  await settle(looks, 1, OPEN);
+  expect(result.current.checking).toBe(true);
+  await settle(looks, 2, OPEN);
+  expect(result.current.checking).toBe(false);
+  expect(result.current.history).toBeDefined();
+});
+
+it('takes no answer to an earlier sign-in for a later one', async () => {
+  const { looks, result, rerender, first } = await shown();
+  rerender({ of: first, session: { ...SIGNED } });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  expect(looks).toHaveLength(2);
+  expect(result.current).toMatchObject({ history: undefined, loading: true });
+  await settle(looks, 1, SHUT);
+  expect(result.current).toMatchObject({ history: undefined, closed: [HARBOR] });
 });

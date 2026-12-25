@@ -16,6 +16,7 @@ import {
 import { Button } from '../../components/Button';
 import { LoadingState } from '../../components/states';
 import { useOverlay } from '../../keyboard/useOverlay';
+import { rest } from '../rest';
 import type { TimelapseSwitch } from './useTimelapse';
 
 const Timelapse = lazy(() => import('./Timelapse').then((m) => ({ default: m.Timelapse })));
@@ -56,8 +57,7 @@ function useCover() {
     const bar = ref.current?.parentElement;
     const above = bar?.previousElementSibling;
     if (!bar || !(above instanceof HTMLElement)) return;
-    const rested = around(bar);
-    for (const element of rested) element.setAttribute('inert', '');
+    const wake = around(bar).map(rest);
     const measure = () => {
       setHeight(above.clientHeight + bar.clientHeight || null);
     };
@@ -67,7 +67,7 @@ function useCover() {
     observer?.observe(bar);
     return () => {
       observer?.disconnect();
-      for (const element of rested) element.removeAttribute('inert');
+      for (const up of wake) up();
     };
   }, []);
   return { ref, height };
@@ -77,7 +77,7 @@ function useCover() {
 function around(element: HTMLElement): Element[] {
   const found: Element[] = [];
   const add = (other: Element) => {
-    if (other.tagName === 'H1' || other.hasAttribute('inert')) return;
+    if (other.tagName === 'H1') return;
     if (other.querySelector('h1')) [...other.children].forEach(add);
     else found.push(other);
   };

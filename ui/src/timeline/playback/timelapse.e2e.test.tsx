@@ -184,6 +184,22 @@ describe('the original viewpoint', () => {
     expect(router.state.location.search).toBe(search);
   });
 
+  it('keeps the map at rest when the comparison under it goes', async () => {
+    const { user, router } = setup(HARBOR_VAULTS, `${PLACE}&compare=open`);
+    const comparison = await screen.findByRole('region', { name: /^Before and after/ });
+    const map = comparison.parentElement?.previousElementSibling;
+    await open(user);
+    await router.navigate(PLACE, { replace: true });
+    await waitFor(() => {
+      expect(comparison).not.toBeInTheDocument();
+    });
+    expect(await sheet()).toBeVisible();
+    expect(map).toHaveAttribute('inert');
+    await user.keyboard('{Escape}');
+    await closed();
+    expect(map).not.toHaveAttribute('inert');
+  });
+
   it('drops a step of the scrubber that had not settled', async () => {
     const { user, router } = setup();
     const slider = await screen.findByRole('slider', { name: 'View the brain as of' });
@@ -406,7 +422,7 @@ describe('playing', () => {
     const said = () =>
       screen.getAllByRole('status').find((s) => s.textContent.startsWith('2026-06-01:'))
         ?.textContent;
-    expect(said()).toMatch(/No change\.$/);
+    expect(said()).toMatch(/No change in the counts\.$/);
     await user.selectOptions(
       screen.getByRole('combobox', { name: /^Compared with/ }),
       'the first day, 2026-02-10',
@@ -542,6 +558,38 @@ describe('what cannot be shown', () => {
     await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
     expect(await screen.findByText(/You can no longer read team\/harbor/)).toBeVisible();
     expect(within(await sheet()).queryByText(/Harbor refunds/)).toBeNull();
+  });
+
+  it('keeps the days out of reach while a refusal is looked into, and the place in them', async () => {
+    const { user, server, client } = setup();
+    await open(user);
+    await user.click(screen.getByRole('button', { name: 'Show 2026-02-16' }));
+    let answer: () => void = () => undefined;
+    const session = client.session.bind(client);
+    client.session = () =>
+      new Promise((resolve, reject) => {
+        answer = () => {
+          session().then(resolve, reject);
+        };
+      });
+    // One note is gone, and the vault is still open.
+    server.onCall = (call) => {
+      if (call.route === 'read' && call.args.note === SHIPPING) {
+        throw new ApiError(404, 'not_found', 'none');
+      }
+    };
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    expect(await screen.findByText('Asking what you may read')).toBeInTheDocument();
+    expect(within(await sheet()).queryByRole('heading', { name: /Harbor refunds/ })).toBeNull();
+    screen.getByRole('button', { name: 'Close the timelapse' });
+    // jsdom does not take the focus from what is hidden, as a browser does.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    answer();
+    const heading = await screen.findByRole('heading', { name: 'Evidence: Harbor refunds' });
+    expect(heading).toHaveFocus();
+    expect(await screen.findByText(/1 linked note could not be read/)).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(await day()).toHaveTextContent('2026-02-16');
   });
 
   it('takes a closed vault from the days on screen, whichever question the news came for', async () => {

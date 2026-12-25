@@ -70,7 +70,11 @@ export function changesText({ nodes, edges }: FrameChanges, sure: Sure): string 
   const doubt = nodes.unknown.length + edges.unknown.length;
   if (parts.length === 0 && sure === 'missing') return 'What changed is not known';
   const known = parts.length === 0 ? 'No change that is known' : list(parts);
-  if (doubt === 0) return parts.length === 0 && sure === 'whole' ? 'No change' : known;
+  if (doubt === 0 && parts.length === 0) {
+    if (sure === 'whole') return 'No change';
+    if (sure === 'counts') return 'No change in the counts';
+  }
+  if (doubt === 0) return known;
   return `${known}. Whether ${count(doubt, 'more note or link', 'more notes or links')} came or went is not known`;
 }
 
@@ -249,7 +253,7 @@ export function changedLinks({ edges }: FrameChanges, frame: HistoryFrame): List
   ];
 }
 
-/** A link by its ends: the titles of the notes in `frame`, else the paths. */
+/** A link by its ends: the names of its notes, else the paths. */
 export function linkText(edge: HistoryEdge, titles: ReadonlyMap<string, string>): string {
   const from = titles.get(noteKey(edge.from.vault, edge.from.note)) ?? edge.from.note;
   const { note, vault = edge.from.vault, repo } = edge.to;

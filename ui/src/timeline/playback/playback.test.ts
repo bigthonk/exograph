@@ -109,6 +109,34 @@ describe('the stage', () => {
     expect(pictureAt(stage, 700, false)).toEqual(pictureAt(stage, 700, false));
   });
 
+  it('draws no link without a date before both of its notes', async () => {
+    const stage = stageOf(await load('effective'));
+    const at = stage.steps.findIndex(({ undated }) => undated.length > 0);
+    expect(stage.steps[at]?.undated.every(({ comes }) => comes)).toBe(true);
+    expect(pictureAt(stage, at * STEP_MS, false).undated).toEqual([]);
+    expect(pictureAt(stage, landedAt(at), false).undated).toHaveLength(
+      stage.steps[at]?.undated.length ?? 0,
+    );
+    // On the next day both are there from the start.
+    expect(pictureAt(stage, (at + 1) * STEP_MS, false).undated.length).toBeGreaterThan(0);
+  });
+
+  it('tells two notes of one title apart, from the day of the second', async () => {
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [{ path: 'plan.md', title: 'Plan', lines: [{ id: 'a', date: '2026-02-01' }] }],
+      'team/yard': [{ path: 'plan.md', title: 'Plan', lines: [{ id: 'b', date: '2026-03-01' }] }],
+    };
+    const { steps } = stageOf(await load('effective', vaults));
+    const called = (day: string) => [
+      ...(steps.find(({ frame }) => frame.day === day)?.names.values() ?? []),
+    ];
+    expect(called('2026-02-01')).toEqual(['Plan']);
+    expect(called('2026-03-01').sort()).toEqual([
+      'Plan (team/harbor, plan.md)',
+      'Plan (team/yard, plan.md)',
+    ]);
+  });
+
   it('starts and ends inside its days', async () => {
     const stage = stageOf(await load('effective'));
     const last = stage.steps.length - 1;
@@ -169,7 +197,7 @@ describe('the words', () => {
         '2026-02-01: 1 note. 1 note came.',
         '2026-03-01: 2 notes. 1 note came.',
         '2026-04-01: 1 note. 1 note has no line that counts any more.',
-        '2026-12-31: 1 note. No change.',
+        '2026-12-31: 1 note. No change in the counts.',
       ].map((line) => line.trim()),
     );
   });
@@ -216,6 +244,7 @@ describe('the words', () => {
     const none = { entered: [], ended: [], removed: [], unknown: [], changed: [] };
     const nothing = { before: '', after: '', ...step?.changes, nodes: none, edges: none };
     expect(changesText(nothing, 'whole')).toBe('No change');
+    expect(changesText(nothing, 'counts')).toBe('No change in the counts');
     expect(changesText(nothing, 'part')).toBe('No change that is known');
   });
 
@@ -463,10 +492,13 @@ describe('the evidence', () => {
 
   it('does without the links when they cannot be had, and says so', async () => {
     const refused = vi.fn();
-    const client = api(new ApiError(500, 'internal', 'no'));
-    const found = await readEvidence(client, note, signal, refused);
+    const broken = new ApiError(500, 'internal', 'no');
+    const found = await readEvidence(api(broken), note, signal, refused);
     expect(found).toMatchObject({ failed: 0, unsure: true });
     expect(found.reads).toHaveLength(2);
+    // A server in trouble has refused nothing.
+    expect(refused).not.toHaveBeenCalled();
+    await readEvidence(api(new ApiError(404, 'not_found', 'none')), note, signal, refused);
     expect(refused).toHaveBeenCalledTimes(1);
   });
 
@@ -480,6 +512,32 @@ describe('the evidence', () => {
           : (base.call as (t: string, a: unknown) => unknown)(tool, args)) as never,
     };
     void readEvidence(client, note, signal, refused);
+    await vi.waitFor(() => {
+      expect(refused).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('hears a refusal after the reader has left, and not its own calling off', async () => {
+    const refused = vi.fn();
+    const gone = new AbortController();
+    const late: Array<(error: unknown) => void> = [];
+    const base = api(linked(['one.md', 'two.md']));
+    const client = {
+      call: ((tool: string, args: { note: string }) =>
+        ['one.md', 'two.md'].includes(args.note)
+          ? new Promise((_, reject) => late.push(reject))
+          : (base.call as (t: string, a: unknown) => unknown)(tool, args)) as never,
+    };
+    const reading = readEvidence(client, note, gone.signal, refused).catch(() => undefined);
+    await vi.waitFor(() => {
+      expect(late).toHaveLength(2);
+    });
+    gone.abort();
+    late[0]?.(new DOMException('Aborted', 'AbortError'));
+    await Promise.resolve();
+    expect(refused).not.toHaveBeenCalled();
+    late[1]?.(new ApiError(404, 'not_found', 'none'));
+    await reading;
     await vi.waitFor(() => {
       expect(refused).toHaveBeenCalledTimes(1);
     });
