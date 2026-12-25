@@ -355,6 +355,7 @@ describe('a recap that could not be read whole', () => {
     visit(memory);
     await userEvent.click(await find('Read further'));
     await find('Mark as seen');
+    expect(screen.getByText(/^Not marked as seen yet/)).toHaveFocus();
     expect(screen.queryByRole('button', { name: 'Read further' })).not.toBeInTheDocument();
   });
 
@@ -392,12 +393,27 @@ describe('a recap that could not be read whole', () => {
     visit(memory, EVENING - 1000);
     expect(await screen.findByRole('alert')).toHaveTextContent('This browser’s clock is behind');
     expect(seenAt()).toBe(EVENING);
+    // A clock that ran ahead when the recap was marked leaves a way out.
+    await userEvent.click(button('Forget the last recap'));
+    expect(await screen.findByText(/^The 24 hours up to /)).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'While you were away' })).toHaveFocus();
+    expect(seenAt()).toBeNull();
+  });
+
+  it('gives the year of a last recap that is not of this one', async () => {
+    const memory = eveningMemory();
+    await sleep(memory);
+    visit(memory, MORNING + 30 * 86_400_000);
+    expect(await screen.findByText(/^From Dec 2\d, 2026, .* to Jan 24, \d\d:/)).toBeVisible();
   });
 });
 
 describe('access that is taken away', () => {
+  let last = MORNING;
   /** The window comes back to the front, which is a reason to look again. */
   const comeBack = () => {
+    // Later than any reading before it, in this test or another: the app spaces them apart.
+    vi.setSystemTime((last += 60_000));
     act(() => {
       window.dispatchEvent(new Event('focus'));
     });
@@ -427,6 +443,47 @@ describe('access that is taken away', () => {
     expect(counts()).toEqual(['Unknown', '5', 'Unknown', '2']);
     expect(screen.getByText(/^From .*, the last recap you marked as seen, to /)).toBeVisible();
     expect(seenAt()).toBe(EVENING);
+  });
+
+  it('drops the recap when a new reading finds the access changed, though the server then fails', async () => {
+    const memory = await withPrivate();
+    visit(memory);
+    await find('Mark as seen');
+    // The check at the press fails, the reading's own finds the change, and later ones fail.
+    let calls = 0;
+    memory.session = () =>
+      ++calls === 2
+        ? Promise.resolve({ ...ALICE, vaults: { read: [HARBOR], write: [] } })
+        : Promise.reject(new ApiError(503, 'network', 'busy'));
+    await userEvent.click(button('Read the recap again'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('What you can read changed');
+    expect(calls).toBe(3);
+    expect(text()).not.toMatch(/private thought|Private diary|diary\.md/);
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+  });
+
+  it('shows nothing to a tab whose viewer the server now says is somebody else', async () => {
+    const memory = await withPrivate();
+    visit(memory);
+    await find('Mark as seen');
+    memory.viewer = { ...ALICE, caller: { ...ALICE.caller, actor: 'person:bea' } };
+    comeBack();
+    expect(await screen.findByRole('alert')).toHaveTextContent('What you can read changed');
+    expect(text()).not.toMatch(/private thought|Private diary|diary\.md|Berth plan/);
+    // And when it is the same one again, so is the recap.
+    memory.viewer = ALICE;
+    await userEvent.click(button('Try again'));
+    await find('Mark as seen');
+    expect(text()).toContain('A private thought');
+  });
+
+  it('takes the same vaults in another order for the same access', async () => {
+    const memory = await withPrivate();
+    visit(memory);
+    const watch = await find('Watch your brain grow');
+    memory.viewer = { ...ALICE, vaults: { read: [PRIVATE, HARBOR], write: [PRIVATE] } };
+    await userEvent.click(watch);
+    expect(await find('Pause')).toBeVisible();
   });
 
   it('plays nothing before the server said that the access still stands', async () => {

@@ -60,9 +60,13 @@ When it refuses the entry, the mark holds for as long as the page and the card s
 
 The page asks `GET /api/session` again whenever the memory may have changed (a write in the
 live stream, the window coming back to the front). A replay starts only once the server has
-answered that the access is still the same. When the readable vaults changed, everything read before leaves the page at once, and it reads again from the
-same start. Until such a moment a page that is left open keeps what it shows, as every view
-does. A credential that is refused signs the tab out.
+answered that the access is still the same.
+
+When the readable vaults changed, everything read before leaves the page at once, and it
+reads again from the same start. It also leaves when a new reading finds the change itself,
+and when the server now names another viewer for this tab. Until such a moment a page that
+is left open keeps what it shows, as every view does. A credential that is refused signs the
+tab out.
 
 ## Try it
 

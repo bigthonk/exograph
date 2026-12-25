@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { ApiError } from '../../api/client';
 import type { Session } from '../../api/generated';
 import { useApi, useReadySession } from '../../app/session-context';
 import { quietFailure } from '../../live/changes';
@@ -37,7 +38,7 @@ export const isCut = ({ cut, caller, vaults }: Session) =>
   [cut, caller.cut, vaults.cut].includes(true);
 
 const accessOf = (session: Session) =>
-  JSON.stringify([viewerOf(session), session.vaults.read, isCut(session)]);
+  JSON.stringify([viewerOf(session), [...session.vaults.read].sort(), isCut(session)]);
 
 /** The viewer's access, asked for again whenever the memory may have changed. */
 function useAccess() {
@@ -51,9 +52,11 @@ function useAccess() {
   const ask = useCallback((): Promise<string | null> => {
     const turn = ++asked.current;
     return api.session().then(
-      (next) => {
-        // Another viewer's answer is for a tab that is signing in again.
-        if (viewerOf(next) !== viewerOf(tab)) return null;
+      (answer) => {
+        // The tab signed in as somebody else than the server now says: nothing here is
+        // theirs to see, until the page is loaded again.
+        const next =
+          viewerOf(answer) === viewerOf(tab) ? answer : { ...tab, vaults: { read: [], write: [] } };
         if (turn > landed.current.turn) {
           landed.current = { turn, access: accessOf(next) };
           setSession((now) => (accessOf(now) === accessOf(next) ? now : next));
@@ -104,7 +107,9 @@ export function useMorning(): Morning {
       (error: unknown) => {
         if (signal.aborted) return;
         setSettled({ request, error: error instanceof Error ? error : new Error(String(error)) });
-        // The reader refuses a reading when the access changed under it.
+        // The reader refuses a reading when the access changed under it. Then the one before
+        // goes as well, whether or not the server answers the next question.
+        if (!(error instanceof ApiError || error instanceof RangeError)) setGood(null);
         void askAccess();
       },
     );

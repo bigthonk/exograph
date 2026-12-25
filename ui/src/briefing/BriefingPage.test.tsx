@@ -46,8 +46,8 @@ function At() {
 function open(
   path: string = HERE,
   {
-    api = harborClient(),
     session = HARBOR.session,
+    api = harborClient({ session }),
     page = <BriefingPage />,
   }: { api?: ApiClient; session?: Session; page?: ReactElement } = {},
 ) {

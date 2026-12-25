@@ -27,14 +27,18 @@ import { forgetSeen, markSeen, useSeen, viewerOf } from './seen';
 import { isCut, type Morning } from './useMorning';
 
 /** The words around the dates are English, and so are these. */
-const DATE = new Intl.DateTimeFormat('en', {
+const TIME = {
   month: 'short',
   day: 'numeric',
   hour: '2-digit',
   minute: '2-digit',
   hourCycle: 'h23',
-});
-const when = (ms: number) => DATE.format(ms);
+} as const;
+const DATE = new Intl.DateTimeFormat('en', TIME);
+const DATE_OF_YEAR = new Intl.DateTimeFormat('en', { ...TIME, year: 'numeric' });
+/** With its year when that is not this one: the last recap may be long ago. */
+const when = (ms: number) =>
+  (new Date(ms).getFullYear() === new Date().getFullYear() ? DATE : DATE_OF_YEAR).format(ms);
 
 const plural = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
@@ -356,7 +360,14 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
               ))}
             </ul>
             {gaps.some(({ help }) => help === 'further') ? (
-              <Button className="mt-2" onClick={morning.readFurther}>
+              <Button
+                className="mt-2"
+                onClick={() => {
+                  // This button goes away once everything was read.
+                  said.current?.focus();
+                  morning.readFurther();
+                }}
+              >
                 Read further
               </Button>
             ) : null}
@@ -488,11 +499,13 @@ function Failure({
   error,
   cut,
   onRetry,
+  onForget,
 }: {
   error: Error;
   /** The server shortened what it said of the viewer. */
   cut: boolean;
   onRetry: () => void;
+  onForget: () => void;
 }) {
   if (error instanceof ApiError) return <ErrorState error={error} onRetry={onRetry} />;
   return (
@@ -502,14 +515,17 @@ function Failure({
     >
       <p>
         {error instanceof RangeError
-          ? 'This browser’s clock is behind the last recap you marked as seen. Check the clock, then read again.'
+          ? 'This browser’s clock is behind the last recap you marked as seen. Check the clock, then try again. If the clock was ahead when you marked it, forget that recap.'
           : cut
             ? 'The server shortened its answer on what you can read, so no recap can cover all of it.'
             : 'What you can read changed while the recap was read, so this reading was dropped.'}
       </p>
-      <Button className="mt-2" onClick={onRetry}>
-        Try again
-      </Button>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button onClick={onRetry}>Try again</Button>
+        {error instanceof RangeError ? (
+          <Button onClick={onForget}>Forget the last recap</Button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -517,18 +533,32 @@ function Failure({
 export function MorningRecap({ morning }: { morning: Morning }) {
   const heading = useId();
   const { reading, error, loading, reload } = morning;
+  const title = useRef<HTMLHeadingElement>(null);
+  // The failure goes away with its buttons, so the focus goes to the heading above it.
+  const retry = () => {
+    title.current?.focus();
+    reload();
+  };
   return (
     <section
       aria-labelledby={heading}
       data-morning-recap
       className="mb-8 rounded-lg border border-line bg-surface p-4 shadow-sm wrap-anywhere"
     >
-      <h2 id={heading} className="text-lg text-fg">
+      <h2 ref={title} id={heading} tabIndex={-1} className="text-lg text-fg">
         While you were away
       </h2>
       {error ? (
         <div className="mt-3">
-          <Failure error={error} cut={isCut(morning.session)} onRetry={reload} />
+          <Failure
+            error={error}
+            cut={isCut(morning.session)}
+            onRetry={retry}
+            onForget={() => {
+              forgetSeen(viewerOf(morning.session));
+              retry();
+            }}
+          />
         </div>
       ) : null}
       {reading ? (
