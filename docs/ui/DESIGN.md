@@ -1634,7 +1634,9 @@ gives it no time and no author. A write that was indexed after the last recap,
 though made before it, is listed as late and not counted.
 
 - "Watch your brain grow" plays the changes on the map (at most 15 seconds).
-  Then the button says "Replay", and "Skip the replay" closes it. With motion
+  Then the button says "Replay", and "Skip the replay" closes it. Both ways to
+  start it first move the page as far as it takes to see the whole picture and
+  the player's buttons, or the picture alone in a low window. With motion
   reduced it opens on the outcome and goes from burst to burst when asked.
 - Each line, new note and new connection has "Inspect source", which opens the
   Inspector on it.
