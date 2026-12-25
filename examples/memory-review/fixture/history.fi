@@ -1,0 +1,178 @@
+# A made-up print shop's order code in four commits, as a `git fast-import` stream.
+# Each commit is tagged with the name of its revision.
+#
+# 1. pinned: what the notes pin
+commit refs/heads/main
+mark :1
+author Noor <noor@example.test> 1788249600 +0000
+committer Noor <noor@example.test> 1788249600 +0000
+data <<END
+Take orders and export them
+END
+M 100644 inline orders.py
+data <<END
+"""Orders for the print shop."""
+
+
+def hold_hours(order):
+    return 24
+
+
+def refund_limit(order):
+    return 50
+
+
+def reminder_days(invoice):
+    return 14
+
+
+def pickup_days(order):
+    return 5
+
+
+def greeting(name):
+    return "Hello " + name
+END
+M 100644 inline exports.py
+data <<END
+"""Exports for the bookkeeper."""
+
+
+def columns():
+    return ["order", "total"]
+
+
+def separator():
+    return ","
+END
+
+reset refs/tags/pinned
+from :1
+
+# 2. busy: a higher refund limit, another pickup time, new names in the export, and two
+# lines on top of exports.py that move the rest down
+commit refs/heads/main
+mark :2
+author Kit <kit@example.test> 1791360000 +0000
+committer Kit <kit@example.test> 1791360000 +0000
+data <<END
+Raise the refund limit and rename the export
+END
+from :1
+M 100644 inline orders.py
+data <<END
+"""Orders for the print shop."""
+
+
+def hold_hours(order):
+    return 24
+
+
+def refund_limit(order):
+    return 80
+
+
+def reminder_days(invoice):
+    return 14
+
+
+def pickup_days(order):
+    return 7
+
+
+def greeting(name):
+    return "Hello " + name
+END
+M 100644 inline exports.py
+data <<END
+"""Exports for the bookkeeper."""
+
+ENCODING = "utf-8"
+
+
+def fields():
+    return ["order", "total", "currency"]
+
+
+def separator():
+    return ","
+END
+
+reset refs/tags/busy
+from :2
+
+# 3. unrelated: the greeting, which no decision pins
+commit refs/heads/main
+mark :3
+author Sam <sam@example.test> 1793520000 +0000
+committer Sam <sam@example.test> 1793520000 +0000
+data <<END
+Greet people by name
+END
+from :2
+M 100644 inline orders.py
+data <<END
+"""Orders for the print shop."""
+
+
+def hold_hours(order):
+    return 24
+
+
+def refund_limit(order):
+    return 80
+
+
+def reminder_days(invoice):
+    return 14
+
+
+def pickup_days(order):
+    return 7
+
+
+def greeting(name):
+    return "Good morning, " + name + "!"
+END
+
+reset refs/tags/unrelated
+from :3
+
+# 4. reworded: a docstring in a pinned function, which still returns 14
+commit refs/heads/main
+mark :4
+author Sam <sam@example.test> 1793606400 +0000
+committer Sam <sam@example.test> 1793606400 +0000
+data <<END
+Say what reminder_days counts
+END
+from :3
+M 100644 inline orders.py
+data <<END
+"""Orders for the print shop."""
+
+
+def hold_hours(order):
+    return 24
+
+
+def refund_limit(order):
+    return 80
+
+
+def reminder_days(invoice):
+    """Days between the invoice and the first reminder."""
+    return 14
+
+
+def pickup_days(order):
+    return 7
+
+
+def greeting(name):
+    return "Good morning, " + name + "!"
+END
+
+reset refs/tags/reworded
+from :4
+done

@@ -1,0 +1,702 @@
+"""List the decisions of a project that a person should look at again, the most pressing first.
+
+It only calls `search`, `links` and `status`. It never writes, and no finding says that a
+decision is wrong. README.md explains the order and the words.
+"""
+
+import argparse
+import datetime
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+BINARY = Path(__file__).resolve().parents[2] / "rattle/rust/target/debug/exograph"
+
+# The kinds of finding, the most pressing first. The order of the queue is this order.
+KINDS = {
+    "competing": "Statements that hold on the same day compete, so two readers can act differently.",
+    "pointer_missing": "A replacement or objection names a line that is not there, "
+                       "so the line it meant may still read as current.",
+    "source_missing": "A cited source is not in the vault.",
+    "code_unavailable": "The repository or commit of a code pin is not here, so nothing was compared.",
+    "code_gone": "The pinned file or symbol is not at the indexed head. It was renamed, moved or removed.",
+    "code_changed": "The pinned symbol has other text at the indexed head.",
+    "place_changed": "The pinned lines or file have other text at the indexed head. "
+                     "An edit elsewhere in the file can do that.",
+    "no_evidence": "The line cites no source and no code, and does not say who decided it.",
+}
+RANK = {kind: at for at, kind in enumerate(KINDS)}
+
+CLAIMS = ["decision", "supersedes", "contradiction"]
+PAGE = 100         # lines asked for in one search
+SCAN = 2000        # lines read of each of the two scans
+PER_ITEM = 10      # entries of any list inside one item
+TEXT = 400         # characters shown of a line
+CITED = 2000       # characters shown of an anchor or a source name
+MORE_REASONS = 20  # reasons for partial coverage that are listed
+
+
+class Failed(Exception):
+    """The server refused a call."""
+
+    def __init__(self, tool, error):
+        super().__init__(f'{tool}: {error["message"]}')
+        self.code = error["code"]
+
+
+def client(binary, root, who):
+    """Calls one tool in a process of its own and returns its answer."""
+    def call(tool, **params):
+        done = subprocess.run([binary, "call", "--root", root, *who, tool, json.dumps(params)],
+                              capture_output=True, encoding="utf-8")
+        if not done.stdout:
+            raise RuntimeError(done.stderr.strip() or f"{tool} returned no answer")
+        answer = json.loads(done.stdout)
+        if "error" in answer:
+            raise Failed(tool, answer["error"])
+        if done.returncode:
+            raise RuntimeError(done.stderr.strip() or f"{tool} failed")
+        return answer
+    return call
+
+
+def was_cut(value):
+    """The response cap can cut a nested list, even the anchors of one line."""
+    if isinstance(value, dict):
+        return value.get("cut") is True or any(map(was_cut, value.values()))
+    return isinstance(value, list) and any(map(was_cut, value))
+
+
+def first_day(date):
+    return date and (date + "-01-01"[len(date) - 4:] if len(date) < 10 else date)
+
+
+def key_of(loc):
+    return loc["vault"], loc["note"], loc["line_id"]
+
+
+def place_of(anchor):
+    """What an anchor pins, without the commit."""
+    return anchor.rsplit("@", 1)[0]
+
+
+class Coverage:
+    """What was read, and every reason why that may not be all."""
+
+    def __init__(self):
+        self.reasons, self.vaults, self.lines = set(), set(), 0
+
+    def partial(self, reason):
+        self.reasons.add(reason)
+
+
+def scan(call, coverage, what, kinds, vault, budget):
+    """Every line of these kinds that the caller may read, up to the budget."""
+    query = dict(query=".", mode="regex", scope=["notes"], kind=kinds, verbosity="detailed")
+    if vault:
+        query["vault"] = [vault]
+    hits, cursor, limit = [], None, PAGE
+    while True:
+        asked = min(limit, budget - len(hits))
+        try:
+            page = call("search", **query, limit=asked, **({"cursor": cursor} if cursor else {}))
+        except Failed as error:
+            if error.code != "cursor_expired":
+                raise
+            coverage.partial(f"the project changed while its {what} were read, so run this again")
+            return hits
+        if was_cut(page) and asked > 1:
+            limit = asked // 2     # the cursor would pass over what was cut
+            continue
+        limit = min(PAGE, limit * 2)
+        coverage.vaults.update(page.get("vaults", []))
+        for gap in ("partial", "skipped", "unindexed"):
+            if page.get(gap):
+                coverage.partial(f"the search of {what} was {gap}")
+        for hit in page["hits"]:
+            if hit.get("line"):
+                hits.append(hit)
+            else:
+                coverage.partial(f'{where(hit["loc"])} came without its details')
+        if was_cut(page):
+            for hit in page["hits"]:
+                coverage.partial(f'{where(hit["loc"])} is too long to be read whole')
+            if not page["hits"]:
+                coverage.partial(f"one of the {what} is too long to be read")
+        cursor = page.get("cursor")
+        if not page["more"]:
+            return hits
+        if not cursor or len(hits) >= budget or not page["hits"]:
+            coverage.partial(f"only the first {len(hits)} {what} were read (see --scan)")
+            return hits
+
+
+class Claim:
+    """One observation line, however often its note has it."""
+
+    def __init__(self, hit):
+        line = hit["line"]
+        self.key = key_of(line["loc"])
+        self.vault, self.note, self.id = self.key
+        self.numbers = {line["loc"]["lines"][0]}
+        self.text = (hit.get("text") or [""])[0]
+        self.category, self.provenance = line["category"], line["provenance"]
+        self.author = line["author"]
+        self.pointers = line["pointers"]
+        self.sources, self.anchors = line["sources"], line["anchors"]
+        self.unsourced = line.get("unsourced")
+        self.replaced_by = sorted({key_of(loc) for loc in line.get("superseded_by", [])})
+        valid = line.get("valid") or {}
+        self.start, self.end = first_day(valid.get("from")), first_day(valid.get("to"))
+        if self.start is None and self.category == "supersedes":
+            self.start = first_day(line.get("written"))   # as the server dates it (contract 4.4)
+        self.endorsed_by = []
+        self.replacements = []
+        self.state = None
+
+    @property
+    def order(self):
+        return self.vault, self.note, min(self.numbers), self.id
+
+    @property
+    def confirmed(self):
+        return self.provenance == "stated" or bool(self.endorsed_by)
+
+    def started(self, on):
+        return self.start is None or self.start <= on
+
+    def own_end(self):
+        """The end the line gives itself. The server also ends it with its first replacement."""
+        if self.end in {other.start for other in self.replacements}:
+            written = re.findall(r"@effective\[[0-9-]+,([0-9-]*)\)", self.text)
+            return self.end if written and first_day(written[-1]) == self.end else None
+        return self.end
+
+    def replaced_on(self, on):
+        """The replacements that have started. One without a date ends nothing."""
+        return [other for other in self.replacements if other.start and other.start <= on]
+
+    def loc(self):
+        numbers = sorted(self.numbers)
+        out = {"vault": self.vault, "note": self.note, "line": numbers[0], "line_id": self.id}
+        if numbers[1:]:
+            fill(out, "also_at", numbers[1:])
+        return out
+
+
+def fill(out, name, items):
+    """Puts a bounded list into `out`, and how many were left out."""
+    out[name] = items[:PER_ITEM]
+    if len(items) > PER_ITEM:
+        out[name + "_omitted"] = len(items) - PER_ITEM
+
+
+def claims_of(hits, coverage):
+    claims, checksums = {}, {}
+    for hit in hits:
+        loc = hit["line"]["loc"]
+        if checksums.setdefault((loc["vault"], loc["note"]), loc["checksum"]) != loc["checksum"]:
+            coverage.partial(f'{loc["vault"]}/{loc["note"]} changed while it was read, so run this again')
+        claim = Claim(hit)
+        if claim.key in claims:
+            claims[claim.key].numbers |= claim.numbers
+        else:
+            claims[claim.key] = claim
+    return claims
+
+
+def pointed_at(call, coverage, claim, kind, by_id):
+    """The scanned lines that this one points at. Notes can hold the same line, so where the
+    id alone does not tell them apart, the server's links do."""
+    out = set()
+    for pointer in claim.pointers:
+        if pointer["type"] != kind or not pointer["resolved"]:
+            continue
+        found = by_id.get((claim.vault, pointer["line_id"]), [])
+        if len(found) > 1:
+            try:
+                answer = call("links", vault=claim.vault, note=claim.note, line_id=claim.id,
+                              direction="out", kind=["relation"], limit=200)
+                named = {key_of(edge["to"]) for edge in answer["edges"]
+                         if edge["name"] == kind and "line_id" in edge["to"]}
+                if answer["more"] or was_cut(answer):
+                    raise Failed("links", {"code": "cut", "message": "more links than one answer holds"})
+                found = [key for key in found if key in named]
+            except Failed:
+                coverage.partial(f"the links of {where(claim.loc())} could not be read, "
+                                 "so every line it may mean is shown")
+        out.update(found)
+    return sorted(out)
+
+
+def replacements_first(claims):
+    """The claims, each after the lines that replace it, and these too. An id is a hash of the
+    line, pointers included, so no line replaces itself, however long the way round."""
+    entered, out = set(), []
+    for first in claims.values():
+        if first.key in entered:
+            continue
+        entered.add(first.key)
+        todo = [(first, iter(first.replacements))]
+        while todo:
+            claim, ahead = todo[-1]
+            other = next((other for other in ahead if other.key not in entered), None)
+            if other:
+                entered.add(other.key)
+                todo.append((other, iter(other.replacements)))
+            else:
+                out.append(claim)
+                todo.pop()
+    return out
+
+
+def settle(claims, on):
+    """Gives each claim its state on the day, by the rules of examples/current-answer."""
+    for claim in replacements_first(claims):
+        # A change that was itself replaced before its first day never took effect.
+        sure = [r for r in claim.replacements if r.start and r.confirmed and r.state != "withdrawn"]
+        begun = [r for r in claim.replaced_on(on) if r.state != "withdrawn"]
+        end = claim.own_end()
+        if claim.start and any(r.start < claim.start for r in sure):
+            claim.state = "withdrawn"
+        elif any(r.confirmed or r.state == "superseded" for r in begun):
+            claim.state = "superseded"
+        elif end and (end <= on or claim.start and end <= claim.start):
+            claim.state = "ended"
+        elif not claim.started(on):
+            claim.state = "upcoming"
+        else:
+            claim.state = "active"
+
+
+def endorses(line, on):
+    """A person stated this endorsement, and it holds on the day."""
+    return (line.provenance == "stated" and line.author["kind"] == "human"
+            and line.start is not None and line.start <= on
+            and not (line.end and line.end <= on) and not line.replaced_on(on))
+
+
+def in_force(claims, pointers, on):
+    """The pointers that say which statements compete on the day: those of the lines that have
+    started, then those of the lines these point at, and so on back. A change that is still to
+    come says nothing yet, unless a line that has started objects to it or replaces it."""
+    out, todo = [], [key for key, claim in claims.items() if claim.started(on)]
+    reached = set(todo)
+    while todo:
+        key = todo.pop()
+        for tie in pointers[key]:
+            if tie[1] == "contradicts" and claims[key].state == "ended":
+                continue       # an objection that is over
+            out.append(tie)
+            if tie[2] not in reached:
+                reached.add(tie[2])
+                todo.append(tie[2])
+    return out
+
+
+def groups_of(claims, edges):
+    """Sets of claims joined by the edges, each in the order of its lines."""
+    parent = {key: key for key in claims}
+
+    def top(key):
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    for one, other in edges:
+        parent[top(one)] = top(other)
+    out = {}
+    for claim in sorted(claims.values(), key=lambda c: c.order):
+        out.setdefault(top(claim.key), []).append(claim)
+    return list(out.values())
+
+
+def findings_of(claim, rechecked):
+    """(kind, what is cited, details) for each thing about this line that asks for a look."""
+    for pointer in claim.pointers:
+        if pointer["type"] in ("supersedes", "contradicts") and not pointer["resolved"]:
+            yield "pointer_missing", f'[[{pointer["target"]}#^{pointer["line_id"]}]]', {}
+    for source in claim.sources:
+        if not source["resolved"]:
+            yield "source_missing", source["target"], {}
+    for pin in claim.anchors:
+        if pin["drift"] == "none":
+            continue
+        if pin["drift"] == "changed":
+            kind = "code_changed" if pin["basis"] == "symbol" else "place_changed"
+        else:
+            kind = {"gone": "code_gone", "unresolved": "code_unavailable"}[pin["drift"]]
+        more = {"basis": pin["basis"]}
+        if pin.get("head"):
+            more["indexed_head"] = pin["head"]
+            if pin["drift"] == "changed":
+                more["at_head"] = place_of(pin["anchor"]) + "@" + pin["head"]
+        if place_of(pin["anchor"]) in rechecked:
+            more["rechecked_by"] = rechecked[place_of(pin["anchor"])]
+        yield kind, pin["anchor"], more
+    if not (claim.sources or claim.anchors or claim.unsourced):
+        more = {"rechecked_by": claim.endorsed_by[0].loc()} if claim.endorsed_by else {}
+        yield "no_evidence", None, more
+
+
+def rechecked_places(claim):
+    """The code places of the line that a person has endorsed it with, pinned as they are now."""
+    out = {}
+    for by in claim.endorsed_by:
+        for pin in by.anchors:
+            if pin["drift"] == "none":
+                out.setdefault(place_of(pin["anchor"]), by.loc())
+    return out
+
+
+def listed(rows):
+    """One entry for each thing cited, with every line that cites it."""
+    out = {}
+    for claim, (kind, cited, more) in rows:
+        found = out.setdefault((RANK[kind], cited or "", json.dumps(more.get("rechecked_by"))),
+                               {"kind": kind, "why": KINDS[kind], "cited": cited, **more, "lines": []})
+        if claim.loc() not in found["lines"]:
+            found["lines"].append(claim.loc())
+    done = []
+    for _, found in sorted(out.items(), key=lambda item: item[0]):
+        lines = found.pop("lines")
+        if len(found["cited"] or "") > CITED:
+            found.update(cited=found["cited"][:CITED], cited_cut=True)
+            found.pop("at_head", None)
+        fill(found, "lines", lines)
+        done.append(found)
+    return done
+
+
+def shown(claim, on):
+    text = claim.text
+    out = {**claim.loc(), "state": claim.state, "text": text[:TEXT], "category": claim.category,
+           "provenance": claim.provenance, "confirmed": claim.confirmed, "author": claim.author["actor"],
+           "from": claim.start}
+    if len(text) > TEXT:
+        out["text_cut"] = True
+    if claim.own_end():
+        out["until"] = claim.own_end()
+    if claim.replacements:
+        fill(out, "replaced_by", [
+            {**r.loc(), "from": r.start, "confirmed": r.confirmed, "in_effect": bool(r.start) and r.start <= on}
+            for r in claim.replacements])
+    return out
+
+
+def competing(active, ties, claims):
+    """What makes these statements compete: the pointers that join them, in words."""
+    out = {"kind": "competing", "why": KINDS["competing"], "cited": None}
+    fill(out, "lines", [claim.loc() for claim in active])
+    fill(out, "because", [
+        {"line": claims[one].loc(), "does": verb, "to": claims[other].loc(),
+         **({"unconfirmed": "nobody stated it, and no person has endorsed it"}
+            if verb == "replaces" and not claims[one].confirmed else {}),
+         **({"undated": "it has no date, so it ends nothing"}
+            if verb == "replaces" and claims[one].start is None else {})}
+        for one, verb, other in ties])
+    return out
+
+
+def group_name(group):
+    """A decision is known by its first line, which a later replacement does not change."""
+    first = min(group, key=lambda claim: (claim.category != "decision", claim.order))
+    return first.loc()
+
+
+def load(call, coverage, on, vault, budget):
+    """The claims the caller may read, each with its state, and the pointers between them."""
+    # The replacements come first: a decision that is read then has all that was read about it.
+    reviews = scan(call, coverage, "endorsements", ["endorsed"], vault, budget)
+    changes = scan(call, coverage, "replacements and objections", CLAIMS[1:], vault, budget)
+    decisions = scan(call, coverage, "decisions", CLAIMS[:1], vault, budget)
+    lines = claims_of(reviews + changes + decisions, coverage)
+    if not coverage.vaults:
+        coverage.partial(f"no vault{f' {vault}' if vault else ''} was read: there is none, or not for this caller")
+    check_status(call, coverage)
+    coverage.lines = sum(len(claim.numbers) for claim in lines.values())
+
+    by_id = {}
+    for key in lines:
+        by_id.setdefault((key[0], key[2]), []).append(key)
+    for claim in lines.values():
+        for key in claim.replaced_by:
+            if key in lines:
+                claim.replacements.append(lines[key])
+            else:
+                coverage.partial(f"a line that replaces {where(claim.loc())} was not read")
+        claim.replacements.sort(key=lambda other: other.order)
+    for by in sorted(lines.values(), key=lambda line: line.order):
+        if by.category == "endorsed" and endorses(by, on):
+            for key in pointed_at(call, coverage, by, "endorses", by_id):
+                lines[key].endorsed_by.append(by)
+
+    claims = {key: claim for key, claim in lines.items() if claim.category != "endorsed"}
+    settle(claims, on)
+    pointers = {key: [] for key in claims}
+    for key, claim in claims.items():
+        for other in claim.replacements:
+            if other.key in claims:
+                pointers[other.key].append((other.key, "replaces", key))
+        for other in pointed_at(call, coverage, claim, "contradicts", by_id):
+            if other in claims:
+                pointers[key].append((key, "contradicts", other))
+    return claims, pointers
+
+
+def about_decisions(claims, pointers):
+    """The claims that lead to a decision, or to a line that is not there and may have been one."""
+    out = {}
+    ties = [(one, other) for ties in pointers.values() for one, _, other in ties]
+    for group in groups_of(claims, ties):
+        dangling = any(not p["resolved"] and p["type"] != "endorses" for c in group for p in c.pointers)
+        if any(claim.category == "decision" for claim in group) or dangling:
+            out.update((claim.key, claim) for claim in group)
+    return out
+
+
+def items_of(group, ties, claims, on):
+    """The open item of one decision and the one to set aside, or None for either."""
+    active = [claim for claim in group if claim.state == "active"]
+    now, past = [], []
+    for claim in group:
+        for found in findings_of(claim, rechecked_places(claim)):
+            is_open = claim.state == "active" and "rechecked_by" not in found[2]
+            (now if is_open else past).append((claim, found))
+    findings, work, history = listed(now), None, None
+    if len(active) > 1:
+        findings.insert(0, competing(active, ties, claims))
+    if findings:
+        work = {"decision": group_name(group),
+                "kinds": sorted({found["kind"] for found in findings}, key=RANK.get)}
+        fill(work, "findings", findings)
+        fill(work, "statements", [shown(claim, on) for claim in active])
+        earlier = [claim for claim in group if claim.state != "active"]
+        if earlier:
+            fill(work, "earlier", [shown(claim, on) for claim in earlier])
+    if past:
+        history = {"decision": group_name(group)}
+        fill(history, "findings", listed(past))
+        behind = {claim.key: claim for claim, _ in past}
+        fill(history, "statements", [shown(claim, on) for claim in behind.values()])
+    return work, history
+
+
+def report(call, on, vault=None, limit=10, skip=0, budget=SCAN):
+    coverage = Coverage()
+    claims, pointers = load(call, coverage, on, vault, budget)
+    decided = about_decisions(claims, pointers)
+    ties = {}
+    for tie in in_force(claims, pointers, on):
+        ties.setdefault(tie[0], []).append(tie)
+    for rows in ties.values():
+        rows.sort(key=lambda tie: (tie[1], claims[tie[2]].order))
+
+    open_items, aside, clear = [], [], 0
+    joined = [(one, other) for key in decided for one, _, other in ties.get(key, [])]
+    for group in groups_of(decided, joined):
+        work, history = items_of(group, [tie for c in group for tie in ties.get(c.key, [])], claims, on)
+        if work:
+            open_items.append(work)
+        elif any(claim.state == "active" for claim in group):
+            clear += 1
+        if history:
+            aside.append(history)
+
+    def place(item):
+        loc = item["decision"]
+        return loc["vault"], loc["note"], loc["line"], loc["line_id"]
+
+    # Which kinds, never how many: the strongest first, then the next strongest.
+    open_items.sort(key=lambda item: ([kind not in item["kinds"] for kind in KINDS], place(item)))
+    aside.sort(key=place)
+    for at, item in enumerate(open_items, 1):
+        item["position"] = at
+        item["why_here"] = why_here(at, item["kinds"], open_items[at - 2]["kinds"] if at > 1 else None)
+    reasons = sorted(coverage.reasons)
+    read = {"complete": not reasons, "reasons": reasons[:MORE_REASONS], "vaults": sorted(coverage.vaults),
+            "lines": coverage.lines, "decisions_with_nothing_to_recheck": clear,
+            "lines_that_name_no_decision": len(claims) - len(decided)}
+    if len(reasons) > MORE_REASONS:
+        read["reasons_omitted"] = len(reasons) - MORE_REASONS
+    return {
+        "on": on, "coverage": read,
+        "order": {"kinds": list(KINDS), "rule": "Decisions with the first kind come first, then by the "
+                  "second kind, and so on. The number of findings does not count. Equal decisions "
+                  "are in the order of vault, note and line."},
+        "open": window(open_items, skip, limit),
+        "set_aside": window(aside, skip, limit),
+    }
+
+
+def why_here(at, kinds, before):
+    """The one comparison that puts this decision after the one before it."""
+    if before is None:
+        return f"First of all, with {kinds[0]}, the most pressing kind found."
+    more = next((kind for kind in KINDS if (kind in before) != (kind in kinds)), None)
+    if more is None:
+        return f"The same kinds as {at - 1}, so vault, note and line decide."
+    return f"After {at - 1}, which has {more} and this does not."
+
+
+def window(items, skip, limit):
+    shown_items = items[skip:skip + limit]
+    return {"total": len(items), "skipped": min(skip, len(items)), "items": shown_items,
+            "more": max(0, len(items) - skip - limit)}
+
+
+def check_status(call, coverage):
+    status = call("status")
+    skipped = status["vault"]["skipped"]
+    if any(skipped.values()):
+        coverage.partial(f'the server left out {skipped["oversize"]} notes that are too large and '
+                         f'{skipped["unreadable"]} it could not read')
+    if status["server"].get("config_error"):
+        coverage.partial("the root's exograph.toml is not in force")
+    for repo in status["repos"]:
+        coverage.partial(f'the code index of {repo["repo"]} is behind or its last sync failed, so code was compared with an older head')
+
+
+def where(loc):
+    line = loc["line"] if "line" in loc else loc["lines"][0] if "lines" in loc else "?"
+    also = "".join(f", {number}" for number in loc.get("also_at", []))
+    return f'{loc["vault"]}/{loc["note"]}:{line}{also}' + (f' #^{loc["line_id"]}' if "line_id" in loc else "")
+
+
+def display(value):
+    """Escapes what a terminal could act on, and keeps a literal backslash apart from that."""
+    value = str(value).replace("\\", "\\\\")
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in value)
+
+
+def omitted(out, name):
+    if out.get(name + "_omitted"):
+        print(f'     … {out[name + "_omitted"]} more {name} not shown')
+
+
+def show_statements(item, name="statements"):
+    for claim in item.get(name, []):
+        by = claim["author"] + ("" if claim["confirmed"] else ", unconfirmed")
+        since = f'from {claim["from"]}' if claim["from"] else "no date"
+        until = f' until {claim["until"]}' if "until" in claim else ""
+        print(display(f'     {claim["state"]} {where(claim)} by {by}, {since}{until}'))
+        print("       " + display(claim["text"]) + (" …" if claim.get("text_cut") else ""))
+        for by in claim.get("replaced_by", []):
+            word = "replaced" if by["in_effect"] else "to be replaced"
+            print(display(f'       {word} by {where(by)} from {by["from"] or "no date"}'
+                          + ("" if by["confirmed"] else ", unconfirmed")))
+    omitted(item, name)
+
+
+def show_findings(item):
+    for found in item["findings"]:
+        print(f'   {found["kind"].upper()}  {found["why"]}')
+        for tie in found.get("because", []):
+            print(display(f'     {where(tie["line"])} {tie["does"]} {where(tie["to"])}'
+                          + "".join(f", but {tie[key]}" for key in ("unconfirmed", "undated") if key in tie)))
+        omitted(found, "because")
+        if found["cited"]:
+            print("     cited: " + display(found["cited"]) + (" …" if found.get("cited_cut") else ""))
+        if "at_head" in found:
+            print("     now:   " + display(found["at_head"]))
+        if "rechecked_by" in found:
+            print("     rechecked by " + display(where(found["rechecked_by"])))
+        if found["kind"] != "competing":
+            print("     by: " + display("; ".join(map(where, found["lines"]))))
+        omitted(found, "lines")
+    omitted(item, "findings")
+
+
+def show(out):
+    read, queue, aside = out["coverage"], out["open"], out["set_aside"]
+    print(f'{queue["total"]} decisions to recheck on {out["on"]}')
+    if read["complete"]:
+        print("Coverage: complete")
+    else:
+        print("Coverage: PARTIAL. There can be more to recheck, and the order can change.")
+        for reason in read["reasons"]:
+            print("  - " + display(reason))
+        if read.get("reasons_omitted"):
+            print(f'  - … {read["reasons_omitted"]} more reasons')
+    print(display(f'Read: {read["lines"]} lines in {", ".join(read["vaults"]) or "no vault"}. '
+                  f'{read["decisions_with_nothing_to_recheck"]} decisions had nothing to recheck.'))
+    print("A finding asks a person to look. It does not make a decision wrong, and nothing was written.")
+    print("Order: " + " > ".join(out["order"]["kinds"]) + ". Then vault, note and line.")
+    for item in queue["items"]:
+        print(f'\n{item["position"]}. ' + display(where(item["decision"])))
+        print("   Why here: " + item["why_here"])
+        show_findings(item)
+        print("   Statements in effect")
+        show_statements(item)
+        if item.get("earlier"):
+            print("   Not in effect")
+            show_statements(item, "earlier")
+    if queue["more"]:
+        print(f'\n… {queue["more"]} more. Use --skip {queue["skipped"] + len(queue["items"])}')
+    print(f'\nSET ASIDE ({aside["total"]}): findings on lines that are not in effect, '
+          "or that a person has rechecked")
+    for item in aside["items"]:
+        print("\n- " + display(where(item["decision"])))
+        show_findings(item)
+        show_statements(item)
+    if aside["more"]:
+        print(f'\n… {aside["more"]} more. Use --skip {aside["skipped"] + len(aside["items"])}')
+
+
+def day(text):
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        raise argparse.ArgumentTypeError("give a day as YYYY-MM-DD")
+    try:
+        return datetime.date.fromisoformat(text).isoformat()
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def number(low, high):
+    def read(text):
+        if not re.fullmatch(r"[0-9]{1,9}", text) or not low <= int(text) <= high:
+            raise argparse.ArgumentTypeError(f"give a whole number from {low} to {high}")
+        return int(text)
+    return read
+
+
+def filled(text):
+    if not text:
+        raise argparse.ArgumentTypeError("cannot be empty")
+    return text
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--binary", type=filled, default=str(BINARY))
+    parser.add_argument("--root", type=filled, required=True)
+    parser.add_argument("--as", dest="identity", type=filled, required=True)
+    parser.add_argument("--for", dest="behind", type=filled, action="append", default=[],
+                        help="whom an agent acts for, as in `exograph serve`")
+    parser.add_argument("--vault", type=filled, help="only this vault")
+    parser.add_argument("--on", type=day, default=datetime.date.today().isoformat(),
+                        help="the day the decisions should hold (default: today)")
+    parser.add_argument("--limit", type=number(1, 50), default=10, help="decisions shown (1 to 50)")
+    parser.add_argument("--skip", type=number(0, 999999999), default=0, help="decisions to pass over")
+    parser.add_argument("--scan", type=number(1, 20000), default=SCAN,
+                        help=f"lines read of each kind (default {SCAN})")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    who = ["--as", args.identity] + [part for one in args.behind for part in ("--for", one)]
+    try:
+        call = client(str(Path(args.binary).resolve()), args.root, who)
+        out = report(call, args.on, args.vault, args.limit, args.skip, args.scan)
+    except (OSError, RuntimeError, ValueError, Failed) as error:
+        parser.error(display(error))
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        show(out)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")
+    main()

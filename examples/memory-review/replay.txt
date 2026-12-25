@@ -1,0 +1,24 @@
+What Noor has to recheck on 2026-11-10
+
+Before
+  1. org/exports.md:12 #^54b1e00c327e  competing, code_gone
+  2. org/orders.md:12 #^54ccbedd8eb4  competing
+  3. org/support.md:14 #^0bd78edc8372  competing
+  4. team/billing/invoices.md:13 #^c9fcd65e9377  competing
+  5. org/support.md:12 #^f444bd4b9480  source_missing
+  6. org/exports.md:16 #^cd83536970d8  code_unavailable
+  7. org/orders.md:13 #^c2cd59b17fc8  code_changed
+  8. org/exports.md:15 #^ec3683ef9464  place_changed
+  9. org/support.md:16 #^5cca504a517f  no_evidence
+
+Noor writes one line that replaces both sides of the dispute over unpaid orders
+  - org/orders.md:12 #^54ccbedd8eb4  competing
+  The others are the same, in the same order.
+
+Sam edits greeting() in orders.py, which no decision pins
+  The queue is the same.
+
+Sam adds a docstring to reminder_days(), which one decision pins
+  + team/billing/invoices.md:12 #^0859313a2915  code_changed
+  The others are the same, in the same order.
+  The decision itself still holds: the edit asks for a look and decides nothing.

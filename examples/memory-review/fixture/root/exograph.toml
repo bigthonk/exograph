@@ -1,0 +1,27 @@
+# A made-up print shop. Kit is in no team, so Kit cannot read the billing team's vault.
+schema = 2
+organisation = "copperplate"
+
+[people.noor]
+teams = ["billing"]
+
+[people.sam]
+teams = ["billing"]
+
+[people.kit]
+
+[agents.quill]
+kind = "ai"
+owner = "person:sam"
+
+[[repo]]
+id = "example.test/copperplate/shop"
+url = "https://example.test/copperplate/shop"
+refs = ["HEAD"]
+
+# The kinds of the names in the hand-written stamps.
+[legacy]
+noor = "human"
+sam = "human"
+kit = "human"
+quill = "ai"
