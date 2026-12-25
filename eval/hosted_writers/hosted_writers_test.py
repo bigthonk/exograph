@@ -4,6 +4,7 @@
     python3 eval/hosted_writers/hosted_writers_test.py
 """
 
+import concurrent.futures
 import copy
 import dataclasses
 import json
@@ -276,6 +277,41 @@ class Rule(unittest.TestCase):
         self.assertEqual(ends, {"written", "found", "not written", "unknown"})
 
 
+class Races(unittest.TestCase):
+    def ends(self, *workers):
+        part = run.Part.__new__(run.Part)
+        part.problems = []
+        run.two_each(part, [client.Outcome(state, tries=[{"outcome": first}]) for first, state in workers])
+        return part.problems
+
+    def test_every_order_that_the_checksum_allows(self):
+        won, late, lost = ("written", "written"), ("stale", "written"), ("stale", "not written")
+        for legal in ([won] + [late] * 6, [won, late] + [lost] * 5, [won] + [late] * 3 + [lost] * 3):
+            self.assertEqual(self.ends(*legal), [])
+        for wrong in ([won] + [lost] * 6, [won, won] + [lost] * 5, [late] * 7, [won, late, ("stale", "unknown")]):
+            self.assertTrue(self.ends(*wrong))
+
+    def test_workers_that_come_back_in_turn(self):
+        """All seven land with two writes each, when each looks and writes before the next looks."""
+        memory, turn, barrier = Memory(client.time), threading.Lock(), threading.Barrier(7)
+        items = [run.handoff(name, NOTE) for name in run.STATIONS]
+        memory.lines = [(PACKING, "- begun")]
+        add, one_by_one = memory.add, threading.Lock()
+
+        def safely(*args):
+            with one_by_one:
+                return add(*args)
+        memory.add = safely
+        memory.clock = SimpleNamespace(now=0)
+        with concurrent.futures.ThreadPoolExecutor(7) as pool:
+            outcomes = list(pool.map(lambda x: Delivery(
+                run.taking_turns(memory.connect(x), turn), x, Policy(writes=2), lambda: barrier.wait(30)).run(), items))
+        part = run.Part.__new__(run.Part)
+        part.problems = []
+        run.two_each(part, outcomes)
+        self.assertEqual(([o.state for o in outcomes], part.problems), (["written"] * 7, []))
+
+
 class Wires(unittest.TestCase):
     """The relay, in front of a server that answers everything with the same bytes."""
 
@@ -328,6 +364,30 @@ class Wires(unittest.TestCase):
             self.ask("read", 0.5)
         self.assertEqual((self.ask("read"), len(self.got)), (self.answer, 4))
         self.assertEqual([x[1] for x in self.relay.kept], [self.answer] * 4)
+
+    def test_a_write_that_was_not_passed_on(self):
+        """A client that has sent its write proves nothing. Only the relay's own sending does."""
+        other = Relay(self.server.getsockname())
+        self.addCleanup(other.close)
+        part = run.Part.__new__(run.Part)
+        part.problems = []
+        self.ask("note_append")
+        other.arm("request held back")
+        with socket.create_connection(("127.0.0.1", other.port)) as one:
+            one.sendall(b'POST /mcp HTTP/1.1\r\nContent-Length: 13\r\n\r\n"note_append"')
+            with mock.patch.object(run, "HELD", 0):
+                part.under_way([self.relay, other], 0.5)
+                self.assertEqual(part.problems, ["first writes that were passed on to the server: got 1, expected 2"])
+                part.problems.clear()
+                other.release.set()
+                part.under_way([self.relay, other], 5)
+        self.assertEqual(part.problems, [])
+        nowhere = Relay(None)
+        self.addCleanup(nowhere.close)
+        with socket.create_connection(("127.0.0.1", nowhere.port)) as one:
+            one.sendall(b'POST /mcp HTTP/1.1\r\nContent-Length: 13\r\n\r\n"note_append"')
+            self.assertIn(b"504", one.recv(100))
+        self.assertFalse(nowhere.forwarded.is_set())
 
     def test_what_a_tool_said(self):
         said = b'data: \nid: 0/0\n\ndata: {"result": {"structuredContent": {"error": {"code": "x"}}}}\nid: 1/0\n\n'
@@ -699,6 +759,33 @@ class Judge(unittest.TestCase):
         self.commit(self.ids)
         self.assertEqual(self.problems(), [])
         self.assertEqual(len(judge.check_kept(self.root, run.VAULT, old)), 1)
+
+    def replaced(self, end):
+        """The server ends, and the next one makes the history anew: the same tree and trailers in
+        one root commit. A next one that goes on from there is no problem."""
+        host = run.Host.__new__(run.Host)
+        host.root, host.process, host.days = self.root, mock.Mock(**{"wait.return_value": 0}), {DAY}
+        host.relays, host.sessions, host.left, host.heads = [], self.sessions, [], []
+        part = run.Part.__new__(run.Part)
+        part.host, part.vaults, part.given, part.fragments, part.undone = host, [run.VAULT], [], set(), set()
+        part.expected, part.authors, part.problems = self.expected, [by(x) for x in (PACKING, WELDING)], []
+        getattr(host, end)()
+        old = judge.head(self.root, run.VAULT)
+        self.commit([])
+        part.judge("later")
+        self.assertEqual(part.problems, [])
+        shutil.rmtree(os.path.join(self.vault, ".git"))
+        judge.git(self.vault, "init", "-q")
+        self.commit(self.ids)
+        self.assertEqual(self.problems(), [])       # nothing else shows it
+        part.judge("later")
+        self.assertEqual(part.problems, ["later: %s: the commit %s is no longer in the history" % (run.VAULT, old[:12])])
+
+    def test_a_history_replaced_at_a_restart_after_a_stop(self):
+        self.replaced("stop")
+
+    def test_a_history_replaced_at_a_restart_after_a_kill(self):
+        self.replaced("kill")
 
     def test_a_history_by_someone_else(self):
         self.write(run.handoff("cutting", NOTE))

@@ -67,6 +67,7 @@ class Host:
         self.agents, self.process, self.relays, self.days = list(agents), None, [], set()
         self.sessions = []      # every one that was opened, with its calls
         self.left = []          # the files as each server that was killed left them
+        self.heads = []         # (vault, last commit), as each server that ended left them
         # A HOME of its own, so that nobody's git configuration takes part.
         self.env = {"HOME": folder, "LANG": "C.UTF-8", "TZ": "UTC", "PATH": os.environ.get("PATH", os.defpath)}
         os.mkdir(self.root, 0o700)
@@ -112,6 +113,7 @@ class Host:
         self.process.send_signal(signal.SIGTERM)
         code = self.process.wait(STOP)
         self.days.add(today())
+        self.heads += judge.heads(self.root)
         if code:
             raise RuntimeError("the server stopped with status %d" % code)
 
@@ -119,6 +121,11 @@ class Host:
         self.process.kill()
         self.process.wait()
         self.left.append(whole_files(self.root))
+        self.heads += judge.heads(self.root)
+
+    def kept(self):
+        """No restart took a commit away that an earlier server had made."""
+        return [p for vault, old in dict.fromkeys(self.heads) for p in judge.check_kept(self.root, vault, old)]
 
     def relay(self):
         """A relay in front of this server, for one worker."""
@@ -224,24 +231,28 @@ class Part:
     def deliver(self, *args, **options):
         return self.delivery(*args, **options).run()
 
-    def under_way(self, deliveries):
-        """Waits until each has sent its first write, and then a little for the server to have them."""
-        until = time.monotonic() + 30
-        while not all(d.tries for d in deliveries) and time.monotonic() < until:
-            time.sleep(0.01)
+    def under_way(self, relays, seconds=30):
+        """Waits until each relay has sent its worker's first write on to the server, and then a
+        little for the server to take them up, which nobody here can see."""
+        until = time.monotonic() + seconds
+        passed = [r.forwarded.wait(max(0, until - time.monotonic())) for r in relays]
+        self.check("first writes that were passed on to the server", sum(passed), len(relays))
         time.sleep(HELD)
 
-    def together(self, items, policy=QUICK):
+    def together(self, items, policy=QUICK, through=lambda connect: connect):
         """Delivers all at once: all read the notes, then all send their first write while the
-        root's write lock is held, so that all are under way before the first can land."""
-        barrier = threading.Barrier(len(items) + 1)
+        root's write lock is held, so that all are under way before the first can land. `through`
+        may change how the workers connect."""
+        barrier, relays = threading.Barrier(len(items) + 1), [self.host.relay() for _ in items]
         with concurrent.futures.ThreadPoolExecutor(len(items)) as pool:
             try:
                 with self.host.held():
-                    all_of_them = [self.delivery(x, policy, None, lambda: barrier.wait(30)) for x in items]
+                    all_of_them = [self.delivery(x, policy, r, lambda: barrier.wait(30)) for x, r in zip(items, relays)]
+                    for d in all_of_them:
+                        d.connect = through(d.connect)
                     jobs = [pool.submit(d.run) for d in all_of_them]
                     barrier.wait(30)
-                    self.under_way(all_of_them)
+                    self.under_way(relays)
                     released = time.monotonic()
             except BaseException:
                 barrier.abort()
@@ -281,7 +292,7 @@ class Part:
         root = self.host.root
         self.host.stop()
         self.judge("after the server stopped")
-        files, heads = durable.files(root), {v: judge.head(root, v) for v in self.vaults}
+        files = durable.files(root)
         self.host.start()
         reader = self.host.session(self.host.agents[-1])
         for vault, note in sorted({(item.vault, item.note) for item, _, _, _ in self.expected}):
@@ -294,15 +305,13 @@ class Part:
         self.host.stop()
         self.judge("after a restart")
         self.check("the files are the same after a restart", durable.files(root) == files, True)
-        for vault, old in heads.items():
-            self.problems += ["after a restart: " + p for p in judge.check_kept(root, vault, old)]
 
     def judge(self, when):
         root, host = self.host.root, self.host
         held = durable.files(root)
         ledger.learn(host.sessions, host.relays)
         found = [p for v in self.vaults for p in judge.check_files(root, v, self.expected, host.days)]
-        found += self.histories() + ledger.check_calls(held, host.sessions, self.undone)
+        found += self.histories() + host.kept() + ledger.check_calls(held, host.sessions, self.undone)
         for left in host.left:      # by a server that was killed: a note may have grown since, and nothing else
             found += ["%s is not as a killed server left it" % p for p, c in left.items()
                       if not (held.get(p, b"") == c or "/.exograph/" not in p and held.get(p, b"").startswith(c))]
@@ -347,18 +356,52 @@ def own_notes(part):
     part.write_ids(items, outcomes)
 
 
-def two_writes_each(part):
-    """A worker that may write only twice can end without its line. It must then know that."""
+def two_writes_each(part, in_turn=False):
+    """A worker that may write only twice can end without its line. It must then know that. How
+    many do is up to the order in which they come back: `in_turn`, none has to."""
     part.begin_note()
     items = [handoff(name, SHARED) for name in part.host.agents]
-    outcomes = part.together(items, dataclasses.replace(QUICK, writes=2))
+    turn = threading.Lock()
+    outcomes = part.together(items, dataclasses.replace(QUICK, writes=2),
+                             (lambda connect: taking_turns(connect, turn)) if in_turn else lambda connect: connect)
     for item, outcome in zip(items, outcomes):
         part.expect(item, 1 if outcome.state == "written" else 0)
-    part.check("how they ended", {o.state for o in outcomes}, {"written", "not written"})
-    part.check("first writes that landed", sum(o.tries[0]["outcome"] == "written" for o in outcomes), 1)
-    part.check("a second one landed too", sum(o.state == "written" for o in outcomes) >= 2, True)
+    if in_turn:
+        part.check("how they ended, one after the other", [o.state for o in outcomes], ["written"] * len(items))
+    two_each(part, outcomes)
     part.write_ids(items, outcomes)
     part.facts["not written"] = sum(o.state == "not written" for o in outcomes)
+
+
+def taking_turns(connect, turn):
+    """Sessions that look again after a write, and write again, one worker after the other."""
+    def opened(until):
+        one, wrote, mine = connect(until), [], []
+        call = one.call
+
+        def in_turn(tool, arguments):
+            if tool == "read" and wrote and not mine:
+                mine.append(turn.acquire(timeout=30))
+            over = True
+            try:
+                answer = call(tool, arguments)
+                over = tool == "note_append"
+                return answer
+            finally:
+                if tool == "note_append":
+                    wrote.append(1)
+                if over and mine and mine.pop():
+                    turn.release()
+        one.call = in_turn
+        return one
+    return opened
+
+
+def two_each(part, outcomes):
+    """What holds in every order: one of the first writes lands, then at least one more."""
+    part.check("ends that are neither", {o.state for o in outcomes} - {"written", "not written"}, set())
+    part.check("first writes that landed", sum(o.tries[0]["outcome"] == "written" for o in outcomes), 1)
+    part.check("a second one landed too", sum(o.state == "written" for o in outcomes) >= 2, True)
 
 
 def delivered_twice(part):
@@ -471,9 +514,9 @@ def slow_turn(part):
     second = part.expect(handoff("welding", SHARED, "second finding"))
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
         with part.host.held():
-            stays = part.delivery(second, Policy(total=60, call=1.5, pause=0.05))
-            job = pool.submit(stays.run)
-            part.under_way([stays])
+            relay = part.host.relay()
+            job = pool.submit(part.deliver, second, Policy(total=60, call=1.5, pause=0.05), relay)
+            part.under_way([relay])
             time.sleep(1.5)     # until it no longer waits for the answer
         outcome = job.result()
     part.check("the client that stays", (outcome.state, len(outcome.tries)), ("found", 1))
@@ -488,9 +531,10 @@ def turn_never_comes(part):
     item = part.expect(handoff("welding", SHARED))
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
         with part.host.held():
-            waits = part.delivery(item, Policy())
+            relay = part.host.relay()
+            waits = part.delivery(item, Policy(), relay)
             job = pool.submit(waits.run)
-            part.under_way([waits])
+            part.under_way([relay])
             until = time.monotonic() + 45       # the client itself waits 40
             while "answered" not in waits.tries[0] and time.monotonic() < until:
                 time.sleep(0.05)
@@ -590,8 +634,9 @@ def indexer_stopped(part):
 # ---- the parts: restarts ----
 
 def killed_waiting(part):
-    """The server dies with every worker's write under way, before any landed. The workers hold
-    on over the restart: their sessions are gone, their credentials are not."""
+    """The server dies after every worker's write was passed on to it, and before any landed. How
+    far it had come with each is not seen. The workers hold on over the restart: their sessions
+    are gone, their credentials are not."""
     part.begin_note()
     items = [part.expect(handoff(name, SHARED)) for name in part.host.agents]
     relays = [part.host.relay() for _ in items]
@@ -602,7 +647,7 @@ def killed_waiting(part):
             deliveries = [part.delivery(x, policy, r, lambda: barrier.wait(30)) for x, r in zip(items, relays)]
             jobs = [pool.submit(d.run) for d in deliveries]
             barrier.wait(30)
-            part.under_way(deliveries)
+            part.under_way(relays)
             part.host.kill()
         part.check("lines when it died", [part.host.lines(x) for x in items], [0] * len(items))
         part.host.start()
@@ -704,6 +749,7 @@ def cut_short(part):
         durable.lay(host.root, changed)
         whole = name == "note"
         part.expected, host.sessions, part.undone = list(start), list(begun), set() if whole else {answer["write_id"]}
+        host.heads = []         # the history before was taken away here, by the evaluation
         part.fragments = {x for p, c in changed.items() if p.endswith(".jsonl")
                           for x in c.decode().split("\n") if not whole_line(x)}
         part.expect(item)
@@ -886,6 +932,7 @@ PARTS = {
     "seven workers create one note": (lambda p: one_note(p, True), {}),
     "seven workers, a note each": (own_notes, {}),
     "seven workers with two writes each": (two_writes_each, {}),
+    "seven workers with two writes each, in turn": (lambda p: two_writes_each(p, True), {}),
     "one attempt delivered twice at once": (delivered_twice, {}),
     **{"%s: %s" % ("a new note" if creating else "a note", name):
        (lambda p, n=name, c=creating: fault(p, n, c), {}) for creating in (False, True) for name in FAULTS},
@@ -895,7 +942,7 @@ PARTS = {
     "a write whose turn never comes": (turn_never_comes, {}),
     "an index slower than the client": (slow_index, {}),
     "another process holds the index and stopped": (indexer_stopped, {}),
-    "killed with seven writes waiting": (killed_waiting, {}),
+    "killed after seven writes were passed on": (killed_waiting, {}),
     "killed before the writes were committed": (killed_uncommitted, {"commit_seconds": 3600}),
     "killed in the middle of a write": (cut_short, {}),
     "revoked before the worker could look": (revoked, {}),

@@ -271,6 +271,17 @@ def head(root, vault):
     return git(os.path.join(root, "vaults", vault), "rev-parse", "HEAD").decode().strip()
 
 
+def heads(root):
+    """The last commit of every vault that has one: [(vault, commit)]."""
+    out, top = [], os.path.join(root, "vaults")
+    for folder, dirs, _ in os.walk(top):
+        if ".git" in dirs and git(folder, "rev-list", "-n1", "--all").strip():
+            vault = os.path.relpath(folder, top).replace(os.sep, "/")
+            out.append((vault, head(root, vault)))
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+    return out
+
+
 def check_kept(root, vault, old):
     """The history that ended in the commit `old` is still part of the one there is now."""
     try:

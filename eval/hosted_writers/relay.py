@@ -35,6 +35,7 @@ class Relay:
         self.release = threading.Event()        # ends the holding back
         self.passed = threading.Event()         # the server has answered the armed request
         self.done = threading.Event()           # the armed fault is over
+        self.forwarded = threading.Event()      # a `note_append` was sent on to the server, whole
         self.lock = threading.Lock()
         self.listener = socket.create_server(("127.0.0.1", 0), backlog=128)
         self.port = self.listener.getsockname()[1]
@@ -126,6 +127,8 @@ class Relay:
         whole, client = b"", True
         with server:
             server.sendall(request)
+            if b'"note_append"' in request:
+                self.forwarded.set()
             while True:
                 data = server.recv(65536)
                 if not data:

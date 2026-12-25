@@ -98,8 +98,9 @@ Each part has a new root. Afterwards the server is stopped, the files and the Gi
 judged, a new server reads every note back, and all is judged again.
 
 - **Finishing together.** Seven workers on one checksum, seven creating one note, and seven with a
-  note each. The first writes are all under way before any can land. Then seven that may write only
-  twice, and one attempt delivered from two sessions at once.
+  note each. A relay has passed on every first write before any can land. Then seven that may write
+  only twice, once all at a time and once one after the other, which lets all seven land. And one
+  attempt delivered from two sessions at once.
 - **Lost answers**, on a note and on a new one. A relay stands where a TLS proxy would. It drops the
   answer, cuts it, sits on it, or says 504 after the write landed. Or it drops the request, or says
   504 and never passes it on. Or it holds the request back until the client has written again, and
@@ -110,7 +111,8 @@ judged, a new server reads every note back, and all is judged again.
 - **A slow index.** 4,001 notes, and a client that waits a third of what a read took. If the server is
   quicker this time, the report says that no read was lost. Then a stopped process that holds the
   indexer lease.
-- **Restarts.** Killed with seven writes waiting. Killed after five writes landed and before they were
+- **Restarts.** Killed after relays passed on seven writes to it and before any landed. How far the
+  server had come with each is not seen. Killed after five writes landed and before they were
   committed, with one answer still on its way and a `.git/index.lock` left behind. And each of the
   ten states of a half-made write from [`eval/interrupted_writes/`](../interrupted_writes/README.md),
   which a new server first commits as it is.
@@ -133,9 +135,10 @@ judged, a new server reads every note back, and all is judged again.
   The last commit is what is on disk.
 - What came from the owner's private vault is named in that vault's log only, and the shared entry
   just counts it.
-- A killed server's files are there unchanged after the next one started; a note may have grown. A
-  restart changes no file and keeps the history: the old last commit is still in it. `read` then
-  gives the same text, lines, write ids and authors.
+- A killed server's files are there unchanged after the next one started; a note may have grown. The
+  last restart changes no file, and `read` then gives the same text, lines, write ids and authors.
+- No restart takes a commit away, also not one in the middle of a part: the last commit before it is
+  still in the history.
 
 `ledger.py` keeps every call of every session, and what the server answered, also when only the
 relay got to see it. It holds them against the same files:
