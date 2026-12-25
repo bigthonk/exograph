@@ -2131,6 +2131,14 @@ mod tests {
         }
     }
 
+    /// Waits until a call has taken what `announced` held. The call does so on a thread
+    /// of its own, so this sleeps between looks and leaves it the processor.
+    async fn until_taken(announced: &Announced) {
+        while announced.guard().is_some() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
     /// Calls sent at once in one session are queued, not refused, and all answered once
     /// the running one ends, as an MCP client that sends parallel calls needs. While the
     /// session's lock is held, the queued calls hold neither the runtime's one thread
@@ -2146,6 +2154,7 @@ mod tests {
         let runner = std::thread::spawn(move || {
             let (runtime, started) = counting_threads();
             runtime.block_on(async move {
+                h.announced.set(Implementation::new("before", "1"));
                 let client = Implementation::new("claude-code", "2.1.332");
                 let mut calls = Vec::new();
                 for n in 0..SESSION_LIMIT {
@@ -2163,6 +2172,10 @@ mod tests {
                     }));
                 }
                 until_in_progress(&h.calls, SESSION_LIMIT).await;
+                // The running call takes what was announced on its blocking thread, which
+                // may start late: the flood comes after that, so it is left for the next
+                // call.
+                until_taken(&h.announced).await;
                 // A flood of what `initialize` does, while the session is busy: none of
                 // it waits for the session.
                 for n in 0..10_000 {
