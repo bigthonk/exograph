@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 160">
+<title>Friday replaces Thursday</title>
+<path d="M80 80h160" stroke="currentColor"/>
+<circle cx="80" cy="80" r="8"/><text x="80" y="110" text-anchor="middle">Thursday</text>
+<circle cx="240" cy="80" r="8"/><text x="240" y="110" text-anchor="middle">Friday</text>
+</svg>
