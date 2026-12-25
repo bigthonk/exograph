@@ -20,6 +20,8 @@ export interface Command {
   /** The heading it is listed under: Go to, Search, Actions, Theme, ... */
   group: string;
   subtitle?: string;
+  /** Keep the mark outside the truncated note title and snippet. */
+  superseded?: boolean;
   /** Other words it is found by. */
   keywords?: readonly string[];
   icon?: ComponentType<IconProps>;

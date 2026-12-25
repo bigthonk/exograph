@@ -14,8 +14,15 @@ import type {
   ReadResult,
   SearchResult,
 } from '../../api/generated';
-import { anchorFor, noteTitle, textByLine, textPlace, type DriftState } from '../../provenance';
-import { filterHits } from '../../search/filters';
+import {
+  anchorFor,
+  noteTitle,
+  replacedCount,
+  textByLine,
+  textPlace,
+  type DriftState,
+} from '../../provenance';
+import { filterHits, hitReplacements } from '../../search/filters';
 import { toSearchArgs, type SearchState } from '../../search/grammar';
 import { isNoteLoc, notePlace } from '../../search/loc';
 import { noteKey } from '../layout';
@@ -50,6 +57,15 @@ export interface MatchLine {
   /** The line as the file holds it. */
   raw: string;
   line: ObsLine | undefined;
+  replacements: NoteLoc[];
+  /** The byte cap may have removed other replacements. */
+  cut: boolean;
+}
+
+/** A direct link is possible only when there is one identifiable replacement. */
+export function linkedReplacement(line: MatchLine): NoteLoc | undefined {
+  const by = !line.cut && line.replacements.length === 1 ? line.replacements[0] : undefined;
+  return by?.line_id && !by.cut ? by : undefined;
 }
 
 export interface FocusNode {
@@ -341,6 +357,8 @@ class Reading {
       at: textPlace(hit.loc),
       raw: (hit.text ?? []).join('\n'),
       line: hit.line,
+      replacements: hitReplacements(hit),
+      cut: Boolean(hit.cut || hit.line?.cut),
     });
   }
 
@@ -386,7 +404,16 @@ class Reading {
     onWait: (error: ApiError) => void,
   ): Promise<boolean> {
     let lost = false;
-    await each(earlier.nodes, async ({ key, vault, path }) => {
+    // A replacement linked from a match need not be a node on the map.
+    const named = new Map<string, Pick<FocusNode, 'vault' | 'path'>>();
+    for (const node of earlier.nodes) {
+      named.set(node.key, node);
+      for (const line of node.lines) {
+        const by = linkedReplacement(line);
+        if (by) named.set(noteKey(by.vault, by.note), { vault: by.vault, path: by.note });
+      }
+    }
+    await each([...named], async ([key, { vault, path }]) => {
       if (this.closed.has(key)) lost = true;
       if (lost || this.refuses() || vault === null || path === null || this.reads.has(key)) return;
       try {
@@ -761,6 +788,13 @@ class Reading {
   }
 
   private matchNode(match: Match): FocusNode {
+    // A replacement may be in the note without matching the query. Use the full
+    // read for its start date, just as the note panel does.
+    const day = this.day;
+    const startOf = (loc: NoteLoc) =>
+      this.reads
+        .get(noteKey(loc.vault, loc.note))
+        ?.lines?.find((line) => loc.line_id && line.loc.line_id === loc.line_id)?.valid?.from;
     return {
       key: match.key,
       kind: 'match',
@@ -771,7 +805,19 @@ class Reading {
       path: match.path,
       anchor: null,
       drift: null,
-      lines: match.lines,
+      lines:
+        day === null
+          ? match.lines
+          : match.lines.map((matchLine) => ({
+              ...matchLine,
+              replacements: matchLine.replacements.filter(
+                (by) =>
+                  replacedCount({ valid: matchLine.line?.valid, superseded_by: [by] }, day, {
+                    raw: matchLine.raw,
+                    startOf,
+                  }) > 0,
+              ),
+            })),
       alsoMatches: false,
     };
   }

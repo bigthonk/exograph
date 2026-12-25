@@ -28,6 +28,10 @@ export interface FakeLine {
   anchors?: string[];
   from?: string;
   to?: string;
+  /** Replacement line indices, reported on the search hit. */
+  replacedBy?: Array<{ title?: string; index: number; cut?: true }>;
+  /** The server shortened the hit. */
+  cut?: true;
   provenance?: 'stated' | 'inferred' | 'hunch';
 }
 
@@ -198,6 +202,15 @@ export class FakeMemory {
             scope: 'notes',
             score: 1,
             line: parsed,
+            ...(line.cut ? { cut: true } : {}),
+            ...(line.replacedBy === undefined
+              ? {}
+              : {
+                  superseded_by: line.replacedBy.map(({ title, index, cut }) => ({
+                    ...this.loc(title ? this.byTitle(title) : note, index),
+                    ...(cut ? { cut } : {}),
+                  })),
+                }),
             text: [`- [rule] ${line.text} #stated`],
           },
         ];

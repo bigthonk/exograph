@@ -17,9 +17,13 @@ import {
 import { useLocation, useSearchParams } from 'react-router';
 
 import type { Hit } from '../api/generated';
+import { asOfDay } from '../atlas/day';
 import { Dialog } from '../components/Dialog';
 import { ArrowRightIcon, SearchIcon } from '../components/icons';
 import { Kbd } from '../components/Kbd';
+import { SupersededMark } from '../provenance/chips';
+import { replacedCount } from '../provenance/model';
+import { hitReplacements } from '../search/filters';
 import { parseTypedQuery } from '../search/grammar';
 import { hitPlace, hitTitle, inspectHref, isNoteLoc } from '../search/loc';
 import { WHOLE_MATCH, rankScored } from './match';
@@ -108,6 +112,12 @@ function noteCommand(hit: Hit, asOf: string, index: number): Command | null {
     title,
     group: 'Notes',
     subtitle: bits.join(' · '),
+    superseded:
+      replacedCount(
+        { valid: hit.line?.valid, superseded_by: hitReplacements(hit) },
+        asOfDay(asOf) ?? undefined,
+        { raw: snippet },
+      ) > 0,
     icon: SearchIcon,
     run: ({ navigate }) => {
       rememberNote({ vault, note, title });
@@ -321,6 +331,7 @@ function PaletteDialog({
                     </span>
                   ) : null}
                 </span>
+                {command.superseded ? <SupersededMark /> : null}
                 {isActive ? <ArrowRightIcon size={16} /> : null}
               </div>
             </li>
