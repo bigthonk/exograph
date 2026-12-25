@@ -199,13 +199,13 @@ class Rule(unittest.TestCase):
         def gone():
             self.memory.lines = None
             return "request lost"
-        self.assertEqual(self.deliver(faults=[None, gone]).state, "conflict")
+        self.assertEqual(self.deliver(faults=[None, gone]).state, "unknown")
 
     def test_a_note_that_is_there_and_not_served(self):
         self.memory.lines = [(PACKING, line(PACKING))]
         with mock.patch.object(self.memory, "read", lambda: (False, {"error": {"code": "not_found"}})):
             outcome = self.deliver()
-        self.assertEqual((outcome.state, self.memory.sent, self.times()), ("conflict", 1, 0))
+        self.assertEqual((outcome.state, self.memory.sent, self.times()), ("unknown", 1, 0))
         large = {"error": {"code": "not_found", "message": "the note is larger than 8 MiB"}}
         with mock.patch.object(self.memory, "read", lambda: (False, large)):
             self.assertEqual((self.deliver().state, self.memory.sent), ("conflict", 1))
@@ -315,6 +315,17 @@ class Wires(unittest.TestCase):
             self.assertEqual(len(self.got), 1 + lands, fault)
             self.assertEqual(self.ask("note_append"), self.answer)
 
+    def test_reads_without_an_answer(self):
+        self.relay.mute = 1
+        with self.assertRaises(socket.timeout):
+            self.ask("read", 0.5)
+        self.assertEqual((self.ask("read"), len(self.got)), (self.answer, 2))
+
+    def test_what_a_tool_said(self):
+        said = b'data: \nid: 0/0\n\ndata: {"result": {"structuredContent": {"error": {"code": "x"}}}}\nid: 1/0\n\n'
+        raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n" % (len(said), said)
+        self.assertEqual(run.told(raw), {"error": {"code": "x"}})
+
     def test_held_back(self):
         for fault, before in (("request held back", 0), ("answer held back", 1)):
             self.got.clear()
@@ -336,7 +347,7 @@ class Judge(unittest.TestCase):
         self.vault = os.path.join(self.root, "vaults", run.VAULT)
         os.makedirs(self.vault)
         judge.git(self.vault, "init", "-q")
-        self.expected, self.ids = [], []
+        self.expected, self.ids, self.fragments = [], [], set()
         self.write(PACKING)
         self.commit()
         self.write(WELDING)
@@ -358,12 +369,12 @@ class Judge(unittest.TestCase):
     def write(self, item, lands=True, **changes):
         who, before = by(item), self.note()
         after = (before or "# Line 1\n\n## Observations\n\n") + line(item) + "\n"
-        entry = {"v": 1, "id": "%012x.1" % (len(self.ids) + 1), "order": len(self.ids) + 1, "session": "s",
+        entry = {"v": 1, "id": "%012x.1" % (len(self.ids) + 1), "order": len(self.ids) + 1,
                  "author": who["id"], "credential": "ref", "vault": run.VAULT, "note": NOTE,
                  "before": before and durable.checksum(before.encode()), "after": durable.checksum(after.encode()),
                  "lines": [line(item)], "served": {"notes": []}, **changes}
         self.ids.append(entry["id"])
-        self.put(".exograph/writes/2026-12/%d.jsonl" % len(self.ids), json.dumps(entry) + "\n")
+        self.put(".exograph/writes/2026-12/%012x.jsonl" % len(self.ids), json.dumps(entry) + "\n")
         self.put(".exograph/authors/%s.md" % who["id"],
                  "---\n%s\ncreated: %s\n---\n" % ("\n".join("%s: %s" % x for x in judge.record(who).items()), DAY))
         if lands:
@@ -379,7 +390,8 @@ class Judge(unittest.TestCase):
 
     def problems(self):
         return (judge.check_files(self.root, run.VAULT, self.expected, {DAY})
-                + judge.check_history(self.root, run.VAULT))
+                + judge.check_history(self.root, run.VAULT, [by(x) for x in (PACKING, WELDING, run.handoff("cutting", NOTE))],
+                                      fragments=self.fragments))
 
     def finds(self, *parts):
         found = "\n".join(self.problems())
@@ -430,6 +442,51 @@ class Judge(unittest.TestCase):
         self.write(run.handoff("cutting", NOTE), served={"notes": [], "redacted": 1})
         self.commit()
         self.finds("counts 1, and their logs have 0")
+
+    def test_what_was_read_and_never_was_so(self):
+        old = {"vault": run.VAULT, "path": NOTE, "checksum": durable.checksum(self.note().encode())}
+        self.write(run.handoff("cutting", NOTE), served={"notes": [old]})
+        self.commit()
+        self.assertEqual(self.problems(), [])
+        self.write(run.handoff("cutting", NOTE, "more"), served={"notes": [dict(old, checksum="x")]})
+        self.commit()
+        self.finds("was served %s of %s at x, which it never was" % (NOTE, run.VAULT))
+
+    def test_a_line_that_comes_after_its_log_entry(self):
+        text = self.note()
+        self.write(run.handoff("cutting", NOTE))
+        whole = self.note()
+        self.put(NOTE, text)
+        self.commit()
+        self.put(NOTE, whole)
+        self.commit([])
+        self.finds("%s has the writes ['%s'], which an earlier commit logged" % (NOTE, self.ids[-1]))
+
+    def test_strange_files_beside_the_notes(self):
+        record = ".exograph/authors/%s.md" % by(WELDING)["id"]
+        with open(os.path.join(self.vault, record)) as f:
+            good = f.read()
+        log = ".exograph/writes/2026-12/%012x.jsonl"
+        with open(os.path.join(self.vault, log % 1)) as f:
+            entry = f.read()
+        for path, content, what in (
+                (".exograph/authors/private-backup.md", "x", "no write made it"),
+                (".exograph/authors/0123abcd.md", good, "not the record of a worker"),
+                (record, good + "And more.\n", "not the record of a worker"),
+                (record, good.replace("created: ", "made: "), "not the record of a worker"),
+                (record, good.replace("created: %s\n" % DAY, ""), "not the record of a worker"),
+                (".exograph/writes/more.jsonl", "", "no write made it"),
+                (log % 9, entry, "not of its session"),
+                (log % 9, '{"id": "00', "not of its session")):
+            with self.subTest(path=path, what=what):
+                self.put(path, content)
+                self.commit([])
+                self.finds("%s: " % path, what)
+                judge.git(self.vault, "reset", "-q", "--hard", "HEAD~1")
+        self.put(log % 9, '{"id": "00')
+        self.commit([])
+        self.fragments = {'{"id": "00'}
+        self.assertEqual(self.problems(), [])
 
     def test_a_file_no_write_made(self):
         self.put("handoffs/unexpected.md", self.note())

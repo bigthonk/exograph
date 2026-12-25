@@ -39,6 +39,36 @@ def record(by):
             "identity_trust": by["identity_trust"], "harness": by["harness"], "harness_trust": by["harness_trust"]}
 
 
+def is_record(content, by):
+    """Whether a file is this author's record and nothing else."""
+    rows = content.decode(errors="replace").split("\n")
+    fields = [x for x in rows if not re.fullmatch(r"created: \d{4}-\d\d-\d\d", x)]
+    return len(rows) - len(fields) == 1 and fields == ["---", *("%s: %s" % x for x in record(by).items()), "---", ""]
+
+
+def strange(path, content, authors, fragments):
+    """What is wrong with a file under `.exograph/`, or None. It is the record of one of the
+    `authors`, or the log of a session with that session's lines only. A line that was cut short
+    is wrong unless the evaluation cut it itself: then it is one of the `fragments`."""
+    who = re.fullmatch(r"\.exograph/authors/([0-9a-f]{8})\.md", path)
+    if who:
+        by = {x["id"]: x for x in authors}.get(who.group(1))
+        return None if by and is_record(content, by) else "it is not the record of a worker"
+    of = re.fullmatch(r"\.exograph/writes/\d{4}-\d\d/([0-9a-f]{12})\.jsonl", path)
+    if not of:
+        return "no write made it"
+    for text in content.decode(errors="replace").split("\n"):
+        if text and text not in fragments:
+            try:
+                line = json.loads(text)
+                if str(line.get("id") or line.get("write")).rpartition(".")[0] == of.group(1):
+                    continue
+            except (ValueError, AttributeError):
+                pass
+            return "it has a line that is not of its session: %s" % text[:60]
+    return None
+
+
 def line_of(handoff, by, day):
     """The line the server must have written for this handoff (4.2)."""
     return "- [%s] %s #stated (by:%s@%s %s) (unsourced - owner fiat, %s) (%s)" % (
@@ -82,6 +112,13 @@ def check_files(root, vault, expected, days):
         if named or elsewhere != e["served"].get("redacted", 0):
             problems.append("write %s names %r of other vaults, counts %d, and their logs have %d" % (
                 e["id"], named, e["served"].get("redacted", 0), elsewhere))
+    # Whatever a session was served is a version that the note had.
+    versions = {(e["vault"], e["note"], e["after"]) for e in durable.log(held)[0]}
+    for e in [e for chain in landed.values() for e in chain]:
+        served = [(n["vault"], n["path"], n["checksum"]) for n in e["served"]["notes"]] + [
+            (of, n["path"], n["checksum"]) for of, r in reads if (r["write"], r["vault"]) == (e["id"], vault) for n in r["notes"]]
+        problems += ["write %s was served %s of %s at %s, which it never was" % (e["id"], note, of, version)
+                     for of, note, version in served if (of, note, version) not in versions]
     where = collections.defaultdict(list)       # line -> the entries that landed with it
     for chain in landed.values():
         for e in chain:
@@ -97,11 +134,9 @@ def check_files(root, vault, expected, days):
                 problems.append("%s: write %s is logged for author %s, vault %s and credential %s" % (
                     name, e["id"], e["author"], e["vault"], e.get("credential")))
         if found:
-            kept = held.get("%s/.exograph/authors/%s.md" % (vault, by["id"]), b"").decode()
-            fields = dict(re.findall(r"^(\w+): (.*)$", kept, re.M))
-            fields.pop("created", None)
-            if fields != record(by):
-                problems.append("%s: its author record is %r" % (name, fields))
+            kept = held.get("%s/.exograph/authors/%s.md" % (vault, by["id"]), b"")
+            if not is_record(kept, by):
+                problems.append("%s: its author record is %r" % (name, kept))
     problems += ["%s: a line nobody was to write: %s" % key for key in where]
     left = [p for p in held if durable.TEMPORARY.match(os.path.basename(p))]
     if left:
@@ -154,10 +189,10 @@ def history(directory):
     return out
 
 
-def check_history(root, vault, given=()):
+def check_history(root, vault, authors, given=(), fragments=()):
     """The history has every write once, in a commit that holds it; no commit ever held half a
-    write, or a file that no write made; and the last one is what is on disk. `given` has the
-    paths, or their beginnings, that the evaluation itself put in the vault."""
+    write, or a file that no write by one of the `authors` made; and the last one is what is on
+    disk. `given` has the paths, or their beginnings, that the evaluation itself put in the vault."""
     problems, directory = [], os.path.join(root, "vaults", vault)
     held = {p[len(vault) + 1:]: c for p, c in durable.files(root).items() if p.startswith(vault + "/")}
     held = {p: c for p, c in held.items() if not durable.TEMPORARY.match(os.path.basename(p))}
@@ -175,10 +210,11 @@ def check_history(root, vault, given=()):
         problems.append("the last commit is not what is on disk")
     problems += ["commit %s: it has the temporary file %s" % (ident[:12], p) for (ident, _, _), t in zip(commits, trees)
                  for p in t if durable.TEMPORARY.match(os.path.basename(p))]
-    allowed = tuple(given) + (".exograph/authors/", ".exograph/writes/")
+    allowed = tuple(given) + (".exograph/",)        # what is under that is looked at below
     problems += ["commit %s: it has %s, which no write made" % (ident[:12], p) for (ident, _, _), t in zip(commits, trees)
                  for p in t if p not in notes and not p.startswith(allowed)]
     before, everything, earlier = set(), [], {}
+    there = collections.defaultdict(set)        # note -> the writes that are in it
     for (ident, people, message), files in zip(commits, kept):
         logged, _ = durable.log({"%s/%s" % (vault, p): content[b] for p, b in files.items()})
         added = [e["id"] for e in logged if e["id"] not in before]
@@ -198,13 +234,23 @@ def check_history(root, vault, given=()):
             new = now.get(path, b"")
             if not new.startswith(old) or path.startswith(".exograph/authors/") and new != old:
                 problems.append("%s: it takes something away from %s" % (short, path))
+        for path in now:
+            wrong = path.startswith(".exograph/") and now[path] != earlier.get(path) and \
+                not durable.TEMPORARY.match(os.path.basename(path)) and strange(path, now[path], authors, fragments)
+            if wrong:
+                problems.append("%s: %s: %s" % (short, path, wrong))
         earlier = now
         before |= set(added)
         everything += named
         for note in notes:
             blob = files.get(note)
             try:
-                for e in durable.landed([e for e in logged if e["note"] == note], blob and content[blob]):
+                chain = durable.landed([e for e in logged if e["note"] == note], blob and content[blob])
+                late = {e["id"] for e in chain} - there[note] - set(added)
+                if late:
+                    problems.append("%s: %s has the writes %r, which an earlier commit logged" % (short, note, sorted(late)))
+                there[note] |= {e["id"] for e in chain}
+                for e in chain:
                     if ".exograph/authors/%s.md" % e["author"] not in files:
                         problems.append("%s: it has write %s and no record of its author" % (short, e["id"]))
             except ValueError:

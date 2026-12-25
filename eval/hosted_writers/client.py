@@ -212,8 +212,8 @@ class Delivery:
             line = body and locate(body, self.handoff)
             if line:
                 return Outcome("found", write_id=line.get("write_id"))
-            if there and not body:
-                raise Stop("conflict", "the note is there or was, and `read` does not find it")
+            if there and not body:      # deleted, or the vault is out of reach since
+                raise Stop("unknown", "the note is there or was, and `read` does not find it")
             there = bool(body)
             version = self.last = body["loc"]["checksum"] if body else None
             if self.first in (NOT_SEEN, None):      # None may only mean that the vault was out of reach

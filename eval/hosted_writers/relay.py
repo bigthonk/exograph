@@ -26,6 +26,7 @@ class Relay:
     def __init__(self, upstream):
         self.upstream = upstream        # (host, port), or None; change it after a restart
         self.silent = False             # takes every request and never answers
+        self.mute = 0                   # so many reads to come get no answer, and the client gives up
         self.armed = None
         self.answer = b""               # what the server said to the last armed request
         self.release = threading.Event()        # ends the holding back
@@ -68,6 +69,13 @@ class Relay:
                 request = whole_request(client)
                 if self.silent:
                     client.recv(1)      # until the client gives up
+                    return
+                with self.lock:
+                    mute = self.mute > 0 and b'"read"' in request
+                    self.mute -= mute
+                if mute:
+                    self.pass_on(request, lambda _: None)
+                    client.recv(1)
                     return
                 fault = None
                 if b'"note_append"' in request:

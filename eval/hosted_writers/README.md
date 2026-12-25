@@ -14,7 +14,7 @@ python3 eval/hosted_writers/run.py --out report.json
 python3 eval/hosted_writers/hosted_writers_test.py        # checks the evaluation itself, no binary needed
 ```
 
-Python 3.9 or later and git. The last line is `PASS` or `FAIL`, and a failure exits 1. Every
+Linux or macOS, Python 3.9 or later and git, also for the offline tests. The last line is `PASS` or `FAIL`, and a failure exits 1. Every
 root is temporary and synthetic; `--keep DIR` leaves them for you to look at.
 
 ## In short
@@ -56,7 +56,7 @@ the note has moved on without the marker, a request still on its way can never l
 | `written` | the server said so |
 | `found` | a later read shows the line |
 | `not written` | the line is not there, and nothing that was sent can still put it there |
-| `unknown` | nothing rules out that the line is there, or that a write under way still lands |
+| `unknown` | nothing rules out that the line is there, or that a write under way still lands; or the note went out of sight |
 | `refused` | the server will never take this call as it is |
 | `conflict` | the note says something else about this attempt, or could not be read whole |
 
@@ -104,14 +104,16 @@ judged, a new server reads every note back, and all is judged again.
   late request must then be told that the note changed.
 - **The control.** A client that repeats with the same marker and does not look.
 - **Slow turns.** A write waits longer than its client. A write's turn does not come in 30 s.
-- **A slow index.** 4,001 notes, and a client that waits a third of what a read takes. Then a
-  stopped process that holds the indexer lease.
+- **Silence.** The write and the next three reads get no answer.
+- **A slow index.** 4,001 notes, and a client that waits a third of what a read took. If the server is
+  quicker this time, the report says that no read was lost. Then a stopped process that holds the
+  indexer lease.
 - **Restarts.** Killed with seven writes waiting. Killed after five writes landed and before they were
   committed, one of them with its answer still on the way, with a `.git/index.lock` left behind. And each of the ten states of a half-made write
   from [`eval/interrupted_writes/`](../interrupted_writes/README.md), which a new server first
   commits as it is.
 - **What a worker cannot settle.** Its credential is revoked before it can look, or its owner is taken
-  out of the team. Calls the server
+  out of the team while the server restarts. Calls the server
   never takes. The marker in a line that is not its own. A service that never answers. A write that
   comes after its client gave up. More sessions than one credential may have.
 
@@ -124,12 +126,14 @@ judged, a new server reads every note back, and all is judged again.
 - Each line has the right author id, author record (chain, owner, `credential`) and credential.
 - The history names every write once, in the commit that adds it, by `exograph`. No commit holds a
   note in a state that no write left, takes a line or a log entry away again, lacks the author record
-  of a write it holds, or has a file that no write made. The last commit is what is on disk.
-- What a session was served from the owner's private vault is named in that vault's log only. The
-  shared entry just counts it.
+  of a write it holds, has a line that an earlier commit logged, or has a file that no write made.
+  The last commit is what is on disk.
+- What a session was served is logged at a version that note had. What came from the owner's private
+  vault is named in that vault's log only, and the shared entry just counts it.
 - A restart changes no file and keeps the history: the old last commit is still in it. `read` then
   gives the same text, lines, write ids and authors.
-- Each worker was told the truth, and the write id it was given is that of its line.
+- Each worker was told the truth: the write id, checksum, line and author in an answer are those in
+  the files, and a stale answer has the checksum of the note as it then was.
 
 ## What it found
 
