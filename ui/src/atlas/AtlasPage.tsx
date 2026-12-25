@@ -1232,9 +1232,10 @@ function LiveAtlas({
     null,
   );
   if (firstWrite && !cameFrom) setCameFrom({ vault: loc.vault, folder: loc.folder });
+  // Each reading leaves this as it is, so that asking again never starts the wait over.
   const outgrown =
     begun &&
-    readyEmpty &&
+    !onMap &&
     asOf === null &&
     firstWrite === null &&
     repositories.notes !== undefined &&
@@ -1248,6 +1249,10 @@ function LiveAtlas({
       window.clearTimeout(timer);
     };
   }, [outgrown]);
+  // The welcome page waits for the first note as well, which may be on the map before the
+  // steps are ever opened.
+  const [welcomed, setWelcomed] = useState(false);
+  if (firstRun.show && !onMap && !welcomed) setWelcomed(true);
   // First asked for after the vaults, or without them when the graph failed, and not while
   // the first run asks the same question: a server that wants time, or cannot answer, is
   // told of once and asked once.
@@ -1259,7 +1264,8 @@ function LiveAtlas({
   if (mayAsk && !codeReady) setCodeReady(true);
   const { ref: frameRef, height } = useFillHeight(firstRun.show, only);
   // The first note, once it is drawn: selected, unless the person went on to something else
-  // from where they were, or their filters hide it.
+  // from where they were, or their filters hide it, or the window is a phone's, where its
+  // panel would cover the disc that was promised.
   const awaited = useRef<string | null>(null);
   const selectAwaited = useCallback(() => {
     const key = awaited.current;
@@ -1273,7 +1279,8 @@ function LiveAtlas({
     const drawn = scene.notes.get(key);
     if (!elsewhere && !drawn) return;
     awaited.current = null;
-    if (!elsewhere && drawn && passes(filters, drawn, focusedVault)) select(key, 'replace');
+    if (elsewhere || !drawn || window.innerWidth < 768) return;
+    if (passes(filters, drawn, focusedVault)) select(key, 'replace');
   }, [scene, loc, cameFrom, filters, focusedVault, select]);
   useEffect(selectAwaited, [selectAwaited]);
   if (firstRun.show) {
@@ -1298,8 +1305,8 @@ function LiveAtlas({
     empty && asOf === null && filterCount === 0 && !begun && unread === null && readable.length > 0;
   const onboarding = (overview !== null || failure !== null) && !notReady && !asking && !notNew;
   const onFirstMemory = ({ vault, note }: FirstMemory) => {
-    // On a phone the selected note's panel would cover the disc that was promised.
-    if (note === undefined || window.innerWidth < 768) return;
+    setWelcomed(false);
+    if (note === undefined) return;
     awaited.current = noteKey(vault, note);
     store.ensureVault(vault, keep);
     // A listing that is ahead of the overview has drawn it already.
@@ -1802,14 +1809,13 @@ function LiveAtlas({
                       filterCount > 0 &&
                       (!onMap || (scene.notes.size > 0 && shown === 0 && !listing))
                     }
+                    waited={welcomed}
                     firstWrite={{ write: firstWrite, late: seenWrite.late }}
                     onCheck={() => {
                       if (failure) store.retry();
-                      else {
-                        void store.load();
-                        // The map leaves out sources; only the count tells of them.
-                        repositories.refresh();
-                      }
+                      else void store.load();
+                      // The map leaves out sources; only the count tells of them.
+                      repositories.refresh();
                     }}
                     onClearFilters={() => {
                       onFilters(NO_FILTERS);

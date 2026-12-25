@@ -85,6 +85,10 @@ describe('stageOf', () => {
     // A server that asks for time words it `refused` as well.
     expect(denied(429, 'refused')).toMatchObject({ kind: 'failed' });
     expect(stage(none, { readable: [] })).toEqual({ kind: 'denied', error: null });
+    expect(stage({ ...none, error: FAILURES.offline }, { readable: [] })).toEqual({
+      kind: 'disconnected',
+      error: FAILURES.offline,
+    });
   });
 
   it('does not say empty while a vault’s own listing failed', () => {

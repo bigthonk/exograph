@@ -35,10 +35,11 @@ function open(
   path: string,
   answer: (query: GraphQuery) => ReturnType<LocalMemory['graph']>,
   status: unknown = NOTHING,
+  session = SESSION,
 ) {
   const client = graphClient({
     answer,
-    session: SESSION,
+    session,
     tools: { status: status as typeof STATUS },
   });
   return { client, router: renderApp(client, path) };
@@ -48,10 +49,11 @@ function open(
 function counting(client: ReturnType<typeof graphClient>, notes: () => number) {
   const call = client.call.bind(client);
   const given: number[] = [];
-  client.call = ((tool: string, ...rest: [never]) => {
+  client.call = (async (tool: string, ...rest: [never]) => {
     if (tool !== 'status') return call(tool as never, ...rest);
+    await Promise.resolve();
     given.push(notes());
-    return Promise.resolve({ ...NOTHING, vault: { ...NOTHING.vault, notes: notes() } });
+    return { ...NOTHING, vault: { ...NOTHING.vault, notes: notes() } };
   }) as typeof client.call;
   return (n: number) => waitFor(() => expect(given).toContain(n), { timeout: 5000 });
 }
@@ -173,6 +175,54 @@ describe('a memory with nothing in it', () => {
     expect(new URLSearchParams(router.state.location.search).has('note')).toBe(false);
   });
 
+  it('leaves it uncovered too when the window became a phone’s while it was listed', async () => {
+    const memory = new LocalMemory();
+    let list = () => {};
+    const listed = new Promise<void>((resolve) => {
+      list = resolve;
+    });
+    const { client, router } = open('/atlas?live=1', async (query) => {
+      const answer = await memory.graph(query);
+      if (query.vault === 'person/alice') await listed;
+      return answer;
+    });
+    await screen.findByRole('heading', { name: STEPS });
+    act(() => {
+      memory.save();
+    });
+    await waitFor(() => expect(client.graphCalls).toContainEqual({ vault: 'person/alice' }), {
+      timeout: 5000,
+    });
+    vi.stubGlobal('innerWidth', 390);
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    list();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
+    );
+    await pause(50);
+    expect(router.state.location.search).toBe('?live=1');
+  });
+
+  it('has its first note on the map from the welcome page, with no step opened', async () => {
+    const memory = new LocalMemory();
+    const { router } = open('/', memory.graph);
+    await screen.findByRole('button', { name: 'Open Atlas' });
+    act(() => {
+      memory.save();
+    });
+    await waitFor(
+      () => {
+        expect(new URLSearchParams(router.state.location.search).get('note')).toBe(NOTE);
+      },
+      { timeout: 5000 },
+    );
+    expect(await screen.findByText(/The first note is on the map/)).toBeInTheDocument();
+    expect(await screen.findByRole('complementary', { name: 'Fernhill picnic' })).toBeVisible();
+    expect(panel()).toBeNull();
+  });
+
   it('stays where the person went before the first note was counted', async () => {
     const memory = new LocalMemory();
     const { client, router } = open('/atlas?live=1', memory.graph);
@@ -287,6 +337,43 @@ describe('a memory with nothing in it', () => {
     ).toBeVisible();
   }, 10_000);
 
+  it('gives way to sources in time, however often it is asked to check again', async () => {
+    const user = userEvent.setup();
+    let sources = 0;
+    const { client } = open('/atlas?live=1', () => Promise.resolve(EMPTY));
+    const counted = counting(client, () => sources);
+    await screen.findByRole('heading', { name: STEPS });
+    sources = 1;
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    await counted(1);
+    for (let i = 0; i < 4 && panel(); i++) {
+      await pause(1000);
+      if (panel()) await user.click(screen.getByRole('button', { name: 'Check again' }));
+    }
+    expect(panel()).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open Search' })).toBeVisible();
+  }, 10_000);
+
+  it('finds the sources that came while the server was away', async () => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    let sources = 0;
+    const { client } = open('/atlas?live=1', memory.graph);
+    counting(client, () => {
+      if (memory.failure) throw memory.failure;
+      return sources;
+    });
+    await screen.findByRole('heading', { name: STEPS });
+    memory.failure = new ApiError(0, 'network', 'The Exograph server could not be reached.');
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    await screen.findByRole('heading', { name: 'Not connected to Exograph' });
+    sources = 2;
+    memory.failure = null;
+    await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Try again' }));
+    const words = '2 notes in sources/ are ready to search.';
+    expect(await screen.findByRole('heading', { name: words }, { timeout: 6000 })).toBeVisible();
+  }, 10_000);
+
   it('never takes a first note that is late on the map for a source', async () => {
     let notes = 0;
     const { client } = open('/atlas?live=1', () => Promise.resolve(EMPTY));
@@ -390,6 +477,19 @@ describe('a memory that was there before', () => {
     expect(await screen.findByRole('heading', { name: words })).toBeVisible();
     expect(panel()).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: 'Atlas' })).toHaveFocus();
+  });
+
+  it('offers another try when the server is away, also to someone who reads no vault', async () => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    memory.failure = new ApiError(0, 'network', 'The Exograph server could not be reached.');
+    const nobody = { ...SESSION, vaults: { read: [], write: [] } };
+    open('/atlas?live=1', memory.graph, NOTHING, nobody);
+    await screen.findByRole('heading', { name: 'Not connected to Exograph' });
+    memory.failure = null;
+    await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'You can’t see this map' })).toBeVisible();
+    expect(document.body).not.toHaveTextContent(SEEDING);
   });
 
   it('is not taken for a new one when the server left some of it out', async () => {

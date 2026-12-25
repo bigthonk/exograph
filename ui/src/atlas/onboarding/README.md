@@ -6,9 +6,9 @@ server and writes nothing. `../AtlasPage.tsx` mounts it (#766).
 
 **Evaluation question.** Starting from a new root, can a person get a first decision of
 their own saved, see it arrive on the map, and tell an empty memory from one that is
-filtered, refused or out of reach? `eval/welcome.md` (welcome-1) asks how to begin; it does
-not ask for the first note or where it went. `onboarding.server.test.jsx` answers this one
-on a real server.
+filtered, refused or out of reach? It is welcome-2 of `eval/welcome.md`; welcome-1 asks how to
+begin. `onboarding.server.test.jsx` and `../../../e2e/first-five-minutes/` answer it on a real
+server.
 
 ## Where it is mounted
 

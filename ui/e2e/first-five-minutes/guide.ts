@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { REPO, StdioAgent, binary } from '../support/exograph.ts';
+import { REPO, StdioAgent, binary, type Place } from '../support/exograph.ts';
 
 const page = readFileSync(join(REPO, 'site', 'start', 'index.html'), 'utf8');
 
@@ -18,6 +18,7 @@ function texts(tag: RegExp): string[] {
       .replaceAll('&lt;', '<')
       .replaceAll('&gt;', '>')
       .replaceAll('&amp;', '&')
+      .replace(/\s+/g, ' ')
       .trim(),
   );
 }
@@ -58,29 +59,30 @@ export class Profile {
 
   constructor() {
     const bin = join(this.home, 'bin');
+    mkdirSync(join(this.home, 'work'));
     mkdirSync(bin);
     mkdirSync(join(this.home, 'tmp'));
     writeFileSync(join(bin, 'claude'), CLAUDE, { mode: 0o700 });
   }
 
-  /** What this shell passes on: the profile's own folders, and nothing of the person's. */
-  env(): Record<string, string> {
-    return {
+  /** Where all of it runs: with the profile's own folders, and in one with nothing in it. */
+  place(): Required<Place> {
+    const env = {
       HOME: this.home,
       TMPDIR: join(this.home, 'tmp'),
       PATH: `${join(this.home, 'bin')}:/usr/bin:/bin`,
       exo: realpathSync(binary()),
       sample: this.sample,
     };
+    return { env, cwd: join(this.home, 'work') };
   }
 
   /** Runs a command of the guide as it is printed, and gives what it wrote to the terminal. */
   type(line: string): string {
     return execFileSync('/bin/sh', ['-c', `exec 2>&1; ${line}`], {
-      cwd: this.home,
+      ...this.place(),
       encoding: 'utf8',
       timeout: 60_000,
-      env: this.env(),
     });
   }
 
@@ -104,7 +106,7 @@ export class Profile {
   startClient(): Promise<StdioAgent> {
     const all = this.registered();
     const [command = '', ...args] = all.slice(all.indexOf('--') + 1);
-    return StdioAgent.launch(command, args, this.env());
+    return StdioAgent.launch(command, args, this.place());
   }
 
   remove(): void {

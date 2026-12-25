@@ -53,6 +53,44 @@ interface Hit {
   superseded_by?: Array<{ line_id: string }>;
 }
 
+interface Painted extends Window {
+  __titles: string[];
+}
+
+/** Keeps the words of the map's latest frame, which are nowhere else to be read. */
+async function watchCanvas(page: Page) {
+  await page.addInitScript(() => {
+    const titles: string[] = [];
+    Object.assign(window, { __titles: titles });
+    const { prototype } = CanvasRenderingContext2D;
+    const text = Reflect.get(prototype, 'fillText') as (...args: unknown[]) => void;
+    const fill = Reflect.get(prototype, 'fillRect') as (...args: unknown[]) => void;
+    prototype.fillText = function (...args) {
+      if (this.canvas.closest('[data-testid="atlas-canvas"]')) titles.push(args[0]);
+      Reflect.apply(text, this, args);
+    };
+    // A frame starts by painting over the whole of the last one.
+    prototype.fillRect = function (...args) {
+      if (this.canvas.closest('[data-testid="atlas-canvas"]') && args[0] === 0 && args[1] === 0)
+        titles.length = 0;
+      Reflect.apply(fill, this, args);
+    };
+  });
+}
+
+/** The words on the map, once the frame that has them was shown. */
+const drawnTitles = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        requestAnimationFrame(() => {
+          setTimeout(() => {
+            resolve([...(window as unknown as Painted).__titles]);
+          });
+        });
+      }),
+  );
+
 /** A tool call in the assistant's place; its answer. */
 async function calls<T>(client: StdioAgent, tool: string, args: object): Promise<T> {
   const message = await client.call(tool, args);
@@ -62,13 +100,14 @@ async function calls<T>(client: StdioAgent, tool: string, args: object): Promise
 
 const STATED = { provenance: 'stated', unsourced: 'Alice said so' };
 
-/** The guide's first message, as an assistant carries it out. */
+/** The guide's first message, as an assistant carries it out. It is read back. */
 async function record(client: StdioAgent) {
   await calls(client, 'note_append', {
     ...AT,
     title: 'Kestrel',
     observations: [{ ...STATED, category: 'decision', text: THURSDAY }],
   });
+  expect((await readBack(client, 1)).text).toContain(THURSDAY);
 }
 
 /** `read` in detail, once the server has the note. */
@@ -210,12 +249,13 @@ test.describe('the published quickstart, from an empty root', () => {
     let client: StdioAgent | undefined;
     let ui: UiServer | undefined;
     try {
-      const [first, second, question] = PROMPTS;
-      expect(first).toContain(`Remember in Exograph: ${THURSDAY}`);
-      expect(second).toContain(`Update Exograph: ${FRIDAY}`);
-      // A cold question: neither date, nor the day it moved to.
-      expect(question).toContain('Check Exograph.');
-      expect(question).not.toMatch(/Thursday|Friday|2027/);
+      // Word for word: the calls below do what these ask, and no more is known of them.
+      expect(PROMPTS).toEqual([
+        `Remember in Exograph: ${THURSDAY} Use note_append to save my statement in ${VAULT}, in ${AT.note} titled Kestrel. Read it back and cite the line.`,
+        `Update Exograph: ${FRIDAY} Append my correction to the same note as a supersedes line linked to the Thursday line. Read back both lines.`,
+        // Cold: neither date, nor the day it moved to.
+        'When does Kestrel launch, who said so, and did it change? Check Exograph. Search the notes for Kestrel, read the note in detail and cite the lines you rely on.',
+      ]);
 
       await splits.time('connect', 'guide command', () => {
         expect(profile.type(command('--version'))).toMatch(/^exograph \d/);
@@ -256,7 +296,7 @@ test.describe('the published quickstart, from an empty root', () => {
       await splits.time('find it in Atlas', 'browser', async () => {
         expect(command('" ui ')).toBe('"$exo" ui --root "${sample:?}" --as person:alice');
         // As printed, but on a port of its own: other journeys run beside this one.
-        ui = await startLocal(profile.sample, 'person:alice', '0', profile.env());
+        ui = await startLocal(profile.sample, 'person:alice', '0', profile.place());
         await open(page, ui, '/');
         await page.getByRole('textbox', { name: 'Search notes on this map' }).fill('Kestrel');
         await page.keyboard.press('Enter');
@@ -295,6 +335,7 @@ for (const [device, viewport] of [
         run(['init', '--root', root, '--name', 'alice', '--no-clients']);
         ui = await startUi(root, 'person:alice');
         const seen = await watchPanel(page);
+        await watchCanvas(page);
         // On a past date nothing asks for a note. The way back leads to the first screen.
         const welcome = heading(page, 'Welcome to Exograph');
         await open(page, ui, '/atlas?as_of=2001-01-01');
@@ -341,8 +382,8 @@ for (const [device, viewport] of [
         await splits.time('record, until it is on the map', 'simulated client', async () => {
           await record(agent);
           await expect(panel(page)).toHaveCount(0, SHOWN);
-          // Drawn, and not only counted: there is a note to show the growth of.
-          await expect(page.getByRole('button', { name: 'Preview growth' })).toBeEnabled(SHOWN);
+          // Drawn, and not only counted: its title is on the canvas.
+          await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
         });
         // The note is on the map, and the focus went on.
         await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeFocused();

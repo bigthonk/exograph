@@ -170,13 +170,19 @@ export class Server {
   }
 }
 
+/** Where a process runs, when it is not this worker's own environment and folder. */
+export interface Place {
+  env?: Record<string, string>;
+  cwd?: string;
+}
+
 /** Starts `exograph <args>` and waits for a line of its standard error to match. */
 function start(
   args: string[],
   ready: RegExp,
-  env: Record<string, string | undefined> = process.env,
+  place: Place = {},
 ): Promise<{ child: ChildProcess; match: RegExpExecArray; log: string[] }> {
-  const child = track(spawn(binary(), args, { env, stdio: ['ignore', 'ignore', 'pipe'] }));
+  const child = track(spawn(binary(), args, { ...place, stdio: ['ignore', 'ignore', 'pipe'] }));
   const log: string[] = [];
   return new Promise((resolvePromise, reject) => {
     const timer = setTimeout(() => {
@@ -310,12 +316,12 @@ export async function startLocal(
   root: string,
   person: string,
   port = '0',
-  env?: Record<string, string>,
+  place?: Place,
 ): Promise<UiServer> {
   const { child, match, log } = await start(
     ['ui', '--root', root, '--as', person, '--port', port],
     /open this link to use the UI: (http:\/\/127\.0\.0\.1:\d+)\/#token=(\S+)/,
-    env,
+    place,
   );
   const server = new UiServer(child, match[1] ?? '', match[2] ?? '', person);
   server.log.push(...log);
@@ -452,13 +458,9 @@ export class StdioAgent {
     return StdioAgent.launch(binary(), ['serve', '--root', root, '--as', as, '--for', forChain]);
   }
 
-  /** Starts a server as a client's registration has it, in `env` when given. */
-  static async launch(
-    command: string,
-    args: string[],
-    env: Record<string, string | undefined> = process.env,
-  ): Promise<StdioAgent> {
-    const child = track(spawn(command, args, { env, stdio: ['pipe', 'pipe', 'ignore'] }));
+  /** Starts a server as a client's registration has it, from `place` when given. */
+  static async launch(command: string, args: string[], place: Place = {}): Promise<StdioAgent> {
+    const child = track(spawn(command, args, { ...place, stdio: ['pipe', 'pipe', 'ignore'] }));
     const agent = new StdioAgent(child);
     try {
       await agent.request('initialize', {
