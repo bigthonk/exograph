@@ -1,0 +1,5 @@
+1a490d405627ebbedb71ac9b706b4d4bb0f209a8bf27dabba27a758392c2f991  exograph-v0.1.0-dev.d4fd6344209d-aarch64-apple-darwin.tar.gz
+c32df359a0157a6261dd338ca678ecee22cf1c40f657375aa1a3348700aa0cbd  exograph-v0.1.0-dev.d4fd6344209d-aarch64-unknown-linux-musl.tar.gz
+e64739c03aea0de65666be067f9337f0738631a478eaf8f95d18c8df72f0e0b5  exograph-v0.1.0-dev.d4fd6344209d-x86_64-apple-darwin.tar.gz
+077900a4c431c7fda607699249aa6f15aeede33877fc77fa8704233b59ad2a4b  exograph-v0.1.0-dev.d4fd6344209d-x86_64-unknown-linux-musl.tar.gz
+ae18acf022c965581625b6f4021fc4c5e2553074b1f23bdfbe72037554b2cd2b  install.sh
