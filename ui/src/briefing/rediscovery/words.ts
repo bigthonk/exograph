@@ -1,7 +1,9 @@
 // What the card says of a line: why it matters today, and when it is from. Each sentence
 // restates a fact of the record or of the calendar, and claims nothing beyond it.
 
+import { describeAnchor } from '../../provenance';
 import type { Original, Reason } from './candidates';
+import type { PickedLine } from './check';
 import { agoText } from './day';
 import { noteName } from '../scope';
 
@@ -62,4 +64,24 @@ function titleOf(by: { title: string; note: string }): string {
 export function originalText(original: Original, day: string): string {
   const what = original.kind === 'observed' ? 'Said or observed' : 'Written down';
   return `${what} ${original.date}, ${agoText(original.date, day)}`;
+}
+
+/** Code as the card names it: its place, decoded, and the symbol or lines in it. */
+export function anchorLabel(anchor: string): string {
+  const place = describeAnchor(anchor);
+  return place ? `${place.place}${place.fragment ? `#${place.fragment}` : ''}` : anchor;
+}
+
+/** Every text of the notes that the card and its map show for a line. */
+export function textsOf(pick: PickedLine): string[] {
+  return [
+    pick.words,
+    pick.title,
+    pick.note,
+    pick.record.category,
+    ...pick.reasons.map((reason) => reasonText(reason, pick.original)),
+    ...pick.sources.flatMap((source) =>
+      source.kind === 'note' ? [source.title, source.note] : [anchorLabel(source.anchor)],
+    ),
+  ];
 }

@@ -26,6 +26,7 @@ import {
   lanternClient,
   lineAt,
   reading,
+  storedEntries,
   type Call,
 } from './testing';
 
@@ -73,7 +74,11 @@ async function comeBack(at?: Date) {
   });
   await settle();
 }
-const kept = () => window.localStorage.getItem(REDISCOVERY_KEY) ?? '';
+const kept = () =>
+  storedEntries()
+    .filter(([key]) => key.startsWith(REDISCOVERY_KEY))
+    .map((entry) => entry.join(' '))
+    .join('\n');
 const refuse = (note: string) => (call: Call) =>
   call.route === 'read' && (call.args as ReadArgs).note === note
     ? Promise.reject(new ApiError(404, 'not_found', 'no such note'))
@@ -110,7 +115,9 @@ describe('the memory of the day', () => {
       `/inspect?vault=team%2Flantern&note=decisions%2Flantern-lending.md&line=${LINE.loans}`,
     );
     // Reads only: the client fails the test on anything else.
-    expect(new Set(api.calls.map(({ route }) => route))).toEqual(new Set(['read', 'links']));
+    expect(new Set(api.calls.map(({ route }) => route))).toEqual(
+      new Set(['read', 'links', 'graph']),
+    );
   });
 
   it('is one, and stays the same however often the page is read again', async () => {
@@ -245,7 +252,11 @@ describe('who may see it', () => {
     const api = lanternClient({
       override: ({ route, args }) =>
         wait.then(() =>
-          route === 'read' ? readLine(args as ReadArgs) : linksOf(args as LinksArgs),
+          route === 'read'
+            ? readLine(args as ReadArgs)
+            : route === 'graph'
+              ? LANTERN.graph[0]
+              : linksOf(args as LinksArgs),
         ),
     });
     const { container } = render(card({ api }));
@@ -475,9 +486,17 @@ describe('what a person can do with it', () => {
     expect(kept()).toContain(LENDING);
     expect(screen.getByText(/dismissed \(1 in this vault\)/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Forget all of it/ }));
-    expect(kept()).not.toContain('"dismissed":[{');
+    expect(kept()).not.toContain('dismissed');
     // The dismissal went with the rest, so the line is there again.
     await shown(LOANS);
+    // Forgotten while it is on the page, it is still the one of the day: no other follows.
+    const again = screen.getAllByRole('button', { name: /Forget all of it/ }).at(-1);
+    if (!again) throw new Error('no Forget');
+    await user.click(again);
+    await settle();
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await settle();
+    expect(memory()).toBeNull();
   });
 });
 

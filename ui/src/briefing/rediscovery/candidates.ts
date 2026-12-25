@@ -23,6 +23,7 @@ import {
   excludesText,
   type Rules,
 } from './exclusions';
+import { anchorLabel } from './words';
 import { choicesOf, dueSince, isResting, isSnoozed, type RediscoveryState } from './state';
 
 /** Days a line must be old, by every date it gives for itself, to be a memory. */
@@ -119,13 +120,25 @@ export function originalOf(line: Pick<ObsLine, 'date' | 'written'>): Original | 
 /** The last day a date of a line can mean; undefined when it is no date. */
 const lastDay = (date: string | undefined) => (date === undefined ? undefined : daysOf(date)?.last);
 
+/** Whether a record was shortened: it may have lost the very member that speaks against it. */
+export function isCut({ cut, valid, sources }: ObsLine): boolean {
+  return cut === true || valid?.cut === true || sources.some((source) => source.cut);
+}
+
 /** Whether rules exclude a line: by its note, its category, its words or what it cites. */
 export function isExcluded(at: LineAt, rules: Rules): boolean {
   return (
     excludesPath(rules, at.note) ||
     excludesCategory(rules, at.record.category) ||
     // As the file has it, and as it is shown: without its tokens, two words can meet.
-    (rules.words.length > 0 && excludesText(rules, at.title, at.raw, parseLine(at.raw).body)) ||
+    (rules.words.length > 0 &&
+      excludesText(
+        rules,
+        at.title,
+        at.raw,
+        parseLine(at.raw).body,
+        ...at.record.anchors.map(({ anchor }) => anchorLabel(anchor)),
+      )) ||
     at.record.sources.some((source) => excludesTarget(rules, source.target))
   );
 }
@@ -136,8 +149,7 @@ export function isExcluded(at: LineAt, rules: Rules): boolean {
  */
 export function refusalOf(at: LineAt, day: string, rules: Rules): Refusal | undefined {
   const { record } = at;
-  // A shortened record may have lost the very member that speaks against it.
-  if (record.cut || record.valid?.cut || record.sources.some((source) => source.cut)) return 'cut';
+  if (isCut(record)) return 'cut';
   if (isExcluded(at, rules)) return 'excluded';
   if (OPEN_ENDS.includes(record.category)) return 'not a claim';
   if (record.provenance !== 'stated') return 'not stated';
@@ -302,24 +314,28 @@ export function titlesOf(loaded: Loaded): (title: string) => boolean {
 }
 
 /**
- * The ids of lines an open contradiction disputes, whichever note of the project it is in.
- * By id alone: a line with the same words in another note is disputed with it.
- * One that is to be replaced on a later day disputes them until then.
+ * The ids of lines a contradiction disputes that is open on `day`, or will be from a later
+ * day on, whichever note of the project it is in. By id alone: a line with the same words
+ * in another note is disputed with it. It is closed once it has ended, or a line that is
+ * known to apply by then replaced it. A replacement that was not read closes nothing
+ * before the contradiction's own end, which the server sets to the day it is replaced.
  */
 function disputedIds(lines: readonly LineAt[], day: string): Set<string> {
   const starts = new Map(
     lines.map(({ note, id, record }) => [`${note}\n${id}`, record.valid?.from]),
   );
-  const startOf = ({ note, line_id = '' }: NoteLoc) => starts.get(`${note}\n${line_id}`);
+  const applies = ({ note, line_id = '' }: NoteLoc) => {
+    const from = starts.get(`${note}\n${line_id}`);
+    return from !== undefined && from <= day;
+  };
+  const isClosed = ({ valid, superseded_by = [] }: ObsLine) =>
+    (valid?.to !== undefined && valid.to <= day) || superseded_by.some(applies);
   return new Set(
-    lines
-      .filter(
-        ({ record, raw }) =>
-          !['replaced', 'ended'].includes(standing(record, day, { raw, startOf }).state),
-      )
-      .flatMap(({ record }) =>
-        record.pointers.flatMap((p) => (p.type === 'contradicts' ? [p.line_id] : [])),
-      ),
+    lines.flatMap(({ record }) =>
+      isClosed(record)
+        ? []
+        : record.pointers.flatMap((p) => (p.type === 'contradicts' ? [p.line_id] : [])),
+    ),
   );
 }
 
@@ -350,7 +366,7 @@ export function candidatesOf(loaded: Loaded, { viewer, day, state, rules }: Aske
     day,
     onThisDay: state.onThisDay,
     recent: recentOf(
-      lines.filter((at) => !at.record.cut && !isSuperseded(at.record) && !isExcluded(at, rules)),
+      lines.filter((at) => !isCut(at.record) && !isSuperseded(at.record) && !isExcluded(at, rules)),
       day,
     ),
     uniqueTitle: titlesOf(loaded),

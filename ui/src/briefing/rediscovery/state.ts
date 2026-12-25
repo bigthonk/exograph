@@ -17,6 +17,7 @@ import { scopeKey, type Scope } from '../scope';
 import { isDay } from '../time';
 import { daysBetween } from './day';
 
+/** What the names of the card's entries in `localStorage` begin with. */
 export const REDISCOVERY_KEY = 'exograph.briefing.rediscovery';
 
 /** Days before a line that was offered may be offered again. */
@@ -253,120 +254,139 @@ export function notesToRead(state: RediscoveryState, scope: Scope, day: string):
   return shown ? [shown.note] : [];
 }
 
-// ---- reading what was stored: anything may be there ----
+// ---- the state as entries of storage ----
+//
+// Each fact has an entry of its own: one line dismissed, one folder left out, the line of
+// one day. A tab writes only the entries it changes, so two tabs that change something in
+// the same moment cannot undo each other's choice: nothing holds the two together.
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
-const texts = (value: unknown): string[] =>
-  listOf(value).filter((text): text is string => typeof text === 'string' && text !== '');
+type Entries = ReadonlyMap<string, string>;
+const nameOf = (...parts: string[]) => JSON.stringify(parts);
 
-function refIn(value: unknown): LineRef[] {
-  if (!isRecord(value)) return [];
-  const { note, line } = value;
-  return typeof note === 'string' && typeof line === 'string' && note && line
-    ? [{ note, line }]
-    : [];
+function entriesOf(state: RediscoveryState): Entries {
+  const entries = new Map<string, string>();
+  if (state.off) entries.set(nameOf('off'), 'yes');
+  if (!state.onThisDay) entries.set(nameOf('on this day'), 'no');
+  for (const [project, list] of Object.entries(state.shown)) {
+    for (const { day, note, line } of list) {
+      entries.set(nameOf('shown', project, day), JSON.stringify([note, line]));
+    }
+  }
+  for (const [vault, choices] of Object.entries(state.vaults)) {
+    for (const { note, line } of choices.dismissed) {
+      entries.set(nameOf('dismissed', vault, note, line), 'yes');
+    }
+    for (const { note, line, until } of choices.snoozed) {
+      entries.set(nameOf('snoozed', vault, note, line), until);
+    }
+    for (const path of choices.notes) entries.set(nameOf('note', vault, path), 'out');
+    for (const path of choices.folders) entries.set(nameOf('folder', vault, path), 'out');
+  }
+  return entries;
 }
 
-/** References with a day under `name`; one without a real day is left out. */
-function dated(value: unknown, name: 'day' | 'until'): Array<[LineRef, string]> {
-  return listOf(value).flatMap((one) => {
-    const day = isRecord(one) ? one[name] : undefined;
-    if (typeof day !== 'string' || !isDay(day)) return [];
-    return refIn(one).map((ref): [LineRef, string] => [ref, day]);
-  });
+/** A JSON list of non-empty texts; null for anything else, and anything may be stored. */
+function textsIn(text: string): string[] | null {
+  try {
+    const list: unknown = JSON.parse(text);
+    return Array.isArray(list) && list.every((one) => typeof one === 'string' && one !== '')
+      ? (list as string[])
+      : null;
+  } catch {
+    return null;
+  }
 }
 
-/** What one identity's entry holds; anything that is not as written above is left out. */
-export function parseState(value: unknown): RediscoveryState {
-  if (!isRecord(value)) return START;
-  const shown = isRecord(value['shown']) ? Object.entries(value['shown']) : [];
-  const vaults = isRecord(value['vaults']) ? Object.entries(value['vaults']) : [];
-  return {
-    off: value['off'] === true,
-    onThisDay: value['onThisDay'] !== false,
-    shown: Object.fromEntries(
-      shown.map(([key, list]) => [key, dated(list, 'day').map(([ref, day]) => ({ day, ...ref }))]),
-    ),
-    vaults: Object.fromEntries(
-      vaults.flatMap(([vault, kept]) =>
-        isRecord(kept)
-          ? [
-              [
-                vault,
-                {
-                  dismissed: listOf(kept['dismissed']).flatMap(refIn),
-                  snoozed: dated(kept['snoozed'], 'until').map(([ref, until]) => ({
-                    ...ref,
-                    until,
-                  })),
-                  notes: texts(kept['notes']),
-                  folders: texts(kept['folders']),
-                },
-              ],
-            ]
-          : [],
-      ),
-    ),
-  };
+/** The state some entries make; one that is not as written above is left out. */
+export function stateOf(entries: Entries): RediscoveryState {
+  if (entries.size === 0) return START;
+  let state = START;
+  for (const [name, value] of [...entries].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const [kind, where = '', a = '', b = '', ...more] = textsIn(name) ?? [];
+    if (more.length > 0) continue;
+    if (kind === 'off') state = { ...state, off: value === 'yes' };
+    else if (kind === 'on this day') state = { ...state, onThisDay: value !== 'no' };
+    else if (kind === 'shown' && isDay(a)) {
+      const [note, line] = textsIn(value) ?? [];
+      if (note === undefined || line === undefined) continue;
+      const list = [...(state.shown[where] ?? []), { day: a, note, line }];
+      state = { ...state, shown: { ...state.shown, [where]: list } };
+    } else if (kind === 'dismissed' && b) {
+      state = withChoices(state, where, (c) => ({
+        ...c,
+        dismissed: [...c.dismissed, { note: a, line: b }],
+      }));
+    } else if (kind === 'snoozed' && b && isDay(value)) {
+      state = withChoices(state, where, (c) => ({
+        ...c,
+        snoozed: [...c.snoozed, { note: a, line: b, until: value }],
+      }));
+    } else if (kind === 'note' && a) state = setExcluded(state, where, 'notes', a, true);
+    else if (kind === 'folder' && a) state = setExcluded(state, where, 'folders', a, true);
+  }
+  return state;
 }
 
 // ---- the store ----
 
-/** What storage holds, as text; undefined when it cannot be read at all. */
-function readText(): string | null | undefined {
-  try {
-    return window.localStorage.getItem(REDISCOVERY_KEY);
-  } catch {
-    return undefined;
-  }
-}
+const keyOf = (viewer: string, name: string) =>
+  `${REDISCOVERY_KEY}:${JSON.stringify(viewer)}:${name}`;
 
-/** The entries of all identities in what storage holds. */
-function callersIn(text: string | null | undefined): Record<string, unknown> {
+/** What storage holds for `viewer`, by the entry's name. */
+function readStored(viewer: string): Map<string, string> {
+  const start = keyOf(viewer, '');
+  const entries = new Map<string, string>();
   try {
-    const parsed: unknown = JSON.parse(text ?? 'null');
-    if (isRecord(parsed) && parsed['v'] === 1 && isRecord(parsed['callers'])) {
-      return parsed['callers'];
+    const storage = window.localStorage;
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (!key?.startsWith(start)) continue;
+      const value = storage.getItem(key);
+      if (value !== null) entries.set(key.slice(start.length), value);
     }
   } catch {
-    // It holds something else: start from nothing.
+    // It cannot be read: what this page holds has to do.
   }
-  return {};
+  return entries;
 }
 
-function writeStored(callers: Record<string, unknown>): boolean {
+/** By identity, the entries storage refused, null for one to remove: kept while the page is. */
+const refused = new Map<string, Map<string, string | null>>();
+
+/** What holds now: storage, which another tab may have changed, and what it refused. */
+function entriesNow(viewer: string): Map<string, string> {
+  const entries = readStored(viewer);
+  for (const [name, value] of refused.get(viewer) ?? []) {
+    if (value === null) entries.delete(name);
+    else entries.set(name, value);
+  }
+  return entries;
+}
+
+function write(viewer: string, name: string, value: string | null): void {
+  const waiting = refused.get(viewer) ?? new Map<string, string | null>();
   try {
-    if (Object.keys(callers).length === 0) window.localStorage.removeItem(REDISCOVERY_KEY);
-    else window.localStorage.setItem(REDISCOVERY_KEY, JSON.stringify({ v: 1, callers }));
-    return true;
+    if (value === null) window.localStorage.removeItem(keyOf(viewer, name));
+    else window.localStorage.setItem(keyOf(viewer, name), value);
+    waiting.delete(name);
   } catch {
-    return false;
+    waiting.set(name, value);
   }
+  if (waiting.size === 0) refused.delete(viewer);
+  else refused.set(viewer, waiting);
 }
 
-// Storage is what holds, so it is read each time: another tab may have changed it while
-// nothing here was listening. The parsed states are kept for as long as the text is the
-// same one, and so are the same objects from one render to the next.
-let parsed: { text: string | null | undefined; states: Map<string, RediscoveryState> } = {
-  text: undefined,
-  states: new Map(),
-};
-/** By identity, what storage refused: it holds for as long as the page. */
-const refused = new Map<string, RediscoveryState>();
+// The states last read, so that the same entries are the same object at each render.
+const read = new Map<string, { text: string; state: RediscoveryState }>();
 const listeners = new Set<() => void>();
 
 function current(viewer: string): RediscoveryState {
-  const own = refused.get(viewer);
-  if (own) return own;
-  const text = readText();
-  if (text !== parsed.text) parsed = { text, states: new Map() };
-  let state = parsed.states.get(viewer);
-  if (!state) {
-    state = parseState(callersIn(text)[viewer]);
-    parsed.states.set(viewer, state);
-  }
+  const entries = entriesNow(viewer);
+  const text = JSON.stringify([...entries].sort(([a], [b]) => (a < b ? -1 : 1)));
+  const before = read.get(viewer);
+  if (before?.text === text) return before.state;
+  const state = stateOf(entries);
+  read.set(viewer, { text, state });
   return state;
 }
 
@@ -376,7 +396,7 @@ function emit() {
 
 function subscribe(listener: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === REDISCOVERY_KEY) listener();
+    if (event.key === null || event.key.startsWith(REDISCOVERY_KEY)) listener();
   };
   listeners.add(listener);
   window.addEventListener('storage', onStorage);
@@ -388,47 +408,18 @@ function subscribe(listener: () => void): () => void {
 
 type Change = (state: RediscoveryState) => RediscoveryState;
 
-/** Makes `change` to what storage holds at this moment. False when it changes nothing. */
-function apply(viewer: string, change: Change): boolean {
+/** Changes what is remembered for `viewer`: only the entries that differ are written. */
+export function updateRediscovery(viewer: string, change: Change): void {
   const before = current(viewer);
   const after = change(before);
-  if (after === before || JSON.stringify(after) === JSON.stringify(before)) return false;
-  const others = Object.entries(callersIn(readText())).filter(([who]) => who !== viewer);
-  const mine: Array<[string, unknown]> = after === START ? [] : [[viewer, after]];
-  if (writeStored(Object.fromEntries([...others, ...mine]))) refused.delete(viewer);
-  else refused.set(viewer, after);
-  return true;
-}
-
-// Changes made here that another tab may have written over: it can have read storage
-// before they were in it, and written after.
-let unsettled: Array<[string, Change]> = [];
-
-/** Makes the last changes once more, in their order, while no other tab does the same. */
-function settle(): void {
-  const changes = unsettled;
-  unsettled = [];
-  for (const [viewer, change] of changes) apply(viewer, change);
+  if (after === before) return;
+  const were = entriesOf(before);
+  const are = entriesOf(after);
+  // Forgetting takes everything along, also what this page could not read.
+  const old = after === START ? entriesNow(viewer) : were;
+  for (const name of old.keys()) if (!are.has(name)) write(viewer, name, null);
+  for (const [name, value] of are) if (were.get(name) !== value) write(viewer, name, value);
   emit();
-}
-
-/**
- * Changes what is remembered for `viewer`: at once, and then again under a lock that the
- * tabs of a browser share, so that two of them changing it in the same moment both keep
- * their change. `change` may run more than once, and must come to the same when it does.
- * A browser gives no lock to a page served over plain http from another machine; there
- * the first time has to do.
- */
-export function updateRediscovery(viewer: string, change: Change): void {
-  const changed = apply(viewer, change);
-  emit();
-  const locks = (navigator as { locks?: LockManager }).locks;
-  if (!changed || !locks) return;
-  unsettled.push([viewer, change]);
-  if (unsettled.length > 1) return;
-  locks.request(REDISCOVERY_KEY, settle).catch(() => {
-    unsettled = [];
-  });
 }
 
 /** Forgets everything the card remembers for `viewer`, exclusions included. */
@@ -438,9 +429,8 @@ export function forgetRediscovery(viewer: string): void {
 
 /** For tests: drops what the page holds, so the next read is from storage. */
 export function resetRediscovery(): void {
-  parsed = { text: undefined, states: new Map() };
+  read.clear();
   refused.clear();
-  unsettled = [];
   emit();
 }
 

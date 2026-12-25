@@ -13,7 +13,6 @@ import {
   LineText,
   ProvenanceChip,
   codeReaderHref,
-  describeAnchor,
   inspectHref,
 } from '../../provenance';
 import { locatorText } from '../../provenance/plain';
@@ -28,7 +27,7 @@ import type { Rules } from './exclusions';
 import { RediscoverySettings } from './RediscoverySettings';
 import { SNOOZE_DAYS, dismiss, putBack, setExcluded, snooze, snoozeOf } from './state';
 import { useRediscovery, type RediscoveryInput } from './useRediscovery';
-import { originalText, reasonText, reasonTitle } from './words';
+import { anchorLabel, originalText, reasonText, reasonTitle } from './words';
 
 /** The most reasons given: the strongest say enough. */
 const REASONS = 3;
@@ -50,14 +49,13 @@ function SourceLink({
   onOpen: () => void;
 }) {
   if (source.kind === 'code') {
-    const place = describeAnchor(source.anchor);
     return (
       <Link
         to={codeReaderHref(source.anchor)}
         className={`${LINK} font-mono text-mono break-all`}
         onClick={onOpen}
       >
-        {place ? `${place.place}${place.fragment ? `#${place.fragment}` : ''}` : source.anchor}
+        {anchorLabel(source.anchor)}
       </Link>
     );
   }

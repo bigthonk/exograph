@@ -139,9 +139,23 @@ const AUTHOR: Author = {
   origin: 'record',
 };
 
+/** What the page's storage holds, by name. */
+export function storedEntries(): Array<[string, string]> {
+  const { localStorage } = window;
+  return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '').map(
+    (key) => [key, localStorage.getItem(key) ?? ''],
+  );
+}
+
 /** What `read` of one line, and `links` out of it, answer for a line made by `lineAt`. */
 export function answersFor(at: LineAt, source: string): (call: Call) => unknown {
   return ({ route, args }) => {
+    if (route === 'graph') {
+      const graph = structuredClone(LANTERN.graph[0] as Graph);
+      const notes = [noteOf(at.note, at.title, 1)];
+      graph.vaults[0]?.folders?.push({ path: 'notes', notes });
+      return graph;
+    }
     if ((args as ReadArgs).note !== at.note) return undefined;
     const { loc } = at.record;
     if (route === 'read') {

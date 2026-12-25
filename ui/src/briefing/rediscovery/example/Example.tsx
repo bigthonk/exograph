@@ -8,26 +8,30 @@ import { loadProject, type Loaded } from '../../load';
 import { RediscoveryCard, RediscoverySettings } from '../index';
 import { LANTERN, PROJECT, lanternClient } from '../testing';
 
+// The app passes `session.caller.actor`. No server signs anybody in under this name, so
+// what is tried here, on a made-up day, touches nothing the app keeps in the same browser.
+const VIEWER = 'example';
+
 export function Example() {
   const api = useMemo(() => lanternClient(), []);
   const [loaded, setLoaded] = useState<Loaded>();
   useEffect(() => {
     void loadProject(api, PROJECT).then(setLoaded);
   }, [api]);
-  const { caller, vaults } = LANTERN.session;
+  const { vaults } = LANTERN.session;
   const { pathname, search } = useLocation();
   return (
     <main className="mx-auto flex max-w-[760px] flex-col gap-6 p-4">
       <h1 className="text-xl text-fg">The daily memory, on invented notes</h1>
       <RediscoveryCard
         api={api}
-        viewer={caller.actor}
+        viewer={VIEWER}
         readable={vaults.read}
         loaded={loaded}
         exclusions={{ words: ['stipend'] }}
       />
       <section aria-label="Settings" className="rounded-lg border border-line p-4">
-        <RediscoverySettings viewer={caller.actor} vault={PROJECT.vault} />
+        <RediscoverySettings viewer={VIEWER} vault={PROJECT.vault} />
       </section>
       <p className="text-sm break-all text-fg-muted">
         Links lead nowhere here. The last one goes to: {pathname}

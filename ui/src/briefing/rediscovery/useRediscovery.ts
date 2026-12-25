@@ -27,7 +27,7 @@ import {
   type RediscoveryHandle,
 } from './state';
 
-/** The most candidates looked at for one reading: each costs two or more calls. */
+/** The most candidates looked at for one reading: each costs a call or more. */
 export const TRIES = 3;
 
 export interface RediscoveryInput {
@@ -144,10 +144,8 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
         // Nobody saw it: the page was left meanwhile. It is looked at again on return.
         if (verdict.ok && !now.saved && document.visibilityState === 'hidden') return;
         setAnswer({ key, verdict });
-        const ref = refOf(candidate);
-        if (verdict.ok) {
-          update((before) => rememberShown(before, loaded.scope, day, ref));
-        } else if (verdict.why === 'refused' && !now.saved) {
+        if (!verdict.ok && verdict.why === 'refused' && !now.saved) {
+          const ref = refOf(candidate);
           setRefused((before) =>
             before.round === round && before.loaded === loaded
               ? { ...before, refs: [...before.refs, ref] }
@@ -160,8 +158,16 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
     return () => {
       controller.abort();
     };
-  }, [api, loaded, key, round, project, day, turn, update]);
+  }, [api, loaded, key, round, project, day, turn]);
 
   const verdict = key !== null && answer?.key === key ? answer.verdict : undefined;
-  return { ...handle, day, rules, pick: verdict?.ok ? verdict.pick : undefined };
+  const pick = verdict?.ok ? verdict.pick : undefined;
+  // What is on the page is the line of the day: also right after Forget, which leaves it
+  // there, so that no other one follows when it is dismissed.
+  const scope = loaded?.scope;
+  const isSaved = saved !== undefined;
+  useEffect(() => {
+    if (pick && scope && !isSaved) update((before) => rememberShown(before, scope, day, pick));
+  }, [pick, scope, isSaved, day, update]);
+  return { ...handle, day, rules, pick };
 }

@@ -118,6 +118,23 @@ describe('the club’s year', () => {
       expect(ids(offered(reading(at)))).toEqual([at.id]);
       expect(ids(offered(reading(at), { exclusions: { words: ['salary increase'] } }))).toEqual([]);
     }
+    const coded = lineAt({
+      record: {
+        date: '2025-12-10',
+        anchors: [
+          {
+            anchor: 'code://example.test/r/salary%20increase.rs@0123456789',
+            line: 1,
+            drift: 'none',
+            basis: 'lines',
+          },
+        ],
+      },
+    });
+    expect(ids(offered(reading(coded)))).toEqual([coded.id]);
+    expect(ids(offered(reading(coded), { exclusions: { words: ['salary increase'] } }))).toEqual(
+      [],
+    );
     const titled = lineAt({ title: 'Salary  increase', record: { date: '2025-12-10' } });
     expect(ids(offered(reading(titled), { exclusions: { words: ['salary increase'] } }))).toEqual(
       [],
@@ -231,12 +248,22 @@ describe('what cannot be offered', () => {
       raw: '- [contradiction] @effective[2026-05-04,2027-06-01) It is not #stated',
       record: { ...replaced.record, valid: { from: '2026-05-04', to: '2027-06-01' } },
     };
-    expect(ids(offered(reading(at, ending, next), { day: '2026-12-10' }))).not.toContain(at.id);
+    const decided = { ...at, record: { ...at.record, category: 'decision' } };
+    const own = reading(decided, ending, next);
+    expect(ids(offered(own, { day: '2026-12-19' }))).not.toContain(at.id);
+    expect(ids(offered(own, { day: '2026-12-20' }))).toContain(at.id);
     expect(ids(offered(reading(at, dispute())))).toEqual([]);
     const hidden = { exclusions: { notes: ['disputes.md'] } };
     expect(ids(offered(reading(at, dispute()), hidden))).toEqual([]);
-    const settled = [{ vault: VAULT, note: 'x.md', checksum: '' }];
-    expect(ids(offered(reading(at, dispute({ superseded_by: settled }))))).toEqual([at.id]);
+    // Its replacement was not read: it is over on the day the server says, and not before.
+    const unread = [{ vault: VAULT, note: 'x.md', checksum: '' }];
+    const until = (to: string) =>
+      reading(at, dispute({ superseded_by: unread, valid: { from: '2026-05-04', to } }));
+    expect(ids(offered(until(TODAY)))).toEqual([at.id]);
+    expect(ids(offered(until('2026-12-11')))).toEqual([]);
+    expect(ids(offered(reading(at, dispute({ superseded_by: unread }))))).toEqual([]);
+    // One that opens later is known already.
+    expect(ids(offered(reading(at, dispute({ valid: { from: '2026-12-20' } }))))).toEqual([]);
   });
 });
 

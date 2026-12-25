@@ -5,8 +5,8 @@ card offers at most one older line of a project a day. It says what the line is,
 matters today, when it is from and what it cites. On a day without a good one it draws
 nothing.
 
-It only reads (`read` of single lines and `links`), after the briefing has read the
-project. The card is not mounted by any page yet: #699 and #702 do that.
+It only reads (`read` and `links` of single lines, `graph` for titles), after the briefing
+has read the project. The card is not mounted by any page yet: #699 and #702 do that.
 
 ## Use it
 
@@ -31,8 +31,8 @@ What the page that mounts it has to do:
 
 - Put `<RediscoverySettings viewer vault />` where it is always reachable. The card shows
   the same settings, but on a day without a memory there is no card.
-- Call `forgetRediscovery(viewer)` where the briefing's own Forget is, and name the key
-  `exograph.briefing.rediscovery` in section 8.9 of `docs/ui/DESIGN.md`.
+- Call `forgetRediscovery(viewer)` where the briefing's own Forget is, and name the
+  entries `exograph.briefing.rediscovery:…` in section 8.9 of `docs/ui/DESIGN.md`.
 - Pass `notesToRead(state, scope, today)` in `loadProject`'s `first`, so that a reading
   with a budget always has the note of the day's line. Without it the line can be missing
   for that reading; another one never takes its place.
@@ -50,7 +50,8 @@ address, for a page that moves the real map instead.
 
 - it is `#stated`, and no question or contradiction;
 - it applies today, and no line replaces it, now or from a later day on;
-- no contradiction that is open today, among the notes that were read, disputes it;
+- no contradiction among the notes that were read disputes it, unless it is over or
+  replaced today; one that opens on a later day counts already;
 - every date it gives is at least 30 days old: when it was said, written down and began to
   apply. An old fact written down this week is news and not a memory;
 - a source it cites can be opened, or code it cites is unchanged. If any code it cites has
@@ -85,24 +86,26 @@ snoozed, excluded or cannot be shown any more, the rest of the day stays empty.
 Before a line is shown, `check.ts` reads it again with the access the person has at that
 moment, together with the recent lines its reasons rest on and the paths of what each
 cites.
-What the card says comes from those answers; the title of a note that changed is
-asked for again as well. A line that is refused, edited, replaced or
+What the card says comes from those answers. The titles are asked for last, and
+exclusions are applied to them: with words excluded, a title nobody can tell excludes the
+line. That is about six calls for a line with one recent line behind it. A line that is refused, edited, replaced or
 excluded by now is not shown, nor is one the server gives no answer about. It is looked at
 again whenever the page comes back to the front or the project is read again. During that
 second look, what was on the screen stays until the answer is there.
 
 ## What the browser keeps
 
-`localStorage`, under `exograph.briefing.rediscovery`, per signed-in identity: the line of
-each of the last 30 days, and what was snoozed, dismissed or left out. These are vault ids,
+`localStorage`, in entries that begin with `exograph.briefing.rediscovery:` and the
+signed-in identity: the line of each of the last 30 days, and what was snoozed, dismissed
+or left out. These are vault ids,
 note paths, line ids and days. No words of a note, no title and no reason. Dismissals and
 exclusions hold for the vault, the line of the day for the project. Lines of older days are
 forgotten, for all projects, the next time the card is on a page. A line's id changes
 with its words, so an edited line that was dismissed can be offered again.
 
-A change is made at once, and made again under a Web Lock, so that two tabs that write in
-the same moment both keep theirs. Browsers have no such lock on a page served over plain
-http from another machine; there the later of the two would stand.
+Every choice is an entry of its own, and a tab writes only the entries it changes. So two
+tabs never write over each other's exclusion or opt-out. The example page uses an identity
+no server gives, and touches nothing the app keeps.
 
 ## What it cannot tell
 
@@ -110,9 +113,10 @@ http from another machine; there the later of the two would stand.
   a contradiction in a note that was not read is not seen.
 - Notes carry no mark for sensitive content. What is sensitive has to be excluded by note,
   folder, category or word. Words are matched as text, in the language they are given in.
+- Titles come from the server's index. A note renamed a moment ago can still have its old
+  one there.
 - Recent work is known by the day in a line's stamp. A line without one is no reason.
-- Titles and links are matched within the project. A link by a title that two notes share
-  counts for neither.
+- An endorsement by a title that two notes share counts for neither.
 - Whether a memory was useful is not measured, and the choice does not learn from it.
 - The small map places the notes with the Atlas's layout for this vault alone. The Atlas
   may draw them elsewhere, next to other vaults or grouped by folder.

@@ -13,7 +13,6 @@ import {
   isResting,
   isSnoozed,
   notesToRead,
-  parseState,
   putBack,
   rememberShown,
   resetRediscovery,
@@ -21,9 +20,11 @@ import {
   shownOn,
   snooze,
   snoozeOf,
+  stateOf,
   updateRediscovery,
   type RediscoveryState,
 } from './state';
+import { storedEntries } from './testing';
 
 const V = 'team/lantern';
 const SCOPE = { vault: V, folder: null };
@@ -35,12 +36,21 @@ const B = { note: 'b.md', line: 'bbbbbbbbbbbb' };
 const ALICE = 'person:alice';
 const BOB = 'person:bob';
 
-const stored = () => JSON.parse(window.localStorage.getItem(REDISCOVERY_KEY) ?? 'null') as unknown;
-const put = (value: unknown) => {
-  window.localStorage.setItem(REDISCOVERY_KEY, JSON.stringify(value));
+/** The entries of the card in storage, without what their names begin with. */
+const stored = () =>
+  Object.fromEntries(
+    storedEntries()
+      .filter(([key]) => key.startsWith(REDISCOVERY_KEY))
+      .map(([key, value]): [string, unknown] => [key.slice(REDISCOVERY_KEY.length + 1), value]),
+  );
+const nameOf = (viewer: string, ...parts: string[]) =>
+  `${JSON.stringify(viewer)}:${JSON.stringify(parts)}`;
+/** Another tab writes an entry; its event has not arrived here. */
+const put = (viewer: string, parts: string[], value: string) => {
+  window.localStorage.setItem(`${REDISCOVERY_KEY}:${nameOf(viewer, ...parts)}`, value);
 };
 /** The state of a viewer as the card would read it. */
-const stateOf = (viewer: string): RediscoveryState => {
+const seenBy = (viewer: string): RediscoveryState => {
   let seen = START;
   updateRediscovery(viewer, (state) => {
     seen = state;
@@ -162,109 +172,100 @@ describe('what the browser keeps', () => {
     updateRediscovery(ALICE, (s) => rememberShown(s, SCOPE, '2026-12-10', item));
     updateRediscovery(ALICE, (s) => dismiss(s, V, item));
     updateRediscovery(ALICE, (s) => snooze(s, V, { ...B, ...{ words: 'secret' } }, '2026-12-17'));
+    updateRediscovery(ALICE, (s) => setExcluded(s, V, 'folders', 'people', true));
+    updateRediscovery(ALICE, (s) => setExcluded(s, V, 'notes', 'c.md', true));
+    updateRediscovery(ALICE, (s) => ({ ...s, onThisDay: false }));
     updateRediscovery(BOB, (s) => ({ ...s, off: true }));
+    const bob = { [nameOf(BOB, 'off')]: 'yes' };
     expect(stored()).toEqual({
-      v: 1,
-      callers: {
-        [ALICE]: {
-          off: false,
-          onThisDay: true,
-          shown: { [P]: [{ day: '2026-12-10', ...A }] },
-          vaults: {
-            [V]: {
-              dismissed: [A],
-              snoozed: [{ ...B, until: '2026-12-17' }],
-              notes: [],
-              folders: [],
-            },
-          },
+      [nameOf(ALICE, 'on this day')]: 'no',
+      [nameOf(ALICE, 'shown', P, '2026-12-10')]: '["a.md","aaaaaaaaaaaa"]',
+      [nameOf(ALICE, 'dismissed', V, 'a.md', 'aaaaaaaaaaaa')]: 'yes',
+      [nameOf(ALICE, 'snoozed', V, 'b.md', 'bbbbbbbbbbbb')]: '2026-12-17',
+      [nameOf(ALICE, 'folder', V, 'people')]: 'out',
+      [nameOf(ALICE, 'note', V, 'c.md')]: 'out',
+      ...bob,
+    });
+    // It is read back as it was.
+    const before = seenBy(ALICE);
+    resetRediscovery();
+    expect(seenBy(ALICE)).toEqual(before);
+    expect(before).toEqual({
+      off: false,
+      onThisDay: false,
+      shown: { [P]: [{ day: '2026-12-10', ...A }] },
+      vaults: {
+        [V]: {
+          dismissed: [A],
+          snoozed: [{ ...B, until: '2026-12-17' }],
+          notes: ['c.md'],
+          folders: ['people'],
         },
-        [BOB]: { off: true, onThisDay: true, shown: {}, vaults: {} },
       },
     });
+    // Forget takes along what it cannot read, too.
+    put(ALICE, ['dismissed', V], 'yes');
     forgetRediscovery(ALICE);
-    expect(stored()).toEqual({ v: 1, callers: { [BOB]: expect.anything() as unknown } });
+    expect(stored()).toEqual(bob);
     forgetRediscovery(BOB);
-    expect(stored()).toBeNull();
+    expect(stored()).toEqual({});
   });
 
   it('is read whatever is there, and only what is well formed is used', () => {
-    expect(parseState(null)).toBe(START);
-    expect(parseState([1])).toBe(START);
-    expect(
-      parseState({
-        off: 'yes',
-        onThisDay: false,
-        shown: { [P]: [{ day: '2026-02-30', ...A }, { day: '2026-12-10', ...A }, 7], q: 'x' },
-        vaults: {
-          [V]: { dismissed: [A, { note: 'a.md' }], snoozed: [{ ...B, until: 5 }], notes: ['', 3] },
-          w: null,
-        },
-      }),
-    ).toEqual({
-      off: false,
-      onThisDay: false,
-      shown: { [P]: [{ day: '2026-12-10', ...A }], q: [] },
-      vaults: { [V]: { dismissed: [A], snoozed: [], notes: [], folders: [] } },
-    });
-    for (const broken of ['{', '7', '{"v":2,"callers":{}}']) {
-      window.localStorage.setItem(REDISCOVERY_KEY, broken);
-      resetRediscovery();
-      expect(stateOf(ALICE)).toEqual(START);
-    }
+    expect(stateOf(new Map())).toBe(START);
+    const entry = (value: string, ...parts: string[]): [string, string] => [
+      JSON.stringify(parts),
+      value,
+    ];
+    const broken = new Map([
+      ['', 'yes'],
+      ['{', 'yes'],
+      ['["off",1]', 'yes'],
+      entry('maybe', 'off'),
+      entry('["a.md"]', 'shown', P, '2026-12-10'),
+      entry('["a.md","x"]', 'shown', P, '2026-02-30'),
+      entry('{', 'shown', P, '2026-12-11'),
+      entry('yes', 'dismissed', V, 'a.md'),
+      entry('soon', 'snoozed', V, 'a.md', 'x'),
+      entry('out', 'folder', V),
+      entry('out', 'folder', V, ''),
+      entry('yes', 'dismissed', V, 'a.md', 'x', 'y'),
+    ]);
+    expect(stateOf(broken)).toEqual(START);
   });
 
-  it('does not write over what another tab chose a moment ago', () => {
-    updateRediscovery(ALICE, (s) => dismiss(s, V, A));
-    // The other tab left a folder out; its event has not arrived here.
-    const other = setExcluded(stateOf(ALICE), V, 'folders', 'people', true);
-    put({ v: 1, callers: { [ALICE]: other } });
+  it('keeps what two tabs decide in the same moment', () => {
+    // This tab has read the state and records the line of the day; before it writes, the
+    // other one turns the card off, leaves a folder out and dismisses a line.
     updateRediscovery(ALICE, (s) => dismiss(s, V, B));
-    expect(choicesOf(stateOf(ALICE), V)).toMatchObject({ folders: ['people'], dismissed: [A, B] });
-  });
-
-  it('is read again when nothing on this page was listening while it changed', () => {
-    updateRediscovery(ALICE, (s) => dismiss(s, V, A));
-    put({ v: 1, callers: { [ALICE]: { ...stateOf(ALICE), off: true } } });
-    expect(stateOf(ALICE).off).toBe(true);
-  });
-
-  it('keeps both changes when two tabs write over each other', () => {
-    // The other tab read before this one wrote, and writes after it.
-    const granted: Array<() => void> = [];
-    vi.stubGlobal('navigator', {
-      locks: {
-        request: (_name: string, run: () => void) => {
-          granted.push(run);
-          return Promise.resolve();
-        },
-      },
+    updateRediscovery(ALICE, (s) => {
+      const after = rememberShown(s, SCOPE, '2026-12-10', B);
+      put(ALICE, ['off'], 'yes');
+      put(ALICE, ['folder', V, 'people'], 'out');
+      put(ALICE, ['dismissed', V, 'a.md', 'aaaaaaaaaaaa'], 'yes');
+      // And it takes a dismissal back.
+      const back = nameOf(ALICE, 'dismissed', V, 'b.md', 'bbbbbbbbbbbb');
+      window.localStorage.removeItem(`${REDISCOVERY_KEY}:${back}`);
+      return after;
     });
-    const theirs = rememberShown(START, SCOPE, '2026-12-10', B);
-    updateRediscovery(ALICE, (s) => setExcluded(s, V, 'folders', 'people', true));
-    updateRediscovery(ALICE, (s) => dismiss(s, V, A));
-    updateRediscovery(ALICE, (s) => putBack(s, V, A));
-    put({ v: 1, callers: { [ALICE]: theirs, [BOB]: { off: true } } });
-    expect(choicesOf(stateOf(ALICE), V).folders).toEqual([]);
-    expect(granted).toHaveLength(1);
-    granted[0]?.();
-    expect(stateOf(ALICE).shown).toEqual(theirs.shown);
-    expect(choicesOf(stateOf(ALICE), V)).toMatchObject({ folders: ['people'], dismissed: [] });
-    expect(stateOf(BOB).off).toBe(true);
-    // A change that changes nothing asks for no lock.
-    updateRediscovery(ALICE, (s) => setExcluded(s, V, 'folders', 'people', true));
-    expect(granted).toHaveLength(1);
-    vi.unstubAllGlobals();
+    expect(seenBy(ALICE)).toMatchObject({ off: true, shown: { [P]: [B] } });
+    expect(choicesOf(seenBy(ALICE), V)).toMatchObject({ folders: ['people'], dismissed: [A] });
   });
 
   it('holds for the page when the browser refuses to store it', () => {
     updateRediscovery(ALICE, (s) => dismiss(s, V, A));
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('full', 'QuotaExceededError');
     });
     updateRediscovery(ALICE, (s) => dismiss(s, V, B));
-    updateRediscovery(ALICE, (s) => ({ ...s, off: true }));
-    expect(stateOf(ALICE)).toMatchObject({ off: true });
-    expect(choicesOf(stateOf(ALICE), V).dismissed).toEqual([A, B]);
+    expect(choicesOf(seenBy(ALICE), V).dismissed).toEqual([A, B]);
+    full.mockRestore();
+    // What another tab could store is seen all the same.
+    put(ALICE, ['off'], 'yes');
+    expect(seenBy(ALICE).off).toBe(true);
+    expect(choicesOf(seenBy(ALICE), V).dismissed).toEqual([A, B]);
+    // And a change made here later leaves it alone.
+    updateRediscovery(ALICE, (s) => setExcluded(s, V, 'notes', 'a.md', true));
+    expect(seenBy(ALICE).off).toBe(true);
   });
 });
