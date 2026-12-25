@@ -22,6 +22,12 @@ smaller host, with the real store and canvas.
   is not known, the smaller box `NoNotes` stays, which leads to Search and leaves the
   repositories in reach. It also takes over when something is counted that stays off the map
   for 3 seconds, such as an imported source, unless the write of a first note was seen.
+- **The bars around the map give it their room** until the first note is on the map: the
+  toolbar, the search field, the vault bar, the dates and the line under the heading, which
+  have nothing to act on yet. So **Copy prompt** and the prompt are in sight without scrolling
+  from 1280×650 up and on phones from 360×640 (#810). The vaults, the repositories and the
+  filters stay in reach. A bar that has had the focus stays, unless the welcome page took
+  its place. On a past date, over open code and in any other memory the bars are there.
 - **Filters** have this panel on every memory, without the steps, and also when the map is
   empty anyway. A **past date** has it on a memory with nothing in it.
 - **A live write** is a first note only in a memory that was seen with nothing in it. In any
@@ -61,6 +67,9 @@ server.
   is ignored.
 - **The place** is the first of the session's `vaults.write`, where a write goes that names no
   vault (contract 7.3). Someone who can write nowhere gets no steps.
+- **The steps are numbered "1 of 3"** and so on, and what does not fit fades out at the
+  panel's lower edge, so a low window does not look complete. The fade lies over the padding
+  at the end, and `scroll-padding` keeps a control that gets the focus out of it.
 - **The sample** is a link to `/atlas/fixture/map`, the invented decision the app already
   has. It reads and writes no vault.
 - **After the first note** the steps do not come back while the page is open, even if the map
