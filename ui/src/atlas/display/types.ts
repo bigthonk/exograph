@@ -52,6 +52,8 @@ export interface DisplaySink {
 export interface PrivateSource {
   /** Who is signed in. A change of viewer closes the private view. */
   viewer: string;
+  /** Atlas can show only the notes loaded under the current filters. */
+  loadedOnly?: boolean;
   /**
    * Called when the person asks for their graph, and again each time they do. If it throws or
    * rejects, the private view closes.

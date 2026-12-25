@@ -27,6 +27,12 @@ try {
   });
   await page.addInitScript(() => {
     window.voices = 0;
+    window.paints = 0;
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+    CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+      if (this.canvas.closest('[aria-label="Graph display"]')) window.paints++;
+      return clear.apply(this, args);
+    };
     window.contexts = [];
     window.AudioContext = class extends AudioContext {
       constructor(...args) {
@@ -58,6 +64,13 @@ try {
     await sleep(seconds * 1000);
     const cpu = (100 * ((await metric('TaskDuration')) - from)) / seconds;
     console.log(label, cpu.toFixed(2) + '% renderer main thread over ' + seconds + ' s');
+  }
+  async function expectStill(label) {
+    await sleep(500);
+    const paints = await page.evaluate(() => window.paints);
+    assert(paints > 0);
+    await measure(label);
+    assert.equal(await page.evaluate(() => window.paints), paints);
   }
   const search = async () => {
     const result = await agent.call('search', { query: 'platformword', scope: ['notes'] });
@@ -121,8 +134,9 @@ try {
   await expect(page.getByText(/200\+ selected notes/)).toBeVisible();
   await page.keyboard.press('Escape');
   await open();
-  await measure('Reduced motion');
+  await expectStill('Reduced motion');
   await button('Show my graph').press('Enter');
+  await expect(page.getByText(/^Your graph · [\d,]+ notes/)).toBeVisible();
   // A headless tab remains visible. Send the same visibility changes as a browser.
   const hide = (hidden) =>
     page.evaluate((value) => {
@@ -134,7 +148,7 @@ try {
       document.dispatchEvent(new Event('visibilitychange'));
     }, hidden);
   await hide(true);
-  await measure('Simulated hidden tab');
+  await expectStill('Simulated hidden tab');
   await hide(false);
   await expect(page.getByText('Illustration, not your graph')).toBeVisible();
   await page.keyboard.press('Escape');

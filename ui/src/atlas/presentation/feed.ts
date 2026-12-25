@@ -55,6 +55,7 @@ export function useFeed(
   return useMemo<PrivateSource>(
     () => ({
       viewer,
+      loadedOnly: true,
       open(target, signal) {
         const status = () => target.status(connection.get());
         status();

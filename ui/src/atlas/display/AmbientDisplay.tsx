@@ -293,6 +293,7 @@ export function AmbientDisplay({
             {ring && !isPrivate
               ? `${ring.summary} ${ring.warning}${state.paused ? ' · paused' : ''}`
               : caption(state)}
+            {isPrivate && privateSource?.loadedOnly && ' · Loaded notes matching Atlas filters'}
           </p>
           <div
             ref={bar}

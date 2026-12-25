@@ -45,9 +45,10 @@ afterEach(() => {
 });
 
 async function open(cut = false) {
+  let project = world;
   const client = graphClient({
     answer: (query) => {
-      const graph = answerFromWorld(world, query);
+      const graph = answerFromWorld(project, query);
       return cut && query.vault ? { ...graph, cut: true as const } : graph;
     },
     session: { ...SESSION, vaults: { read: ['team/orchard'], write: [] } },
@@ -60,7 +61,14 @@ async function open(cut = false) {
   await waitFor(() =>
     expect(document.querySelector('[data-atlas-held]')).toHaveAttribute('data-atlas-held', '60'),
   );
-  return { user, router, opener };
+  return {
+    user,
+    router,
+    opener,
+    grow: () => {
+      project = makeFixtureWorld(['team/orchard'], 220);
+    },
+  };
 }
 
 it('returns to the same Atlas view after a quiet keyboard presentation', async () => {
@@ -92,6 +100,7 @@ it('returns to the same Atlas view after a quiet keyboard presentation', async (
   await user.keyboard('{Enter}');
   expect(display.getByText('Illustration, not your graph')).toBeVisible();
   await user.click(button('Show my graph'));
+  await display.findByText(/Loaded notes matching Atlas filters/);
   act(() => page.hide());
   act(() => page.show());
   expect(display.getByText('Illustration, not your graph')).toBeVisible();
@@ -215,4 +224,45 @@ it('refuses a size ring for a partial or stale vault', async () => {
   await user.click(button('Show anonymous size ring'));
   expect(screen.getByText('No size ring available for this selection.')).toBeVisible();
   expect(screen.queryByRole('dialog', { name: 'Graph display' })).toBeNull();
+});
+
+it('keeps the example available on an unloaded multi-vault overview and explains how to get notes', async () => {
+  const client = graphClient();
+  renderApp(client);
+  const user = userEvent.setup();
+  await screen.findByRole('treeitem', { name: /^eng, / });
+  await user.click(button('Display and sound'));
+  expect(button('Atlas sound')).toBeDisabled();
+  expect(screen.getByText(/Open a vault and clear/)).toBeVisible();
+  await user.click(button('Open display'));
+  expect(screen.getByText('Illustration, not your graph')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Show my graph' })).toBeNull();
+  expect(client.graphCalls.every((query) => !query.vault)).toBe(true);
+});
+
+it('tears down pending sound even when a denied older token leaves Atlas open', async () => {
+  const teardown = vi.fn();
+  vi.spyOn(palette, 'createGraphSound').mockReturnValue({
+    play: vi.fn(),
+    unlock: vi.fn().mockResolvedValue(true),
+    teardown,
+    configure: vi.fn(),
+    stop: vi.fn(),
+  });
+  const { user } = await open();
+  await user.click(button('Atlas sound'));
+  act(() => feed.onDenied('refused', 'older'));
+  expect(teardown).toHaveBeenCalledOnce();
+  expect(button('Atlas sound')).toHaveAttribute('aria-pressed', 'false');
+});
+
+it('drops a confirmed size ring when the project changes during a stream gap', async () => {
+  const { user, grow } = await open();
+  await user.click(button('Show anonymous size ring'));
+  const display = screen.getByRole('dialog', { name: 'Graph display' });
+  expect(display).toHaveTextContent('50–199 selected notes');
+  grow();
+  act(() => feed.onGap());
+  await within(display).findByText('Illustration, not your graph', {}, { timeout: 3000 });
+  expect(display).not.toHaveTextContent('50–199');
 });

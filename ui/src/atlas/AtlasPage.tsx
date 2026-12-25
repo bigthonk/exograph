@@ -1501,6 +1501,8 @@ function LiveAtlas({
               presentation={
                 <Presentation
                   scene={scene}
+                  hasNotes={shown > 0}
+                  mapOpen={code === null}
                   snapshot={snapshot}
                   filters={filters}
                   focusedVault={focusedVault}

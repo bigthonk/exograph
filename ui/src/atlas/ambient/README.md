@@ -2,8 +2,8 @@
 
 After four quiet seconds the ink of each note fades a little towards the map's paper and
 comes back, slowly and out of step with its neighbours (#680). The layer is a transparent
-canvas over the map's own. It is opt in, and nothing in the app mounts it yet: that is
-#701.
+canvas over the map's own. Turn on **Idle motion** under **Display and sound** in Atlas.
+`AtlasCanvas` mounts the layer and suspends it during the second-monitor display.
 
 ## Mount it
 

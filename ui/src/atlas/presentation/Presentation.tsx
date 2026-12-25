@@ -14,6 +14,8 @@ import { graphAudio } from './sound';
 import { connection } from './stream';
 
 interface Props extends MapView {
+  hasNotes: boolean;
+  mapOpen: boolean;
   idleMotion: boolean;
   setIdleMotion: (next: boolean) => void;
   display: boolean;
@@ -63,10 +65,16 @@ export function Presentation(props: Props) {
     muted: false,
   });
   const [audio] = useState(() => graphAudio({ ...preferences }));
-  const [listener, setListener] = useState<typeof session | null>(null);
-  if (listener && (listener !== session || status === 'denied')) setListener(null);
+  const historical = props.snapshot.asOf !== null || props.snapshot.pendingAsOf !== undefined;
+  const available = props.mapOpen && props.hasNotes && !historical && status !== 'denied';
+  const [listener, setListener] = useState<string | null>(null);
   const source = useFeed(props, session, listener && !display ? audio.sound.play : null);
-  useLayoutEffect(() => audio.sound.stop, [audio, session]);
+  if (listener && (!available || listener !== source.viewer)) setListener(null);
+  // Map audio belongs to one viewer while the controls are in reach. The display
+  // owns its own gesture and stops its audio when that private view ends.
+  useLayoutEffect(() => {
+    if (listener) return audio.sound.stop;
+  }, [audio, listener]);
   const configure = (next: Partial<SoundPreferences>) => {
     audio.configure(next);
     setPreferences({ ...preferences, ...next });
@@ -132,17 +140,26 @@ export function Presentation(props: Props) {
               <p className="text-sm text-fg-muted">
                 Notes fade gently after four quiet seconds unless motion is reduced.
               </p>
+              {!available && (
+                <p className="text-sm text-fg">
+                  {historical
+                    ? 'Return to Now'
+                    : 'Open a vault and clear any filters hiding all notes'}{' '}
+                  to use Atlas sound and show your private graph.
+                </p>
+              )}
               <fieldset className="space-y-2 border-y border-line py-3">
                 <legend className="pr-2 font-medium">Live sound</legend>
                 <Button
                   aria-pressed={!!listener}
+                  disabled={!available}
                   onClick={(event) => {
                     setMessage('');
                     if (listener) {
                       mute();
                       return;
                     }
-                    setListener(session);
+                    setListener(source.viewer);
                     void Promise.resolve(audio.sound.start(event.nativeEvent)).catch(() => {
                       setListener(null);
                       setMessage('Sound unavailable. Try again in this window.');
@@ -223,7 +240,7 @@ export function Presentation(props: Props) {
       {display && (
         <AmbientDisplay
           ring={ring?.model ?? null}
-          privateSource={ring || status === 'denied' ? null : source}
+          privateSource={ring || !available ? null : source}
           sound={audio.sound}
           onExit={close}
         />
