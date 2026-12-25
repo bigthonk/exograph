@@ -153,7 +153,7 @@ export interface Reflections {
   withheld: Withheld[];
   /** Outcome lines that name no prediction among the lines read. */
   unlinked: Entry[];
-  /** Notes that were not read whole, by path: something of them can be missing here. */
+  /** Notes not read whole, as `<vault>/<path>`: something of them can be missing here. */
   incomplete: string[];
 }
 
@@ -197,7 +197,7 @@ function isWhole(reads: readonly ReadResult[], numbers: Iterable<number>): boole
   return reads.some((r) => !r.truncated && lastOf(r) === sorted.length);
 }
 
-/** The notes of `reads`, in path order, and the paths of those not read whole. */
+/** The notes of `reads`, in path order, and those not read whole. */
 function load(reads: readonly ReadResult[], today: string) {
   const groups = new Map<string, ReadResult[]>();
   for (const read of reads) {
@@ -216,7 +216,7 @@ function load(reads: readonly ReadResult[], today: string) {
   const views = [...groups.values()].flatMap((group) => {
     const view = buildNote(group);
     if (!view?.vault) return [];
-    if (!isWhole(group, view.text.keys())) incomplete.push(view.path);
+    if (!isWhole(group, view.text.keys())) incomplete.push(`${view.vault}/${view.path}`);
     // A text cut to the answer's size ends inside its last line.
     const cutAt = new Set(group.filter((r) => r.cut).map((r) => Math.max(...textByLine(r).keys())));
     const complete = new Map(
@@ -248,7 +248,7 @@ function load(reads: readonly ReadResult[], today: string) {
         dates: { ...line, raw, startOf: startOrNull },
         standing: standing(line, today, { raw, startOf }),
         support: supportOf(line),
-        missing: line.sources.filter((s) => !s.resolved).map((s) => s.target),
+        missing: [...new Set(line.sources.filter((s) => !s.resolved).map((s) => s.target))],
         shortened: line.cut === true || cutAt.has(row.number),
       });
     }
@@ -261,7 +261,8 @@ function load(reads: readonly ReadResult[], today: string) {
 /**
  * The line a pointer means, as the server resolves one: the note by path, by path without
  * `.md`, by title, then by file name; and of several notes with that name, the first in
- * path order that holds the line.
+ * path order that holds the line. A note whose title is not known, since its first line was
+ * not read, is meant when it holds the line and no other note fits the name.
  */
 function resolve(notes: readonly Note[], vault: string, name: string, id: string) {
   const holding = notes.filter((n) => n.vault === vault && n.entries.has(id));
@@ -270,7 +271,8 @@ function resolve(notes: readonly Note[], vault: string, name: string, id: string
     holding.find((n) => n.path === name) ??
     holding.find((n) => bare(n.path) === name) ??
     holding.find((n) => n.title === name) ??
-    holding.find((n) => bare(n.path).split('/').pop() === name);
+    holding.find((n) => bare(n.path).split('/').pop() === name) ??
+    holding.find((n) => n.title === undefined);
   return found?.entries.get(id);
 }
 
@@ -303,7 +305,8 @@ function claimOf(before: Entry, after: Entry): Claim {
   return before.line.author.actor === after.line.author.actor ? 'person' : 'people';
 }
 
-const unsupported = (entry: Entry) => entry.support === 'withdrawn' || entry.support === 'none';
+/** Nothing known to stand behind it can be opened; what the server cut is not known. */
+const unsupported = ({ support }: Entry) => support !== 'cited' && support !== 'owner';
 
 /** Whether both lines say the same, and only their dates, author or evidence differ. */
 function sameWords(a: Entry, b: Entry): boolean {
@@ -311,13 +314,13 @@ function sameWords(a: Entry, b: Entry): boolean {
   return plainText(a.raw) === plainText(b.raw);
 }
 
-function whyWithheld(before: Entry, after: Entry, claim: Claim): WithheldWhy | undefined {
+function whyWithheld(before: Entry, after: Entry): WithheldWhy | undefined {
   if (after.line.provenance !== 'stated') return 'after-not-stated';
   if (before.line.provenance !== 'stated') return 'before-not-stated';
   if (sameWords(before, after)) return 'same-words';
   // A person's own statement is evidence of what that person holds, whatever became of
   // the source it cites. A line written for somebody else has only its source.
-  if (claim !== 'record') return undefined;
+  if (claimOf(before, after) !== 'record') return undefined;
   if (unsupported(after)) return 'after-unsupported';
   if (unsupported(before)) return 'before-unsupported';
   return undefined;
@@ -401,16 +404,20 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
     return [...new Map(named.map((loc) => [keyOf(loc), loc])).values()];
   };
 
+  /**
+   * Whether a stated line has replaced `entry`. An inference overrules nothing, and what a
+   * line that was not read does is not known.
+   */
+  const overruled = (entry: Entry) =>
+    entry.standing.state === 'replaced' &&
+    replacements(entry).some((loc) => {
+      const by = byKey.get(keyOf(loc));
+      return by?.line.provenance === 'stated' && by.standing.state !== 'later';
+    });
+
   // What contradicts a line and still stands: its own dates are not over, and no stated
-  // line has replaced it. An inference settles no disagreement, and neither does a line
-  // that was not read.
-  const settled = (entry: Entry) =>
-    entry.standing.state === 'ended' ||
-    (entry.standing.state === 'replaced' &&
-      replacements(entry).some((loc) => {
-        const by = byKey.get(keyOf(loc));
-        return by?.line.provenance === 'stated' && by.standing.state !== 'later';
-      }));
+  // line has replaced it.
+  const settled = (entry: Entry) => entry.standing.state === 'ended' || overruled(entry);
   const against = new Map<string, Entry[]>();
   for (const entry of all) {
     if (settled(entry)) continue;
@@ -432,13 +439,16 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
   const disputesOf = (entry: Entry, side: Dispute['against']): Dispute[] =>
     (against.get(entry.key) ?? []).map((e) => ({ entry: e, against: side }));
 
-  /** How many lines compete with `after`: none once a line has replaced it in turn. */
-  const rivalsOf = (after: Entry, locs: readonly NoteLoc[]) => {
-    if (after.standing.state === 'replaced') return 0;
+  /**
+   * How many other lines take the place of `before` as `after` does, with none of them
+   * replaced in turn by a stated line. One that was not read may, so it counts.
+   */
+  const rivalsOf = (before: Entry, after: Entry, locs: readonly NoteLoc[]) => {
+    if (overruled(after)) return 0;
     return locs.filter((loc) => {
       const other = byKey.get(keyOf(loc));
       if (other === after) return false;
-      return !other || (other.line.provenance === 'stated' && other.standing.state !== 'replaced');
+      return !other || (!whyWithheld(before, other) && !overruled(other));
     }).length;
   };
 
@@ -452,24 +462,26 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
       const after = byKey.get(keyOf(afterLoc));
       const key = `${before.key}\n${keyOf(afterLoc)}`;
       if (!after) {
-        withheld.push({ key, before, after, why: 'unread' });
+        // One card for all of them: there is nothing to tell them apart by.
+        if (!withheld.some((w) => w.before === before && w.why === 'unread')) {
+          withheld.push({ key, before, after, why: 'unread' });
+        }
         continue;
       }
       replaced.set(after.key, [...(replaced.get(after.key) ?? []), before]);
-      const claim = claimOf(before, after);
-      const why = whyWithheld(before, after, claim);
+      const why = whyWithheld(before, after);
       if (why) {
         withheld.push({ key, before, after, why });
         continue;
       }
       changes.push({
         key,
-        claim,
+        claim: claimOf(before, after),
         before,
         after,
         afterLoc,
         disputes: [...disputesOf(before, 'before'), ...disputesOf(after, 'after')],
-        rivals: rivalsOf(after, locs),
+        rivals: rivalsOf(before, after, locs),
       });
     }
   }

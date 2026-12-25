@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ReadResult } from '../../api/generated';
+import type { ObsLine, ReadResult } from '../../api/generated';
 import { ORCHARD_READS, ORCHARD_TODAY } from './example/orchard';
 import { reflect, verdictOf, type Entry } from './model';
 import { TODAY, VAULT, made, noteLoc, text, type Made } from './testing';
@@ -139,6 +139,21 @@ describe('changes of position', () => {
     expect(why({}, { record: half })).toEqual([]);
   });
 
+  it('does not take what the server cut from a line for evidence', () => {
+    const cut = { cut: true, sources: [{ target: 'Log', resolved: false }] } as const;
+    const agent = { ...after(), by: 'agent:scout' };
+    const why = (record: Partial<ObsLine>) =>
+      of([before, { ...agent, record }]).withheld.map((w) => w.why);
+    expect(why({ cut: true, sources: [] })).toEqual(['after-unsupported']);
+    expect(why({ ...cut, sources: [...cut.sources] })).toEqual(['after-unsupported']);
+    expect(why({ cut: true })).toEqual([]);
+  });
+
+  it('gives one card for the replacements that were not read', () => {
+    const by = [noteLoc('other.md', B, 3), noteLoc('other.md', C, 4)];
+    expect(of([{ ...before, record: { superseded_by: by } }]).withheld).toHaveLength(1);
+  });
+
   it('counts code that can be opened as evidence, and code that cannot as none', () => {
     const anchored = (drift: 'gone' | 'unresolved') => ({
       by: 'agent:scout',
@@ -176,6 +191,18 @@ describe('changes of position', () => {
       text: text(`[supersedes] Green, replaces ${at(A)} and ${at(B)}`, '2026-03-02'),
     };
     expect(rivals(last)).toEqual([0, 0, 0]);
+    // An inference that replaces one of the two decides nothing between them.
+    const guess = {
+      id: D,
+      text: text(`[supersedes] Yellow, replaces ${at(C)}`, '2026-04-02', '#inferred'),
+    };
+    expect(rivals(other, guess)).toEqual([1, 1]);
+    // A line that only repeats the earlier one takes nobody's side.
+    const same = {
+      id: C,
+      text: text(`[supersedes] Paint it red, replaces ${at(A)}`, '2026-03-02'),
+    };
+    expect(rivals(same)).toEqual([0]);
   });
 
   it('shows each step of a chain, newest first, and that the middle was replaced', () => {
@@ -461,12 +488,19 @@ describe('what was read', () => {
       return [predictions.length, incomplete];
     };
     expect(run(span(4, 4, false), span(1, 3, true))).toEqual([1, []]);
-    expect(run(span(1, 3, true))).toEqual([0, ['yard.md']]);
-    expect(run(span(1, 2, true), span(4, 4, false))).toEqual([0, ['yard.md']]);
-    expect(run({ ...whole, cut: true })).toEqual([1, ['yard.md']]);
+    expect(run(span(1, 3, true))).toEqual([0, ['team/yard/yard.md']]);
+    expect(run(span(1, 2, true), span(4, 4, false))).toEqual([0, ['team/yard/yard.md']]);
+    // The title is on a line that was not read: the line id still finds the prediction.
+    const named = made({ 'plans/rain.md': [one, told('The rain')] });
+    const [part] = named;
+    if (!part?.lines) throw new Error('no note');
+    const loc = { ...part.loc, lines: [3, 4] } as ReadResult['loc'];
+    const tail = { ...part, loc, text: part.text.split('\n').slice(2).join('\n') };
+    expect(run(tail)).toEqual([1, ['team/yard/plans/rain.md']]);
+    expect(run({ ...whole, cut: true })).toEqual([1, ['team/yard/yard.md']]);
     const other = span(4, 4, false);
     if ('note' in other.loc) other.loc.checksum = `sha256:${'b'.repeat(64)}`;
-    expect(run(span(1, 3, true), other)).toEqual([1, ['yard.md']]);
+    expect(run(span(1, 3, true), other)).toEqual([1, ['team/yard/yard.md']]);
   });
 
   it('gives the same answer whatever the order of the reads, and changes none of them', () => {

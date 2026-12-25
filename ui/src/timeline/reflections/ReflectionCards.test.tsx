@@ -108,7 +108,7 @@ describe('the example', () => {
     );
     const market = card(/outcome not known: The August market/);
     market.getByText('Source unavailable');
-    market.getByText('Not counted: nothing it cites is there to check it against.');
+    market.getByText('Not counted: nothing it is known to cite can be opened.');
     expect(market.queryByRole('link', { name: 'Market ledger 2026-08' })).toBeNull();
     card(/outcome not known: The road/).getByText('Not counted: its writer marked it as inferred.');
   });
@@ -219,7 +219,45 @@ describe('the words of a card', () => {
     unmount();
     show([{ ...read, text: '# yard\n', truncated: true }]);
     expect(screen.getAllByText('The text of this line was not read.')).toHaveLength(2);
-    screen.getByText(/^Not read whole: yard.md/);
+    screen.getByText(/^Not read whole: team\/yard\/yard.md/);
+  });
+
+  it('names no section of another page, and each missing source once', () => {
+    const sources = ['Log', 'Log', 'Diary', 'Ledger'].map((target) => ({
+      target,
+      resolved: false,
+    }));
+    const record = { sources, superseded_by: [noteLoc('other.md', C, 3)] };
+    const { container } = showLines([before, after({ record })]);
+    screen.getByText(/^The later line: A newer line replaces this one\. /);
+    expect(container.textContent).not.toContain('see Replacement');
+    screen.getByText(/^The later line cites Log, Diary and Ledger, which are not/);
+  });
+
+  it('names two changes of one line apart', () => {
+    const other = {
+      id: C,
+      text: text(`[supersedes] Paint it green, replaces [[yard#^${A}]]`, '2026-03-02'),
+    };
+    showLines([before, after(), other]);
+    screen.getByRole('article', { name: /Paint it red, then Paint it blue$/ });
+    screen.getByRole('link', { name: /^Compare .* Paint it red, then Paint it green$/ });
+  });
+
+  it('does not say that an outcome was observed, or that a prediction came first, unless a line does', () => {
+    showLines([
+      {
+        id: A,
+        text: '[prediction] @effective[2026-07-01,2026-08-01) Rain #stated (by:ada 2026-08-01) (unsourced - owner fiat, x) (2026-07-02)',
+      },
+      {
+        id: B,
+        text: `[outcome] fulfilled: x, for [[yard#^${A}]] #stated (by:ada 2026-07-02) src:[[Log]]`,
+      },
+    ]);
+    screen.getByText('It is dated before the period that the prediction names was over.');
+    screen.getByText('The dates do not show that the prediction was made before this outcome.');
+    screen.getByText(/so its stamp does not show that it was made before\.$/);
   });
 
   it('says that the server shortened a line', () => {
@@ -229,7 +267,7 @@ describe('the words of a card', () => {
 
   it('says that a replacement was not read, without its words', () => {
     showLines([{ ...before, record: { superseded_by: [noteLoc('other.md', B, 3)] } }]);
-    screen.getByText('The line that replaces it was not read.');
+    screen.getByText('A line that replaces it was not read.');
     expect(screen.queryByText(/other\.md/)).toBeNull();
   });
 

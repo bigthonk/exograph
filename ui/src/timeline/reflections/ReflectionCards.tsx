@@ -60,6 +60,11 @@ function wordsOf(entry: Entry): string | undefined {
   return entry.raw === undefined ? undefined : plainText(entry.raw);
 }
 
+/** A pair of lines for a name: two cards can share the earlier one. */
+function pairText(before: Entry, after: Entry): string {
+  return `${spoken(before)}, then ${spoken(after)}`;
+}
+
 /** The words for a control's name: a link as its title, not as `[[Title#^id]]`. */
 function spoken(entry: Entry): string {
   return (wordsOf(entry) ?? `a line of ${entry.title}`).replace(
@@ -267,8 +272,8 @@ function Card({
   children,
 }: {
   title: string;
-  /** The line the card is about: it tells cards of one title apart by name. */
-  about: Entry;
+  /** What the card is about, in words: it tells cards of one title apart by name. */
+  about: string;
   children: ReactNode;
 }) {
   const heading = useId();
@@ -277,7 +282,7 @@ function Card({
       <article aria-labelledby={heading} className={CARD}>
         <h3 id={heading} className="text-lg text-fg">
           {title}
-          <span className="sr-only">: {spoken(about)}</span>
+          <span className="sr-only">: {about}</span>
         </h3>
         {children}
       </article>
@@ -288,10 +293,17 @@ function Card({
 const PAIR = 'grid min-w-0 gap-3 md:grid-cols-2';
 
 /** The sources that are out of reach, in a sentence. */
-function missingText(entry: Entry, what: string): string | null {
-  if (entry.missing.length === 0) return null;
-  const one = entry.missing.length === 1;
-  return `${what} cites ${entry.missing.join(' and ')}, which ${one ? 'is' : 'are'} not in the vault for you to read, so ${one ? 'that part' : 'those parts'} of its evidence cannot be checked.`;
+function missingText({ missing }: Entry, what: string): string | null {
+  const last = missing.at(-1);
+  if (last === undefined) return null;
+  const one = missing.length === 1;
+  const names = one ? last : `${missing.slice(0, -1).join(', ')} and ${last}`;
+  return `${what} cites ${names}, which ${one ? 'is' : 'are'} not in the vault for you to read, so ${one ? 'that part' : 'those parts'} of its evidence cannot be checked.`;
+}
+
+/** How a line stands today. The Inspector's own words name a section that is not here. */
+function standingText({ standing }: Entry): string {
+  return standing.text.replace(': see Replacement.', '.');
 }
 
 // ---- a change of position ----
@@ -342,6 +354,7 @@ function rivalsText(count: number): string | null {
 
 function Change({ card, viewer }: { card: ChangeCard; viewer: string | undefined }) {
   const { before, after } = card;
+  const pair = pairText(before, after);
   const { vault, note, line_id: id } = before.line.loc;
   const compare = `/atlas${atlasSearch({
     ...HOME,
@@ -352,7 +365,7 @@ function Change({ card, viewer }: { card: ChangeCard; viewer: string | undefined
     compare: compareValue({ before, after: card.afterLoc }),
   })}`;
   return (
-    <Card title={changeTitle(card, viewer)} about={before}>
+    <Card title={changeTitle(card, viewer)} about={pair}>
       <div className={PAIR}>
         <Line entry={before} label="Before" />
         <Line entry={after} label="After" />
@@ -361,7 +374,7 @@ function Change({ card, viewer }: { card: ChangeCard; viewer: string | undefined
         notes={[
           claimText(card, viewer),
           lateText(after),
-          after.standing.state === 'current' ? null : `The later line: ${after.standing.text}`,
+          after.standing.state === 'current' ? null : `The later line: ${standingText(after)}`,
           rivalsText(card.rivals),
           missingText(before, 'The earlier line'),
           missingText(after, 'The later line'),
@@ -370,7 +383,7 @@ function Change({ card, viewer }: { card: ChangeCard; viewer: string | undefined
       <Disputes disputes={card.disputes} />
       <p>
         <Link className={LINK} to={compare}>
-          Compare their dates on the Atlas<span className="sr-only">: {spoken(before)}</span>
+          Compare their dates on the Atlas<span className="sr-only">: {pair}</span>
         </Link>
       </p>
     </Card>
@@ -412,12 +425,12 @@ function OutcomeLine({ outcome }: { outcome: Outcome }) {
         notes={[
           verdict === null && 'It gives no verdict: read it beside the prediction.',
           learnedText(outcome),
-          outcome.early && 'It was observed before the period that the prediction names was over.',
+          outcome.early && 'It is dated before the period that the prediction names was over.',
           outcome.orderUnclear &&
             'The dates do not show that the prediction was made before this outcome.',
           outcome.hindsight &&
-            'The prediction was written down only after this outcome: that it was made before rests on its observation date and its source.',
-          entry.standing.state === 'ended' && `This line: ${entry.standing.text}`,
+            'The prediction was written down only after this outcome, so its stamp does not show that it was made before.',
+          entry.standing.state === 'ended' && `This line: ${standingText(entry)}`,
           missingText(entry, 'This line'),
         ]}
       />
@@ -426,7 +439,7 @@ function OutcomeLine({ outcome }: { outcome: Outcome }) {
 }
 
 const ASIDE: Record<Exclude<AsideWhy, 'not-stated'>, string> = {
-  unsupported: 'nothing it cites is there to check it against',
+  unsupported: 'nothing it is known to cite can be opened',
   undated: 'it has no date',
   future: 'its date is still to come',
   before: 'it is dated before the prediction was made',
@@ -455,15 +468,15 @@ function vagueText(period: Period): string | null {
 }
 
 /** A replaced prediction still has its outcome, and says that it was replaced. */
-function revisedText({ standing }: Entry): string | null {
-  return standing.state === 'replaced' ? `The prediction: ${standing.text}` : null;
+function revisedText(entry: Entry): string | null {
+  return entry.standing.state === 'replaced' ? `The prediction: ${standingText(entry)}` : null;
 }
 
 function Prediction({ card }: { card: PredictionCard }) {
   const { prediction, period } = card;
   const verdicts = card.result !== null && card.result !== 'disagree';
   return (
-    <Card title={resultText(card)} about={prediction}>
+    <Card title={resultText(card)} about={spoken(prediction)}>
       <div className={PAIR}>
         <Line entry={prediction} label="Prediction" period={period} />
         {card.outcomes.map((outcome) => (
@@ -503,7 +516,7 @@ function whyOpen({ why, period }: OpenPrediction, today: string): string {
 function Open({ card, today }: { card: OpenPrediction; today: string }) {
   const { prediction, period } = card;
   return (
-    <Card title="Prediction: outcome not known" about={prediction}>
+    <Card title="Prediction: outcome not known" about={spoken(prediction)}>
       <Line entry={prediction} label="Prediction" period={period} />
       <Notes
         notes={[
@@ -535,18 +548,21 @@ function withheldText({ why, after }: { why: WithheldWhy; after: Entry | undefin
     case 'same-words':
       return 'Both lines say the same: only their dates, author or evidence differ.';
     case 'after-unsupported':
-      return 'Nothing the later line cites is there to check it against.';
+      return 'Nothing the later line is known to cite can be opened.';
     case 'before-unsupported':
-      return 'Nothing the earlier line cites is there to check it against.';
+      return 'Nothing the earlier line is known to cite can be opened.';
     case 'unread':
-      return 'The line that replaces it was not read.';
+      return 'A line that replaces it was not read.';
   }
 }
 
 function WithheldChange({ item }: { item: Withheld }) {
   const { before, after } = item;
   return (
-    <Card title="Replaced, with no change of position shown" about={before}>
+    <Card
+      title="Replaced, with no change of position shown"
+      about={after ? pairText(before, after) : spoken(before)}
+    >
       <div className={PAIR}>
         <Line entry={before} label="Before" />
         {after ? <Line entry={after} label="After" /> : null}
