@@ -1,0 +1,75 @@
+// When something happened, as far as its record tells: a stretch of time that surely holds
+// it. Two records are ordered only when their stretches do not overlap.
+
+import { isNoteDate } from '../../provenance/model';
+
+export interface When {
+  /** Milliseconds since 1970, both inclusive. */
+  from: number;
+  to: number;
+  /** For a stamp: the first and the last day it can mean. */
+  days?: [string, string];
+}
+
+const HOUR = 3_600_000;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** A finished call: it ran from `ms` before `t` until `t`. */
+export function whenOfCall(call: { t: string; ms: number }): When | undefined {
+  const to = Date.parse(call.t);
+  return Number.isNaN(to) ? undefined : { from: to - call.ms, to };
+}
+
+/** A time of the write log, which is cut to the second. */
+export function whenOfSecond(t: string): When | undefined {
+  const from = Date.parse(t);
+  return Number.isNaN(from) ? undefined : { from, to: from + 999 };
+}
+
+/**
+ * The date in a line's stamp. It is the server's local date (contract 4.2) and the server's
+ * time zone is not known, so the stretch reaches from the first place on earth where that
+ * day starts to the last where it ends.
+ */
+export function whenOfStamp(date: string): When | undefined {
+  if (!isNoteDate(date)) return undefined;
+  const [year = 0, month, day] = date.split('-').map(Number);
+  const start = Date.UTC(year, (month ?? 1) - 1, day ?? 1);
+  const end =
+    month === undefined
+      ? Date.UTC(year + 1, 0, 1)
+      : day === undefined
+        ? Date.UTC(year, month, 1)
+        : start + 24 * HOUR;
+  return {
+    from: start - 14 * HOUR,
+    to: end + 12 * HOUR - 1,
+    days: [dayOf(start), dayOf(end - 1)],
+  };
+}
+
+/** Whether `a` was surely over when `b` began. */
+export function before(a: When | undefined, b: When | undefined): boolean {
+  return a !== undefined && b !== undefined && a.to <= b.from;
+}
+
+/** Tells whether something is recorded as of a day or a time. Throws on any other text. */
+export function cutoff(asOf: string | undefined): (when: When) => 'yes' | 'no' | 'unclear' {
+  if (asOf === undefined) return () => 'yes';
+  const day = DAY.test(asOf) && isNoteDate(asOf) ? asOf : undefined;
+  const last = day === undefined ? Date.parse(asOf) : Date.parse(`${day}T23:59:59.999Z`);
+  if (Number.isNaN(last) || (day === undefined && !asOf.includes('T'))) {
+    throw new RangeError(`asOf is neither a day nor a time: ${asOf}`);
+  }
+  return (when) => {
+    // A stamp is a day, and a day is asked for: the two are compared as days.
+    if (day !== undefined && when.days) {
+      if (when.days[1] <= day) return 'yes';
+      return when.days[0] > day ? 'no' : 'unclear';
+    }
+    if (when.to <= last) return 'yes';
+    return when.from > last ? 'no' : 'unclear';
+  };
+}

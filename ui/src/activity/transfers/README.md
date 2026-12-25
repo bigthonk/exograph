@@ -1,0 +1,106 @@
+# When one agent uses another agent's work
+
+**Question (#677).** Which lines of one agent did another agent get, cite or act on, and what
+shows it?
+
+`classifyTransfers` answers it from records the viewer already has. It is a pure function: no
+clock, no call, no state. `loadTransferInput` collects those records from the existing API with
+at most 60 calls. Nothing here is wired into a page yet.
+
+```ts
+import { classifyTransfers, explainGap, explainTransfer, loadTransferInput } from './transfers';
+
+const input = await loadTransferInput(api, { signal });
+const { transfers, gaps } = classifyTransfers(input, { asOf: '2026-12-03' });
+transfers.map(explainTransfer);
+// "second-assistant cited a line by first-assistant at 2026-12-03T10:05:00Z. This agent had …"
+gaps.map(explainGap);
+```
+
+`HANDOFF` in [`fixture.ts`](fixture.ts) is a made-up example to build against, and `story()` there
+makes more. A caller that has the answers of `activity`, `read`, `links` and `trace` passes them in
+itself, as they came.
+
+## What counts
+
+A transfer needs a record that names the line, or that proves it was sent. Being near it in time,
+in the same note or in the same session is not enough.
+
+| `kind`     | Record                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------- |
+| `read`     | A successful `read` of the note in the trace, which surely held the line. It has no `destination` |
+| `citation` | A line of the receiver points at the line, `[[Note#^id]]` (a `relation` edge)                     |
+| `action`   | The same, and the pointer replaces, endorses or contradicts the line (`action` says which)        |
+
+| `strength`         | Means                                                             |
+| ------------------ | ----------------------------------------------------------------- |
+| `sent`             | A read alone. Nothing records whether it was used                 |
+| `named`            | The receiver's line names it. No earlier delivery to it was found |
+| `named-after-note` | It had been sent the note before, perhaps without this line       |
+| `named-after-line` | A recorded read had sent it this very line before                 |
+
+A read and a citation of one line are two transfers. To count lines that crossed, count the
+distinct pairs of `source` and `receiver.actor`.
+
+**Shown is not used, and listed is not shown.** This follows `eval/mixed_handoff`, where an id does
+not say what its line holds. So a search hit is no read. A call in the trace names the lines it
+sent only when `read` was asked for `detailed` answers. The default form names just the lines that
+replace a line it sent, by id, and those are not taken as read. What the call always has is how
+many lines of text it sent. They are consecutive, so in a note of T lines a read of n lines held
+line p when p ≤ n and T − p < n, wherever it began. A read of a whole note is proved this way.
+What is not proved is the gap `read-lines-unknown`.
+
+**An evidence edge proves delivery of a note, not use of a line.** The write log names all that was
+served to a session before it wrote. The edge raises a citation to `named-after-note` and never
+makes a transfer. A later write that names nothing is the gap `write-names-nothing`.
+
+**Once.** Repeated reads are one transfer, whatever the session or client. So are lines of one
+agent that say the same words about the same line, and a source line its author wrote twice in one
+note: a retry on another day, or after a change of
+model or client, has another stamp and so another line id. `repeats` counts them.
+
+**Another agent.** An agent is its identity, the last of the chain. Model, client, session and
+whom it works for do not matter, so none of these makes a handoff to oneself. The contract has no
+aliases; a caller that knows some passes `aliases`. People are left out on both sides. A name typed
+in a file, with no author record, is not taken for an author.
+
+**Not from the future.** A use recorded before its source is left out. With `asOf`, nothing later
+is looked at, replacements included. A stamp is a day in a time zone nobody recorded, so two
+records are ordered only when that is sure.
+
+**Replaced sources stay.** `source.replaced` says whether the line had been replaced when it was
+used, by when the lines were written. The receiver's own replacement is the action and does not
+count.
+
+## What the viewer may not read
+
+The server cuts every answer to the viewer. On top, everything outside `readable` is dropped before
+anything is compared or counted, so a transfer goes as a whole when either side does, and no gap
+tells that something was there. Classify again when access changes. Nothing is stored or sent
+anywhere.
+
+## What the records cannot tell
+
+- **Reads by other people's agents.** The trace has the calls made for the viewer or by agents they
+  own, for 24 hours at most, 1,000 a session and 5,000 in all. A server that is killed can lose its
+  last calls. Citations and actions do not depend on the trace.
+- **Use that is not cited.** What an agent took from a chat, or used without naming it, leaves no
+  record.
+- **Removed or edited lines.** An edit gives a line another id, and pointers at the old one stop
+  resolving.
+- **Whole-note proofs** take it that a note only grew since the read, as it does through
+  `note_append`. If lines were deleted by hand, they can name a line too many. They need a note of
+  at most 2,000 lines, read in one answer.
+- **Pointers across vaults.** A pointer finds only lines of its own vault.
+- **Older history.** The loader looks at the newest 400 writes and 5,000 calls, and says when there
+  is more.
+
+## Check it
+
+```sh
+cd ui && npm ci
+npx vitest run src/activity/transfers
+# Two agents and two viewers on a real server:
+cargo build --locked --manifest-path ../rattle/rust/Cargo.toml -p exograph
+EXOGRAPH_BIN=$PWD/../rattle/rust/target/debug/exograph npx vitest run src/activity/transfers
+```
