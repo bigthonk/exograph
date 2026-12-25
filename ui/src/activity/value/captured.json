@@ -1,0 +1,1642 @@
+{
+  "activity": {
+    "more": false,
+    "writes": [
+      {
+        "author": {
+          "actor": "agent:relay",
+          "chain": ["person:ada", "agent:relay"],
+          "id": "3ade172e",
+          "kind": "ai",
+          "origin": "record"
+        },
+        "lines": [
+          {
+            "category": "decision",
+            "line_id": "875d751574ed",
+            "provenance": "stated"
+          }
+        ],
+        "note": "crane.md",
+        "t": "2026-12-25T06:21:44Z",
+        "vault": "org",
+        "write_id": "b6a299afd7b6.1"
+      },
+      {
+        "author": {
+          "actor": "agent:relay",
+          "chain": ["person:ada", "agent:relay"],
+          "id": "3ade172e",
+          "kind": "ai",
+          "origin": "record"
+        },
+        "lines": [
+          {
+            "category": "endorsed",
+            "line_id": "fed7357161bf",
+            "provenance": "stated"
+          }
+        ],
+        "note": "tides.md",
+        "t": "2026-12-25T06:21:44Z",
+        "vault": "org",
+        "write_id": "b6a299afd7b6.2"
+      },
+      {
+        "author": {
+          "actor": "agent:relay",
+          "chain": ["person:ada", "agent:relay"],
+          "id": "3ade172e",
+          "kind": "ai",
+          "origin": "record"
+        },
+        "lines": [
+          {
+            "category": "contradiction",
+            "line_id": "08859e8e83c0",
+            "provenance": "stated"
+          }
+        ],
+        "note": "fees.md",
+        "t": "2026-12-25T06:21:44Z",
+        "vault": "org",
+        "write_id": "b6a299afd7b6.3"
+      },
+      {
+        "author": {
+          "actor": "agent:relay",
+          "chain": ["person:ada", "agent:relay"],
+          "id": "3ade172e",
+          "kind": "ai",
+          "origin": "record"
+        },
+        "lines": [
+          {
+            "category": "supersedes",
+            "line_id": "c359d92368e9",
+            "provenance": "stated"
+          }
+        ],
+        "note": "fees.md",
+        "t": "2026-12-25T06:21:44Z",
+        "vault": "org",
+        "write_id": "b6a299afd7b6.4"
+      }
+    ]
+  },
+  "after": {
+    "edges": [
+      {
+        "from": {
+          "note": "crane.md",
+          "vault": "org"
+        },
+        "kind": "relation",
+        "name": "mentions",
+        "to": {
+          "note": "berths.md",
+          "vault": "org"
+        }
+      },
+      {
+        "from": {
+          "note": "crane.md",
+          "vault": "org"
+        },
+        "kind": "relation",
+        "name": "depends_on",
+        "to": {
+          "note": "berths.md",
+          "vault": "org"
+        }
+      },
+      {
+        "from": {
+          "note": "fees.md",
+          "vault": "org"
+        },
+        "kind": "relation",
+        "name": "contradicts",
+        "to": {
+          "note": "fees.md",
+          "vault": "org"
+        }
+      },
+      {
+        "from": {
+          "note": "tides.md",
+          "vault": "org"
+        },
+        "kind": "citation",
+        "to": {
+          "note": "sources/tide-table.md",
+          "vault": "org"
+        }
+      },
+      {
+        "from": {
+          "note": "tides.md",
+          "vault": "org"
+        },
+        "kind": "citation",
+        "to": {
+          "note": "sources/pilot-log.md",
+          "vault": "org"
+        }
+      }
+    ],
+    "more": false,
+    "reefs": [],
+    "ticks": ["2026-12-25"],
+    "vaults": [
+      {
+        "folder_index": [
+          {
+            "notes": 4,
+            "path": ""
+          }
+        ],
+        "folders": [
+          {
+            "notes": [
+              {
+                "anchored": false,
+                "categories": ["rule"],
+                "cites": false,
+                "drifted": 0,
+                "kinds": {
+                  "ai": 1,
+                  "human": 0
+                },
+                "lines": 1,
+                "path": "berths.md",
+                "prov": {
+                  "hunch": 0,
+                  "inferred": 0,
+                  "none": 0,
+                  "stated": 1
+                },
+                "superseded": 0,
+                "title": "Berths",
+                "valid_lines": 1,
+                "vault": "org"
+              },
+              {
+                "anchored": false,
+                "categories": ["decision"],
+                "cites": false,
+                "drifted": 0,
+                "kinds": {
+                  "ai": 1,
+                  "human": 0
+                },
+                "lines": 1,
+                "path": "crane.md",
+                "prov": {
+                  "hunch": 0,
+                  "inferred": 0,
+                  "none": 0,
+                  "stated": 1
+                },
+                "superseded": 0,
+                "title": "Crane",
+                "valid_lines": 1,
+                "vault": "org"
+              },
+              {
+                "anchored": false,
+                "categories": ["contradiction", "rule", "supersedes"],
+                "cites": false,
+                "drifted": 0,
+                "kinds": {
+                  "ai": 3,
+                  "human": 0
+                },
+                "lines": 3,
+                "path": "fees.md",
+                "prov": {
+                  "hunch": 0,
+                  "inferred": 0,
+                  "none": 0,
+                  "stated": 3
+                },
+                "superseded": 1,
+                "title": "Fees",
+                "valid_lines": 2,
+                "vault": "org"
+              },
+              {
+                "anchored": false,
+                "categories": ["endorsed", "fact"],
+                "cites": true,
+                "drifted": 0,
+                "kinds": {
+                  "ai": 2,
+                  "human": 0
+                },
+                "lines": 2,
+                "path": "tides.md",
+                "prov": {
+                  "hunch": 0,
+                  "inferred": 0,
+                  "none": 0,
+                  "stated": 2
+                },
+                "superseded": 0,
+                "title": "Tides",
+                "valid_lines": 2,
+                "vault": "org"
+              }
+            ],
+            "path": ""
+          }
+        ],
+        "id": "org",
+        "notes": 4,
+        "sources": [
+          {
+            "path": "sources/pilot-log.md",
+            "title": "Pilot log"
+          },
+          {
+            "path": "sources/tide-table.md",
+            "title": "Tide table"
+          }
+        ]
+      }
+    ]
+  },
+  "before": {
+    "edges": [
+      {
+        "from": {
+          "note": "tides.md",
+          "vault": "org"
+        },
+        "kind": "citation",
+        "to": {
+          "note": "sources/tide-table.md",
+          "vault": "org"
+        }
+      }
+    ],
+    "more": false,
+    "reefs": [],
+    "ticks": ["2026-12-25"],
+    "vaults": [
+      {
+        "folder_index": [
+          {
+            "notes": 3,
+            "path": ""
+          }
+        ],
+        "folders": [
+          {
+            "notes": [
+              {
+                "anchored": false,
+                "categories": ["rule"],
+                "cites": false,
+                "drifted": 0,
+                "kinds": {
+                  "ai": 1,
+                  "human": 0
+                },
+                "lines": 1,
+                "path": "berths.md",
+                "prov": {
+                  "hunch": 0,
+                  "inferred": 0,
+                  "none": 0,
+                  "stated": 1
+                },
+                "superseded": 0,
+                "title": "Berths",
+                "valid_lines": 1,
+                "vault": "org"
+              },
+              {
+                "anchored": false,
+                "categories": ["rule"],
+                "cites": false,
+                "drifted": 0,
+                "kinds": {
+                  "ai": 1,
+                  "human": 0
+                },
+                "lines": 1,
+                "path": "fees.md",
+                "prov": {
+                  "hunch": 0,
+                  "inferred": 0,
+                  "none": 0,
+                  "stated": 1
+                },
+                "superseded": 0,
+                "title": "Fees",
+                "valid_lines": 1,
+                "vault": "org"
+              },
+              {
+                "anchored": false,
+                "categories": ["fact"],
+                "cites": true,
+                "drifted": 0,
+                "kinds": {
+                  "ai": 1,
+                  "human": 0
+                },
+                "lines": 1,
+                "path": "tides.md",
+                "prov": {
+                  "hunch": 0,
+                  "inferred": 0,
+                  "none": 0,
+                  "stated": 1
+                },
+                "superseded": 0,
+                "title": "Tides",
+                "valid_lines": 1,
+                "vault": "org"
+              }
+            ],
+            "path": ""
+          }
+        ],
+        "id": "org",
+        "notes": 3,
+        "sources": [
+          {
+            "path": "sources/pilot-log.md",
+            "title": "Pilot log"
+          },
+          {
+            "path": "sources/tide-table.md",
+            "title": "Tide table"
+          }
+        ]
+      }
+    ]
+  },
+  "links": [
+    {
+      "edges": [],
+      "more": false,
+      "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+    },
+    {
+      "edges": [
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "875d751574ed",
+            "lines": [12, 12],
+            "note": "crane.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "berths.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "875d751574ed",
+            "lines": [12, 12],
+            "note": "crane.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "fees.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "875d751574ed",
+            "lines": [12, 12],
+            "note": "crane.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "sources/pilot-log.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "875d751574ed",
+            "lines": [12, 12],
+            "note": "crane.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "tides.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "875d751574ed",
+            "lines": [12, 12],
+            "note": "crane.md",
+            "vault": "org"
+          },
+          "kind": "relation",
+          "name": "mentions",
+          "to": {
+            "line_id": "5a20de75421f",
+            "lines": [12, 12],
+            "note": "berths.md",
+            "vault": "org"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+    },
+    {
+      "edges": [],
+      "more": false,
+      "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+    },
+    {
+      "edges": [
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "08859e8e83c0",
+            "lines": [13, 13],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "berths.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "08859e8e83c0",
+            "lines": [13, 13],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "fees.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "08859e8e83c0",
+            "lines": [13, 13],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "sources/pilot-log.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "08859e8e83c0",
+            "lines": [13, 13],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "tides.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "08859e8e83c0",
+            "lines": [13, 13],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "relation",
+          "name": "contradicts",
+          "to": {
+            "line_id": "0522b14cb282",
+            "lines": [12, 12],
+            "note": "fees.md",
+            "vault": "org"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+    },
+    {
+      "edges": [
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "c359d92368e9",
+            "lines": [14, 14],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "berths.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "c359d92368e9",
+            "lines": [14, 14],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "fees.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "c359d92368e9",
+            "lines": [14, 14],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "fees.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "c359d92368e9",
+            "lines": [14, 14],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "sources/pilot-log.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "c359d92368e9",
+            "lines": [14, 14],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "tides.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "c359d92368e9",
+            "lines": [14, 14],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "kind": "relation",
+          "name": "supersedes",
+          "to": {
+            "line_id": "0522b14cb282",
+            "lines": [12, 12],
+            "note": "fees.md",
+            "vault": "org"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+    },
+    {
+      "edges": [
+        {
+          "by": {
+            "actor": "agent:scout",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "011ac15c8eb4",
+            "lines": [12, 12],
+            "note": "tides.md",
+            "vault": "org"
+          },
+          "kind": "relation",
+          "name": "src",
+          "to": {
+            "note": "sources/tide-table.md",
+            "vault": "org"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+    },
+    {
+      "edges": [
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "fed7357161bf",
+            "lines": [13, 13],
+            "note": "tides.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "berths.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "fed7357161bf",
+            "lines": [13, 13],
+            "note": "tides.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "fees.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "fed7357161bf",
+            "lines": [13, 13],
+            "note": "tides.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "sources/pilot-log.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "fed7357161bf",
+            "lines": [13, 13],
+            "note": "tides.md",
+            "vault": "org"
+          },
+          "kind": "evidence",
+          "to": {
+            "note": "tides.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "fed7357161bf",
+            "lines": [13, 13],
+            "note": "tides.md",
+            "vault": "org"
+          },
+          "kind": "relation",
+          "name": "src",
+          "to": {
+            "note": "sources/pilot-log.md",
+            "vault": "org"
+          }
+        },
+        {
+          "by": {
+            "actor": "agent:relay",
+            "kind": "ai"
+          },
+          "depth": 1,
+          "from": {
+            "line_id": "fed7357161bf",
+            "lines": [13, 13],
+            "note": "tides.md",
+            "vault": "org"
+          },
+          "kind": "relation",
+          "name": "endorses",
+          "to": {
+            "line_id": "011ac15c8eb4",
+            "lines": [12, 12],
+            "note": "tides.md",
+            "vault": "org"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+    }
+  ],
+  "reads": [
+    {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:scout",
+            "chain": ["person:ada", "agent:scout"],
+            "id": "c1d360d6",
+            "kind": "ai",
+            "origin": "record"
+          },
+          "category": "rule",
+          "date": "2026-12-25",
+          "loc": {
+            "line_id": "5a20de75421f",
+            "lines": [12, 12],
+            "note": "berths.md",
+            "vault": "org"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [],
+          "unsourced": "harbour meeting",
+          "valid": {
+            "from": "2026-12-25"
+          },
+          "write_id": "ff83a7d384a9.1",
+          "written": "2026-12-25"
+        }
+      ],
+      "loc": {
+        "note": "berths.md",
+        "vault": "org"
+      },
+      "truncated": false,
+      "vaults": ["org"]
+    },
+    {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:relay",
+            "chain": ["person:ada", "agent:relay"],
+            "id": "3ade172e",
+            "kind": "ai",
+            "origin": "record"
+          },
+          "category": "decision",
+          "date": "2026-12-25",
+          "loc": {
+            "line_id": "875d751574ed",
+            "lines": [12, 12],
+            "note": "crane.md",
+            "vault": "org"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [],
+          "unsourced": "harbour meeting",
+          "valid": {
+            "from": "2026-12-25"
+          },
+          "write_id": "b6a299afd7b6.1",
+          "written": "2026-12-25"
+        }
+      ],
+      "loc": {
+        "note": "crane.md",
+        "vault": "org"
+      },
+      "truncated": false,
+      "vaults": ["org"]
+    },
+    {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:scout",
+            "chain": ["person:ada", "agent:scout"],
+            "id": "c1d360d6",
+            "kind": "ai",
+            "origin": "record"
+          },
+          "category": "rule",
+          "date": "2026-12-25",
+          "loc": {
+            "line_id": "0522b14cb282",
+            "lines": [12, 12],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [],
+          "superseded_by": [
+            {
+              "line_id": "c359d92368e9",
+              "lines": [14, 14],
+              "note": "fees.md",
+              "vault": "org"
+            }
+          ],
+          "unsourced": "harbour meeting",
+          "valid": {
+            "from": "2026-12-25",
+            "to": "2026-12-25"
+          },
+          "write_id": "ff83a7d384a9.3",
+          "written": "2026-12-25"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:relay",
+            "chain": ["person:ada", "agent:relay"],
+            "id": "3ade172e",
+            "kind": "ai",
+            "origin": "record"
+          },
+          "category": "contradiction",
+          "date": "2026-12-25",
+          "loc": {
+            "line_id": "08859e8e83c0",
+            "lines": [13, 13],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "pointers": [
+            {
+              "line_id": "0522b14cb282",
+              "resolved": true,
+              "target": "Fees",
+              "type": "contradicts"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [],
+          "unsourced": "harbour meeting",
+          "valid": {
+            "from": "2026-12-25"
+          },
+          "write_id": "b6a299afd7b6.3",
+          "written": "2026-12-25"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:relay",
+            "chain": ["person:ada", "agent:relay"],
+            "id": "3ade172e",
+            "kind": "ai",
+            "origin": "record"
+          },
+          "category": "supersedes",
+          "date": "2026-12-25",
+          "loc": {
+            "line_id": "c359d92368e9",
+            "lines": [14, 14],
+            "note": "fees.md",
+            "vault": "org"
+          },
+          "pointers": [
+            {
+              "line_id": "0522b14cb282",
+              "resolved": true,
+              "target": "Fees",
+              "type": "supersedes"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [],
+          "unsourced": "harbour meeting",
+          "valid": {
+            "from": "2026-12-25"
+          },
+          "write_id": "b6a299afd7b6.4",
+          "written": "2026-12-25"
+        }
+      ],
+      "loc": {
+        "note": "fees.md",
+        "vault": "org"
+      },
+      "superseded": [
+        {
+          "by": [
+            {
+              "line_id": "c359d92368e9",
+              "lines": [14, 14],
+              "note": "fees.md",
+              "vault": "org"
+            }
+          ],
+          "line": 12
+        }
+      ],
+      "truncated": false,
+      "vaults": ["org"]
+    },
+    {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:scout",
+            "chain": ["person:ada", "agent:scout"],
+            "id": "c1d360d6",
+            "kind": "ai",
+            "origin": "record"
+          },
+          "category": "fact",
+          "date": "2026-12-25",
+          "loc": {
+            "line_id": "011ac15c8eb4",
+            "lines": [12, 12],
+            "note": "tides.md",
+            "vault": "org"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Tide table"
+            }
+          ],
+          "valid": {
+            "from": "2026-12-25"
+          },
+          "write_id": "ff83a7d384a9.2",
+          "written": "2026-12-25"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:relay",
+            "chain": ["person:ada", "agent:relay"],
+            "id": "3ade172e",
+            "kind": "ai",
+            "origin": "record"
+          },
+          "category": "endorsed",
+          "date": "2026-12-25",
+          "loc": {
+            "line_id": "fed7357161bf",
+            "lines": [13, 13],
+            "note": "tides.md",
+            "vault": "org"
+          },
+          "pointers": [
+            {
+              "line_id": "011ac15c8eb4",
+              "resolved": true,
+              "target": "Tides",
+              "type": "endorses"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Pilot log"
+            }
+          ],
+          "valid": {
+            "from": "2026-12-25"
+          },
+          "write_id": "b6a299afd7b6.2",
+          "written": "2026-12-25"
+        }
+      ],
+      "loc": {
+        "note": "tides.md",
+        "vault": "org"
+      },
+      "truncated": false,
+      "vaults": ["org"]
+    }
+  ],
+  "session": {
+    "api": 1,
+    "caller": {
+      "actor": "person:ada",
+      "chain": ["person:ada"]
+    },
+    "mode": "local",
+    "server": {
+      "name": "exograph",
+      "version": "0.1.0"
+    },
+    "vaults": {
+      "read": ["agent/relay", "agent/scout", "org", "person/ada"],
+      "write": ["person/ada", "org"]
+    }
+  },
+  "sources": {
+    "sources/pilot-log.md": {
+      "edges": [],
+      "more": false,
+      "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+    },
+    "sources/tide-table.md": {
+      "edges": [],
+      "more": false,
+      "vaults": ["agent/relay", "agent/scout", "org", "person/ada"]
+    }
+  },
+  "trace": {
+    "events": [
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 1
+        },
+        "ms": 30,
+        "ok": true,
+        "seq": 22,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "fees.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.449Z",
+        "tool": "note_append",
+        "transport": "stdio",
+        "write": {
+          "line_ids": ["c359d92368e9"],
+          "note": "fees.md",
+          "vault": "org"
+        }
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 1
+        },
+        "ms": 2,
+        "ok": true,
+        "seq": 21,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "fees.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.418Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 1
+        },
+        "ms": 27,
+        "ok": true,
+        "seq": 20,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "fees.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.414Z",
+        "tool": "note_append",
+        "transport": "stdio",
+        "write": {
+          "line_ids": ["08859e8e83c0"],
+          "note": "fees.md",
+          "vault": "org"
+        }
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 1
+        },
+        "ms": 1,
+        "ok": true,
+        "seq": 19,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "fees.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.386Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 1
+        },
+        "ms": 21,
+        "ok": true,
+        "seq": 18,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "tides.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.384Z",
+        "tool": "note_append",
+        "transport": "stdio",
+        "write": {
+          "line_ids": ["fed7357161bf"],
+          "note": "tides.md",
+          "vault": "org"
+        }
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 1
+        },
+        "ms": 2,
+        "ok": true,
+        "seq": 17,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "tides.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.362Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 2
+        },
+        "ms": 21,
+        "ok": true,
+        "seq": 16,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "crane.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.359Z",
+        "tool": "note_append",
+        "transport": "stdio",
+        "write": {
+          "line_ids": ["875d751574ed", "c783761d31cb"],
+          "note": "crane.md",
+          "vault": "org"
+        }
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "error": {
+          "code": "not_found"
+        },
+        "ms": 0,
+        "ok": false,
+        "seq": 15,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "crane.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.337Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 12
+        },
+        "ms": 0,
+        "ok": true,
+        "seq": 14,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "fees.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.336Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 12
+        },
+        "ms": 0,
+        "ok": true,
+        "seq": 13,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "tides.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.335Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 12
+        },
+        "ms": 0,
+        "ok": true,
+        "seq": 12,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "berths.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.334Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "hits": 3
+        },
+        "ms": 1,
+        "ok": true,
+        "seq": 11,
+        "session": "b6a299afd7b6",
+        "t": "2026-12-25T06:21:44.333Z",
+        "tool": "search",
+        "touched": [
+          {
+            "kind": "note",
+            "note": "sources/pilot-log.md",
+            "rank": 1,
+            "vault": "org"
+          },
+          {
+            "kind": "note",
+            "line_id": "5a20de75421f",
+            "note": "berths.md",
+            "rank": 2,
+            "vault": "org"
+          },
+          {
+            "kind": "note",
+            "line_id": "0522b14cb282",
+            "note": "fees.md",
+            "rank": 3,
+            "vault": "org"
+          }
+        ],
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 12
+        },
+        "ms": 0,
+        "ok": true,
+        "seq": 10,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "fees.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.332Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 12
+        },
+        "ms": 0,
+        "ok": true,
+        "seq": 9,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "tides.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.331Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "lines": 12
+        },
+        "ms": 0,
+        "ok": true,
+        "seq": 8,
+        "session": "b6a299afd7b6",
+        "subject": {
+          "kind": "note",
+          "note": "berths.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:44.330Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:relay"],
+        "counts": {
+          "hits": 3
+        },
+        "ms": 1,
+        "ok": true,
+        "seq": 7,
+        "session": "b6a299afd7b6",
+        "t": "2026-12-25T06:21:44.329Z",
+        "tool": "search",
+        "touched": [
+          {
+            "kind": "note",
+            "note": "sources/pilot-log.md",
+            "rank": 1,
+            "vault": "org"
+          },
+          {
+            "kind": "note",
+            "line_id": "5a20de75421f",
+            "note": "berths.md",
+            "rank": 2,
+            "vault": "org"
+          },
+          {
+            "kind": "note",
+            "line_id": "0522b14cb282",
+            "note": "fees.md",
+            "rank": 3,
+            "vault": "org"
+          }
+        ],
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:scout"],
+        "counts": {
+          "lines": 1
+        },
+        "ms": 24,
+        "ok": true,
+        "seq": 6,
+        "session": "ff83a7d384a9",
+        "subject": {
+          "kind": "note",
+          "note": "fees.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:41.930Z",
+        "tool": "note_append",
+        "transport": "stdio",
+        "write": {
+          "line_ids": ["0522b14cb282"],
+          "note": "fees.md",
+          "vault": "org"
+        }
+      },
+      {
+        "chain": ["person:ada", "agent:scout"],
+        "error": {
+          "code": "not_found"
+        },
+        "ms": 1,
+        "ok": false,
+        "seq": 5,
+        "session": "ff83a7d384a9",
+        "subject": {
+          "kind": "note",
+          "note": "fees.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:41.904Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:scout"],
+        "counts": {
+          "lines": 1
+        },
+        "ms": 19,
+        "ok": true,
+        "seq": 4,
+        "session": "ff83a7d384a9",
+        "subject": {
+          "kind": "note",
+          "note": "tides.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:41.901Z",
+        "tool": "note_append",
+        "transport": "stdio",
+        "write": {
+          "line_ids": ["011ac15c8eb4"],
+          "note": "tides.md",
+          "vault": "org"
+        }
+      },
+      {
+        "chain": ["person:ada", "agent:scout"],
+        "error": {
+          "code": "not_found"
+        },
+        "ms": 2,
+        "ok": false,
+        "seq": 3,
+        "session": "ff83a7d384a9",
+        "subject": {
+          "kind": "note",
+          "note": "tides.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:41.880Z",
+        "tool": "read",
+        "transport": "stdio"
+      },
+      {
+        "chain": ["person:ada", "agent:scout"],
+        "counts": {
+          "lines": 1
+        },
+        "ms": 44,
+        "ok": true,
+        "seq": 2,
+        "session": "ff83a7d384a9",
+        "subject": {
+          "kind": "note",
+          "note": "berths.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:41.877Z",
+        "tool": "note_append",
+        "transport": "stdio",
+        "write": {
+          "line_ids": ["5a20de75421f"],
+          "note": "berths.md",
+          "vault": "org"
+        }
+      },
+      {
+        "chain": ["person:ada", "agent:scout"],
+        "error": {
+          "code": "not_found"
+        },
+        "ms": 1,
+        "ok": false,
+        "seq": 1,
+        "session": "ff83a7d384a9",
+        "subject": {
+          "kind": "note",
+          "note": "berths.md",
+          "vault": "org"
+        },
+        "t": "2026-12-25T06:21:41.831Z",
+        "tool": "read",
+        "transport": "stdio"
+      }
+    ],
+    "newest": "90dda2dc3ad9c2c3-35"
+  },
+  "window": {
+    "since": "2026-12-25T06:21:43.038Z",
+    "until": "2026-12-25T06:21:45.558Z"
+  }
+}
