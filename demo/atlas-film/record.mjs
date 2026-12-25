@@ -622,7 +622,7 @@ function encoder(ffmpeg, bundled, fps, file) {
   const ended = new Promise((done, fail) => {
     child.on('error', fail);
     child.on('close', (code, signal) =>
-      code === 0 ? done() : fail(new Error(`ffmpeg: ${said || (signal ?? code)}`)),
+      code === 0 ? done() : fail(new Error(`ffmpeg: ${said.trim() || (signal ?? code)}`)),
     );
   });
   ended.catch(() => {});
@@ -807,6 +807,7 @@ async function main() {
       ffmpeg: { type: 'string' },
     },
   });
+  if (values.ffmpeg === '') throw new Error('--ffmpeg names a program');
   if (!values.binary) throw new Error('--binary names an exograph built with --features ui');
   const started = Date.now();
   const film = await record({

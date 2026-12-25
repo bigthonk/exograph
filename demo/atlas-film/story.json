@@ -53,7 +53,7 @@
       "id": "evidence",
       "seconds": 7.5,
       "caption": "Thursday became Friday. Alice’s source says why.",
-      "shows": "The note’s first line, Kestrel launches on Thursday, is marked superseded. Below it is the line that replaced it: Kestrel launches on Friday, once the offline maps are ready. Alice stated both. The Friday line cites the source Release check, which opens: The offline maps finish building on Thursday night. The first build that has them can go out on Friday."
+      "shows": "The note shows the line that replaced Kestrel launches on Thursday. Under Replaced by, it says: Kestrel launches on Friday, once the offline maps are ready. Alice stated it. It cites the source Release check, which is open below: The offline maps finish building on Thursday night. The first build that has them can go out on Friday."
     },
     {
       "id": "return",
