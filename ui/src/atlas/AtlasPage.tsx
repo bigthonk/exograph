@@ -65,6 +65,7 @@ import { layoutGroups, noteKey } from './layout';
 import { evidenceOf, supersedesAt } from './links';
 import { NotePanel } from './NotePanel';
 import { HadRead, LineList, Replacements } from './NoteLines';
+import { currentFirst } from './lineOrder';
 import { lineMarksFromRead } from './marks';
 import {
   activeFilterCount,
@@ -1014,8 +1015,14 @@ function LiveAtlas({
   }, [readData]);
   const shownLines = useMemo(
     () =>
-      readData ? (readLines ?? []).map((line) => ({ line, raw: rawLine(readData, line) })) : [],
-    [readData, readLines],
+      readData
+        ? currentFirst(
+            (readLines ?? []).map((line) => ({ line, raw: rawLine(readData, line) })),
+            lineDay,
+            startOf,
+          )
+        : [],
+    [readData, readLines, lineDay, startOf],
   );
   // The line the address names, once the note's lines show it is one of them.
   const decision = shownLines.find(({ line }) => line.loc.line_id === loc.line);

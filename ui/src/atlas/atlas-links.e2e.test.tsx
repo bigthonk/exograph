@@ -206,18 +206,19 @@ describe('a selected note beside the atlas', () => {
     const router = renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
     const list = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
     list.focus();
-    await user.keyboard('{Home}');
+    // The line replaced comes last.
+    await user.keyboard('{End}');
     const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
     expect(focus.getByText(/The window becomes 45 days/)).toBeVisible();
     expect(focus.getByText('Replaced by')).toBeVisible();
     expect(focus.getAllByText('Pricing review 2026-11-28').length).toBeGreaterThan(0);
     expect(list).toHaveFocus();
-    expect(within(list).getAllByRole('option')[0]).toHaveTextContent(/superseded/);
+    expect(within(list).getAllByRole('option').at(-1)).toHaveTextContent(/superseded/);
     expect(await screen.findByRole('heading', { name: 'Replacements' })).toBeVisible();
     const live = screen.getByRole('status', { name: 'Line selection' });
     expect(live).toHaveTextContent('1 replacement.');
     expect(live).not.toHaveTextContent(/Pricing review/);
-    await user.keyboard('{ArrowDown}');
+    await user.keyboard('{ArrowUp}');
     expect(screen.getByRole('status', { name: 'Line selection' })).toBe(live);
     expect(live).toHaveTextContent(/^Decision details below\.$/);
     expect(live).toHaveAttribute('aria-live', 'polite');
@@ -476,6 +477,15 @@ describe('a selected note beside the atlas', () => {
     const options = within(lines).getAllByRole('option');
     expect(options).toHaveLength(4);
     expect(options.every((o) => o.getAttribute('aria-selected') === 'false')).toBe(true);
+    // Those that hold come first, as the file has them, and the one replaced last.
+    // Each starts with its words.
+    for (const [i, words] of [
+      /^Refunds go through/,
+      /^The window becomes 45 days/,
+      /^Customers asked about it/,
+      /^The refund window is 30 days.*superseded/,
+    ].entries())
+      expect(options[i]).toHaveTextContent(words);
 
     // Supersedes from links, both ways; a depends_on is not a replacement.
     const replaced = await screen.findByRole('button', {
@@ -495,9 +505,9 @@ describe('a selected note beside the atlas', () => {
     expect(screen.queryByRole('heading', { name: /^Had read/ })).toBeNull();
 
     // Selecting a line puts it in the address and lists what its author had read.
-    await user.click(options[0] as HTMLElement);
+    await user.click(options.at(-1) as HTMLElement);
     expect(search()['line']).toBe(FIRST_LINE);
-    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    expect(options.at(-1)).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('heading', { name: 'Had read 1 note' })).toBeVisible();
     expect(client.toolCalls).toContainEqual([
       'links',
@@ -522,10 +532,10 @@ describe('a selected note beside the atlas', () => {
     expect(router.state.historyAction).toBe('PUSH');
     // The click left focus on the list, so the arrows go on from there.
     expect(lines).toHaveFocus();
-    await user.keyboard('{ArrowDown}');
+    await user.keyboard('{Home}');
     expect(search()['line']).toBe(SECOND_LINE);
     expect(router.state.historyAction).toBe('REPLACE');
-    expect(lines).toHaveAttribute('aria-activedescendant', options[1]?.id);
+    expect(lines).toHaveAttribute('aria-activedescendant', options[0]?.id);
     expect(await screen.findByRole('heading', { name: 'Had read 0 notes' })).toBeVisible();
     expect(client.toolCalls).toContainEqual([
       'links',
@@ -595,10 +605,10 @@ describe('a selected note beside the atlas', () => {
     );
     const lines = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
     await waitFor(() => {
-      expect(within(lines).getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true');
+      expect(within(lines).getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
     });
     expect(await screen.findByRole('heading', { name: 'Had read 0 notes' })).toBeVisible();
-    await user.click(within(lines).getAllByRole('option')[0] as HTMLElement);
+    await user.click(within(lines).getAllByRole('option').at(-1) as HTMLElement);
     expect(await screen.findByRole('heading', { name: 'Had read 1 note' })).toBeVisible();
     expect(new URLSearchParams(router.state.location.search).get('line')).toBe(FIRST_LINE);
     act(() => {
@@ -730,7 +740,7 @@ describe('a note on a past date', () => {
     });
     expect(list).toHaveTextContent('The window becomes 45 days');
     expect(
-      within(list).getAllByRole('option')[0]?.querySelector('[data-mark="superseded"]'),
+      within(list).getAllByRole('option').at(-1)?.querySelector('[data-mark="superseded"]'),
     ).not.toBeNull();
   });
 
@@ -739,7 +749,7 @@ describe('a note on a past date', () => {
     renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
     const list = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
     expect(
-      within(list).getAllByRole('option')[0]?.querySelector('[data-mark="superseded"]'),
+      within(list).getAllByRole('option').at(-1)?.querySelector('[data-mark="superseded"]'),
     ).not.toBeNull();
   });
 });

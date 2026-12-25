@@ -37,6 +37,7 @@ export function LineRow({
   raw,
   marks,
   showCategory = true,
+  wordsFirst = false,
   asOf,
   startOf,
 }: {
@@ -46,6 +47,8 @@ export function LineRow({
   /** More marks after the line's own, such as "Appended (indexing…)". */
   marks?: ReactNode;
   showCategory?: boolean;
+  /** Puts the line's words above its chips, where little of the row may be in sight. */
+  wordsFirst?: boolean;
   /** The day the view shows: a line replaced after it is not marked replaced. */
   asOf?: string | undefined;
   /** When a replacing line starts to hold, where the caller knows it (`replacedCount`). */
@@ -56,8 +59,18 @@ export function LineRow({
   const drift = worstDrift(line.anchors);
   const defect = isDefect(line);
   const replaces = line.pointers.filter((p) => p.type === 'supersedes');
+  const words = (
+    <p className="min-w-0">
+      {parsed ? (
+        <LineText text={parsed.body} struck={superseded > 0} />
+      ) : (
+        <span className="text-md text-fg-subtle italic">The text of this line was not read.</span>
+      )}
+    </p>
+  );
   return (
     <div className="flex min-w-0 flex-col gap-2">
+      {wordsFirst ? words : null}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         {showCategory ? <CategoryTag category={line.category} /> : null}
         <ProvenanceChip provenance={line.provenance} />
@@ -71,13 +84,7 @@ export function LineRow({
         ) : null}
         {marks}
       </div>
-      <p className="min-w-0">
-        {parsed ? (
-          <LineText text={parsed.body} struck={superseded > 0} />
-        ) : (
-          <span className="text-md text-fg-subtle italic">The text of this line was not read.</span>
-        )}
-      </p>
+      {wordsFirst ? null : words}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-fg-muted tabular-nums">
         {line.written ? <span>written {line.written}</span> : null}
         {line.date ? <span>observed {line.date}</span> : null}

@@ -1,7 +1,8 @@
 // The selected note's lines, beside the map: a listbox of its observation lines (the
-// shared LineRow), and for the line selected, what its author had read (evidence
-// edges, labelled "Had read", spec 8.1 and 8.3); and the note's `[supersedes]` steps
-// both ways. Selecting a line puts it in the address (`line=`), so Back restores it.
+// shared LineRow, words first; lineOrder.ts has their order), and for the line selected,
+// what its author had read (evidence edges, labelled "Had read", spec 8.1 and 8.3); and
+// the note's `[supersedes]` steps both ways. Selecting a line puts it in the address
+// (`line=`), so Back restores it.
 
 import { useId, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from 'react';
 
@@ -157,9 +158,6 @@ export function LineList({
         </p>
       ) : (
         <>
-          <p id={`${base}-hint`} className="mb-2 text-sm text-fg-muted">
-            Select a line to see its evidence and what changed.
-          </p>
           <div
             ref={listRef}
             role="listbox"
@@ -195,22 +193,31 @@ export function LineList({
                 >
                   {selected && l.raw !== undefined ? (
                     <>
-                      <div className="flex flex-wrap gap-1">
+                      <p className="line-clamp-2 text-sm wrap-anywhere text-fg">
+                        {decisionText(l)}
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-1">
                         <CategoryTag category={l.line.category} />
                         <ProvenanceChip provenance={l.line.provenance} />
                         {count > 0 ? <SupersededMark count={count} /> : null}
                       </div>
-                      <p className="line-clamp-2 text-sm wrap-anywhere text-fg">
-                        {decisionText(l)}
-                      </p>
                     </>
                   ) : (
-                    <LineRow line={l.line} raw={l.raw} asOf={day ?? undefined} startOf={startOf} />
+                    <LineRow
+                      line={l.line}
+                      raw={l.raw}
+                      asOf={day ?? undefined}
+                      startOf={startOf}
+                      wordsFirst
+                    />
                   )}
                 </div>
               );
             })}
           </div>
+          <p id={`${base}-hint`} className="mt-2 text-sm text-fg-muted">
+            Select a line to see its evidence and what changed.
+          </p>
           {truncated ? (
             <p className="mt-2 text-sm text-fg-muted">
               The note is longer than one read: only its first lines are listed. The Inspector shows
