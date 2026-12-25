@@ -105,6 +105,15 @@ describe('the clock', () => {
     expect(clock.getSnapshot().ms).toBe(100);
   });
 
+  it('says once that it has ended', () => {
+    const { clock, pass } = clockOf(100, 90);
+    clock.play();
+    const heard: unknown[] = [];
+    clock.subscribe(() => heard.push(clock.getSnapshot()));
+    pass(20);
+    expect(heard).toEqual([{ ms: 100, playing: false, speed: 1 }]);
+  });
+
   it('has nothing to play in an empty recap', () => {
     const { clock, idle } = clockOf(0);
     clock.play();

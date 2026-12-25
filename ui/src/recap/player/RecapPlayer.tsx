@@ -19,7 +19,7 @@ import { useTheme } from '../../theme/theme-context';
 import { RecapClock, SPEEDS, type Speed } from './clock';
 import { drawFrame, overview, readInk } from './draw';
 import { frameAt } from './frame';
-import { burstAt, nextStop, planRecap, previousStop, type RecapPlan } from './plan';
+import { burstAt, nextStop, planRecap, previousStop, stopAt, type RecapPlan } from './plan';
 import { summarize, type RecapSummary } from './summary';
 import type { RecapChange, RecapGraph } from './types';
 
@@ -79,10 +79,14 @@ function Playback({ plan, summary }: { plan: RecapPlan; summary: RecapSummary })
   );
 
   const burst = burstAt(plan, ms);
-  const playingBurst = burst === null ? undefined : plan.bursts[burst];
   const before = ms < (plan.bursts[0]?.start ?? 0);
   // Reduced motion goes from burst to burst, and so does the slider.
-  const shown = still ? (playingBurst?.start ?? (before ? 0 : duration)) : Math.round(ms);
+  const shown = still ? stopAt(plan, ms) : Math.round(ms);
+  // The outcome is up as soon as the last burst is over: there is nothing left to wait for.
+  const over = still && shown === duration;
+  useEffect(() => {
+    if (over) clock.seek(duration);
+  }, [over, clock, duration]);
   const words = burst === null ? undefined : summary.bursts[burst];
   const caption = words
     ? `Burst ${(burst ?? 0) + 1} of ${plan.bursts.length}: ${words.when}, ${words.counts}`
@@ -93,7 +97,7 @@ function Playback({ plan, summary }: { plan: RecapPlan; summary: RecapSummary })
 
   const scrub = (to: number) => {
     clock.pause();
-    clock.seek(to);
+    clock.seek(still ? stopAt(plan, to) : to);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;

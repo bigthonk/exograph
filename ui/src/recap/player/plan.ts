@@ -281,6 +281,13 @@ export function burstAt(plan: RecapPlan, ms: number): number | null {
   return at === -1 ? null : at;
 }
 
+/** The stop that stands for `ms` when nothing moves: its burst's start, or either end. */
+export function stopAt(plan: RecapPlan, ms: number): number {
+  const burst = burstAt(plan, ms);
+  if (burst !== null) return plan.bursts[burst]?.start ?? 0;
+  return ms < (plan.bursts[0]?.start ?? 0) ? 0 : plan.duration;
+}
+
 /** Where the next burst starts, or the end. */
 export function nextStop(plan: RecapPlan, ms: number): number {
   return plan.bursts.find((burst) => burst.start > ms)?.start ?? plan.duration;

@@ -198,6 +198,26 @@ describe('with motion reduced', () => {
     expect(slider()).toHaveAttribute('aria-valuetext', expect.stringContaining('Burst 1 of 6'));
   });
 
+  it('plays from what it shows, after a scrub and after the end', async () => {
+    render(player(syntheticNight(1)));
+    const end = Number(slider().max);
+    // Past the only burst, where the outcome is shown: Play starts over.
+    fireEvent.change(slider(), { target: { value: '3000' } });
+    expect(position()).toBe(end);
+    await userEvent.click(button('Play'));
+    expect(position()).toBe(0);
+    // Late in the burst, shown whole: Play gives it all of its time.
+    fireEvent.change(slider(), { target: { value: '2600' } });
+    const burst = position();
+    await userEvent.click(button('Play'));
+    pass(1_000);
+    expect(position()).toBe(burst);
+    // The outcome is up when the burst is over, and the playing with it.
+    pass(1_000);
+    expect(position()).toBe(end);
+    expect(button('Play')).toBeVisible();
+  });
+
   it('plays as a few stills, not as a moving slider', async () => {
     render(player(syntheticNight(300)));
     await userEvent.click(button('Play'));

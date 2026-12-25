@@ -52,7 +52,8 @@ export function drawFrame(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalAlpha = 1;
   ctx.fillStyle = paper;
-  ctx.fillRect(0, 0, viewport.width, viewport.height);
+  // One more, for the part of a pixel that a fractional ratio rounds up to.
+  ctx.fillRect(0, 0, viewport.width + 1, viewport.height + 1);
   ctx.strokeStyle = ink;
 
   // One path for each tone, so a thousand changes are a handful of strokes and fills.

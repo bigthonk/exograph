@@ -63,8 +63,7 @@ export class RecapClock {
   }
 
   pause() {
-    if (this.frame !== null) this.ticker.cancel(this.frame);
-    this.frame = null;
+    this.halt();
     if (this.state.playing) this.set({ playing: false });
   }
 
@@ -76,8 +75,14 @@ export class RecapClock {
 
   private move(ms: number) {
     const to = Math.min(this.duration, Math.max(0, ms));
-    this.set({ ms: to });
-    if (to === this.duration) this.pause();
+    const ended = to === this.duration;
+    if (ended) this.halt();
+    this.set({ ms: to, playing: this.state.playing && !ended });
+  }
+
+  private halt() {
+    if (this.frame !== null) this.ticker.cancel(this.frame);
+    this.frame = null;
   }
 
   restart() {
