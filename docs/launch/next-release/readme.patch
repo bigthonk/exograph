@@ -21,7 +21,7 @@
  
  ### Your first prompt
  
-@@ -166,18 +172,28 @@
+@@ -166,18 +172,29 @@
    Exograph.*
  - **Several:** restart another registered one, and ask it the same thing.
  
@@ -31,8 +31,9 @@
 +~/.local/bin/exograph ui --open
 +```
 +
-+This opens a map of your notes in the browser, with search, recent activity and a review
-+queue. It listens on your own machine only, needs 0.2.0 and is a
++This opens a map of your notes in the browser, with search, recent activity, a review queue
++and a briefing on what changed while you were away. In a new memory it shows how to save
++your first note. It listens on your own machine only, needs 0.2.0 and is a
 +[preview](docs/GUIDE.md#browse-your-memory-source-build).
 +
  ### Add your code
@@ -53,7 +54,7 @@
  
  ## The handoff
  
-@@ -275,13 +291,14 @@
+@@ -275,13 +292,14 @@
    by import and name, not by a compiler.
  - **Not built yet:** embeddings, pull requests and issues, symbol history across renames,
    roles inside a vault, erasing a line from history, and Windows support.
@@ -74,7 +75,7 @@
    code, to the owner's brief ([KICKOFF.md](KICKOFF.md)).
  
  ## Does it work?
-@@ -292,7 +309,7 @@
+@@ -292,7 +310,7 @@
  
  Exograph's row is a December 18, 2026 source build of the original Rust implementation
  (`6bc1419`), with shorter tool descriptions than release 0.1.0. We didn't measure

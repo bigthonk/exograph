@@ -43,6 +43,11 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def notes_for(tag):
+    """The reviewed text of a tag's release. One with a hyphen is a prerelease, as in release.yml."""
+    return HERE / ("prerelease-notes.md" if "-" in tag else "release-notes.md")
+
+
 def lines(text):
     """Text without what a web form changes: line ends, and space at the end."""
     return [line.rstrip() for line in text.strip().splitlines()]
@@ -119,12 +124,12 @@ def main():
     ap.add_argument("tag")
     ap.add_argument("--revision", required=True, help="the full commit id that was reviewed")
     ap.add_argument("--sums", required=True, type=pathlib.Path, help="SHA256SUMS of the reviewed tag run")
-    ap.add_argument("--notes", type=pathlib.Path, default=HERE / "release-notes.md")
+    ap.add_argument("--notes", type=pathlib.Path, help="default: release-notes.md, or prerelease-notes.md")
     ap.add_argument("--patch", type=pathlib.Path, default=HERE / "readme.patch")
     ap.add_argument("--crate", default="0.1.0", help="the version crates.io should have")
     a = ap.parse_args()
     failed = 0
-    for what, holds, otherwise in checks(a.tag, a.revision, a.sums.read_bytes(), a.notes.read_text(),
+    for what, holds, otherwise in checks(a.tag, a.revision, a.sums.read_bytes(), (a.notes or notes_for(a.tag)).read_text(),
                                          a.patch.read_text(), a.crate, fetch):
         print("ok    " + what if holds else "FAIL  %s: %s" % (what, otherwise))
         failed += not holds

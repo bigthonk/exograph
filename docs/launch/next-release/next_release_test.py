@@ -19,7 +19,8 @@ import reachable
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-NOTES = (HERE / "release-notes.md").read_text()
+STABLE, RC = "v0.2.0", "v0.2.0-rc.1"
+NOTES = {tag: post_publish.notes_for(tag).read_text() for tag in (STABLE, RC)}
 GUIDE = (HERE / "README.md").read_text()
 PATCH = (HERE / "readme.patch").read_text()
 EVIDENCE = json.loads((HERE / "evidence.json").read_text())
@@ -47,7 +48,7 @@ def broken(text, base):
     bad = []
     for target in re.findall(r"\]\(([^)\s]+)\)", text):
         path, _, anchor = target.partition("#")
-        own = re.match(r"https://github\.com/bigthonk/exograph/(?:blob|tree)/v0\.2\.0/(.*)", path)
+        own = re.match(r"https://github\.com/bigthonk/exograph/(?:blob|tree)/v0\.2\.0(?:-rc\.1)?/(.*)", path)
         if own:
             file = REPO / own[1]
         elif re.match(r"\w+:", path):
@@ -73,9 +74,38 @@ class Drafts(unittest.TestCase):
             self.assertEqual(set(build["stamps"]), set(compare.TARGETS))
         self.assertEqual(set(EVIDENCE["builds"]["candidate"]["stamps"].values()), {compare.BUILDS["candidate"]["revision"]})
 
-    def test_the_candidate_is_the_ledgers(self):
-        ledger = (REPO / "docs/launch/candidate/SHA256SUMS").read_bytes()
-        self.assertEqual(hashlib.sha256(ledger).hexdigest(), compare.BUILDS["candidate"]["sums"])
+    def test_the_evidence_has_the_files_of_the_pinned_builds(self):
+        for which, pin in compare.BUILDS.items():
+            sums = "".join("%s  %s\n" % (d, n) for n, d in EVIDENCE["builds"][which]["files"].items())
+            self.assertEqual(hashlib.sha256(sums.encode()).hexdigest(), pin["sums"], which)
+
+    def test_the_guide_names_the_pinned_candidate(self):
+        pin = compare.BUILDS["candidate"]
+        self.assertIn("`%s`" % pin["name"], GUIDE)
+        self.assertIn("reachable.py %s origin/main" % pin["revision"][:9], GUIDE)
+
+    def test_the_journeys_that_the_guide_names_are_there(self):
+        cited = re.findall(r"\]\(\.\./\.\./\.\./(ui/e2e/[^)]+\.e2e\.ts)\): ([^|]+) \|", GUIDE)
+        self.assertGreaterEqual(len(cited), 5)
+        for path, titles in cited:
+            source = (REPO / path).read_text()
+            for title in re.findall(r'"([^"]+)"', titles) or self.fail(path):
+                self.assertTrue(re.search(r"\btest\(\s*'" + re.escape(title), source), "%s: %s" % (path, title))
+
+    def test_both_notes_say_the_same_of_the_program(self):
+        def shared(tag):
+            text = NOTES[tag].replace(tag, "TAG")
+            self.assertNotIn("/v0.2.0", text)       # no link to the other version's files
+            parts = dict(re.findall(r"^## ([^\n]*)\n(.*?)(?=^## |\Z)", text, re.M | re.S))
+            return {h: p for h, p in parts.items() if h not in ("Install", "Upgrade from 0.1.0", "Try this prerelease")}
+        self.assertEqual(shared(STABLE), shared(RC))
+        self.assertEqual(len(shared(RC)), 4)
+
+    def test_the_prerelease_does_not_send_anyone_to_the_usual_install(self):
+        self.assertIn("releases/download/%s/install.sh" % RC, NOTES[RC])
+        self.assertIn("still give you 0.1.0", NOTES[RC])
+        for usual in ("releases/latest", "brew install", "brew upgrade", "~/.local/bin"):
+            self.assertNotIn(usual, NOTES[RC])
 
     def test_upgrade_and_way_back(self):
         self.assertEqual(EVIDENCE["returning"], {
@@ -105,12 +135,13 @@ class Drafts(unittest.TestCase):
             self.assertEqual(*(t[t.index(first):t.index(last)] for t in (old, readme)))
 
     def test_links(self):
-        for page in ("README.md", "release-notes.md", "social-preview.md"):
+        for page in ("README.md", "release-notes.md", "prerelease-notes.md", "social-preview.md"):
             self.assertEqual(broken((HERE / page).read_text(), HERE), [], page)
 
     def test_a_broken_link_is_seen(self):
         for link in ("nowhere.md", "README.md#nowhere", "#nowhere",
-                     "https://github.com/bigthonk/exograph/blob/v0.2.0/docs/GUIDE.md#nowhere"):
+                     "https://github.com/bigthonk/exograph/blob/v0.2.0/docs/GUIDE.md#nowhere",
+                     "https://github.com/bigthonk/exograph/blob/v0.2.0-rc.1/docs/GUIDE.md#nowhere"):
             self.assertEqual(broken("# Page\n[x](%s)" % link, HERE), [link])
 
 
@@ -186,7 +217,7 @@ class Published:
         self.sums = "".join("%s  %s\n" % (post_publish.sha256(d), n) for n, d in self.files.items()).encode()
         self.files["SHA256SUMS"] = self.sums
         self.release = {"draft": False, "prerelease": not stable, "tag_name": tag,
-                        "body": NOTES.replace("\n", "\r\n"), "assets": [{"name": n} for n in self.files]}
+                        "body": NOTES[tag].replace("\n", "\r\n"), "assets": [{"name": n} for n in self.files]}
         self.commit = {"sha": self.REVISION}
         self.latest = {"tag_name": tag if stable else "v0.1.0"}
         self.latest_script = self.files["install.sh"] if stable else b"0.1.0's"
@@ -210,7 +241,7 @@ class Published:
 
     def failures(self):
         return [what for what, holds, _ in post_publish.checks(
-            self.tag, self.REVISION, self.sums, NOTES, PATCH, "0.1.0", self.get) if not holds]
+            self.tag, self.REVISION, self.sums, NOTES[self.tag], PATCH, "0.1.0", self.get) if not holds]
 
 
 class PostPublish(unittest.TestCase):
@@ -229,7 +260,7 @@ class PostPublish(unittest.TestCase):
         self.damaged(["the release is published"], release={"draft": True})
         self.damaged(["it is a full release"], release={"prerelease": True})
         self.damaged(["the tag is at the reviewed commit"], commit={"sha": "cd" * 20})
-        self.damaged(["the notes are the reviewed ones"], release={"body": NOTES.replace("pre-alpha", "stable")})
+        self.damaged(["the notes are the reviewed ones"], release={"body": NOTES[STABLE].replace("pre-alpha", "stable")})
         self.damaged(["the notes are the reviewed ones"], release={"body": None})
         self.damaged(["the tag's README has the patch"], readme=b"# Exograph\n")
         old = post_publish.changed(PATCH, "-")[0]
@@ -245,6 +276,7 @@ class PostPublish(unittest.TestCase):
         tag = "v0.2.0-rc.1"
         self.damaged(["it is a prerelease"], tag, release={"prerelease": False})
         self.damaged(["latest is another release"], tag, latest={"tag_name": tag})
+        self.damaged(["the notes are the reviewed ones"], tag, release={"body": NOTES[STABLE]})
         # Its version alone or one of its archives is enough.
         for formula in ('version "%s"' % tag[1:], 'version "0.1.0"\n' + Published(tag).sums.decode().split()[0]):
             self.damaged(["the Homebrew tap does not have it"], tag, formula=formula)
