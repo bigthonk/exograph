@@ -12,7 +12,7 @@ import {
   viewerKey,
   withShown,
 } from './memory';
-import { milestonesOf } from './milestones';
+import { milestonesOf } from './compute';
 import type { Milestone } from './types';
 
 const { scope } = HARBOR;
