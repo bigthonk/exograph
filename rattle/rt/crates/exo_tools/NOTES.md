@@ -1235,7 +1235,8 @@ state, `remote.rs`).
   After a write with a `supersedes`, `endorsed` or `contradiction` line, `unresolved`
   reads the notes again and lists the pointers that find no line (issue #663, contract
   row 109), with the notes that hold it from `Gate::holders_of`, whose contract is in
-  exo_notes_gate_rt. It is IO as `run` is, and compared with the twin.
+  exo_notes_gate_rt. It is IO as `run` is; what makes the entries (`entries`,
+  `places_of`) is total, and both are compared with the twin.
   `exo_write_rt::append` can refuse a note after its log line is written (its first
   directory turns out to be `sources` on a file system that folds names), and the number
   is then given again; so does the twin.

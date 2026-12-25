@@ -182,6 +182,9 @@ id  = "example.test/acme/tiny"
 owner = "person:alex"
 "#;
 
+/// A line that six notes hold.
+const COPIED: &str = "- [fact] Said in many places.";
+
 const NOTE: &str = "---\ntitle: Ledger\ntype: decision\n---\n# Ledger\n\n- [decision] The ledger is append-only. #design\n";
 
 /// A root of its own for one side: the config and a vault of one note.
@@ -282,8 +285,11 @@ const STEPS: &[(&str, &str, &str, &str)] = &[
     ("alex", "note_append", r#"{"note":"launch.md","title":"Launch","observations":[{"category":"supersedes","text":"On Friday [[Launch#^$LINE]]","provenance":"stated","unsourced":"x"}]}"#, r#"seq 13|"unresolved":[{"elsewhere":[{"note":"launch.md","vault":"org"}],"line":12,"line_id":"$LINE","target":"Launch","type":"supersedes"}]"#),
     ("alex", "note_append", r#"{"vault":"org","note":"friday.md","title":"Friday","observations":[{"category":"supersedes","text":"On Friday [[Launch#^$LINE]]","provenance":"stated","unsourced":"x"}]}"#, "seq 14|"),
     ("alex", "note_append", r#"{"vault":"org","note":"many.md","title":"Many","observations":[{"category":"fact","text":"Mentions [[Launch#^000000000000]]","provenance":"stated","unsourced":"x"},{"category":"supersedes","text":"Both [[Launch#^$LINE]] [[Launch#^000000000000]] [[Gone#^$LINE]]","provenance":"stated","unsourced":"x"},{"category":"superseded","text":"Old spelling [[Launch#^111111111111]]","provenance":"stated","unsourced":"x"},{"category":"contradiction","text":"No id [[Launch]]","provenance":"stated","unsourced":"x"},{"category":"supersedes","text":"Cut short [[Launch#^078d1a]]","provenance":"stated","unsourced":"x"},{"category":"endorsed","text":"No pointer","provenance":"stated","unsourced":"x"},{"category":"contradiction","text":"Right [[launch.md#^$LINE]]","provenance":"stated","unsourced":"x"}],"verbosity":"detailed"}"#, r#"seq 15|"unresolved":[{"line":13,"line_id":"000000000000","target":"Launch","type":"supersedes"},{"elsewhere":[{"note":"launch.md","vault":"org"}],"line":13,"line_id":"$LINE","target":"Gone","type":"supersedes"},{"line":14,"line_id":"111111111111","target":"Launch","type":"supersedes"},{"line":15,"type":"contradicts"},{"line":16,"type":"supersedes"},{"line":17,"type":"endorses"}]"#),
-    ("alex", "note_append", r#"{"note":"own.md","title":"Own","observations":[{"category":"fact","text":"private","provenance":"stated","unsourced":"x"}]}"#, "seq 16|"),
-    ("blake", "note_append", r#"{"vault":"org","note":"guess.md","title":"Guess","observations":[{"category":"endorsed","text":"Seen [[Own#^$OWN]]","provenance":"stated","unsourced":"x"}]}"#, r#"seq 17|"unresolved":[{"line":12,"line_id":"$OWN","target":"Own","type":"endorses"}]"#),
+    ("alex", "note_append", r#"{"vault":"org","note":"many.md","expected_checksum":"$CHECKSUM","observations":[{"category":"fact","text":"Between.","provenance":"stated","unsourced":"x"},{"category":"supersedes","text":"More [[Launch#^222222222222]]","provenance":"stated","unsourced":"x"}]}"#, r#"seq 16|"unresolved":[{"line":20,"line_id":"222222222222","target":"Launch","type":"supersedes"}]"#),
+    ("-", "fs", "put six copies of a line in the org vault", ""),
+    ("alex", "note_append", r#"{"vault":"org","note":"copies.md","title":"Copies","observations":[{"category":"endorsed","text":"Which [[None#^$COPIED]] [[Nobody#^$COPIED]]","provenance":"stated","unsourced":"x"}]}"#, r#"seq 17|"unresolved":[{"elsewhere":[{"note":"copy/a.md","vault":"org"},{"note":"copy/b.md","vault":"org"},{"note":"copy/c.md","vault":"org"},{"note":"copy/d.md","vault":"org"},{"note":"copy/e.md","vault":"org"}],"line":12,"line_id":"$COPIED","target":"None","type":"endorses"},{"elsewhere":[{"note":"copy/a.md","vault":"org"},{"note":"copy/b.md","vault":"org"},{"note":"copy/c.md","vault":"org"},{"note":"copy/d.md","vault":"org"},{"note":"copy/e.md","vault":"org"}],"line":12,"line_id":"$COPIED","target":"Nobody","type":"endorses"}]"#),
+    ("alex", "note_append", r#"{"note":"own.md","title":"Own","observations":[{"category":"fact","text":"private","provenance":"stated","unsourced":"x"}]}"#, "seq 18|"),
+    ("blake", "note_append", r#"{"vault":"org","note":"guess.md","title":"Guess","observations":[{"category":"endorsed","text":"Seen [[Own#^$OWN]]","provenance":"stated","unsourced":"x"}]}"#, r#"seq 19|"unresolved":[{"line":12,"line_id":"$OWN","target":"Own","type":"endorses"}]"#),
 ];
 
 /// The chain of a step's caller: a person, or `bot`, the agent of `alex`.
@@ -390,6 +396,12 @@ fn change(dir: &std::path::Path, what: &str) {
             }
         }
         "put a stray file among the months" => std::fs::write(writes.join("stray"), "not a month\n").unwrap(),
+        "put six copies of a line in the org vault" => {
+            std::fs::create_dir_all(dir.join("vaults/org/copy")).unwrap();
+            for name in ["a", "b", "c", "d", "e", "f"] {
+                std::fs::write(dir.join(format!("vaults/org/copy/{name}.md")), format!("# {name}\n\n{COPIED}\n")).unwrap();
+            }
+        }
         "log write 8 in the org vault" => {
             // A line of the session's log in the other vault that holds the number
             // the next write would take (the log's name is the session's id).
@@ -439,6 +451,7 @@ fn a_session_of_writes_answers_as_the_twins() {
     // The first lines written to `launch.md` in org and to `own.md`: the same on both
     // sides, which stamp the same day.
     let (mut line, mut own) = (String::new(), String::new());
+    let copied = exo_hash_rt::line_id(COPIED).to_string();
     for (who, tool, text, expected) in STEPS {
         if *tool == "fs" {
             change(&native_dir, text);
@@ -452,7 +465,7 @@ fn a_session_of_writes_answers_as_the_twins() {
         let from_client = *who == "bot";
         // Each side's arguments, with its own checksum where the step cites one.
         let parse = |checksum: &str| -> (exo_json::Map, exo_json::Map) {
-            let text = text.replace("$CHECKSUM", checksum).replace("$LINE", &line).replace("$OWN", &own);
+            let text = text.replace("$CHECKSUM", checksum).replace("$LINE", &line).replace("$OWN", &own).replace("$COPIED", &copied);
             let exo_json::Value::Object(args) = exo_json::parse(&text).unwrap() else { panic!("{text}") };
             match catalog.validate_arguments(tool, &exo_json::Value::Object(args.clone())) {
                 Ok(exo_json::Value::Object(validated)) => (args, validated),
@@ -490,7 +503,7 @@ fn a_session_of_writes_answers_as_the_twins() {
         }
         report.push_str(&format!("{who} {tool} {text}\n  native {ours_shape}\n  twin   {theirs_shape}\n"));
         let (expected, member) = match expected.split_once('|') {
-            Some((code, member)) => (code, Some(member.replace("$LINE", &line).replace("$OWN", &own))),
+            Some((code, member)) => (code, Some(member.replace("$LINE", &line).replace("$OWN", &own).replace("$COPIED", &copied))),
             None => (*expected, None),
         };
         // After a `|`: what the answer says of the lines that point at none, or nothing.

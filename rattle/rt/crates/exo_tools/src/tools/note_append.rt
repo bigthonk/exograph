@@ -12,13 +12,16 @@
 //! The date of a line's stamp is the server's local date ([`localtime::LocalClock`],
 //! from `TZ` and the system's TZif file), as the reference stamps it.
 //!
-//! Everything here is total but the write and the look at the write logs after a
-//! failed one ([`run`], [`number_is_free`]), which are IO.
+//! Everything here is total but the write, the look at the write logs after a failed
+//! one and the look at the notes after one that landed ([`run`], [`number_is_free`],
+//! [`unresolved`]), which are IO.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use exo_json_rt::{Map, ObjectBuilder, Value};
 use exo_mcp_rt::ToolError;
+use exo_notes_gate_rt::{Gate, ObsLine};
 use exo_vault_rt::model::Provenance;
 use exo_vault_rt::parse::REVIEW_CATEGORIES;
 use exo_write_rt::store::{Root, RootState};
@@ -134,19 +137,38 @@ fn unresolved(ctx: &mut Ctx<'_>, request: &AppendRequest, result: &AppendResult)
         Err(_) => return Vec::new(),
     };
     let gate = ctx.gate(snapshot);
-    let read = exo_notes_gate_rt::read(&gate, Some(result.vault.as_bytes()), result.note.as_bytes(), None, u32::MAX, true);
-    let lines = match read {
-        Ok(read) => match read.lines {
-            Some(lines) => lines,
-            None => return Vec::new(),
+    // Only the lines of this write: a note can hold very many others.
+    let (mut first, mut last) = (u32::MAX, 0u32);
+    for (_, line) in &wanted {
+        first = first.min(line.line);
+        last = last.max(line.line);
+    }
+    let read = exo_notes_gate_rt::read(
+        &gate,
+        Some(result.vault.as_bytes()),
+        result.note.as_bytes(),
+        Some((first, last)),
+        u32::MAX,
+        true,
+    );
+    match read {
+        Ok(read) => match &read.lines {
+            Some(lines) => entries(&gate, lines.as_slice(), wanted.as_slice()),
+            None => Vec::new(),
         },
-        Err(_) => return Vec::new(),
-    };
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The entries of the lines `wanted`, as `lines` of the note now have them.
+fn entries(gate: &Gate, lines: &[ObsLine], wanted: &[(&'static str, &WrittenLine)]) -> Vec<Value> {
     let mut out = Vec::new();
+    // What was found for each line id: a call can name one many times.
+    let mut found: BTreeMap<Vec<u8>, Vec<Value>> = BTreeMap::new();
     for (type_, written) in wanted {
-        // By its id: another writer can have moved the line since.
+        // By its id: somebody else can have changed the note since.
         let mut line = None;
-        for one in &lines {
+        for one in lines {
             if one.loc.line_id() == Some(written.line_id.as_bytes()) {
                 line = Some(one);
                 break;
@@ -163,12 +185,14 @@ fn unresolved(ctx: &mut Ctx<'_>, request: &AppendRequest, result: &AppendResult)
             if pointer.resolved {
                 continue;
             }
-            let mut elsewhere = Vec::new();
-            for loc in gate.holders_of(pointer.line_id.as_slice(), MAX_ELSEWHERE) {
-                elsewhere.push(
-                    ObjectBuilder::new().field("vault", text(loc.vault())).field("note", text(loc.note())).build(),
-                );
-            }
+            let elsewhere = match found.get(&pointer.line_id) {
+                Some(places) => places.clone(),
+                None => {
+                    let places = places_of(gate, pointer.line_id.as_slice());
+                    let _old = found.insert(pointer.line_id.clone(), places.clone());
+                    places
+                }
+            };
             let mut one = points_nowhere(written, type_)
                 .field("target", text(pointer.target.as_slice()))
                 .field("line_id", text(pointer.line_id.as_slice()));
@@ -179,6 +203,15 @@ fn unresolved(ctx: &mut Ctx<'_>, request: &AppendRequest, result: &AppendResult)
         }
     }
     out
+}
+
+/// The notes that hold a line with this id, the first [`MAX_ELSEWHERE`] the caller reads.
+fn places_of(gate: &Gate, line_id: &[u8]) -> Vec<Value> {
+    let mut places = Vec::new();
+    for loc in gate.holders_of(line_id, MAX_ELSEWHERE) {
+        places.push(ObjectBuilder::new().field("vault", text(loc.vault())).field("note", text(loc.note())).build());
+    }
+    places
 }
 
 // ---------------------------------------------------------------------------

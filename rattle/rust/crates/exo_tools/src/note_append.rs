@@ -17,12 +17,13 @@
 //! `contradiction`) reads them again itself, and says which of those lines point at no
 //! line ([`unresolved`]).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use exo_json::{Map, ObjectBuilder, Value};
 use exo_mcp::ToolError;
 use exo_notes::gate::Gate;
-use exo_notes::out::PointerType;
+use exo_notes::out::{ObsLine, PointerType};
 use exo_vault::model::Provenance;
 use exo_vault::parse::REVIEW_CATEGORIES;
 use exo_write::store::Root;
@@ -148,26 +149,42 @@ fn unresolved(ctx: &mut Ctx<'_>, request: &AppendRequest, result: &AppendResult)
     };
     let reach = ctx.reach();
     let gate = Gate::new(&snapshot, &reach);
+    // Only the lines of this write: a note can hold very many others.
+    let (mut first, mut last) = (u32::MAX, 0);
+    for (_, line) in &wanted {
+        first = first.min(line.line);
+        last = last.max(line.line);
+    }
     let read = exo_notes::read::read(
         &gate,
         Some(&result.vault),
         &result.note,
-        None,
+        Some([first, last]),
         u32::MAX,
         true,
     );
-    let lines = match read {
+    match read {
         Ok(read) => match read.lines {
-            Some(lines) => lines,
-            None => return Vec::new(),
+            Some(lines) => entries(&gate, &lines, &wanted),
+            None => Vec::new(),
         },
-        Err(_) => return Vec::new(),
-    };
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The entries of the lines `wanted`, as `lines` of the note now have them.
+fn entries(
+    gate: &Gate<'_>,
+    lines: &[ObsLine],
+    wanted: &[(PointerType, &exo_write::WrittenLine)],
+) -> Vec<Value> {
     let mut out = Vec::new();
+    // What was found for each line id: a call can name one many times.
+    let mut found: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for (type_, written) in wanted {
-        // By its id: another writer can have moved the line since.
+        // By its id: somebody else can have changed the note since.
         let mut line = None;
-        for one in &lines {
+        for one in lines {
             if one.loc.line_id() == Some(written.line_id.as_str()) {
                 line = Some(one);
                 break;
@@ -178,22 +195,21 @@ fn unresolved(ctx: &mut Ctx<'_>, request: &AppendRequest, result: &AppendResult)
             None => continue,
         };
         if line.pointers.is_empty() {
-            out.push(points_nowhere(written, type_).build());
+            out.push(points_nowhere(written, *type_).build());
         }
         for pointer in &line.pointers {
             if pointer.resolved {
                 continue;
             }
-            let mut elsewhere = Vec::new();
-            for loc in gate.holders_of(&pointer.line_id, MAX_ELSEWHERE) {
-                elsewhere.push(
-                    ObjectBuilder::new()
-                        .field("vault", loc.vault())
-                        .field("note", loc.note())
-                        .build(),
-                );
-            }
-            let mut one = points_nowhere(written, type_)
+            let elsewhere = match found.get(&pointer.line_id) {
+                Some(places) => places.clone(),
+                None => {
+                    let places = places_of(gate, &pointer.line_id);
+                    found.insert(pointer.line_id.clone(), places.clone());
+                    places
+                }
+            };
+            let mut one = points_nowhere(written, *type_)
                 .field("target", pointer.target.as_str())
                 .field("line_id", pointer.line_id.as_str());
             if !elsewhere.is_empty() {
@@ -203,6 +219,20 @@ fn unresolved(ctx: &mut Ctx<'_>, request: &AppendRequest, result: &AppendResult)
         }
     }
     out
+}
+
+/// The notes that hold a line with this id, the first [`MAX_ELSEWHERE`] the caller reads.
+fn places_of(gate: &Gate<'_>, line_id: &str) -> Vec<Value> {
+    let mut places = Vec::new();
+    for loc in gate.holders_of(line_id, MAX_ELSEWHERE) {
+        places.push(
+            ObjectBuilder::new()
+                .field("vault", loc.vault())
+                .field("note", loc.note())
+                .build(),
+        );
+    }
+    places
 }
 
 // ---------------------------------------------------------------------------

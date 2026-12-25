@@ -29,8 +29,8 @@ ended the same way.
 4. **The line is still written.** Refusing it was the other way. The contract accepts the
    line today, a pointer may name a line that a later write or a `git pull` brings, and a
    client that sends one now would start to fail.
-5. **A write that landed never fails for this.** When the note cannot be read back, the
-   member is left out.
+5. **A write that landed never fails for this.** When the written lines cannot be read
+   back, the member is left out.
 6. **What a pointer finds does not change.** It still finds only lines of its own vault,
    and one that finds none is no edge.
 7. **The original does not change** (`2026-12-23-freeze-the-original.md`). The difference

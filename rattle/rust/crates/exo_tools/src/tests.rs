@@ -1510,6 +1510,25 @@ fn a_correction_that_points_at_no_line_says_so() {
         )
     );
 
+    // Only the lines of this call: the note holds one that points at none already.
+    let more = ask_as(
+        &root,
+        alex,
+        "note_append",
+        &format!(
+            r#"{{"note":"launch.md","expected_checksum":"{}","observations":[{{"category":"fact","text":"Between.","provenance":"stated","unsourced":"team call"}},{{"category":"supersedes","text":"On Monday [[Launch#^000000000000]]","provenance":"stated","unsourced":"team call"}}]}}"#,
+            text(&lost, "/checksum")
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        unresolved(&more),
+        format!(
+            r#"[{{"line":{},"line_id":"000000000000","target":"Launch","type":"supersedes"}}]"#,
+            at + 2
+        )
+    );
+
     // Each line of the call, and each of its pointers, on its own: a mistyped id beside
     // one that finds its line, the older spelling, no id, an id cut short, and no pointer.
     let many = create(
