@@ -6,7 +6,7 @@ skips `tests/`, so this preview can be reviewed offline before the production
 links and seed are integrated.
 
 **Which day did Alice choose, and does the checklist explain why?**
-This is the [offline handoff question](../../eval/memory.md) with a fictional
+This adapts the [offline handoff question](../../eval/memory.md) with a fictional
 project name. The preview starts after the correction. Replay adds Scout’s
 inference, then Alice’s update. Pause or choose a moment to inspect it.
 Select a point by touch or Tab and Enter, then follow any neighbour.

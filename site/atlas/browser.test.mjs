@@ -53,7 +53,7 @@ for (const [width, height, colorScheme] of [
     const detail = page.getByRole('status');
     await expect(page.getByText('Fictional replay')).toBeVisible();
     await expect(detail).toContainText(correction.text);
-    await expect(detail).toContainText('Alice');
+    await expect(detail).toContainText('Alice · Planning update · No source note');
     await expect(detail).toContainText('Thursday');
     await expect(detail).toContainText('unconfirmed');
     const scan = await new AxeBuilder({ page }).analyze();
@@ -106,8 +106,10 @@ for (const [width, height, colorScheme] of [
     await button('Scout').press('Space');
     await button('Review?').tap();
     await expect(detail).toContainText(guess.text);
+    await expect(detail).toContainText('Scout · AI inference');
     await button('Checklist').tap();
     await expect(detail).toContainText(sample.source.text.trim().split('\n').at(-1));
+    await expect(detail).toContainText(sample.source.note);
     await expect(faint).toHaveCount(9);
     await button('Back to atlas').click();
     await expect(button('Scout')).toBeFocused();
@@ -115,6 +117,7 @@ for (const [width, height, colorScheme] of [
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await button('Meeting').click();
     await expect(detail).toContainText('replaced the Thursday decision');
+    await expect(detail).toContainText('Alice · Planning meeting · No source note');
     const background = page.locator('.node[data-kind="Project"]');
     assert.ok(await background.evaluate(b => parseFloat(b.style.top) < 30));
     await button('Plan').click();
@@ -175,10 +178,12 @@ test('step through growth and correction, pause and replay without motion', asyn
   await button('125% · Fit atlas').click();
   await checkMap(page, 7, 6);
   await expect(detail).toContainText(guess.text);
+  await expect(detail).toContainText('Scout · AI inference');
   await expect(button('Scout')).toBeVisible();
   await expect(button('Friday')).toHaveCount(0);
   await page.clock.fastForward(6000);
   await expect(detail).toContainText(correction.text);
+  await expect(detail).toContainText('Alice · Planning update · No source note');
   await button('Replay').click();
   await button('Thursday').click();
   assert.equal(await button('Thursday').evaluate(b => b.style.left), '50%');

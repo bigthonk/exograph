@@ -5,12 +5,12 @@ const kestrel = {
     { id: 'project', label: 'Kestrel', kind: 'Project' },
     { id: 'alice', label: 'Alice', kind: 'Person' },
     { id: 'thu', label: 'Thursday', kind: 'Decision' },
-    { id: 'meeting', label: 'Meeting', kind: 'Source' },
+    { id: 'meeting', label: 'Meeting', kind: 'Context' },
     { id: 'scout', label: 'Scout', kind: 'AI agent' },
     { id: 'review', label: 'Review?', kind: 'Inference' },
     { id: 'check', label: 'Checklist', kind: 'Source' },
     { id: 'fri', label: 'Friday', kind: 'Decision' },
-    { id: 'update', label: 'Update', kind: 'Source' },
+    { id: 'update', label: 'Update', kind: 'Context' },
   ],
   edges: [
     { source: 'alice', target: 'thu', kind: 'stated' },
@@ -34,7 +34,7 @@ const kestrel = {
 const sources = {
   'launch-1': {
     title: 'Thursday', summary: 'Alice sets the launch date at the planning meeting.',
-    excerpt: 'The launch is Thursday.', source: 'Alice · Planning meeting',
+    excerpt: 'The launch is Thursday.', source: 'Alice · Planning meeting · No source note',
   },
   'launch-2': {
     title: 'A new link', summary: 'Scout links the checklist to Kestrel. The connection is unconfirmed.',
@@ -42,7 +42,7 @@ const sources = {
   },
   'launch-3': {
     title: 'Friday', summary: 'Alice moves the launch from Thursday to Friday. Scout’s guess about the review remains unconfirmed.',
-    excerpt: 'The launch is Friday.', source: 'Alice · Planning update',
+    excerpt: 'The launch is Friday.', source: 'Alice · Planning update · No source note',
   },
   check: {
     title: 'Checklist', summary: 'The checklist gives the review status. It says nothing about the launch date.',
