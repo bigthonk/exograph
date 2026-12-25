@@ -56,7 +56,7 @@ has each part except a recording:
 |---|---|
 | `version` | 1 |
 | `identities` | The invented people, agents and teams, such as `person:mina`, with the names shown for each |
-| `hosts` | The public hosts that a link may name. Reserved names such as `example.com` need no entry |
+| `hosts` | The public hosts that a link may name. `github.com/bigthonk/exograph` allows only that part of the host. Reserved names such as `example.com` need no entry |
 | `known_tokens` | Long random-looking values that are public, such as a commit id, each with the reason. This doesn't let a secret pass |
 | `assets` | Every file in the folder, by its path in it |
 
@@ -96,6 +96,8 @@ ffmpeg -i in.mov -map 0:v:0 -map_metadata -1 -map_chapters -1 -c:v libx264 -pix_
 - **Ordinary prose.** A real name, a phone number or a customer's story in a sentence looks
   like any other text. Your list of words finds the ones you thought of.
 - **What a page's script does when it runs.** Look at the network traffic yourself.
+- **Other private-looking text.** The rules know the usual tokens, system folders and domain endings.
+  They miss a path in an unusual place, and a value that a script puts together.
 - **Data hidden on purpose** in pixel values, in compressed picture data or in padding.
 - **Whether a listed person is invented.** The manifest says so, and whoever reviews the
   manifest confirms it.

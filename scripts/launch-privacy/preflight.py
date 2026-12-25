@@ -101,7 +101,7 @@ class Manifest:
              "`identities` maps ids such as person:alice to lists of names")
         hosts = data.get("hosts", [])
         need(strings(hosts) and all(text_rules.public_host(host) for host in hosts),
-             "`hosts` lists full public host names in lower case")
+             "`hosts` lists full public host names in lower case, each perhaps with a path")
         known = data.get("known_tokens", {})
         need(isinstance(known, dict) and all(len(token) >= 20 and isinstance(why, str) and why.strip()
                                              for token, why in known.items()),

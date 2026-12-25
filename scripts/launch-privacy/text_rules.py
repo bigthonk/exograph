@@ -16,7 +16,7 @@ class Policy:
     def __init__(self, identities=None, hosts=(), known_tokens=(), private_terms=()):
         self.identities = {ref.lower() for ref in identities or {}}
         self.names = {name for names in (identities or {}).values() for name in names}
-        self.hosts = {host.lower() for host in hosts}
+        self.hosts = set(hosts)
         self.known_tokens = tuple(known_tokens)
         self.private_terms = [(line, fold(term)) for line, term in private_terms]
 
@@ -75,20 +75,31 @@ PRIVATE_HOST = re.compile(
     r"|\bip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b"
     r"|\blocalhost:\d")
 PUBLIC_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}")
-BARE_HOST = re.compile(r"(?i)(?<![\w@/.-])((?:[a-z0-9-]{1,63}\.){1,9}(?:com|org|net|io|ai|dev|cloud|app))(?![\w-])")
-SHELL_PROMPT = re.compile(r"[\w-]@[\w.-]{1,80}:[~/]")
+BARE_HOST = re.compile(r"(?i)(?<![\w@/.-])((?:[a-z0-9-]{1,63}\.){1,9}(?:com|org|net|io|ai|dev|cloud|app|co|uk|de|fr|eu|nl|ch|jp|info|xyz|tech))"
+    r"(?![\w-])(/[^\s\"'<>?]*)?")
+SHELL_PROMPT = re.compile(r"[\w-]@[\w.-]{1,80}(?::[~/]| ~ )|\[[\w-]+@[\w.-]+ [^\]]+\][$#%]")
 IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?!\w|\.\d)")
 IPV6 = re.compile(r"(?<![\w:.])([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![\w:])")
 
 
-def public_host(host):
-    """Whether a manifest may allow this host: a full public name, no address."""
-    return bool(PUBLIC_HOST.fullmatch(host)) and not PRIVATE_HOST.search(host)
+def public_host(entry):
+    """Whether a manifest may allow this host: a full public name, no address, perhaps with a path."""
+    host, _, path = entry.partition("/")
+    return (bool(PUBLIC_HOST.fullmatch(host)) and not PRIVATE_HOST.search(host)
+            and (path == "" and "/" not in entry or bool(re.fullmatch(r"[\w.-]+(?:/[\w.-]+)*", path))))
 
 
-def host_allowed(host, policy):
-    if host in policy.hosts or EXAMPLE_HOST.fullmatch(host):
+def host_allowed(host, path, policy):
+    """An entry with a path allows that path and what is under it. The host alone names nothing private."""
+    host = host.lower().rstrip(".")
+    if EXAMPLE_HOST.fullmatch(host):
         return True
+    for entry in policy.hosts:
+        name, _, folder = entry.partition("/")
+        rest = path.lstrip("/")
+        if host == name and (not folder or not rest or ".." not in rest and re.match(
+                rf"{re.escape(folder)}(?![\w.-])", rest)):
+            return True
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
@@ -116,11 +127,12 @@ def private_address(text):
 # --- addresses --------------------------------------------------------------------------
 
 URL = re.compile(r"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*)://([^\s\"'<>`\\)\]}]*)")
-NO_SCHEME = re.compile(r"(?i)(?<![:/\w])//((?:[a-z0-9-]{1,63}\.){1,9}[a-z]{2,63})(?=[/:\"'\s)?#]|$)")
+NO_SCHEME = re.compile(r"(?i)(?<![:/\w])//((?:[a-z0-9-]{1,63}\.){1,9}[a-z]{2,63})(/[^\s\"'<>?]*)?(?=[:\"'\s)?#]|$)")
 NAMESPACES = {"http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/1999/xhtml"}
 TOKEN_PARAMETER = re.compile(
     r"(?i)[?&#;]([\w.-]*(?:token|key|secret|sig|signature|passw(?:or)?d|auth|credential|session|"
-    r"jwt|ticket|invite|access)[\w.-]*|code|sid|pw|pwd)=[^\s&\"'<>]")
+    r"jwt|ticket|invite|access)[\w.-]*|code|sid|pw|pwd)=[^\s&\"'<>]"
+    r"|[?&#;][\w.-]+=(?=[\w.~%+/-]*\d)(?=[\w.~%+/-]*[A-Za-z])[\w.~%+/-]{8,}")
 
 
 def address_rules(text, policy):
@@ -135,18 +147,18 @@ def address_rules(text, policy):
             yield "address with a scheme that is not http, https or code"
         try:
             parts = urllib.parse.urlsplit(f"https://{match[2]}")
-            host = (parts.hostname or "").rstrip(".")
+            host, path = parts.hostname or "", parts.path + ("#" + parts.fragment if parts.fragment else "")
             if parts.username is not None:
                 yield "address with a credential"
         except ValueError:
-            host = ""
-        if not host_allowed(host, policy):
+            host = path = ""
+        if not host_allowed(host, path, policy):
             yield "host that the manifest does not list"
     for match in NO_SCHEME.finditer(text):
-        if not host_allowed(match[1].lower(), policy):
+        if not host_allowed(match[1], match[2] or "", policy):
             yield "host that the manifest does not list"
     for match in BARE_HOST.finditer(text):
-        if not host_allowed(match[1].lower(), policy):
+        if not host_allowed(match[1], match[2] or "", policy):
             yield "host that the manifest does not list"
     if TOKEN_PARAMETER.search(text):
         yield "address with a token"
@@ -156,18 +168,19 @@ def address_rules(text, policy):
 
 SECRET = re.compile(
     r"\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_\w{16,}|\bglpat-[\w-]{16,}"
-    r"|\bxox[a-z]-[\w-]{10,}|\bA[KS]IA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\bya29\.[\w-]{10,}"
+    r"|\bx(?:ox[a-z]|app)-[\w-]{10,}|\bA[KS]IA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\bya29\.[\w-]{10,}"
     r"|\bnpm_\w{20,}|\bhf_\w{20,}|\b[sr]k_(?:live|test)_\w{10,}|\bexg(?:ui)?_[A-Za-z0-9]{8,}"
-    r"|\beyJ[\w-]{8,}\.[\w-]{8,}|-----BEGIN[ A-Z0-9]*PRIVATE KEY|\bAGE-SECRET-KEY-|\barn:aws[\w-]*:")
-SECRET_NAME = (r"(?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|"
+    r"|\beyJ[\w-]{8,}\.[\w-]{8,}|-----BEGIN[ A-Z0-9]*PRIVATE KEY|\bSG\.[\w-]{10,}\.[\w-]{8,}|\b(?:dop_v1|shpat|shpss)_\w{10,}"
+    r"|\bAGE-SECRET-KEY-|\barn:aws[\w-]*:")
+SECRET_NAME = (r"(?:password|passwd|passphrase|secret|token|api[_-]?key|(?:access|account|private)[_-]?key|"
                r"credentials?|authorization|cookie|session[_-]?id)")
 ASSIGNED = re.compile(
-    "(?i)" + SECRET_NAME + r"[\"']?\s*[:=]\s*[\"'](?:(?:bearer|basic)\s+)?[^\s\"']{4,}[\"']"
+    "(?i)" + SECRET_NAME + r"[\"']?\s*[:=]\s*[\"'][^\"']{4,}[\"']"
     "|" + SECRET_NAME + r"=[^\s\"'<>,;&(.$]{6,}(?![\w(.])"
     "|" + SECRET_NAME + r"[\"']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?=[^\s\"'<>,;(]*\d)[^\s\"'<>,;(]{6,}")
 BEARER = re.compile(r"(?i)\b(?:bearer|basic)\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}")
-RUN = re.compile(r"[A-Za-z0-9]{20,}")
-WIDE_RUN = re.compile(r"[A-Za-z0-9_-]{24,}")
+# Words of a base62 token, of a token for addresses, and of plain base64, which has slashes.
+RUNS = [re.compile(form) for form in (r"[A-Za-z0-9]{20,}", r"[A-Za-z0-9_-]{24,}", r"[A-Za-z0-9+/]{40,}={0,2}")]
 UUID = re.compile(r"(?i)(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])")
 
 
@@ -180,19 +193,19 @@ def looks_random(run):
     """Words, dates and names in a row change little between letters, cases and digits."""
     digits = sum(char.isdigit() for char in run)
     letters = sum(char.isalpha() for char in run)
-    if "-" not in run and "_" not in run:
+    if run.isalnum():
         if re.fullmatch(r"(?i)[0-9a-f]{32,}", run) and digits and letters:
             return True
         if digits >= 3 and changes(run, str.isdigit) >= 4:
             return True
     case = changes(run, lambda char: 0 if char.isdigit() else 1 if char.isupper() else 2)
-    return case >= 0.4 * (digits + letters) and case >= 8
+    return case >= (0.4 if digits else 0.5) * (digits + letters) and case >= 8
 
 
 def random_token(text, policy):
-    found = [match[0] for match in UUID.finditer(text)]
-    found += [run for run in RUN.findall(text) + WIDE_RUN.findall(text) if looks_random(run)]
-    return any(all(run not in known for known in policy.known_tokens) for run in found)
+    for known in policy.known_tokens:
+        text = text.replace(known, " ")
+    return bool(UUID.search(text)) or any(looks_random(run) for form in RUNS for run in form.findall(text))
 
 
 # --- paths, people ----------------------------------------------------------------------
@@ -201,6 +214,7 @@ LOCAL_PATH = re.compile(
     r"(?<![\w.])/(?:home|Users|root|var|tmp|private|etc|opt|mnt|Volumes|srv|usr|proc|run|workspaces?)"
     r"/[^\s\"'<>]"
     r"|(?<![\w/~])~(?:[A-Za-z_][\w.-]*)?/[\w.]"
+    r"|/(?:nix/store|github/workspace)\b|(?i:\bfile:/)"
     r"|\$\{?HOME\b|%(?:USERPROFILE|HOMEPATH|APPDATA|LOCALAPPDATA)%"
     r"|(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,2}|/(?!/))[\w.]"
     r"|(?<![\w\\])\\{2,4}[\w.-]+\\{1,2}[\w$.-]")

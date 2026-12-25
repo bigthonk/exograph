@@ -5,7 +5,7 @@
     "agent:scout": ["Scout"],
     "team:kestrel": ["Kestrel"]
   },
-  "hosts": ["exograph.ai", "github.com"],
+  "hosts": ["exograph.ai", "github.com/bigthonk/exograph"],
   "known_tokens": {},
   "assets": {
     "index.html": {},

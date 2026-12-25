@@ -15,6 +15,7 @@ import os
 import pathlib
 import random
 import shutil
+import string
 import struct
 import sys
 import tempfile
@@ -24,6 +25,7 @@ import zlib
 
 import preflight
 import readers
+import text_rules
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[1]
@@ -211,6 +213,8 @@ PLANTED = [
     ("secret", "api_key: " + "tangerine7"),
     ("secret", "Authorization: Bearer " + "abc123def456"),
     ("secret", "bearer " + "tangerine7"),
+    ("secret", "passphrase: 'correct horse battery'"),
+    ("random-looking value", "Zq7/Rk2Vn+9Xw4Tb/6Yc1Hd8/Mf3Zq7+Rk2Vn/9Xw4T"),
     ("random-looking value", LETTERS),
     ("random-looking value", "ZqRkVnXwTbYcHdMfZqRkVnXw"),
     ("random-looking value", "3fa9c1e5b7d4e809a61c2d4e6f80b13a"),
@@ -224,17 +228,25 @@ PLANTED = [
     ("local path", "file:///zorblax/plans.md"),
     ("address with a token", "https://exograph.ai/#token=" + "zorblax"),
     ("address with a token", "https://github.com/a?X-Amz-Signature=" + "zorblax"),
+    ("address with a token", "https://exograph.ai/?t=" + "zorblax7"),
     ("address with a credential", "https://zorblax:hunter@github.com/a"),
     ("host that the manifest does not list", "https://zorblax.com/a"),
     ("host that the manifest does not list", "http://zorblax/a"),
     ("host that the manifest does not list", "'//zorblax.com/a'"),
     ("host that the manifest does not list", "http://10.0.0.7/zorblax"),
+    ("host that the manifest does not list", "https://github.com/zorblax/plans"),
+    ("host that the manifest does not list", "https://github.com/bigthonk/exograph-zorblax"),
+    ("host that the manifest does not list", "https://github.com/bigthonk/exograph/../../zorblax"),
+    ("host that the manifest does not list", "github.com/zorblax/plans"),
+    ("host that the manifest does not list", "wiki.zorblax.co.uk"),
     ("host that the manifest does not list", "see wiki.zorblax.com for more"),
     ("address with a scheme that is not http, https or code", "ssh://github.com/zorblax"),
     ("private host name", "zorblax.internal"),
     ("private host name", "zorblax.tail1234.ts.net"),
     ("private host name", "ip-10-1-2-3"),
     ("private host name", "zorblax@builder:~$ ls"),
+    ("private host name", "zorblax@builder ~ % ls"),
+    ("private host name", "[zorblax@builder plans]$ ls"),
     ("private host name", "localhost:4747"),
     ("network address", "10.11.12.13"),
     ("network address", "fd12:3456:789a::7"),
@@ -246,9 +258,10 @@ PLANTED = [
 ]
 FINE = [
     "https://exograph.ai/demo/", "https://github.com/bigthonk/exograph/pull/757#issuecomment", "mina@example.com",
-    "http://192.0.2.7/", "2001:db8::7 and ::", "999.1.1.1", "https://exograph.ai./", "Ratio 3/4 at ~5/10, version 1.2.3, 12:30:45", "person:mina and team/kestrel",
+    "http://192.0.2.7/", "2001:db8::7 and ::", "999.1.1.1", "on github.com",
+    "code://github.com/bigthonk/exograph@v1.0.0/README.md#start", "https://exograph.ai./", "Ratio 3/4 at ~5/10, version 1.2.3, 12:30:45", "person:mina and team/kestrel",
     "a password is never asked for", "The token: a small coin", "projects/launch.md", "and/or, person/agent/team",
-    "getElementByIdentifierForNodes", "2026-11-26-launch-notes-for-kestrel", "caf\u00e9 \u201cFriday\u201d",
+    "getElementByIdentifierForNodes toHaveBeenLastCalledWith", "2026-11-26-launch-notes-for-kestrel", "caf\u00e9 \u201cFriday\u201d",
 ]
 
 
@@ -327,6 +340,15 @@ class Text(Bundle):
         self.write("card.svg", page.replace("Friday</text>", "/home/zorblax/x</text>"))
         self.refused("card.svg", "line 6: local path")
 
+    def test_random_tokens_of_the_usual_forms_are_found(self):
+        chance, letters = random.Random(757), string.ascii_letters + string.digits
+        for form in (lambda: chance.randbytes(16).hex(), lambda: "".join(chance.choices(letters, k=24)),
+                     lambda: "".join(chance.choices(letters + "-_", k=43)),
+                     lambda: "".join(chance.choices(letters + "+/", k=44)),
+                     lambda: "".join(chance.choices(string.ascii_lowercase + string.digits, k=30))):
+            found = sum(text_rules.random_token(form(), text_rules.Policy()) for _ in range(500))
+            self.assertGreaterEqual(found, 480)
+
     def test_a_known_token_is_allowed_whole_and_only_as_a_token(self):
         commit = hashlib.sha1(b"a").hexdigest()
         self.write("notes.md", f"https://github.com/bigthonk/exograph/commit/{commit}")
@@ -387,7 +409,7 @@ class Pages(Bundle):
                     '<svg><path d="M1.5.5.5 10.11.12.13"/></svg>'):
             with self.subTest(tag=tag), self.changed("index.html", sample("index.html").replace("</head>", f"{tag}</head>")):
                 self.assertEqual(self.run_it(), preflight.NEEDS_REVIEW, self.output)
-        self.write("style.css", "/* url(https://github.com/a) */ a { background: url(a.png) }")
+        self.write("style.css", "/* url(https://exograph.ai/a.png) */ a { background: url(a.png) }")
         self.assertEqual(self.run_it(), preflight.NEEDS_REVIEW, self.output)
 
     def test_what_a_drawing_holds(self):
@@ -713,7 +735,7 @@ class Manifest(Bundle):
         good = json.dumps(self.manifest)
         for change in (
             lambda m: m.update(version=2), lambda m: m.update(version=True), lambda m: m.update(zorblax=1),
-            lambda m: m.update(hosts=["localhost"]), lambda m: m.update(hosts=["zorblax.internal"]),
+            lambda m: m.update(hosts=["localhost"]), lambda m: m.update(hosts=["github.com/"]), lambda m: m.update(hosts=["zorblax.internal"]),
             lambda m: m.update(hosts=["zorblax.ts.net"]), lambda m: m.update(assets=["zorblax"]),
             lambda m: m.update(hosts=["10.0.0.7"]), lambda m: m.update(hosts="github.com"),
             lambda m: m.update(identities=["Zorblax"]), lambda m: m.update(identities={"zorblax": []}),
