@@ -2,7 +2,7 @@
 // project the page has read. It asks the server for nothing itself, except for the titles
 // of the vault while something is left out, and it makes and saves no picture by itself.
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import { useApi } from '../../app/session-context';
 import { LoadingState } from '../../components/states';
@@ -17,7 +17,7 @@ import { rulesOf } from '../rediscovery/exclusions';
 import { choicesOf } from '../rediscovery/state';
 import { scopeKey, scopeName } from '../scope';
 import { useChoices } from '../themes';
-import { reviewInput } from './input';
+import { reviewInput, type ReviewInput } from './input';
 
 export type PrivateReviewProps = Pick<DiscoveryProps, 'session' | 'loaded' | 'error'>;
 
@@ -37,6 +37,18 @@ export default function PrivateReview({ session, loaded, error }: PrivateReviewP
   const key = JSON.stringify([session.caller.actor, scopeKey(loaded.scope)]);
   return <Review key={key} session={session} loaded={loaded} error={error} />;
 }
+
+interface Reading {
+  loaded: Loaded;
+  places: ReadonlyMap<string, string> | undefined;
+  today: string;
+}
+
+const NOTHING: ReviewInput = {
+  coverage: { from: '1970-01-01', through: '1970-01-01', complete: false },
+  evidence: [],
+  readSource: () => undefined,
+};
 
 function Review({ session, loaded, error }: PrivateReviewProps & { loaded: Loaded }) {
   const api = useApi();
@@ -59,25 +71,27 @@ function Review({ session, loaded, error }: PrivateReviewProps & { loaded: Loade
   );
   const needed = needsPlaces(leftOut);
   const places = usePlaces(api, loaded, today, needed);
+  // The titles come after each reading. Until they do, the one before stays, held to what is
+  // left out by now: the period, an open preview and "Hide sources" outlast a new reading.
+  const [held, setHeld] = useState<Reading>();
+  const settled = !needed || places !== undefined;
+  if (settled && !(held?.loaded === loaded && held.places === places && held.today === today))
+    setHeld({ loaded, places, today });
+  const reading = settled ? { loaded, places, today } : held?.places ? held : undefined;
+  const { loaded: read, places: titles, today: day } = reading ?? {};
   const input = useMemo(
     () =>
-      reviewInput(loaded, {
-        leftOut: { ...leftOut, places },
-        today,
-        fresh: error === undefined,
-      }),
-    [loaded, leftOut, places, today, error],
+      read && day !== undefined
+        ? reviewInput(read, {
+            leftOut: { ...leftOut, places: titles },
+            today: day,
+            fresh: error === undefined,
+          })
+        : NOTHING,
+    [read, titles, day, leftOut, error],
   );
   const readShare = useMemo(() => shareReader(api, [{ vault, folder }]), [api, vault, folder]);
 
-  if (needed && !places) {
-    // Nothing that was left out is shown while it is not known to be.
-    return (
-      <p role="status" className="text-md text-fg-muted">
-        Checking what you left out…
-      </p>
-    );
-  }
   return (
     <div className="flex flex-col gap-4">
       <p className="text-md text-fg-muted">
@@ -87,14 +101,22 @@ function Review({ session, loaded, error }: PrivateReviewProps & { loaded: Loade
           ? ' What you left out under “Rediscover something older” is left out here, and of a public picture too. A topic you excluded leaves out every line that holds its letters.'
           : ''}
       </p>
-      <RecapReview
-        session={session}
-        today={today}
-        timeZone={Intl.DateTimeFormat().resolvedOptions().timeZone}
-        {...input}
-        exclusions={exclusions}
-        readShare={readShare}
-      />
+      {reading ? null : (
+        <p role="status" className="text-md text-fg-muted">
+          Checking what you left out…
+        </p>
+      )}
+      {/* Nothing is shown while it is not known to be left out, and no choice in it is lost. */}
+      <div hidden={!reading}>
+        <RecapReview
+          session={session}
+          today={day ?? today}
+          timeZone={Intl.DateTimeFormat().resolvedOptions().timeZone}
+          {...input}
+          exclusions={exclusions}
+          readShare={readShare}
+        />
+      </div>
     </div>
   );
 }

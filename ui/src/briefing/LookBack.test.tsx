@@ -6,7 +6,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { STORAGE_KEY as MILESTONES_KEY } from '../activity/milestones/memory';
+import { ApiError } from '../api/client';
+import { STORAGE_KEY as MILESTONES_KEY, viewerKey } from '../activity/milestones/memory';
 import { SessionContext } from '../app/session-context';
 import { KeyboardContext } from '../keyboard/context';
 import '../test/views';
@@ -280,6 +281,53 @@ describe('the optional parts of the briefing', () => {
     expect(part()).not.toHaveTextContent(WORDS.sailing);
   });
 
+  it('keeps the period, and sources hidden, while the project is read again', async () => {
+    const user = userEvent.setup();
+    updateRediscovery(ALICE, (s) => setExcluded(s, VAULT, 'folders', 'stores', true));
+    let titles: Promise<void> | undefined;
+    const { api } = open(`${TERN_BRIEFING}&show=review`, ({ route, args }) =>
+      // A queue that cannot be read makes the briefing offer to read the project again.
+      route === 'review'
+        ? new ApiError(500, 'internal', 'The queue could not be read.')
+        : route === 'graph' && args['as_of'] !== undefined && titles
+          ? titles.then(() => undefined)
+          : undefined,
+    );
+    await waitFor(() => {
+      expect(part()).toHaveTextContent(WORDS.sailing);
+    });
+    await user.click(screen.getByRole('checkbox', { name: /Hide sources/ }));
+    await user.click(screen.getByRole('radio', { name: 'Year' }));
+    let arrive: (() => void) | undefined;
+    titles = new Promise((resolve) => (arrive = resolve));
+    const reads = () => api.calls.filter(({ route }) => route === 'read').length;
+    const before = reads();
+    await user.click(button('Read again'));
+    await waitFor(() => {
+      expect(reads()).toBeGreaterThan(before);
+    });
+    await settle();
+    const unchanged = () => {
+      expect(screen.getByRole('radio', { name: 'Year' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: /Hide sources/ })).toBeChecked();
+      expect(within(part()).getByText(WORDS.sailing)).toBeVisible();
+      expect(within(part()).queryByRole('button', { name: /Inspect sources/ })).toBeNull();
+    };
+    unchanged();
+    // What is left out meanwhile goes at once, by the titles known so far.
+    act(() => {
+      updateRediscovery(ALICE, (s) => setExcluded(s, VAULT, 'folders', 'timetable', true));
+    });
+    expect(part()).not.toHaveTextContent(WORDS.sailing);
+    act(() => {
+      updateRediscovery(ALICE, (s) => setExcluded(s, VAULT, 'folders', 'timetable', false));
+    });
+    titles = undefined;
+    act(() => arrive?.());
+    await settle();
+    unchanged();
+  });
+
   it('makes a public picture only when asked, and nothing of it on the way back', async () => {
     const user = userEvent.setup();
     const { api } = open(`${TERN_BRIEFING}&show=review`);
@@ -376,7 +424,10 @@ describe('the optional parts of the briefing', () => {
     expect(window.localStorage.getItem(THEMES_KEY)).toContain('fog');
     window.localStorage.setItem(
       MILESTONES_KEY,
-      JSON.stringify({ v: 1, viewers: { 'person:zed': { shown: [] } } }),
+      JSON.stringify({
+        v: 1,
+        viewers: { 'person:zed': { sizes: true }, [viewerKey(PAGE_SESSION)]: { sizes: true } },
+      }),
     );
     await user.click(screen.getByText('Kept in this browser'));
     await user.click(button('Forget what this browser keeps'));
@@ -386,7 +437,10 @@ describe('the optional parts of the briefing', () => {
     expect(entries()).toEqual([]);
     expect(window.localStorage.getItem(THEMES_KEY) ?? '').not.toContain('fog');
     // Another person's is theirs to forget.
-    expect(window.localStorage.getItem(MILESTONES_KEY)).toContain('person:zed');
+    expect(JSON.parse(window.localStorage.getItem(MILESTONES_KEY) ?? 'null')).toEqual({
+      v: 1,
+      viewers: { 'person:zed': { sizes: true } },
+    });
   });
 
   it('reads the note of the day’s older line among the first', async () => {
