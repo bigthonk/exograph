@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "identities": {
+    "person:alice": ["Alice"],
+    "person:theo": ["Theo"],
+    "person:nadia": ["Nadia"],
+    "agent:scout": ["Scout"],
+    "agent:relay": ["Relay"],
+    "team:kestrel": ["Kestrel"]
+  },
+  "known_tokens": {
+    "639b3c78e491082780fb464aafb48d7ca7234d0e": "Fictional map pack commit from the Kestrel seed",
+    "d8aff7b41b98026d613ed78b58f3ad07370f8e82": "Fictional list and report commit from the Kestrel seed"
+  },
+  "assets": {
+    "mobile.png": {},
+    "desktop.png": {},
+    "style.css": {},
+    "favicon.svg": {},
+    "atlas/tests/index.html": {},
+    "atlas/tests/atlas.css": {},
+    "atlas/tests/kestrel.js": {},
+    "atlas/tests/atlas.js": {},
+    "graph.json": {
+      "fields": {
+        "version": "number",
+        "fictional": "boolean",
+        "title": ["Kestrel"],
+        "summary": "text",
+        "clusters[].id": "id",
+        "clusters[].label": "text",
+        "clusters[].summary": "text",
+        "nodes[].id": "id",
+        "nodes[].kind": ["person", "agent", "note", "source", "line", "code"],
+        "nodes[].label": {"identity_when": {"kind": ["person", "agent"]}},
+        "nodes[].cluster": "id",
+        "nodes[].summary": "text",
+        "nodes[].date": "date",
+        "nodes[].text": "text",
+        "nodes[].provenance": ["stated", "inferred", "hunch"],
+        "nodes[].ref.vault": ["team/kestrel"],
+        "nodes[].ref.note": "id",
+        "nodes[].ref.line": "number",
+        "nodes[].ref.repo": ["example.test/fernhill/kestrel"],
+        "nodes[].ref.path": "id",
+        "nodes[].ref.symbol": "id",
+        "nodes[].ref.commit": "id",
+        "edges[].source": "id",
+        "edges[].target": "id",
+        "edges[].kind": ["acts_for", "wrote", "contains", "cites", "points_at", "replaces", "relates", "found"],
+        "edges[].label": "text",
+        "events[].id": "id",
+        "events[].kind": ["added", "corrected", "retrieved"],
+        "events[].nodeIds[]": "id",
+        "events[].date": "date",
+        "events[].summary": "text"
+      }
+    }
+  }
+}

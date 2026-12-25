@@ -1,25 +1,48 @@
 'use strict';
 
-const { nodes, edges, events } = kestrel;
+// Keep the static account and links if the sample script is missing or incompatible.
+const sample = typeof kestrel === 'undefined' ? null : kestrel;
+const { nodes, edges, events } = sample ?? {};
 const byId = id => document.getElementById(id);
 const world = byId('world');
 const viewport = byId('viewport');
 const steps = [...byId('steps').children];
 const play = byId('play');
+const hint = byId('hint');
+const instruction = hint.textContent;
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
+// Stable positions keep earlier links in place as each cluster grows.
 const overview = {
-  meeting: [16, 8], thu: [34, 26], alice: [15, 44], fri: [34, 63], update: [16, 82],
-  project: [51, 44], scout: [78, 12], review: [84, 44], check: [78, 79],
+  'person-alice': [14, 8], 'line-launch-thursday': [46, 7],
+  'source-planning-meeting': [68, 9], 'agent-scout': [88, 16],
+  'agent-relay': [11, 24], 'line-launch-friday': [34, 24],
+  'note-launch-plan': [58, 23], 'line-pilot-packs': [79, 30],
+  'line-store-text': [10, 38], 'source-rollout-call': [28, 38],
+  'note-launch-week': [47, 39], 'note-release-checklist': [65, 41],
+  'code-build-pack': [88, 44], 'note-first-screen': [18, 52],
+  'note-trail-reports': [44, 54], 'note-offline-maps': [68, 54],
+  'line-pack-before-walk': [89, 58], 'line-one-question': [9, 66],
+  'note-path-list': [27, 67], 'line-newest-report': [47, 69],
+  'person-theo': [67, 69], 'line-pack-size': [87, 72],
+  'person-nadia': [9, 80], 'line-name-every-path': [26, 81],
+  'source-pilot-feedback': [44, 82], 'code-latest-report': [62, 82],
+  'source-field-test': [82, 87], 'source-screen-reader-test': [13, 94],
+  'code-path-list': [32, 94],
 };
-// Frame the smaller clusters before the second date joins the graph.
-const layouts = {
-  plan: { ...overview, alice: [21, 69], meeting: [25, 15], thu: [45, 42], project: [79, 53] },
-  growth: { ...overview, alice: [21, 78], meeting: [21, 12], thu: [17, 44] },
-  correction: overview,
+const landmarks = {
+  'person-alice': 'Alice', 'line-launch-thursday': 'Thursday',
+  'line-launch-friday': 'Friday', 'agent-scout': 'Scout', 'agent-relay': 'Relay',
+  'note-launch-week': 'Week', 'note-trail-reports': 'Reports',
+  'note-offline-maps': 'Maps', 'note-path-list': 'List',
+};
+const plan = {
+  ...overview, 'person-alice': [20, 68], 'source-planning-meeting': [23, 15],
+  'line-launch-thursday': [43, 42], 'note-launch-plan': [79, 53],
 };
 const points = {};
 const labels = {};
-let step = events.length - 1;
+const paths = [];
+let step;
 let selected = null;
 let origin;
 let timer;
@@ -27,36 +50,39 @@ let frame;
 let positions = overview;
 let zoom = 1;
 
-for (const { id, label, kind } of nodes) {
+function prepare({ id, label, kind, provenance }) {
   const point = document.createElement('button');
   point.className = 'node';
-  point.dataset.kind = kind;
+  point.dataset.kind = provenance ?? kind;
+  point.title = label;
+  point.setAttribute('aria-label', label);
   const text = document.createElement('span');
   text.textContent = label;
   point.append(text);
   point.onclick = () => focusPoint(id);
+  point.onfocus = () => { hint.textContent = label; };
+  point.onblur = () => { hint.textContent = instruction; };
   world.append(point);
   labels[id] = label;
   points[id] = point;
 }
-const paths = edges.map(edge => {
+
+function connect(edge) {
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.dataset.kind = edge.kind;
   world.querySelector('svg').append(path);
-  return path;
-});
+  paths.push(path);
+}
 
 // Like the portable Atlas SelectionGraph, move from the current positions to a
 // central point with its direct neighbours on either side. Keep the same DOM
 // buttons for touch, focus and keyboard access throughout the flight.
 function layout(neighbours) {
-  const stage = layouts[events[step].kind];
+  const stage = step === 0 ? plan : overview;
   if (!selected) return stage;
   const target = { ...stage, [selected]: [50, 45] };
-  const slots = [[23, 21], [77, 68], [77, 21], [23, 68]];
+  const slots = [[24, 9], [76, 9], [18, 72], [82, 72], [50, 72]];
   neighbours.forEach((id, i) => { target[id] = slots[i]; });
-  // Leave the centre clear of the project's faint ring and incoming paths.
-  if (selected !== 'project' && !neighbours.includes('project')) target.project = [50, 10];
   return target;
 }
 
@@ -96,26 +122,34 @@ function travel(target) {
 
 function describe(relations) {
   const event = events[step];
-  const first = events.find(e => e.nodeIds.includes(selected));
-  const corrected = event.kind === 'correction';
-  let record = sources[first?.id ?? event.id];
-  if (selected === 'check') record = sources.check;
-  if (corrected && (selected === 'project' || selected === 'alice')) record = sources[event.id];
   const node = nodes.find(n => n.id === selected);
-  byId('kind').textContent = node ? node.kind : `0${step + 1} / 0${events.length} · ${event.kind}`;
-  byId('title').textContent = node ? node.label : record.title;
-  let summary = record.summary;
-  if (corrected && selected === 'thu') summary = 'Replaced by Alice’s Friday update.';
-  if (corrected && selected === 'meeting') {
-    summary = 'Alice set the date here. Her Friday update replaced the Thursday decision.';
-  }
+  const lead = nodes.find(n => n.id === event.nodeIds[0]);
+  const record = node ?? nodes.find(n => n.id === event.nodeIds[event.kind === 'corrected' ? 0 : 1]);
+  const writer = edges.find(e => e.target === record.id && e.kind === 'wrote');
+  const { ref, text, provenance, date } = record;
+  const cite = ref?.repo ? `${ref.repo} · ${ref.path} · ${ref.commit}`
+    : ref && `${ref.vault}/${ref.note}${ref.line ? '#' + ref.line : ''}`;
+  const credit = [writer && labels[writer.source], provenance, date, cite].filter(Boolean);
+  const cluster = (node ?? lead).cluster;
+  byId('kind').textContent = node ? `${sample.clusters.find(c => c.id === cluster).label} · ${node.kind}`
+    : `${step + 1} / ${events.length} · ${event.kind} · ${event.date}`;
+  byId('title').textContent = (node ?? lead).label;
+  byId('story').textContent = !node && step === events.length - 1 ? sample.summary : '';
+  byId('story').hidden = !byId('story').textContent;
+  // A line's finished summary repeats the quote and can reveal a future correction.
+  const replaced = relations.find(e => e.kind === 'replaces' && e.target === selected);
+  const summary = node?.kind === 'line'
+    ? (replaced ? `Replaced by “${labels[replaced.source]}”.` : '')
+    : (node ?? event).summary;
   byId('summary').textContent = summary;
-  byId('excerpt').textContent = '“' + record.excerpt + '”';
-  byId('source').textContent = record.source;
-  byId('relations').replaceChildren(...relations.map(({ source, target, kind }) => {
+  byId('summary').hidden = !summary;
+  byId('excerpt').textContent = text ?? '';
+  byId('excerpt').hidden = !text;
+  byId('source').textContent = credit.join(' · ');
+  byId('detail').querySelector('blockquote').hidden = !credit.length;
+  byId('relations').replaceChildren(...relations.map(({ source, target, kind, label }) => {
     const li = document.createElement('li');
-    const verb = corrected && source === 'thu' && target === 'project' ? 'was the date for' : kind;
-    li.textContent = `${labels[source]} ${verb} ${labels[target]}`;
+    li.textContent = `${labels[source]} ${label ?? kind.replaceAll('_', ' ')} ${labels[target]}`;
     return li;
   }));
 }
@@ -139,10 +173,13 @@ function render() {
     point.classList.toggle('new', point.hidden && visible.has(id));
     point.hidden = !visible.has(id);
     point.inert = !!selected && id !== selected && !neighbours.includes(id);
+    point.setAttribute('aria-hidden', String(point.inert));
     point.setAttribute('aria-pressed', String(id === selected));
-    point.classList.toggle('current', !selected && id === (visible.has('fri') ? 'fri' : 'thu'));
+    point.classList.toggle('current', !selected && id === events[step].nodeIds[0]);
+    point.firstChild.textContent = selected || !step ? labels[id] : landmarks[id] ?? '';
   }
-  points.thu.classList.toggle('old', visible.has('fri'));
+  points['line-launch-thursday'].classList.toggle('old', visible.has('line-launch-friday'));
+  world.classList.toggle('compact', !selected && step !== 0);
   byId('counts').textContent = `${visible.size} nodes · ${count} links`;
   byId('counts').hidden = !!selected;
   byId('back').hidden = !selected;
@@ -223,6 +260,7 @@ play.onclick = () => {
 };
 steps.forEach((button, i) => { button.onclick = () => seek(i); });
 byId('back').onclick = back;
+byId('reset').onclick = () => seek(events.length - 1);
 byId('in').onclick = () => scale(zoom * 1.25);
 byId('out').onclick = () => scale(zoom / 1.25);
 byId('fit').onclick = () => scale(1);
@@ -230,6 +268,12 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && selected) back();
 });
 
-seek(step);
-byId('fallback').hidden = true;
-byId('atlas').hidden = false;
+if (sample?.version === 1 && sample.fictional === true &&
+    nodes?.length === Object.keys(overview).length && nodes.every(n => overview[n.id]) &&
+    events?.length === steps.length && edges?.length) {
+  nodes.forEach(prepare);
+  edges.forEach(connect);
+  seek(events.length - 1);
+  byId('fallback').hidden = true;
+  byId('atlas').hidden = false;
+}
