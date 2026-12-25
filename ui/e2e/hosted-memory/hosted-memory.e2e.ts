@@ -1,0 +1,509 @@
+// A write from an agent's HTTP session reaches the views a person already has open on the
+// same hosted server (issue 720): Activity names its author, and the Atlas holds its note,
+// line and link, without a reload. README.md says what each journey shows and how to run them.
+
+import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from '../support/disk.ts';
+import { expect, newContext, open, recordApi, test } from '../support/test.ts';
+import { ATLAS_NOTES } from '../support/vaults.ts';
+import { type Sighting, timing, verdict } from './delivery.ts';
+import {
+  AGENT,
+  CHAIN,
+  EXISTING,
+  HostedMemory,
+  SHOWN,
+  SOURCE,
+  VAULT,
+  type Views,
+  type Written,
+  appendSteps,
+  atRest,
+  openDrawer,
+  tree,
+  writes,
+} from './fixture.ts';
+import type { Recorder } from './recorder.ts';
+
+/** A new note, linked to one that is there and citing a source. */
+const LINKED = {
+  note: 'renewals.md',
+  title: 'Renewal calendar',
+  observations: [
+    {
+      category: 'fact',
+      text: 'The larkfeather renewal is due in April',
+      provenance: 'inferred',
+      sources: [{ title: SOURCE }],
+    },
+  ],
+  relations: [{ type: 'relates_to', target: EXISTING.title }],
+};
+const LINKED_ROW = `${LINKED.title}, 1 line, ${VAULT}`;
+const LINKED_TEXT = 'The larkfeather renewal is due in April';
+
+/** One more line for a note that is there: no new note, and no new link. */
+const LINE = {
+  category: 'decision',
+  text: 'The larkfeather quote is reviewed every quarter',
+  provenance: 'stated',
+  unsourced: 'planning call',
+};
+const LINE_ROW = `${EXISTING.title}, 2 lines, ${VAULT}`;
+
+/** What the two views are to show of a write: its text, and its row on the map. */
+interface Expected {
+  text: string;
+  row: string;
+}
+
+/** Notes when each view first holds what is expected of the next write. */
+async function watchFor(views: Views, { text, row }: Expected) {
+  await views.activity.watch(text, { selector: '[aria-label="Agent writes"] article', text });
+  await views.atlas.watch(row, { selector: '[role="treeitem"]', text: row });
+}
+
+/** When the map received the event of a write, or null when it did not. */
+async function deliveredAt(view: Recorder, { lines: [line] }: Written): Promise<number | null> {
+  const { frames } = await view.read();
+  return frames.find(({ data }) => line !== undefined && data.includes(line))?.at ?? null;
+}
+
+/** When the map first painted a pulse for a write, on a map that was at rest before it. */
+async function pulsedAt(atlas: Recorder, written: Written): Promise<number | null> {
+  const delivered = await deliveredAt(atlas, written);
+  if (delivered === null) return null;
+  return (await atlas.read(delivered)).pulses[0] ?? null;
+}
+
+/** Waits until both views hold the write, and reports the waits of each, measured apart. */
+async function arrived(memory: HostedMemory, views: Views, written: Written, want: Expected) {
+  const indexed = await memory.indexedAt(written);
+  await expect.poll(() => views.activity.seenAt(want.text), SHOWN).not.toBeNull();
+  await expect.poll(() => views.atlas.seenAt(want.row), SHOWN).not.toBeNull();
+  const seen = async (view: Recorder, name: string): Promise<Sighting> => ({
+    answered: written.answeredAt,
+    indexed,
+    shown: await view.seenAt(name),
+    animated: await pulsedAt(views.atlas, written),
+  });
+  const onActivity = await seen(views.activity, want.text);
+  const onMap = await seen(views.atlas, want.row);
+  test.info().annotations.push({
+    type: 'latency (hosted write)',
+    description:
+      `append→index ${timing(onMap).appendToIndex} ms; ` +
+      `index→Activity ${timing(onActivity).indexToView} ms; ` +
+      `index→Atlas ${timing(onMap).indexToView} ms`,
+  });
+  return onMap;
+}
+
+test.describe('a write from another HTTP session, on one hosted server', () => {
+  test('reaches Activity and the open Atlas with its author, a new linked note and then a line', async ({
+    context,
+  }) => {
+    await HostedMemory.run('hosted-arrives', async (memory) => {
+      const views = await memory.openViews(context, memory.aliceByWire());
+      await expect(writes(views.activity.page)).toHaveCount(2);
+      // Evidence is what the writer was served before it wrote.
+      await memory.call('read', { vault: VAULT, note: 'sources/vendor-call.md' });
+      await atRest(memory, views.atlas);
+
+      const linked = { text: LINKED_TEXT, row: LINKED_ROW };
+      await watchFor(views, linked);
+      const first = await memory.append(LINKED);
+      expect(verdict(await arrived(memory, views, first, linked))).toBe('arrived');
+
+      // Activity: who wrote it, for whom, where, and the line. The rows that were there stay.
+      await expect(writes(views.activity.page)).toHaveCount(3);
+      const row = views.activity.page.getByRole('article', {
+        name: `${AGENT} wrote to ${LINKED.note}`,
+      });
+      await expect(row).toContainText('for alice');
+      await expect(row).toContainText(VAULT);
+      await expect(row).toContainText(LINKED_TEXT);
+      // It is the author the vault's own files name, through the credential, not the client.
+      const listed = (await memory.activity()).find((write) => write.write_id === first.write);
+      expect(listed?.author).toMatchObject({
+        actor: AGENT,
+        chain: CHAIN,
+        identity_trust: 'credential',
+      });
+      const onDisk = noteLines(memory.root, VAULT, LINKED.note).filter((line) =>
+        line.includes(LINKED_TEXT),
+      );
+      expect(onDisk).toHaveLength(1);
+      const stamp = stampOf(onDisk[0] ?? '');
+      expect(stamp).toMatchObject({ name: 'alice-assistant', id: listed?.author.id });
+      expect(authorRecord(memory.root, VAULT, stamp?.id ?? '')).toMatchObject({
+        identity_trust: 'credential',
+      });
+
+      // The map: one more note, its link, and a growth mark that names the writer.
+      const map = tree(views.atlas.page);
+      await expect(map.getByRole('treeitem', { name: `${VAULT}, 3 notes` })).toBeVisible();
+      const { growth } = await views.atlas.read(first.answeredAt - 1000);
+      expect(growth[0]?.text).toContain(AGENT);
+      expect(growth[0]?.text).toContain('+1 note');
+      expect(growth[0]?.text).toMatch(/\+\d+ links?/);
+      await map.getByRole('treeitem', { name: LINKED_ROW }).click();
+      await expect(map.getByRole('treeitem', { name: LINKED_ROW })).toHaveAccessibleDescription(
+        `Cites a source. relates_to ${EXISTING.title}.`,
+      );
+      // The canvas paints the note by name once its growth is over, so it holds the note
+      // itself and not only the animation of its coming.
+      await atRest(memory, views.atlas);
+      const painted = Date.now();
+      await views.atlas.page.getByRole('button', { name: 'Zoom in' }).click();
+      await expect
+        .poll(async () => Object.keys((await views.atlas.read(painted)).words))
+        .toContain(LINKED.title);
+
+      // Then a line on a note that was there all along.
+      await expect(map.getByRole('treeitem', { name: `${EXISTING.title}, 1 line` })).toBeVisible();
+      const line = { text: LINE.text, row: LINE_ROW };
+      const expected_checksum = await memory.checksum(EXISTING.note);
+      await atRest(memory, views.atlas);
+      await watchFor(views, line);
+      const second = await memory.append({
+        note: EXISTING.note,
+        expected_checksum,
+        observations: [LINE],
+      });
+      expect(verdict(await arrived(memory, views, second, line))).toBe('arrived');
+      await expect(writes(views.activity.page)).toHaveCount(4);
+      await expect(
+        views.activity.page.getByRole('article', { name: `${AGENT} wrote to ${EXISTING.note}` }),
+      ).toContainText(LINE.text);
+      // No note and no link came with it, and the map does not say that one did.
+      await expect(map.getByRole('treeitem', { name: `${VAULT}, 3 notes` })).toBeVisible();
+      expect((await views.atlas.read(second.answeredAt - 1000)).growth).toEqual([]);
+
+      views.stayed();
+      // Every route the two views called is served. `links` is asked for a new line's
+      // evidence until the index has it, and says so with a 404 meanwhile.
+      const refused = views.routes().filter((route) => !route.endsWith(' 200'));
+      expect(refused.filter((route) => route !== 'POST /api/links 404')).toEqual([]);
+      test.info().annotations.push({ type: 'routes', description: views.routes().join('; ') });
+    });
+  });
+
+  test('a missing animation and missing data are told apart', async ({ context }) => {
+    await HostedMemory.run('hosted-apart', async (memory) => {
+      // The event arrives and is painted, but the map cannot read the graph again.
+      const views = await memory.openViews(context, memory.aliceByWire());
+      const { atlas } = views;
+      await atRest(memory, atlas);
+      let withheld = 0;
+      await atlas.page.route(/\/api\/graph/, async (route) => {
+        await route.abort();
+        withheld += 1;
+      });
+      await watchFor(views, { text: LINKED_TEXT, row: LINKED_ROW });
+      const first = await memory.append(LINKED);
+      const indexed = await memory.indexedAt(first);
+      await expect.poll(() => pulsedAt(atlas, first), SHOWN).not.toBeNull();
+      await expect.poll(() => withheld, SHOWN).toBeGreaterThan(0);
+      const painted: Sighting = {
+        answered: first.answeredAt,
+        indexed,
+        shown: await atlas.seenAt(LINKED_ROW),
+        animated: await pulsedAt(atlas, first),
+      };
+      expect(verdict(painted)).toBe('data missing');
+      // Activity reads another route, and has it.
+      await expect.poll(() => views.activity.seenAt(LINKED_TEXT), SHOWN).not.toBeNull();
+      // A later reading after the same write brings the note by itself.
+      await atlas.page.unroute(/\/api\/graph/);
+      await expect.poll(() => atlas.seenAt(LINKED_ROW), SHOWN).not.toBeNull();
+
+      // The other way round: with Live firing off, a line joins its note and nothing moves.
+      const toggle = atlas.page.getByRole('button', { name: 'Live firing', exact: true });
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+      const expected_checksum = await memory.checksum(EXISTING.note);
+      await atRest(memory, atlas);
+      const line = { text: LINE.text, row: LINE_ROW };
+      await watchFor(views, line);
+      const second = await memory.append({
+        note: EXISTING.note,
+        expected_checksum,
+        observations: [LINE],
+      });
+      expect(verdict(await arrived(memory, views, second, line))).toBe('animation missing');
+      // The event did come; a pulse would have been painted well within this second.
+      expect(await deliveredAt(atlas, second)).not.toBeNull();
+      await atlas.page.waitForTimeout(1000);
+      const after = await atlas.read(second.answeredAt - 1000);
+      expect([after.pulses, after.growth]).toEqual([[], []]);
+      views.stayed();
+    });
+  });
+
+  test('made while the connection was lost arrives once, however often it is delivered', async ({
+    context,
+  }) => {
+    await HostedMemory.run('hosted-reconnect', async (memory) => {
+      const views = await memory.openViews(context, memory.aliceByWire());
+      const { activity, atlas } = views;
+      const lost = (page: typeof atlas.page) =>
+        page.getByRole('alert').filter({ hasText: 'Live connection lost' });
+      const map = tree(atlas.page);
+      await openDrawer(atlas.page);
+      await openDrawer(activity.page);
+      await atRest(memory, atlas);
+      await watchFor(views, { text: LINKED_TEXT, row: LINKED_ROW });
+
+      memory.wire.cut();
+      await expect(lost(atlas.page)).toBeVisible(SHOWN);
+      await expect(lost(activity.page)).toBeVisible(SHOWN);
+      const written = await memory.append(LINKED);
+      await memory.indexedAt(written);
+      // The server has it. Neither view can, and neither lost what it showed.
+      await expect(map.getByRole('treeitem', { name: `${VAULT}, 2 notes` })).toBeVisible();
+      await expect(writes(activity.page)).toHaveCount(2);
+      expect([await atlas.seenAt(LINKED_ROW), await activity.seenAt(LINKED_TEXT)]).toEqual([
+        null,
+        null,
+      ]);
+
+      // The stream comes back by itself and goes on where it stopped.
+      memory.wire.mend();
+      await expect.poll(() => atlas.seenAt(LINKED_ROW), SHOWN).not.toBeNull();
+      await expect.poll(() => activity.seenAt(LINKED_TEXT), SHOWN).not.toBeNull();
+      await expect(lost(atlas.page)).toBeHidden(SHOWN);
+      expect(await pulsedAt(atlas, written)).not.toBeNull();
+      await expect(appendSteps(atlas.page)).toHaveCount(1);
+      await atRest(memory, atlas);
+
+      // Cut again, and reconnected with a place in the stream from before the write: the
+      // server sends the write a second time.
+      const { frames } = await atlas.read();
+      const event = frames.find(({ data }) => data.includes(written.lines[0] ?? '-'));
+      const [epoch = '', seq = ''] = event?.id.split('-') ?? [];
+      const before = `${epoch}-${Number(seq) - 1}`;
+      await atlas.page.route(/\/api\/events/, (route) =>
+        route.continue({ headers: { ...route.request().headers(), 'last-event-id': before } }),
+      );
+      const again = Date.now();
+      memory.wire.cut();
+      await expect(lost(atlas.page)).toBeVisible(SHOWN);
+      memory.wire.mend();
+      const copies = async () =>
+        (await atlas.read()).frames.filter(({ id }) => id === event?.id).length;
+      await expect.poll(copies, SHOWN).toBe(2);
+      await atlas.page.unroute(/\/api\/events/);
+
+      // And a third time in the history that Try again loads.
+      memory.wire.cut();
+      await expect(lost(atlas.page)).toBeVisible(SHOWN);
+      const history = atlas.page.waitForResponse(
+        (response) => new URL(response.url()).pathname === '/api/trace' && response.ok(),
+      );
+      // Asked for while the wire is still cut, so that no reconnect by itself comes first.
+      await atlas.page.getByRole('button', { name: 'Try again' }).click();
+      memory.wire.mend();
+      expect(await (await history).text()).toContain(written.lines[0]);
+      await expect(lost(atlas.page)).toBeHidden(SHOWN);
+
+      // Once in every place it shows, painted once, and written once.
+      await atlas.page.waitForTimeout(1000);
+      const repeats = await atlas.read(again);
+      expect([repeats.pulses, repeats.growth]).toEqual([[], []]);
+      await expect(appendSteps(atlas.page)).toHaveCount(1);
+      await expect(map.getByRole('treeitem', { name: LINKED_ROW })).toHaveCount(1);
+      await expect(map.getByRole('treeitem', { name: `${VAULT}, 3 notes` })).toBeVisible();
+      await expect(writes(activity.page)).toHaveCount(3);
+      expect(await memory.activity()).toHaveLength(3);
+      views.stayed();
+    });
+  });
+
+  test('is replayed from the trace without another call or another record', async ({ context }) => {
+    await HostedMemory.run('hosted-replay', async (memory) => {
+      const views = await memory.openViews(context, memory.aliceByWire());
+      const { atlas } = views;
+      const linked = { text: LINKED_TEXT, row: LINKED_ROW };
+      await atRest(memory, atlas);
+      await watchFor(views, linked);
+      const written = await memory.append(LINKED);
+      await arrived(memory, views, written, linked);
+      await openDrawer(atlas.page);
+      await expect(appendSteps(atlas.page)).toHaveCount(1);
+      // The page asks for the write's evidence, and those calls are over too.
+      await atRest(memory, atlas);
+
+      const state = async () => ({
+        files: vaultDigest(memory.root),
+        log: writeLog(memory.root, VAULT),
+        activity: await memory.activity(),
+        calls: await memory.calls(),
+      });
+      const before = await state();
+      expect(before.log.filter(({ note }) => note === LINKED.note)).toHaveLength(1);
+      const asked = new Set<string>();
+      atlas.page.on('request', (request) => {
+        const { pathname } = new URL(request.url());
+        // The map's own reading of the repositories, on its schedule after a write.
+        if (request.method() !== 'GET' && pathname !== '/api/status') asked.add(pathname);
+      });
+
+      const drawer = atlas.page.locator('[data-trace-drawer]');
+      for (let i = 0; i < 2; i += 1) {
+        const started = Date.now();
+        await atlas.page.getByRole('button', { name: 'Replay this session' }).click();
+        await expect(drawer).toContainText('Replaying');
+        await expect(drawer).not.toContainText('Replaying', SHOWN);
+        // It did replay the write: the map painted its pulse again, and no growth.
+        const { pulses, growth } = await atlas.read(started);
+        expect(pulses.length).toBeGreaterThan(0);
+        expect(growth).toEqual([]);
+        await expect(appendSteps(atlas.page)).toHaveCount(1);
+      }
+      // Reading the kept events again from the server is a replay as well.
+      for (let i = 0; i < 2; i += 1) {
+        const { status, body } = await memory.alice.get('trace');
+        expect(status).toBe(200);
+        expect(JSON.stringify(body)).toContain(written.lines[0]);
+      }
+
+      expect([...asked]).toEqual([]);
+      expect(await state()).toEqual(before);
+      await expect(writes(views.activity.page)).toHaveCount(3);
+      views.stayed();
+    });
+  });
+
+  test('reaches the open views after a restart whose index starts from nothing', async ({
+    context,
+  }) => {
+    await HostedMemory.run(
+      'hosted-cold',
+      async (memory) => {
+        const views = await memory.openViews(context, memory.aliceByWire());
+        const { activity, atlas } = views;
+        await openDrawer(atlas.page);
+        // A call the stream delivers gives the page its place in the old index.
+        await memory.call('read', { vault: VAULT, note: EXISTING.note });
+        await expect.poll(async () => (await atlas.read()).frames.length, SHOWN).toBe(1);
+        await atRest(memory, atlas);
+        await watchFor(views, { text: LINKED_TEXT, row: LINKED_ROW });
+        const files = vaultDigest(memory.root);
+
+        memory.wire.cut();
+        const startedAt = await memory.restartCold();
+        const written = await memory.append(LINKED);
+        memory.wire.mend(memory.alice.origin);
+        const seen = await arrived(memory, views, written, { text: LINKED_TEXT, row: LINKED_ROW });
+        test.info().annotations.push({
+          type: 'cold index (1,200 notes)',
+          description:
+            `start→append answered ${written.answeredAt - startedAt} ms; ` +
+            `start→index has it ${(seen.indexed ?? NaN) - startedAt} ms`,
+        });
+
+        // The old stream's place means nothing in the new index: the page is told, and says
+        // nothing twice. The writes from before the restart are still listed.
+        expect((await atlas.read()).frames.map(({ event }) => event)).toContain('reset');
+        await expect(appendSteps(atlas.page)).toHaveCount(1);
+        await expect(writes(activity.page)).toHaveCount(3);
+        const map = tree(atlas.page);
+        await expect(map.getByRole('treeitem', { name: `${VAULT}, 3 notes` })).toBeVisible();
+        await expect(
+          map.getByRole('treeitem', { name: 'team/platform, 1,200 notes' }),
+        ).toBeVisible();
+        // Building it again changed no file that was there.
+        expect(vaultDigest(memory.root)).toMatchObject(files);
+        views.stayed();
+      },
+      ATLAS_NOTES,
+    );
+  });
+
+  test('stays out of the views of a person who cannot read its vault', async ({
+    browser,
+    context,
+  }) => {
+    await HostedMemory.run('hosted-access', async (memory) => {
+      const bobs = await newContext(browser, {});
+      try {
+        const alice = await memory.openViews(context, memory.aliceByWire());
+        const bob = await memory.openViews(bobs, memory.bob, { expand: ['org'] });
+        const answers = [recordApi(bob.activity.page), recordApi(bob.atlas.page)];
+        await expect(writes(bob.activity.page)).toHaveCount(1);
+        await atRest(memory, alice.atlas);
+
+        const linked = { text: LINKED_TEXT, row: LINKED_ROW };
+        await watchFor(alice, linked);
+        const hidden = await memory.append(LINKED);
+        // Alice's open views have it. Bob's look again, as a window does that comes back.
+        expect(verdict(await arrived(memory, alice, hidden, linked))).toBe('arrived');
+        const look = () =>
+          Promise.all(
+            [
+              [bob.activity.page, '/api/activity'] as const,
+              [bob.atlas.page, '/api/graph'] as const,
+            ].map(async ([page, route]) => {
+              const read = page.waitForResponse((r) => new URL(r.url()).pathname === route);
+              await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+              await (await read).finished();
+            }),
+          );
+        await look();
+        await expect(writes(bob.activity.page)).toHaveCount(1);
+
+        // The same assistant writes where Bob may read: his views show that, and its author.
+        const text = 'The larkspur train leaves at noon';
+        const shared = await memory.append({
+          vault: 'org',
+          note: 'handbook/train-times.md',
+          title: 'Train times',
+          observations: [{ ...LINE, text }],
+        });
+        await memory.indexedAt(shared, memory.bob);
+        await look();
+        await expect(writes(bob.activity.page)).toHaveCount(2);
+        const row = bob.activity.page.getByRole('article', {
+          name: `${AGENT} wrote to handbook/train-times.md`,
+        });
+        await expect(row).toContainText(text);
+        const map = tree(bob.atlas.page);
+        await expect(map.getByRole('treeitem', { name: 'org, 4 notes' })).toBeVisible();
+
+        // Nothing of the first write is anywhere he can see it: the page, what the canvas
+        // painted, what the server answered, the live events or the activity route.
+        for (const { page } of [bob.activity, bob.atlas]) {
+          await expect(page.locator('body')).not.toContainText(/larkfeather|Renewal|renewals/);
+          await expect(page.locator('body')).not.toContainText(VAULT);
+        }
+        const { words, frames, pulses } = await bob.atlas.read();
+        expect(Object.keys(words)).toContain('org');
+        expect(Object.keys(words).join('\n')).not.toMatch(/Renewal|person\/alice/);
+        const received = (await Promise.all(answers.map((each) => each.answers()))).flat();
+        expect(received.map(({ body }) => body).join('\n')).toContain(text);
+        for (const { url, body } of received) {
+          expect(body, url).not.toMatch(/larkfeather|renewals|person\/alice/i);
+        }
+        // Alice's assistant is not his: its calls are no live events of his, wherever it writes.
+        expect([frames, (await bob.activity.read()).frames, pulses]).toEqual([[], [], []]);
+        expect((await memory.activity(memory.bob)).map(({ note }) => note)).not.toContain(
+          LINKED.note,
+        );
+        for (const route of ['activity', 'graph']) {
+          const { status } = await memory.bob.get(route, { vault: VAULT });
+          expect(status, route).toBe(404);
+        }
+        // A link to the note leads him to nothing.
+        const linkedPage = await bobs.newPage();
+        const query = new URLSearchParams({ vault: VAULT, note: LINKED.note });
+        await open(linkedPage, memory.bob, `/atlas?${query.toString()}`);
+        await expect(tree(linkedPage).getByRole('treeitem', { name: /^org, / })).toBeVisible();
+        await expect(linkedPage.locator('body')).not.toContainText(LINKED.title);
+        alice.stayed();
+        bob.stayed();
+      } finally {
+        await bobs.close();
+      }
+    });
+  });
+});
