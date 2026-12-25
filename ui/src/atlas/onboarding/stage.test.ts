@@ -103,9 +103,13 @@ describe('stageOf', () => {
     expect(stage(some, { write })).toEqual({ kind: 'shown' });
   });
 
-  it('names filters only when there is a note for them to hide', () => {
+  it('names filters before an empty map, and a write or a failure before the filters', () => {
     expect(stage(some, { filteredOut: true })).toEqual({ kind: 'filtered', by: 'filters' });
-    expect(stage(none, { filteredOut: true })).toEqual({ kind: 'empty', cut: false });
+    expect(stage(none, { filteredOut: true })).toEqual({ kind: 'filtered', by: 'filters' });
+    const write = { vault: 'org', note: 'a.md' };
+    expect(stage(none, { filteredOut: true, write })).toEqual({ kind: 'first-write', write });
+    const error = new ApiError(500, 'internal', 'Broken');
+    expect(stage({ ...none, error }, { filteredOut: true })).toEqual({ kind: 'failed', error });
   });
 
   it('believes a listing that is ahead of the overview', () => {

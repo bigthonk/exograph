@@ -20,13 +20,14 @@ smaller host, with the real store and canvas.
 - **The steps are for a new memory alone**: the server has counted no note, source, unreadable
   file or repository (`bare` in `code/repositories.ts`). With any of those, or while the count
   is not known, the smaller box `NoNotes` stays, which leads to Search and leaves the
-  repositories in reach. Once the steps have begun they stay in charge, so a count that is
-  ahead of the map is not taken for a source.
-- **Filters and past dates** have this panel on every memory, without the steps.
+  repositories in reach. It also takes over when something is counted that stays off the map
+  for 3 seconds, such as an imported source, unless the write of a first note was seen.
+- **Filters and past dates** have this panel on every memory, without the steps, and also
+  when the map is empty anyway.
 - **A failure** with no note on the map is told here and not in the page's banner. An index
   that cannot answer yet keeps the banner, which has the server's own words.
-- **The first note** is selected once it is drawn, unless the person has chosen something else
-  meanwhile. Below 768 px it is not, because its panel would cover the map.
+- **The first note** is selected once it is drawn, unless the person has gone to something else
+  meanwhile, or their filters hide it. Below 768 px it is not, because its panel would cover the map.
 - **The focus** goes to the page's heading when the panel goes with the focus in it.
 - **Not passed**: `stream`, the live stream's status, which stays inside `LiveHost`. So the
   panel cannot say that live updates have stopped.
@@ -43,7 +44,7 @@ server.
 | `denied`       | The session reads no vault, or the server answered 401, 403 or `not_found`                | Try again, if the server refused  |
 | `disconnected` | No answer came                                                                            | Try again                         |
 | `failed`       | Any other failure. A busy server's wait is kept                                           | Try again                         |
-| `filtered`     | Filters hide every note, or the map shows a past date without one                         | Clear filters, or Back to now     |
+| `filtered`     | Filters hide every note or are on over an empty map, or a past date has none              | Clear filters, or Back to now     |
 | `empty`        | The server answered, at Now, that no readable vault has a note                            | The prompt, the place, a sample   |
 | `first-write`  | The live stream delivered a write into a readable vault, and the map does not have it yet | Check again                       |
 | `shown`        | A note is on the map                                                                      | Nothing: the panel is not mounted |

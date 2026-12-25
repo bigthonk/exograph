@@ -33,10 +33,14 @@ const EMPTY = 'No notes on the map yet';
 /** Words that ask for a first note: they are for an empty memory alone. */
 const SEEDING = /Ask your assistant to save one|Copy prompt|See a sample decision|first one/;
 
+interface Place {
+  vault: string;
+  note: string;
+}
 interface Line {
   provenance: string;
   author: { chain: string[] };
-  loc: { line_id: string; lines: [number, number] };
+  loc: Place & { line_id: string; lines: [number, number] };
 }
 interface Read {
   loc: { checksum: string };
@@ -44,7 +48,7 @@ interface Read {
   text: string;
 }
 interface Hit {
-  loc: { note: string; line_id: string };
+  loc: Place & { line_id: string };
   superseded_by?: Array<{ line_id: string }>;
 }
 
@@ -67,17 +71,21 @@ async function record(client: StdioAgent) {
 }
 
 /** `read` in detail, once the server has the note. */
-async function readBack(client: StdioAgent, lines: number): Promise<Read> {
+async function readBack(client: StdioAgent, lines: number, at: Place = AT): Promise<Read> {
   let note: Read | undefined;
   await expect(async () => {
-    note = await calls<Read>(client, 'read', { ...AT, verbosity: 'detailed' });
+    note = await calls<Read>(client, 'read', {
+      vault: at.vault,
+      note: at.note,
+      verbosity: 'detailed',
+    });
     expect(note.lines).toHaveLength(lines);
   }).toPass(SHOWN);
   if (!note) throw new Error('the note was never read');
   return note;
 }
 
-/** The guide's second message: Friday replaces Thursday in the same note. */
+/** The guide's second message: Friday replaces Thursday in the same note. Both are read back. */
 async function correct(client: StdioAgent) {
   const { loc, lines } = await readBack(client, 1);
   const [thursday] = lines;
@@ -92,24 +100,32 @@ async function correct(client: StdioAgent) {
       },
     ],
   });
+  const { text } = await readBack(client, 2);
+  expect(text).toContain(THURSDAY);
+  expect(text).toContain(FRIDAY);
 }
 
-/** The guide's question, by the two calls it names; what the answers alone support. */
+/**
+ * The guide's question, by the two calls it names. It is told a word to search for and no
+ * place: the note, the lines and what they say all come from the answers.
+ */
 async function recall(client: StdioAgent) {
-  const { lines, text } = await readBack(client, 2);
-  const [old, current] = lines;
-  let hits: Hit[] = [];
+  let old: Hit | undefined;
   await expect(async () => {
-    ({ hits } = await calls<{ hits: Hit[] }>(client, 'search', {
+    const { hits } = await calls<{ hits: Hit[] }>(client, 'search', {
       scope: ['notes'],
       query: 'Kestrel',
-    }));
-    const first = hits.find((hit) => hit.loc.line_id === old?.loc.line_id);
-    expect(first?.superseded_by?.[0]?.line_id).toBe(current?.loc.line_id);
+    });
+    old = hits.find((hit) => hit.superseded_by?.length);
+    expect(old).toBeDefined();
   }).toPass(SHOWN);
+  if (!old) throw new Error('no replaced line was found');
+  const { lines, text } = await readBack(client, 2, old.loc);
+  expect(old.loc.line_id).toBe(lines[0]?.loc.line_id);
+  expect(old.superseded_by?.[0]?.line_id).toBe(lines[1]?.loc.line_id);
   const file = text.split('\n');
   return lines.map(({ loc, provenance, author }) => ({
-    cites: `${VAULT}/${NOTE}:${String(loc.lines[0])}`,
+    cites: `${loc.vault}/${loc.note}:${String(loc.lines[0])}`,
     says: /(Thursday|Friday) \d{4}-\d\d-\d\d/.exec(file[loc.lines[0] - 1] ?? '')?.[0],
     provenance,
     chain: author.chain,
@@ -208,6 +224,7 @@ test.describe('the published quickstart, from an empty root', () => {
           /Claude Code\s+registered \(user scope\)/,
         );
         expect(profile.type(command('claude mcp get'))).toContain(profile.sample);
+        expect(profile.registered()).toEqual(profile.expected());
       });
 
       client = await splits.time('record', 'simulated client', async () => {
@@ -321,6 +338,8 @@ for (const [device, viewport] of [
         await splits.time('record, until it is on the map', 'simulated client', async () => {
           await record(agent);
           await expect(panel(page)).toHaveCount(0, SHOWN);
+          // Drawn, and not only counted: there is a note to show the growth of.
+          await expect(page.getByRole('button', { name: 'Preview growth' })).toBeEnabled(SHOWN);
         });
         // The note is on the map, and the focus went on.
         await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeFocused();
@@ -328,7 +347,6 @@ for (const [device, viewport] of [
         const beside = page.getByRole('complementary', { name: 'Kestrel' });
         if (viewport.width < 768) {
           // Nothing covers the map until the person chooses the note, here in the tree.
-          await expect(page.getByRole('button', { name: 'Preview growth' })).toBeEnabled(SHOWN);
           await expect(beside).toHaveCount(0);
           await page.screenshot({ path: info.outputPath('first-note.png') });
           await tabTo(page, page.getByRole('button', { name: 'Vaults' }));

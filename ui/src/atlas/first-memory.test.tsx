@@ -44,6 +44,19 @@ function open(
   return { client, router: renderApp(client, path) };
 }
 
+/** Makes `status` count what `notes` gives; resolves when an answer with `n` was given. */
+function counting(client: ReturnType<typeof graphClient>, notes: () => number) {
+  const call = client.call.bind(client);
+  const given: number[] = [];
+  client.call = ((tool: string, ...rest: [never]) => {
+    if (tool !== 'status') return call(tool as never, ...rest);
+    given.push(notes());
+    return Promise.resolve({ ...NOTHING, vault: { ...NOTHING.vault, notes: notes() } });
+  }) as typeof client.call;
+  return (n: number) => waitFor(() => expect(given).toContain(n), { timeout: 5000 });
+}
+const pause = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
+
 describe('a memory with nothing in it', () => {
   it('has the steps behind Open Atlas, and the first note takes their place', async () => {
     const user = userEvent.setup();
@@ -125,9 +138,112 @@ describe('a memory with nothing in it', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
     );
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await pause(50);
     expect(router.state.location.search).toBe('');
   });
+
+  it('stays where the person went while the first note was being listed', async () => {
+    const memory = new LocalMemory();
+    let list = () => {};
+    const listed = new Promise<void>((resolve) => {
+      list = resolve;
+    });
+    const { client, router } = open('/atlas?live=1', async (query) => {
+      const answer = await memory.graph(query);
+      if (query.vault === 'person/alice') await listed;
+      return answer;
+    });
+    await screen.findByRole('heading', { name: STEPS });
+    act(() => {
+      memory.save();
+    });
+    await waitFor(() => expect(client.graphCalls).toContainEqual({ vault: 'person/alice' }), {
+      timeout: 5000,
+    });
+    await userEvent.click(within(screen.getByRole('tree')).getByText('org'));
+    expect(new URLSearchParams(router.state.location.search).get('vault')).toBe('org');
+    await act(async () => {
+      list();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
+    );
+    expect(new URLSearchParams(router.state.location.search).get('vault')).toBe('org');
+    expect(new URLSearchParams(router.state.location.search).has('note')).toBe(false);
+  });
+
+  it('asks for no note with a filter on, and leaves a first note that it hides', async () => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    const { router } = open('/atlas?live=1', memory.graph);
+    await screen.findByRole('heading', { name: STEPS });
+    const filters = screen.getByRole('region', { name: 'Atlas filters' });
+    await user.click(within(filters).getByRole('checkbox', { name: 'Drifted code anchors' }));
+    expect(screen.getByRole('heading', { name: 'No notes match these filters' })).toBeVisible();
+    expect(document.body).not.toHaveTextContent(SEEDING);
+    act(() => {
+      memory.save();
+    });
+    // Its write is told of all the same.
+    expect(await screen.findByRole('heading', { name: 'Saved in person/alice' })).toBeVisible();
+    expect(
+      await screen.findByRole(
+        'heading',
+        { name: 'No notes match these filters' },
+        { timeout: 5000 },
+      ),
+    ).toBeVisible();
+    await pause(50);
+    expect(router.state.location.search).toBe('?live=1');
+    await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Clear filters' }));
+    expect(panel()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled();
+  });
+
+  it('leads to Search once sources were brought in while the page was open', async () => {
+    const user = userEvent.setup();
+    let sources = 0;
+    const { client } = open('/atlas?live=1', () => Promise.resolve(EMPTY));
+    const counted = counting(client, () => sources);
+    await screen.findByRole('heading', { name: STEPS });
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    sources = 1;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    // Not at once: it may be the first note, which the map does not have yet.
+    await counted(1);
+    await pause(300);
+    expect(kind()).toBe('empty');
+    expect(
+      await screen.findByRole(
+        'heading',
+        { name: '1 note in sources/ is ready to search.' },
+        { timeout: 6000 },
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open Search' })).toBeVisible();
+    expect(panel()).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Atlas' })).toHaveFocus();
+  }, 10_000);
+
+  it('never takes a first note that is late on the map for a source', async () => {
+    let notes = 0;
+    const { client } = open('/atlas?live=1', () => Promise.resolve(EMPTY));
+    const counted = counting(client, () => notes);
+    await screen.findByRole('heading', { name: STEPS });
+    notes = 1;
+    act(() => {
+      publishLiveEvent(WRITTEN);
+      publishMemoryChange('write');
+    });
+    await counted(1);
+    // Longer than something that is only counted is waited for.
+    await pause(3500);
+    expect(screen.getByRole('heading', { name: 'Saved in person/alice' })).toBeVisible();
+    expect(screen.queryByText(/ready to search/)).toBeNull();
+  }, 10_000);
 
   it('tells of a failure in one place, and recovers from there', async () => {
     const user = userEvent.setup();
@@ -165,17 +281,39 @@ describe('a memory that was there before', () => {
     await waitFor(() =>
       expect(client.calls).toContainEqual({ tool: 'status', args: { verbosity: 'detailed' } }),
     );
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await pause(50);
     expect(panel()).toBeNull();
     expect(document.body).not.toHaveTextContent(SEEDING);
   });
 
-  it('is not taken for a new one when the server cannot count, or left some of it out', async () => {
+  it('is not asked for a note under a filter either, and has its own words without', async () => {
+    const user = userEvent.setup();
+    const status = { ...NOTHING, vault: { ...NOTHING.vault, notes: 3 } };
+    open('/atlas?live=1', () => Promise.resolve(EMPTY), status);
+    const words = '3 notes in sources/ are ready to search.';
+    expect(await screen.findByRole('heading', { name: words })).toBeVisible();
+    const filters = screen.getByRole('region', { name: 'Atlas filters' });
+    await user.click(within(filters).getByRole('checkbox', { name: 'Drifted code anchors' }));
+    expect(screen.getByRole('heading', { name: 'No notes match these filters' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
+    await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByRole('heading', { name: words })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Atlas' })).toHaveFocus();
+  });
+
+  it('is not taken for a new one when the server left some of it out', async () => {
+    open('/atlas?live=1', () => Promise.resolve({ ...EMPTY, cut: true }));
+    expect(await screen.findByRole('heading', { name: 'No notes on the map yet.' })).toBeVisible();
+    await pause(100);
+    expect(panel()).toBeNull();
+  });
+
+  it('is not taken for a new one when the server cannot count', async () => {
     const client = graphClient({ answer: () => EMPTY, session: SESSION });
     vi.spyOn(client, 'call').mockRejectedValue(new ApiError(500, 'internal', 'Broken'));
     renderApp(client, '/atlas?live=1');
     expect(await screen.findByRole('heading', { name: 'No notes on the map yet.' })).toBeVisible();
-    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await pause(50);
     expect(panel()).toBeNull();
   });
 

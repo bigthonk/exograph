@@ -75,7 +75,7 @@ export function stageOf({
   /** The vaults the session reads. */
   readable: readonly string[];
   snapshot: AtlasSnapshot;
-  /** The filters hide every note on the map (`hidesEveryNote`). */
+  /** The filters hide every note on the map (`hidesEveryNote`), or are on over an empty one. */
   filteredOut: boolean;
   write: FirstWrite | null;
 }): Stage {
@@ -92,6 +92,8 @@ export function stageOf({
   }
   if (asOf !== null) return { kind: 'filtered', by: 'date' };
   if (write) return { kind: 'first-write', write };
+  // With filters on, the way back comes first: an empty map is told of without them.
+  if (filteredOut) return { kind: 'filtered', by: 'filters' };
   return { kind: 'empty', cut: overview.cut };
 }
 

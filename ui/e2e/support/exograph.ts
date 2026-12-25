@@ -441,12 +441,17 @@ export class StdioAgent {
     });
   }
 
-  static async start(root: string, as: string, forChain: string): Promise<StdioAgent> {
-    const child = track(
-      spawn(binary(), ['serve', '--root', root, '--as', as, '--for', forChain], {
-        stdio: ['pipe', 'pipe', 'ignore'],
-      }),
-    );
+  static start(root: string, as: string, forChain: string): Promise<StdioAgent> {
+    return StdioAgent.launch(binary(), ['serve', '--root', root, '--as', as, '--for', forChain]);
+  }
+
+  /** Starts a server as a client's registration has it, in `env` when given. */
+  static async launch(
+    command: string,
+    args: string[],
+    env: Record<string, string | undefined> = process.env,
+  ): Promise<StdioAgent> {
+    const child = track(spawn(command, args, { env, stdio: ['pipe', 'pipe', 'ignore'] }));
     const agent = new StdioAgent(child);
     try {
       await agent.request('initialize', {

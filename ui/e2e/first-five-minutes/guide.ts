@@ -42,7 +42,8 @@ export function command(part: string): string {
 const CLAUDE = `#!/bin/sh
 [ "$1" = mcp ] || exit 64
 case "$2" in
-  get) [ -f "$HOME/registration" ] || { echo "No MCP server named $3" >&2; exit 1; }
+  get) grep -qx -- "$3" "$HOME/registration" 2>/dev/null ||
+         { echo "No MCP server named $3" >&2; exit 1; }
        cat "$HOME/registration" ;;
   add) printf '%s\\n' "$@" > "$HOME/registration" ;;
   *) exit 64 ;;
@@ -62,41 +63,48 @@ export class Profile {
     writeFileSync(join(bin, 'claude'), CLAUDE, { mode: 0o700 });
   }
 
+  /** What this shell passes on: the profile's own folders, and nothing of the person's. */
+  private env(): Record<string, string> {
+    return {
+      HOME: this.home,
+      TMPDIR: join(this.home, 'tmp'),
+      PATH: `${join(this.home, 'bin')}:/usr/bin:/bin`,
+      exo: realpathSync(binary()),
+      sample: this.sample,
+    };
+  }
+
   /** Runs a command of the guide as it is printed, and gives what it wrote to the terminal. */
   type(line: string): string {
     return execFileSync('/bin/sh', ['-c', `exec 2>&1; ${line}`], {
       cwd: this.home,
       encoding: 'utf8',
       timeout: 60_000,
-      env: {
-        HOME: this.home,
-        TMPDIR: join(this.home, 'tmp'),
-        PATH: `${join(this.home, 'bin')}:/usr/bin:/bin`,
-        exo: realpathSync(binary()),
-        sample: this.sample,
-      },
+      env: this.env(),
     });
   }
 
-  /** What `init` registered: the arguments after `claude mcp add … exograph --`. */
+  /** The whole of what `init` registered, as Claude Code's command line was given it. */
   registered(): string[] {
-    const args = readFileSync(join(this.home, 'registration'), 'utf8').trimEnd().split('\n');
-    return args.slice(args.indexOf('--') + 1);
+    return readFileSync(join(this.home, 'registration'), 'utf8').trimEnd().split('\n');
+  }
+
+  /** What it has to be: the name the guide looks up, for every project, on this sample. */
+  expected(): string[] {
+    return [
+      ...['mcp', 'add', '--scope', 'user', 'exograph', '--', realpathSync(binary()), 'serve'],
+      ...['--root', this.sample, '--as', 'agent:claude-code', '--for', 'person:alice'],
+    ];
   }
 
   /**
-   * A new chat: a process of its own, started from the registration as the client would.
-   * The model is not there. The journey makes the tool calls the prompts ask for.
+   * A new chat: a process of its own, started from the registration as the client would, in
+   * this profile. The model is not there. The journey makes the tool calls the prompts ask for.
    */
   startClient(): Promise<StdioAgent> {
-    const [exe, serve, ...rest] = this.registered();
-    const [root, as, chain] = ['--root', '--as', '--for'].map(
-      (flag) => rest[rest.indexOf(flag) + 1],
-    );
-    if (exe !== realpathSync(binary()) || serve !== 'serve' || !root || !as || !chain) {
-      throw new Error('the registration does not start this build');
-    }
-    return StdioAgent.start(root, as, chain);
+    const all = this.registered();
+    const [command = '', ...args] = all.slice(all.indexOf('--') + 1);
+    return StdioAgent.launch(command, args, this.env());
   }
 
   remove(): void {
