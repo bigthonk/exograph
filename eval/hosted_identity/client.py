@@ -116,12 +116,14 @@ class Token:
 
 
 class Answer:
-    """One HTTP answer. `began` and `ended` are Unix times around the whole exchange,
-    and `took` the seconds until its status was known, by a clock that nobody sets."""
+    """One HTTP answer. `began` and `ended` are Unix times around the whole exchange, and
+    `told` the one at which its status was known. `took` is the seconds until then, by a
+    clock that nobody sets."""
 
-    def __init__(self, status, headers, body, began, ended, took):
+    def __init__(self, status, headers, body, began, ended, took, told=None):
         self.status, self.headers, self.body = status, headers, body
         self.began, self.ended, self.took = began, ended, took
+        self.told = ended if told is None else told
 
     def json(self):
         return parse(self.body)
@@ -143,7 +145,7 @@ class Response(http.client.HTTPResponse):
 
     def _read_status(self):
         line = super()._read_status()
-        self.told = time.monotonic()
+        self.told, self.at = time.monotonic(), time.time()
         return line
 
 
@@ -178,7 +180,8 @@ def send_on(connection, method, path, token, body=None, headers=None, about=""):
     what = "%s %s" % (method, path.split("?")[0])
     search(what, text, response.getheaders())
     hand(what, token, response.status, about + path + (data or b"").decode(), text, response.getheaders())
-    return Answer(response.status, {k.lower(): v for k, v in response.getheaders()}, text, began, ended, took)
+    return Answer(response.status, {k.lower(): v for k, v in response.getheaders()}, text, began, ended, took,
+                  response.at)
 
 
 def request(address, method, path, token, body=None, headers=None, about=""):
@@ -405,4 +408,5 @@ class HeldCall:
         self.connection.close()
         look("a held call", text, response.getheaders())
         hand("a held call", self.session.token, response.status, self.body.decode(), text, response.getheaders())
-        return Answer(response.status, {k.lower(): v for k, v in response.getheaders()}, text, began, ended, took)
+        return Answer(response.status, {k.lower(): v for k, v in response.getheaders()}, text, began, ended, took,
+                      response.at)

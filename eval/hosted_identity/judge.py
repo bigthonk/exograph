@@ -12,6 +12,10 @@ import fixture
 
 UNAUTHORIZED = {"error": {"code": "refused", "message": "unauthorized"}}
 FLOOR = 0.1        # seconds a refused token takes at least (contract 7.4)
+# Every member of an event of the live activity, at any depth (`Event` in api-v1.json).
+EVENT = {"seq", "t", "session", "tool", "ok", "ms", "transport", "via", "chain", "client", "args_summary",
+         "counts", "hits", "edges", "lines", "subject", "touched", "kind", "vault", "note", "line_id", "rank",
+         "repo", "path", "symbol", "commit", "write", "line_ids", "error", "code", "message"}
 
 
 # ---- the access matrix ----
@@ -108,6 +112,72 @@ def cut(event, readable, covered):
     return event
 
 
+def trace_problems(label, page):
+    """A page of `/api/trace` has its events, its two cursors and `reset`, and nothing
+    beside them or in them that the contract does not know (`TracePage` in api-v1.json).
+    A count of calls or notes held back would be such a thing."""
+    problems = ["%s has %r" % (label, name) for name in sorted(
+        set(page) - {"events", "older", "newest", "reset"} | members(page.get("events", [])) - EVENT)]
+    if "events" not in page:
+        problems.append("%s has no events" % label)
+    for cursor in ("older", "newest"):
+        if cursor in page and not re.fullmatch(r"[0-9a-f]{1,32}-[0-9]{1,20}", str(page[cursor])):
+            problems.append("%s: %s is no cursor: %r" % (label, cursor, page[cursor]))
+    if page.get("reset", True) is not True:
+        problems.append("%s: reset is %r" % (label, page["reset"]))
+    return problems
+
+
+def left_problems(label, read, write, changed):
+    """Somebody who has left the team asks for its note and writes to its vault: each is
+    (ok, body), and `changed` what `disk_problems` says of the vaults since."""
+    codes = [None if ok else body["error"]["code"] for ok, body in (read, write)]
+    return ["%s: %s gives %s, not %s" % (label, act, code or "what was asked", want) for act, code, want in zip(
+        ("a read", "a write"), codes, ("not_found", "refused")) if code != want] + [
+            "%s: %s" % (label, p) for p in changed]
+
+
+def since_problems(label, events, asked, word, vault, nowhere, readable, ids):
+    """The calls of somebody who has left the team of `vault`, made since then. `asked`
+    has (what, span, span): the first and the last `seq` of the questions about the note
+    there, and those of the same questions about nothing. The events of the two may
+    differ in the names that were asked for and nowhere else. The other events were not
+    asked about the vault, so they have no word of it. `ids` are the lines of the vault."""
+    def within(span):
+        return [{k: v for k, v in e.items() if k not in ("seq", "t", "ms")}
+                for e in events if span[0] <= e["seq"] <= span[1]]
+
+    problems, by_name = [], []
+    for what, about, nothing in asked:
+        real, absent = within(about), within(nothing)
+        by_name += [about, nothing]
+        if not real or len(real) != len(absent):
+            problems.append("%s: %s: %d calls about the note, %d about none" % (label, what, len(real), len(absent)))
+        problems += ["%s: %s: a %s tells the note from none: %s" % (label, what, one["tool"], json.dumps(one)[:300])
+                     for one, other in zip(real, absent) if tells_apart(one, other, word, vault, nowhere)]
+        problems += words_problems("%s: %s" % (label, what), "nothing", json.dumps(absent), readable)
+    others = [e for e in events if not any(first <= e["seq"] <= last for first, last in by_name)]
+    problems += words_problems(label, "somebody who left", json.dumps(others), readable)
+    text = json.dumps(events)
+    return problems + ["%s: the id of a line in %s" % (label, vault) for line_id in ids if line_id in text]
+
+
+# ---- what a write leaves on disk ----
+
+def disk_problems(before, after, landed):
+    """`before` and `after` are all files below `vaults`, {path: content}. Only the notes
+    that `landed`, as (vault, note), may be new, and nothing else may have changed, in a
+    vault or beside them all, but for the records of the vaults that were written to."""
+    notes = {"%s/%s" % key for key in landed}
+    records = tuple(vault + "/.exograph/" for vault, _ in landed)
+    problems = ["%s was not there after its write" % path for path in sorted(notes - set(after))]
+    for path in sorted(set(before) | set(after)):
+        if before.get(path) != after.get(path) and not (path.startswith(records) or path in notes - set(before)):
+            problems.append("%s %s" % (path, "is new" if path not in before else
+                                       "is gone" if path not in after else "changed"))
+    return problems
+
+
 def set_problems(label, got, want):
     got, want = set(got), set(want)
     if got == want:
@@ -150,9 +220,10 @@ def unauthorized_problems(label, answer):
 
 
 def cutoff_problems(label, probes, before, after):
-    """`probes` are answers in the order they were asked for. Those that ended by
-    `before` must have been served, and those that began at `after` or later refused.
-    In between either is right, but a credential that was refused never works again."""
+    """`probes` are answers in the order they were asked for. None whose status came by
+    `before` may be a refusal, however long its body took, and those that began at `after`
+    or later must be. In between either is right, but a credential that was refused never
+    works again."""
     problems, refused = [], False
     served = [p for p in probes if p.ended <= before]
     late = [p for p in probes if p.began >= after]
@@ -165,8 +236,8 @@ def cutoff_problems(label, probes, before, after):
             problems.append("%s: HTTP %d" % (label, p.status))
         elif p.status == 200 and p.began >= after:
             problems.append("%s: served %.3f s after the cutoff" % (label, p.began - after))
-        elif p.status == 401 and p.ended <= before:
-            problems.append("%s: refused %.3f s before the cutoff" % (label, before - p.ended))
+        elif p.status == 401 and p.told <= before:
+            problems.append("%s: refused %.3f s before the cutoff" % (label, before - p.told))
         elif p.status == 200 and refused:
             problems.append("%s: served again after a refusal" % label)
         if p.status == 401:
@@ -175,16 +246,18 @@ def cutoff_problems(label, probes, before, after):
     return problems
 
 
-def denied_problems(label, events, ended, cutoff, limit):
+def denied_problems(label, events, ended, cutoff, limit, late):
     """A live activity stream whose credential stopped working at `cutoff`: calls came
     before, the server says `denied` within `limit` seconds, sends nothing after that
-    and ends."""
+    and ends. Until then it may send calls from before the cutoff, and not the one with
+    the words `late`, which somebody else of the same name made after it."""
     denied = [at for at, event, _ in events if event == "denied"]
     if not any(event == "call" and at <= cutoff[0] for at, event, _ in events):
         return ["%s: no call came before the cutoff, so nothing shows the stream worked" % label]
     if not denied:
         return ["%s: the stream was never told `denied`" % label]
-    problems = []
+    problems = ["%s: was sent a call made after the cutoff" % label for _, event, data in events
+                if event == "call" and json.loads(data).get("args_summary") == late]
     if denied[0] < cutoff[0]:
         problems.append("%s: denied %.3f s before the cutoff" % (label, cutoff[0] - denied[0]))
     if denied[0] - cutoff[1] > limit:

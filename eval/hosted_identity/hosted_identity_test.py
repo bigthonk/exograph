@@ -7,6 +7,7 @@
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -185,11 +186,14 @@ class Endings(unittest.TestCase):
                        (served, answer(401, 6, 7), answer(200, 7, 8), refused),
                        (served, answer(401, 11, 12, took=0.01)), (served, answer(401, 11, 12, headers={}))):
             self.assertEqual(len(check(*probes)), 1, probes)
+        # Told before the cutoff that it is refused, by an answer that ended after it.
+        early = client.Answer(401, {"www-authenticate": "Bearer"}, json.dumps(judge.UNAUTHORIZED), 3, 6, 0.1, 4)
+        self.assertEqual(check(served, early, refused), ["x: refused 1.000 s before the cutoff"])
 
     def test_a_stream_that_is_denied(self):
         over = '{"error": {"code": "refused", "message": "the credential is no longer valid: revoked"}}'
         call, denied = (4, "call", "{}"), (11, "denied", over)
-        check = lambda events, ended=12: judge.denied_problems("x", events, ended, (5, 10), 20)
+        check = lambda events, ended=12: judge.denied_problems("x", events, ended, (5, 10), 20, "late")
         self.assertEqual(check([call, denied]), [])
         for events, ended in (([denied], 12), ([(6, "call", "{}"), denied], 12), ([call], None),
                               ([call, denied], None), ([call, denied, (12, "call", "{}")], 13),
@@ -197,6 +201,11 @@ class Endings(unittest.TestCase):
                               ([call, (11, "denied", over.replace("refused", "refused\", \"more\": \"x"))], 12),
                               ([call, (11, "denied", "{}")], 12)):
             self.assertEqual(len(check(events, ended)), 1, events)
+        # Calls from before the cutoff may still come after it, and one made after it may not.
+        queued = [(n, "call", '{"args_summary": "early"}') for n in (10.1, 10.2)]
+        self.assertEqual(check([call, *queued, denied]), [])
+        self.assertEqual(check([call, *queued, (10.3, "call", '{"args_summary": "late"}'), denied]),
+                         ["x: was sent a call made after the cutoff"])
 
     def test_a_lockout(self):
         many = {"error": {"code": "refused", "message": "too many failed attempts; try again in 60 seconds"}}
@@ -214,25 +223,146 @@ class Endings(unittest.TestCase):
             self.assertEqual(len(check(*answers)), 1, answers)
 
 
-class KnownGaps(unittest.TestCase):
-    def test_a_gap_is_reported_and_one_that_closed_is_a_problem(self):
-        open_, closed = evaluation.Run(None, 0), evaluation.Run(None, 0)
-        open_.gap("open session", False)
-        closed.gap("open session", True)
-        self.assertEqual((open_.gaps, open_.problems), (["open session"], []))
-        self.assertEqual((closed.gaps, len(closed.problems)), ([], 1))
-        self.assertIn("known gap: " + evaluation.KNOWN["open session"], evaluation.report(open_, {}))
+class LeavingATeam(unittest.TestCase):
+    """Out of `team/review`: what was asked about its note since, beside the same about none."""
+    LEFT = fixture.readable("reviewer") - {"team/review"}
+    LINE = "0a0b0c0d0e0f"
 
-    def test_without_its_entry_the_contract_counts(self):
-        for as_contract, problems in ((True, 0), (False, 1)):
-            one = evaluation.Run(None, 0)
-            one.gap("an entry taken out", as_contract)
-            self.assertEqual((one.gaps, len(one.problems)), ([], problems))
+    def test_the_vault_is_closed_to_a_new_session_and_to_an_open_one(self):
+        gone, refused = ((False, {"error": {"code": code}}) for code in ("not_found", "refused"))
+        served = (True, {"text": "crimsonibis"})
+        for label in ("a new session", "the open session"):
+            self.assertEqual(judge.left_problems(label, gone, refused, []), [])
+            for read, write, changed in ((served, refused, []), (gone, (True, {}), []), (refused, refused, []),
+                                         (gone, gone, []), (gone, refused, ["team/review/late-open.md is new"])):
+                found = judge.left_problems(label, read, write, changed)
+                self.assertEqual(len(found), 1, (read, write, changed))
+                self.assertTrue(found[0].startswith(label), found)
 
-    def test_the_readme_has_each(self):
+    def calls(self):
+        """Three calls about the note, the same about none, and an open question."""
+        def asked(first, vault, word):
+            return [{"seq": first, "t": str(first), "ms": first, "tool": "read", "ok": False,
+                     "args_summary": "canary/%s.md" % word, "error": {
+                         "code": "not_found", "message": "no note %s in %s" % (word, vault)}},
+                    {"seq": first + 1, "tool": "search", "ok": True, "args_summary": word, "counts": {"hits": 0}},
+                    {"seq": first + 2, "tool": "note_append", "ok": False, "error": {"code": "refused"}}]
+        return asked(10, "team/review", "crimsonibis") + asked(13, "team/absent", "greyshrike") + [
+            {"seq": 16, "tool": "search", "ok": True, "args_summary": "logbook", "counts": {"hits": 1},
+             "touched": [{"kind": "note", "vault": "org", "note": "canary/amberfinch.md", "line_id": "f" * 12}]}]
+
+    def judged(self, events, spans=((10, 12), (13, 15))):
+        return judge.since_problems("x", events, [("by name", *spans)], "crimsonibis", "team/review", "team/absent",
+                                    self.LEFT, [self.LINE])
+
+    def test_only_the_words_of_a_question_come_back(self):
+        self.assertEqual(self.judged(self.calls()), [])
+        hidden = {"kind": "note", "line_id": "1a1b1c1d1e1f"}
+        for at, more in ((0, {"touched": [hidden]}), (1, {"counts": {"hits": 1}}), (2, {"write": hidden}),
+                         # Named in a question about something else, or in the one about none.
+                         (6, {"client": "team/review"}), (6, {"args_summary": "crimsonibis"}),
+                         (3, {"client": "crimsonibis"})):
+            events = self.calls()
+            events[at].update(more)
+            self.assertTrue(self.judged(events), (at, more))
+        for at in range(6):
+            events = self.calls()
+            del events[at]
+            self.assertTrue(self.judged(events), at)
+        self.assertTrue(self.judged(self.calls(), ((20, 22), (23, 25))))
+
+    def test_the_id_of_a_restricted_line_is_found_in_any_call(self):
+        for at in range(7):
+            events = self.calls()
+            events[at]["touched"] = [{"kind": "note", "line_id": self.LINE}]
+            self.assertIn("x: the id of a line in team/review", self.judged(events), at)
+
+
+class Traces(unittest.TestCase):
+    EVENT = {"seq": 7, "t": "2026-02-03T08:00:00.000Z", "tool": "links", "counts": {"edges": 1},
+             "touched": [{"kind": "note", "vault": "org", "note": "a.md", "line_id": "0" * 12}]}
+
+    def read(self, page):
+        """What the run says of a page, read as every scene reads one."""
+        one = evaluation.Run(None, 0)
+        one.get = lambda *_: client.Answer(200, {}, json.dumps(page), 0, 1, 1)
+        credential = type("Credential", (), {"label": "somebody"})
+        self.assertEqual(one.trace(credential, "own=1"), page["events"])
+        return one.problems
+
+    def test_the_documented_members_pass(self):
+        for more in ({}, {"newest": "00ff00ff00ff00ff-12"}, {"older": "00ff00ff00ff00ff-3", "reset": True}):
+            self.assertEqual(self.read(dict({"events": [self.EVENT]}, **more)), [])
+
+    def test_a_number_beside_the_events_or_in_one_is_found(self):
+        for page in ({"events": [], "total_notes": 12}, {"events": [], "newest": 12}, {"events": [], "reset": 12},
+                     {"events": [], "older": "12 more"}, {"events": [dict(self.EVENT, hidden=1)]},
+                     {"events": [dict(self.EVENT, counts={"edges": 1, "all_edges": 2})]}):
+            self.assertEqual(len(self.read(page)), 1, page)
+        self.assertEqual(judge.trace_problems("x", {}), ["x has no events"])
+
+
+class Disk(unittest.TestCase):
+    def test_a_refused_write_leaves_nothing_in_any_vault_or_beside_them(self):
+        with tempfile.TemporaryDirectory() as root:
+            def put(path, text):
+                path = os.path.join(root, "vaults", *path.split("/"))
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+
+            service = type("Service", (), {"root": root})
+            put("org/canary/amberfinch.md", "# Amberfinch log\n")
+            put("org/.git/index", "1")
+            before = evaluation.tree(service)
+            self.assertEqual(before, {"org/canary/amberfinch.md": "# Amberfinch log\n"})
+            put("org/.git/index", "2")
+            self.assertEqual(judge.disk_problems(before, evaluation.tree(service), {}), [])
+            put("org/probe/builder.md", "a probe")
+            put("org/.exograph/writes/a.jsonl", "{}")
+            landed = {("org", "probe/builder.md"): None}
+            good = evaluation.tree(service)
+            self.assertEqual(judge.disk_problems(before, good, landed), [])
+            # Neither the note nor the record of a write that was refused may be there.
+            self.assertEqual(len(judge.disk_problems(before, good, {})), 2)
+            self.assertEqual(len(judge.disk_problems(before, good, {**landed, ("org", "b.md"): None})), 1)
+            for path in ("team/unlisted/probe/dana.md", "org/probe/dana.md", "stray.md", "org/canary/amberfinch.md",
+                         "team/unlisted/.exograph/writes/a.jsonl"):
+                put(path, "# Probe org of dana\n")
+                found = judge.disk_problems(before, evaluation.tree(service), landed)
+                self.assertEqual([p.split(" ")[0] for p in found], [path])
+                os.remove(os.path.join(root, "vaults", *path.split("/")))
+                put("org/canary/amberfinch.md", "# Amberfinch log\n")
+            os.remove(os.path.join(root, "vaults", "org", "canary", "amberfinch.md"))
+            self.assertEqual(judge.disk_problems(before, evaluation.tree(service), landed),
+                             ["org/canary/amberfinch.md is gone"])
+
+
+class Guide(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("curl") and shutil.which("bash"), "needs curl and bash")
+    def test_its_curl_command_shows_no_token_whatever_curl_is_set_to(self):
         with open(os.path.join(HERE, "README.md"), encoding="utf-8") as f:
-            text = f.read()
-        self.assertEqual(re.findall(r"^\*\*Known gap: (.+?)\.\*\*", text, re.M), list(evaluation.KNOWN))
+            block, = re.findall(r"^```sh\n(set \+x\n.*?)^```", f.read(), re.S | re.M)
+        with tempfile.TemporaryDirectory() as home, socket.create_server(("127.0.0.1", 0)) as server:
+            with open(os.path.join(home, ".curlrc"), "w") as f:
+                f.write("verbose\n")
+            asked = []
+
+            def serve():
+                one, _ = server.accept()
+                with one:
+                    asked.append(one.recv(65536).decode())
+                    one.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            address = "http://127.0.0.1:%d" % server.getsockname()[1]
+            script = block.replace("https://memory.example.org", address)
+            self.assertIn(address, script)
+            done = subprocess.run(["bash", "-c", script], input="dummy-value\n", capture_output=True, text=True,
+                                  timeout=30, env={"PATH": os.environ["PATH"], "HOME": home, "CURL_HOME": home})
+            thread.join(10)
+        self.assertIn("Authorization: Bearer dummy-value", asked[0])
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "{}", ""))
 
 
 class Tokens(unittest.TestCase):
@@ -457,6 +587,30 @@ class Results(unittest.TestCase):
         self.assertLess(answer.took, 0.25)
         self.assertGreater(answer.ended - answer.began, 0.25)
         client.shapes.clear()
+
+    def test_a_refusal_counts_from_its_status_and_not_from_the_end_of_its_body(self):
+        body = json.dumps(judge.UNAUTHORIZED).encode()
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            def serve():
+                one, _ = server.accept()
+                with one:
+                    one.recv(65536)
+                    time.sleep(judge.FLOOR)
+                    one.sendall(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\n"
+                                b"Content-Length: %d\r\n\r\n" % len(body))
+                    time.sleep(0.6)
+                    one.sendall(body)
+            thread = threading.Thread(target=serve)
+            thread.start()
+            early = client.request("127.0.0.1:%d" % server.getsockname()[1], "GET", "/api/session", None)
+            thread.join()
+        client.shapes.clear()
+        self.assertGreater(early.ended - early.told, 0.3)
+        expires = (early.told + early.ended) / 2
+        found = judge.cutoff_problems("x", [answer(200, 0, 1), early, answer(401, expires, expires + 1)],
+                                      expires, expires)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("before the cutoff", found[0])
 
     def test_how_a_stream_ended(self):
         for said, ended, broken in ((b"event: denied\ndata: {}\n\n", True, None),

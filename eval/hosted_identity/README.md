@@ -70,25 +70,39 @@ Dana's included. Repositories for different audiences need different roots.
   stream events, may hold no word and no name out of the caller's reach but those the
   question itself held. For a refused token everything is out of reach. A tool's answer is
   one message, its text is the same JSON as its `structuredContent`, and no header may
-  appear that is not on a short list or differ between two answers of a route and status.
-- **Calls of others.** Alice sees every call that her assistant made. Each event must be the
+  appear that is not on a short list. Two answers of one route and status must have the same
+  headers, but for `Connection`, `Content-Length`, `Date`, `Mcp-Session-Id` and `Retry-After`:
+  whether one of these is there, and what it says, is not compared. A page of `/api/trace`
+  may have no member that the contract does not name.
+- **Calls of others.** Alice sees the calls of her assistant that the server recorded, as the
+  assistant itself sees them. A call that is in neither view goes unnoticed. Each event must be the
   whole one less the places she cannot read, their counts and the words of the question about
   them. So must the reviewer's own earlier calls once it has left a team.
+- **Leaving a team.** The reviewer is taken out of `review` in `exograph.toml` while it is
+  connected. From its next request on, the session that was open and a new one get `not_found`
+  for the note there and `refused` for a write, and no file changes. In the trace and in the
+  live stream, its calls about that note must look like the same calls about none.
 - **Writes land where they may.** After every caller has tried every vault, and once without
-  naming one, the notes on disk must be the ones allowed, with their text, and no other note
-  may have changed.
+  naming one, the notes on disk must be the ones allowed, with their text. No other file may
+  be new or changed anywhere below `vaults`, but for git's own and the records of the vaults
+  that were written to.
 - **Asking by name tells nothing.** The answer about a restricted note must equal the answer
   about a note that does not exist, but for the names in the question, and that answer is
   `not_found` or no hits. A refused write and a correction that points at a restricted line
   are held to the same. For a caller who may read the note the answers must differ, or the
   question could not have shown a leak.
-- **Authors.** Each note of the fixture and of the write test has its writer's whole chain,
-  owners and `identity_trust: credential`, for every reader. An `author`, `agent`,
-  `chain` or `principal` argument is refused.
+- **Authors.** The note of each vault in the matrix and each note of the write test has its
+  writer's whole chain, owners and `identity_trust: credential`, for every reader. Who wrote
+  the other notes, such as the assistant's handoff in `org`, is not checked. An `author`,
+  `agent`, `chain` or `principal` argument is refused.
 - **Credentials end.** Expiry, revocation and replacement, for the credential itself and
   for those exchanged from it, two links down as well: in an open session, on an open
   connection, after a reconnect, asking for the last answer again, opening a session,
-  exchanging, at `/api` and in a live event stream.
+  exchanging and at `/api`.
+- **Live streams end** in three cases: the credential itself expires, it is revoked, or the
+  one two links above it is revoked. Until it says `denied`, the stream may not be sent a
+  call that was made after that. No stream is open while a credential is replaced, nor for
+  an exchanged one that expires with its parent.
 - **Sessions.** One outlives a dropped connection. It does not outlive `DELETE` or a restart
   of the server, and another credential cannot use it, even one for the same agent. The
   answer is that of a session that never was.
@@ -114,7 +128,7 @@ machine did.
 | Requests while it runs | the last one served began 33 ms after the start | either answer, and never served again after a refusal |
 | Requests after `expires` | none served | none may be, and none refused before |
 | Exchanged credentials | end with their parent, at once | the same |
-| Open `/api/events` stream | `denied` within 1.1 s, then closed | within 20 s, and nothing after it |
+| Open `/api/events` stream | `denied` within 1.1 s, or 0.03 s once somebody makes another call it shows, then closed | within 20 s, nothing after it, and no call made after the end |
 | Open MCP event stream (`GET /mcp`) | still open a second later, with nothing sent | nothing may be sent |
 | A write whose head came before the revocation and whose body came 2 s after | served, and the note was written | written down, not judged |
 
@@ -123,18 +137,6 @@ head, and it sets no time limit on the body (`body_timeout` in
 [exo_http](../../rattle/rust/crates/exo_http/src/server.rs) is `None`). Contract 7.4 promises
 a refusal from the *next* request on, so a request already begun can still land. A proxy that
 takes in whole requests, with a time limit, before it passes them on closes that window.
-
-**Known gap: open session.** An MCP session keeps the vaults it had when it was opened. When
-`exograph.toml` takes an agent or a person out of a team, a session that is already open goes
-on reading and writing that team's vault. Contract 7.4 has `[people]` and `[agents]` read
-again for every request, and the difference is noted in
-[exo_tools](../../rattle/rust/crates/exo_tools/NOTES.md) (12). New sessions and `/api` follow
-the file at once, and so does the refusal of someone who is taken out of the file altogether.
-The run prints the gap and passes. Once the server is fixed the run fails until the entry
-is taken out of `KNOWN` in `run.py`. From then on it holds the server to the contract.
-
-So after narrowing someone's teams, **revoke their credentials and issue new ones, or
-restart the server**. Either ends the open sessions.
 
 ## Replacing a worker's credential
 
@@ -156,12 +158,13 @@ credential and those exchanged from it together. A new credential has places of 
 `exograph credential list --root <root>` says who holds what and until when, without tokens.
 To see what one credential reaches, ask as its holder. This needs `--ui`; without it, call
 the `status` tool. In Bash or zsh the token goes in unseen and is in no command line. The
-first line turns tracing off, which would print it:
+first line turns tracing off, which would print it, and `-q` keeps curl from reading a
+`.curlrc`, which could:
 
 ```sh
 set +x
 read -rs TOKEN      # paste the token, then Enter
-printf 'Authorization: Bearer %s' "$TOKEN" | curl -s -H @- https://memory.example.org/api/session
+printf 'Authorization: Bearer %s' "$TOKEN" | curl -q -s -H @- https://memory.example.org/api/session
 unset TOKEN
 ```
 
