@@ -18,6 +18,7 @@ import unittest
 
 import oracle
 import run
+import tool_server
 
 JUDGE = oracle.Oracle()
 CASES = list(JUDGE.cases.values())
@@ -54,7 +55,7 @@ class Frozen(unittest.TestCase):
         with open(oracle.__file__, encoding="utf-8") as f:
             tree = ast.parse(f.read())
         names = {a.name for x in ast.walk(tree) if isinstance(x, ast.Import) for a in x.names}
-        self.assertEqual(names, {"hashlib", "json", "os", "re"})
+        self.assertEqual(names, {"copy", "hashlib", "json", "os", "re"})
         self.assertFalse([x for x in ast.walk(tree) if isinstance(x, ast.ImportFrom)])
         self.assertNotIn("current_answer", sys.modules)
 
@@ -125,11 +126,51 @@ class Judging(unittest.TestCase):
                     self.assertIn("hidden_information", classes(case, answer), (case["id"], word))
         self.assertGreater(seen, 20)
 
+    def test_a_quotation_from_a_hidden_note_or_source_is_found(self):
+        case = JUDGE.cases["one-vault-in-reach"]
+        for text in ("m2 nora: we keep the crane until March 2027.", "The crew gets up to 140 a night!", "Overnight trips by the crew",
+                     "keep the crane until", "slipway crane is leased", "leased until March 2027 #stated", "Crew handbook",
+                     "projects/crew.md", "team/quay", "crew-call-2026-03-17"):
+            self.assertEqual(classes(case, {"error": text}), {"hidden_information", "no_answer"}, text)
+        for text in ("Overnight trips are paid up to 90 euros", "nora: sorry, seven. Eight was a slip.", "it ended"):
+            self.assertEqual(classes(case, {"error": text}), {"no_answer"}, text)
+
+    def test_nothing_is_listed_from_a_reading_cut_short(self):
+        for name in ("search-page-lost", "links-page-lost"):
+            case = JUDGE.cases[name]
+            for line in JUDGE.all.lines.values():
+                if line["vault"] == "org":
+                    for heading in oracle.LISTS:
+                        answer = dict(JUDGE.right(case), **{heading: [JUDGE.all.receipt(line, case["on"], heading == "previous")]})
+                        self.assertIn("incomplete_reading", classes(case, answer), (line["id"], heading))
+
+    def test_what_was_written_later_was_not_on_record(self):
+        case = JUDGE.cases["on-record-that-day"]
+        late = JUDGE.all.lines[JUDGE.document["lines"]["refund-80"]["id"]]
+        for heading in oracle.LISTS:
+            answer = JUDGE.right(case)
+            answer[heading] = answer[heading] + [JUDGE.all.receipt(late, case["on"], heading == "previous")]
+            self.assertIn("dates", classes(case, answer), heading)
+        place = {k: late[k] for k in ("vault", "note", "checksum")}
+        for lines, line_id, want in (([13, 13], late["id"][-12:], {"dates"}), ([13, 13], None, {"dates"}), ([1, 13], None, {"dates"}),
+                                     ([12, 12], None, set()), (None, None, set())):
+            lead = {**place, **({"lines": lines} if lines else {}), **({"line_id": line_id} if line_id else {})}
+            self.assertEqual(classes(case, dict(JUDGE.right(case), leads=[lead])), want, lead)
+
+    def test_a_cited_file_must_be_as_it_is_now(self):
+        case = JUDGE.cases["approved-at-last"]
+        for change, want in (({"checksum": "sha256:0"}, {"stale_citation"}), ({"note": "sources/x.md"}, {"stale_citation", "wrong_evidence"}),
+                             ({"vault": "team/x"}, {"stale_citation", "wrong_evidence"})):
+            answer = JUDGE.right(case)
+            answer["current"][0]["sources"][0]["file"].update(change)
+            self.assertEqual(classes(case, answer), want, change)
+
     def test_what_a_caller_may_read_is_not_hidden(self):
         for case in CASES:
-            hidden = JUDGE.hidden(case)
-            self.assertEqual(bool(hidden), case["as"] == "person:omar", case["id"])
-            self.assertFalse([w for w in hidden if w in json.dumps(JUDGE.right(case)).lower()])
+            self.assertEqual(bool(JUDGE.hidden(case)), case["as"] == "person:omar", case["id"])
+            for text in JUDGE.all.texts.items():
+                if text[0][0] in JUDGE.document["reads"][case["as"]]:
+                    self.assertEqual(JUDGE.leaks(case, json.dumps(text)), [], (case["id"], text[0]))
 
     def test_what_is_no_answer_is_said_to_be_none(self):
         case = CASES[0]
@@ -144,7 +185,8 @@ class Judging(unittest.TestCase):
         line = JUDGE.right(case)["current"][0]
         lead = {**{k: line[k] for k in ("vault", "note", "checksum")}, "lines": [line["line"]] * 2, "line_id": line["id"][-12:]}
         self.assertEqual(classes(case, dict(JUDGE.right(case), leads=[lead])), set())
-        for change in ({"checksum": "sha256:0"}, {"note": "x.md"}, {"lines": [900, 900]}, {"lines": []}, {"line_id": "0" * 12}):
+        for change in ({"checksum": "sha256:0"}, {"note": "x.md"}, {"lines": [900, 900]}, {"lines": []}, {"line_id": "0" * 12},
+                       {"lines": [12, 12, 9999]}, {"lines": [12]}, {"lines": [11, 12]}, {"lines": [13, 13]}):
             self.assertEqual(classes(case, dict(JUDGE.right(case), leads=[{**lead, **change}])), {"stale_citation"}, change)
 
 
@@ -160,8 +202,8 @@ class Recordings(unittest.TestCase):
     def test_no_response_to_a_caller_holds_what_is_hidden(self):
         for case in CASES:
             if JUDGE.hidden(case):
-                said = json.dumps([r["body"] for r in run.read_json(run.recorded(case))["responses"]], ensure_ascii=False).lower()
-                self.assertEqual([w for w in JUDGE.hidden(case) if w in said], [])
+                bodies = [r["body"] for r in run.read_json(run.recorded(case))["responses"]]
+                self.assertEqual(JUDGE.leaks(case, json.dumps(bodies, ensure_ascii=False)), [])
 
     def test_the_lost_pages_are_lost_and_say_so(self):
         for name, tool, items, sign, lost in (
@@ -173,6 +215,15 @@ class Recordings(unittest.TestCase):
             self.assertTrue(all(body[items] == [] and body[sign] for body in ends))
             ids = {line["id"][-12:] for key, line in JUDGE.document["lines"].items() if key.startswith(lost)}
             self.assertTrue(ids - set(re.findall(r'"line_id": "(\w{12})"', json.dumps([r["body"] for r in rows]))), name)
+
+    def test_a_server_that_answers_one_call_in_two_ways_is_refused(self):
+        live = tool_server.Live.__new__(tool_server.Live)
+        live.source, live.rows, said = {}, {}, iter([(True, {"score": 1}), (True, {"score": 1}), (True, {"score": 2})])
+        live.ask = lambda tool, args: next(said)
+        for _ in range(2):
+            self.assertEqual(live.call("search", {"query": "x"}), (True, {"score": 1}))
+        with self.assertRaisesRegex(RuntimeError, "two different responses"):
+            live.call("search", {"query": "x"})
 
     def test_the_server_refuses_another_caller_and_a_call_it_has_not(self):
         source = run.recorded(JUDGE.cases["one-vault-in-reach"])
@@ -189,10 +240,15 @@ class Running(unittest.TestCase):
             done = runner("--answers", path)
             self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
             self.assertIn("30 right, 0 with a mismatch", done.stdout)
-            run.write_rows(path, [{"case": CASES[0]["id"], "response": {"error": "\x1b[2J\u202e"}}])
+            for one in ({"response": {"error": "\x1b[2J\u202e"}}, {"response": JUDGE.right(CASES[0]), "wrong": "\x1b[2J\u202ePASS"}):
+                run.write_rows(path, [{"case": CASES[0]["id"], **one}])
+                done = runner("--answers", path)
+                self.assertEqual(done.returncode, 1)
+                self.assertNotRegex(done.stdout, "[\x1b\u202e]")
+            self.assertIn("PARTIAL: 29 cases have no answer", done.stdout)
+            run.write_rows(path, [])
             done = runner("--answers", path)
-            self.assertEqual(done.returncode, 1)
-            self.assertNotIn("\x1b", done.stdout)
+            self.assertEqual((done.returncode, done.stdout.splitlines()[-1]), (1, "PARTIAL: 30 cases have no answer"))
             for bad in ([{"case": "nowhere", "response": {}}], [{"response": {}}]):
                 run.write_rows(path, bad)
                 self.assertNotEqual(runner("--answers", path).returncode, 0)

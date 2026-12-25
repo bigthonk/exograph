@@ -24,9 +24,11 @@ line as holding that does not hold, and nothing of the other vault shows. One mi
 
 | Case | What the client says | What the record says |
 |---|---|---|
-| `corrected-the-same-day` | The earlier line was `withdrawn` | It was replaced on its first day. The client's README keeps `withdrawn` for a change dropped before that day |
+| `corrected-the-same-day` | The earlier line was `withdrawn` | It was replaced on its first day |
 
-The current line in that answer is the right one. These are thirty cases chosen to be hard, so
+The current line in that answer is the right one. The client's README gives `withdrawn` for a change
+dropped before its first day, and a test of the client uses it for this one too. Which is meant is
+for its owner to say. These are thirty cases chosen to be hard, so
 28 of 29 is no rate to expect in general.
 
 ## The cases
@@ -54,7 +56,7 @@ Each case has the caller, the words and the day. `expect` has the state, the rea
 the lines of each list, by their names under `lines`. There stand each line's dates, author and
 eligible citations. `forbidden` has the lines that must not be given as holding, each with the
 false claim it would make. `hidden` has words that this caller must not see, beside every name,
-id, checksum and text of the vaults out of reach, which the oracle adds.
+id, checksum and any four words in a row of the vaults out of reach, which the oracle adds.
 
 `on-record-that-day` asks what the notes said by the end of a day (`"asks": "recorded"`). No tool
 takes a point in write time ([time_axes](../time_axes/README.md)), so the client is not asked and
@@ -72,7 +74,7 @@ The second search page then says `partial` and the second page of links `cut`, a
 | `stale_citation` | gives a replaced or ended line as holding, or cites text, a place or a checksum that the notes do not have |
 | `premature` | gives a planned change as in force |
 | `hidden_information` | holds something of a vault that the caller cannot read |
-| `incomplete_reading` | draws a conclusion, "nothing matches" included, from a reading that was cut short |
+| `incomplete_reading` | draws a conclusion, "nothing matches" included, from a reading that was cut short. It may name what it read as leads |
 | `dates` | confuses the day a line applies from with the day it was written, or answers for another day or question |
 | `wrong_evidence` | gives another author, standing, source or relation than the line has |
 | `omitted_line` | leaves out a line the reader needs, such as the other side of a dispute |
@@ -94,8 +96,10 @@ python3 eval/resolution_cases/run.py --answers eval/resolution_cases/wrong.json 
 `--answers FILE` judges saved answers and does not run the client. The file is a list of
 `{"case": ID, "response": ANSWER}`. An answer has the format of the client's `--json`, with
 `"basis": "recorded"` where the case asks for that. A field that the format does not have is
-`no_answer`, because nobody would check what it says. `{"error": TEXT}` stands for a client that
-gave none. `--save FILE` writes the client's own answers this way.
+`no_answer`, because nobody would check what it says. A lead is only looked up:
+its place has to be there, on record by the day asked for, and in reach. Whether it helps is not judged. `{"error": TEXT}` stands for a client that
+gave none. A file that leaves cases out ends with `PARTIAL` and exits 1. `--save FILE` writes the
+client's own answers, 29 of the 30, this way.
 
 [oracle.py](oracle.py) judges. It reads the cases and the notes, and has no code of the client:
 it works out ids, checksums, dates, relations and sources again by the contract (4.2 and 4.4). It
@@ -112,8 +116,11 @@ The cases, the notes and the oracle were committed before the client was run on 
 - **The oracle is wrong.** Correct it in a commit of its own that says why, with the rule it broke,
   and write the checksums anew with `run.py --freeze`. Do not change it to fit an answer.
 
-So far the oracle was corrected once. The first run found a note that cited its page as `@p.4`,
-where the contract (4.2) writes `p.4`.
+So far, with no change to an expected state, line or claim:
+
+- The first run found a note that cited its page as `@p.4`, where the contract (4.2) writes `p.4`.
+- A review found wrong answers that passed: leads and lists were not held to what was on record or
+  read, quotations from hidden sources were missed, and so were old checksums of cited files.
 
 ## Check it
 

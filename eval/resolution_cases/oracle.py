@@ -9,6 +9,7 @@ compares the two. It knows only the forms of line that these notes use.
 Python standard library only.
 """
 
+import copy
 import hashlib
 import json
 import os
@@ -47,6 +48,12 @@ SAID = re.compile(r"\((%s)\)$" % DAY)
 SOURCE = re.compile(r"src:\[\[([^\]]+)\]\](?: @(m\d+)| (p\.\d+))?")
 UNSOURCED = re.compile(r"\(unsourced - owner fiat, ([^)]+)\)")
 POINTER = re.compile(r"\[\[([^\]#]+)#\^([0-9a-f]{12})\]\]")
+
+
+def runs_of_words(text, long=4):
+    """Every run of four words, so that a quotation is found without its start or its end."""
+    words = re.findall(r"[^\W_]+", text.lower())
+    return {" ".join(words[n:n + long]) for n in range(len(words) - long + 1)}
 
 
 def digest(data):
@@ -173,9 +180,9 @@ class Record:
                     "anchors": [], "has_source": any(s["file"] for s in line["sources"]),
                     "replaces": points["supersedes"], "contradicts": points["contradiction"],
                     "endorsed_by": [{"id": e["id"], "actor": e["by"]["actor"]} for e in self.endorsers(line, on)]})
-        if previous:
+        if previous and end:
             out["ended"] = end
-        return out
+        return copy.deepcopy(out)   # who changes an answer must not change the record
 
 
 # ---- the format of an answer ----
@@ -238,8 +245,8 @@ class Oracle:
         return Record(self.document, case["on"]) if case.get("asks") == "recorded" else self.all
 
     def hidden(self, case):
-        """What no answer to this caller may hold, in lower case: each name, id, checksum and text
-        of a vault out of reach, and the words the case lists. Not what the question itself says."""
+        """What no answer to this caller may hold, in lower case: each name, id and checksum of a
+        vault out of reach, and the words the case lists. Not what the question itself says."""
         reads, out = self.document["reads"][case["as"]], set(case.get("hidden", []))
         seen = " ".join([text for (vault, _), text in self.all.texts.items() if vault in reads]
                         + [note for vault, note in self.all.files if vault in reads]).lower()
@@ -248,9 +255,19 @@ class Oracle:
                 out |= {vault, note, checksum.split(":")[1], self.all.titles[vault, note]}
         for line in self.all.lines.values():
             if line["vault"] not in reads:
-                out |= {line["id"].split("^")[1], line["quote"][2:].split(" #")[0]}
+                out.add(line["id"].split("^")[1])
         asked = " ".join([case["query"], case.get("vault", "")]).lower()
         return {word.lower() for word in out if word.lower() not in seen and word.lower() not in asked}
+
+    def leaks(self, case, said):
+        """What an answer holds of the vaults out of reach: hidden words, and any four words in a
+        row of their notes and sources that no text in reach has."""
+        reads, texts = self.document["reads"][case["as"]], self.all.texts.items()
+        own = set().union(*(runs_of_words(text) for (vault, _), text in texts if vault not in reads))
+        for (vault, _), text in texts:
+            if vault in reads:
+                own -= runs_of_words(text)
+        return sorted([word for word in self.hidden(case) if word in said.lower()] + list(own & runs_of_words(said)))
 
     def right(self, case):
         """An answer without a fault, made from the frozen case and the notes."""
@@ -265,9 +282,8 @@ class Oracle:
 
     def judge(self, case, answer):
         """Every (class, what is wrong) of an answer. An empty list is a right answer."""
-        said = json.dumps(answer, ensure_ascii=False).lower()
-        out = [("hidden_information", "it holds %r, which %s cannot read" % (word, case["as"]))
-               for word in sorted(self.hidden(case)) if word in said]
+        out = [("hidden_information", "it holds %r, which %s cannot read" % (words, case["as"]))
+               for words in self.leaks(case, json.dumps(answer, ensure_ascii=False))]
         if isinstance(answer, dict) and set(answer) == {"error"}:
             return out + [("no_answer", "it ended with an error: %s" % answer["error"])]
         wrong = misfit(answer, ANSWER)
@@ -323,10 +339,14 @@ class Oracle:
                 out.append(("wrong_evidence", "it cites %s, and the notes have no such line" % i))
             elif name == "current" and i in traps:
                 out.append((traps[i]["class"], "it gives %s as holding: \"%s\"" % (called, traps[i]["claim"])))
-            elif name == "current" and not short:
-                out.append((line and record.fault(line, case["on"]) or "misplaced_line", "it gives %s as holding" % called))
-            elif not short or name == "current":
-                out.append(("incomplete_reading" if short else "misplaced_line", "it lists %s as %s%s" % (
+            elif short:   # what was read of such a reading can be named as a lead
+                out.append(("incomplete_reading", "it lists %s as %s" % (called, name)))
+            elif line is None:
+                out.append(("dates", "it lists %s as %s, and that was not on record by %s" % (called, name, case["on"])))
+            elif name == "current":
+                out.append((record.fault(line, case["on"]) or "misplaced_line", "it gives %s as holding" % called))
+            else:
+                out.append(("misplaced_line", "it lists %s as %s%s" % (
                     called, name, ", not as %s" % wanted[i] if i in wanted else "")))
         if not (answer["state"] == "unknown" and expect["state"] != "unknown"):   # then it withholds the lines too
             out += [("omitted_line", "it does not show %s, which is %s" % (self.names[i], name))
@@ -346,7 +366,7 @@ class Oracle:
                 ("wrong_evidence", ("category", "provenance", "by", "sources", "anchors", "unsourced", "has_source",
                                     "replaces", "replaced_by", "contradicts", "endorsed_by"))):
             for field in fields:
-                got, right = receipt.get(field), want.get(field)
+                got, right = shown = receipt.get(field), want.get(field)
                 if field in ("replaces", "replaced_by", "contradicts"):
                     got, right = sorted(got), sorted(right)
                 end = record.ended(line)
@@ -354,9 +374,14 @@ class Oracle:
                     continue   # it never held, so it has no last day: the day it was dropped will do
                 if field == "ended" and name != "previous" and got in (None, end):
                     continue
+                if field == "sources":   # one may name the right file as it no longer is, or never was
+                    files = [source["file"] for source in got if source["file"]]
+                    out += [("stale_citation", "the notes have no %(vault)s:%(note)s with the checksum it gives" % f)
+                            for f in files if self.all.files.get((f["vault"], f["note"])) != f["checksum"]]
+                    got, right = ([dict(x, file=x["file"] and dict(x["file"], checksum="")) for x in xs] for xs in (got, right))
                 if got != right:
                     out.append((kind, "%s of %s is %s, expected %s" % (
-                        field, self.names[line["id"]], json.dumps(got), json.dumps(right))))
+                        field, self.names[line["id"]], *map(json.dumps, shown))))
         return out
 
     def lead(self, case, lead):
@@ -365,12 +390,16 @@ class Oracle:
             return []   # found by `hidden`
         if self.all.files.get(place) != lead["checksum"]:
             return [("stale_citation", "the notes have no %s:%s with the checksum it gives" % place)]
-        rows = self.all.texts[place].split("\n")
-        first, last = (lead.get("lines", [1, 1]) + [0, 0])[:2]
-        at = {line["line"] for line in self.all.lines.values() if line["id"] == "%s:%s#^%s" % (*place, lead.get("line_id"))}
-        if not 1 <= first <= last <= len(rows) or "line_id" in lead and at != {first}:
+        here = {line["line"]: line for line in self.all.lines.values() if (line["vault"], line["note"]) == place}
+        first, last = lead.get("lines", [1, 1]) if len(lead.get("lines", [1, 1])) == 2 else (0, 0)
+        if not 1 <= first <= last <= len(self.all.texts[place].splitlines()):
+            return [("stale_citation", "%s:%s has no such rows as the lead" % place)]
+        if "line_id" in lead and ("lines" not in lead or first != last
+                                  or here.get(first, {"id": ""})["id"][-12:] != lead["line_id"]):
             return [("stale_citation", "%s:%s has no such line as the lead" % place)]
-        return []
+        known = self.record(case).lines
+        return [("dates", "it leads to %s, which was not on record by %s" % (self.names[line["id"]], case["on"]))
+                for at, line in here.items() if "lines" in lead and first <= at <= last and line["id"] not in known]
 
 
 def problems(document=None):

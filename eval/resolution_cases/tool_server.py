@@ -67,7 +67,9 @@ class Live:
     def call(self, tool, args):
         paging = self.source.get("paging")
         ok, body = self.paged(paging, tool, args) if paging and paging["tool"] == tool else self.ask(tool, args)
-        self.rows[key(tool, args)] = {"tool": tool, "args": args, "ok": ok, "body": body}
+        row = {"tool": tool, "args": args, "ok": ok, "body": body}
+        if self.rows.setdefault(key(tool, args), row) != row:   # a recording can hold only one of them
+            raise RuntimeError("two different responses to " + key(tool, args))
         return ok, body
 
     def paged(self, paging, tool, args):

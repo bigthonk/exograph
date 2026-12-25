@@ -9,7 +9,7 @@ The client runs as its own process, by its command line and `--json`. oracle.py 
 of the client. Python standard library only; no model, no network, no key.
 
 Exits 1 when an answer has a mismatch that `discrepancies.json` does not list, when a listed one is
-gone, when a wrong answer of `wrong.json` is not caught for what it is, when the frozen files changed,
+gone, when a file of saved answers leaves a case out, when a wrong answer of `wrong.json` is not caught for what it is, when the frozen files changed,
 or when a real server gives other responses than the recorded ones.
 """
 
@@ -110,11 +110,11 @@ def report(judge, answers, known):
     for case in judge.cases.values():
         if case["id"] not in given:
             counts["missing"] += 1
-            print("%-9s %s" % ("-", case["id"]) + (": the client has no such question" if case.get("asks") else ": no answer given"))
+            print("%-9s %s: not answered%s" % ("-", case["id"], ", as the client has no such question" if case.get("asks") else ""))
         for one in given.get(case["id"], []):
             found = judge.judge(case, one["response"])
             counts["wrong" if found else "right"] += 1
-            print("%-9s %s" % ("MISMATCH" if found else "ok", case["id"]) + (" (%s)" % one["wrong"] if "wrong" in one else ""))
+            print(printable("%-9s %s" % ("MISMATCH" if found else "ok", case["id"]) + (" (%s)" % one["wrong"] if "wrong" in one else "")))
             if any(kind in oracle.WRONG_ANSWER for kind, _ in found):
                 false.add(id(one))
             for kind, what in found:
@@ -182,12 +182,12 @@ def main():
     new, gone = report(judge, answers, known)
     problems += ["%s: %s: a mismatch that is not in discrepancies.json" % row[:2] for row in new] if not args.answers else []
     problems += ["%s: %s: listed in discrepancies.json, and gone" % row[:2] for row in gone]
-    if not args.answers:
-        problems += check_wrong(judge)
+    problems += check_wrong(judge)
     for problem in problems:
         print(printable("PROBLEM " + problem))
-    print("FAIL" if problems or new else "PASS")
-    sys.exit(1 if problems or new else 0)
+    left_out = len(set(judge.cases) - {one["case"] for one in answers}) if args.answers else 0
+    print("FAIL" if problems or new else "PARTIAL: %d cases have no answer" % left_out if left_out else "PASS")
+    sys.exit(1 if problems or new or left_out else 0)
 
 
 if __name__ == "__main__":
