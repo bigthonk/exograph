@@ -1,7 +1,7 @@
 // What stands in the timelapse's sheet (#696): the reader chooses a range of days, plays it,
 // stops on a change and opens the evidence behind it. Loaded when the sheet first opens.
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { useApi, useReadySession } from '../../app/session-context';
@@ -204,7 +204,6 @@ function Shown({
   onAgain: () => void;
 }) {
   const { history, error, loading, closed, checking, recheck } = useHistory(api, session, ask);
-  const days = useKeptFocus(checking, onTop);
   if (closed.length > 0) {
     return (
       <p role="alert" className="text-md">
@@ -220,14 +219,14 @@ function Shown({
   return (
     <>
       {checking ? <LoadingState label="Asking what you may read" lines={4} /> : null}
-      {/* Out of sight and out of reach, but not gone: the reader's place is kept. */}
-      <div ref={days} hidden={checking} className={checking ? '' : 'flex flex-col gap-3'}>
+      <Kept away={checking} onTop={onTop}>
         <p role="status" className="text-fg-muted">
           {of}, {shownText(history, ask)}
           {wait === undefined ? '' : ` The server asked for time: choose Show again after ${wait}.`}
         </p>
         <Player
           history={history}
+          resting={checking}
           onDay={onDay}
           today={today}
           onEvidence={onEvidence}
@@ -240,16 +239,25 @@ function Shown({
             ))}
           </div>
         </Player>
-      </div>
+      </Kept>
     </>
   );
 }
 
 /**
- * The focus goes back to where it was in the element once it is no longer `away`, and to the
- * heading of the sheet when that has gone on the way.
+ * What is `away` is out of sight and out of reach, but not gone: the reader's place is kept.
+ * The focus goes back to where it was in it, and to the heading of the sheet when that has
+ * gone on the way, or when all of it goes. Focus that is elsewhere stays there.
  */
-function useKeptFocus(away: boolean, onTop: () => void) {
+function Kept({
+  away,
+  onTop,
+  children,
+}: {
+  away: boolean;
+  onTop: () => void;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const last = useRef<Element | null>(null);
   const was = useRef(away);
@@ -262,8 +270,7 @@ function useKeptFocus(away: boolean, onTop: () => void) {
       last.current = event.target instanceof Element ? event.target : null;
     };
     const kept = last.current;
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    if (back && lost) {
+    if (back && noFocus()) {
       if (kept instanceof HTMLElement && ref.current?.contains(kept)) kept.focus();
       else onTop();
     }
@@ -272,7 +279,24 @@ function useKeptFocus(away: boolean, onTop: () => void) {
       document.removeEventListener('focusin', note);
     };
   }, [away, onTop]);
-  return ref;
+  // The clean-up of a layout effect runs while the element is still in the page.
+  useLayoutEffect(() => {
+    const box = ref.current;
+    return () => {
+      const here = box?.contains(document.activeElement) === true;
+      const hidden = box?.hidden === true && noFocus() && box.contains(last.current);
+      if (here || hidden) onTop();
+    };
+  }, [onTop]);
+  return (
+    <div ref={ref} hidden={away} className={away ? '' : 'flex flex-col gap-3'}>
+      {children}
+    </div>
+  );
+}
+
+function noFocus(): boolean {
+  return document.activeElement === null || document.activeElement === document.body;
 }
 
 function shownText({ frames, changes, time }: GraphHistory, { from, to }: Ask): string {

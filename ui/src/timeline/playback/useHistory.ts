@@ -84,8 +84,12 @@ export function useHistory(api: ApiClient, session: Session, ask: Ask): HistoryS
 
   // The session is asked for with each question, and whenever a vault may have closed. An
   // answer is about the viewer, so it holds for whatever is on screen when it comes. An older
-  // one never replaces a newer one, but if it tells of a closed vault it is taken for a refusal.
+  // one never replaces a newer one, but if it is the first to tell of a closed vault it is
+  // taken for a refusal. No look that was out by then can open that vault again: its answer
+  // may be from before the vault closed, in whichever order the two arrive.
   const looks = useRef({ sent: 0, landed: 0, needed: 0 });
+  /** Vaults told to be closed, each with the last look that was out when it was told. */
+  const shutBy = useRef(new Map<string, number>());
   const latest = useRef<() => void>(() => undefined);
   const [unknown, setUnknown] = useState<{
     reader: HistoryReader;
@@ -101,10 +105,23 @@ export function useHistory(api: ApiClient, session: Session, ask: Ask): HistoryS
       api.session().then(
         ({ vaults }) => {
           const shut = session.vaults.read.filter((vault) => !vaults.read.includes(vault));
-          if (n < looks.current.landed) {
-            if (shut.length > 0) latest.current();
+          const told = shutBy.current;
+          const { sent, landed, needed: last } = looks.current;
+          const news = shut.some((vault) => !told.has(vault));
+          for (const vault of shut) told.set(vault, sent);
+          // The latest look that is no proof of a vault being open.
+          let doubted = 0;
+          for (const vault of vaults.read) {
+            const by = told.get(vault) ?? 0;
+            if (n > by) told.delete(vault);
+            else doubted = Math.max(doubted, by);
+          }
+          if (doubted > 0 || (news && n < sent)) {
+            // The newest look that is needed says which it is, if it was sent late enough.
+            if (last <= Math.max(doubted, news ? sent : 0)) latest.current();
             return;
           }
+          if (n < landed) return;
           looks.current.landed = n;
           setSeen({ reader, ask, shut });
           setHeld((was) => (was && n < was.since ? was : null));

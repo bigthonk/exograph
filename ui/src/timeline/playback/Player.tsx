@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -54,6 +55,8 @@ interface Opened {
 
 export interface PlayerProps {
   history: GraphHistory;
+  /** The days are out of sight for now: nothing plays, and the day stays the one it was. */
+  resting: boolean;
   /** Moves the scrubber to a day, and closes the timelapse; null when no day can be shown there. */
   onDay: ((day: string) => void) | null;
   /** The last day the map can be opened on. */
@@ -66,7 +69,15 @@ export interface PlayerProps {
   children: ReactNode;
 }
 
-export function Player({ history, onDay, today, onEvidence, onRefused, children }: PlayerProps) {
+export function Player({
+  history,
+  resting,
+  onDay,
+  today,
+  onEvidence,
+  onRefused,
+  children,
+}: PlayerProps) {
   const stage = useMemo(() => stageOf(history), [history]);
   const [clock] = useState(() => new RecapClock(stage.duration));
   const [opened, setOpened] = useState<Opened | null>(null);
@@ -76,6 +87,12 @@ export function Player({ history, onDay, today, onEvidence, onRefused, children 
     },
     [clock],
   );
+  // Before the next frame. It does not go on by itself: the reader starts it again.
+  useLayoutEffect(() => {
+    if (!resting) return;
+    clock.pause();
+    clock.seek(landedAt(stepAt(stage, clock.getSnapshot().ms)));
+  }, [resting, clock, stage]);
 
   const life = useRef<AbortController | null>(null);
   useEffect(() => {

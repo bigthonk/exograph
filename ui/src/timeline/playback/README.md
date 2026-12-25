@@ -58,7 +58,9 @@ turned on, it shows them.
 Everything is read with the viewer's session, and every open of the sheet reads again. The
 session is asked for with each range, when the memory changes, and when a call for evidence
 is refused. No day is shown before it has answered, and after a refusal the days are held
-back until it has answered again. If a vault that the days tell of has closed, all of the
+back until it has answered again. They do not play on meanwhile. Once an answer tells of a
+closed vault, no request that was out by then can open it again: its answer may be older than
+the closure, so the session is asked once more. If a vault that the days tell of has closed, all of the
 days leave the screen, and the sheet names that vault. A call for evidence goes on when the
 reader returns to the days, so that a refusal is still heard. It ends with the sheet.
 `absent` and `places` of a history hold names that no day shows yet. They are never shown.
@@ -76,3 +78,7 @@ reader returns to the days, so that a refusal is still heard. It ends with the s
   and listed, and not drawn.
 - Evidence is read from the note and at most eight notes linked with it either way, in its
   vault. The sheet says how many it did not read, and when more may be linked than it knows.
+- When the reader leaves the evidence before the note itself has been read, the reads of its
+  linked notes are still sent, at most eight.
+- A sheet left open past midnight does not offer to open the map on the new day. Close it and
+  open it again.

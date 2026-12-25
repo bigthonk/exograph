@@ -11,6 +11,7 @@ import { quietCanvas, recordingContext, renderApp, withPath2D } from '../../atla
 import { publishMemoryChange } from '../../live/changes';
 import { SyntheticServer, type SyntheticVaults } from '../history/synthetic';
 import { HARBOR, HARBOR_VAULTS, REFUNDS, SHIPPING } from '../history/testing';
+import { STEP_MS } from './stage';
 import { clientOf, fleet } from './testing';
 // Loaded here, so that no test waits for it.
 import './Timelapse';
@@ -303,7 +304,7 @@ describe('the original viewpoint', () => {
 async function openPainted() {
   withPath2D();
   const { ctx, calls } = recordingContext();
-  const { user } = setup();
+  const { user, server, client } = setup();
   await open(user);
   vi.spyOn(HTMLCanvasElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
   vi.spyOn(HTMLCanvasElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
@@ -323,7 +324,7 @@ async function openPainted() {
     }
     return all;
   };
-  return { user, pictures };
+  return { user, server, client, pictures };
 }
 
 describe('playing', () => {
@@ -664,6 +665,155 @@ describe('what cannot be shown', () => {
     late[0]?.();
     expect(await screen.findByText(/You can no longer read team\/yard/)).toBeVisible();
     expect(screen.queryByText(/Gate/)).toBeNull();
+  });
+
+  it.each(['the closure', 'the older answer'])(
+    'shows no day of a vault that closes between two ranges, when %s comes first',
+    async (first) => {
+      const { user, server, client } = setup(TWO, '/atlas');
+      await open(user);
+      const session = client.session.bind(client);
+      const out: Array<{ take: () => void; give: () => void }> = [];
+      client.session = () =>
+        new Promise((resolve, reject) => {
+          let answer: ReturnType<typeof session> | undefined;
+          out.push({
+            // The server takes the look here, and its answer arrives later.
+            take: () => {
+              answer = session();
+            },
+            give: () => void answer?.then(resolve, reject),
+          });
+        });
+      await show(user, '2026-03-01', '2026-06-01');
+      await show(user, '2026-04-01', '2026-06-01');
+      expect(out).toHaveLength(2);
+      out[1]?.take();
+      server.closed.add(YARD);
+      out[0]?.take();
+      const hidden = () => {
+        for (const text of screen.queryAllByText(/Gate/)) expect(text).not.toBeVisible();
+        const shown = screen.queryByTestId('timelapse-day');
+        if (shown) expect(shown).not.toBeVisible();
+      };
+      if (first === 'the closure') {
+        out[0]?.give();
+        await waitFor(() => {
+          expect(out).toHaveLength(3);
+        });
+        hidden();
+        out[1]?.give();
+      } else {
+        out[1]?.give();
+        expect(await day()).toBeVisible();
+        expect(screen.getByRole('region', { name: 'Every day in words' })).toHaveTextContent(
+          'Gate',
+        );
+        out[0]?.give();
+        await waitFor(() => {
+          expect(out).toHaveLength(3);
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      hidden();
+      out[2]?.take();
+      out[2]?.give();
+      expect(await screen.findByText(/You can no longer read team\/yard/)).toBeVisible();
+      expect(document.body).not.toHaveTextContent('Gate');
+      expect(out).toHaveLength(3);
+    },
+  );
+
+  it('moves the focus to the sheet when the days that held it go', async () => {
+    const { user, server } = setup(TWO, '/atlas');
+    await open(user);
+    screen.getByRole('slider', { name: 'Day of the timelapse' }).focus();
+    server.closed.add(YARD);
+    publishMemoryChange('look');
+    await screen.findByText(/You can no longer read team\/yard/, {}, { timeout: 3_000 });
+    expect(screen.getByRole('heading', { name: 'Timelapse' })).toHaveFocus();
+  });
+
+  it('leaves the focus where it is outside the days that go', async () => {
+    const { user, server } = setup(TWO, '/atlas');
+    await open(user);
+    // It was in the days before.
+    screen.getByRole('slider', { name: 'Day of the timelapse' }).focus();
+    screen.getByLabelText('From').focus();
+    server.closed.add(YARD);
+    publishMemoryChange('look');
+    await screen.findByText(/You can no longer read team\/yard/, {}, { timeout: 3_000 });
+    expect(screen.getByLabelText('From')).toHaveFocus();
+  });
+
+  it('gives the focus to nothing when it was on nothing', async () => {
+    const { user, server } = setup(TWO, '/atlas');
+    await open(user);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    server.closed.add(YARD);
+    publishMemoryChange('look');
+    await screen.findByText(/You can no longer read team\/yard/, {}, { timeout: 3_000 });
+    expect(document.body).toHaveFocus();
+  });
+
+  it('moves the focus to the sheet when the days go while they are held back', async () => {
+    const { server, answer } = await refusedLink();
+    server.closed.add(HARBOR);
+    answer();
+    await screen.findByText(/You can no longer read team\/harbor/);
+    expect(screen.getByRole('heading', { name: 'Timelapse' })).toHaveFocus();
+  });
+
+  it('does not play on while the days are held back, and comes back to the whole day', async () => {
+    const { user, server, client, pictures } = await openPainted();
+    // Days are left after the one it stops on.
+    await show(user, '2026-02-02', '2026-06-01');
+    await user.click(await screen.findByRole('button', { name: 'Show 2026-02-16' }));
+    const whole = pictures().at(-1);
+    await user.click(screen.getByRole('button', { name: 'Show 2026-02-02' }));
+    let refuse: () => void = () => undefined;
+    const held = new Promise<void>((_, reject) => {
+      refuse = () => {
+        reject(new ApiError(404, 'not_found', 'none'));
+      };
+    });
+    server.onCall = (call) =>
+      call.route === 'read' && call.args.note === SHIPPING ? held : undefined;
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    await waitFor(() => {
+      expect(server.calls.some((c) => c.route === 'read' && c.args.note === SHIPPING)).toBe(true);
+    });
+    await user.keyboard('{Escape}');
+    let answer: () => void = () => undefined;
+    const session = client.session.bind(client);
+    client.session = () =>
+      new Promise((resolve, reject) => {
+        answer = () => {
+          session().then(resolve, reject);
+        };
+      });
+    await user.click(screen.getByRole('button', { name: 'Play' }));
+    // Halfway through the change of the 16th.
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('timelapse-day')).toHaveTextContent('2026-02-16');
+      },
+      { timeout: 4_000, interval: 5 },
+    );
+    expect(pictures().at(-1)).not.toBe(whole);
+    refuse();
+    await screen.findByText('Asking what you may read');
+    // Longer than a day takes.
+    await new Promise((resolve) => setTimeout(resolve, STEP_MS + 600));
+    answer();
+    await waitFor(() => {
+      expect(screen.getByTestId('timelapse-day')).toBeVisible();
+    });
+    expect(screen.getByTestId('timelapse-day')).toHaveTextContent('2026-02-16');
+    expect(screen.getByRole('button', { name: 'Play' })).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.getByTestId('timelapse-day')).toHaveTextContent('2026-02-16');
+    expect(pictures().at(-1)).toBe(whole);
   });
 
   it('shows no day before the server has said what may be read', async () => {

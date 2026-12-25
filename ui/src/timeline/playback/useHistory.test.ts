@@ -184,3 +184,123 @@ it('leaves it to the newer of two checks when the older one fails', async () => 
   await settle(looks, 2, OPEN);
   expect(result.current).toMatchObject({ checking: false, error: undefined });
 });
+
+/** What a reader can see. */
+const visible = ({ history, checking }: HistoryState) => history !== undefined && !checking;
+const loaded = () => act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+
+it.each([
+  ['the closure first', [1, 2]],
+  ['the older answer first', [2, 1]],
+])('never opens a closed vault with an answer from before: %s', async (_, order) => {
+  const { looks, result, rerender } = await shown();
+  // Two ranges in a row. The server takes the second look first, then the vault closes, and
+  // then it takes the first.
+  const answers: Record<number, Session> = { 1: SHUT, 2: OPEN };
+  rerender({ of: ask('2026-03-01') });
+  rerender({ of: ask('2026-04-01') });
+  await loaded();
+  for (const n of order) {
+    await settle(looks, n, answers[n] ?? SHUT);
+    if (answers[n] === SHUT || n !== order[0]) expect(visible(result.current)).toBe(false);
+  }
+  // One look more, sent since the closure was told, and it decides.
+  expect(looks).toHaveLength(4);
+  await settle(looks, 3, SHUT);
+  expect(result.current).toMatchObject({ history: undefined, closed: [HARBOR] });
+  expect(looks).toHaveLength(4);
+});
+
+it('shows the days again when the vault was opened again since', async () => {
+  const { looks, result, rerender } = await shown();
+  rerender({ of: ask('2026-03-01') });
+  rerender({ of: ask('2026-04-01') });
+  await loaded();
+  await settle(looks, 1, SHUT);
+  await settle(looks, 2, OPEN);
+  expect(visible(result.current)).toBe(false);
+  await settle(looks, 3, OPEN);
+  expect(visible(result.current)).toBe(true);
+  expect(result.current.history?.frames[0]?.day).toBe('2026-04-01');
+});
+
+it('asks once more when the vault closed a second time while it was looked into', async () => {
+  const { looks, result, rerender } = await shown();
+  for (const day of ['2026-03-01', '2026-03-02', '2026-03-03']) rerender({ of: ask(day) });
+  await loaded();
+  await settle(looks, 1, SHUT);
+  expect(looks).toHaveLength(5);
+  // The server took the new look while the vault was open again, and look 2 after that, when
+  // it was closed again. The news of the second time comes first.
+  await settle(looks, 2, SHUT);
+  await settle(looks, 4, OPEN);
+  expect(visible(result.current)).toBe(false);
+  expect(looks).toHaveLength(6);
+  await settle(looks, 3, OPEN);
+  expect(visible(result.current)).toBe(false);
+  await settle(looks, 5, SHUT);
+  expect(result.current).toMatchObject({ history: undefined, closed: [HARBOR] });
+});
+
+it('shows no day on the word of an answer older than a closure, in any order', async () => {
+  let seed = 7;
+  const pick = (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return Math.floor((seed / 2147483647) * below);
+  };
+  let returns = 0;
+  for (let round = 0; round < 400; round += 1) {
+    const { looks, result, rerender, unmount } = await shown();
+    /** Looks that the server has not taken yet, and its answers that are on their way. */
+    const waiting: number[] = [];
+    const answers: Array<{ look: number; at: number; open: boolean }> = [];
+    let [seen, now, open] = [1, 0, true];
+    /** When the server took the look of the latest answer of each kind that has arrived. */
+    const told = { open: 0, shut: -1 };
+    const take = () => {
+      while (seen < looks.length) waiting.push(seen++);
+      for (const look of waiting.splice(pick(waiting.length), 1)) {
+        answers.push({ look, at: (now += 1), open });
+      }
+    };
+    const give = async () => {
+      for (const answer of answers.splice(pick(answers.length), 1)) {
+        const kind = answer.open ? 'open' : 'shut';
+        told[kind] = Math.max(told[kind], answer.at);
+        await settle(looks, answer.look, answer.open ? OPEN : SHUT);
+      }
+    };
+    const check = () => {
+      if (!visible(result.current)) return;
+      expect(told.open, `round ${String(round)}`).toBeGreaterThan(told.shut);
+      if (told.shut > 0) returns += 1;
+    };
+    for (let move = 0; move < 24; move += 1) {
+      const kind = pick(6);
+      if (kind === 0) rerender({ of: ask(`2026-03-${String(10 + pick(9))}`) });
+      else if (kind === 1) {
+        act(() => {
+          result.current.recheck();
+        });
+      } else if (kind === 2) open = !open;
+      else if (kind === 3) await give();
+      else take();
+      check();
+    }
+    // All of them arrive in the end: the server is not asked for ever, and the last word holds.
+    open = false;
+    act(() => {
+      result.current.recheck();
+    });
+    for (let move = 0; move < 60; move += 1) {
+      take();
+      await give();
+      check();
+    }
+    expect(waiting.length + answers.length + looks.length - seen).toBe(0);
+    expect(result.current).toMatchObject({ history: undefined, checking: false });
+    unmount();
+  }
+  // Days did come back too, on the word of a later answer.
+  expect(returns).toBeGreaterThan(20);
+}, 30_000);
