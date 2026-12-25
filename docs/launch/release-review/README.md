@@ -58,7 +58,7 @@ Holds on **retirement** don't hold a release. They keep the original in the repo
   look for secrets.
 - **The failed upgrade drill:** the same drill failed once in six runs on Linux x86-64 when held to one or
   two cores, because it could not stop the program inside a very short step ("no try was killed before
-  the index was whole"). No note was lost or changed. That may be what happened on macOS Intel, which
+  the index was whole"). The rest of that drill passed. That may be what happened on macOS Intel, which
   took 199 seconds against 147 before, but nothing recorded shows it.
 - **CI:** [CI](https://github.com/bigthonk/exograph/actions/runs/51800166853) and [Web](https://github.com/bigthonk/exograph/actions/runs/51800166854) passed at this commit.
 - **#744:** `access` also ran on the earlier candidate `57d5d5685` as a control, and failed there
