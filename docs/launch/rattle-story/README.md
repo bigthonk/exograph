@@ -7,7 +7,7 @@
 | [article.md](article.md) | The technical article |
 | [linkedin.txt](linkedin.txt) | Plain text to paste into LinkedIn |
 | [community.md](community.md) | A short version for a developer forum |
-| [listing.rs](listing.rs) | The article’s example. It needs `rustc` only |
+| [listing.rs](listing.rs) | The article’s example. It needs only `rustc` 1.85 or later |
 | [reproduce.sh](reproduce.sh) | Six builds of the real function: as written and with each patch, under two contracts |
 | [always-empty.patch](always-empty.patch), [first-match-only.patch](first-match-only.patch) | The two broken listings |
 | [proof-report.json](proof-report.json) | The proved build the article cites, in the [report format](../../../rattle/toolchain/REPORT.md) |
@@ -60,7 +60,7 @@ Links into the code name a commit, so they survive the moves planned in
 
 ## Check the texts
 
-From the repository root, with Python 3.9+, `rustc` and a full clone. It takes a
+From the repository root, with Python 3.9+, `rustc` 1.85+ and a full clone. It takes a
 few seconds and uses no network. CI doesn’t run it.
 
 ```sh

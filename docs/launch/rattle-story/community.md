@@ -5,10 +5,11 @@ pre-alpha shared memory for people and AI agents. Much of it is written twice,
 once in portable Rust and once in [Rattle](https://github.com/anthropics/rattle),
 a Rust-like language with contracts and a proof assistant called AnTT.
 
-Our earlier contract for listing a vault said that every returned note belongs to
-that vault, and that it is a vault the caller may read. We deleted the `push` from the loop,
-so the function always returned an empty `Vec`. The proof passed, as it should.
-The contract never mentioned missing notes.
+Our earlier contract for listing a vault said this. Every returned note belongs to
+the requested vault, which the caller may read. We deleted the `push` from the
+loop, so the function always returned an empty `Vec`. The proof passed, as it
+should. When nothing comes back the contract promises nothing, neither that the
+vault is empty nor that the caller may read it.
 
 [A later change](https://github.com/bigthonk/exograph/pull/524) added the other
 direction. For a vault the caller may read, the result is exactly the matching

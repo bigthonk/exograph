@@ -110,7 +110,8 @@ cover every table the function can be handed.
 ## Try it without a proof assistant
 
 You can see the gap in [a small Rust program](listing.rs). It checks
-both directions on one small table, where vault 7 owns two of four rows.
+both directions on one small table, where vault 7 owns two of four rows. You
+need Rust 1.85 or later.
 
 ```sh
 rustc --edition 2024 listing.rs -o listing && ./listing
