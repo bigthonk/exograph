@@ -12,7 +12,7 @@ import {
 import { illustration } from './illustration';
 import { MAX_NODES } from './paint';
 import { drivenSource, fakePage, fakeSize, FRAME, paperCanvases } from './testing';
-import type { DisplaySound } from './types';
+import type { DisplaySink, DisplaySound } from './types';
 
 const INVENTED = illustration().nodes.length;
 const HOUR = 3_600_000;
@@ -481,6 +481,75 @@ describe('sound', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(engine.getState().sound).toBe(true);
     expect(sound.stop).toHaveBeenCalledTimes(1);
+  });
+
+  describe.each<[string, (sound: ReturnType<typeof quiet>, end: () => void) => void]>([
+    ['a sound', (sound, end) => sound.play.mockImplementation(end)],
+    [
+      'stopping a sound that failed',
+      (sound, end) => {
+        sound.play.mockImplementation(() => {
+          throw new Error('no audio');
+        });
+        sound.stop.mockImplementationOnce(end);
+      },
+    ],
+  ])('when %s ends the session', (_, set) => {
+    const three = { ...FRAME, nodes: FRAME.nodes.slice(0, 3) };
+    const call = { kind: 'read' as const, nodes: ['secret-0'] };
+
+    it.each<[string, (sink: DisplaySink) => void]>([
+      [
+        'before a frame',
+        (sink) => {
+          sink.activity(call);
+          sink.frame(three);
+        },
+      ],
+      [
+        'after a frame',
+        (sink) => {
+          sink.frame(three);
+          sink.activity(call);
+          sink.activity(call);
+        },
+      ],
+    ])('a call %s brings nothing of the graph back', (_, send) => {
+      const { last } = openPrivate();
+      const sound = quiet();
+      set(sound, () => {
+        last.sink.status('denied');
+      });
+      engine.setSound(sound);
+      engine.toggleSound();
+      send(last.sink);
+      vi.advanceTimersByTime(100);
+      expect(sound.play).toHaveBeenCalledTimes(1);
+      expect(last.signal.aborted).toBe(true);
+      expect(still().arcs).toHaveLength(INVENTED);
+      expect(moving().arcs).toHaveLength(0);
+      expect(engine.getState()).toMatchObject({
+        view: 'illustration',
+        ended: 'session',
+        notes: null,
+      });
+    });
+  });
+
+  it('keeps a view that the sound closed and the person opened again to its own frames', () => {
+    const { last } = openPrivate();
+    const sound = quiet();
+    sound.play.mockImplementationOnce(() => {
+      engine.hidePrivate();
+      engine.showPrivate();
+    });
+    engine.setSound(sound);
+    engine.toggleSound();
+    last.sink.activity({ kind: 'read', nodes: ['secret-0'] });
+    last.sink.frame(FRAME);
+    vi.advanceTimersByTime(100);
+    expect(engine.getState()).toMatchObject({ view: 'private', notes: null });
+    expect(still().arcs).toHaveLength(0);
   });
 
   it('is cut off by a pause, and stays off after it', () => {

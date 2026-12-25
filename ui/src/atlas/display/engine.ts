@@ -401,7 +401,7 @@ export class DisplayEngine {
     const { next, session, waiting } = this;
     this.waiting = [];
     // A call belongs to the picture it came to, so one from before the frame goes first.
-    for (const { call, late } of waiting) if (!late) this.accept(call, now);
+    if (!this.takeCalls(waiting, false, now)) return;
     if (next && session) {
       this.next = null;
       const picture = compose(next.frame);
@@ -413,7 +413,7 @@ export class DisplayEngine {
       this.paintStill();
       this.set({ notes: { drawn: picture.dots.size, total: picture.total, at: next.at } });
     }
-    for (const { call, late } of waiting) if (late) this.accept(call, now);
+    if (!this.takeCalls(waiting, true, now)) return;
     const still = motionReduced();
     const lasts = still ? STILL_MS : PULSE_MS;
     this.pulses = this.pulses.filter((p) => now - p.start < lasts);
@@ -428,6 +428,21 @@ export class DisplayEngine {
     if (!this.running || this.waiting.length >= CALLS_PER_TICK) return;
     this.waiting.push({ call, late: this.next !== null });
     this.wake();
+  }
+
+  /**
+   * Takes the calls that came before the pending frame, or those `late` ones after it. A
+   * sound may end the session it plays for, and the graph has then gone from both canvases:
+   * false says so, and the tick that held it must do nothing more.
+   */
+  private takeCalls(calls: typeof this.waiting, late: boolean, now: number): boolean {
+    const { session } = this;
+    for (const waiting of calls) {
+      if (waiting.late !== late) continue;
+      this.accept(waiting.call, now);
+      if (this.session !== session) return false;
+    }
+    return true;
   }
 
   private accept({ kind, nodes, from }: DisplayActivity, now: number) {
