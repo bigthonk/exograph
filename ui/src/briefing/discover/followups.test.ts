@@ -97,6 +97,11 @@ describe('questions a later line speaks to', () => {
     expect(byQuestion(project, TODAY, leftOut({}, ['skipper'])).has(LINE.whoCancels)).toBe(false);
   });
 
+  it('does not let a dispute of a later day change an earlier view', () => {
+    const out = leftOut({ words: ['foot of the ramp'] });
+    expect(byQuestion(project, '2026-11-24', out).get(LINE.howManyLamps)?.status).toBe('candidate');
+  });
+
   it('forgets a dismissal once another line speaks to the question', () => {
     const [first] = items();
     if (!first) throw new Error('nothing to dismiss');

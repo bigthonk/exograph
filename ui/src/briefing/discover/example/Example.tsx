@@ -6,7 +6,7 @@ import { useLocation } from 'react-router';
 
 import { loadProject, type Loaded } from '../../load';
 import { DiscoverPanel, forgetDiscoveries } from '../index';
-import { PROJECT, TERN, refused, ternClient } from '../testing';
+import { PROJECT, TERN, refused, sessionOf, ternClient } from '../testing';
 
 // The app passes `session.caller.actor`. No server signs anybody in under this name, so
 // what is tried here, on a made-up day, touches nothing the app keeps in the same browser.
@@ -24,9 +24,10 @@ export function Example({
 }) {
   const api = useMemo(
     () =>
-      ternClient(({ route, args }) =>
-        quiet && route === 'graph' && args['as_of'] !== undefined ? refused() : undefined,
-      ),
+      ternClient(({ route, args }) => {
+        if (route === 'session') return sessionOf(VIEWER);
+        return quiet && route === 'graph' && args['as_of'] !== undefined ? refused() : undefined;
+      }),
     [quiet],
   );
   // The briefing has these from its `useProject`.

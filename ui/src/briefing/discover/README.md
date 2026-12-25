@@ -6,7 +6,7 @@ of the briefing: links between far notes (`../bridges`), the journey over their 
 line (`../followups`), and themes and gaps (`../themes`). It shows at most one older line a
 day. The rest stands behind a button and is worked out when a person opens it.
 
-It only reads: `graph`, `links` and `read`, as the person who is signed in. Nothing it
+It only reads: `session`, `graph`, `links` and `read`, as the person who is signed in. Nothing it
 suggests is saved in a vault. No page mounts it yet: #702 does that.
 
 ## Use it
@@ -29,7 +29,10 @@ import { DiscoverPanel } from './discover';
 
 - `loaded` and `error` are what `useProject` gives. Pass both. When the project cannot be
   read again, `loaded` is the old reading and `error` makes the panel look again at what it
-  shows. With a 401, 403 or 404 it shows nothing.
+  shows. With a 401, 403 or 404 it shows nothing. The panel also asks the server for the
+  session itself when it opens, when the page comes back to the front, and when `loaded` or
+  `error` changes. If the vault is not in it, or it is refused, the panel shows nothing until
+  a later answer has the vault again.
 - `cutoff` is the day of a view of an earlier day. Leave it out for the present. A later day
   counts as today, and text that is no day draws nothing.
 - `exclusions` is what must never be offered or quoted, besides what the person left out.
@@ -67,8 +70,10 @@ holds:
 - the notes have no direct link, and the lines do not say the same thing;
 - the vault's list and the note's links came whole. Otherwise nobody can say that there is no
   direct link;
+- each link is held by a line that holds itself: the older line cites the source, and not
+  only another line of its note;
 - read again just before it is shown, both lines, and the line that carries a chain, are
-  still there and still meet the rules.
+  still there, still meet the rules, and no contradiction points at them.
 
 If a call fails or is refused, there is no connection. The panel looks again when the page
 comes back to the front, when the project is read again and when it cannot be. Until that

@@ -165,6 +165,57 @@ describe('a line that does not stand', () => {
   });
 });
 
+describe('the lines behind a route', () => {
+  /** East quay with one more old line, in the text and among the links to what it cites. */
+  const more =
+    (written: string, name: string | undefined, start?: string): Override =>
+    ({ route, args }) => {
+      const id = 'bbbbbbbbbbbb';
+      if (route === 'read' && args['note'] === EAST_QUAY) {
+        const one = args['lines'] !== undefined;
+        const read = captured<ReadResult>('read', {
+          vault: VAULT,
+          note: EAST_QUAY,
+          verbosity: 'detailed',
+        });
+        const [record] = structuredClone(read.lines ?? []);
+        if (!record) throw new Error('no line');
+        record.loc = { ...record.loc, line_id: id, lines: [15, 15] };
+        record.date = record.written = written;
+        record.valid = { from: written };
+        const added = '- [decision] The bench at the quay was moved #stated';
+        const text = read.text.trimEnd().split('\n').slice(0, 14).concat(added);
+        if (!one) return { ...read, text: text.join('\n'), lines: [...(read.lines ?? []), record] };
+        return (args['lines'] as number[])[0] === 15
+          ? { ...read, loc: { ...read.loc, lines: [15, 15] }, text: added, lines: [record] }
+          : undefined;
+      }
+      if (route !== 'links' || args['note'] !== SURVEY || !name) return undefined;
+      const links = captured<LinksResult>('links', args);
+      const edge = links.edges?.find(({ from }) => 'note' in from && from.note === EAST_QUAY);
+      if (edge && start !== 'none') {
+        links.edges?.unshift({ ...edge, name, from: { ...edge.from, line_id: id } });
+      }
+      return links;
+    };
+
+  it('are those that cite the source, and none that only names it', async () => {
+    const connection = await found(more('2024-06-01', 'mentions'));
+    expect(connection?.older.line).toBe(LINE.lowWater);
+  });
+
+  it('are found behind a newer line of the note that has nothing to do with it', async () => {
+    const connection = await found(more('2026-10-26', undefined));
+    expect(connection?.older.line).toBe(LINE.lowWater);
+  });
+
+  it('are found in the same folder, where a pair has to be 90 days apart', async () => {
+    // The newer of two lines on the same source is too near; the older one is not.
+    const near = await found(more('2026-10-26', 'src'));
+    expect(near).toMatchObject({ older: { line: LINE.lowWater }, daysApart: 644 });
+  });
+});
+
 describe('the look before it is shown', () => {
   /** An answer to the reading of one line only, which is what the last look asks. */
   const atTheEnd =
@@ -209,6 +260,24 @@ describe('the look before it is shown', () => {
     for (const edit of changes) {
       expect((await found(change(edit)))?.older.note).toBe(NIGHT_SHIFT);
     }
+  });
+
+  it('sees a dispute that was written after the project was read', async () => {
+    const client = ternClient(({ route, args }) => {
+      if (route !== 'links' || args['note'] !== EAST_QUAY || args['direction'] !== 'in') return;
+      const links = captured<LinksResult>('links', {
+        ...args,
+        note: 'quays/ramp-lamps.md',
+      });
+      for (const { name, from, to } of links.edges ?? []) {
+        if (name !== 'contradicts' || !('note' in from) || !('note' in to)) continue;
+        from.line_id = 'cccccccccccc';
+        to.note = EAST_QUAY;
+        to.line_id = LINE.lowWater;
+      }
+      return links;
+    });
+    expect((await findConnection(client, project, ask()))?.older.note).toBe(NIGHT_SHIFT);
   });
 
   it('needs the vault’s whole list', async () => {
@@ -256,6 +325,30 @@ describe('a view of an earlier day', () => {
   it('knows nothing of a line written after it', async () => {
     const connection = await found(undefined, { day: BEFORE });
     expect(connection).toBeUndefined();
+  });
+
+  it('has a pair that only a later line links directly', async () => {
+    const boat = 'b32b8b392d68';
+    const later = rewrite(SAILINGS, boat, (record) => {
+      record.date = record.written = '2026-12-10';
+      record.valid = { from: '2026-12-10' };
+    });
+    const linked: Override = (call) => {
+      const { route, args } = call;
+      if (route === 'graph' && args['as_of'] !== undefined) {
+        return captured('graph', { vault: VAULT, as_of: TODAY });
+      }
+      if (route !== 'links' || args['direction'] !== 'both') return later(call);
+      const links = captured<LinksResult>('links', args);
+      const [edge] = links.edges ?? [];
+      if (edge && 'note' in edge.from) {
+        const from = { ...edge.from, line_id: boat };
+        links.edges?.push({ ...edge, name: 'mentions', from, to: { ...from, note: EAST_QUAY } });
+      }
+      return links;
+    };
+    expect((await found(linked, { day: '2026-12-09' }))?.older.note).toBe(EAST_QUAY);
+    expect((await found(linked))?.older.note).toBe(NIGHT_SHIFT);
   });
 
   it('looks from the cutoff and not from today', async () => {
@@ -353,6 +446,16 @@ describe('a chain', () => {
     });
     expect((await found(chain(undefined, repeat)))?.older.line).not.toBe(LINE.lowWater);
     expect(await found(chain(LINE.lowWater, repeat))).toBeUndefined();
+  });
+
+  it('looks again at the line behind its second step', async () => {
+    const since: Override = ({ route, args }) => {
+      if (route !== 'read' || args['note'] !== FOG_CALLS || !args['lines']) return undefined;
+      const read = captured<ReadResult>('read', args);
+      for (const line of read.lines ?? []) line.superseded_by = [line.loc];
+      return read;
+    };
+    expect(await found(chain(undefined, since))).toBeUndefined();
   });
 
   it('needs a line in effect behind its second step', async () => {

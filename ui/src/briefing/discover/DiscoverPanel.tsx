@@ -6,7 +6,7 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { ApiError, type ApiClient } from '../../api/client';
+import type { ApiClient } from '../../api/client';
 import type { Loc } from '../../api/generated';
 import { requestCapture } from '../../compose/capture-request';
 import { Button } from '../../components/Button';
@@ -32,6 +32,7 @@ import { ConnectionCard } from './ConnectionCard';
 import { followupRef } from './followups';
 import { withoutTopics } from './leave-out';
 import { More } from './More';
+import { isRefused, useAccess } from './useAccess';
 import { useConnection } from './useConnection';
 
 export interface DiscoverPanelProps {
@@ -54,13 +55,8 @@ export interface DiscoverPanelProps {
   onReview?: ((connection: Connection) => void) | undefined;
 }
 
-/** Whether the server refused the project itself: what was read before may be out of reach. */
-function isRefused(error: unknown): boolean {
-  return error instanceof ApiError && [401, 403, 404].includes(error.status);
-}
-
 export function DiscoverPanel(props: DiscoverPanelProps) {
-  const { viewer, readable, loaded, error, cutoff } = props;
+  const { api, viewer, readable, loaded, error, cutoff } = props;
   const today = useLocalDay();
   const root = useRef<HTMLDivElement>(null);
   // What had the focus can go with its card: by a press, in another tab, or with the
@@ -73,7 +69,9 @@ export function DiscoverPanel(props: DiscoverPanelProps) {
   }, []);
   useLayoutEffect(keepFocus);
 
+  const access = useAccess(api, viewer, loaded, error);
   const open =
+    access &&
     loaded !== undefined &&
     readable.includes(loaded.scope.vault) &&
     !isRefused(error) &&
@@ -163,7 +161,8 @@ function Panel({
     );
   };
   const inspectLine = ({ original }: Followup) => {
-    void navigate(inspectHref({ vault: original.vault, note: original.note, line: original.line }));
+    const { vault: of, note, line } = original;
+    void navigate(inspectHref({ vault: of, note, line, as_of: asOf.asOf }));
   };
 
   return (

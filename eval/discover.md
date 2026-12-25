@@ -4,9 +4,10 @@
 older in the project that bears on it? Why, how long ago is it from, and what do the two
 share?
 
-**discover-2.** Is there no suggestion when the best link is only a source that everybody
+**discover-2.** Is no connection suggested when the best link is only a source that everybody
 cites, or when the older line was replaced, is disputed, is left out or may not be read any
-more?
+more? The daily memory may then offer a line of its own, and if it has none either the panel
+says nothing.
 
 **discover-3.** Which of our open questions has a later line that speaks to it, and is that
 line disputed?

@@ -3,7 +3,7 @@
 // and in every tab, not again for 30 days, and never one that was dismissed, is snoozed or
 // left out. So a day has a connection or a memory, whichever its line was found to be.
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { ApiClient } from '../../api/client';
 import type { Loaded } from '../load';
@@ -21,6 +21,7 @@ import {
 import { scopeKey, type Scope } from '../scope';
 import { findConnection, type Connection } from './connection';
 import type { LeftOut } from './leave-out';
+import { useReturns } from './useReturns';
 
 export interface ConnectionInput {
   api: ApiClient;
@@ -61,32 +62,21 @@ function offerable(
   };
 }
 
-// How often the page came back to the front: access can have changed while it was away.
-let returns = 0;
-function watchReturn(changed: () => void): () => void {
-  const onChange = () => {
-    if (document.visibilityState === 'hidden') return;
-    returns += 1;
-    changed();
-  };
-  document.addEventListener('visibilitychange', onChange);
-  return () => {
-    document.removeEventListener('visibilitychange', onChange);
-  };
-}
-
 export function useConnection(input: ConnectionInput): ConnectionAnswer {
   const { api, viewer, loaded, error, day, today, leftOut, memory } = input;
   const { state, update } = memory;
   const { scope } = loaded;
   const project = scopeKey(scope);
   const present = day === today;
-  const turn = useSyncExternalStore(watchReturn, () => returns);
+  const turn = useReturns();
   const offers = offerable(state, scope, input);
 
   // What an answer belongs to. One of another round is never shown.
   const round = JSON.stringify([viewer, project, day, today, leftOut.rules.key, leftOut.topics]);
   const [answer, setAnswer] = useState<{ round: string; connection: Connection | null }>();
+  // Turned off, an answer is over: turned on again, it is looked for anew.
+  const { off } = state;
+  if (off && answer) setAnswer(undefined);
   const held = answer?.round === round ? answer.connection : undefined;
   const older: LineRef | undefined = held ? held.older : undefined;
   // Another tab gave the day its line first: that one is looked for, and this one goes.
@@ -97,7 +87,6 @@ export function useConnection(input: ConnectionInput): ConnectionAnswer {
   useEffect(() => {
     latest.current = { offers, leftOut };
   });
-  const { off } = state;
   useEffect(() => {
     // A page nobody sees spends no line: the look waits until it is shown (`turn`).
     if (off || document.visibilityState === 'hidden') return;
@@ -130,5 +119,7 @@ export function useConnection(input: ConnectionInput): ConnectionAnswer {
   }, [toStore, note, line, scope, today, update]);
 
   if (shown) return { status: 'found', connection: shown };
-  return { status: off || held !== undefined ? 'none' : 'looking' };
+  // Where there was none, the daily memory stays while another round looks: a choice made on
+  // its card has a way back there.
+  return { status: off || held !== undefined || answer?.connection === null ? 'none' : 'looking' };
 }

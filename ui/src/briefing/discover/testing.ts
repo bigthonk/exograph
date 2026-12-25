@@ -91,6 +91,7 @@ export function ternClient(override: Override = () => undefined): ApiClient & { 
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const other = await Promise.resolve(override({ route, args }));
     if (other instanceof Error) throw other;
+    if (route === 'session') return other ?? TERN.session;
     return other ?? captured(route, args);
   };
   const no = (what: string) => () => {
@@ -99,7 +100,7 @@ export function ternClient(override: Override = () => undefined): ApiClient & { 
   };
   return {
     calls,
-    session: () => Promise.resolve(TERN.session),
+    session: async (call?: CallOptions) => (await answer('session', {}, call?.signal)) as Session,
     openSession: no('open a session'),
     closeSession: no('close a session'),
     post: no('post'),
@@ -113,6 +114,11 @@ export function ternClient(override: Override = () => undefined): ApiClient & { 
 /** The reading of the project the briefing hands to the panel. */
 export function ternProject(client: ApiClient = ternClient()): Promise<Loaded> {
   return loadProject(client, PROJECT);
+}
+
+/** The session of another person who reads the same vaults. */
+export function sessionOf(actor: string): Session {
+  return { ...TERN.session, caller: { ...TERN.session.caller, actor } };
 }
 
 export const refused = (what = 'That') =>

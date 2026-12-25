@@ -45,6 +45,10 @@ export function More({
     const { dismissed } = choicesOf(state, vault);
     return followupsOf(loaded, leftOut, day, (ref) => dismissed.some((o) => sameRef(o, ref)));
   }, [loaded, leftOut, day, state, vault]);
+  const allDismissed = useMemo(
+    () => work.length === 0 && followupsOf(loaded, leftOut, day, () => false).length > 0,
+    [work, loaded, leftOut, day],
+  );
   return (
     <div className="flex flex-col gap-6">
       {project === loaded ? null : (
@@ -63,7 +67,9 @@ export function More({
         />
       ) : (
         <p className="text-md text-fg-muted">
-          No open question that was read here has a later line that names or replaces it.
+          {allDismissed
+            ? 'You dismissed every follow-up there is. One comes back when another line speaks to its question.'
+            : 'No open question that was read here has a later line that names or replaces it.'}
         </p>
       )}
       <ThemesPanel

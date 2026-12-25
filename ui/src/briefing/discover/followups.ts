@@ -7,6 +7,7 @@ import { buildFollowups, type Followup, type Reference, type Unfinished } from '
 import type { Loaded } from '../load';
 import type { LineRef } from '../memory';
 import { linesOf, type LineAt } from '../rediscovery/candidates';
+import { isLater } from './connection';
 import { isLeftOut, type LeftOut } from './leave-out';
 
 /** Lines that ask, dispute, want or agree: none of them answers a question. */
@@ -75,7 +76,9 @@ export function followupsOf(
         ];
   });
 
-  const contradictions = lines.filter((at) => at.record.category === 'contradiction');
+  const contradictions = lines.filter(
+    (at) => at.record.category === 'contradiction' && !isLater(at.record, day),
+  );
   return buildFollowups({ project: loaded, asOf: day, work }).flatMap((item): Unfinished[] => {
     if (item.evidence.length === 0) return [];
     const { original, kind } = item;
