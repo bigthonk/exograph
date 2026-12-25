@@ -332,14 +332,22 @@ describe('the words of a card', () => {
     const earlier = card(/^Prediction: recorded as not fulfilled: Rain$/);
     earlier.getByText('Still disputed');
     earlier.getByText(
-      'This line contradicts an earlier outcome that was replaced, not the one shown here. Nothing on record says whether the replacement settles it.',
+      'This line contradicts an earlier outcome that was replaced. Nothing on record says whether the replacement settles it.',
     );
     expect(earlier.queryByText('This line contradicts the outcome.')).toBeNull();
     unmount();
-    showLines(lines(C));
+    const current = showLines(lines(C));
     card(/^Prediction: recorded as not fulfilled \(disputed\): Rain$/).getByText(
       'This line contradicts the outcome.',
     );
+    current.unmount();
+    // One objection to both: neither sentence takes back what the other says.
+    showLines(lines(`${B}]] [[yard#^${C}`));
+    const both = card(/^Prediction: recorded as not fulfilled \(disputed\): Rain$/);
+    expect(both.getAllByText(/^This line contradicts/).map((p) => p.textContent)).toEqual([
+      'This line contradicts an earlier outcome that was replaced. Nothing on record says whether the replacement settles it.',
+      'This line contradicts the outcome.',
+    ]);
   });
 
   it('says that an outcome does not hold yet', () => {

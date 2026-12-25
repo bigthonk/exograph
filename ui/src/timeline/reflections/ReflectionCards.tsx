@@ -240,7 +240,7 @@ const AGAINST: Record<Dispute['against'], string> = {
   prediction: 'the prediction',
   outcome: 'the outcome',
   'earlier-outcome':
-    'an earlier outcome that was replaced, not the one shown here. Nothing on record says whether the replacement settles it',
+    'an earlier outcome that was replaced. Nothing on record says whether the replacement settles it',
 };
 
 function Disputes({ disputes }: { disputes: readonly Dispute[] }) {
