@@ -24,10 +24,14 @@ smaller host, with the real store and canvas.
   for 3 seconds, such as an imported source, unless the write of a first note was seen.
 - **Filters** have this panel on every memory, without the steps, and also when the map is
   empty anyway. A **past date** has it on a memory with nothing in it.
-- **A failure** with no note on the map is told here and not in the page's banner. An index
-  that cannot answer yet keeps the banner, which has the server's own words.
-- **The first note** is selected once it is drawn, if the live stream told of its write, unless the person has gone to something else
-  meanwhile, or their filters hide it. Below 768 px it is not, because its panel would cover the map.
+- **A live write** is a first note only in a memory that was seen with nothing in it. In any
+  other the panel never tells of one, nor is it selected.
+- **A failure** with no note on the map is told here and not in the page's banner. The banner
+  stays for an index that cannot answer yet, which has the server's own words, and while code
+  is open over the map, where this panel is out of sight.
+- **The first note** is selected once it is drawn, if the live stream told of its write, unless
+  the person has gone to something else meanwhile, or their filters hide it. Below 768 px it is
+  not, because its panel would cover the map.
 - **The focus** goes to the page's heading when the panel goes with the focus in it.
 - **Not passed**: `stream`, the live stream's status, which stays inside `LiveHost`. So the
   panel cannot say that live updates have stopped.
