@@ -455,15 +455,14 @@ test.describe('exploring a repository on the Atlas', () => {
         // Start on the map background. Keep swiping at that point in the panel
         // even as the map scrolls away, without Playwright scrolling to a target.
         const swipe = async (y: number) => {
-          const start = Date.now() / 1000 - 0.5;
           for (let i = 0; i <= 6; i++) {
             await touch.send('Input.dispatchTouchEvent', {
               type: i === 0 ? 'touchStart' : 'touchMove',
               touchPoints: [{ x: 30, y: y - 30 * i }],
-              timestamp: start + i * 0.05,
             });
           }
           // Lift after a pause so the panel does not coast past the files.
+          await page.waitForTimeout(150);
           await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         };
         await map.getByRole('button', { name: 'Full screen' }).tap();
@@ -480,11 +479,22 @@ test.describe('exploring a repository on the Atlas', () => {
         await expect(file).not.toBeInViewport();
         const inline = await drawing.getAttribute('transform');
         const y = await map.evaluate((el) => el.getBoundingClientRect().top + 235);
+        await page.mouse.move(30, y);
+        await page.mouse.down();
+        await page.mouse.move(30, y - 60);
+        await page.mouse.up();
+        await expect(drawing).not.toHaveAttribute('transform', String(inline));
+        await map.getByRole('button', { name: 'Fit' }).tap();
+        await expect(drawing).toHaveAttribute('transform', String(inline));
+
         for (let i = 0; i < 4; i++) await swipe(y);
         await expect(file).toBeInViewport();
         await expect(drawing).toHaveAttribute('transform', String(inline));
         for (let i = 0; i < 4; i++) await swipe(y);
         await expect(note).toBeInViewport();
+
+        await map.getByRole('button', { name: /^Explore src,/ }).tap();
+        await expect(level(page, 'In src')).toBeVisible();
       });
     });
   });

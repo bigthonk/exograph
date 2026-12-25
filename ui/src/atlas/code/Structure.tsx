@@ -176,6 +176,8 @@ export function Structure({
   const entries = items.filter(usable).sort(sort);
   const parent = entries[0]?.node.split('/').slice(0, -1).join('/') ?? repo;
   useLayoutEffect(() => {
+    // Switching to or from the portal can remove the SVG before lostpointercapture.
+    drag.current = null;
     const node = box.current;
     if (!node) return;
     const frame = node.parentElement?.parentElement;
@@ -584,8 +586,8 @@ export function Structure({
           {partial ? ' (partial)' : ''}
         </span>
         <span className="ink-meta">
-          {hubs.length < entries.length ? 'Largest entries · ' : ''}Scroll to zoom · Drag to pan ·
-          Hover to trace
+          {hubs.length < entries.length ? 'Largest entries · ' : ''}Scroll to zoom · Drag to pan
+          {full ? '' : ' with a mouse or in full screen'} · Hover to trace
         </span>
         {!full && (
           <button onClick={() => document.getElementById('directory-list')?.scrollIntoView()}>
