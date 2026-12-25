@@ -1782,6 +1782,38 @@ it.each(['missing', 'empty', 'partial'])(
   },
 );
 
+it('uses the complete replacement list when the cut hides an explicitly empty range', async () => {
+  const note = 'decisions/harbor-limits.md';
+  const moved = {
+    ...lateLine(),
+    loc: { ...lateLine().loc, note, lines: [3, 3] as [number, number] },
+    valid: { from: '2026-02-20' },
+  };
+  // The cut hides @effective[2026-02-16,2026-02-16) and shortens the list of sources.
+  const here = withFirst(() => ({
+    cut: true,
+    valid: { from: '2026-02-16', to: '2026-02-16' },
+    superseded_by: [moved.loc],
+  }));
+  here.cut = true;
+  here.text = here.text.slice(0, here.text.indexOf(' The Harbor refund limit'));
+  here.lines = (here.lines ?? []).slice(0, 1);
+  here.superseded = [{ line: 12, by: [moved.loc] }];
+  const there: ReadResult = {
+    loc: { vault: 'team/harbor', note, checksum: moved.loc.checksum, lines: [3, 3] },
+    text: `- [supersedes] @effective:2026-02-20 The Harbor refund limit is 80 euros; replaces [[Harbor refunds#^${HARBOR_LINES.first}]] #stated (by:alice 2026-03-10) src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)\n`,
+    truncated: false,
+    lines: [moved],
+  };
+  renderApp(harborClient(here, { [note]: there }), `/atlas?${NOTE}&compare=open`);
+  expect(await (await side(/^After/)).findByText(/^from 2026-02-20, with no end/)).toBeVisible();
+  const before = await side(/^Before/);
+  expect(before.getByText('Applies').nextElementSibling).toHaveTextContent(/^never:/);
+  expect(before.getByText('Now').nextElementSibling).toHaveTextContent(/^Never applied/);
+  expect(before.getByText(/The server cut some details of this line/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /2026-02-16/ })).toBeNull();
+});
+
 it('uses the stamp of a replacement without a validity range', async () => {
   const stamped = HARBOR_READ.lines?.find((line) => line.loc.line_id === HARBOR_LINES.undated);
   if (!stamped) throw new Error('missing stamped fixture');

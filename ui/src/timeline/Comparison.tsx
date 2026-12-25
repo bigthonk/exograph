@@ -19,7 +19,7 @@ import {
 import { Link, NavigationType, useLocation, useNavigationType } from 'react-router';
 
 import type { ApiError } from '../api/client';
-import type { NoteLoc, ReadResult } from '../api/generated';
+import type { NoteLoc, ObsLine, ReadResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { useApi, useReadySession } from '../app/session-context';
 import { asOfDay } from '../atlas/day';
@@ -102,6 +102,13 @@ function inField() {
 
 function sameLine(a: NoteLoc, b: NoteLoc) {
   return a.vault === b.vault && a.note === b.note && a.line_id === b.line_id;
+}
+
+function sideOf(read: ReadResult, line: ObsLine): Side {
+  const completeBy = line.cut
+    ? read.superseded?.find((entry) => entry.line === line.loc.lines?.[0] && !entry.cut)?.by
+    : undefined;
+  return { line, raw: rawLine(read, line), completeBy };
 }
 
 /**
@@ -467,7 +474,7 @@ function useElsewhere(vault: string, scope: string, locs: readonly NoteLoc[]) {
               const line = answer.lines?.find(
                 (l) => l.loc.vault === vault && l.loc.note === note && l.loc.line_id === id,
               );
-              put(line ? { side: { line, raw: rawLine(answer, line) } } : {});
+              put(line ? { side: sideOf(answer, line) } : {});
             },
             (error: unknown) => {
               put({ error: error as ApiError });
@@ -842,7 +849,7 @@ function OpenComparison({
   // While the next note's answer is on its way the hook still holds the last one.
   const data = read.loading ? undefined : read.data;
   const lines = useMemo<Side[]>(
-    () => (data ? (data.lines ?? []).map((line) => ({ line, raw: rawLine(data, line) })) : []),
+    () => (data ? (data.lines ?? []).map((line) => sideOf(data, line)) : []),
     [data],
   );
   const changes = useMemo(() => changesOf(lines), [lines]);
@@ -867,7 +874,7 @@ function OpenComparison({
   const here = change ? lines.find((l) => sameLine(l.line.loc, change.after)) : undefined;
   const fetched = change && !here ? elsewhere.got.get(locKey(change.after)) : undefined;
   const after = here ?? fetched?.side;
-  function datesOf({ line, raw }: Side): Dates {
+  function datesOf({ line, raw, completeBy }: Side): Dates {
     const startOf = (loc: NoteLoc) => {
       if (loc.vault !== vault || !loc.line_id) return undefined;
       const found =
@@ -876,6 +883,9 @@ function OpenComparison({
       // The byte cap can shorten a list on the replacement, but keeps its dates.
       return found.line.valid?.from ?? found.line.written ?? null;
     };
+    // Only the dates can ignore the cut. The evidence may still be incomplete.
+    const { cut, ...rest } = line;
+    if (cut && completeBy) return { ...rest, superseded_by: completeBy, raw, startOf };
     return { ...line, raw, startOf };
   }
 

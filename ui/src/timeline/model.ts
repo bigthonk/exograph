@@ -14,6 +14,8 @@ import { currentText, replacementStart, standing } from '../provenance/plain';
 export interface Side {
   line: ObsLine;
   raw: string | undefined;
+  /** A cut line's full list of replacements, when its read gives it separately. */
+  completeBy?: NoteLoc[] | undefined;
 }
 
 /** One change of a note: a line, and one of the lines that replaced it. */
@@ -256,7 +258,7 @@ function replacedOnStart(line: Dates): boolean {
   if (!startOf) return true;
   const starts = (line.superseded_by ?? []).map(startOf);
   if (starts.some((day) => day && boundary(day) < valid.from)) return false;
-  // A cut original can have more replacements than the list shows.
+  // With no complete list, a cut original can have more replacements than we see.
   if (line.cut) return true;
   // An unread replacement could account for the end. A known undated one cannot.
   return starts.some((day) => day === undefined || (day !== null && boundary(day) === valid.from));
