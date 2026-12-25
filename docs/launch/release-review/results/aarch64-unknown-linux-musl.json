@@ -12,11 +12,11 @@
   },
   "handoff": {
    "result": "PASS",
-   "seconds": 3
+   "seconds": 2
   },
   "upgrade": {
    "result": "PASS",
-   "seconds": 30
+   "seconds": 27
   },
   "first_atlas": {
    "result": "PASS",
@@ -24,23 +24,23 @@
   },
   "first_minutes": {
    "result": "PASS",
-   "seconds": 32
+   "seconds": 34
   },
   "access": {
    "result": "PASS",
-   "seconds": 45
+   "seconds": 46
   },
   "atlas_704": {
    "result": "PASS",
-   "seconds": 35
+   "seconds": 37
   },
   "atlas_705": {
    "result": "PASS",
-   "seconds": 35
+   "seconds": 37
   },
   "atlas_706": {
    "result": "PASS",
-   "seconds": 35
+   "seconds": 37
   }
  }
 }

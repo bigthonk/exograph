@@ -54,6 +54,7 @@ JOURNEYS = {
                       "a memory that has notes is left as it is"),
 }
 LOCAL_ONLY = JOURNEYS["first_minutes"][:1]
+TOKEN = re.compile(r"(token=)[^\s\"'&]+")
 STAMP = re.compile(rb"exograph-revision=([0-9a-f]{40});")
 
 
@@ -156,6 +157,10 @@ def run(suite, logs):
         code = subprocess.run([str(c) for c in command], cwd=folder, env={**os.environ, **extra},
                               stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT).returncode
     seconds = round(time.monotonic() - start)
+    if code:
+        # On a machine that is gone afterwards, this is all that is left of the reason.
+        end = log.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
+        print("\n".join(["-- the end of %s:" % log.name, *(TOKEN.sub(r"\1...", line)[:400] for line in end)]), file=sys.stderr, flush=True)
     results = {}
     for name in names:
         wrong = None if code == 0 else "exit %d" % code

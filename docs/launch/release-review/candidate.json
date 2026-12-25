@@ -28,6 +28,16 @@
    "next": "Add the Briefing to the notes, and #809 to their known limits unless it is fixed first. Pin the new candidate in `compare.py` and run it again."
   },
   {
+   "id": "UPGRADE",
+   "holds": "distribution",
+   "targets": [
+    "x86_64-apple-darwin"
+   ],
+   "owner": "Release owner",
+   "why": "On macOS Intel, `upgrade` passed in [one run](https://github.com/bigthonk/exograph/actions/runs/51800950148) and failed in [the next](https://github.com/bigthonk/exograph/actions/runs/51808693282), on the same archive. The log was not kept, so the cause is not known. A fault of the program on Intel is not ruled out.",
+   "next": "Run the checks there again. `review.py` now prints the end of a failed log. If it says \"no try was killed before the index was whole\", the drill needs more tries, not the program."
+  },
+  {
    "id": "#571",
    "holds": "retirement",
    "targets": "all",

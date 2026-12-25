@@ -126,6 +126,15 @@ class Journeys(unittest.TestCase):
                 suite = (["first_minutes"], [sys.executable, "-c", "raise SystemExit(%d)" % code], tmp, {"E2E_OUT": tmp})
                 self.assertEqual(review.run(suite, pathlib.Path(tmp))["first_minutes"]["result"], wanted)
 
+    def test_a_failed_suite_says_why_without_its_sign_in_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            said = io.StringIO()
+            suite = (["upgrade"], [sys.executable, "-c", "raise SystemExit('lost a line at http://x/#token=s3cret')"], tmp, {})
+            with contextlib.redirect_stderr(said):
+                self.assertEqual(review.run(suite, pathlib.Path(tmp))["upgrade"]["why"], "exit 1")
+            self.assertIn("lost a line", said.getvalue())
+            self.assertNotIn("s3cret", said.getvalue())
+
     def test_the_titles_are_those_of_the_suites(self):
         e2e = review.HERE.parents[2] / "ui/e2e"
         text = "".join(p.read_text() for p in (e2e / "repositories.e2e.ts",
