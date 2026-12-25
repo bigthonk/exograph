@@ -36,7 +36,16 @@ describe('the app shell', () => {
       within(nav)
         .getAllByRole('link')
         .map((a) => a.textContent),
-    ).toEqual(['Atlas', 'Search', 'Inspector', 'Activity', 'Review', 'Status', 'Setup']);
+    ).toEqual([
+      'Atlas',
+      'Briefing',
+      'Search',
+      'Inspector',
+      'Activity',
+      'Review',
+      'Status',
+      'Setup',
+    ]);
     expect(screen.getByTitle('person:alice')).toHaveTextContent('alice');
   });
 
@@ -273,6 +282,7 @@ describe('the command palette', () => {
         .map((o) => o.textContent),
     ).toEqual([
       'Atlas',
+      'BriefingWhile you were away, unreviewed inferences, open questions',
       'Search',
       'Inspector',
       'Activity',

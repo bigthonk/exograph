@@ -94,6 +94,21 @@
       "areas": ["graph"]
     },
     {
+      "file": "briefing.e2e.ts",
+      "title": "the briefing after a night of agent work › says what changed and by whom, plays it, leads to the source, and waits to be marked as seen",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "briefing.e2e.ts",
+      "title": "the briefing after a night of agent work › works by keyboard with motion reduced, on a phone and in both themes",
+      "areas": ["keyboard", "accessibility"]
+    },
+    {
+      "file": "briefing.e2e.ts",
+      "title": "the briefing after a night of agent work › shows a person only the night of the vaults they read, and lets go of one that is taken away",
+      "areas": ["access"]
+    },
+    {
       "file": "budgets.e2e.ts",
       "title": "performance budgets (spec 12) › palette open: the chord to the focused input within 50 ms",
       "areas": ["performance"]

@@ -3,6 +3,7 @@
 
 import { activity } from '../activity';
 import { atlas } from '../atlas';
+import { briefing } from '../briefing';
 import { inspector } from '../inspector';
 import { review } from '../review';
 import { search } from '../search';
@@ -12,6 +13,7 @@ import type { Feature } from './feature';
 
 export const FEATURES: readonly Feature[] = [
   atlas,
+  briefing,
   search,
   inspector,
   activity,
