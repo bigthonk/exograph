@@ -4,7 +4,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
 import type { Session } from '../../api/generated';
@@ -210,26 +210,31 @@ describe('while you were away', () => {
     const memory = eveningMemory();
     await sleep(memory);
     visit(memory);
-    /** What was brought into view, and whether the replay was running by then. */
-    const moves: [HTMLElement, boolean][] = [];
+    /** The parts brought into view and the player's buttons pressed, in order. */
+    let steps: (Element | string | null)[] = [];
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-      moves.push([this as HTMLElement, screen.queryByRole('button', { name: 'Pause' }) !== null]);
+      steps.push(this);
     });
-    const broughtFirst = () => {
-      expect(moves.map(([, playing]) => playing)).not.toContain(true);
-      const [whole, picture] = moves.map(([part]) => part);
-      expect(whole).toContainElement(picture ?? null);
-      expect(whole).toContainElement(button('Pause'));
-      expect(picture).toBe(screen.getByRole('img', { name: /^Map of the recap/ }));
-      moves.length = 0;
+    const note = ({ target }: MouseEvent) => {
+      if (target instanceof Element && target.closest('[data-recap-replay]'))
+        steps.push(target.textContent);
     };
+    document.addEventListener('click', note, true);
+    onTestFinished(() => {
+      document.removeEventListener('click', note, true);
+    });
+    const picture = () => screen.getByRole('img', { name: /^Map of the recap/ });
     await userEvent.click(await find('Watch your brain grow'));
     await find('Pause');
-    broughtFirst();
+    const whole = picture().parentElement;
+    expect(whole).toContainElement(button('Pause'));
+    expect(steps).toEqual([whole, picture(), 'Play']);
     await userEvent.click(button('Skip to end'));
+    await find('Play');
+    steps = [];
     await userEvent.click(button('Replay'));
     await find('Pause');
-    broughtFirst();
+    expect(steps).toEqual([whole, picture(), 'Restart']);
   });
 
   it('opens on the outcome when motion is reduced, and plays nothing by itself', async () => {

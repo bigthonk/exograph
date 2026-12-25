@@ -10,7 +10,7 @@
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import {
   type UiServer,
@@ -149,10 +149,17 @@ async function sleep(page: Page, night: Night) {
 const spills = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
 
-/** The whole of the replay's picture is inside the window, and so are the player's buttons. */
-async function inSight(page: Page, play: 'Play' | 'Pause', where: string) {
-  await expect(recap(page).locator('canvas'), `picture, ${where}`).toBeInViewport({ ratio: 0.99 });
-  await expect(button(page, play), `${play}, ${where}`).toBeInViewport({ ratio: 0.99 });
+/** Every part is in the window from its top to its bottom, with nothing over it. */
+async function inSight(where: string, parts: Record<string, Locator>) {
+  for (const [name, part] of Object.entries(parts)) {
+    const seen = await part.evaluate((element) => {
+      const { left, width, top, bottom } = element.getBoundingClientRect();
+      return [top + 1, (top + bottom) / 2, bottom - 1].map(
+        (y) => document.elementFromPoint(left + width / 2, y) === element,
+      );
+    });
+    expect(seen, `${name} at ${where}: its top, middle and bottom`).toEqual([true, true, true]);
+  }
 }
 
 test.describe('the briefing after a night of agent work', () => {
@@ -241,12 +248,18 @@ test.describe('the briefing after a night of agent work', () => {
         [1440, 900],
       ] as const) {
         const where = `${String(width)} x ${String(height)}`;
+        const parts = {
+          picture: recap(page).locator('canvas'),
+          // There is a Pause only while it plays.
+          pause: button(page, 'Pause'),
+          // The last of the controls, where the window has room for all of them.
+          ...(height > 640 ? { speed: recap(page).getByLabel('Speed') } : {}),
+        };
         await page.setViewportSize({ width, height });
         await page.reload();
         await button(page, 'Watch your brain grow').click();
         await expect(recap(page).getByText(/^Burst 1 of /)).toBeVisible();
-        // There is a Pause only while it plays.
-        await inSight(page, 'Pause', where);
+        await inSight(where, parts);
         // The same from the top of the page again.
         await button(page, 'Skip to end').click();
         await page.locator('#main').evaluate((main) => {
@@ -254,7 +267,7 @@ test.describe('the briefing after a night of agent work', () => {
         });
         await button(page, 'Replay').click();
         await expect(recap(page).getByText(/^Burst 1 of /)).toBeVisible();
-        await inSight(page, 'Pause', `${where}, again`);
+        await inSight(`${where}, again`, parts);
         expect(await spills(page), `nothing spills at ${where}`).toBe(false);
       }
     });
@@ -273,8 +286,8 @@ test.describe('the briefing after a night of agent work', () => {
       // It opens on the outcome and stays there until it is asked to go on.
       const slider = recap(page).getByRole('slider', { name: 'Position in the recap' });
       await expect(slider).toHaveAttribute('aria-valuetext', /After the changes/);
-      await inSight(page, 'Play', 'with motion reduced');
       const canvas = recap(page).locator('canvas');
+      await inSight('1280 x 720', { picture: canvas, play: button(page, 'Play') });
       const picture = () => canvas.evaluate((map: HTMLCanvasElement) => map.toDataURL());
       const outcome = await picture();
       await page.waitForTimeout(500);

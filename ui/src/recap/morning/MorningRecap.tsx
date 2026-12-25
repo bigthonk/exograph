@@ -286,12 +286,12 @@ function press(box: RefObject<HTMLElement | null>, name: 'Play' | 'Restart') {
 }
 
 /**
- * Moves the page no further than it takes to see the picture and the player's buttons, or
- * the picture alone in a window too low for both.
+ * Moves the page at once, and no further than it takes to see the picture and the player's
+ * buttons, or the picture alone in a window too low for both.
  */
 function bringIntoView(box: RefObject<HTMLElement | null>) {
   for (const part of ['[data-recap-playback]', 'canvas'])
-    box.current?.querySelector(part)?.scrollIntoView({ block: 'nearest' });
+    box.current?.querySelector(part)?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
 }
 
 /** The player, playing from the start. With motion reduced it opens on the outcome and waits. */
