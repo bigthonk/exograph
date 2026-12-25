@@ -44,8 +44,9 @@ optional parts (#702). One is open at a time, and `show` in the address says whi
 
 Both get the page's session, project and reading, and take the day from `useLocalDay`, so
 midnight moves them together. The review is held to what the person left out of the older
-lines: notes and folders, and each excluded topic. For the milestones and the public picture,
-which know no topics, a topic counts as its word, which leaves out more than the cards do.
+lines: notes and folders, and each excluded topic. A topic also counts as its word here, because
+the milestones and the public picture know no topics. That leaves out every line that holds its
+letters, which is more than the cards do.
 
 What the review is told, and what it is not:
 
@@ -57,8 +58,10 @@ What the review is told, and what it is not:
   lines that cite something, then the newest.
 - Open objections go with a claim. A claim is not shown when a line behind it, or against it,
   was not read or was left out.
-- Coverage is complete only when the project was read whole, nothing was left out, and every
-  line that could be a claim has a day.
+  For a folder, an objection in another folder is not among what was read, as in the groups
+  below.
+- Coverage is complete only when the project was read whole, nothing was left out or links
+  to what was, and every line that could be a claim has a day.
 - Connections and collaboration are not told: the page's reading holds no links between notes
   and no record of which agent wrote. The milestones say of these that they were not looked at.
 

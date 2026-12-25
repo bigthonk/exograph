@@ -331,7 +331,18 @@ describe('what the person left out', () => {
     expect(of.readSource(links)?.cites).toContainEqual({ note: 'pay/raise.md', title: 'Raise' });
     expect(of.coverage.complete).toBe(false);
     expect(of.milestones?.history.notes.complete).toBe(false);
-    expect(JSON.stringify(of.milestones?.history.notes.records)).not.toMatch(/New wage/);
+    const counted = (review: ReviewInput) =>
+      review.milestones?.history.notes.records.find(({ path }) => path === 'pay/raise.md')?.lines;
+    expect(counted(input(loaded))).toHaveLength(2);
+    expect(counted(of)).toEqual([]);
+  });
+
+  it('does not cover all when a line only links to something left out elsewhere', () => {
+    const only = (text: string) =>
+      input(project([note('a.md', 'A', { a: { text } })]), { left: { folders: ['pay'] }, places })
+        .coverage.complete;
+    expect(only('As in [[Raise]]')).toBe(false);
+    expect(only('As in [[B]]')).toBe(true);
   });
 
   it('leaves out an excluded topic', () => {

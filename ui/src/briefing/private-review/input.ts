@@ -12,6 +12,7 @@ import { standing, textParts } from '../../provenance';
 import type { RecapReviewProps, SourceLine } from '../../recap/review';
 import { placesOf, withoutLeftOut, type LeftOut } from '../discover/leave-out';
 import type { Gap, Loaded, LoadedNote } from '../load';
+import { excludesTarget, excludesText } from '../rediscovery/exclusions';
 import { noteName } from '../scope';
 import { addDays, daysOf, isDay } from '../time';
 
@@ -120,15 +121,18 @@ function claimsOf(loaded: Loaded, today: string): { claims: Claims; placed: bool
       : undefined;
   const startOf = (loc: NoteLoc) => at(loc)?.line.valid?.from;
   const stateOf = ({ line, raw }: Entry) => standing(line, today, { raw, startOf }).state;
-  /** A pointer names a note by its title or its path; two notes can share a title. */
+  // A pointer names a note by its title or its path; two notes can share a title.
+  const named = new Map<string, Set<string>>();
+  for (const { title, path } of loaded.notes) {
+    for (const name of [title, path, path.replace(/\.md$/i, '')]) {
+      const key = name.toLowerCase();
+      named.set(key, (named.get(key) ?? new Set()).add(path));
+    }
+  }
   const pointedAt = ({ target, line_id }: ObsLine['pointers'][number]) =>
-    loaded.notes
-      .filter(({ title, path }) =>
-        [title, path, path.replace(/\.md$/i, '')].some(
-          (name) => name.toLowerCase() === target.toLowerCase(),
-        ),
-      )
-      .flatMap(({ path }) => entries.get(keyOf(path, line_id)) ?? []);
+    [...(named.get(target.toLowerCase()) ?? [])].flatMap(
+      (path) => entries.get(keyOf(path, line_id)) ?? [],
+    );
 
   const objections = new Map<string, NoteLoc[]>();
   const endorsed = new Map<string, number>();
@@ -239,7 +243,18 @@ export function reviewInput(loaded: Loaded, { leftOut, today, fresh }: ReviewOpt
   const { places } = leftOut;
   const kept = withoutLeftOut(loaded, leftOut);
   const { claims, placed } = claimsOf(loaded, today);
-  const whole = fresh && !kept.gaps.some(losesLines);
+  // The review also leaves out what only links to something left out.
+  const linked =
+    places !== undefined &&
+    [...entriesOf(kept).values()].some((entry) =>
+      citesOf(entry, places).some(
+        ({ note, title }) =>
+          note === undefined ||
+          excludesTarget(leftOut.rules, note) ||
+          excludesText(leftOut.rules, title ?? ''),
+      ),
+    );
+  const whole = fresh && !linked && !kept.gaps.some(losesLines);
   const days = kept.notes.flatMap(({ lines }) =>
     lines.flatMap(({ written }) =>
       written !== undefined && isDay(written) && written <= today ? [written] : [],

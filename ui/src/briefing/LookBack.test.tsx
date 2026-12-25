@@ -220,6 +220,19 @@ describe('the optional parts of the briefing', () => {
     expect(within(part()).getByText(/On a day without one, none is shown/)).toBeVisible();
   });
 
+  it.each([
+    ['fails', new ApiError(500, 'internal', 'The server stumbled.')],
+    ['is refused', refused()],
+  ])('does not call it a quiet day when the reading %s', async (_, error) => {
+    open(`${TERN_BRIEFING}&show=discover`, ({ route, args }) =>
+      route === 'graph' && args['vault'] === VAULT ? error : undefined,
+    );
+    expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0);
+    await settle();
+    expect(screen.queryByText(/none is shown/)).toBeNull();
+    expect(screen.queryByText(/Reading the project first/)).toBeNull();
+  });
+
   it('leaves no card behind on another vault', async () => {
     const user = userEvent.setup();
     let holds: (() => void) | undefined;
