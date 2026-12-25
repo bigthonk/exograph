@@ -14,6 +14,7 @@ import {
   answered,
   removeRoot,
   run,
+  startLocal,
   startUi,
   tempRoot,
   type UiServer,
@@ -225,6 +226,7 @@ test.describe('the published quickstart, from an empty root', () => {
         );
         expect(profile.type(command('claude mcp get'))).toContain(profile.sample);
         expect(profile.registered()).toEqual(profile.expected());
+        expect(() => profile.type('claude mcp get user')).toThrow();
       });
 
       client = await splits.time('record', 'simulated client', async () => {
@@ -253,7 +255,8 @@ test.describe('the published quickstart, from an empty root', () => {
       const seen = await watchPanel(page);
       await splits.time('find it in Atlas', 'browser', async () => {
         expect(command('" ui ')).toBe('"$exo" ui --root "${sample:?}" --as person:alice');
-        ui = await startUi(profile.sample, 'person:alice');
+        // As printed, but on a port of its own: other journeys run beside this one.
+        ui = await startLocal(profile.sample, 'person:alice', '0', profile.env());
         await open(page, ui, '/');
         await page.getByRole('textbox', { name: 'Search notes on this map' }).fill('Kestrel');
         await page.keyboard.press('Enter');

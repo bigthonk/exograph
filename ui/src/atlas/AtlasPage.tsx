@@ -168,13 +168,6 @@ const HEADING: RefObject<HTMLElement | null> = {
   },
 };
 
-/** Hands the focus on from the panel over an empty map, when it may go with nothing after it. */
-function leaveOnboarding() {
-  if (document.activeElement?.closest('[data-onboarding]')) {
-    HEADING.current?.focus({ preventScroll: true });
-  }
-}
-
 /**
  * How long the server may count something the map does not have, before it is taken for a
  * source or a repository and not for the first note on its way.
@@ -1227,7 +1220,18 @@ function LiveAtlas({
     setBegun(true);
   // A count can be ahead of the map, so the first note is not taken for a source at once,
   // nor at all when its write was seen. What stays off the map is one, or a repository.
-  const { write: firstWrite } = useFirstWrite(readable);
+  // Watched from here, so that the panel knows of a write from before it was shown.
+  const seenWrite = useFirstWrite(readable);
+  const onMap = hasNotes(snapshot);
+  const [hadNotes, setHadNotes] = useState(false);
+  if (onMap && !hadNotes) setHadNotes(true);
+  // Notes were there, and are gone: that write is not on its way any more.
+  const firstWrite = hadNotes && !onMap ? null : seenWrite.write;
+  // Where the person was when it was seen, to tell whether they went on from there.
+  const [cameFrom, setCameFrom] = useState<{ vault: string | null; folder: string | null } | null>(
+    null,
+  );
+  if (firstWrite && !cameFrom) setCameFrom({ vault: loc.vault, folder: loc.folder });
   const outgrown =
     begun &&
     readyEmpty &&
@@ -1238,7 +1242,6 @@ function LiveAtlas({
   useEffect(() => {
     if (!outgrown) return;
     const timer = window.setTimeout(() => {
-      leaveOnboarding();
       setBegun(false);
     }, COUNT_AHEAD_MS);
     return () => {
@@ -1257,21 +1260,21 @@ function LiveAtlas({
   const { ref: frameRef, height } = useFillHeight(firstRun.show, only);
   // The first note, once it is drawn: selected, unless the person went on to something else
   // from where they were, or their filters hide it.
-  const awaited = useRef<{ key: string; vault: string | null; folder: string | null } | null>(null);
+  const awaited = useRef<string | null>(null);
   const selectAwaited = useCallback(() => {
-    const first = awaited.current;
-    if (first === null) return;
+    const key = awaited.current;
+    if (key === null) return;
     const elsewhere =
       loc.note !== null ||
       loc.repo !== null ||
       loc.asOf !== null ||
-      loc.vault !== first.vault ||
-      loc.folder !== first.folder;
-    const drawn = scene.notes.get(first.key);
+      loc.vault !== cameFrom?.vault ||
+      loc.folder !== cameFrom.folder;
+    const drawn = scene.notes.get(key);
     if (!elsewhere && !drawn) return;
     awaited.current = null;
-    if (!elsewhere && drawn && passes(filters, drawn, focusedVault)) select(first.key, 'replace');
-  }, [scene, loc, filters, focusedVault, select]);
+    if (!elsewhere && drawn && passes(filters, drawn, focusedVault)) select(key, 'replace');
+  }, [scene, loc, cameFrom, filters, focusedVault, select]);
   useEffect(selectAwaited, [selectAwaited]);
   if (firstRun.show) {
     return (
@@ -1288,7 +1291,7 @@ function LiveAtlas({
   const vaultError = vaultErrors.map(([, v]) => v.error).reduce(longestWait, null);
   // With no note on the map, the panel over it tells of a failure, and no banner repeats it.
   // An index that cannot answer yet keeps its banner, which has the server's own words.
-  const unread = hasNotes(snapshot) ? null : longestWait(snapshot.error, vaultError);
+  const unread = onMap ? null : longestWait(snapshot.error, vaultError);
   const notReady = unread?.code === 'not_indexed';
   const failure = notReady ? null : unread;
   const notNew =
@@ -1297,7 +1300,7 @@ function LiveAtlas({
   const onFirstMemory = ({ vault, note }: FirstMemory) => {
     // On a phone the selected note's panel would cover the disc that was promised.
     if (note === undefined || window.innerWidth < 768) return;
-    awaited.current = { key: noteKey(vault, note), vault: loc.vault, folder: loc.folder };
+    awaited.current = noteKey(vault, note);
     store.ensureVault(vault, keep);
     // A listing that is ahead of the overview has drawn it already.
     selectAwaited();
@@ -1794,21 +1797,26 @@ function LiveAtlas({
                   <Onboarding
                     session={session}
                     snapshot={failure ? { ...snapshot, error: failure } : snapshot}
-                    // Not while a vault is being listed: its notes may match.
+                    // Not while a vault with notes is being listed: they may match.
                     filteredOut={
-                      filterCount > 0 && (empty || scene.notes.size > 0) && shown === 0 && !listing
+                      filterCount > 0 &&
+                      (!onMap || (scene.notes.size > 0 && shown === 0 && !listing))
                     }
+                    firstWrite={{ write: firstWrite, late: seenWrite.late }}
                     onCheck={() => {
                       if (failure) store.retry();
-                      else void store.load();
+                      else {
+                        void store.load();
+                        // The map leaves out sources; only the count tells of them.
+                        repositories.refresh();
+                      }
                     }}
                     onClearFilters={() => {
-                      leaveOnboarding();
                       onFilters(NO_FILTERS);
                     }}
                     onNow={() => {
                       // Now may be the welcome page, or a question to the server first.
-                      leaveOnboarding();
+                      HEADING.current?.focus({ preventScroll: true });
                       update({ asOf: null });
                     }}
                     onAdd={() => void navigate('/inspect?compose=new')}

@@ -173,6 +173,47 @@ describe('a memory with nothing in it', () => {
     expect(new URLSearchParams(router.state.location.search).has('note')).toBe(false);
   });
 
+  it('stays where the person went before the first note was counted', async () => {
+    const memory = new LocalMemory();
+    const { client, router } = open('/atlas?live=1', memory.graph);
+    await screen.findByRole('heading', { name: STEPS });
+    act(() => {
+      memory.save(300);
+    });
+    expect(await screen.findByRole('heading', { name: 'Saved in person/alice' })).toBeVisible();
+    await userEvent.click(within(screen.getByRole('tree')).getByText('org'));
+    expect(kind()).toBe('first-write');
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(client.graphCalls).toContainEqual({ vault: 'person/alice' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
+    );
+    await pause(50);
+    expect(new URLSearchParams(router.state.location.search).get('vault')).toBe('org');
+    expect(new URLSearchParams(router.state.location.search).has('note')).toBe(false);
+  });
+
+  it('knows of a write from before the steps were opened', async () => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    const { router } = open('/', memory.graph);
+    const steps = await screen.findByRole('button', { name: 'Open Atlas' });
+    act(() => {
+      publishLiveEvent(WRITTEN);
+    });
+    await user.click(steps);
+    expect(await screen.findByRole('heading', { name: 'Saved in person/alice' })).toBeVisible();
+    act(() => {
+      memory.save();
+    });
+    await waitFor(
+      () => {
+        expect(new URLSearchParams(router.state.location.search).get('note')).toBe(NOTE);
+      },
+      { timeout: 5000 },
+    );
+  });
+
   it('asks for no note with a filter on, and leaves a first note that it hides', async () => {
     const user = userEvent.setup();
     const memory = new LocalMemory();
@@ -226,6 +267,24 @@ describe('a memory with nothing in it', () => {
     expect(screen.getByRole('link', { name: 'Open Search' })).toBeVisible();
     expect(panel()).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: 'Atlas' })).toHaveFocus();
+  }, 10_000);
+
+  it('finds sources when asked to check again, with no word of a change', async () => {
+    const user = userEvent.setup();
+    let sources = 0;
+    const { client } = open('/atlas?live=1', () => Promise.resolve(EMPTY));
+    const counted = counting(client, () => sources);
+    await screen.findByRole('heading', { name: STEPS });
+    sources = 2;
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    await counted(2);
+    expect(
+      await screen.findByRole(
+        'heading',
+        { name: '2 notes in sources/ are ready to search.' },
+        { timeout: 6000 },
+      ),
+    ).toBeVisible();
   }, 10_000);
 
   it('never takes a first note that is late on the map for a source', async () => {
@@ -298,6 +357,38 @@ describe('a memory that was there before', () => {
     expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
     await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByRole('heading', { name: words })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Atlas' })).toHaveFocus();
+  });
+
+  it('is not asked for a note while a vault is listed under a filter', async () => {
+    const user = userEvent.setup();
+    const status = { ...NOTHING, vault: { ...NOTHING.vault, notes: 3 } };
+    const { client } = open(
+      '/atlas?live=1',
+      ({ vault }) => (vault === undefined ? Promise.resolve(EMPTY) : new Promise(() => undefined)),
+      status,
+    );
+    await screen.findByRole('heading', { name: '3 notes in sources/ are ready to search.' });
+    const filters = screen.getByRole('region', { name: 'Atlas filters' });
+    await user.click(within(filters).getByRole('checkbox', { name: 'Drifted code anchors' }));
+    await user.click(within(screen.getByRole('tree')).getByText('org'));
+    await waitFor(() => expect(client.graphCalls).toContainEqual({ vault: 'org' }));
+    expect(screen.getByRole('heading', { name: 'No notes match these filters' })).toBeVisible();
+    expect(document.body).not.toHaveTextContent(SEEDING);
+  });
+
+  it('keeps the focus when a retry finds only sources', async () => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    memory.failure = new ApiError(0, 'network', 'The Exograph server could not be reached.');
+    const status = { ...NOTHING, vault: { ...NOTHING.vault, notes: 3 } };
+    open('/atlas?live=1', memory.graph, status);
+    await screen.findByRole('heading', { name: 'Not connected to Exograph' });
+    memory.failure = null;
+    await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Try again' }));
+    const words = '3 notes in sources/ are ready to search.';
+    expect(await screen.findByRole('heading', { name: words })).toBeVisible();
+    expect(panel()).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: 'Atlas' })).toHaveFocus();
   });
 

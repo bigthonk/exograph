@@ -174,8 +174,9 @@ export class Server {
 function start(
   args: string[],
   ready: RegExp,
+  env: Record<string, string | undefined> = process.env,
 ): Promise<{ child: ChildProcess; match: RegExpExecArray; log: string[] }> {
-  const child = track(spawn(binary(), args, { stdio: ['ignore', 'ignore', 'pipe'] }));
+  const child = track(spawn(binary(), args, { env, stdio: ['ignore', 'ignore', 'pipe'] }));
   const log: string[] = [];
   return new Promise((resolvePromise, reject) => {
     const timer = setTimeout(() => {
@@ -305,10 +306,16 @@ export async function startUis(root: string, people: string[], port = '0'): Prom
 }
 
 /** `exograph ui --as <person>`, signed in through the link it prints. */
-async function startLocal(root: string, person: string, port: string): Promise<UiServer> {
+export async function startLocal(
+  root: string,
+  person: string,
+  port = '0',
+  env?: Record<string, string>,
+): Promise<UiServer> {
   const { child, match, log } = await start(
     ['ui', '--root', root, '--as', person, '--port', port],
     /open this link to use the UI: (http:\/\/127\.0\.0\.1:\d+)\/#token=(\S+)/,
+    env,
   );
   const server = new UiServer(child, match[1] ?? '', match[2] ?? '', person);
   server.log.push(...log);

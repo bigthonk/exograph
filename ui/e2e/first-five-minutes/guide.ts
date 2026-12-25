@@ -42,7 +42,7 @@ export function command(part: string): string {
 const CLAUDE = `#!/bin/sh
 [ "$1" = mcp ] || exit 64
 case "$2" in
-  get) grep -qx -- "$3" "$HOME/registration" 2>/dev/null ||
+  get) [ "$(sed -n 5p "$HOME/registration" 2>/dev/null)" = "\${3:?}" ] ||
          { echo "No MCP server named $3" >&2; exit 1; }
        cat "$HOME/registration" ;;
   add) printf '%s\\n' "$@" > "$HOME/registration" ;;
@@ -64,7 +64,7 @@ export class Profile {
   }
 
   /** What this shell passes on: the profile's own folders, and nothing of the person's. */
-  private env(): Record<string, string> {
+  env(): Record<string, string> {
     return {
       HOME: this.home,
       TMPDIR: join(this.home, 'tmp'),

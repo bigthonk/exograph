@@ -8,7 +8,8 @@ The server, its files, its live stream and the browser are real. **No model runs
 person takes part.** Claude Code's command line is a stand-in that keeps the registration
 `exograph init` makes. The tool calls an assistant would make are made by the journey over
 stdio, with fixed invented statements, and are labelled `simulated client` in the record.
-No account, installer or outside service is used.
+No account, installer or outside service is used. The one change to the page's commands is
+`--port 0` for `exograph ui`, since other journeys run at the same time.
 
 ## Run it
 
@@ -56,8 +57,8 @@ One run on 2026-12-25, on Linux x64 (kernel 7.0.0, Ubuntu 24.04), at revision `6
 | Phone: record, until it is on the map   | simulated client | 834 / 324 |
 
 These are the program's times. They leave out the build, reading, typing, approving tool
-requests and every answer of a model, which are most of a person's five minutes. Whether a
-person gets through in five minutes has **not been measured**. The facilitator script in
+requests and every answer of a model. Whether a person gets through in five minutes has
+**not been measured**. The facilitator script in
 [`site/start/README.md`](../../../site/start/README.md) is for that.
 
 ## Where a user needs help
