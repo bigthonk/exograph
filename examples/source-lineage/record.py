@@ -1,0 +1,66 @@
+"""Record the synthetic lift example through the portable server, offline."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "why"))
+import why  # noqa: E402
+
+
+def report(actor, *sources):
+    refs = " ".join(f"src:[[{title}]]" for title in sources)
+    return f"- [status] Lift closed. #stated (by:{actor} 2026-03-20) {refs} (2026-03-20)"
+
+
+NOTES = {
+    "sources/notice": ("Notice", "City Lifts announced the closure."),
+    "sources/visit": ("Visit", "Priya saw the doors taped over."),
+    "digest": ("Digest", report("editor", "Notice")),
+    "scout": ("Scout", report("scout", "Digest")),
+    "paper": ("Paper", report("press", "Notice")),
+    "loop": ("Loop", report("echo", "Loop back")),
+    "back": ("Loop back", report("relay", "Loop")),
+    "review": ("Review", "- [endorsed] Checked. [[Claims#^95dc972e5f14]] #stated (2026-03-20)"),
+    "claims": ("Claims", "\n".join([
+        report("alex", "Notice", "Digest", "Scout"),
+        report("alex", "Notice", "Digest", "Scout", "Paper", "Visit"),
+        report("alex", "Loop", "Missing", "Visit"),
+    ])),
+}
+
+
+def record(binary, root):
+    (root / "exograph.toml").write_text(
+        'schema = 2\norganisation = "city"\n[people.alex]\n', encoding="utf-8")
+    org = root / "vaults/org"
+    (org / "sources").mkdir(parents=True)
+    for name, (title, text) in NOTES.items():
+        (org / (name + ".md")).write_bytes(f"# {title}\n\n{text}\n".encode())
+    subprocess.run([binary, "sync", "--root", root, "--no-fetch"], check=True,
+                   stdout=subprocess.DEVNULL)
+    rows = []
+    with why.connect(binary, root, ["--as", "person:alex"]) as server:
+        def capture(tool, **args):
+            body = why.page(server, tool, args)
+            rows.append([tool, args, body])
+            return body
+
+        for name in NOTES:
+            target = dict(vault="org", note=name + ".md")
+            note = capture("read", **target, verbosity="detailed", max_lines=2000)
+            for obs in note.get("lines", []):
+                capture("links", **target, line_id=obs["loc"]["line_id"], direction="out",
+                        depth=1, kind=["relation", "anchor", "evidence"], limit=50)
+    return "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", required=True)
+    with tempfile.TemporaryDirectory() as directory:
+        print(record(parser.parse_args().binary, Path(directory)), end="")
