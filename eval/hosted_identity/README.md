@@ -60,7 +60,7 @@ Dana's included. Repositories for different audiences need different roots.
 
 - **Restricted notes stay out of sight.** Each vault holds one note with a word of its own,
   and all of them cite the same line of code. `search`, `links`, `read`, `map`, `symbol`,
-  `status` and the UI's activity, graph, review, trace and event routes are asked open
+  `history`, `status` and the UI's activity, graph, review, trace and event routes are asked open
   questions. No answer may hold the word or the name of a vault out of reach, and those
   that name notes must name every vault within it. Lists are read page by page as well.
 - **Nor does anything show that they are there.** A new note goes into each vault in turn.
@@ -70,9 +70,10 @@ Dana's included. Repositories for different audiences need different roots.
   stream events, may hold no word and no name out of the caller's reach but those the
   question itself held. For a refused token everything is out of reach. A tool's answer is
   one message, its text is the same JSON as its `structuredContent`, and no header may
-  appear that is not on a short list.
-- **Calls of others.** Alice sees what her assistant did. Each event must be the whole one
-  less the places she cannot read, their counts and the words of the question about them.
+  appear that is not on a short list or differ between two answers of a route and status.
+- **Calls of others.** Alice sees every call that her assistant made. Each event must be the
+  whole one less the places she cannot read, their counts and the words of the question about
+  them. So must the reviewer's own earlier calls once it has left a team.
 - **Writes land where they may.** After every caller has tried every vault, and once without
   naming one, the notes on disk must be the ones allowed, with their text, and no other note
   may have changed.
@@ -87,7 +88,7 @@ Dana's included. Repositories for different audiences need different roots.
 - **Credentials end.** Expiry, revocation and replacement, for the credential itself and
   for those exchanged from it, two links down as well: in an open session, on an open
   connection, after a reconnect, asking for the last answer again, opening a session,
-  exchanging, and at `/api`.
+  exchanging, at `/api` and in a live event stream.
 - **Sessions.** One outlives a dropped connection. It does not outlive `DELETE` or a restart
   of the server, and another credential cannot use it, even one for the same agent. The
   answer is that of a session that never was.
@@ -108,19 +109,20 @@ machine did.
 
 | Event | Observed | Judged |
 |---|---|---|
-| `credential revoke`, start to end | 8 to 38 ms | |
+| `credential revoke`, start to end | 7 to 39 ms | |
 | Requests after the command has ended | none served | none may be |
-| Requests while it runs | the last one served began 25 ms after the start | either answer, and never served again after a refusal |
+| Requests while it runs | the last one served began 33 ms after the start | either answer, and never served again after a refusal |
 | Requests after `expires` | none served | none may be, and none refused before |
 | Exchanged credentials | end with their parent, at once | the same |
-| Open `/api/events` stream | `denied` within 1.1 s, then closed | within 20 s, and no call after it |
+| Open `/api/events` stream | `denied` within 1.1 s, then closed | within 20 s, and nothing after it |
 | Open MCP event stream (`GET /mcp`) | still open a second later, with nothing sent | nothing may be sent |
 | A write whose head came before the revocation and whose body came 2 s after | served, and the note was written | written down, not judged |
 
 The last row is worth knowing. The server looks at a credential when it has a request's
-head, and it sets no time limit on the body. Contract 7.4 promises a refusal from the
-*next* request on, so a request already begun can still land. A proxy that takes in whole
-requests, with a time limit, before it passes them on closes that window.
+head, and it sets no time limit on the body (`body_timeout` in
+[exo_http](../../rattle/rust/crates/exo_http/src/server.rs) is `None`). Contract 7.4 promises
+a refusal from the *next* request on, so a request already begun can still land. A proxy that
+takes in whole requests, with a time limit, before it passes them on closes that window.
 
 **Known gap: open session.** An MCP session keeps the vaults it had when it was opened. When
 `exograph.toml` takes an agent or a person out of a team, a session that is already open goes
@@ -153,9 +155,11 @@ credential and those exchanged from it together. A new credential has places of 
 
 `exograph credential list --root <root>` says who holds what and until when, without tokens.
 To see what one credential reaches, ask as its holder. This needs `--ui`; without it, call
-the `status` tool. The token goes in unseen and is in no command line:
+the `status` tool. In Bash or zsh the token goes in unseen and is in no command line. The
+first line turns tracing off, which would print it:
 
 ```sh
+set +x
 read -rs TOKEN      # paste the token, then Enter
 printf 'Authorization: Bearer %s' "$TOKEN" | curl -s -H @- https://memory.example.org/api/session
 unset TOKEN

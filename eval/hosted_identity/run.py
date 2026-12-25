@@ -46,7 +46,8 @@ OPEN_FILES = 1024
 SESSIONS = 32          # open sessions of one line of credentials (contract 7.4)
 INVENTED = "5eed" * 16  # a secret of no credential
 # What a reader of a vault sees change with every new note in it.
-COUNTING = ("search", "links", "map", "read", "status", "/api/graph", "/api/activity?limit=200", "/api/review?limit=200")
+COUNTING = ("search", "links", "map", "read", "status", "/api/graph",
+            "/api/activity?limit=200", "/api/review?limit=200")
 SHOWN = 40             # problems printed
 
 # Where this build is known to differ from the contract, and where that is written down.
@@ -172,7 +173,8 @@ def seed(run):
         agent, "links", {"vault": "org", "note": fixture.HANDOFF, "kind": ["evidence"]})["edges"])
     # Everyone may read org's files and its history. They count what else the assistant
     # was served, and do not name it (contract 7.5).
-    held = b"\n".join(data for _, data in secrets_scan.files(host.note_file("org", "."))).decode("utf-8", "replace")
+    held = b"\n".join(data for _, data in secrets_scan.live_files(host.note_file("org", ".")))
+    held = held.decode("utf-8", "replace")
     run.expect("surface", "words of other vaults in the files of org",
                [word for vault, (word, _) in VAULTS.items() if vault != "org" and word in held.lower()], [])
     run.expect("surface", "notes held back in the write log of org", re.findall(r'"redacted": ?(\d+)', held), ["2"])
@@ -217,6 +219,7 @@ def surfaces(run, caller, readable, session=None):
     yield tool("map", {"node": fixture.REPO, "budget_tokens": 20000, "verbosity": "detailed"},
                lambda b: b["notes"])
     yield tool("symbol", {"op": "outline", "repo": [fixture.REPO], "path": fixture.CODE, "verbosity": "detailed"})
+    yield tool("history", {"op": "log", "repo": [fixture.REPO], "path": fixture.CODE, "verbosity": "detailed"})
     yield tool("links", dict(code, limit=200, verbosity="detailed"),
                lambda b: [e["from"] for e in b["edges"] if e["kind"] == "anchor"])
     yield tool("status", {"verbosity": "detailed"})
@@ -298,8 +301,26 @@ def live(run, caller, readable, own):
     return events
 
 
+def evidence(run, caller, readable):
+    """What the handoff was written after: the notes within reach, and no word that there
+    were more. Its answers have no member that a note without such evidence lacks."""
+    session, note = run.sessions[caller], {"vault": "org", "note": fixture.HANDOFF, "verbosity": "detailed"}
+    body = must(session, "links", dict(note, limit=200))
+    ends = [e["to"]["vault"] for e in body["edges"] if e["kind"] == "evidence"]
+    run.expect("surface", "the evidence of the handoff for " + caller, (sorted(ends), len(body["edges"])),
+               (sorted({"org", "team/review", "agent/assistant"} & readable), len(ends)))
+    run.check("surface", judge.set_problems("members of the evidence for " + caller, judge.members(body), {
+        "edges", "more", "vaults", "by", "actor", "kind", "depth", "from", "to", "text",
+        "vault", "note", "checksum", "line_id", "lines"}))
+    plain = must(session, "read", dict(note, note=fixture.path_of(VAULTS["org"][0])))
+    extra = judge.members(must(session, "read", note)) - judge.members(plain)
+    run.expect("surface", "members of the handoff alone for " + caller, sorted(extra - set(fixture.OWNERS)), [])
+
+
 def surface(run):
     for caller in CALLERS:
+        if "org" in fixture.readable(caller):
+            evidence(run, caller, fixture.readable(caller))
         readable = fixture.readable(caller)
         for label, text, named, want in surfaces(run, caller, readable):
             run.check("surface", judge.words_problems(label, caller, text))
@@ -363,21 +384,27 @@ def unchanged(run):
             before = after
 
 
+def covered(event):
+    """The vaults that a search was about. `seed` and `unchanged` search a vault alone for
+    the word of its note; the other searches name none."""
+    return {v for v, (word, _) in VAULTS.items() if event.get("args_summary") == word} or next(
+        fixture.readable(c) for c in CALLERS if CALLERS[c] == event["chain"])
+
+
 def owned(run, events):
     """Alice may see the calls of her assistant, as itself too, and nothing of the places
     in those calls that she cannot read. Each event is worked out from the whole one."""
-    alice, readable = {e["seq"]: e for e in events["alice"]}, fixture.readable("alice")
-    cuts = 0
-    for viewer in ("assistant", "assistant for alice", "relay for alice", "builder for alice"):
-        for whole in events[viewer]:
-            # Only `seed` searched one vault alone, for the word of its note.
-            alone = whole.get("args_summary") == VAULTS["agent/assistant"][0]
-            want = judge.cut(whole, readable, {"agent/assistant"} if alone else fixture.readable(viewer))
-            cuts += want != whole
-            # Alice's list is from before the others asked for theirs.
-            if whole["seq"] in alice:
-                run.expect("surface", "what Alice sees of a call by %s" % viewer, alice[whole["seq"]], want)
-    run.expect("surface", "calls that Alice sees cut", cuts > 3, True)
+    readable = fixture.readable("alice")
+    seen = [e for e in events["alice"] if e["chain"] != CALLERS["alice"]]
+    # Alice's list is from before some of the others asked for theirs.
+    newest = events["alice"][0]["seq"]
+    whole = sorted((e for viewer in CALLERS if viewer != "alice" and CALLERS[viewer] in fixture.seen_by("alice")
+                    for e in events[viewer] if e["seq"] <= newest), key=lambda e: -e["seq"])
+    run.expect("surface", "the calls of others that Alice sees", [e["seq"] for e in seen], [e["seq"] for e in whole])
+    want = [judge.cut(e, readable, covered(e)) for e in whole]
+    for got, one in zip(seen, want):
+        run.expect("surface", "what Alice sees of a call by %s" % one["chain"][-1], got, one)
+    run.expect("surface", "calls that Alice sees cut", sum(a != b for a, b in zip(whole, want)) > 3, True)
     # And of `seed`, by hand. The oldest two reads and the oldest search for the word.
     def calls(tool):
         return [e for e in events["alice"][::-1] if e["chain"] == ["agent:assistant"] and e["tool"] == tool
@@ -425,12 +452,14 @@ def leave_team(run):
         agents = dict(fixture.AGENTS, reviewer=dict(fixture.AGENTS["reviewer"], teams=["platform"]))
         if stream.wait(lambda event, data: event == "call", PATIENCE) is None:
             raise RuntimeError("the live activity did not show the read")
+        earlier = run.get(credential, "/api/trace?own=1&limit=1000").json()["events"]
         host.configure(agents=agents)
-        reach_now["reviewer"] = left
+        credential.token.reach = left
         # A session opened from now on has the new reach, and so has every /api route.
         fresh = run.open(credential)
         late = {"vault": "team/review", "title": "Late", "observations": [line("Too late")]}
-        for label, one, note in (("a new session", fresh, "late-new.md"), ("the open session", session, "late-open.md")):
+        for label, one, note in (("a new session", fresh, "late-new.md"),
+                                 ("the open session", session, "late-open.md")):
             read, write = one.call("read", question), one.call("note_append", dict(late, note=note))
             codes = [None if ok else body["error"]["code"] for ok, body in (read, write)]
             run.expect("membership", "%s: a note written" % label,
@@ -445,36 +474,68 @@ def leave_team(run):
             run.check("membership", judge.words_problems(label, "reviewer", text, left))
             if named is not None:
                 run.check("membership", judge.set_problems("%s for the reviewer names" % label, named, want))
-        # Its own earlier calls into that vault are cut too. The refused ones say in the
-        # caller's own words what was asked for, and nothing else that the note holds.
-        def told_again(label, events):
-            run.check("membership", judge.words_problems(
-                label, "reviewer", json.dumps([e for e in events if e["ok"]]), left))
-            failed = json.dumps([e for e in events if not e["ok"]])
-            run.check("membership", judge.words_problems(label, "reviewer", failed, left, asked))
-            run.expect("membership", "text of the note in " + label, fixture.SHARED_WORD in failed, False)
-
+        # By name it learns nothing either.
+        nowhere = "team/" + fixture.ABSENT_NAME
+        for (label, real, _), (_, absent, _) in zip(questions(run, "reviewer", word, "team/review", fresh),
+                                                    questions(run, "reviewer", ABSENT_WORD, nowhere, fresh)):
+            run.expect("membership", "%s tells the note from none" % label,
+                       judge.tells_apart(real, absent, word, "team/review", nowhere), False)
+        real, absent = (fresh.call("note_append", dict(late, note="late.md", vault=v))
+                        for v in ("team/review", nowhere))
+        run.expect("membership", "a refused write tells the vault from none",
+                   judge.tells_apart(real, absent, word, "team/review", nowhere), False)
+        # Its own earlier calls are cut to what it reads now. What it asked since then is
+        # told in its own words.
         trace = run.get(credential, "/api/trace?own=1&limit=1000", asked).json()["events"]
-        told_again("the trace", trace)
+        now = {e["seq"]: e for e in trace}
+        for event in earlier:
+            want = judge.cut(event, left, covered(event))
+            got = json.loads(json.dumps(now.get(event["seq"], {"counts": {"edges": 0}})))
+            if event.get("args_summary") in (fixture.CODE_WORD, fixture.COMMIT_WORD):
+                # Which of these searches were of notes as well, the event does not say.
+                want.pop("args_summary", None), got.pop("args_summary", None)
+            if event["tool"] == "links" and want != event and event.get("subject", {}).get("kind") == "code":
+                # A note can have several edges to the code, so the event does not say how
+                # many are left. It has to be fewer, and the most is compared below.
+                run.expect("membership", "edges left of an earlier call",
+                           got["counts"].pop("edges") < event["counts"]["edges"], True)
+                want["counts"].pop("edges")
+            run.expect("membership", "an earlier call as the trace has it now", got, want)
+        edges = must(fresh, "links", {"repo": fixture.REPO, "path": fixture.CODE, "limit": 200})["edges"]
+        run.expect("membership", "the most edges of an earlier call as the trace has it now", max(
+            now[e["seq"]]["counts"]["edges"] for e in earlier if e["tool"] == "links" and e["seq"] in now), len(edges))
+
+        def told_again(label, events):
+            text = json.dumps(events)
+            run.check("membership", judge.words_problems(label, "reviewer", text, left, asked))
+            # The text of the note is in no event, and no place in it but by the old session.
+            run.expect("membership", "text of the note in " + label,
+                       "%s %s covers" % (word, fixture.SHARED_WORD) in text, False)
+
+        since = [e for e in trace if e["seq"] > earlier[0]["seq"]]
+        told_again("the trace", since)
         newest = trace[0]["seq"]
         run.expect("membership", "the open stream still runs", stream.wait(
             lambda event, data: event == "call" and json.loads(data)["seq"] >= newest, PATIENCE) is not None, True)
         after = [json.loads(d) for _, event, d in stream.events if event == "call"][1:]
         told_again("the stream", after)
+        for event in after:
+            if event["seq"] in now:
+                run.expect("membership", "a call in the stream and in the trace", event, now[event["seq"]])
     finally:
         stream.close()
         host.configure()
-        reach_now.clear()
+        credential.token.reach = fixture.readable("reviewer")
     fresh.end()
     run.expect("membership", "a read once back in the team", session.call("read", question)[0], True)
 
 
 # ---- 4. asking for a restricted note by name ----
 
-def questions(run, caller, word, vault):
+def questions(run, caller, word, vault, session=None):
     """Direct questions about the note of `vault`. The same questions about a note and a
     vault that do not exist are the measure of the answers."""
-    session, credential = run.sessions[caller], run.credentials[caller]
+    session, credential = session or run.sessions[caller], run.credentials[caller]
     path, title = fixture.path_of(word), fixture.title_of(word)
     whole = {"vault": vault, "note": path, "verbosity": "detailed"}
     for tool, args, want in (
@@ -535,8 +596,8 @@ def by_name(run):
 def notes_on_disk(host):
     """Every note file of every vault: {(vault, path): text}."""
     return {(vault, path): data.decode() for vault in VAULTS
-            for path, data in secrets_scan.files(host.note_file(vault, "."))
-            if path.endswith(".md") and not path.startswith((".git" + os.sep, ".exograph" + os.sep))}
+            for path, data in secrets_scan.live_files(host.note_file(vault, "."))
+            if path.endswith(".md") and not path.startswith(".exograph" + os.sep)}
 
 
 def writes(run):
@@ -583,7 +644,7 @@ def writes(run):
     for key, (caller, said) in landed.items():
         run.expect("write", "probes in %s, %s" % key,
                    re.findall(r"- \[decision\] (.*?) #inferred", after.get(key, "")), [said])
-    everything = b"\n".join(data for _, data in secrets_scan.files(os.path.join(run.host.root, "vaults"))).decode(
+    everything = b"\n".join(data for _, data in secrets_scan.live_files(os.path.join(run.host.root, "vaults"))).decode(
         "utf-8", "replace")
     run.expect("write", "refused probes in any file of a vault", [said for said in not_landed if said in everything], [])
     # Everyone who reads the vault is told the same author.
@@ -688,8 +749,11 @@ def refused_everywhere(run, name, label, credential, session):
 
 
 def works(run, name, label, session):
+    """A call goes through, and the server says that it reaches what it should."""
     answer = session.raw("status", {})
-    run.expect(name, label, answer.status == 200 and session.result(answer)[0], True)
+    ok, body = session.result(answer) if answer.status == 200 else (False, {})
+    run.expect(name, label, (ok, sorted(body["server"]["vaults"]) if ok else answer.status),
+               (True, sorted(session.token.reach)))
 
 
 def refused(run, name, label, session):
@@ -721,7 +785,8 @@ def revocation(run):
         watch = Watch(session)
         until("answers before the revocation", lambda: len(watch.answers) >= 5 or watch.error)
         stream.wait(lambda event, data: event == "call", PATIENCE)
-        run.expect("revocation", "the session's stream had ended before", (standing.ended, standing.broken), (None, None))
+        run.expect("revocation", "the session's stream had ended before",
+                   (standing.ended, standing.broken), (None, None))
         before = time.time()
         gone = host.revoke(credential)
         after = time.time()
@@ -855,7 +920,7 @@ def replacement(run):
     run.expect("replacement", "lines kept", len(lines), 2)
     # The host can still tell which credential wrote what.
     log = {}
-    for name, data in secrets_scan.files(host.note_file("team/platform", ".exograph/writes")):
+    for name, data in secrets_scan.live_files(host.note_file("team/platform", ".exograph/writes")):
         for text in data.decode().splitlines():
             entry = json.loads(text)
             log[entry.get("id")] = entry.get("credential")
@@ -886,9 +951,19 @@ def descendants(run):
     below = [(c, run.open(c)) for c in (last, middle)]
     for _, session in below:
         works(run, "descendants", "a session before the root is revoked", session)
+    stream = client.Stream(host.address, "/api/events?own=1", last.token)
+    until("a call in the live activity", lambda: (
+        works(run, "descendants", "the last before the root is revoked", below[0][1]),
+        any(event == "call" for _, event, _ in stream.events))[1])
+    cut = [time.time()]
     host.revoke(root)
+    cut.append(time.time())
     for credential, session in below:
         refused_everywhere(run, "descendants", "%s once the root is revoked" % credential.label, credential, session)
+    stream.closed_within(DENIED_WITHIN + 5)
+    run.check("descendants", judge.denied_problems(
+        "the last one's live activity", stream.events, stream.ended, cut, DENIED_WITHIN))
+    stream.close()
     works(run, "descendants", "another credential of the same person", run.sessions["alice"])
     for agent in ("assistant", "builder"):
         answer, _ = host.exchange("not to be", run.credentials["dana"], agent)
@@ -932,7 +1007,7 @@ def reconnects(run):
     host.start()
     for one in (kept, lost):
         one.address = host.address
-        one.connection = client.http.client.HTTPConnection(host.address, timeout=client.DEADLINE)
+        one.connection = client.connect(host.address)
     unknown(run, "reconnect", "a session of before the restart", kept)
     works(run, "reconnect", "a new session with the same token", run.open(credential))
     refused(run, "reconnect", "a credential revoked before the restart", lost)
@@ -1041,7 +1116,8 @@ def look_at_processes(run):
     host = run.host
     listed = secrets_scan.command_lines()
     run.expect("secrets", "the server is in the list of processes", host.root.encode() in listed, True)
-    run.check("secrets", ["%s in the arguments of a process" % l for l in secrets_scan.found_in(listed, host.tokens, strangers=False)])
+    run.check("secrets", ["%s in the arguments of a process" % l
+                          for l in secrets_scan.found_in(listed, host.tokens, strangers=False)])
     started = secrets_scan.environment(host.process.pid)
     if started is not None:
         run.check("secrets", ["%s in the server's environment" % l
@@ -1084,18 +1160,14 @@ def fit_to_keep(work):
 
 def surfaced(what, token, status, sent, received):
     """Watches everything that anyone is sent, headers, stray events and errors too:
-    nothing in it may be of a vault out of the caller's reach, but for the words of the
+    nothing in it may be of a vault out of the token's reach, but for the words of the
     request itself. Who is refused, or comes without a token, has no reach at all."""
-    caller = token.caller if token else None
-    if status == 200 and not caller:
-        return      # a chain that is in no matrix
-    readable = reach_now.get(caller, fixture.readable(caller)) if status == 200 else set()
-    for problem in judge.words_problems(what, caller or "nobody", received, readable, sent):
+    readable = token.reach if token and status == 200 else set()
+    for problem in judge.words_problems(what, token.label if token else "nobody", received, readable, sent):
         if problem not in out_of_reach:
             out_of_reach.append(problem)
 
 
-reach_now = {}          # of a caller whose teams are not the fixture's for now
 out_of_reach = []
 
 
@@ -1154,7 +1226,7 @@ def merged(runs):
             whole.seen[name] = whole.seen.get(name, 0) + value if isinstance(value, int) else value
     whole.expect("secrets", "answers and commands that held a token", client.leaked, [])
     whole.expect("surface", "out of reach in anything sent", out_of_reach, [])
-    whole.expect("surface", "headers that no answer should have", sorted(set(client.odd)), [])
+    whole.expect("surface", "headers that tell something", client.uneven(), [])
     return whole
 
 

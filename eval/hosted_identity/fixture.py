@@ -72,6 +72,10 @@ REACH = {
 }
 
 
+# Two more chains, which the scenes on revocation use. The relay's ceiling is `team`.
+HELPING = {("person:alice", "agent:relay"): {"team/platform"},
+           ("agent:builder", "agent:relay"): {"team/platform"}}
+
 # Where a write lands that names no vault (contract 7.3). None: it is refused.
 DEFAULT = {
     "builder": "agent/builder", "reviewer": "agent/reviewer", "alice": "person/alice",
@@ -101,9 +105,13 @@ def seen_by(caller):
     return [c for c in CALLERS.values() if c[0] == chain[0]] + [CALLERS["assistant"]]
 
 
-def caller_of(chain):
-    """The caller with this chain, or None."""
-    return next((c for c in CALLERS if CALLERS[c] == chain), None)
+def reach_of(chain):
+    """The vaults that a credential for this chain reads. An unknown chain is a KeyError:
+    whoever tries one has to say here what it should reach."""
+    for caller, its in CALLERS.items():
+        if its == chain:
+            return readable(caller)
+    return HELPING[tuple(chain)]
 
 
 def is_ai(caller):

@@ -27,9 +27,29 @@ EXCHANGE = "/credential/exchange"   # the one route that answers with a token
 known = []                          # every Token made
 leaked = []                         # what answered with a token, or half of one, all the same
 readers = []                        # called with (what, token, status, sent, received) for all that comes back
-odd = []                            # headers of answers that no hosted Exograph is known to send
-HEADERS = {"cache-control", "connection", "content-length", "content-type", "date", "mcp-session-id", "referrer-policy",
-           "retry-after", "transfer-encoding", "www-authenticate", "x-accel-buffering", "x-content-type-options"}
+shapes = {}                         # by route and status: the headers that its answers had
+VARYING = {"connection", "content-length", "date", "mcp-session-id", "retry-after"}
+HEADERS = VARYING | {"cache-control", "content-type", "referrer-policy", "transfer-encoding", "www-authenticate",
+                     "x-accel-buffering", "x-content-type-options"}
+
+
+def parse(text):
+    """JSON in which no object has a member twice: the one that a parser drops could
+    hold what nobody looks at."""
+    def members(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("an object has a member twice")
+        return dict(pairs)
+    return json.loads(text, object_pairs_hook=members)
+
+
+def uneven():
+    """Headers that no hosted Exograph is known to send, and routes whose answers of one
+    status differ in a header that should not vary. Such a difference tells something."""
+    names = {name for seen in shapes.values() for shape in seen for name, _ in shape}
+    return ["the header " + name for name in sorted(names - HEADERS)] + [
+        "HTTP %d of %s with different headers" % (status, what)
+        for (what, status), seen in sorted(shapes.items()) if len(seen) > 1]
 
 
 def redact(text):
@@ -56,7 +76,7 @@ def look(what, text, headers=()):
 def look_beside(what, text, headers=(), beside=""):
     """The same for an answer that has to hold one new token, as the member `token`.
     `beside` is what else came with it."""
-    body = json.loads(text)
+    body = parse(text)
     token = body.pop("token")
     rest = json.dumps([body, list(headers), beside])
     if text.count(token) != 1 or any(half in rest for half in halves(token)):
@@ -72,7 +92,10 @@ def halves(token):
 def hand(what, token, status, sent, text, headers):
     """Shows what somebody was sent, all of it, to whoever watches. `token` is what the
     request came with, a Token or not."""
-    odd.extend("%s: %s" % (what, name) for name, _ in headers if name.lower() not in HEADERS)
+    if headers:
+        # A refused token gets one answer, wherever it is tried.
+        shapes.setdefault(("any route" if status == 401 else what, status), set()).add(tuple(sorted(
+            (name.lower(), value) for name, value in headers if name.lower() not in VARYING)))
     for reader in readers:
         reader(what, token if isinstance(token, Token) else None, status, sent, text + json.dumps(headers))
 
@@ -83,7 +106,7 @@ class Token:
     def __init__(self, text, label):
         self.text, self.label = text, label
         self.halves = halves(text)
-        self.caller = None      # who of the fixture it speaks for
+        self.reach = None       # the vaults it reads, once somebody says so
         known.append(self)
 
     def __repr__(self):
@@ -101,7 +124,7 @@ class Answer:
         self.began, self.ended, self.took = began, ended, took
 
     def json(self):
-        return json.loads(self.body)
+        return parse(self.body)
 
     def __repr__(self):
         return "HTTP %d %s" % (self.status, redact(self.body)[:300])
@@ -113,6 +136,21 @@ class Refused(Exception):
     def __init__(self, answer):
         super().__init__(repr(answer))
         self.answer = answer
+
+
+class Response(http.client.HTTPResponse):
+    """Notes when the status line was there. The other headers may come later."""
+
+    def _read_status(self):
+        line = super()._read_status()
+        self.told = time.monotonic()
+        return line
+
+
+def connect(address):
+    connection = http.client.HTTPConnection(address, timeout=DEADLINE)
+    connection.response_class = Response
+    return connection
 
 
 def send_on(connection, method, path, token, body=None, headers=None, about=""):
@@ -131,7 +169,7 @@ def send_on(connection, method, path, token, body=None, headers=None, about=""):
     began, clock = time.time(), time.monotonic()
     connection.request(method, path, data, send)
     response = connection.getresponse()
-    took = time.monotonic() - clock
+    took = response.told - clock
     # A stream that is served may have no end. That it is served is the answer.
     endless = response.status == 200 and method == "GET" and path == "/mcp" and "Last-Event-ID" not in send
     text = "" if endless else response.read().decode("utf-8")
@@ -145,7 +183,7 @@ def send_on(connection, method, path, token, body=None, headers=None, about=""):
 
 def request(address, method, path, token, body=None, headers=None, about=""):
     """One request on a connection of its own."""
-    connection = http.client.HTTPConnection(address, timeout=DEADLINE)
+    connection = connect(address)
     try:
         return send_on(connection, method, path, token, body, headers, about)
     finally:
@@ -179,7 +217,7 @@ class Session:
     def __init__(self, address, token):
         self.address, self.token = address, token
         self.id, self.number = None, 0
-        self.connection = http.client.HTTPConnection(address, timeout=DEADLINE)
+        self.connection = connect(address)
         self.last_event, self.used = None, 0
 
     def open(self):
@@ -223,7 +261,7 @@ class Session:
         if answer.status != 200:
             raise Refused(answer)
         # An event that only opens the stream, and one with the answer. No more.
-        said = [(event, ident, json.loads(data)) for event, ident, data in frames(answer.body) if data]
+        said = [(event, ident, parse(data)) for event, ident, data in frames(answer.body) if data]
         if len(said) != 1 or said[0][0] is not None or set(said[0][2]) != {"jsonrpc", "id", "result"} \
                 or said[0][2]["id"] != number or said[0][2]["jsonrpc"] != "2.0":
             raise Refused(answer)
@@ -237,7 +275,7 @@ class Session:
         body, content = result.get("structuredContent"), result.get("content")
         if set(result) - {"content", "structuredContent", "isError"} or len(content or []) != 1 \
                 or set(content[0]) != {"type", "text"} or content[0]["type"] != "text" \
-                or json.dumps(json.loads(content[0]["text"]), sort_keys=True) != json.dumps(body, sort_keys=True):
+                or json.dumps(parse(content[0]["text"]), sort_keys=True) != json.dumps(body, sort_keys=True):
             raise ValueError("a tool result whose parts do not say the same")
         return body
 
@@ -264,7 +302,7 @@ class Stream:
     data), `ended` the time the server closed it, and `broken` what else ended the reading."""
 
     def __init__(self, address, path, token, headers=None, about=""):
-        self.connection = http.client.HTTPConnection(address, timeout=DEADLINE)
+        self.connection = connect(address)
         send = {"Authorization": "Bearer " + token.text, "Accept": "text/event-stream"}
         send.update(headers or {})
         self.connection.request("GET", path, headers=send)
@@ -274,7 +312,7 @@ class Stream:
         self.status = self.response.status
         self.token, self.sent = token, about + path
         look("GET %s" % path.split("?")[0], "", self.response.getheaders())
-        hand("the headers of a stream", token, self.status, self.sent, "", self.response.getheaders())
+        hand("a stream of " + path.split("?")[0], token, self.status, self.sent, "", self.response.getheaders())
         self.events, self.ended, self.broken = [], None, None
         self.changed = threading.Condition()
         self.thread = threading.Thread(target=self.read, daemon=True)
@@ -288,10 +326,13 @@ class Stream:
                 if not line:
                     break
                 look("a stream", line)
-                hand("a stream", self.token, self.status, self.sent, line, [])
                 line = line.rstrip("\r\n")
                 if line.startswith("event:"):
                     event = line[6:].strip()
+                # Who is told `denied` is refused, whatever the stream began as.
+                hand("a stream", self.token, 401 if event == "denied" else self.status, self.sent, line, [])
+                if line.startswith("event:"):
+                    pass
                 elif line.startswith("data:"):
                     data.append(line[5:].strip())
                 elif not line and (event or data):
@@ -342,7 +383,7 @@ class HeldCall:
         self.session = session
         self.body = json.dumps(session.message("tools/call", {"name": tool, "arguments": args})).encode()
         self.number = session.number
-        self.connection = http.client.HTTPConnection(session.address, timeout=DEADLINE)
+        self.connection = connect(session.address)
         self.connection.putrequest("POST", "/mcp")
         for name, value in session.headers().items():
             self.connection.putheader(name, value)
@@ -358,7 +399,7 @@ class HeldCall:
         began = time.time()
         self.connection.send(self.body[1:])
         response = self.connection.getresponse()
-        took = time.monotonic() - self.clock
+        took = response.told - self.clock
         text = response.read().decode("utf-8")
         ended = time.time()
         self.connection.close()

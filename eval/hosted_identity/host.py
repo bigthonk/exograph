@@ -13,6 +13,8 @@ import fixture
 
 START = 60      # seconds for the server to say its address
 STOP = 60       # seconds for it to stop
+# What the server says of itself. A token is sent to the loopback address and nowhere else.
+ADDRESS = rb"over HTTP at http://(127\.0\.0\.1:[0-9]{1,5})/mcp\s"
 
 
 def epoch(text):
@@ -95,9 +97,13 @@ class Host:
             client.look(what, done.stdout + done.stderr)
         return done.stdout
 
-    def keep(self, credential):
+    def keep(self, credential, chain):
+        """A credential that was given out: it has to be for `chain`, and reaches what
+        that chain reaches."""
         self.tokens.append(credential.token)
-        credential.token.caller = fixture.caller_of(credential.chain)
+        if credential.chain != chain:
+            raise RuntimeError("a credential for %s is for %s" % (" > ".join(chain), " > ".join(credential.chain)))
+        credential.token.reach = fixture.reach_of(chain)
         return credential
 
     def issue(self, label, chain, expires=None):
@@ -106,12 +112,14 @@ class Host:
             args += ["--for", identity]
         if expires:
             args += ["--expires", expires]
-        return self.keep(Credential(label, json.loads(self.run("credential", "issue", *args))))
+        return self.keep(Credential(label, client.parse(self.run("credential", "issue", *args))), chain)
 
     def exchange(self, label, credential, agent):
         """The answer to an exchange, and the new credential when there is one."""
         answer = client.request(self.address, "POST", client.EXCHANGE, credential.token, {"agent": agent})
-        made = self.keep(Credential(label, answer.json())) if answer.status == 200 else None
+        made = None
+        if answer.status == 200:
+            made = self.keep(Credential(label, answer.json()), credential.chain + ["agent:" + agent])
         return answer, made
 
     def revoke(self, credential):
@@ -132,7 +140,7 @@ class Host:
         while time.monotonic() < until:
             with open(self.log_path, "rb") as log:
                 log.seek(seen)
-                said = re.search(rb"over HTTP at http://(\S+)/mcp", log.read())
+                said = re.search(ADDRESS, log.read())
             if said:
                 self.address = said.group(1).decode()
                 return

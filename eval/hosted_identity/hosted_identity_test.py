@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,6 +22,7 @@ import fixture  # noqa: E402
 import judge  # noqa: E402
 import run as evaluation  # noqa: E402
 import secrets_scan  # noqa: E402
+import host  # noqa: E402
 from host import Host  # noqa: E402
 
 SECRET = "0123456789abcdef" * 2 + "fedcba9876543210" * 2      # two halves that differ
@@ -117,6 +119,15 @@ class Surfacing(unittest.TestCase):
     def test_org_is_taken_out_as_a_name_and_not_as_letters(self):
         self.assertEqual(judge.neutral("org organisation", "x1", "org"), '"<vault> organisation"')
 
+    def test_the_names_of_members(self):
+        self.assertEqual(judge.members({"a": [{"b": 1}, {"c": {"d": []}}], "e": "f"}), set("abcde"))
+
+    def test_every_chain_has_a_reach(self):
+        self.assertEqual(fixture.reach_of(["agent:builder"]), fixture.readable("builder"))
+        self.assertEqual(fixture.reach_of(["agent:builder", "agent:relay"]), {"team/platform"})
+        with self.assertRaises(KeyError):
+            fixture.reach_of(["person:dana", "agent:relay"])
+
     def test_the_reference_of_a_credential(self):
         self.assertRegex(judge.reference(TOKEN.text), r"^[0-9a-f]{16}$")
         self.assertNotEqual(judge.reference(TOKEN.text), judge.reference(TOKEN.text[:-1] + "f"))
@@ -148,6 +159,8 @@ class Surfacing(unittest.TestCase):
         search = event("search", counts={"hits": 0})
         self.assertNotIn("args_summary", judge.cut(search, {"org"}, both))
         self.assertIn("args_summary", judge.cut(search, {"org"}, {"org"}))
+        wrote = event("note_append", subject=place("team/review"), counts={"lines": 1}, write=place("team/review"))
+        self.assertEqual(judge.cut(wrote, {"org"}, both), {"tool": "note_append", "seq": 1, "counts": {"lines": 0}})
         links = event("links", subject=place("org"), counts={"edges": 2}, touched=[place("org"), place("team/review")])
         self.assertEqual(judge.cut(links, {"org"}, both), event(
             "links", subject=place("org"), counts={"edges": 1}, touched=[place("org")]))
@@ -174,11 +187,15 @@ class Endings(unittest.TestCase):
             self.assertEqual(len(check(*probes)), 1, probes)
 
     def test_a_stream_that_is_denied(self):
-        call, denied = (4, "call", "{}"), (11, "denied", "{}")
+        over = '{"error": {"code": "refused", "message": "the credential is no longer valid: revoked"}}'
+        call, denied = (4, "call", "{}"), (11, "denied", over)
         check = lambda events, ended=12: judge.denied_problems("x", events, ended, (5, 10), 20)
         self.assertEqual(check([call, denied]), [])
-        for events, ended in (([denied], 12), ([(6, "call", "{}"), denied], 12), ([call], None), ([call, denied], None), ([call, denied, (12, "call", "{}")], 13),
-                              ([call, (4.5, "denied", "{}")], 5), ([call, (31, "denied", "{}")], 32)):
+        for events, ended in (([denied], 12), ([(6, "call", "{}"), denied], 12), ([call], None),
+                              ([call, denied], None), ([call, denied, (12, "call", "{}")], 13),
+                              ([call, (4.5, "denied", over)], 5), ([call, (31, "denied", over)], 32),
+                              ([call, (11, "denied", over.replace("refused", "refused\", \"more\": \"x"))], 12),
+                              ([call, (11, "denied", "{}")], 12)):
             self.assertEqual(len(check(events, ended)), 1, events)
 
     def test_a_lockout(self):
@@ -240,7 +257,8 @@ class Tokens(unittest.TestCase):
         env = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
         with tempfile.TemporaryDirectory() as top:
             env["HOME"] = top
-            git = lambda *args: subprocess.run(["git", "-C", top, "-c", "user.name=T", "-c", "user.email=t@example.test",
+            git = lambda *args: subprocess.run(["git", "-C", top, "-c", "user.name=T",
+                                                "-c", "user.email=t@example.test",
                                                 *args], check=True, capture_output=True, env=env)
             git("init", "-q")
             path = os.path.join(top, "note.md")
@@ -309,15 +327,15 @@ class Tokens(unittest.TestCase):
 
     def test_a_failed_command_is_not_quoted_where_it_could_print_a_secret(self):
         with tempfile.TemporaryDirectory() as top:
-            host = Host.__new__(Host)
-            host.binary, host.root, host.env = os.path.join(top, "exograph"), top, {"PATH": os.environ["PATH"]}
-            with open(host.binary, "w") as f:
+            one = Host.__new__(Host)
+            one.binary, one.root, one.env = os.path.join(top, "exograph"), top, {"PATH": os.environ["PATH"]}
+            with open(one.binary, "w") as f:
                 f.write("#!/bin/sh\necho 'the secret is " + "ab" * 32 + "' >&2\nexit 1\n")
-            os.chmod(host.binary, 0o700)
+            os.chmod(one.binary, 0o700)
             for args, said in ((("credential", "issue"), "exograph credential issue: exit 1"),
                                (("sync",), "exograph sync: exit 1: the secret is <redacted>")):
                 with self.assertRaises(RuntimeError) as raised:
-                    host.run(*args)
+                    one.run(*args)
                 self.assertEqual(str(raised.exception), said)
 
     def test_a_token_is_no_argument_of_the_scan_itself(self):
@@ -343,13 +361,13 @@ class Tokens(unittest.TestCase):
                 with open(binary, "w") as f:
                     f.write("#!/bin/sh\necho '%s'\necho '%s' >&2\n" % (json.dumps({"token": new}), beside))
                 os.chmod(binary, 0o700)
-                host = Host.__new__(Host)
-                host.binary, host.root, host.env = binary, top, {"PATH": os.environ["PATH"]}
+                one = Host.__new__(Host)
+                one.binary, one.root, one.env = binary, top, {"PATH": os.environ["PATH"]}
                 client.leaked.clear()
-                host.run("credential", "issue", "--as", "agent:builder")
+                one.run("credential", "issue", "--as", "agent:builder")
                 self.assertEqual(len(client.leaked), leaks)
                 with self.assertRaises(AssertionError):
-                    host.run("credential", "revoke", new)
+                    one.run("credential", "revoke", new)
             client.leaked.clear()
 
     def test_an_error_about_a_token_is_not_quoted(self):
@@ -377,7 +395,7 @@ class Results(unittest.TestCase):
 
     def test_all_that_a_caller_is_sent_is_looked_at(self):
         token = client.Token("exg_cccccccccccc_" + "ef" * 32, "builder")
-        token.caller = "builder"
+        token.reach = fixture.readable("builder")
         for who, status, sent, received, count in (
                 (token, 200, '{"query": "logbook"}', "crimsonibis", 1),
                 (token, 404, "/api/graph?vault=team/review", "no vault team/review", 0),
@@ -395,10 +413,50 @@ class Results(unittest.TestCase):
         evaluation.out_of_reach.clear()
 
     def test_a_header_that_nobody_knows_is_noticed(self):
-        client.odd.clear()
-        client.hand("x", None, 401, "", "", [("Content-Length", "2"), ("X-Total-Notes", "12")])
-        self.assertEqual(client.odd, ["x: X-Total-Notes"])
-        client.odd.clear()
+        client.shapes.clear()
+        client.hand("x", None, 404, "", "", [("Content-Length", "2"), ("Cache-Control", "no-store")])
+        client.hand("x", None, 404, "", "", [("Content-Length", "3"), ("Cache-Control", "no-store")])
+        client.hand("x", None, 200, "", "", [("Cache-Control", "no-cache")])
+        self.assertEqual(client.uneven(), [])
+        client.hand("x", None, 404, "", "", [("Cache-Control", "private")])
+        client.hand("y", None, 200, "", "", [("X-Total-Notes", "12")])
+        self.assertEqual(client.uneven(), ["the header x-total-notes", "HTTP 404 of x with different headers"])
+        client.shapes.clear()
+        # One refusal for all routes.
+        client.hand("x", None, 401, "", "", [("WWW-Authenticate", "Bearer")])
+        client.hand("y", None, 401, "", "", [("WWW-Authenticate", "Basic")])
+        self.assertEqual(client.uneven(), ["HTTP 401 of any route with different headers"])
+        client.shapes.clear()
+
+    def test_no_member_comes_twice(self):
+        old, new = TOKEN.text, "exg_aaaaaaaaaaaa_" + "ab" * 32
+        with self.assertRaises(ValueError):
+            client.look_beside("x", '{"token": "%s", "token": "%s"}' % (old, new))
+        with self.assertRaises(ValueError):
+            client.parse('{"error": {"code": "a", "code": "b"}}')
+
+    def test_a_token_goes_to_the_loopback_address_alone(self):
+        said = b"serving ./root over HTTP at http://%s/mcp\n"
+        self.assertEqual(re.search(host.ADDRESS, said % b"127.0.0.1:4567").group(1), b"127.0.0.1:4567")
+        for elsewhere in (b"memory.example.test:80", b"127.0.0.1.example.test:80", b"127.0.0.1:80@example.test"):
+            self.assertIsNone(re.search(host.ADDRESS, said % elsewhere))
+
+    def test_the_time_of_a_refusal_is_that_of_its_status_line(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            def serve():
+                one, _ = server.accept()
+                with one:
+                    one.recv(65536)
+                    one.sendall(b"HTTP/1.1 401 Unauthorized\r\n")
+                    time.sleep(0.3)
+                    one.sendall(b"Content-Length: 0\r\n\r\n")
+            thread = threading.Thread(target=serve)
+            thread.start()
+            answer = client.request("127.0.0.1:%d" % server.getsockname()[1], "GET", "/api/session", None)
+            thread.join()
+        self.assertLess(answer.took, 0.25)
+        self.assertGreater(answer.ended - answer.began, 0.25)
+        client.shapes.clear()
 
     def test_how_a_stream_ended(self):
         for said, ended, broken in ((b"event: denied\ndata: {}\n\n", True, None),

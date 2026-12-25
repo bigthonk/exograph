@@ -25,6 +25,24 @@ def fail(error):
     raise error
 
 
+def live_files(top):
+    """(path from `top`, content) of the regular files below it while a server works
+    there: without git's own, which come and go with every commit."""
+    def gone(error):
+        if not isinstance(error, FileNotFoundError):
+            raise error
+
+    for folder, folders, names in os.walk(top, onerror=gone):
+        folders[:] = [name for name in folders if name != ".git"]
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                with open(path, "rb") as f:
+                    yield os.path.relpath(path, top), f.read()
+            except FileNotFoundError:
+                pass        # a file that is written beside its place and renamed
+
+
 def files(top):
     """(path from `top`, content) of every regular file below it. A folder or a file
     that cannot be read is an error."""

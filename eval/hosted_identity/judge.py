@@ -89,6 +89,8 @@ def cut(event, readable, covered):
         del event["subject"]
         if "lines" in event.get("counts", {}):
             event["counts"]["lines"] = 0
+    if "write" in event and not seen(event["write"]):
+        del event["write"]
     left = [place for place in event.get("touched", ()) if seen(place)]
     gone = len(event.get("touched", ())) - len(left)
     if gone:
@@ -187,6 +189,9 @@ def denied_problems(label, events, ended, cutoff, limit):
         problems.append("%s: denied %.3f s before the cutoff" % (label, cutoff[0] - denied[0]))
     if denied[0] - cutoff[1] > limit:
         problems.append("%s: denied only %.1f s after the cutoff" % (label, denied[0] - cutoff[1]))
+    said = [data for _, event, data in events if event == "denied"][0]
+    if not is_error(said, "the credential is no longer valid"):
+        problems.append("%s: `denied` says %s" % (label, said[:200]))
     if events[-1][1] != "denied" or len(denied) != 1:
         problems.append("%s: the stream went on after `denied`" % label)
     if ended is None:
@@ -194,13 +199,22 @@ def denied_problems(label, events, ended, cutoff, limit):
     return problems
 
 
-def is_too_many(body):
+def is_error(text, message):
+    """Whether `text` is the body of contract 3.3 with code `refused`, nothing beside it
+    and a message that starts with `message`."""
     try:
-        error = json.loads(body)
+        error = json.loads(text)
         return set(error) == {"error"} and set(error["error"]) == {"code", "message"} \
-            and error["error"]["code"] == "refused" and error["error"]["message"].startswith("too many failed attempts")
+            and error["error"]["code"] == "refused" and error["error"]["message"].startswith(message)
     except (ValueError, TypeError, AttributeError):
         return False
+
+
+def members(value):
+    """The name of every member in some JSON, at any depth."""
+    if isinstance(value, dict):
+        return set(value).union(*map(members, value.values()))
+    return set().union(*map(members, value)) if isinstance(value, list) else set()
 
 
 def lockout_problems(label, answers, allowed):
@@ -216,7 +230,7 @@ def lockout_problems(label, answers, allowed):
         wait = answer.headers.get("retry-after", "")
         if answer.status != 429 or not wait.isdigit() or not 1 <= int(wait) <= 60:
             problems.append("%s, try %d: HTTP %d, Retry-After %r" % (label, n, answer.status, wait))
-        elif not is_too_many(answer.body):
+        elif not is_error(answer.body, "too many failed attempts"):
             problems.append("%s, try %d: the 429 says %s" % (label, n, answer.body[:200]))
         elif answer.took < FLOOR:
             problems.append("%s, try %d: 429 after %.1f ms" % (label, n, 1000 * answer.took))
