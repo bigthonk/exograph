@@ -336,6 +336,16 @@ describe('the first write', () => {
     expect(kind()).toBe('first-write');
   });
 
+  it('does not answer a check with “nothing new” while a saved note is on its way', async () => {
+    const { memory } = open();
+    await title(EMPTY_TITLE);
+    act(() => {
+      memory.save(60_000);
+    });
+    await userEvent.click(button('Check again'));
+    expect(await screen.findByText('Checked. Not on the map yet.')).toBeVisible();
+  });
+
   it('stops naming a vault once it is out of reach', async () => {
     const { again } = open();
     await title(EMPTY_TITLE);

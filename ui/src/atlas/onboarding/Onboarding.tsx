@@ -271,7 +271,11 @@ function Saved({
       </p>
       <FirstPlace vaults={snapshot.overview?.vaults ?? []} destination={write.vault} waiting />
       <div className="flex flex-wrap items-center gap-3">
-        <CheckAgain reading={snapshot.pendingAsOf !== undefined} onCheck={onCheck} />
+        <CheckAgain
+          reading={snapshot.pendingAsOf !== undefined}
+          found="Not on the map yet."
+          onCheck={onCheck}
+        />
       </div>
     </>
   );

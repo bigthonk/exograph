@@ -105,10 +105,14 @@ export function destinationOf(session: Session): string | null {
 
 /** Where the first memory is once the map has notes; null when that cannot be told. */
 export function firstMemoryOf(
-  { overview }: AtlasSnapshot,
+  { overview, vaults: listings }: AtlasSnapshot,
   write: FirstWrite | null,
 ): FirstMemory | null {
-  const vaults = overview?.vaults ?? [];
+  // A listing can be ahead of the overview, as in `hasNotes`.
+  const vaults = (overview?.vaults ?? []).map(({ id, notes }) => ({
+    id,
+    notes: Math.max(notes, listings.get(id)?.loaded ?? 0),
+  }));
   if (write && vaults.some(({ id, notes }) => id === write.vault && notes > 0)) return write;
   const vault = onlyVault(vaults);
   return vault === null ? null : { vault };

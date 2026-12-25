@@ -141,6 +141,25 @@ async function openPage({ baseUrl, token }) {
   const api = createClient({ baseUrl, getToken });
   const session = await api.session();
   const found = [];
+  const live = createLiveSource({ baseUrl, getToken });
+  let opened = () => undefined;
+  const streaming = new Promise((resolve) => {
+    opened = resolve;
+  });
+  // A call made before the stream is open is history to the page, not a live event.
+  const source = {
+    start: (handlers, signal) =>
+      live.start(
+        {
+          ...handlers,
+          onOpen: () => {
+            handlers.onOpen();
+            opened();
+          },
+        },
+        signal,
+      ),
+  };
   const keyboard = {
     characterKeys: true,
     setCharacterKeys: () => undefined,
@@ -152,7 +171,7 @@ async function openPage({ baseUrl, token }) {
       <SessionProvider client={fakeClient()}>
         <MemoryRouter>
           <KeyboardContext.Provider value={keyboard}>
-            <LiveHost source={createLiveSource({ baseUrl, getToken })} />
+            <LiveHost source={source} />
             <Mount
               source={sourceFor(api)}
               session={session}
@@ -164,6 +183,7 @@ async function openPage({ baseUrl, token }) {
     </ThemeProvider>,
   );
   await screen.findByRole('heading', { name: EMPTY }, { timeout: 15_000 });
+  await streaming;
   return found;
 }
 

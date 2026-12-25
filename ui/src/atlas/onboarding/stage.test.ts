@@ -163,4 +163,11 @@ describe('where the first memory goes and is', () => {
     expect(firstMemoryOf(some, null)).toEqual({ vault: 'person/alice' });
     expect(firstMemoryOf(at({ org: 1, 'person/alice': 1 }), null)).toBeNull();
   });
+
+  it('finds it in a listing that is ahead of the overview', () => {
+    const listed = { status: 'ready', loaded: 1 } as VaultState;
+    const ahead = { ...none, held: 1, vaults: new Map([['person/alice', listed]]) };
+    expect(firstMemoryOf(ahead, write)).toBe(write);
+    expect(firstMemoryOf(ahead, null)).toEqual({ vault: 'person/alice' });
+  });
 });
