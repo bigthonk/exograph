@@ -113,6 +113,14 @@ The channels of one source must not overlap, because its rows are added up. If a
 first gave a total under `unknown` and later splits it, also give `unknown` a new reading
 with what the split leaves over, `0` if nothing.
 
+If it is the other way round, and a source no longer splits out a channel, **retire** that
+channel in each week that has a reading for it and is now given without it. Add two rows
+with the same `read_on`: `0` for the channel, and the new total for `unknown`. A `0` that
+follows an earlier reading always retires a named channel. The report then marks its row as
+retired, adds nothing for it, and shows visitors beside `unknown` only if both are split the
+same way. A report up to an earlier day still shows the old split. In a week that was never
+split, write no row for the channel: a `0` that is its first reading is a count.
+
 **`people.csv`** has a row for each person who wrote in.
 
 | Column | Holds |
@@ -145,12 +153,15 @@ source.
   stand beside the visitors of the same source, channel and week, or beside `unknown`: also
   when a source split one of the two by channel and not the other.
 - **Unknowns.** Silence and a question nobody asked are `unknown`, never `no`. So is a yes
-  to recall or reuse without a day, unless it came before the recall window had ended. An
-  install without a day is an install, but it has no cohort for recall and reuse. Someone
-  who tells of a recall and skipped the question about installing is in neither table, and
-  counted in the last one. "At least" is what was shown, and "At most" adds what was only
-  said and every unknown. They are bounds for these people if every answer is right, and if
-  nobody who said no to installing has done so since without telling.
+  to recall or reuse without a day, unless it came before the recall window had ended. A
+  recall from after the window, told as well, does not settle an undated one: if the person
+  now knows the day of the first, put the undated answer's id in `replaces`. A no to
+  installing turns `unknown` when a recall or reuse came after it and no new answer about
+  installing did. An install without a day is an install, but it has no cohort for recall
+  and reuse. Someone who tells of a recall and skipped the question about installing is in
+  neither table, and counted in the last one. "At least" is what was shown, and "At most"
+  adds what was only said and every unknown. They are bounds for these people if every
+  answer is right, and if nobody who said no to installing has done so since without telling.
 - **Duplicates.** A count or an answer entered twice counts once. A code entered twice stops
   the run, because two people may have drawn it. A later reading of a source's week takes
   the place of the earlier. Two codes of one person become one with `duplicate_of`: the
@@ -165,8 +176,9 @@ source.
 - **Wrote in late.** Someone who first writes more than six days after installing is left
   out of recall and reuse. People who stayed are more likely to write late than people who
   left, so counting them would flatter the result.
-- **Outside the 30 days.** Someone who wrote or installed before the launch day is in no
-  table. Someone who installed after day 30 is not in recall or reuse.
+- **Outside the 30 days.** Someone who wrote, installed or used it before the launch day is
+  in no table, also when they do not remember the day they installed. Someone who installed
+  after day 30 is not in recall or reuse.
 
 The report's last table says how many of each there were.
 

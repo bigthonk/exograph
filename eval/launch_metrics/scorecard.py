@@ -215,6 +215,7 @@ class Person:
         self.answers = {question: [] for question in QUESTIONS}
         self.installed = False
         self.install_day = None
+        self.first_day = None       # the earliest day known of an install or a use
         self.used = False
 
 
@@ -319,6 +320,8 @@ def open_state(person, name):
     refuse_denied(yes, no)
     if yes:
         return strongest(yes), None
+    if name == "install" and no and person.used:    # each no left is from before the use
+        return "unknown", "no, then a use"
     if no:
         return "no", None
     if name == "interview" and not rows:        # known not to have happened
@@ -337,6 +340,7 @@ def window_state(person, name, notes):
     inside = [row for row in yes if (first <= row["day"] <= last if dated(row) else
                                      name == "recall" and row["received"] <= last)]
     others = [row for row in yes if dated(row) and row not in inside]
+    undated = len(yes) - len(inside) - len(others)
     late = [row for row in rows if row["answer"] != "yes" and row["received"] > last]
     no = [row for row in late if row["answer"] == "no"]
     early = len(rows) - len(yes) - len(late)
@@ -345,12 +349,13 @@ def window_state(person, name, notes):
         notes[OTHER_DAYS] += len({row["day"] for row in others})
     if inside:
         return strongest(inside), None
-    if name == "recall" and others:
+    # An undated recall may be the first one, unless a no from after the window came before it.
+    if name == "recall" and others and (no or not undated):
         notes[LATE_RECALL] += 1
         return "no", None
     if no:
         return "no", None
-    if len(others) < len(yes):
+    if undated:
         return "unknown", "yes without a day"
     if late:
         return "unknown", "no answer"
@@ -372,6 +377,7 @@ def place_install(person):
     installs, used = said("install", "yes"), said("recall", "yes") + said("reuse", "yes")
     days = [row["day"] for row in installs if dated(row)]
     person.installed, person.install_day = bool(installs), min(days, default=None)
+    person.first_day = min((row["day"] for row in installs + used if dated(row)), default=None)
     person.used = bool(used)
     refuse_denied(installs + used, said("install", "no"))   # who used it had installed it
     refuse_denied(said("recall", "yes"), said("recall", "no"))
@@ -435,7 +441,7 @@ def make_cohorts(people, launch, as_of, notes):
         week = week_of(launch, person.contact)
         # What an immature cohort answered must not show in the notes either.
         told = notes if week is None or cohorts["install"].mature(week) else collections.Counter()
-        if person.contact < launch or (person.install_day and person.install_day < launch):
+        if person.contact < launch or (person.first_day and person.first_day < launch):
             told[before] += 1
             continue
         if week is None:
@@ -464,7 +470,8 @@ def make_cohorts(people, launch, as_of, notes):
 # ---- counts from sources ----
 
 def latest_counts(rows, launch, as_of, notes):
-    """The last reading of every (measure, source, channel, week) up to `as_of`."""
+    """The last reading of every (measure, source, channel, week) up to `as_of`. A named
+    channel whose last reading is a 0 after an earlier one is retired: `unknown` holds it now."""
     readings = {}
     for row in rows:
         where = f"counts.csv line {row['line']}"
@@ -480,7 +487,9 @@ def latest_counts(rows, launch, as_of, notes):
     for key, by_day in readings.items():
         days = [day for day in by_day if day <= as_of]
         if days:
-            latest[key] = (max(days), by_day[max(days)])
+            count = by_day[max(days)]
+            retired = count == 0 and len(days) > 1 and key[2] != "unknown"
+            latest[key] = (max(days), "retired" if retired else count)
             older += len(days) - 1
     notes["Counts replaced by a later reading of the same week"] = older
     notes["Counts read after the report's day"] = sum(row["read_on"] > as_of for row in rows)
@@ -575,6 +584,8 @@ def counts_section(measure, latest, launch, as_of):
         """The count to print, its state, and the number if the week is complete."""
         read_on, count = latest.get((name, source, channel, week), (None, "unknown"))
         end = week_span(launch, week)[1]
+        if count == "retired":
+            return "-", f"retired {read_on}", None
         if count == "unknown":
             return count, "no reading" if read_on is None else f"no count on {read_on}", None
         if read_on <= end:
@@ -582,19 +593,21 @@ def counts_section(measure, latest, launch, as_of):
         return count, f"complete, read {read_on}", count
 
     def split(name, source, week):
-        return {key[2] for key in latest if key[:2] == (name, source) and key[3] == week}
+        return {key[2] for key, (_, count) in latest.items()
+                if key[:2] == (name, source) and key[3] == week and count != "retired"}
 
     for source, channel in series:
         for week in begun:
             count, state, whole = look(measure, source, channel, week)
             visitors = [look("visitor", source, channel, week)[2]] if demo else []
             # `unknown` is what a source did not split, so it depends on what it did split.
-            if channel == "unknown" and split(measure, source, week) != split(
+            if count == "-" or channel == "unknown" and split(measure, source, week) != split(
                     "visitor", source, week):
                 visitors = [None] * len(visitors)
             rows.append([week_name(launch, week), f"`{source}`", f"`{channel}`", count]
                         + ["unknown" if one is None else one for one in visitors] + [state])
-            totals.setdefault(source, []).append(whole)
+            if count != "-":
+                totals.setdefault(source, []).append(whole)
     out += table(["Week", "Source", "Channel", "Count"]
                  + (["Visitors, same source and week"] if demo else []) + ["State"], rows) + [""]
     if measure == "visitor":

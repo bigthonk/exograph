@@ -114,6 +114,6 @@ The code they quote is the proof that the answers are theirs. Look up its row in
 `people.csv`: the person's codes are that one, the one it is a duplicate of, and every other
 duplicate of the same code. Delete all rows with any of them from `people.csv` and
 `answers.csv`, in every backup too, or delete the backup. Delete the earlier reports made
-from the sheets, and run the report again. Put its numbers in the weekly decision records,
-and take out an obstacle that only this person met. On the deletion day, delete the folder
-and its backups.
+from the sheets. For each weekly decision record, run the report again with its own `--as-of`
+and put the new numbers in place of the old. On the deletion day, delete the folder and its
+backups.

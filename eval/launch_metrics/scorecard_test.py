@@ -267,6 +267,44 @@ class Denominators(Case):
         self.assertEqual(rows_of(text, "Seven-day reuse")[1]["**Mature cohorts**"][0], "0")
         self.assertEqual(left_out(text, "People with a recall or reuse and no confirmed"), 1)
 
+    def test_a_use_after_a_no_to_installing_makes_the_install_unknown(self):
+        for question in ("recall", "reuse"):
+            for when in (3, "unknown"):
+                with self.subTest(question=question, when=when):
+                    self.people, self.answers = [], []
+                    self.person("P000001")
+                    self.answer("P000001", 1, "install", "no")
+                    _, rows = rows_of(self.run_on(60), "At a glance")
+                    self.assertEqual(rows["Confirmed install"][1:4], ["0 of 1", "0 of 1", "1"])
+                    self.answer("P000001", 3, question, "yes", when, "shown")
+                    self.assertEqual(self.state("Confirmed install"), "Unknown")
+                    text = self.run_on(60)
+                    _, rows = rows_of(text, "At a glance")
+                    self.assertEqual(rows["Confirmed install"][1:4], ["0 of 1", "1 of 1", "0"])
+                    self.assertIn("Unknown: 1 no, then a use.", text)
+
+    def test_a_use_before_the_launch_day_leaves_the_person_out(self):
+        for question in ("recall", "reuse"):
+            for install in ("yes", "no_answer", None):
+                for on, people in ((0, "0"), (1, "1")):         # the day before, the launch day
+                    with self.subTest(question=question, install=install, on=on):
+                        self.people, self.answers = [], []
+                        self.person("P000001", 2)
+                        if install:
+                            self.answer("P000001", 2, "install", install, *(
+                                ("unknown", "said") if install == "yes" else ()))
+                        self.answer("P000001", 2, question, "yes", on, "said")
+                        text = self.run_on(60)
+                        for one in scorecard.QUESTIONS.values():
+                            self.assertEqual(
+                                rows_of(text, one.title)[1]["**Mature cohorts**"][0],
+                                "0" if one.window else people, one.title)
+                        self.assertEqual(left_out(text, "People who first wrote or installed"),
+                                         1 - int(people))
+                        others = (left_out(text, "Installs without a day")
+                                  + left_out(text, "People with a recall or reuse and no"))
+                        self.assertEqual(others, int(people))
+
     def test_downloads_change_nothing_about_people(self):
         self.installed("P000001")
         before = self.run_on(60).split("## What people told us")[1].split("## Left out")[0]
@@ -334,6 +372,30 @@ class Unknowns(Case):
                 self.answer("P000001", received, "recall", "yes", "unknown", "shown")
                 self.assertEqual(self.state("First cross-session recall"), want)
 
+    def test_a_late_recall_does_not_settle_an_undated_one(self):
+        title, late = "First cross-session recall", "First recalls seven or more days"
+        for order in (((8, "unknown"), (10, 10)), ((10, 10), (11, "unknown"))):
+            with self.subTest(order=order):
+                self.people, self.answers = [], []
+                self.installed("P000001")
+                told = {when: self.answer("P000001", received, "recall", "yes", when, "said")
+                        for received, when in order}
+                self.assertEqual(self.state(title), "Unknown")
+                text = self.run_on(60)
+                self.assertIn("Unknown: 1 yes without a day.", text)
+                self.assertEqual(left_out(text, late), 0)
+                self.answer("P000001", 12, "recall", "yes", 10, "said", replaces=told["unknown"])
+                self.assertEqual(self.state(title), "No")
+                self.assertEqual(left_out(self.run_on(60), late), 1)
+
+    def test_a_no_from_after_the_window_settles_an_undated_recall(self):
+        self.installed("P000001")
+        self.answer("P000001", 8, "recall", "no")
+        self.answer("P000001", 10, "recall", "yes", "unknown", "said")
+        self.answer("P000001", 12, "recall", "yes", 11, "said")
+        self.assertEqual(self.state("First cross-session recall"), "No")
+        self.assertEqual(left_out(self.run_on(60), "First recalls seven or more days"), 1)
+
     def test_a_yes_without_a_day_is_unknown(self):
         self.installed("P000001")
         self.answer("P000001", 20, "reuse", "yes", "unknown", "shown")
@@ -360,6 +422,55 @@ class Unknowns(Case):
         self.assertIn(row % "unknown", self.run_on(9))
         self.count("demo_completion", 1, 8, 70)
         self.assertIn(row % "100", self.run_on(9))
+
+    def test_a_channel_the_source_no_longer_splits_is_retired(self):
+        self.count("visitor", 1, 8, 900)
+        self.count("visitor", 1, 8, 100, channel="unknown")
+        self.count("demo_completion", 1, 8, 70)
+        self.count("demo_completion", 1, 8, 10, channel="unknown")
+        self.count("demo_completion", 1, 9, 0)
+        self.count("demo_completion", 1, 9, 90, channel="unknown")
+        before, after = self.run_on(8), self.run_on(9)
+        self.assertIn(f"| `search` | 70 | 900 | complete, read {day(8)} |", before)
+        self.assertIn(f"| `unknown` | 10 | 100 | complete, read {day(8)} |", before)
+        self.assertIn("- `one`: 80 in the 2 complete rows.", before)
+        self.assertIn(f"| `search` | - | unknown | retired {day(9)} |", after)
+        self.assertIn(f"| `unknown` | 90 | unknown | complete, read {day(9)} |", after)
+        self.assertIn("- `one`: 90 in the 1 complete rows. Unknown or incomplete rows: 2.", after)
+        for name, count, channel in (("visitor", 850, "search"), ("visitor", 90, "unknown"),
+                                     ("demo_completion", 60, "unknown")):
+            self.count(name, 2, 15, count, channel=channel)     # never split: no row for search
+        self.assertIn(f"| `unknown` | 60 | unknown | complete, read {day(15)} |", self.run_on(15))
+        self.count("visitor", 1, 10, 0)                         # the visitors follow
+        self.count("visitor", 1, 10, 1000, channel="unknown")
+        self.assertIn(f"| `unknown` | 90 | 1000 | complete, read {day(9)} |", self.run_on(10))
+
+    def test_completions_do_not_stand_beside_a_retired_channel_of_the_visitors(self):
+        for name, count, rest in (("visitor", 900, 100), ("demo_completion", 70, 10)):
+            self.count(name, 1, 8, count)
+            self.count(name, 1, 8, rest, channel="unknown")
+        self.count("visitor", 1, 9, 0)
+        self.count("visitor", 1, 9, 1000, channel="unknown")
+        text = self.run_on(9)
+        self.assertIn(f"| `search` | - | retired {day(9)} |", text)
+        self.assertIn(f"| `search` | 70 | unknown | complete, read {day(8)} |", text)
+        self.assertIn(f"| `unknown` | 10 | unknown | complete, read {day(8)} |", text)
+
+    def test_a_split_that_leaves_nothing_over_does_not_retire_unknown(self):
+        self.count("demo_completion", 1, 8, 80, channel="unknown")
+        self.count("demo_completion", 1, 9, 80)
+        self.count("demo_completion", 1, 9, 0, channel="unknown")
+        text = self.run_on(9)
+        self.assertIn(f"| `unknown` | 0 | unknown | complete, read {day(9)} |", text)
+        self.assertIn("- `one`: 80 in the 2 complete rows.", text)
+
+    def test_a_first_reading_of_zero_is_a_count(self):
+        for name, count, rest in (("visitor", 900, 100), ("demo_completion", 0, 10)):
+            self.count(name, 1, 8, count)
+            self.count(name, 1, 8, rest, channel="unknown")
+        text = self.run_on(9)
+        self.assertIn(f"| `search` | 0 | 900 | complete, read {day(8)} |", text)
+        self.assertIn(f"| `unknown` | 10 | 100 | complete, read {day(8)} |", text)
 
     def test_completions_stand_beside_visitors_of_the_same_source_and_week(self):
         self.count("demo_completion", 1, 8, 5)
@@ -632,6 +743,42 @@ class Sheets(Case):
         self.assertIn("People who had written in: 1.", text)
 
 
+class Withdrawal(Case):
+    def test_every_weekly_record_can_be_rebuilt_at_its_own_day(self):
+        """PROTOCOL.md's steps for someone with two codes. The key was worked out by hand."""
+        self.installed("P000001")
+        self.answer("P000001", 2, "recall", "yes", 2, "shown")
+        self.answer("P000001", 9, "reuse", "yes", 8, "shown")
+        self.installed("P000002", on=2)
+        self.person("P000003", 9, duplicate_of="P000002")
+        self.answer("P000003", 9, "recall", "yes", 3, "said")
+        self.answer("P000003", 16, "reuse", "no")
+        self.person("P000004", 3)
+        self.answer("P000004", 3, "install", "no")
+        none = ["-", "-", "-"]
+        with_them = [["0 of 3", "2 of 3", "3"], ["1 of 2", "2 of 2", "2"],
+                     ["1 of 2", "1 of 2", "2"]]
+        without = [["0 of 2", "1 of 2", "2"], ["1 of 1", "1 of 1", "1"],
+                   ["1 of 1", "1 of 1", "1"]]
+
+        def records():
+            found = {}
+            for number in (8, 15, 22, 29, 31, 46):              # the protocol's reports
+                _, rows = rows_of(self.run_on(number), "At a glance")
+                found[number] = [rows[title][1:4] for title in (
+                    "Confirmed install", "First cross-session recall", "Seven-day reuse")]
+            return found
+
+        def key(full):
+            return {8: [none] * 3, 15: [full[0], none, none], 22: [full[0], full[1], none],
+                    29: full, 31: full, 46: full}
+
+        self.assertEqual(records(), key(with_them))
+        for sheet in (self.people, self.answers):
+            sheet[:] = [row for row in sheet if "P000002" not in row and "P000003" not in row]
+        self.assertEqual(records(), key(without))
+
+
 class Documents(unittest.TestCase):
     def read(self, name):
         with open(os.path.join(HERE, name), encoding="utf-8") as file:
@@ -642,6 +789,15 @@ class Documents(unittest.TestCase):
             for target in re.findall(r"\]\(([^)#]+)", self.read(name)):
                 if not target.startswith("https://"):
                     self.assertTrue(os.path.exists(os.path.join(HERE, target)), (name, target))
+
+    def test_a_decision_rests_on_nothing_the_sheets_do_not_hold(self):
+        for name in ("README.md", "PROTOCOL.md", "DECISION.md"):
+            self.assertNotIn("obstacle", self.read(name).lower(), name)
+        record = self.read("DECISION.md").split("```")[1]
+        self.assertNotIn("how many", record)
+        self.assertEqual([line.split("  ")[0] for line in record.splitlines() if "__" in line],
+                         ["Confirmed install", "Recall", "Seven-day reuse"])
+        self.assertIn("its own `--as-of`", self.read("PROTOCOL.md"))
 
     def test_the_guide_names_every_column_and_question(self):
         text = self.read("README.md")

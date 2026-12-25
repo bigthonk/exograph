@@ -29,7 +29,7 @@ Take the first that fits.
    answers. Decide what to try before inviting anyone else.
 3. **Change** one thing if, in the "At a glance" table, a result has enough answers and its
    **At most** is below the bar: even the kindest reading misses it. That is what *missed*
-   means here. Also change if three or more people were stopped by the same obstacle.
+   means here.
 4. **Continue** otherwise, and write down which of these it was:
    - **Reached:** all three results have enough answers and an **At least** at the bar or
      above.
@@ -54,7 +54,6 @@ Seven-day reuse     __ of __   __ of __  __        __
 Cohorts read:                Next cohort matures on:
 Biggest unknown, and how it will be made smaller:
 Incidents (none, or what kind):
-Obstacle met by most people, in our words, and how many met it:
 
 Decision:  [ ] continue: reached   [ ] continue: not known yet   [ ] change   [ ] pause
 The rule it follows from:
