@@ -175,6 +175,23 @@ describe('a held key', () => {
   });
 });
 
+describe('another viewer', () => {
+  it('gets a Show button of their own', () => {
+    const { rerender } = open(drivenSource('person:alex').source);
+    const show = button('Show my graph');
+    show.focus();
+    const blair = drivenSource('person:blair');
+    rerender(
+      <StrictMode>
+        <App source={blair.source} />
+      </StrictMode>,
+    );
+    expect(show.isConnected).toBe(false);
+    expect(screen.getByRole('dialog')).toHaveFocus();
+    expect(blair.source.open).not.toHaveBeenCalled();
+  });
+});
+
 describe('the keyboard', () => {
   it('closes on Escape and gives the focus back', () => {
     open();

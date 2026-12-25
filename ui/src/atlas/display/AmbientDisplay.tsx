@@ -74,6 +74,7 @@ export function AmbientDisplay({
   privateSource = null,
   sound = null,
 }: AmbientDisplayProps) {
+  const viewer = privateSource?.viewer;
   const [engine] = useState(() => new DisplayEngine());
   const state = useSyncExternalStore(engine.subscribe, engine.getState);
   const root = useRef<HTMLDivElement>(null);
@@ -124,7 +125,7 @@ export function AmbientDisplay({
     else if (!root.current?.contains(document.activeElement)) {
       root.current?.focus({ preventScroll: true });
     }
-  }, [state.covered, state.view]);
+  }, [state.covered, state.view, viewer]);
 
   // Closing needs no step of its own: a browser leaves full screen when the element goes.
   useEffect(() => {
@@ -312,10 +313,10 @@ export function AmbientDisplay({
               {full ? 'Leave full screen' : 'Full screen'}
             </Button>
             {state.available ? (
-              // A button for each, not one that changes: a Space held on Hide while the
-              // session ends must not come up on Show.
+              // A button for each action and viewer, not one that changes: a Space that went
+              // down on Hide, or on Show for somebody else, must not come up on this one.
               <Button
-                key={state.view}
+                key={JSON.stringify([state.view, viewer])}
                 onClick={() => {
                   if (isPrivate) engine.hidePrivate();
                   else engine.showPrivate();

@@ -44,19 +44,23 @@ function chime(): DisplaySound {
 }
 
 const example = syntheticSource('person:alex');
+const other = syntheticSource('person:blair');
+const sources = [example.source, other.source];
 const sound = chime();
 
 declare global {
   interface Window {
     ambientExample?: ReturnType<typeof syntheticSource>;
+    ambientOther?: ReturnType<typeof syntheticSource>;
   }
 }
 window.ambientExample = example;
+window.ambientOther = other;
 
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root');
 createRoot(root).render(
   <StrictMode>
-    <Example source={example.source} sound={sound} />
+    <Example sources={sources} sound={sound} />
   </StrictMode>,
 );

@@ -161,21 +161,20 @@ describe('hiding the private graph', () => {
     ['a new viewer', () => engine.setSource(null)],
   ])('is complete on %s even when the sound fails to stop', (_, leave) => {
     const driven = openPrivate();
+    const seen: unknown[] = [];
     engine.setSound({
       start: vi.fn(),
       play: vi.fn(),
       stop: () => {
-        // The graph and its source are gone before anything outside is asked.
-        expect(still().arcs).toHaveLength(INVENTED);
-        expect(driven.last.signal.aborted).toBe(true);
+        seen.push([still().arcs.length, driven.last.signal.aborted]);
         throw new Error('the sound is stuck');
       },
     });
     engine.toggleSound();
     expect(leave).not.toThrow();
+    // The graph and its source were gone before anything outside was asked.
+    expect(seen).toEqual([[INVENTED, true]]);
     expect(engine.getState()).toMatchObject({ view: 'illustration', sound: false });
-    expect(still().arcs).toHaveLength(INVENTED);
-    expect(driven.last.signal.aborted).toBe(true);
   });
 
   it.each<[string, (frame: () => void) => void | Promise<void>]>([
@@ -259,10 +258,10 @@ describe('activity', () => {
     const sound: DisplaySound = { start: vi.fn(), play: vi.fn(), stop: vi.fn() };
     engine.setSound(sound);
     engine.toggleSound();
-    const { paints } = moving();
     last.sink.activity({ kind: 'read', nodes: ['somebody-elses'] });
-    vi.advanceTimersByTime(PULSE_MS);
-    expect(moving().paints).toBe(paints);
+    vi.advanceTimersByTime(100);
+    expect(moving().arcs).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
     expect(sound.play).not.toHaveBeenCalled();
   });
 
@@ -314,7 +313,52 @@ describe('activity', () => {
       },
     });
     for (let i = 0; i < 1000; i++) last.sink.activity({ kind: 'hit', nodes });
-    expect(read).toBe(8 * PULSES_PER_SECOND);
+    vi.advanceTimersByTime(900);
+    expect(read).toBe(200 * PULSES_PER_SECOND);
+    expect(moving().arcs).toHaveLength(8 * PULSES_PER_SECOND);
+  });
+
+  it('works out only the newest of many frames, calls between them or not', () => {
+    const { last } = openPrivate();
+    let read = 0;
+    for (let i = 0; i < 1000; i++) {
+      last.sink.frame({
+        get nodes() {
+          read += 1;
+          return FRAME.nodes;
+        },
+        links: [],
+      });
+      last.sink.activity({ kind: 'hit', nodes: ['somebody-elses'] });
+    }
+    vi.advanceTimersByTime(100);
+    // Its nodes are gone through once and counted once.
+    expect(read).toBe(2);
+  });
+
+  it('does not take to a link that came, or came back, after the call', () => {
+    const { last } = openPrivate();
+    const bare = { ...FRAME, links: [] };
+    const call = () => {
+      last.sink.activity({ kind: 'traverse', from: 'secret-0', nodes: ['secret-1'] });
+      vi.advanceTimersByTime(100);
+    };
+    const show = (frame: typeof FRAME) => {
+      last.sink.frame(frame);
+      vi.advanceTimersByTime(100);
+    };
+    show(bare);
+    call();
+    show(FRAME);
+    expect(moving().arcs).toHaveLength(1);
+    expect(moving().curves).toHaveLength(0);
+
+    vi.advanceTimersByTime(PULSE_MS);
+    call();
+    expect(moving().curves).toHaveLength(1);
+    show(bare);
+    show(FRAME);
+    expect(moving().curves).toHaveLength(0);
   });
 
   it('drops a pulse whose note has left the frame', () => {
@@ -358,16 +402,32 @@ describe('sound', () => {
     vi.advanceTimersByTime(BEAT_MS * 2);
     const { last } = openPrivate();
     last.sink.activity({ kind: 'write', nodes: ['secret-0'] });
+    vi.advanceTimersByTime(100);
     expect(sound.start).not.toHaveBeenCalled();
     expect(sound.play).not.toHaveBeenCalled();
 
     engine.toggleSound();
     last.sink.activity({ kind: 'write', nodes: ['secret-0'] });
+    vi.advanceTimersByTime(100);
     expect(sound.play.mock.calls).toEqual([['write']]);
     page.blur();
     expect(sound.stop).toHaveBeenCalledTimes(1);
     page.focus();
     engine.showPrivate();
+    expect(engine.getState().sound).toBe(false);
+  });
+
+  it('is cut off by a pause, and stays off after it', () => {
+    const sound = quiet();
+    engine.setSound(sound);
+    const { last } = openPrivate();
+    engine.toggleSound();
+    engine.togglePause();
+    expect(sound.stop).toHaveBeenCalledTimes(1);
+    engine.togglePause();
+    last.sink.activity({ kind: 'read', nodes: ['secret-0'] });
+    vi.advanceTimersByTime(100);
+    expect(sound.play).not.toHaveBeenCalled();
     expect(engine.getState().sound).toBe(false);
   });
 
@@ -462,13 +522,37 @@ describe('a long session', () => {
       for (let i = 0; i < 1000; i++) {
         last.sink.activity({ kind: 'hit', nodes: FRAME.nodes.map((n) => n.id) });
       }
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(1100);
       expect(moving().arcs.length).toBeLessThanOrEqual(PULSES_PER_SECOND * 2 * 5);
     }
     expect(sound.play).toHaveBeenCalledTimes(PULSES_PER_SECOND * 60);
     vi.advanceTimersByTime(PULSE_MS + 100);
     expect(moving().arcs).toHaveLength(0);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('counts the calls of a whole second, not of one picture', () => {
+    const { last } = openPrivate();
+    for (let i = 0; i < 9; i++) {
+      last.sink.activity({ kind: 'read', nodes: ['secret-0'] });
+      vi.advanceTimersByTime(100);
+    }
+    expect(moving().arcs).toHaveLength(PULSES_PER_SECOND);
+  });
+
+  it('does not go through a flood of calls on notes it has not got', () => {
+    const { last } = openPrivate();
+    let read = 0;
+    const call = {
+      kind: 'read' as const,
+      get nodes() {
+        read += 1;
+        return ['somebody-elses'];
+      },
+    };
+    for (let i = 0; i < 1000; i++) last.sink.activity(call);
+    vi.advanceTimersByTime(1000);
+    expect(read).toBe(PULSES_PER_SECOND);
   });
 
   it('draws at most the limit of a very large graph and counts the rest', () => {

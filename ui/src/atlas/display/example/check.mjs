@@ -71,6 +71,7 @@ async function visit({ open = true, ...options } = {}) {
   // From before the first load, so that nothing asked on the way is missed.
   const asked = [];
   page.on('request', (r) => asked.push({ url: r.url(), type: r.resourceType() }));
+  page.on('websocket', (socket) => asked.push({ url: socket.url(), type: 'websocket' }));
   await page.addInitScript(countWork);
   await page.goto(example);
   await page.getByRole('button', { name: 'Open the display' }).waitFor();
@@ -78,11 +79,14 @@ async function visit({ open = true, ...options } = {}) {
   return { page, errors, asked, press: (name) => page.getByRole('button', { name }).click() };
 }
 
-/** What the page does in `seconds`, from now or once the controls have stepped aside. */
-async function measure(page, settle = 5000) {
+/**
+ * What the page does in `seconds`: once the controls have stepped aside, or since the counts
+ * in `since` were read.
+ */
+async function measure(page, since) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Performance.enable');
-  await new Promise((done) => setTimeout(done, settle));
+  if (!since) await new Promise((done) => setTimeout(done, 5000));
   const read = async () => {
     await cdp.send('HeapProfiler.collectGarbage');
     const { metrics } = await cdp.send('Performance.getMetrics');
@@ -94,7 +98,7 @@ async function measure(page, settle = 5000) {
     const { metrics } = await cdp.send('Performance.getMetrics');
     return metrics.find((m) => m.name === 'TaskDuration').value;
   };
-  const before = await read();
+  const before = { ...(await read()), ...since };
   const start = await busy();
   await new Promise((done) => setTimeout(done, seconds * 1000));
   const cpu = ((await busy()) - start) / seconds;
@@ -111,14 +115,21 @@ async function measure(page, settle = 5000) {
 const told = (m) =>
   `${m.frames.toFixed(1)} frames/s, ${m.timers} timers, ${m.paints} paints, main thread ${m.cpu.toFixed(2)}%, heap ${m.heap >= 0 ? '+' : ''}${m.heap.toFixed(0)} KiB in ${seconds} s`;
 
-const hide = (page, hidden) =>
-  page.evaluate((value) => {
-    Object.defineProperty(document, 'visibilityState', {
-      configurable: true,
-      get: () => (value ? 'hidden' : 'visible'),
-    });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, hidden);
+/** Hides the page or shows it, and gives the counts of that moment. A theme comes after. */
+const hide = (page, hidden, theme) =>
+  page.evaluate(
+    ([value, next]) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => (value ? 'hidden' : 'visible'),
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+      const now = { ...window.work };
+      if (next) document.documentElement.dataset.theme = next;
+      return now;
+    },
+    [hidden, theme],
+  );
 const pixels = (page) =>
   page.evaluate(() => document.querySelector('canvas').toDataURL('image/png'));
 
@@ -142,13 +153,9 @@ const scenarios = {
   async 'hidden, then back'() {
     const { page, press } = await visit();
     await press('Show my graph');
-    await hide(page, true);
-    // At once, so that a timer or a paint still on its way would count.
-    const measured = measure(page, 0);
-    await page.evaluate(() => {
-      document.documentElement.dataset.theme = 'dark';
-    });
-    const m = await measured;
+    // The counts are read in the task that hides it, before anything it set off can run.
+    const since = await hide(page, true, 'dark');
+    const m = await measure(page, since);
     check('hidden: no frame, timer or paint', m.frames + m.timers + m.paints === 0, told(m));
     const stats = await page.evaluate(() => window.ambientExample.stats());
     check('hidden: the private source is closed', !stats.open);
@@ -215,6 +222,19 @@ const scenarios = {
     await page.waitForTimeout(100);
     check('held Space: the next viewer decides anew', !(await stats()).open); // prettier-ignore
 
+    // The same on Show, when somebody else signs in before the Space comes up.
+    await page.getByRole('button', { name: 'Show my graph' }).focus();
+    await page.keyboard.down('Space');
+    const nextViewer = () =>
+      page.evaluate(() => window.dispatchEvent(new Event('example:next-viewer')));
+    await nextViewer();
+    await page.waitForTimeout(100);
+    await page.keyboard.up('Space');
+    await page.waitForTimeout(100);
+    const opened = await page.evaluate(() => window.ambientOther.stats().opened);
+    check('held Space: the graph of whoever signed in stays closed', opened === 0);
+    await nextViewer();
+
     await press('Full screen');
     await page.waitForFunction(() => document.fullscreenElement?.getAttribute('role') === 'dialog');
     await press('Leave full screen');
@@ -252,12 +272,15 @@ const scenarios = {
     }
     check('closed and opened 30 times: as many listeners', (await count()) === listeners, String(listeners)); // prettier-ignore
     check('after that: the same illustration', (await pixels(page)) === invented);
-    // Loading takes the page's own files. Nothing calls an API, then or later.
-    const files = ['document', 'script', 'stylesheet', 'image', 'other'];
+    // Loading takes the page's own files and the development server's socket. Nothing calls
+    // an API, then or later.
+    const files = /^\/(src|node_modules|@vite|@react-refresh|@id|favicon\.svg)(\/|$)/;
+    const own = ({ url, type }) => {
+      const { host, pathname } = new URL(url);
+      return host === new URL(origin).host && (type === 'websocket' || files.test(pathname));
+    };
     const strange = [
-      ...asked.filter(
-        (r, i) => i < loaded && !(r.url.startsWith(origin) && files.includes(r.type)),
-      ),
+      ...asked.slice(0, loaded).filter((r) => !own(r)),
       ...asked.slice(loaded).filter((r) => !r.url.startsWith('blob:')),
     ];
     check('the network: its own files, and nothing once open', loaded > 0 && strange.length === 0, strange.map((r) => `${r.type} ${r.url}`).join(' ')); // prettier-ignore

@@ -14,12 +14,14 @@ import type { Viewport } from '../camera';
 import { illustration, illustrationBeats } from './illustration';
 import {
   compose,
+  linkOf,
   paintPicture,
   paintPulses,
   pixelScale,
   readInk,
   type Ink,
   type Picture,
+  type Run,
 } from './paint';
 import type {
   DisplayActivity,
@@ -82,18 +84,18 @@ export interface Surfaces {
   moving: HTMLCanvasElement;
 }
 
-/** The part of a call that `picture` can show, or null. What it lacks is never kept. */
-function shownIn(
-  { dots }: Picture,
-  { kind, nodes, from }: DisplayActivity,
-): DisplayActivity | null {
-  const lit: string[] = [];
-  for (let i = 0; i < Math.min(nodes.length, NODES_LOOKED_AT); i++) {
-    const id = nodes[i];
-    if (id !== undefined && dots.has(id) && lit.push(id) === NODES_PER_PULSE) break;
+/**
+ * What of these `picture` can show: a note it has, and the way there only along a link it
+ * has. What is left out here is gone for good, whatever a later picture has.
+ */
+function shownIn(picture: Picture, runs: readonly Run[]): Run[] {
+  const kept: Run[] = [];
+  for (const { to, from } of runs) {
+    if (!picture.dots.has(to)) continue;
+    kept.push(from !== undefined && linkOf(picture, from, to) ? { to, from } : { to });
+    if (kept.length === NODES_PER_PULSE) break;
   }
-  if (lit.length === 0) return null;
-  return { kind, nodes: lit, ...(from !== undefined && dots.has(from) ? { from } : {}) };
+  return kept;
 }
 
 function motionReduced(): boolean {
@@ -117,11 +119,13 @@ export class DisplayEngine {
 
   /** What the lower canvas shows. */
   private picture: Picture | null = null;
-  /** The newest frame and when it came. It is worked out once, when it is needed. */
-  private next: { frame: DisplayFrame; at: number; picture?: Picture } | null = null;
+  /** The newest frame and when it came. Only a tick works it out, and only the newest. */
+  private next: { frame: DisplayFrame; at: number } | null = null;
+  /** Calls that wait for the next tick, and so for the newest frame. */
+  private waiting: DisplayActivity[] = [];
   /** The size or the colours changed while the page was hidden. */
   private stale = false;
-  private pulses: Array<{ activity: DisplayActivity; start: number }> = [];
+  private pulses: Array<{ kind: DisplayActivity['kind']; runs: Run[]; start: number }> = [];
   private recent: number[] = [];
   private beat: () => DisplayActivity = illustrationBeats();
 
@@ -285,6 +289,8 @@ export class DisplayEngine {
   togglePause() {
     if (!this.surfaces || this.state.covered) return;
     this.set({ paused: !this.state.paused });
+    // Quiet again: sound comes back when it is asked for, as in a new view.
+    if (this.state.paused && this.state.sound) this.silence();
     this.settle();
   }
 
@@ -334,13 +340,14 @@ export class DisplayEngine {
       window.clearTimeout(this.beatTimer);
       window.clearTimeout(this.waitTimer);
       this.frame = this.beatTimer = this.waitTimer = 0;
+      this.waiting = [];
       if (this.pulses.length > 0) {
         this.pulses = [];
         this.paintMoving();
       }
       return;
     }
-    if (this.next || this.pulses.length > 0) this.wake();
+    if (this.next || this.waiting.length > 0 || this.pulses.length > 0) this.wake();
     const beats = this.session === null && !motionReduced();
     if (beats && this.beatTimer === 0) {
       this.beatTimer = window.setTimeout(() => {
@@ -381,18 +388,19 @@ export class DisplayEngine {
     this.lastTick = now;
     const { next, session } = this;
     if (next && session) {
-      const picture = this.latest();
+      const picture = compose(next.frame);
       this.next = null;
       this.picture = picture;
-      this.pulses = this.pulses.flatMap(({ activity, start }) => {
-        const left = picture && shownIn(picture, activity);
-        return left ? [{ activity: left, start }] : [];
+      this.pulses = this.pulses.flatMap(({ kind, runs, start }) => {
+        const kept = shownIn(picture, runs);
+        return kept.length > 0 ? [{ kind, runs: kept, start }] : [];
       });
       this.paintStill();
-      if (picture) {
-        this.set({ notes: { drawn: picture.dots.size, total: picture.total, at: next.at } });
-      }
+      this.set({ notes: { drawn: picture.dots.size, total: picture.total, at: next.at } });
     }
+    const calls = this.waiting;
+    this.waiting = [];
+    for (const call of calls) this.accept(call, now);
     const still = motionReduced();
     const lasts = still ? STILL_MS : PULSE_MS;
     this.pulses = this.pulses.filter((p) => now - p.start < lasts);
@@ -402,27 +410,26 @@ export class DisplayEngine {
     if (first) this.wake(still ? first.start + STILL_MS - now : 0);
   }
 
-  /** The picture of the newest frame, drawn yet or not. */
-  private latest(): Picture | null {
-    if (!this.next) return this.picture;
-    this.next.picture ??= compose(this.next.frame);
-    return this.next.picture;
+  /** Takes a call for the next tick, or drops it when that one has enough. */
+  private pulse(activity: DisplayActivity) {
+    if (!this.running || this.waiting.length >= PULSES_PER_SECOND) return;
+    this.waiting.push(activity);
+    this.wake();
   }
 
-  private pulse(activity: DisplayActivity) {
-    if (!this.running) return;
-    const now = performance.now();
+  private accept({ kind, nodes, from }: DisplayActivity, now: number) {
     this.recent = this.recent.filter((t) => now - t < 1000);
-    if (this.recent.length >= PULSES_PER_SECOND) return;
-    const picture = this.latest();
-    const shown = picture && shownIn(picture, activity);
-    if (!shown) return;
+    if (!this.picture || this.recent.length >= PULSES_PER_SECOND) return;
+    const runs = shownIn(
+      this.picture,
+      nodes.slice(0, NODES_LOOKED_AT).map((to) => (from === undefined ? { to } : { to, from })),
+    );
+    if (runs.length === 0) return;
     this.recent.push(now);
-    this.pulses.push({ activity: shown, start: now });
-    this.wake();
+    this.pulses.push({ kind, runs, start: now });
     if (!this.state.sound) return;
     try {
-      this.sound?.play(shown.kind);
+      this.sound?.play(kind);
     } catch {
       this.silence();
     }
@@ -434,6 +441,7 @@ export class DisplayEngine {
   private show(picture: Picture | null) {
     this.picture = picture;
     this.next = null;
+    this.waiting = [];
     this.pulses = [];
     this.paint();
   }
@@ -474,8 +482,9 @@ export class DisplayEngine {
     paintPulses(
       ctx,
       this.picture,
-      this.pulses.map(({ activity, start }) => ({
-        activity,
+      this.pulses.map(({ kind, runs, start }) => ({
+        kind,
+        runs,
         progress: still ? null : Math.min(1, Math.max(0, (now - start) / PULSE_MS)),
       })),
       this.view,

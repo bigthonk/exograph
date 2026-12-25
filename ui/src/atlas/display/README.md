@@ -22,10 +22,13 @@ const source: PrivateSource = {
     });
     // `onStreamStatus` stands for what the mounting code has to supply: see below.
     const stopStatus = onStreamStatus(sink.status);
-    signal.addEventListener('abort', () => {
+    const stop = () => {
       stopCalls();
       stopStatus();
-    });
+    };
+    // A status of `denied` that came at once has already ended this view.
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop);
   },
 };
 
@@ -51,7 +54,8 @@ cd ui && npm ci && npm run dev
 # then open http://localhost:5173/src/atlas/display/example/
 ```
 
-`window.ambientExample` there has `lose()`, `recover()` and `deny()` for the connection.
+`window.ambientExample` there has `lose()`, `recover()` and `deny()` for the connection, and
+the event `example:next-viewer` on `window` signs somebody else in.
 
 ## What it does
 
@@ -64,7 +68,7 @@ cd ui && npm ci && npm run dev
 | Cover, or `c`                        | A blank screen, over a closed private view. Escape does not lift it                        |
 | `denied`, sign-out or another viewer | The graph is replaced by the illustration, and the label says why                          |
 | `lost`                               | The last picture stays, marked "disconnected, as of" its time, until the source reports in |
-| Pause, or `p`                        | Nothing moves or sounds. The newest frame shows on Resume                                  |
+| Pause, or `p`                        | Nothing moves, and sound goes off. The newest frame shows on Resume                        |
 | Full screen, or `f`                  | If the browser refuses, a line says so and the display still fills the window              |
 | Escape                               | Leaves full screen; a second Escape closes the display                                     |
 | Reduced motion                       | The illustration is still. A call takes a still outline for two seconds                    |

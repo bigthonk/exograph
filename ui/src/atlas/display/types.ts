@@ -62,6 +62,6 @@ export interface DisplaySound {
   start: () => void | Promise<void>;
   /** One short sound. Called at most three times a second. */
   play: (kind: DisplayActivity['kind']) => void;
-  /** Silence now. */
+  /** Silence now. The person has turned sound off, paused, or left their graph. */
   stop: () => void;
 }

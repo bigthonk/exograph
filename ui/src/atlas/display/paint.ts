@@ -27,6 +27,11 @@ export interface Picture {
 
 const pair = (a: string, b: string) => JSON.stringify(a < b ? [a, b] : [b, a]);
 
+/** The link between two notes, whichever way it is told. */
+export function linkOf(picture: Picture, a: string, b: string) {
+  return picture.links.get(pair(a, b));
+}
+
 export function compose(frame: DisplayFrame): Picture {
   const dots = new Map<string, Dot>();
   const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -141,9 +146,16 @@ export function paintPicture(
   ctx.globalAlpha = 1;
 }
 
-/** An activity being shown, from 0 to 1 of its time; or null for a still outline. */
+/** One note a call touched, and the note it came from when it ran along a link. */
+export interface Run {
+  to: string;
+  from?: string;
+}
+
+/** A call being shown, from 0 to 1 of its time; or null for a still outline. */
 export interface Pulse {
-  activity: DisplayActivity;
+  kind: DisplayActivity['kind'];
+  runs: readonly Run[];
   progress: number | null;
 }
 
@@ -161,15 +173,13 @@ export function paintPulses(
   if (!picture) return;
   const camera = fit(picture, view);
   ctx.strokeStyle = ink;
-  for (const { activity, progress } of pulses) {
-    for (const id of activity.nodes) {
-      const dot = picture.dots.get(id);
+  for (const { kind, runs, progress } of pulses) {
+    for (const { to, from } of runs) {
+      const dot = picture.dots.get(to);
       if (!dot) continue;
       const p = worldToScreen(camera, view, dot.x, dot.y);
       const r = Math.max(1.2, dot.r * camera.zoom);
-      // Only along a link the frame has: a call that touched two notes does not join them.
-      const link =
-        activity.from === undefined ? undefined : picture.links.get(pair(activity.from, id));
+      const link = from === undefined ? undefined : linkOf(picture, from, to);
       if (link) {
         const [a, b] = link.map((end) => worldToScreen(camera, view, end.x, end.y)) as [
           Point,
@@ -195,7 +205,7 @@ export function paintPulses(
       const t = progress === null ? 0.25 : link ? Math.max(0, progress * 2 - 1) : progress;
       if (t === 0) continue;
       ctx.globalAlpha = progress === null ? 0.9 : 0.8 * (1 - t);
-      ctx.lineWidth = activity.kind === 'write' ? 2.5 : 1.5;
+      ctx.lineWidth = kind === 'write' ? 2.5 : 1.5;
       ctx.beginPath();
       ctx.arc(p.x, p.y, r + 3 + 14 * t, 0, Math.PI * 2);
       ctx.stroke();
