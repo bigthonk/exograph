@@ -317,6 +317,29 @@ describe('a memory with nothing in it', () => {
     expect(new URLSearchParams(router.state.location.search).has('note')).toBe(false);
   });
 
+  it('selects no first note whose event came while the person looked at another day', async () => {
+    const memory = new LocalMemory();
+    const { router } = open('/atlas?live=1', memory.graph);
+    await screen.findByRole('heading', { name: STEPS });
+    // The note is on the map of that day too.
+    memory.indexed = 0;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
+    await drawn();
+    await act(() => router.navigate('/atlas?as_of=2099-01-01'));
+    await screen.findByText(/^Viewing lines valid on 2099-01-01/);
+    act(() => {
+      publishLiveEvent(WRITTEN);
+    });
+    await act(() => router.navigate('/atlas'));
+    await waitFor(() => expect(screen.queryByText(/^Viewing lines valid on/)).toBeNull());
+    await drawn();
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByText(/The first note is on the map: /)).toBeNull();
+  });
+
   it('shows no step when the welcome page gives way by itself', async () => {
     let cut = false;
     open('/', () => Promise.resolve(cut ? { ...EMPTY, cut } : EMPTY));

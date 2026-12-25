@@ -222,14 +222,20 @@ async function holdWrites(page: Page): Promise<() => Promise<void>> {
     window.fetch = async (...args) => {
       const answer = await ask(...args);
       if (!answer.body || new URL(answer.url).pathname !== '/api/events') return answer;
-      const words = new TextDecoder();
-      const held = new TransformStream<Uint8Array, Uint8Array>({
+      // Whole events only, however the network cuts them. A blank line ends one.
+      let rest = '';
+      const held = new TransformStream<string, string>({
         async transform(chunk, controller) {
-          if (words.decode(chunk, { stream: true }).includes('note_append')) await released;
-          controller.enqueue(chunk);
+          const events = (rest + chunk).split('\n\n');
+          rest = events.pop() ?? '';
+          for (const event of events) {
+            if (event.includes('note_append')) await released;
+            controller.enqueue(`${event}\n\n`);
+          }
         },
       });
-      return new Response(answer.body.pipeThrough(held), answer);
+      const words = answer.body.pipeThrough(new TextDecoderStream()).pipeThrough(held);
+      return new Response(words.pipeThrough(new TextEncoderStream()), answer);
     };
   });
   return () =>
@@ -481,6 +487,7 @@ test.describe('a first note that is on the map before its live event', () => {
       run(['init', '--root', root, '--name', 'alice', '--no-clients']);
       ui = await startUi(root, 'person:alice');
       const seen = await watchPanel(page);
+      await watchCanvas(page);
       const release = await holdWrites(page);
       const listening = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/events');
       await open(page, ui, '/');
@@ -490,11 +497,16 @@ test.describe('a first note that is on the map before its live event', () => {
 
       client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
       await record(client);
-      await panel(page).getByRole('button', { name: 'Check again' }).click();
-      await expect(panel(page)).toHaveCount(0);
+      // The page's first listing can still be under way, and find it with nothing pressed.
+      await expect(async () => {
+        const check = panel(page).getByRole('button', { name: 'Check again' });
+        if (await check.isVisible()) await check.click({ timeout: 500 });
+        await expect(panel(page)).toHaveCount(0, { timeout: 500 });
+      }).toPass(SHOWN);
       const said = (words: string) => page.getByRole('status').filter({ hasText: words });
       await expect(said(`The first note is on the map, in ${VAULT}.`)).toHaveCount(1);
-      // Which note it is, only the event says. The map had it, so nothing is waited for.
+      await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
+      // That it is the note just written, only the event says. Nothing is waited for.
       await expect(page).not.toHaveURL(/[?&]note=/);
       expect(await seen()).toEqual(['none', 'empty', 'none']);
 

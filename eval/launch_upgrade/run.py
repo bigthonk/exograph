@@ -630,9 +630,9 @@ class Drill:
         """A client is killed around a write while the first index is made. The next session
         reads the note and writes again only when the line is not there, as the recipe says.
 
-        One write can take longer than the whole index: on GitHub's arm64 Linux machine 2 of 150
-        did, with 112 and 420 ms against 110 to 140. Such a write is checked as well, but it is
-        not the one meant, so another try is made."""
+        The answer can take longer than the whole index: on GitHub's arm64 Linux machine it came
+        205 and 478 ms after the start in 2 of 150 tries, and an index took 107 to 141. Such a
+        write is checked as well, but it is not the one meant, so another try is made."""
         ends, tries = collections.Counter(), []
         for n in range(WRITES):
             tries.append(0)
@@ -662,7 +662,10 @@ class Drill:
             else:                   # killed without an answer, a little later each time
                 session.send("note_append", write)
                 time.sleep(n * 0.0004)
+            ended = session.proc.poll()
             session.kill()
+            require(ended is None and session.proc.returncode == -signal.SIGKILL, "the server ended by itself with",
+                    session.proc.returncode)
         finally:
             session.end()
         whole = "stamp" in self.stage()[1]

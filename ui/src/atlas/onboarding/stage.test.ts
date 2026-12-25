@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../api/client';
 import type { AtlasSnapshot, VaultState } from '../data';
 import { buildScene, buildWorld, NO_FILTERS } from '../model';
-import { destinationOf, firstMemoryOf, hidesEveryNote, isOnlyNote, stageOf } from './stage';
+import { destinationOf, firstMemoryOf, hidesEveryNote, onlyNoteOf, stageOf } from './stage';
 import { FAILURES, SESSION } from './testing';
 
 const at = (notes: Record<string, number>, more: Partial<AtlasSnapshot> = {}): AtlasSnapshot => ({
@@ -179,26 +179,28 @@ describe('where the first memory goes and is', () => {
     expect(firstMemoryOf(ahead, null)).toEqual({ vault: 'person/alice' });
   });
 
-  it('knows a write by its note only when the map has that one and no other, at Now', () => {
-    const listed = (path: string, loaded = 1) =>
-      new Map([
-        [
-          'person/alice',
-          { loaded, folders: [{ path: '', notes: [{ path }] }] } as unknown as VaultState,
-        ],
-      ]);
+  it('knows the only note on the map, at Now and from a whole listing', () => {
+    const listed = (more: Partial<VaultState> = {}) => {
+      const folders = [{ path: '', notes: [{ path: 'a.md' }] }];
+      const whole = { status: 'ready', loaded: 1, total: 1, partial: false, cut: false };
+      return new Map([['person/alice', { ...whole, folders, ...more } as unknown as VaultState]]);
+    };
     // The listing is ahead of the overview, or level with it.
-    expect(isOnlyNote({ ...none, vaults: listed('a.md') }, write)).toBe(true);
-    const one = at({ org: 0, 'person/alice': 1 }, { vaults: listed('a.md') });
-    expect(isOnlyNote(one, write)).toBe(true);
-    // Not listed yet, another note, two of them, and another day.
-    expect(isOnlyNote({ ...one, vaults: new Map() }, write)).toBe(false);
-    expect(isOnlyNote({ ...one, vaults: listed('b.md') }, write)).toBe(false);
-    expect(isOnlyNote(one, { ...write, vault: 'org' })).toBe(false);
-    expect(isOnlyNote({ ...one, vaults: listed('a.md', 2) }, write)).toBe(false);
-    expect(isOnlyNote(at({ org: 1, 'person/alice': 1 }, { vaults: listed('a.md') }), write)).toBe(
-      false,
-    );
-    expect(isOnlyNote({ ...one, asOf: '2026-01-01' }, write)).toBe(false);
+    expect(onlyNoteOf({ ...none, vaults: listed() })).toEqual(write);
+    const one = at({ org: 0, 'person/alice': 1 }, { vaults: listed() });
+    expect(onlyNoteOf(one)).toEqual(write);
+    // None, one that is not listed yet, two, and another day.
+    expect(onlyNoteOf(none)).toBeNull();
+    expect(onlyNoteOf({ ...one, vaults: new Map() })).toBeNull();
+    expect(onlyNoteOf(at({ 'person/alice': 2 }, { vaults: listed() }))).toBeNull();
+    expect(onlyNoteOf(at({ org: 1, 'person/alice': 1 }, { vaults: listed() }))).toBeNull();
+    expect(onlyNoteOf({ ...one, asOf: '2026-01-01' })).toBeNull();
+    // One that is listed, of more.
+    for (const more of [{ loaded: 2 }, { total: 2 }, { cut: true }, { partial: true }]) {
+      expect(onlyNoteOf({ ...none, vaults: listed(more) })).toBeNull();
+    }
+    expect(
+      onlyNoteOf({ ...one, overview: one.overview && { ...one.overview, cut: true } }),
+    ).toBeNull();
   });
 });

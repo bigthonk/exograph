@@ -76,8 +76,8 @@ These three held the release before this candidate. This candidate was built aft
 - **The two failures of that first attempt** ([#854](https://github.com/bigthonk/exograph/issues/854)) were races in the
   checks, and one of them showed a small fault in the program. [Measured again](https://github.com/bigthonk/exograph/actions/runs/51862739419)
   on the same archives:
-  - **Linux arm64:** 2 of 150 writes took longer (112 and 420 ms) than the whole first index (110 to 140 ms), so the
-    kill came too late. No line was lost. The drill now checks such a write and then makes it again.
+  - **Linux arm64:** in 2 of 150 tries the write was answered 205 and 478 ms after the start, where a whole first index
+    takes 107 to 141 ms, so the kill came too late. The drill now checks such a write and then makes it again.
   - **macOS Apple silicon:** in 1 of 96 runs the page read the map between the write of the first note and its live event,
     17 ms before the event. So the panel went without saying "Saved", which is right, as the note was there. But this
     candidate then neither names nor selects that note. `main` does since #854, and the journey waits for the reading it had

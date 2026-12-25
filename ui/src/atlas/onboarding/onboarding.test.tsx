@@ -395,6 +395,38 @@ describe('the first write', () => {
       expect(onFirstMemory).toHaveBeenCalledOnce();
     });
 
+    it.each([
+      ['of another vault', 'org', NOTE],
+      ['of the same vault', 'person/alice', 'projects/other.md'],
+    ])('is not taken for the only note %s that came in its place', async (_, vault, path) => {
+      const { memory, onFirstMemory } = await ahead();
+      await note();
+      const answers = memory.graph;
+      vi.spyOn(memory, 'graph').mockImplementation(async (...asked) => {
+        const swap: Record<string, string> = { [vault]: 'person/alice', [NOTE]: path };
+        if (vault === 'org') swap['person/alice'] = 'org';
+        const answer = JSON.stringify(await answers(...asked));
+        return JSON.parse(
+          answer.replace(/"([^"]+)"/g, (all, word: string) =>
+            swap[word] ? `"${swap[word]}"` : all,
+          ),
+        ) as Awaited<ReturnType<typeof answers>>;
+      });
+      const asked = memory.asked;
+      await readAfter(() => {
+        publishMemoryChange('look');
+      });
+      await waitFor(() => {
+        expect(memory.asked).toBeGreaterThan(asked + 1);
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      act(() => {
+        publishLiveEvent(write(vault, path));
+      });
+      expect(said()).not.toMatch(/on the map: /);
+      expect(onFirstMemory).toHaveBeenCalledOnce();
+    });
+
     it('is not told of again by a write long after it', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const { onFirstMemory } = await ahead();
