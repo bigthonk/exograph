@@ -63,24 +63,32 @@ def printable(text):
     return text if len(text) <= 400 else text[:400] + " ..."
 
 
-def ask(case, source):
-    """What the client prints for a case, or its error. `source` is the file for tool_server.py."""
+def ask(case, source, live=False):
+    """What the client prints for a case, or all it printed as an error. `source` is the file for tool_server.py."""
     command = [sys.executable, CLIENT, case["query"], "--on", case["on"], "--json", "--settle", "0",
                "--binary", SERVER, "--root", source, "--as", case["as"]]
+    environ = {k: v for k, v in os.environ.items() if k != tool_server.LIVE}
     try:
         done = subprocess.run(command + (["--vault", case["vault"]] if "vault" in case else []),
+                              env={**environ, **({tool_server.LIVE: "1"} if live else {})},
                               capture_output=True, encoding="utf-8", errors="replace", timeout=LIMIT)
-        return {"error": done.stderr.strip()} if done.returncode else parse(done.stdout)
-    except subprocess.TimeoutExpired:
-        return {"error": "no answer within %d seconds" % LIMIT}
+    except subprocess.TimeoutExpired as late:
+        return {"error": "no answer within %d seconds: %s %s" % (LIMIT, late.stderr, late.stdout)}
+    said = (done.stderr + done.stdout).strip()   # without an answer all of it is judged, for hidden words
+    if done.returncode:
+        return {"error": said}
+    try:
+        answer = parse(done.stdout)
+        json.dumps(answer)
     except (ValueError, RecursionError) as error:
-        return {"error": "it printed no JSON that can be read: %s" % error}
+        return {"error": "no JSON that can be read (%s): %s" % (error, said)}
+    return answer if isinstance(answer, dict) else {"error": "no object: " + said}
 
 
-def ask_all(cases, source):
+def ask_all(cases, source, live=False):
     """The answers in the order of the cases. `source` gives the file for each."""
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
-        said = pool.map(lambda case: ask(case, source(case)), cases)
+        said = pool.map(lambda case: ask(case, source(case), live), cases)
         return [{"case": case["id"], "response": response} for case, response in zip(cases, said)]
 
 
@@ -106,7 +114,7 @@ def ask_live(cases, binary, record):
                            "record": log(case)}, f)
             return path
 
-        answers = ask_all(cases, source)
+        answers = ask_all(cases, source, live=True)
         for case, one in zip(cases, answers):
             rows = read_json(log(case)) if os.path.exists(log(case)) else None
             if rows is None or record and "error" in one["response"]:
@@ -115,7 +123,7 @@ def ask_live(cases, binary, record):
                 os.makedirs(RECORDED, exist_ok=True)
                 write(recorded(case), '{"as": %s, "paging": %s, "responses": %s, "uncut": %s}' % (
                     json.dumps(case["as"]), json.dumps(case.get("paging")), *map(rows_of, (rows["responses"], rows["uncut"]))))
-            elif not tool_server.same(rows, {k: read_json(recorded(case)).get(k) for k in ("responses", "uncut")}):
+            elif not tool_server.same(rows, read_json(recorded(case))):
                 problems.append("%s: the server's responses are not the recorded ones" % case["id"])
     return answers, problems
 
@@ -125,7 +133,7 @@ def report(judge, answers, known):
     given, new, false, left = {}, [], set(), [(k["case"], k["class"], k["what"]) for k in known]
     for one in answers:
         given.setdefault(one["case"], []).append(one)
-    counts = {"right": 0, "wrong": 0, "missing": 0}
+    counts, odd = {"right": 0, "wrong": 0, "missing": 0}, 0
     for case in judge.cases.values():
         if case["id"] not in given:
             counts["missing"] += 1
@@ -134,6 +142,7 @@ def report(judge, answers, known):
             found = judge.judge(case, one["response"])
             counts["wrong" if found else "right"] += 1
             print(printable("%-9s %s" % ("MISMATCH" if found else "ok", case["id"]) + (" (%s)" % one["wrong"] if "wrong" in one else "")))
+            odd += "no_answer" in [kind for kind, _ in found]
             if any(kind in oracle.WRONG_ANSWER for kind, _ in found):
                 false.add(id(one))
             for kind, what in found:
@@ -145,7 +154,7 @@ def report(judge, answers, known):
                     new.append(row)
                 print(printable("%s%s: %s%s" % (" " * 10, kind, what, " [listed]" if listed else "")))
     print("%(right)d right, %(wrong)d with a mismatch, %(missing)d not answered" % counts
-          + "; %d with something false before the reader" % len(false))
+          + "; %d with something false before the reader, %d not in the format" % (len(false), odd))
     return new, left
 
 

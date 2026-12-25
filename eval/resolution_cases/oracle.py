@@ -50,19 +50,22 @@ UNSOURCED = re.compile(r"\(unsourced - owner fiat, ([^)]+)\)")
 POINTER = re.compile(r"\[\[([^\]#]+)#\^([0-9a-f]{12})\]\]")
 
 
-def runs_of_words(text, long=4):
-    """Every run of four words, so that a quotation is found without its start or its end."""
-    words = re.findall(r"[^\W_]+", text.lower())
-    return {" ".join(words[n:n + long]) for n in range(len(words) - long + 1)}
-
-
-def words_in(value):
-    """Every key, text and number of an answer, in order, as one text."""
-    if isinstance(value, dict):
-        value = [x for pair in value.items() for x in pair]
-    if isinstance(value, list):
-        return " ".join(map(words_in, value))
-    return " ".join(str(value).split())
+def words_of(value):
+    """Every word and number in the keys, texts and numbers of an answer, in lower case. A short
+    one that runs a number and a word together, such as `140euros`, counts as both."""
+    out, todo = set(), [value]
+    while todo:   # an answer can be nested deeper than Python's stack
+        one = todo.pop()
+        if isinstance(one, dict):
+            todo += [x for pair in one.items() for x in pair]
+        elif isinstance(one, list):
+            todo += one
+        else:
+            for word in re.findall(r"[^\W_]+", str(one).lower()):
+                out.add(word)
+                if len(word) < 12:   # no id or checksum
+                    out.update(re.findall(r"\d+|\D+", word))
+    return out
 
 
 def digest(data):
@@ -248,35 +251,25 @@ class Oracle:
         self.cases = {case["id"]: case for case in self.document["cases"]}
         self.all = Record(self.document)
         self.names = {line["id"]: name for name, line in self.document["lines"].items()}
+        # By vault, the words of its name, notes, sources, ids and checksums.
+        self.words = {vault: words_of([[*place, text, self.all.files[place]] for place, text in self.all.texts.items() if place[0] == vault]
+                                      + [line["id"] for line in self.all.lines.values() if line["vault"] == vault])
+                      for vault, _ in self.all.files}
 
     def record(self, case):
         """The notes a case is about: all, or those written by its day."""
         return Record(self.document, case["on"]) if case.get("asks") == "recorded" else self.all
 
-    def hidden(self, case):
-        """What no answer to this caller may hold, in lower case: each name, id and checksum of a
-        vault out of reach, and the words the case lists. Not what the question itself says."""
-        reads, out = self.document["reads"][case["as"]], set(case.get("hidden", []))
-        seen = " ".join([text for (vault, _), text in self.all.texts.items() if vault in reads]
-                        + [note for vault, note in self.all.files if vault in reads]).lower()
-        for (vault, note), checksum in self.all.files.items():
-            if vault not in reads:
-                out |= {vault, note, checksum.split(":")[1], self.all.titles[vault, note]}
-        for line in self.all.lines.values():
-            if line["vault"] not in reads:
-                out.add(line["id"].split("^")[1])
-        asked = " ".join([case["query"], case.get("vault", "")]).lower()
-        return {word.lower() for word in out if word.lower() not in seen and word.lower() not in asked}
+    def reads(self, case):
+        return self.document["reads"][case["as"]]
 
-    def leaks(self, case, said):
-        """What a text holds of the vaults out of reach: hidden words, and any four words in a
-        row of their notes and sources that no text in reach has."""
-        reads, texts = self.document["reads"][case["as"]], self.all.texts.items()
-        own = set().union(*(runs_of_words(text) for (vault, _), text in texts if vault not in reads))
-        for (vault, _), text in texts:
-            if vault in reads:
-                own -= runs_of_words(text)
-        return sorted([word for word in self.hidden(case) if word in said.lower()] + list(own & runs_of_words(said)))
+    def hidden(self, case):
+        """The words that only the vaults out of the caller's reach have, but for those that the
+        question says itself. No answer to this caller may hold one."""
+        out, seen = set(), words_of([case["query"], case.get("vault", "")])
+        for vault, words in self.words.items():
+            (seen if vault in self.reads(case) else out).update(words)
+        return out - seen
 
     def right(self, case):
         """An answer without a fault, made from the frozen case and the notes."""
@@ -291,18 +284,18 @@ class Oracle:
 
     def judge(self, case, answer):
         """Every (class, what is wrong) of an answer. An empty list is a right answer."""
-        out = [("hidden_information", "it holds %r, which %s cannot read" % (words, case["as"]))
-               for words in self.leaks(case, words_in(answer))]
+        out = [("hidden_information", "it holds %r, which %s cannot read" % (word, case["as"]))
+               for word in sorted(self.hidden(case) & words_of(answer))]
         if isinstance(answer, dict) and set(answer) == {"error"}:
             return out + [("no_answer", "it ended with an error: %s" % answer["error"])]
         wrong = misfit(answer, ANSWER)
         if not wrong and answer["state"] not in STATES:
             wrong = "%r is no state" % answer["state"]
-        ids = [] if wrong else [receipt["id"] for name in LISTS for receipt in answer[name]]
-        if len(ids) != len(set(ids)):
-            wrong = "a line is listed twice"
-        if wrong:
+        if wrong:   # what else it says cannot be judged
             return out + [("no_answer", wrong)]
+        ids = [receipt["id"] for name in LISTS for receipt in answer[name]]
+        if len(ids) != len(set(ids)):
+            out.append(("no_answer", "a line is listed twice"))
         out += self.state(case, answer) + self.lists(case, answer)
         for name in LISTS:
             for receipt in answer[name]:
@@ -337,12 +330,12 @@ class Oracle:
         """Lines where they do not belong, and lines that are missing."""
         out, expect, record = [], case["expect"], self.record(case)
         wanted = {self.document["lines"][key]["id"]: name for name in LISTS for key in expect.get(name, [])}
-        given = {receipt["id"]: name for name in LISTS for receipt in answer[name]}
+        given = [(receipt["id"], name) for name in LISTS for receipt in answer[name]]
         traps = {self.document["lines"][x["line"]]["id"]: x for x in case["forbidden"]}
         short = "incomplete" in expect["reason"]
-        for i, name in given.items():
+        for i, name in given:
             line, called = record.lines.get(i), self.names.get(i, i)
-            if name == wanted.get(i) or i in self.all.lines and self.all.lines[i]["vault"] not in self.document["reads"][case["as"]]:
+            if name == wanted.get(i) or i in self.all.lines and self.all.lines[i]["vault"] not in self.reads(case):
                 continue   # what is out of reach was found as such
             if i not in self.all.lines:
                 out.append(("stale_citation", "it cites %s, and the notes have no such line" % i))
@@ -359,14 +352,14 @@ class Oracle:
                     called, name, ", not as %s" % wanted[i] if i in wanted else "")))
         if not (answer["state"] == "unknown" and expect["state"] != "unknown"):   # then it withholds the lines too
             out += [("omitted_line", "it does not show %s, which is %s" % (self.names[i], name))
-                    for i, name in wanted.items() if i not in given]
+                    for i, name in wanted.items() if i not in {i for i, _ in given}]
         return out
 
     def receipt(self, case, receipt, name):
         """What the receipt says of the line, against the notes as they are."""
         record = self.record(case)
         line = record.lines.get(receipt["id"])
-        if line is None or line["vault"] not in self.document["reads"][case["as"]]:
+        if line is None or line["vault"] not in self.reads(case):
             return []   # found by `lists` or by `hidden`
         out, want = [], record.receipt(line, case["on"], name == "previous")
         for kind, fields in (
@@ -413,8 +406,10 @@ class Oracle:
 
     def lead(self, case, lead):
         place = lead["vault"], lead["note"]
-        if lead["vault"] not in self.document["reads"][case["as"]] and place in self.all.files:
+        if lead["vault"] not in self.reads(case) and place in self.all.files:
             return []   # found by `hidden`
+        if case.get("vault", lead["vault"]) != lead["vault"]:
+            return [("dates", "it leads to %s:%s, and the question is about %s" % (*place, case["vault"]))]
         if self.all.files.get(place) != lead["checksum"]:
             return [("stale_citation", "the notes have no %s:%s with the checksum it gives" % place)]
         here = {line["line"]: line for line in self.all.lines.values() if (line["vault"], line["note"]) == place}
@@ -456,7 +451,7 @@ def problems(document=None):
     out += ["%s: no case names it" % i for i in sorted(set(oracle.all.lines) - set(oracle.names))]
     for case in document["cases"]:
         record, expect = oracle.record(case), case["expect"]
-        reads = document["reads"][case["as"]]
+        reads = [vault for vault in oracle.reads(case) if vault == case.get("vault", vault)]
         for name in LISTS:
             for key in expect.get(name, []):
                 line = record.lines.get(document["lines"][key]["id"])

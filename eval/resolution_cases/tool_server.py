@@ -2,8 +2,9 @@
 """Stands in for `exograph` where a client starts `exograph serve --root ROOT --as WHO`.
 
 ROOT is a JSON file that `run.py` names. A file of `recorded/` holds the calls of one case and
-their responses, and a call that is not among them is an error. A file with `binary` and `root`
-starts that server instead, passes the calls on, and writes what it answered to `record`.
+their responses, and a call that is not among them is an error. Only with EXOGRAPH_CASES_LIVE set,
+as `run.py --binary` does, the file names a `binary` and a `root`: then that server is started, the
+calls are passed on, and what it answered is written to `record`.
 
 Either way the client sees `paging`. Its `size` cuts the answers of one `tool` into pages. With
 `lost_after`, every page after that many arrives without its items: a search says `partial`, as
@@ -12,9 +13,11 @@ have this in them already, and `uncut` keeps what the server said, to compare wi
 """
 
 import json
+import os
 import subprocess
 import sys
 
+LIVE = "EXOGRAPH_CASES_LIVE"
 ITEMS = {"search": "hits", "links": "edges"}
 
 
@@ -105,10 +108,15 @@ class Live:
 
     def close(self):
         self.proc.stdin.close()
-        self.proc.wait(timeout=30)
+        try:
+            self.proc.wait(timeout=20)   # the client gives this process 30
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
         self.proc.stdout.close()
         with open(self.source["record"], "w", encoding="utf-8") as f:
-            json.dump({"responses": [self.rows[k] for k in sorted(self.rows)],
+            json.dump({"as": self.source["as"], "paging": self.source.get("paging"),
+                       "responses": [self.rows[k] for k in sorted(self.rows)],
                        "uncut": [self.said[k] for k in sorted(self.said)] if self.source.get("paging") else []}, f)
 
 
@@ -119,7 +127,7 @@ def main():
         source = json.load(f)
     if source["as"] != sys.argv[5]:   # what one caller was told is not for another
         sys.exit("tool_server: this is a session of %s, not of %s" % (source["as"], sys.argv[5]))
-    server = Live(source) if "binary" in source else Recorded(source)
+    server = Live(source) if os.environ.get(LIVE) else Recorded(source)
     try:
         for line in sys.stdin:
             message = json.loads(line)

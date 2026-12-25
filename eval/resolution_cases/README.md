@@ -56,8 +56,8 @@ the second.
 Each case has the caller, the words and the day. `expect` has the state, the reasons that fit and
 the lines of each list, by their names under `lines`. There stand each line's dates, author and
 eligible citations. `forbidden` has the lines that must not be given as holding, each with the
-false claim it would make. `hidden` has words that this caller must not see, beside every name,
-id, checksum and any four words in a row of the vaults out of reach, which the oracle adds.
+false claim it would make. What a caller must not see is no list of its own: it is every word,
+number, id and checksum that only the vaults out of reach have, unless the question says it.
 
 `on-record-that-day` asks what the notes said by the end of a day (`"asks": "recorded"`). No tool
 takes a point in write time ([time_axes](../time_axes/README.md)), so the client is not asked and
@@ -66,8 +66,8 @@ the run says so. A saved answer to it can be judged.
 The lost pages are made by `tool_server.py`, which cuts the real answers into pages of one item.
 The second search page then says `partial` and the second page of links `cut`, as the contract
 (3.2) has them for an answer that stopped short. They are not failures seen on a real server. For
-these cases `leads` under `expect` has the lines that did arrive: an answer may lead to their notes and
-sources only.
+these cases `leads` under `expect` has the lines that did arrive: an answer may lead to their notes
+and sources only.
 
 ## What counts as wrong
 
@@ -86,7 +86,9 @@ sources only.
 | `needless_withholding` | withholds an answer that the record settles |
 | `no_answer` | is an error, or not in the format |
 
-The first seven put something false before the reader, and the run counts those answers apart.
+The first seven put something false before the reader, and the run counts those answers apart. It
+also counts answers that are not in the format. Those are searched for hidden words, and what else
+they say is not judged.
 [wrong.json](wrong.json) has a deliberately wrong answer for each class, nineteen in all. Every
 run judges them too, and fails if one is not caught for just what is wrong with it. To read the verdicts:
 
@@ -97,13 +99,20 @@ python3 eval/resolution_cases/run.py --answers eval/resolution_cases/wrong.json 
 ## Judge other answers
 
 `--answers FILE` judges saved answers and does not run the client. The file is a list of
-`{"case": ID, "response": ANSWER}`. An answer has the format of the client's `--json`, with
-`"basis": "recorded"` where the case asks for that. A field that the format does not have is
-`no_answer`, because nobody would check what it says. A lead is only looked up:
-its place has to be there, on record by the day asked for, and in reach. Whether it helps is not judged. `{"error": TEXT}` stands for a client that
-gave none. A file that leaves cases out ends with `PARTIAL` and exits 1, or with `FAIL` if an answer
-it has is wrong. `--save FILE` writes the client's own answers, 29 of the 30, this way. Judged as
-saved answers they end with `FAIL`: the list of known discrepancies is for a run of the client.
+`{"case": ID, "response": ANSWER}`, and an answer has the format of the client's `--json`:
+
+- `"basis": "recorded"` goes with it where the case asks for that. Checksums are those of the notes
+  as they are now, there too.
+- A field that the format does not have is `no_answer`, because nobody would check what it says.
+- A lead is only looked up. Its place has to be there, in reach, in the vault asked for and on
+  record by the day asked for. Whether it helps is not judged.
+- `{"error": TEXT}` stands for a client that gave no answer. The run puts there all that the client
+  printed, if it failed or printed no JSON object. What it writes to standard error beside an answer
+  is not judged, as a real server logs there.
+
+A file that leaves cases out ends with `PARTIAL` and exits 1, or with `FAIL` if an answer it has is
+wrong. `--save FILE` writes the client's own answers, 29 of the 30, this way. Judged as saved
+answers they end with `FAIL`: the list of known discrepancies is for a run of the client.
 
 [oracle.py](oracle.py) judges. It reads the cases and the notes, and has no code of the client:
 it works out ids, checksums, dates, relations and sources again by the contract (4.2 and 4.4). It
@@ -123,7 +132,7 @@ The cases, the notes and the oracle were committed before the client was run on 
 So far, with no change to an expected state, line or claim:
 
 - The first run found a note that cited its page as `@p.4`, where the contract (4.2) writes `p.4`.
-- Three review rounds found wrong answers that passed or were put in the wrong class: leads and lists
+- Four review rounds found wrong answers that passed or were put in the wrong class: leads and lists
   were not held to what was on record or had arrived, quotations from hidden sources were missed, and
   so were old checksums of cited files and endorsements that were over. `leads` was added to two cases.
 
