@@ -53,7 +53,7 @@ Start with the [self-hosted quickstart](https://github.com/bigthonk/exograph/blo
 
 ## Known limits
 
-- Tool calls may be slower than in 0.1.0. In [one replay](https://github.com/bigthonk/exograph/blob/v0.2.0/eval/compare/retirement/README.md) of 423 calls on a busy machine, an earlier build of the rewrite took 24 ms at the median. A later build of the original took 4 ms.
+- Tool calls may be slower than in 0.1.0. In [one replay](https://github.com/bigthonk/exograph/blob/v0.2.0/eval/compare/retirement/README.md) of 423 calls on a busy machine, an earlier build of the rewrite took 24 ms at the median. A build of the original from December 18 took 4 ms.
 - The [published benchmark](https://github.com/bigthonk/exograph/blob/v0.2.0/docs/BENCHMARKS.md) measured the original implementation, not this release.
 - The two [audits](https://github.com/bigthonk/exograph/blob/v0.2.0/docs/audits/README.md) of December 2026 read the original implementation. Findings are still open in [the first](https://github.com/bigthonk/exograph/blob/v0.2.0/docs/audits/2026-12-p0-fixes.md#still-open) and [the second](https://github.com/bigthonk/exograph/blob/v0.2.0/docs/audits/2026-12-p1-fixes.md#still-open). The rewrite has not had an audit of its own.
 - The project proves some properties of a separate native version. [None of those proofs](https://github.com/bigthonk/exograph/blob/v0.2.0/rattle/assurance/README.md) apply to these downloads.

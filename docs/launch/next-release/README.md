@@ -42,8 +42,8 @@ On x86-64 Linux, each installed with its own `install.sh`:
 | `exograph demo` | unknown command | runs |
 | Views that `exograph ui` serves | unknown command | atlas search inspect activity review status setup |
 | `exograph repo add` beside a running server | unknown command | found with no restart |
-| `init` when Codex already has a server named `exograph` | replaced | kept |
-| Searching notes for "When does Kestrel launch?" | no hits | found |
+| `init` when Codex already has a server named `exograph` | replaced | kept, and says how to replace it |
+| Searching notes for "When does Kestrel launch?" | found only without the question mark | found |
 | A correction that names no existing line | written with no warning | reported |
 | `status` for a repository that cannot be cloned | no reason given | reason given |
 | A note written in local mode | a file, not committed | a file, not committed |
@@ -100,9 +100,20 @@ must hold these commits:
    memory), `docs/support/setup.md`, `examples/memory-workflow/clients/codex.md`,
    `site/index.html` (Limits, Read more) and `site/engineering/index.html`.
 
+   The patched README links to the guide's "Browse your memory: source build". If that heading
+   changes, change the link too.
+
 **For a prerelease** such as `v0.2.0-rc.1`, leave the README alone, because
-`releases/latest` and Homebrew stay at 0.1.0. In the notes, use the tag in the links and
-remove the two Homebrew lines.
+`releases/latest` and Homebrew stay at 0.1.0. The handoff check does not take such a version
+yet ([ledger](../candidate/README.md#owner-release-and-recovery)), and has to first. In the
+notes:
+
+- Write `v0.2.0-rc.1` in the links and the install command, and `0.2.0-rc.1` in the name of
+  the copy and in what `exograph --version` says.
+- Under Install, take out "Or `brew install` … `exograph init`."
+- In step 3 of the upgrade, take out the sentence about Homebrew.
+- Under "To go back", take out everything from "The Homebrew tap only".
+- Say near the top that it is a prerelease, and that the README's command still installs 0.1.0.
 
 ## After publishing
 
@@ -118,7 +129,7 @@ script reads the release, its six files, the tag's README, the tap and crates.io
 no account and changes nothing.
 
 As a control, against v0.1.0 it passes 11 checks and fails the three that 0.1.0 cannot pass:
-it carries no commit stamp, these notes or this README patch.
+it has no commit stamp, these notes or this README patch.
 
 By hand, afterwards:
 

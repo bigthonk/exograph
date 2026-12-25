@@ -156,8 +156,10 @@ class Reachable(unittest.TestCase):
             "ui/src/late/index.tsx": "",
             "ui/src/atlas/shut/index.ts": "import '../open/view';",
             "ui/src/atlas/shut/deep/more.ts": "",
+            "ui/src/recap/day.ts": "",
+            "ui/src/recap/player/index.ts": "",
         }
-        self.assertEqual(reachable.unopened(before, after), ["ui/src/atlas/shut"])
+        self.assertEqual(reachable.unopened(before, after), ["ui/src/atlas/shut", "ui/src/recap"])
         with self.assertRaisesRegex(ValueError, "not there"):
             reachable.reached({"ui/src/main.tsx": "import './gone';"})
 
@@ -188,7 +190,7 @@ class Published:
         self.commit = {"sha": self.REVISION}
         self.latest = {"tag_name": tag if stable else "v0.1.0"}
         self.latest_script = self.files["install.sh"] if stable else b"0.1.0's"
-        self.readme = "\n".join(post_publish.added(PATCH)).encode()
+        self.readme = "\n".join(post_publish.added(PATCH)).encode() if stable else b"# Exograph\n"
         self.formula = 'version "%s"\n%s' % (tag[1:] if stable else "0.1.0", self.sums.decode() if stable else "")
         self.crate = {"crate": {"max_version": "0.1.0"}}
 
@@ -234,14 +236,16 @@ class PostPublish(unittest.TestCase):
         self.damaged(["the README's command gets this installer"], latest_script=b"another")
         self.damaged(["the Homebrew tap has it"], formula='version "0.1.0"')
         self.damaged(["the Homebrew tap has it"], formula='version "0.2.0"')
+        self.damaged(["the Homebrew tap has it"], formula=Published().sums.decode())
         self.damaged(["crates.io has 0.1.0, as the notes say"], crate={"crate": {"max_version": "0.2.0"}})
 
     def test_a_prerelease_must_not_reach_everyone(self):
         tag = "v0.2.0-rc.1"
         self.damaged(["it is a prerelease"], tag, release={"prerelease": False})
         self.damaged(["latest is another release"], tag, latest={"tag_name": tag})
-        formula = 'version "%s"\n%s' % (tag[1:], Published(tag).sums.decode())
-        self.damaged(["the Homebrew tap does not have it"], tag, formula=formula)
+        # Its version alone or one of its archives is enough.
+        for formula in ('version "%s"' % tag[1:], 'version "0.1.0"\n' + Published(tag).sums.decode().split()[0]):
+            self.damaged(["the Homebrew tap does not have it"], tag, formula=formula)
 
     def test_other_files_are_seen(self):
         target = post_publish.TARGETS[0]

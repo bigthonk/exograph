@@ -205,9 +205,11 @@ def codex(build):
     before = config.read_bytes()
     if b"/srv/mine" not in before:
         return "codex kept no entry"
-    m.run("exograph", "init", "--name", "alice", "--client", "codex")
+    said = m.run("exograph", "init", "--name", "alice", "--client", "codex")
     after = config.read_bytes()
-    return "kept" if after == before else "changed" if b"/srv/mine" in after else "replaced"
+    if after != before:
+        return "changed" if b"/srv/mine" in after else "replaced"
+    return "kept, and says how to replace it" if "codex mcp remove exograph" in said else "kept"
 
 
 def question(build):
@@ -217,7 +219,9 @@ def question(build):
     m.sync()
     if not finds(m, "Kestrel launches"):
         return "the note is not found at all"
-    return "found" if finds(m, "When does Kestrel launch?") else "no hits"
+    if finds(m, "When does Kestrel launch?"):
+        return "found"
+    return "found only without the question mark" if finds(m, "When does Kestrel launch") else "no hits"
 
 
 def dangling(build):

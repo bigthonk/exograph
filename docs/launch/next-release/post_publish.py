@@ -85,22 +85,23 @@ def checks(tag, revision, sums, notes, patch, crate, get):
     yield "each executable is stamped with the commit", not odd, "not %s" % odd
 
     yield "the notes are the reviewed ones", lines(release["body"] or "") == lines(notes), "the text differs"
-    readme = set(get(RAW + "%s/%s/README.md" % (REPO, tag)).decode().splitlines())
-    missing = [line for line in added(patch) if line not in readme]
-    yield "the tag's README has the patch", not missing, "lacks %d lines of it" % len(missing)
 
     latest = json.loads(get(API + "/releases/latest"))["tag_name"]
     formula = get(FORMULA).decode()
-    in_tap = 'version "%s"' % tag[1:] in formula and all(
-        reviewed.get(a + ".tar.gz", "none") in formula for a in archives.values())
+    # What a formula of this release holds: its version, and the checksum of each archive.
+    held = ['version "%s"' % tag[1:] in formula]
+    held += [reviewed.get(a + ".tar.gz", "none") in formula for a in archives.values()]
     if stable:
+        readme = set(get(RAW + "%s/%s/README.md" % (REPO, tag)).decode().splitlines())
+        missing = [line for line in added(patch) if line not in readme]
+        yield "the tag's README has the patch", not missing, "lacks %d lines of it" % len(missing)
         yield "it is the latest release", latest == tag, "latest is " + latest
         yield ("the README's command gets this installer",
                get(DOWNLOAD + "latest/download/install.sh") == script, "it gets another")
-        yield "the Homebrew tap has it", in_tap, "the formula is another version's"
+        yield "the Homebrew tap has it", all(held), "the formula is another version's"
     else:
         yield "latest is another release", latest != tag, "a prerelease became the latest"
-        yield "the Homebrew tap does not have it", not in_tap, "a prerelease is in the tap"
+        yield "the Homebrew tap does not have it", not any(held), "a prerelease is in the tap"
     newest = json.loads(get(CRATE))["crate"]["max_version"]
     yield "crates.io has %s, as the notes say" % crate, newest == crate, "it has " + newest
 

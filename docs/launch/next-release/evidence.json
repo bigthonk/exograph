@@ -53,10 +53,10 @@
   },
   "codex": {
    "public": "replaced",
-   "candidate": "kept"
+   "candidate": "kept, and says how to replace it"
   },
   "question": {
-   "public": "no hits",
+   "public": "found only without the question mark",
    "candidate": "found"
   },
   "dangling": {

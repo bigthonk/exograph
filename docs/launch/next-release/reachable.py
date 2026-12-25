@@ -53,7 +53,8 @@ def unopened(before, after):
     folders, opened = set(), reached(after)
     for name in set(after) - set(before):
         folders.add(posixpath.dirname("/".join(name.split("/")[:5])))
-    return sorted(f for f in folders if not any(n.startswith(f + "/") for n in opened))
+    shut = {f for f in folders if not any(n.startswith(f + "/") for n in opened)}
+    return sorted(f for f in shut if posixpath.dirname(f) not in shut)      # the outermost
 
 
 def main():
