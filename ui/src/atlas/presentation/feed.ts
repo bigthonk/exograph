@@ -37,9 +37,9 @@ function follow(send: (event: LiveEvent) => void) {
     const now = Date.now();
     const lag = now - Date.parse(event.t);
     if (!Number.isFinite(lag)) return;
-    // A baseline learned after a loss may itself have come from a stalled
-    // backlog. A much faster burst invalidates that estimate.
-    if (sample && quickest - lag > LATE_MS) learning = true;
+    // A stalled backlog can mimic live delivery. Compare with the learned
+    // offset so even a series of small improvements invalidates it.
+    if (sample && sample.lag - lag > DELIVERY_MS) learning = true;
     quickest = Math.min(quickest, lag);
     if (lag - quickest > LATE_MS) {
       if (learning) sample = null;

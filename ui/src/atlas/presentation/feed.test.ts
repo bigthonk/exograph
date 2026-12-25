@@ -104,6 +104,11 @@ it('keeps learning across a stall between two bursts of missed calls', () => {
     wall.mockReturnValue(start + 18_000);
     call(303_000);
     expect(play).toHaveBeenCalledOnce();
+    // Each arrival beats the preceding one by less than LATE_MS.
+    call(300_000);
+    call(297_000);
+    call(294_000);
+    expect(play).toHaveBeenCalledOnce();
     call(200_000);
     call(120_000);
     expect(play).toHaveBeenCalledOnce();
