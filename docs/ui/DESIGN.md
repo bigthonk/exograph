@@ -1512,7 +1512,12 @@ use Web Locks on the UI origin. Five visible tabs can listen continuously.
 Other tabs, or all tabs where Web Locks are unavailable, check the trace
 once a second until a stream is available. The drawer says so. This
 also applies behind HTTP/2 proxies. Each tab sends its own token and
-keeps its own cursor. Calls missed while hidden return as history.
+keeps its own cursor. Calls still available on return from a hidden tab
+appear as history. A resumed stream reports pruning from its last cursor.
+Trace pages alone cannot distinguish pruning from calls filtered out for
+the viewer, so the drawer warns that older calls may be missing while
+polling. A hidden tab learns of a revoked credential on its next request,
+which can be when it is shown again.
 
 **A page left open.** An assistant in another window writes while the
 page is open, so no view goes on showing what it read before the write.

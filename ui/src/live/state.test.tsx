@@ -4,6 +4,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { subscribeActivity } from '../atlas/presentation/stream';
 import { subscribeLiveEvents } from './bus';
 import { createFixtureSource, finishedCall, FIXTURE_EVENTS, FIXTURE_SESSION } from './fixture';
 import { readLiveState, subscribeLiveState, useLiveState } from './state';
@@ -42,6 +43,28 @@ function listen() {
 }
 
 describe('the state of the trace', () => {
+  it('lists calls missed while hidden without waking the atlas or announcing them', () => {
+    const activity = vi.fn();
+    const release = subscribeActivity(activity);
+    const { heard, stop } = listen();
+    const source: LiveSource = {
+      start(handlers) {
+        handlers.onOpen();
+        handlers.onEvent(finishedCall({ seq: 1, tool: 'read' }), true);
+      },
+    };
+    try {
+      const { result } = renderHook(() => useLiveTrace(source));
+      expect(result.current.latest?.tool).toBe('read');
+      expect(result.current.announcement).toBe('');
+      expect(activity).not.toHaveBeenCalled();
+      expect(heard).not.toContain('live read');
+    } finally {
+      stop();
+      release();
+    }
+  });
+
   it('says it is live before the first call, and idle when the trace is gone', () => {
     const { heard, stop } = listen();
     const source = createFixtureSource({ events: FIXTURE_EVENTS.slice(0, 1), delayMs: 10 });

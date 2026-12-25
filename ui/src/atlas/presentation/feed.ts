@@ -37,9 +37,11 @@ function follow(send: (event: LiveEvent) => void) {
     const now = Date.now();
     const lag = now - Date.parse(event.t);
     if (!Number.isFinite(lag)) return;
+    // A call can arrive anywhere in the interval between two trace pages.
+    const tolerance = DELIVERY_MS + (readLiveState().polling ? 1000 : 0);
     // A stalled backlog can mimic live delivery. Compare with the learned
     // offset so even a series of small improvements invalidates it.
-    if (sample && sample.lag - lag > DELIVERY_MS) learning = true;
+    if (sample && sample.lag - lag > tolerance) learning = true;
     quickest = Math.min(quickest, lag);
     if (lag - quickest > LATE_MS) {
       if (learning) sample = null;
@@ -50,7 +52,7 @@ function follow(send: (event: LiveEvent) => void) {
     // look quicker than the last. Wait for consistent lag over a full
     // window. Never play the calls used to catch up.
     if (learning) {
-      if (!sample || Math.abs(sample.lag - lag) > DELIVERY_MS) sample = { at: now, lag };
+      if (!sample || Math.abs(sample.lag - lag) > tolerance) sample = { at: now, lag };
       if (now - sample.at < LATE_MS) return;
       learning = false;
     }

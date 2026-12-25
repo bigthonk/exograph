@@ -10,7 +10,6 @@ export async function streamSlot(
   signal: AbortSignal,
   listen: (signal: AbortSignal) => Promise<Outcome>,
   readPage: (signal: AbortSignal) => Promise<Outcome>,
-  history: boolean,
 ): Promise<Outcome> {
   const turn = new AbortController();
   const stop = () => {
@@ -31,7 +30,6 @@ export async function streamSlot(
       });
       return 'yield';
     }
-    if (history) return await readPage(turn.signal);
     try {
       if ('locks' in navigator) {
         for (let i = 0; i < STREAMS; i++) {

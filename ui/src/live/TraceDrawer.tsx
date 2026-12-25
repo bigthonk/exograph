@@ -307,12 +307,13 @@ export function TraceDrawer({
               </Button>
             </div>
           </div>
+          {checking ? (
+            <p className="shrink-0 px-3 py-1 text-sm text-fg-muted">
+              Checking for new calls every second. Older calls may be missing from the saved
+              history.
+            </p>
+          ) : null}
           <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-            {checking ? (
-              <p className="text-sm text-fg-muted">
-                No live connection available. Checking for new calls every second.
-              </p>
-            ) : null}
             {connecting && trace.visible.length === 0 ? (
               <LoadingState label="Connecting to live activity" />
             ) : lost && trace.visible.length === 0 ? (

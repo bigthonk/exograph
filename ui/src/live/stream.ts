@@ -5,7 +5,7 @@
 import { readToken } from '../api/token';
 import { createSseParser, deniedMessage, parseLiveEvent } from './parse';
 import { type Outcome, streamSlot } from './streamSlot';
-import { fetchTracePage } from './trace';
+import { fetchTracePage, type TracePage } from './trace';
 import type { LiveSource, StreamHandlers } from './types';
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000] as const;
@@ -82,12 +82,14 @@ async function readStream(
   lastId: { current: string | null },
   signal: AbortSignal,
   token: string | null,
+  historyThrough: string | undefined,
 ): Promise<'ended' | 'denied'> {
   const body = response.body;
   if (!body) return 'ended';
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const parser = createSseParser();
+  const [epoch, seq] = historyThrough?.split('-') ?? [];
   handlers.onOpen();
   try {
     for (;;) {
@@ -98,7 +100,11 @@ async function readStream(
         if (frame.id) lastId.current = frame.id;
         if (frame.event === 'call') {
           const event = parseLiveEvent(frame.data, frame.id);
-          if (event) handlers.onEvent(event);
+          if (event) {
+            const history =
+              epoch !== undefined && frame.id?.split('-')[0] === epoch && event.seq <= Number(seq);
+            handlers.onEvent(event, history);
+          }
         } else if (frame.event === 'reset') {
           handlers.onReset();
         } else if (frame.event === 'gap') {
@@ -127,9 +133,36 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
     start(handlers, signal) {
       const lastId = { current: null as string | null };
       let attempt = 0;
+      let history = false;
+      let historyThrough: string | undefined;
+
+      const page = async (
+        connection: AbortSignal,
+        limit: number,
+      ): Promise<TracePage | 'retry' | 'stop'> => {
+        const result = await fetchTracePage({ ...options, signal: connection, limit });
+        connection.throwIfAborted();
+        if (result.kind === 'denied') {
+          handlers.onDenied('unauthorized', result.token);
+          return 'stop';
+        }
+        if (result.kind === 'refused') {
+          handlers.onLost(result.message);
+          return 'stop';
+        }
+        return result.kind === 'page' ? result.page : 'retry';
+      };
 
       const listen = async (connection: AbortSignal): Promise<Outcome> => {
         connection.throwIfAborted();
+        if (history) {
+          // The snapshot only marks which calls are history. Resume from the
+          // original cursor so the server can still report pruning and resets.
+          const boundary = await page(connection, 1);
+          if (typeof boundary === 'string') return boundary;
+          historyThrough = boundary.newest;
+          history = false;
+        }
         const token = getToken();
         const headers: Record<string, string> = { Accept: 'text/event-stream' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -161,7 +194,14 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
             return 'stop';
           }
           if (response.ok) {
-            const result = await readStream(response, handlers, lastId, connection, token);
+            const result = await readStream(
+              response,
+              handlers,
+              lastId,
+              connection,
+              token,
+              historyThrough,
+            );
             if (result === 'denied') return 'stop';
           }
         } catch {
@@ -171,37 +211,24 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
         return connection.aborted ? 'yield' : 'retry';
       };
 
-      // On return from a hidden tab the calls we missed belong in the drawer,
-      // without playing them on the map or announcing them as new.
-      let history = false;
       const readPage = async (connection: AbortSignal): Promise<Outcome> => {
         const previous = lastId.current ?? options.from;
-        const page = (limit: number) => fetchTracePage({ ...options, signal: connection, limit });
-        let result = await page(history ? 1000 : 100);
-        connection.throwIfAborted();
+        let result = await page(connection, history ? 1000 : 100);
+        if (typeof result === 'string') return result;
         // A burst can exceed a normal page. Read up to the drawer's full
         // capacity before advancing the cursor past anything we could show.
-        if (!history && result.kind === 'page' && mayHaveMissed(previous, result.page.older)) {
-          result = await page(1000);
-          connection.throwIfAborted();
+        if (!history && mayHaveMissed(previous, result.older)) {
+          result = await page(connection, 1000);
+          if (typeof result === 'string') return result;
         }
-        if (result.kind === 'denied') {
-          handlers.onDenied('unauthorized', result.token);
-          return 'stop';
-        }
-        if (result.kind === 'refused') {
-          handlers.onLost(result.message);
-          return 'stop';
-        }
-        if (result.kind !== 'page') return 'retry';
-        const { events, newest, older } = result.page;
+        const { events, newest, older } = result;
         const [epoch, seq] = previous?.split('-') ?? [];
         const pageEpoch = newest?.split('-')[0];
         const reset = previous !== undefined && newest !== undefined && pageEpoch !== epoch;
         if (reset) handlers.onReset();
         const after = reset ? 0 : Number(seq ?? 0);
         if (mayHaveMissed(previous, older)) handlers.onGap();
-        if (!history) handlers.onOpen(true);
+        handlers.onOpen(true);
         for (const event of events.reverse()) {
           if (event.seq <= after) continue;
           if (pageEpoch) event.cursor = `${pageEpoch}-${event.seq}`;
@@ -213,10 +240,14 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
       };
 
       const cancelled = () => signal.aborted;
+      // A browser may freeze a timer until the page is already visible again.
+      const rememberHide = () => {
+        history = true;
+      };
       const run = async () => {
         while (!cancelled()) {
           const result = options.coordinateTabs
-            ? await streamSlot(signal, listen, readPage, history)
+            ? await streamSlot(signal, listen, readPage)
             : await listen(signal);
           if (signal.aborted || result === 'stop') return;
           if (result === 'yield') {
@@ -228,10 +259,14 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
           } else {
             handlers.onLost();
           }
+          if (options.coordinateTabs) document.addEventListener('visibilitychange', rememberHide);
           try {
             await sleep(backoff(attempt), signal);
           } catch {
             return;
+          } finally {
+            if (options.coordinateTabs)
+              document.removeEventListener('visibilitychange', rememberHide);
           }
           if (result === 'retry') attempt += 1;
         }

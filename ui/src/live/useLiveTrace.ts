@@ -232,7 +232,10 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             // write it could not resume over is read by looking again (changes.ts).
             if (lostSince.current) publishMemoryChange('look');
             lostSince.current = false;
-            publishLiveState({ status: 'live' });
+            const current = readLiveState();
+            if (current.status !== 'live' || current.polling !== checking) {
+              publishLiveState({ status: 'live', polling: checking });
+            }
             setStatus('live');
             setAssertive('');
           }
