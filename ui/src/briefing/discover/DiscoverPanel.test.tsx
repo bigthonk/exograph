@@ -1,0 +1,652 @@
+// The panel as a person meets it, over what a real server answered for the Tern ferry
+// (testing.ts). The day is the reader's, so the clock is set and the time zone is named.
+
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../../api/client';
+import type { ReadResult } from '../../api/generated';
+import { onCaptureRequest } from '../../compose/capture-request';
+import { ThemeProvider } from '../../theme/theme';
+import type { Loaded } from '../load';
+import {
+  REDISCOVERY_KEY,
+  dismiss,
+  forgetRediscovery,
+  rememberShown,
+  resetRediscovery,
+  setExcluded,
+  shownOn,
+  updateRediscovery,
+  type RediscoveryState,
+} from '../rediscovery/state';
+import { scopeKey } from '../scope';
+import { STORAGE_KEY, excludeTopic, updateChoices } from '../themes/choices';
+import { topicsOf, wordsOf } from '../themes/words';
+import { DiscoverPanel, forgetDiscoveries, type DiscoverPanelProps } from './index';
+import {
+  ALICE,
+  BEFORE,
+  EAST_QUAY,
+  FOG,
+  LINE,
+  NIGHT_SHIFT,
+  PROJECT,
+  SAILINGS,
+  TERN,
+  TODAY,
+  VAULT,
+  WORDS,
+  captured,
+  refused,
+  ternClient,
+  ternProject,
+  type Override,
+} from './testing';
+
+const MORNING = new Date(`${TODAY}T08:00:00Z`);
+const REASON = /644 days after the one in “East quay”/;
+
+let project: Loaded;
+
+beforeEach(async () => {
+  vi.stubEnv('TZ', 'Europe/Paris');
+  // Only the clock: what waits for an answer or for a click runs as it does in a browser.
+  vi.useFakeTimers({ toFake: ['Date'], now: MORNING });
+  resetRediscovery();
+  project = await ternProject();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+function Where() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="where">{`${pathname}${search}`}</output>;
+}
+
+const tree = (props: Partial<DiscoverPanelProps> = {}) => (
+  <ThemeProvider>
+    <MemoryRouter>
+      <DiscoverPanel
+        api={props.api ?? ternClient()}
+        viewer={ALICE}
+        readable={TERN.session.vaults.read}
+        loaded={project}
+        {...props}
+      />
+      <Where />
+    </MemoryRouter>
+  </ThemeProvider>
+);
+/** Renders the panel; one client for its life, as the app has. */
+function show(props: Partial<DiscoverPanelProps> = {}, override?: Override) {
+  const api = ternClient(override);
+  const view = render(tree({ api, ...props }));
+  return {
+    api,
+    again: (next: Partial<DiscoverPanelProps>) => {
+      view.rerender(tree({ api, ...props, ...next }));
+    },
+    unmount: view.unmount,
+  };
+}
+/** Lets every answer on its way arrive. */
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
+const card = () => screen.queryByRole('region', { name: 'An older line that may matter now' });
+const memory = () => screen.queryByRole('region', { name: 'A memory for today' });
+const found = () => screen.findByRole('region', { name: 'An older line that may matter now' });
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+/** The follow-up of a question. Themes and gaps can have an entry of its own for it. */
+const followup = (name: string) =>
+  screen
+    .queryAllByRole('article', { name })
+    .find((item) => within(item).queryByRole('button', { name: 'Resume' }) !== null);
+const theFollowup = (name: string) => {
+  const item = followup(name);
+  if (!item) throw new Error(`no follow-up: ${name}`);
+  return item;
+};
+const where = () => screen.getByTestId('where').textContent;
+const panel = () => document.querySelector('[data-discover-panel]');
+async function comeBack() {
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await settle();
+}
+const change = (how: (state: RediscoveryState) => RediscoveryState) => {
+  act(() => {
+    updateRediscovery(ALICE, how);
+  });
+};
+/** Refuses the last look at any line, so that no connection is found. */
+const noConnection: Override = ({ route, args }) =>
+  route === 'graph' && args['as_of'] !== undefined ? refused() : undefined;
+
+describe('the one surprise of a day', () => {
+  it('shows a connection with its reason, its days, its doubt and its sources', async () => {
+    const { api } = show();
+    const region = within(await found());
+    expect(region.getByText(WORDS.lowWater)).toBeVisible();
+    expect(region.getByText(WORDS.sailing)).toBeVisible();
+    expect(region.getByText('644 days apart')).toBeVisible();
+    expect(region.getByText(REASON)).toBeVisible();
+    expect(region.getByText(/uncertain\. This is a suggestion/)).toBeVisible();
+    const href = (name: string) => region.getByRole('link', { name }).getAttribute('href');
+    expect(href('Inspect “East quay”')).toBe(
+      `/inspect?vault=team%2Ftern&note=quays%2Feast-quay.md&line=${LINE.lowWater}`,
+    );
+    expect(href('Tide survey')).toBe('/inspect?vault=team%2Ftern&note=sources%2Ftide-survey.md');
+    // One at most: the daily memory has something to say today, and does not.
+    expect(memory()).toBeNull();
+    // And only the button for the rest.
+    expect(button('Follow-ups, themes and gaps')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('heading', { name: 'Themes and gaps' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Revisit unfinished work' })).toBeNull();
+    // Reads only: a write or a write session would be a call of another name.
+    await settle();
+    expect(new Set(api.calls.map(({ route }) => route))).toEqual(
+      new Set(['graph', 'links', 'read']),
+    );
+  });
+
+  it('shows the daily memory when no connection is good enough', async () => {
+    show({}, noConnection);
+    expect(await screen.findByRole('region', { name: 'A memory for today' })).toBeVisible();
+    expect(card()).toBeNull();
+  });
+
+  it('says nothing when neither has anything good, and leaves the button', async () => {
+    show({ exclusions: { folders: ['quays', 'crew', 'safety', 'questions'] } });
+    await settle();
+    expect(card()).toBeNull();
+    expect(memory()).toBeNull();
+    expect(screen.queryAllByRole('heading')).toEqual([]);
+    expect(button('Follow-ups, themes and gaps')).toBeVisible();
+  });
+
+  it('does not show a memory while it still looks for a connection', async () => {
+    let answer: () => void = () => undefined;
+    const waits = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    show({}, ({ route, args }) =>
+      route === 'graph' && args['as_of'] !== undefined
+        ? waits.then(() => captured('graph', args))
+        : undefined,
+    );
+    await settle();
+    expect(memory()).toBeNull();
+    answer();
+    await found();
+  });
+
+  it('is the same line on every visit of the day, and rests after it', async () => {
+    const first = show();
+    await found();
+    const state = () => {
+      let now: RediscoveryState | undefined;
+      updateRediscovery(ALICE, (s) => (now = s));
+      return now as RediscoveryState;
+    };
+    expect(shownOn(state(), scopeKey(PROJECT), TODAY)).toMatchObject({
+      note: EAST_QUAY,
+      line: LINE.lowWater,
+    });
+    first.unmount();
+    show();
+    await found();
+    expect(screen.getByText(WORDS.lowWater)).toBeVisible();
+    // The next day the line has been seen: another takes its turn.
+    vi.setSystemTime(new Date('2026-12-11T08:00:00Z'));
+    first.unmount();
+    document.body.innerHTML = '';
+    show({}, ({ route, args }) =>
+      route === 'graph' && args['as_of'] === '2026-12-11'
+        ? captured('graph', { vault: VAULT, as_of: TODAY })
+        : undefined,
+    );
+    await found();
+    expect(screen.getByText(WORDS.nightShift)).toBeVisible();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+  });
+
+  it('keeps to the line another tab gave the day', async () => {
+    updateRediscovery(ALICE, (s) =>
+      rememberShown(s, PROJECT, TODAY, { note: NIGHT_SHIFT, line: LINE.nightShift }),
+    );
+    show();
+    await found();
+    expect(screen.getByText(WORDS.nightShift)).toBeVisible();
+  });
+
+  it('stays a memory for the day once it was one', async () => {
+    let online = false;
+    const { again } = show({}, (call) => (online ? undefined : noConnection(call)));
+    await screen.findByRole('region', { name: 'A memory for today' });
+    const line = within(memory() as HTMLElement).getAllByRole('heading', { level: 3 })[0]
+      ?.textContent;
+    online = true;
+    again({ loaded: await ternProject() });
+    await settle();
+    // It may be told as a connection now, but it is no other line.
+    expect(screen.getAllByText(line ?? 'none')[0]).toBeVisible();
+    expect(screen.getAllByRole('region', { name: /memory for today|may matter now/ })).toHaveLength(
+      1,
+    );
+  });
+
+  it('is off when the person turned the daily memory off', async () => {
+    change((s) => ({ ...s, off: true }));
+    const { api } = show();
+    await settle();
+    expect(card()).toBeNull();
+    expect(api.calls).toEqual([]);
+    await userEvent.click(button('Turn it on'));
+    await found();
+  });
+});
+
+describe('what a person does with it', () => {
+  it('dismisses it, offers nothing in its place, and takes that back', async () => {
+    const user = userEvent.setup();
+    const { api } = show();
+    within(await found());
+    button('Dismiss').focus();
+    await user.keyboard('{Enter}');
+    expect(card()).toBeNull();
+    expect(panel()).toHaveFocus();
+    expect(screen.getByText('Dismissed. The older line is not offered again.')).toBeVisible();
+    await settle();
+    expect(card()).toBeNull();
+    expect(memory()).toBeNull();
+    await user.click(button('Undo'));
+    expect(await found()).toBeVisible();
+    expect(api.calls.every(({ route }) => ['graph', 'links', 'read'].includes(route))).toBe(true);
+  });
+
+  it('snoozes it for a week', async () => {
+    const user = userEvent.setup();
+    const { unmount } = show();
+    await found();
+    await user.click(button('Snooze for a week'));
+    expect(screen.getByText(/may come back from 2026-12-17/)).toBeVisible();
+    expect(card()).toBeNull();
+    unmount();
+    vi.setSystemTime(new Date('2026-12-17T08:00:00Z'));
+    show({}, ({ route, args }) =>
+      route === 'graph' && args['as_of'] !== undefined
+        ? captured('graph', { vault: VAULT, as_of: TODAY })
+        : undefined,
+    );
+    await found();
+    expect(screen.getByText(WORDS.lowWater)).toBeVisible();
+  });
+
+  it('leaves out its folder, for every part of the panel', async () => {
+    const user = userEvent.setup();
+    show();
+    await found();
+    await user.click(screen.getByText('Leave out'));
+    await user.click(button('Leave out the folder quays'));
+    await settle();
+    expect(card()).toBeNull();
+    await user.click(button('Follow-ups, themes and gaps'));
+    expect(screen.getByText(/What you left out is not counted here/)).toBeVisible();
+    await user.click(button('Revisit unfinished work'));
+    expect(followup(WORDS.howManyLamps)).toBeUndefined();
+    expect(theFollowup(WORDS.whoCancels)).toBeVisible();
+    await user.click(button('Undo'));
+    expect(await found()).toBeVisible();
+  });
+
+  it('keeps no word of a note in the browser', async () => {
+    const user = userEvent.setup();
+    show();
+    await found();
+    await user.click(button('Snooze for a week'));
+    await user.click(button('Follow-ups, themes and gaps'));
+    await user.click(button('Revisit unfinished work'));
+    const article = theFollowup(WORDS.whoCancels);
+    await user.click(within(article).getByRole('button', { name: 'Dismiss' }));
+    const kept = JSON.stringify(Object.entries(window.localStorage));
+    expect(kept).toContain(REDISCOVERY_KEY);
+    for (const words of Object.values(WORDS)) expect(kept).not.toContain(words);
+    forgetDiscoveries(ALICE);
+    expect(JSON.stringify(Object.keys(window.localStorage))).not.toContain(REDISCOVERY_KEY);
+  });
+});
+
+describe('the evidence journey', () => {
+  it('opens in place by keyboard, and gives the focus back on Escape', async () => {
+    const user = userEvent.setup();
+    show();
+    await found();
+    const explore = button('Explore the connection');
+    explore.focus();
+    await user.keyboard('{Enter}');
+    expect(explore).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('heading', { name: 'How these ideas connect' })).toHaveFocus();
+    expect(screen.getByText('2 established links.')).toBeInTheDocument();
+    expect(where()).toBe('/');
+    await user.keyboard('{Escape}{Escape}');
+    await waitFor(() => {
+      expect(explore).toHaveAttribute('aria-expanded', 'false');
+    });
+    expect(explore).toHaveFocus();
+  });
+
+  it('gives the focus to its button where a press gives a button none, as in Safari', async () => {
+    show();
+    await found();
+    fireEvent.click(button('Explore the connection'));
+    fireEvent.click(button('Close'));
+    expect(button('Explore the connection')).toHaveFocus();
+  });
+
+  it('does not play by itself with reduced motion, and every step can be reached', async () => {
+    const matchMedia = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (media) =>
+        ({
+          media,
+          matches: media.includes('reduced-motion'),
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }) as unknown as MediaQueryList,
+    );
+    try {
+      const user = userEvent.setup();
+      show();
+      await found();
+      await user.click(button('Explore the connection'));
+      expect(screen.queryByRole('button', { name: /^(Play|Pause)/ })).toBeNull();
+      const said: string[] = [];
+      for (let i = 0; i < 4; i += 1) {
+        await user.click(button('Next'));
+        const box = document.querySelector('[data-discover-journey]') as HTMLElement;
+        said.push(within(box).getByRole('status').textContent);
+      }
+      expect(said[1]).toMatch(/^Step 1 of 2\. Established/);
+      expect(said[2]).toMatch(/^Step 2 of 2\. Established/);
+      expect(said[3]).toMatch(/^The whole route/);
+    } finally {
+      matchMedia.mockRestore();
+    }
+  });
+
+  it('inspects a source, and dismisses with the focus kept on the page', async () => {
+    const user = userEvent.setup();
+    show();
+    await found();
+    await user.click(button('Explore the connection'));
+    await user.click(button('Inspect note: East quay'));
+    expect(where()).toBe(
+      `/inspect?vault=team%2Ftern&note=quays%2Feast-quay.md&line=${LINE.lowWater}`,
+    );
+    const box = within(document.querySelector('[data-discover-journey]') as HTMLElement);
+    await user.click(box.getByRole('button', { name: 'Dismiss' }));
+    expect(card()).toBeNull();
+    expect(panel()).toHaveFocus();
+  });
+
+  it('saves nothing by itself: a review is the host’s, or leads to the line', async () => {
+    const user = userEvent.setup();
+    const onReview = vi.fn();
+    const { api, again } = show({ onReview });
+    await found();
+    await user.click(button('Explore the connection'));
+    expect(onReview).not.toHaveBeenCalled();
+    await user.click(button('Review suggestion'));
+    expect(onReview).toHaveBeenCalledOnce();
+    expect(onReview.mock.calls[0]?.[0]).toMatchObject({ older: { line: LINE.lowWater } });
+    again({ onReview: undefined });
+    await user.click(button('Review suggestion'));
+    expect(where()).toContain(`line=${LINE.sailing}`);
+    expect(api.calls.every(({ route }) => ['graph', 'links', 'read'].includes(route))).toBe(true);
+  });
+});
+
+describe('when access or the project changes', () => {
+  it('shows nothing of a vault that may not be read any more', async () => {
+    const user = userEvent.setup();
+    const { again } = show();
+    await found();
+    await user.click(button('Follow-ups, themes and gaps'));
+    again({ readable: [] });
+    expect(panel()).toBeEmptyDOMElement();
+    expect(panel()).toHaveFocus();
+    expect(panel()).not.toHaveAttribute('role');
+  });
+
+  it.each([401, 403, 404])('shows nothing once the project is refused with %i', async (status) => {
+    const { again } = show();
+    await found();
+    again({ error: new ApiError(status, 'not_found', 'no') });
+    expect(panel()).toBeEmptyDOMElement();
+  });
+
+  it('looks again when the page comes back, and drops a line that is refused then', async () => {
+    let closed = false;
+    show({}, ({ route, args }) =>
+      closed && route === 'read' && args['note'] === EAST_QUAY ? refused() : undefined,
+    );
+    await found();
+    closed = true;
+    await comeBack();
+    expect(card()).toBeNull();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+  });
+
+  it('looks again when the project could not be read again', async () => {
+    let closed = false;
+    const { again } = show({}, ({ route }) =>
+      closed && route === 'links' ? refused() : undefined,
+    );
+    await found();
+    closed = true;
+    again({ error: new ApiError(500, 'internal', 'broken') });
+    await settle();
+    expect(card()).toBeNull();
+    await userEvent.click(button('Follow-ups, themes and gaps'));
+    expect(screen.getByText(/could not be read again/)).toBeVisible();
+  });
+
+  it('carries nothing over to another project or person', async () => {
+    const user = userEvent.setup();
+    const { again } = show();
+    await found();
+    await user.click(button('Dismiss'));
+    await user.click(button('Follow-ups, themes and gaps'));
+    again({ viewer: 'person:bob' });
+    expect(screen.queryByText(/^Dismissed/)).toBeNull();
+    expect(button('Follow-ups, themes and gaps')).toHaveAttribute('aria-expanded', 'false');
+    // Bob dismissed nothing.
+    expect(await found()).toBeVisible();
+  });
+
+  it('drops it as soon as another tab dismisses it or leaves it out', async () => {
+    show();
+    await found();
+    change((s) => dismiss(s, VAULT, { note: EAST_QUAY, line: LINE.lowWater }));
+    expect(card()).toBeNull();
+    change((s) => ({ ...s, vaults: {} }));
+    expect(card()).toBeVisible();
+    change((s) => setExcluded(s, VAULT, 'notes', SAILINGS, true));
+    expect(card()).toBeNull();
+  });
+
+  it('stays the line of the day after Forget', async () => {
+    show();
+    await found();
+    act(() => {
+      forgetRediscovery(ALICE);
+    });
+    await settle();
+    expect(card()).toBeVisible();
+    expect(JSON.stringify(Object.keys(window.localStorage))).toContain(LINE.lowWater);
+  });
+
+  it('spends no line on a page nobody sees', async () => {
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const { api } = show();
+    await settle();
+    expect(api.calls).toEqual([]);
+    expect(window.localStorage).toHaveLength(0);
+    hidden.mockReturnValue('visible');
+    await comeBack();
+    expect(card()).toBeVisible();
+  });
+});
+
+describe('topics excluded in Themes and gaps', () => {
+  it('count for the surprise as well', async () => {
+    updateChoices(ALICE, VAULT, (c) => excludeTopic(c, { key: 'quay', label: 'quay' }));
+    show();
+    await settle();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+    expect(screen.queryByText(/quay/)).toBeNull();
+    expect(JSON.stringify(Object.keys(window.localStorage))).toContain(STORAGE_KEY);
+  });
+});
+
+describe('topics and the daily memory', () => {
+  it('leave out what the memory would have said', async () => {
+    const first = show({}, noConnection);
+    await screen.findByRole('region', { name: 'A memory for today' });
+    const words = within(memory() as HTMLElement).getAllByRole('heading', { level: 3 })[0]
+      ?.textContent;
+    const [topic] = topicsOf(wordsOf(words ?? ''));
+    if (!words || !topic) throw new Error('no memory');
+    first.unmount();
+    window.localStorage.clear();
+    resetRediscovery();
+    updateChoices(ALICE, VAULT, (c) => excludeTopic(c, { key: topic, label: topic }));
+    show({}, noConnection);
+    await settle();
+    expect(screen.queryByText(words)).toBeNull();
+  });
+});
+
+describe('what stands behind the button', () => {
+  it('has the follow-ups with their conflict, the themes and the gaps', async () => {
+    const user = userEvent.setup();
+    show();
+    await found();
+    await user.click(button('Follow-ups, themes and gaps'));
+    expect(screen.getByRole('heading', { name: 'Themes and gaps' })).toBeVisible();
+    expect(screen.getByRole('article', { name: 'ramp' })).toBeVisible();
+    await user.click(button('Revisit unfinished work'));
+    const lamps = theFollowup(WORDS.howManyLamps);
+    expect(lamps).toHaveTextContent('Conflicting answers');
+    expect(lamps).toHaveTextContent('Four lamps leave the foot of the ramp dark');
+    expect(theFollowup(WORDS.whoCancels)).toHaveTextContent('Candidate answer');
+  });
+
+  it('reviews in the Inspector, and resumes in the form that a person saves', async () => {
+    const user = userEvent.setup();
+    const { api } = show();
+    await found();
+    await user.click(button('Follow-ups, themes and gaps'));
+    await user.click(button('Revisit unfinished work'));
+    const question = () => within(theFollowup(WORDS.whoCancels));
+    const asked = vi.fn();
+    const stop = onCaptureRequest(asked);
+    await user.click(question().getByRole('button', { name: 'Resume' }));
+    stop();
+    expect(asked).toHaveBeenCalledExactlyOnceWith({
+      mode: 'correct',
+      line: { vault: VAULT, note: FOG, line_id: LINE.whoCancels },
+    });
+    expect(where()).toBe('/');
+    await user.click(question().getByRole('button', { name: 'Review' }));
+    expect(where()).toBe(
+      `/inspect?vault=team%2Ftern&note=questions%2Ffog.md&line=${LINE.whoCancels}`,
+    );
+    expect(api.calls.every(({ route }) => ['graph', 'links', 'read'].includes(route))).toBe(true);
+  });
+
+  it('dismisses a follow-up with a way back, and keeps the focus', async () => {
+    const user = userEvent.setup();
+    show();
+    await found();
+    await user.click(button('Follow-ups, themes and gaps'));
+    await user.click(button('Revisit unfinished work'));
+    const article = theFollowup(WORDS.whoCancels);
+    await user.click(within(article).getByRole('button', { name: 'Dismiss' }));
+    expect(followup(WORDS.whoCancels)).toBeUndefined();
+    expect(panel()).toHaveFocus();
+    await user.click(button('Undo'));
+    expect(theFollowup(WORDS.whoCancels)).toBeVisible();
+  });
+});
+
+describe('a view of an earlier day', () => {
+  it('shows nothing written after it, and no daily memory', async () => {
+    const user = userEvent.setup();
+    const { api } = show({ cutoff: BEFORE });
+    await settle();
+    expect(card()).toBeNull();
+    expect(memory()).toBeNull();
+    expect(api.calls.filter(({ route }) => route === 'graph').map(({ args }) => args)).toEqual(
+      api.calls.some(({ route }) => route === 'graph') ? [{ vault: VAULT, as_of: BEFORE }] : [],
+    );
+    expect(window.localStorage).toHaveLength(0);
+    await user.click(button('Follow-ups, themes and gaps'));
+    expect(screen.getByText(/As of 2026-12-07/)).toBeVisible();
+    expect(document.body).not.toHaveTextContent(WORDS.sailing);
+  });
+
+  it('is not held to the line of today', async () => {
+    updateRediscovery(ALICE, (s) =>
+      rememberShown(s, PROJECT, TODAY, { note: NIGHT_SHIFT, line: LINE.nightShift }),
+    );
+    show({ cutoff: '2026-12-09' }, ({ route, args }) =>
+      route === 'graph' && args['as_of'] === '2026-12-09'
+        ? captured('graph', { vault: VAULT, as_of: TODAY })
+        : undefined,
+    );
+    await found();
+    expect(screen.getByText(WORDS.lowWater)).toBeVisible();
+  });
+
+  it('shows a connection of that day without making it the line of today', async () => {
+    show({ cutoff: '2026-12-09' }, ({ route, args }) =>
+      route === 'graph' && args['as_of'] === '2026-12-09'
+        ? captured('graph', { vault: VAULT, as_of: TODAY })
+        : undefined,
+    );
+    const region = within(await found());
+    expect(region.getByRole('link', { name: 'Inspect “East quay”' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('as_of=2026-12-09'),
+    );
+    await settle();
+    expect(window.localStorage).toHaveLength(0);
+  });
+
+  it('is today for a later day, and nothing for what is no day', async () => {
+    const { again } = show({ cutoff: '2027-01-01' });
+    await found();
+    again({ cutoff: 'soon' });
+    expect(panel()).toBeEmptyDOMElement();
+  });
+});
+
+it('draws nothing before the project was read', () => {
+  show({ loaded: undefined });
+  expect(panel()).toBeEmptyDOMElement();
+});
+
+it('takes a line’s words from the last look, not from the reading', async () => {
+  show({}, ({ route, args }) => {
+    if (route !== 'read' || args['note'] !== SAILINGS || !args['lines']) return undefined;
+    const read = captured<ReadResult>('read', args);
+    return { ...read, lines: [] };
+  });
+  await settle();
+  expect(card()).toBeNull();
+});

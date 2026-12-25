@@ -1,0 +1,5 @@
+schema = 2
+organisation = "tern-ferry"
+
+[people.alice]
+teams = ["tern"]

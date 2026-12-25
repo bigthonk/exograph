@@ -1,0 +1,560 @@
+// The day's unexpected link: a line of the last two weeks and an older one of another
+// note, with a route of links between them that the notes themselves hold. `../bridges`
+// ranks the pairs; this file gives it what it asks for, picks the lines that carry the
+// links, and looks at everything again before it is shown.
+//
+// Read-only: `graph`, `links` and `read`, as the person who is signed in. A listing that is
+// not whole, a refusal, a failed call or a route that rests on nothing: no connection.
+
+import type { ApiClient } from '../../api/client';
+import type {
+  Graph,
+  GraphEdge,
+  GraphNote,
+  Link,
+  LinksArgs,
+  NoteLoc,
+  ObsLine,
+  Provenance,
+} from '../../api/generated';
+import type { JourneyEdge, NotePlace, Suggestion } from '../../atlas/discovery';
+import { noteKey } from '../../atlas/layout';
+import type { LoadedVault } from '../../atlas/model';
+import { isSuperseded, parseLine, standing, textByLine } from '../../provenance';
+import { rankBridges, type Bridge, type BridgeInput, type BridgeNote } from '../bridges';
+import type { Loaded } from '../load';
+import type { LineRef } from '../memory';
+import { RECENT_DAYS, isCut, linesOf, refusalOf, type LineAt } from '../rediscovery/candidates';
+import { daysBetween } from '../rediscovery/day';
+import { excludesPath, excludesText } from '../rediscovery/exclusions';
+import { sayingOf } from '../themes/words';
+import { addDays, daysOf, isDay } from '../time';
+import { isLeftOut, type LeftOut } from './leave-out';
+
+/** The least a pair must score in `../bridges`: a shared citation, or a chain nothing weakens. */
+export const GOOD = 4;
+/** Notes of recent work to start from, the newest first. Each costs a call. */
+export const STARTS = 5;
+/** Pairs looked at again before the panel stays silent. */
+export const TRIES = 3;
+/** Pages of the vault's list, and of one note's links. More than that is not a whole list. */
+const PAGES = 10;
+/** The share of their words from which two lines say the same. */
+const ALIKE = 2 / 3;
+
+/** A line as the server gave it a moment ago. */
+export interface Passage {
+  vault: string;
+  note: string;
+  title: string;
+  /** The line id. */
+  line: string;
+  words: string;
+  /** The day it was written down. */
+  written: string;
+  record: ObsLine;
+}
+
+export interface Connection {
+  current: Passage;
+  older: Passage;
+  /** The note the route goes through. Both cite it, or the route leads on from it. */
+  via: { note: string; title: string; cited: boolean };
+  /** Why the older line may matter now, from facts of the notes. */
+  reason: string;
+  uncertainty: string;
+  /** Days between the two writings. */
+  daysApart: number;
+  score: number;
+  /** The same for the journey (`../../atlas/discovery`). */
+  suggestion: Suggestion;
+  /** The checksum of each note of the route when it was looked at, by `noteKey`. */
+  checksums: ReadonlyMap<string, string>;
+  /** The vault as listed then, for the small map. What is left out is not in it. */
+  vault: LoadedVault;
+}
+
+export interface Ask {
+  /** The day to look from: today, or the cutoff of a view of an earlier day. */
+  day: string;
+  leftOut: LeftOut;
+  /** Whether the person's choices let this older line be offered. */
+  offers: (ref: LineRef) => boolean;
+  signal?: AbortSignal;
+}
+
+const refOf = ({ note, id }: LineAt): LineRef => ({ note, line: id });
+const keyOf = (note: string, line: string | undefined) => `${note}\n${line ?? ''}`;
+
+/** Whether a line was written down on a day that is known, and by `day`. */
+function knownBy({ written }: ObsLine, day: string): boolean {
+  return written !== undefined && isDay(written) && written <= day;
+}
+
+/** Whether a line holds on `day`, as the Inspector says it. */
+function holds(at: LineAt, day: string): boolean {
+  const { state } = standing(at.record, day, { raw: at.raw });
+  return state === 'current' || state === 'undated';
+}
+
+/**
+ * The ids of the lines an open contradiction disputes, whichever note it is in. One that
+ * was written after `day` counts: an earlier day's view must not offer what is disputed.
+ */
+function disputedIds(lines: readonly LineAt[], day: string): Set<string> {
+  return new Set(
+    lines
+      .filter((at) => !['replaced', 'ended'].includes(standing(at.record, day, at).state))
+      .flatMap(({ record }) =>
+        record.pointers.flatMap((p) => (p.type === 'contradicts' ? [p.line_id] : [])),
+      ),
+  );
+}
+
+/** Two rules for the two ends, held against the reading and against the last look alike. */
+interface Fit {
+  recent: (at: LineAt) => boolean;
+  old: (at: LineAt) => boolean;
+}
+
+function fitsOf(loaded: Loaded, { day, leftOut, offers }: Ask): Fit {
+  const disputed = disputedIds(linesOf(loaded), day);
+  const usable = (at: LineAt) =>
+    knownBy(at.record, day) && !isLeftOut(at, leftOut) && !disputed.has(at.id);
+  const since = addDays(day, -RECENT_DAYS);
+  return {
+    // `refusalOf` is the daily memory's rule for an older line: stated, a claim, in effect,
+    // replaced by none, with something to open. A line of this week meets all but the age.
+    recent: (at) =>
+      usable(at) &&
+      (at.record.written ?? '') >= since &&
+      refusalOf(at, day, leftOut.rules) === 'too recent' &&
+      at.record.anchors.every(({ drift }) => drift === 'none' || drift === 'unresolved'),
+    old: (at) => usable(at) && refusalOf(at, day, leftOut.rules) === undefined && offers(refOf(at)),
+  };
+}
+
+const newestFirst = (a: LineAt, b: LineAt) =>
+  (b.record.written ?? '').localeCompare(a.record.written ?? '') ||
+  (a.note < b.note ? -1 : a.note > b.note ? 1 : 0) ||
+  a.number - b.number;
+
+/** Whether two lines say the same in most of their words: a repeat, and no discovery. */
+function alike(a: LineAt, b: LineAt): boolean {
+  const [one, two] = [a, b].map((at) => sayingOf(parseLine(at.raw).body));
+  if (!one || !two) return false;
+  const shared = [...one].filter((word) => two.has(word)).length;
+  return shared >= ALIKE * (one.size + two.size - shared);
+}
+
+// ---- what the server is asked ----
+
+const optionsOf = (signal: AbortSignal | undefined) => (signal ? { signal } : {});
+
+/** The vault as listed on the day: every note and source, and the links between them. */
+interface Web {
+  vault: string;
+  titles: Map<string, string>;
+  folders: Map<string, GraphNote[]>;
+  sources: Array<{ path: string; title: string }>;
+  edges: GraphEdge[];
+}
+
+/** Every note and link of the vault on `day`, or undefined when the list is not whole. */
+async function listWeb(api: ApiClient, vault: string, ask: Ask): Promise<Web | undefined> {
+  const web: Web = { vault, titles: new Map(), folders: new Map(), sources: [], edges: [] };
+  let cursor: string | undefined;
+  for (let page = 0; page < PAGES; page += 1) {
+    const graph: Graph = await api.get(
+      'graph',
+      { vault, as_of: ask.day, ...(cursor === undefined ? {} : { cursor }) },
+      optionsOf(ask.signal),
+    );
+    if (graph.cut) return undefined;
+    for (const one of graph.vaults) {
+      if (one.id !== vault) continue;
+      const folders = one.folders ?? [];
+      const sources = one.sources ?? [];
+      const notes = folders.flatMap((folder) => folder.notes);
+      if (one.cut || [...folders, ...notes, ...sources].some((part) => part.cut)) return undefined;
+      for (const { path, title } of [...notes, ...sources]) web.titles.set(path, title);
+      for (const { path, notes: listed } of folders) {
+        web.folders.set(path, [...(web.folders.get(path) ?? []), ...listed]);
+      }
+      web.sources.push(...sources);
+    }
+    web.edges.push(...graph.edges);
+    if (!graph.more) return web;
+    if (graph.cursor === undefined) return undefined;
+    cursor = graph.cursor;
+  }
+  return undefined;
+}
+
+type NoteLink = Link & { from: NoteLoc; to: NoteLoc };
+const isNote = (end: Link['from']): end is NoteLoc => 'note' in end;
+
+/** Every link of a note to and from other notes; undefined when the list is not whole. */
+async function linksOf(
+  api: ApiClient,
+  vault: string,
+  note: string,
+  direction: NonNullable<LinksArgs['direction']>,
+  signal: AbortSignal | undefined,
+): Promise<NoteLink[] | undefined> {
+  const links: NoteLink[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < PAGES; page += 1) {
+    const answer = await api.call(
+      'links',
+      {
+        vault,
+        note,
+        kind: ['relation'],
+        direction,
+        limit: 100,
+        verbosity: 'concise',
+        ...(cursor === undefined ? {} : { cursor }),
+      },
+      optionsOf(signal),
+    );
+    const edges = answer.edges ?? [];
+    if (answer.cut || edges.some((edge) => edge.cut)) return undefined;
+    for (const { from, to, ...rest } of edges) {
+      if (isNote(from) && isNote(to)) links.push({ ...rest, from, to });
+    }
+    if (!answer.more) return links;
+    if (answer.cursor === undefined) return undefined;
+    cursor = answer.cursor;
+  }
+  return undefined;
+}
+
+/** A line as it is now, with the title its note has now; undefined when it is not there. */
+async function readAgain(
+  api: ApiClient,
+  web: Web,
+  at: LineAt,
+  signal: AbortSignal | undefined,
+): Promise<LineAt | undefined> {
+  const read = await api.call(
+    'read',
+    { vault: web.vault, note: at.note, lines: [at.number, at.number], verbosity: 'detailed' },
+    optionsOf(signal),
+  );
+  if (read.cut || read.truncated || !('note' in read.loc)) return undefined;
+  if (read.loc.vault !== web.vault || read.loc.note !== at.note) return undefined;
+  const record = read.lines?.find((line) => line.loc.line_id === at.id);
+  const raw = textByLine(read).get(at.number);
+  const title = web.titles.get(at.note);
+  if (!record || raw === undefined || title === undefined || isCut(record)) return undefined;
+  return { ...at, record, raw, title };
+}
+
+// ---- the pairs ----
+
+/** The links a route may be made of: what a line cites, or a relation it states. */
+const ROUTE = (name: string | undefined) =>
+  name === undefined || !['supersedes', 'endorses', 'contradicts'].includes(name);
+
+const edgeOf = ({ name, from, to }: NoteLink): GraphEdge => ({
+  ...(name === 'src' ? { kind: 'citation' } : { kind: 'relation', ...(name ? { name } : {}) }),
+  from: { vault: from.vault, note: from.note },
+  to: { vault: to.vault, note: to.note },
+});
+
+/** An edge of the graph as a link: to count neighbours and rule out direct ones. */
+const linkOf = ({ from, to }: GraphEdge): Link[] =>
+  to.vault === undefined || to.note === undefined
+    ? []
+    : [
+        {
+          kind: 'relation',
+          depth: 1,
+          from: { vault: from.vault, note: from.note, checksum: '' },
+          to: { vault: to.vault, note: to.note, checksum: '' },
+        },
+      ];
+
+interface Pair {
+  bridge: Bridge;
+  start: LineAt;
+  input: BridgeInput;
+}
+
+/** Whether the title or the path of a note holds what the rules exclude, or is not known. */
+function isHidden(web: Web, path: string, { rules }: LeftOut): boolean {
+  const title = web.titles.get(path);
+  return title === undefined || excludesPath(rules, path) || excludesText(rules, title);
+}
+
+/**
+ * The notes as `../bridges` wants them: every one the vault lists, those with a line to
+ * offer by that line, any other without a day, so that it counts as a neighbour only.
+ */
+function notesOf(web: Web, loaded: Loaded, ends: ReadonlyMap<string, LineAt>): BridgeNote[] {
+  const checksums = new Map(
+    loaded.notes.flatMap(({ path, lines: [line] }) => (line ? [[path, line.loc.checksum]] : [])),
+  );
+  return [...web.titles].map(([path, title]) => {
+    const { record } = ends.get(path) ?? {};
+    return record
+      ? { title, loc: record.loc, provenance: record.provenance, written: record.written ?? '' }
+      : {
+          title,
+          provenance: null,
+          // A note that was not read is itself, and no copy of another.
+          loc: { vault: web.vault, note: path, checksum: checksums.get(path) ?? `unread:${path}` },
+        };
+  });
+}
+
+async function pairsOf(
+  api: ApiClient,
+  loaded: Loaded,
+  web: Web,
+  fit: Fit,
+  ask: Ask,
+): Promise<Pair[]> {
+  const lines = linesOf(loaded);
+  const starts = lines.filter(fit.recent).sort(newestFirst);
+  const olds = new Map<string, LineAt>();
+  for (const at of lines.filter(fit.old).sort(newestFirst)) {
+    if (!olds.has(at.note)) olds.set(at.note, at);
+  }
+  if (starts.length === 0 || olds.size === 0) return [];
+  // What was written after the day neither joins nor parts two notes in its view.
+  const later = new Set(
+    lines
+      .filter(({ record }) => (daysOf(record.written ?? '')?.first ?? '') > ask.day)
+      .map((at) => keyOf(at.note, at.id)),
+  );
+  const graphLinks = web.edges.flatMap(linkOf);
+  // A note the person left out is a neighbour like any other, and no step of a route.
+  const open = web.edges.filter(
+    ({ from, to }) =>
+      !isHidden(web, from.note, ask.leftOut) &&
+      (to.note === undefined || !isHidden(web, to.note, ask.leftOut)),
+  );
+  const pairs: Pair[] = [];
+  for (const note of [...new Set(starts.map((at) => at.note))].slice(0, STARTS)) {
+    if (isHidden(web, note, ask.leftOut)) continue;
+    const all = await linksOf(api, web.vault, note, 'both', ask.signal);
+    // Without all its links nobody can say that a pair has no direct one.
+    if (!all) continue;
+    const links = all.filter(({ from }) => !later.has(keyOf(from.note, from.line_id)));
+    for (const start of starts.filter((at) => at.note === note)) {
+      // Only what this very line cites or names leads on from its note.
+      const own = links.filter(
+        ({ from, to, name }) =>
+          from.note === note &&
+          from.line_id === start.id &&
+          ROUTE(name) &&
+          !isHidden(web, to.note, ask.leftOut),
+      );
+      if (own.length === 0) continue;
+      const input: BridgeInput = {
+        focus: { vault: web.vault, note },
+        visible: notesOf(web, loaded, new Map([...olds, [note, start]])),
+        edges: [
+          ...own.map(edgeOf),
+          ...open.filter(
+            ({ from, to, name }) => from.note !== note && to.note !== note && ROUTE(name),
+          ),
+        ],
+        links: [...links, ...graphLinks],
+      };
+      for (const bridge of rankBridges(input).bridges) {
+        if (bridge.established && bridge.score.total >= GOOD) pairs.push({ bridge, start, input });
+      }
+    }
+  }
+  return pairs.sort(
+    (a, b) =>
+      b.bridge.score.total - a.bridge.score.total ||
+      newestFirst(a.start, b.start) ||
+      a.bridge.older.written.localeCompare(b.bridge.older.written) ||
+      (a.bridge.older.loc.note < b.bridge.older.loc.note ? -1 : 1),
+  );
+}
+
+// ---- the last look ----
+
+/** A link of the route with the line that carries it. */
+interface Step {
+  edge: GraphEdge;
+  carrier: LineAt;
+}
+
+function passageOf(vault: string, at: LineAt): Passage {
+  const { note, title, id, record, raw } = at;
+  const words = parseLine(raw).body;
+  return { vault, note, title, line: id, words, written: record.written ?? '', record };
+}
+
+function journeyEdge(web: Web, { edge, carrier }: Step): JourneyEdge {
+  const place = (note: string): NotePlace => ({
+    vault: web.vault,
+    note,
+    title: web.titles.get(note) ?? '',
+  });
+  const { record, title, raw } = carrier;
+  const provenance: Provenance = record.provenance;
+  return {
+    kind: edge.kind,
+    ...(edge.name === undefined ? {} : { name: edge.name }),
+    from: place(edge.from.note),
+    to: place(edge.to.note ?? ''),
+    provenance,
+    evidence: [{ loc: record.loc, title, quote: parseLine(raw).body }],
+  };
+}
+
+/** The vault for the small map: without what the person left out. */
+function vaultOf(web: Web, leftOut: LeftOut): LoadedVault {
+  const shown = ({ path }: { path: string }) => !isHidden(web, path, leftOut);
+  return {
+    id: web.vault,
+    folders: [...web.folders].map(([path, notes]) => ({ path, notes: notes.filter(shown) })),
+    sources: web.sources.filter(shown),
+    edges: [],
+  };
+}
+
+async function look(
+  api: ApiClient,
+  loaded: Loaded,
+  web: Web,
+  fit: Fit,
+  { bridge, start, input }: Pair,
+  ask: Ask,
+): Promise<Connection | undefined> {
+  const { established, older } = bridge;
+  if (!established) return undefined;
+  const { signal, day, leftOut } = ask;
+  const lines = new Map(linesOf(loaded).map((at) => [keyOf(at.note, at.id), at]));
+  const via = established.via.note;
+  const target = older.loc.note;
+  const chain = established.kind === 'chain';
+
+  // Which lines hold the second link: of the older note, that cite what this one cites; or
+  // of the note between, that lead to the older one.
+  const links = (await linksOf(api, web.vault, via, chain ? 'out' : 'in', signal))?.filter(
+    ({ from, to, name }) => (chain ? to : from).note === target && ROUTE(name),
+  );
+  if (!links) return undefined;
+  const carriers = links
+    .flatMap((link) => {
+      const at = lines.get(keyOf(link.from.note, link.from.line_id));
+      return at ? [{ at, link }] : [];
+    })
+    .sort((a, b) => newestFirst(a.at, b.at));
+
+  const ends = [...lines.values()].filter(
+    (at) => at.note === target && fit.old(at) && !alike(at, start),
+  );
+  let end: LineAt | undefined;
+  let carrier: LineAt | undefined;
+  if (chain) {
+    const held = carriers.find(
+      ({ at }) => knownBy(at.record, day) && holds(at, day) && !isLeftOut(at, leftOut),
+    );
+    // A link to one line of the note is about that line, whatever else the note has.
+    const named = held?.link.to.line_id;
+    end = ends.filter((at) => named === undefined || at.id === named).sort(newestFirst)[0];
+    carrier = held?.at;
+  } else {
+    end = carriers.find(({ at }) => ends.includes(at))?.at;
+    carrier = end;
+  }
+  if (!end || !carrier) return undefined;
+
+  // From here on, what the server says of them now.
+  const now = await Promise.all([start, end, carrier].map((at) => readAgain(api, web, at, signal)));
+  const [current, old, between] = now;
+  if (!current || !old || !between) return undefined;
+  if (!fit.recent(current) || !fit.old(old)) return undefined;
+  if (
+    chain &&
+    (isSuperseded(between.record) || !holds(between, day) || isLeftOut(between, leftOut))
+  )
+    return undefined;
+
+  // Ranked once more, by the lines that were chosen: the reason names their days.
+  const chosen = (at: LineAt): BridgeNote => ({
+    title: at.title,
+    loc: at.record.loc,
+    provenance: at.record.provenance,
+    written: at.record.written ?? '',
+  });
+  const final = rankBridges({
+    ...input,
+    visible: input.visible.map((note) =>
+      note.loc.note === current.note
+        ? chosen(current)
+        : note.loc.note === old.note
+          ? chosen(old)
+          : note,
+    ),
+  }).bridges.find(({ older: { loc } }) => loc.note === old.note);
+  const path = final?.established;
+  if (!path || final.score.total < GOOD || path.via.note !== via) return undefined;
+
+  const [first, second] = path.edges;
+  const steps: Step[] = [
+    { edge: first, carrier: current },
+    { edge: second, carrier: between },
+  ];
+  const [a, b] = [passageOf(web.vault, current), passageOf(web.vault, old)];
+  const { whyNow: reason, uncertainty } = final.inference;
+  const dated = (passage: Passage) => ({
+    loc: passage.record.loc,
+    title: passage.title,
+    date: passage.written,
+    dateOf: 'written' as const,
+    text: passage.words,
+  });
+  return {
+    current: a,
+    older: b,
+    via: { note: via, title: web.titles.get(via) ?? '', cited: !chain },
+    reason,
+    uncertainty,
+    daysApart: daysBetween(b.written, a.written),
+    score: final.score.total,
+    vault: vaultOf(web, leftOut),
+    checksums: new Map(
+      [current, old, between].map((at) => [noteKey(web.vault, at.note), at.record.loc.checksum]),
+    ),
+    suggestion: {
+      id: JSON.stringify([web.vault, a.note, a.line, b.note, b.line]),
+      from: dated(a),
+      to: dated(b),
+      edges: steps.map((step) => journeyEdge(web, step)),
+      explanation: reason,
+      uncertainty: { level: chain ? 'high' : 'medium', reason: uncertainty },
+    },
+  };
+}
+
+/**
+ * The best connection of a reading that still stands, or undefined: most often there is
+ * none, and nothing takes its place. Rejects when a call fails or is aborted.
+ */
+export async function findConnection(
+  api: ApiClient,
+  loaded: Loaded,
+  ask: Ask,
+): Promise<Connection | undefined> {
+  const fit = fitsOf(loaded, ask);
+  const lines = linesOf(loaded);
+  // Without both ends in the reading there is nothing to ask the server for.
+  if (!lines.some(fit.recent) || !lines.some(fit.old)) return undefined;
+  const web = await listWeb(api, loaded.scope.vault, ask);
+  if (!web) return undefined;
+  for (const pair of (await pairsOf(api, loaded, web, fit, ask)).slice(0, TRIES)) {
+    const connection = await look(api, loaded, web, fit, pair, ask);
+    if (connection) return connection;
+  }
+  return undefined;
+}
