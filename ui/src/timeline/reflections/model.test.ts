@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ObsLine, ReadResult } from '../../api/generated';
+import type { NoteLoc, ObsLine, ReadResult } from '../../api/generated';
 import { ORCHARD_READS, ORCHARD_TODAY } from './example/orchard';
 import { reflect, verdictOf, type Entry } from './model';
 import { TODAY, VAULT, made, noteLoc, text, type Made } from './testing';
@@ -244,6 +244,12 @@ describe('changes of position', () => {
     expect(of([before, after(), over]).changes[0]?.disputes).toEqual([]);
   });
 
+  it('keeps the objections to a replacement that is withheld', () => {
+    const objection = { id: C, text: text(`[contradiction] No ${at(B)}`, '2026-02-10') };
+    const [item] = of([before, after('#inferred'), objection]).withheld;
+    expect(item?.disputes.map((d) => [d.against, ...ids([d.entry])])).toEqual([['after', C]]);
+  });
+
   it('finds an objection by the line the server resolved when the name says nothing here', () => {
     const objection = {
       id: C,
@@ -367,6 +373,32 @@ describe('predictions', () => {
     expect(of([prediction, replaced]).open).toMatchObject([
       { why: 'none-qualifies', aside: [{ why: 'replaced' }] },
     ]);
+  });
+
+  it('says that a correction was not read, on whatever branch and card it is missing', () => {
+    const unreadBy = (...locs: NoteLoc[]) => ({
+      ...outcome('fulfilled: rain'),
+      record: { superseded_by: locs },
+    });
+    const [here, there] = [noteLoc('yard.md', C, 5), noteLoc('other.md', D, 3)];
+    const guess = {
+      id: C,
+      text: text(`[supersedes] not fulfilled: x, replaces ${at(B)}`, '2026-07-05', '#inferred'),
+    };
+    expect(of([prediction, unreadBy(here, there), guess]).open).toMatchObject([{ unread: true }]);
+    expect(of([prediction, unreadBy(here), guess]).open).toMatchObject([{ unread: false }]);
+    const second = { ...outcome('fulfilled: rain'), id: 'eeeeeeeeeeee' };
+    expect(of([prediction, unreadBy(here, there), guess, second]).predictions).toMatchObject([
+      { result: 'fulfilled', unread: true },
+    ]);
+    // One of two corrections was replaced in turn, by a line that was not read.
+    const fix = (id: string, verdict: string): Made => ({
+      id,
+      text: text(`[supersedes] ${verdict}: x, replaces ${at(B)}`, '2026-07-05'),
+    });
+    const lost = { ...fix(D, 'unclear'), record: { superseded_by: [there] } };
+    const twice = [prediction, outcome('fulfilled: rain'), fix(C, 'not fulfilled'), lost];
+    expect(of(twice).predictions).toMatchObject([{ result: 'not', unread: true }]);
   });
 
   it('keeps an outcome that does not count beside one that does', () => {

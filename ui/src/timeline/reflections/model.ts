@@ -85,6 +85,7 @@ export interface Withheld {
   /** Missing when the replacement was not read. */
   after: Entry | undefined;
   why: WithheldWhy;
+  disputes: Dispute[];
 }
 
 /** What an outcome line itself says came of a prediction. */
@@ -112,7 +113,7 @@ export interface PredictionCard {
   outcomes: Outcome[];
   /** The one verdict given; `disagree` when two differ, null when none is given. */
   result: Verdict | 'disagree' | null;
-  /** A line that replaces an outcome shown, or one it stands for, was not read. */
+  /** A line that replaces a recorded outcome, counted or not, was not read. */
   unread: boolean;
   /** Outcome lines that are not counted. */
   aside: Aside[];
@@ -141,6 +142,8 @@ export interface OpenPrediction {
   period: Period;
   /** `undated`: nothing says when it was made, so no outcome can be held against it. */
   why: 'no-outcome' | 'none-qualifies' | 'undated';
+  /** As for a prediction with an outcome. */
+  unread: boolean;
   aside: Aside[];
   disputes: Dispute[];
 }
@@ -453,14 +456,16 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
       if (!after) {
         // One card for all of them: there is nothing to tell them apart by.
         if (!withheld.some((w) => w.before === before && w.why === 'unread')) {
-          withheld.push({ key, before, after, why: 'unread' });
+          const disputes = disputesOf(before, 'before');
+          withheld.push({ key, before, after, why: 'unread', disputes });
         }
         continue;
       }
       replaced.set(after.key, [...(replaced.get(after.key) ?? []), before]);
       const why = whyWithheld(before, after);
+      const disputes = [...disputesOf(before, 'before'), ...disputesOf(after, 'after')];
       if (why) {
-        withheld.push({ key, before, after, why });
+        withheld.push({ key, before, after, why, disputes });
         continue;
       }
       changes.push({
@@ -469,7 +474,7 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
         before,
         after,
         afterLoc,
-        disputes: [...disputesOf(before, 'before'), ...disputesOf(after, 'after')],
+        disputes,
         rivals: locs.length - 1,
       });
     }
@@ -495,6 +500,20 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
     });
   };
 
+  /** Whether a line that replaces one of `entries`, at any remove, was not read. */
+  const hasUnread = (entries: readonly Entry[]): boolean => {
+    const met = new Set(entries);
+    // The set grows while it is walked, so each line reached is looked at once.
+    for (const entry of met) {
+      for (const loc of replacements(entry)) {
+        const by = byKey.get(keyOf(loc));
+        if (!by) return true;
+        if (by.standing.state !== 'later') met.add(by);
+      }
+    }
+    return false;
+  };
+
   const about = new Map<string, Entry[]>();
   const unlinked: Entry[] = [];
   for (const entry of all) {
@@ -513,7 +532,7 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
     const made = madeOn(prediction);
     const period = periodOf(prediction);
     const outcomes = new Map<string, Outcome>();
-    let unread = false;
+    const unread = hasUnread(told);
     const aside: Aside[] = [];
     const disputes = disputesOf(prediction, 'prediction');
     for (const first of told) {
@@ -525,7 +544,6 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
         if (why && !aside.some((a) => a.entry === entry)) aside.push({ entry, why });
         if (!made || !day || why) continue;
         for (const line of trail) {
-          unread ||= replacements(line).some((loc) => !byKey.has(keyOf(loc)));
           for (const dispute of disputesOf(line, 'outcome')) {
             const { entry: by } = dispute;
             if (disputes.some((d) => d.entry === by && d.against === 'outcome')) continue;
@@ -544,7 +562,7 @@ export function reflect({ reads, today }: ReflectionInput): Reflections {
     }
     if (outcomes.size === 0) {
       const why = !made ? 'undated' : told.length > 0 ? 'none-qualifies' : 'no-outcome';
-      open.push({ key, prediction, period, why, aside, disputes });
+      open.push({ key, prediction, period, why, unread, aside, disputes });
       continue;
     }
     const list = [...outcomes.values()];

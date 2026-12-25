@@ -405,7 +405,7 @@ function resultText({ result, disputes }: PredictionCard): string {
       : result === 'disagree'
         ? 'the recorded outcomes disagree'
         : VERDICT[result];
-  return `Prediction: ${said}${disputes.length > 0 ? ', and disputed' : ''}`;
+  return `Prediction: ${said}${disputes.length > 0 ? ' (disputed)' : ''}`;
 }
 
 /** An outcome written down on a later day than it was observed. */
@@ -416,7 +416,12 @@ function learnedText({ entry: { line } }: Outcome): string | null {
   return `It was written down ${days === undefined ? 'later than' : `${dayCount(days)} after`} it was observed.`;
 }
 
-function OutcomeLine({ outcome }: { outcome: Outcome }) {
+function earlyText(period: Period): string {
+  const open = typeof period !== 'string' && period.to === undefined;
+  return `It is dated before the period that the prediction names ${open ? 'had started' : 'was over'}.`;
+}
+
+function OutcomeLine({ outcome, period }: { outcome: Outcome; period: Period }) {
   const { entry, verdict } = outcome;
   return (
     <Line entry={entry} label="Outcome">
@@ -424,7 +429,7 @@ function OutcomeLine({ outcome }: { outcome: Outcome }) {
         notes={[
           verdict === null && 'It gives no verdict: read it beside the prediction.',
           learnedText(outcome),
-          outcome.early && 'It is dated before the period that the prediction names was over.',
+          outcome.early && earlyText(period),
           outcome.orderUnclear &&
             'The dates do not show that the prediction was made before this outcome.',
           outcome.hindsight &&
@@ -460,6 +465,9 @@ function Asides({ aside }: { aside: readonly Aside[] }) {
   ));
 }
 
+const UNREAD =
+  'A line that replaces a recorded outcome was not read, so something else may stand now.';
+
 function vagueText(period: Period): string | null {
   return period === 'none'
     ? 'The prediction names no period, so when to judge it is a matter of reading.'
@@ -479,13 +487,12 @@ function Prediction({ card }: { card: PredictionCard }) {
       <div className={PAIR}>
         <Line entry={prediction} label="Prediction" period={period} />
         {card.outcomes.map((outcome) => (
-          <OutcomeLine key={outcome.entry.key} outcome={outcome} />
+          <OutcomeLine key={outcome.entry.key} outcome={outcome} period={period} />
         ))}
       </div>
       <Notes
         notes={[
-          card.unread &&
-            'A line that replaces a recorded outcome was not read, so something else may stand now.',
+          card.unread && UNREAD,
           verdicts && 'The verdict is the one the outcome line gives. Nothing here judges it.',
           vagueText(period),
           revisedText(prediction),
@@ -522,6 +529,7 @@ function Open({ card, today }: { card: OpenPrediction; today: string }) {
       <Notes
         notes={[
           whyOpen(card, today),
+          card.unread && UNREAD,
           vagueText(period),
           revisedText(prediction),
           missingText(prediction, 'The prediction'),
@@ -569,6 +577,7 @@ function WithheldChange({ item }: { item: Withheld }) {
         {after ? <Line entry={after} label="After" /> : null}
       </div>
       <Notes notes={[withheldText(item)]} />
+      <Disputes disputes={item.disputes} />
     </Card>
   );
 }

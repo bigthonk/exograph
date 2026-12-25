@@ -300,6 +300,23 @@ describe('the words of a card', () => {
     card(/recorded as not fulfilled/).getByText(/^A line that replaces a recorded outcome was not/);
   });
 
+  it('titles a prediction whose outcomes disagree and are disputed, and one judged too soon', () => {
+    const told = (id: string, body: string) => ({
+      id,
+      text: text(`${body} [[yard#^${A}]]`, '2026-07-02'),
+    });
+    showLines([
+      { id: A, text: text('[prediction] @effective:2026-09-01 Rain', '2026-03-01') },
+      told(B, '[outcome] fulfilled: x, for'),
+      told(C, '[outcome] not fulfilled: x, for'),
+      told('dddddddddddd', '[contradiction] No'),
+    ]);
+    const both = card(/^Prediction: the recorded outcomes disagree \(disputed\): Rain$/);
+    expect(
+      both.getAllByText('It is dated before the period that the prediction names had started.'),
+    ).toHaveLength(2);
+  });
+
   it('says that an outcome does not hold yet', () => {
     showLines([
       { id: A, text: text('[prediction] Rain', '2026-03-01') },
