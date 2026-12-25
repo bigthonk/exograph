@@ -34,6 +34,8 @@ export interface Circle {
 interface Recording {
   /** When the page was given an event stream. */
   streams: number[];
+  /** All that the event streams said, fields and comments the page does not read included. */
+  raw: string;
   frames: Frame[];
   pulses: Circle[];
   growth: Array<{ at: number; text: string }>;
@@ -52,6 +54,7 @@ interface RecordedWindow {
 function record() {
   const recording: Recording = {
     streams: [],
+    raw: '',
     frames: [],
     pulses: [],
     growth: [],
@@ -94,7 +97,9 @@ function record() {
     let rest = '';
     const tap = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
       transform(chunk, controller) {
-        const blocks = (rest + decoder.decode(chunk, { stream: true })).split('\n\n');
+        const text = decoder.decode(chunk, { stream: true });
+        recording.raw += text;
+        const blocks = (rest + text).split('\n\n');
         rest = blocks.pop() ?? '';
         for (const block of blocks) {
           const field = (name: string) =>
@@ -124,16 +129,28 @@ function record() {
    * Paints, and tells how many pixels of each box (in the canvas's own pixels) that changed for
    * good: they differ from before, and nothing painted over them by the end of the frame. The
    * map paints every frame from nothing, so what changes none is not seen: it is clear, clipped,
-   * covered, without a size, outside the view, or on a canvas that is not shown.
+   * covered, without a size, or outside the view. Nor is anything on a canvas that is not shown.
    */
   type Box = [left: number, top: number, width: number, height: number];
+  /** Whether the page shows the canvas: a hidden or see-through one holds the same pixels. */
+  const displayed = (canvas: HTMLCanvasElement) => {
+    if (!canvas.checkVisibility({ visibilityProperty: true })) return false;
+    let opacity = 1;
+    for (let el: Element | null = canvas; el; el = el.parentElement) {
+      const { opacity: own, filter } = getComputedStyle(el);
+      const filtered = /opacity\(([\d.]+)(%?)\)/.exec(filter);
+      opacity *= Number(own) * (filtered ? Number(filtered[1]) / (filtered[2] ? 100 : 1) : 1);
+    }
+    return opacity > 0.1;
+  };
   const paint = (
     context: CanvasRenderingContext2D,
     boxes: Box[],
     stroke: () => void,
     tell: (changed: number[]) => void,
   ) => {
-    if (!context.canvas.isConnected) {
+    const { canvas } = context;
+    if (!displayed(canvas)) {
       stroke();
       return;
     }
@@ -146,6 +163,7 @@ function record() {
     const after = read();
     // The map paints a frame in one go, so this runs when all of it is there.
     queueMicrotask(() => {
+      if (!displayed(canvas)) return;
       tell(
         read().map((end, box) => {
           let changed = 0;
@@ -265,6 +283,7 @@ export class Recorder {
       if (!all) throw new Error('this page is not recorded');
       return {
         streams: all.streams.filter((at) => at >= from),
+        raw: all.raw,
         frames: all.frames.filter(({ at }) => at >= from),
         pulses: all.pulses.filter(({ at }) => at >= from),
         growth: all.growth.filter(({ at }) => at >= from),

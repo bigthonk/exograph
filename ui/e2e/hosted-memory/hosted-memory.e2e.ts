@@ -15,16 +15,18 @@ import {
   SHOWN,
   SOURCE,
   VAULT,
+  type RecordedCall,
   type Views,
   type Written,
   appendSteps,
+  assistantsRow,
   atRest,
   openDrawer,
   readingsOver,
   tree,
   writes,
 } from './fixture.ts';
-import type { Circle, Recorder } from './recorder.ts';
+import { type Circle, Recorder } from './recorder.ts';
 
 /** A new note, linked to one that is there and citing a source. */
 const LINKED = {
@@ -51,6 +53,7 @@ const LINE = {
   unsourced: 'planning call',
 };
 const LINE_ROW = `${EXISTING.title}, 2 lines, ${VAULT}`;
+const THIRD_ROW = `${EXISTING.title}, 3 lines, ${VAULT}`;
 
 /** The different places of some circles on the map. */
 function places(circles: Circle[]): string[] {
@@ -141,10 +144,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
 
       // Activity: who wrote it, for whom, where, and the line. The rows that were there stay.
       await expect(writes(views.activity.page)).toHaveCount(3);
-      const row = views.activity.page.getByRole('article', {
-        name: `${AGENT} wrote to ${LINKED.note}`,
-      });
-      await expect(row).toContainText('for alice');
+      const row = await assistantsRow(views.activity.page, LINKED.note);
       await expect(row).toContainText(VAULT);
       await expect(row).toContainText(LINKED_TEXT);
       // It is the author the vault's own files name, through the credential, not the client.
@@ -168,7 +168,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       const map = tree(views.atlas.page);
       await expect(map.getByRole('treeitem', { name: `${VAULT}, 3 notes` })).toBeVisible();
       const { growth } = await views.atlas.read(first.sentAt);
-      expect(growth[0]?.text).toContain(AGENT);
+      expect(growth[0]?.text.split('·')[0]?.trim()).toBe(AGENT);
       expect(growth[0]?.text).toContain('+1 note');
       expect(growth[0]?.text).toMatch(/\+\d+ links?/);
       await map.getByRole('treeitem', { name: LINKED_ROW }).click();
@@ -182,8 +182,9 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         `Cites a source. relates_to ${EXISTING.title}.`,
       );
       await expect(writes(views.activity.page)).toHaveCount(3);
-      await expect(row).toContainText('for alice');
-      await expect(row).toContainText(LINKED_TEXT);
+      await expect(await assistantsRow(views.activity.page, LINKED.note)).toContainText(
+        LINKED_TEXT,
+      );
       // The canvas shows the note by name with its growth over: the note itself, and not only
       // the animation of its coming.
       const painted = Date.now();
@@ -225,23 +226,17 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       expect(verdict(await arrived(views, written, line))).toBe('arrived');
 
       await expect(writes(activity.page)).toHaveCount(3);
-      const row = activity.page.getByRole('article', {
-        name: `${AGENT} wrote to ${EXISTING.note}`,
-      });
-      await expect(row).toContainText('for alice');
-      await expect(row).toContainText(LINE.text);
-      const { pulses, growth } = await atlas.read(written.sentAt);
-      expect(places(pulses)).toHaveLength(1);
-      await expect(other).toHaveAttribute('aria-selected', 'true');
-      // No note and no link came with it, and the map does not say that one did.
-      expect(growth).toEqual([]);
+      await expect(await assistantsRow(activity.page, EXISTING.note)).toContainText(LINE.text);
       await expect(map.getByRole('treeitem', { name: `${VAULT}, 2 notes` })).toBeVisible();
       // The line is there to stay: every reading that follows the write is over.
       await readingsOver(memory, views);
+      const { pulses, growth } = await atlas.read(written.sentAt);
+      expect(places(pulses)).toHaveLength(1);
+      // No note and no link came with it, and the map does not say that one did.
+      expect(growth).toEqual([]);
       await expect(note).toHaveAccessibleName(LINE_ROW);
       await expect(writes(activity.page)).toHaveCount(3);
-      await expect(row).toContainText('for alice');
-      await expect(row).toContainText(LINE.text);
+      await expect(await assistantsRow(activity.page, EXISTING.note)).toContainText(LINE.text);
       // The pulse was round the note the line joined: that is what the map has at its centre.
       await expect(other).toHaveAttribute('aria-selected', 'true');
       await atlas.click(pulses[0]);
@@ -292,11 +287,35 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         observations: [LINE],
       });
       expect(verdict(await arrived(views, second, line))).toBe('animation missing');
-      // The event did come; a pulse would have been painted well within this second.
+      // The event did come, and nothing moves for it to the end of the readings that follow it.
       expect(await deliveredAt(atlas, second)).not.toBeNull();
-      await atlas.page.waitForTimeout(1000);
+      await readingsOver(memory, views);
       const after = await atlas.read(second.sentAt);
       expect([after.pulses, after.growth]).toEqual([[], []]);
+
+      // Nor is a pulse seen on a map that is see-through while it is painted, though the canvas
+      // holds it.
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      const checksum = await memory.checksum(EXISTING.note);
+      await atRest(memory, atlas);
+      const clear = async (opacity: string) => {
+        await atlas.page.locator('canvas').evaluate((canvas, value) => {
+          canvas.style.opacity = value;
+        }, opacity);
+      };
+      const more = { text: 'The larkfeather quote came in writing', row: THIRD_ROW };
+      await watchFor(views, more);
+      await clear('0');
+      const third = await memory.append({
+        note: EXISTING.note,
+        expected_checksum: checksum,
+        observations: [{ ...LINE, text: more.text }],
+      });
+      expect(verdict(await arrived(views, third, more))).toBe('animation missing');
+      await atRest(memory, atlas);
+      await clear('');
+      expect((await atlas.read(third.sentAt)).pulses).toEqual([]);
       views.stayed();
     });
   });
@@ -366,8 +385,9 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       expect(await (await history).text()).toContain(written.lines[0]);
       await expect(lost(atlas.page)).toBeHidden(SHOWN);
 
-      // Once in every place it shows, painted once, and written once.
-      await atlas.page.waitForTimeout(1000);
+      // Once in every place it shows, painted once, and written once. That holds to the end of
+      // the readings that follow a write, for one of them might paint it again.
+      await readingsOver(memory, views);
       const repeats = await atlas.read(again);
       expect([repeats.pulses, repeats.growth]).toEqual([[], []]);
       await expect(appendSteps(atlas.page)).toHaveCount(1);
@@ -377,9 +397,9 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       expect(await memory.activity()).toHaveLength(3);
 
       // The stream that Try again opened is live: it carries the next write, which no reading
-      // still due from the first one could have shown.
+      // still due from the first one could have shown. The assistant's own reading has a pulse.
       const expected_checksum = await memory.checksum(EXISTING.note);
-      await readingsOver(memory, views);
+      await atRest(memory, atlas);
       const line = { text: LINE.text, row: LINE_ROW };
       await watchFor(views, line);
       const next = await memory.append({
@@ -543,9 +563,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         );
         await look();
         await expect(writes(bob.activity.page)).toHaveCount(2);
-        const row = bob.activity.page.getByRole('article', {
-          name: `${AGENT} wrote to handbook/train-times.md`,
-        });
+        const row = await assistantsRow(bob.activity.page, 'handbook/train-times.md');
         await expect(row).toContainText(text);
         const map = tree(bob.atlas.page);
         await expect(map.getByRole('treeitem', { name: 'org, 4 notes' })).toBeVisible();
@@ -561,12 +579,22 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         };
         const linkedPage = await bobs.newPage();
         const byLink = recordApi(linkedPage);
+        memory.account(linkedPage);
+        const linkedMap = await Recorder.on(linkedPage);
+        const stream = linkedPage.waitForResponse(
+          (response) => new URL(response.url()).pathname === '/api/events',
+        );
         const query = new URLSearchParams({ vault: VAULT, note: LINKED.note });
         await open(linkedPage, memory.bob, `/atlas?${query.toString()}`);
         await expect(tree(linkedPage).getByRole('treeitem', { name: /^org, / })).toBeVisible();
+        // Whatever its stream was answered is among the routes, which `run` judges.
+        await stream;
         // This page may repeat the address he gave it, and nothing else.
         nowhere(await linkedPage.locator('body').innerText(), 'the page of a link', secrets);
         for (const { url, body } of await byLink.answers()) nowhere(body, url, secrets);
+        const drawn = await linkedMap.read();
+        nowhere(Object.keys(drawn.words).join('\n'), 'the canvas of a link', secrets);
+        nowhere(drawn.raw, 'the stream of a link', secrets);
         for (const { page } of [bob.activity, bob.atlas])
           nowhere(await page.locator('body').innerText(), page.url());
         const { words, pulses } = await bob.atlas.read();
@@ -575,7 +603,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         const received = (await Promise.all(answers.map((each) => each.answers()))).flat();
         expect(received.map(({ body }) => body).join('\n')).toContain(text);
         for (const { url, body } of received) nowhere(body, url);
-        nowhere(JSON.stringify(await memory.activity(memory.bob)), 'his activity');
+        nowhere(JSON.stringify(await memory.answer('activity', memory.bob)), 'his activity');
         for (const route of ['activity', 'graph']) {
           const { status, body } = await memory.get(route, {
             person: memory.bob,
@@ -590,13 +618,17 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         // were open all the while: the next thing they carry is his own assistant's call.
         expect(pulses).toEqual([]);
         const search = { query: 'ledgerword', scope: ['notes'] };
-        expect(answered(await (await memory.bobsAgent()).call('search', search))).toBe(true);
+        const found = await (await memory.bobsAgent()).call('search', search);
+        expect(answered(found)).toBe(true);
+        nowhere(JSON.stringify(found), 'the answer to his assistant');
         for (const view of [bob.activity, bob.atlas]) {
           await expect.poll(async () => (await view.read()).frames.length, SHOWN).toBe(1);
-          const { frames, streams } = await view.read();
+          const { frames, streams, raw } = await view.read();
           expect(streams, 'the stream was opened once').toHaveLength(1);
           const [frame] = frames;
-          nowhere(JSON.stringify(frames), 'his live event');
+          expect(raw).toContain(frame?.data);
+          nowhere(raw, 'his live stream');
+          expect(raw).not.toContain('alice-assistant');
           expect(JSON.parse(frame?.data ?? '')).toMatchObject({
             tool: 'search',
             chain: ['agent:bob-assistant'],
@@ -604,15 +636,21 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         }
         // Nor is either in the history his trace loads, with his own calls or without. Alice's
         // has both.
-        const appends = (calls: Array<{ tool: string }>) =>
+        const appends = (calls: RecordedCall[]) =>
           calls.filter(({ tool }) => tool === 'note_append').length;
         expect(appends(await memory.calls())).toBe(2);
         for (const own of [true, false]) {
-          const calls = await memory.calls(memory.bob, own);
-          expect(appends(calls)).toBe(0);
-          expect(JSON.stringify(calls)).toContain('agent:bob-assistant');
-          nowhere(JSON.stringify(calls), 'his trace');
-          expect(JSON.stringify(calls)).not.toContain('alice-assistant');
+          const body = await memory.answer('trace', memory.bob, {
+            ...(own && { own: '1' }),
+            limit: '1000',
+          });
+          // The whole answer, and not only the calls it lists.
+          const said = JSON.stringify(body);
+          nowhere(said, 'his trace');
+          expect(said).not.toContain('alice-assistant');
+          const { events } = body as { events: RecordedCall[] };
+          expect(appends(events)).toBe(0);
+          expect(JSON.stringify(events)).toContain('agent:bob-assistant');
         }
         alice.stayed();
         bob.stayed();

@@ -75,6 +75,11 @@ export interface ActivityWrite {
   lines: Array<{ line_id: string; text: string }>;
 }
 
+export interface RecordedCall {
+  seq: number;
+  tool: string;
+}
+
 /** A person's two open views. Neither may be loaded again while a journey watches it. */
 export interface Views {
   activity: Recorder;
@@ -252,11 +257,16 @@ export class HostedMemory {
     return loc.checksum;
   }
 
+  /** The whole answer of `GET /api/<route>`, which has to be a good one. */
+  async answer(route: string, person: UiServer, query: Record<string, string> = {}) {
+    const { status, body } = await this.get(route, { person, query });
+    expect(status, `GET /api/${route}: ${JSON.stringify(body)}`).toBe(200);
+    return body;
+  }
+
   /** The writes `GET /api/activity` lists for a person, newest first. */
   async activity(person = this.alice): Promise<ActivityWrite[]> {
-    const { status, body } = await this.get('activity', { person });
-    expect(status, `GET /api/activity: ${JSON.stringify(body)}`).toBe(200);
-    return (body as { writes: ActivityWrite[] }).writes;
+    return ((await this.answer('activity', person)) as { writes: ActivityWrite[] }).writes;
   }
 
   /** Every kind of `/api` answer the views and the readers here got: route, status, error code. */
@@ -264,12 +274,27 @@ export class HostedMemory {
     return [...new Set(await Promise.all(this.routes))].sort();
   }
 
-  /** Every call the server recorded that `person` may see, newest first; with `own`, theirs too. */
-  async calls(person = this.alice, own = true): Promise<Array<{ seq: number; tool: string }>> {
-    const query = { ...(own && { own: '1' }), limit: '1000' };
-    const { status, body } = await this.get('trace', { person, query });
-    expect(status, `GET /api/trace: ${JSON.stringify(body)}`).toBe(200);
-    return (body as { events: Array<{ seq: number; tool: string }> }).events;
+  /** Every call the server recorded that alice may see, her own included, newest first. */
+  async calls(): Promise<RecordedCall[]> {
+    const body = await this.answer('trace', this.alice, { own: '1', limit: '1000' });
+    return (body as { events: RecordedCall[] }).events;
+  }
+
+  /** Puts every `/api` answer that `page` gets from now on among the `answers`. */
+  account(page: Page): void {
+    page.on('response', (response) => {
+      const { pathname } = new URL(response.url());
+      if (!pathname.startsWith('/api/')) return;
+      const route = `${response.request().method()} ${pathname} ${response.status()}`;
+      this.routes.push(
+        response.ok()
+          ? Promise.resolve(route)
+          : response.json().then(
+              (body: Refusal) => `${route} ${refusal(response.status(), body)}`,
+              () => `${route} ${refusal(response.status())}`,
+            ),
+      );
+    });
   }
 
   /** Alice, in a browser at the far end of the wire. */
@@ -307,19 +332,7 @@ export class HostedMemory {
         if (underWay.delete(request)) last = Date.now();
         if (at !== undefined && pathOf(request) === route) readings.push(at);
       });
-      page.on('response', (response) => {
-        const { pathname } = new URL(response.url());
-        if (!pathname.startsWith('/api/')) return;
-        const route = `${response.request().method()} ${pathname} ${response.status()}`;
-        this.routes.push(
-          response.ok()
-            ? Promise.resolve(route)
-            : response.json().then(
-                (body: Refusal) => `${route} ${refusal(response.status(), body)}`,
-                () => `${route} ${refusal(response.status())}`,
-              ),
-        );
-      });
+      this.account(page);
       const recorder = await Recorder.on(page);
       await open(page, person, path);
       read.push(async () => {
@@ -386,6 +399,20 @@ export function tree(page: Page) {
 /** The rows of Activity. */
 export function writes(page: Page) {
   return page.getByRole('list', { name: 'Agent writes' }).getByRole('article');
+}
+
+/**
+ * Activity's row of the assistant's write to `note`. It names the assistant and the person it
+ * wrote for, and nobody else: each as a whole name, where a longer one would hold it as well.
+ */
+export async function assistantsRow(page: Page, note: string) {
+  const row = page.getByRole('article', { name: `${AGENT} wrote to ${note}`, exact: true });
+  await expect(row).toHaveCount(1);
+  await expect(row.getByText('alice-assistant', { exact: true })).toBeVisible();
+  const beneficiary = row.getByText(/^for /);
+  await expect(beneficiary).toHaveText(['for alice']);
+  await expect(beneficiary).toBeVisible();
+  return row;
 }
 
 /** The open trace drawer's steps that appended to a note. */
