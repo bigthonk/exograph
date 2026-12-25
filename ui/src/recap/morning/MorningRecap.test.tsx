@@ -206,6 +206,32 @@ describe('while you were away', () => {
     expect(button('Watch your brain grow')).toHaveFocus();
   });
 
+  it('brings the picture and the controls into view before it plays, each time', async () => {
+    const memory = eveningMemory();
+    await sleep(memory);
+    visit(memory);
+    /** What was brought into view, and whether the replay was running by then. */
+    const moves: [HTMLElement, boolean][] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      moves.push([this as HTMLElement, screen.queryByRole('button', { name: 'Pause' }) !== null]);
+    });
+    const broughtFirst = () => {
+      expect(moves.map(([, playing]) => playing)).not.toContain(true);
+      const [whole, picture] = moves.map(([part]) => part);
+      expect(whole).toContainElement(picture ?? null);
+      expect(whole).toContainElement(button('Pause'));
+      expect(picture).toBe(screen.getByRole('img', { name: /^Map of the recap/ }));
+      moves.length = 0;
+    };
+    await userEvent.click(await find('Watch your brain grow'));
+    await find('Pause');
+    broughtFirst();
+    await userEvent.click(button('Skip to end'));
+    await userEvent.click(button('Replay'));
+    await find('Pause');
+    broughtFirst();
+  });
+
   it('opens on the outcome when motion is reduced, and plays nothing by itself', async () => {
     window.localStorage.setItem(MOTION_KEY, 'reduce');
     const memory = eveningMemory();

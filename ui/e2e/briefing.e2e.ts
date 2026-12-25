@@ -149,6 +149,12 @@ async function sleep(page: Page, night: Night) {
 const spills = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
 
+/** The whole of the replay's picture is inside the window, and so are the player's buttons. */
+async function inSight(page: Page, play: 'Play' | 'Pause', where: string) {
+  await expect(recap(page).locator('canvas'), `picture, ${where}`).toBeInViewport({ ratio: 0.99 });
+  await expect(button(page, play), `${play}, ${where}`).toBeInViewport({ ratio: 0.99 });
+}
+
 test.describe('the briefing after a night of agent work', () => {
   test('says what changed and by whom, plays it, leads to the source, and waits to be marked as seen', async ({
     page,
@@ -223,6 +229,37 @@ test.describe('the briefing after a night of agent work', () => {
     });
   });
 
+  test('brings the replay into view while it plays, on a phone and on a laptop', async ({
+    page,
+  }) => {
+    await withNight('briefing-in-view', async (night) => {
+      await sleep(page, night);
+      for (const [width, height] of [
+        [360, 640],
+        [390, 844],
+        [1280, 720],
+        [1440, 900],
+      ] as const) {
+        const where = `${String(width)} x ${String(height)}`;
+        await page.setViewportSize({ width, height });
+        await page.reload();
+        await button(page, 'Watch your brain grow').click();
+        await expect(recap(page).getByText(/^Burst 1 of /)).toBeVisible();
+        // There is a Pause only while it plays.
+        await inSight(page, 'Pause', where);
+        // The same from the top of the page again.
+        await button(page, 'Skip to end').click();
+        await page.locator('#main').evaluate((main) => {
+          main.scrollTop = 0;
+        });
+        await button(page, 'Replay').click();
+        await expect(recap(page).getByText(/^Burst 1 of /)).toBeVisible();
+        await inSight(page, 'Pause', `${where}, again`);
+        expect(await spills(page), `nothing spills at ${where}`).toBe(false);
+      }
+    });
+  });
+
   test('works by keyboard with motion reduced, on a phone and in both themes', async ({
     browser,
   }) => {
@@ -236,6 +273,7 @@ test.describe('the briefing after a night of agent work', () => {
       // It opens on the outcome and stays there until it is asked to go on.
       const slider = recap(page).getByRole('slider', { name: 'Position in the recap' });
       await expect(slider).toHaveAttribute('aria-valuetext', /After the changes/);
+      await inSight(page, 'Play', 'with motion reduced');
       const canvas = recap(page).locator('canvas');
       const picture = () => canvas.evaluate((map: HTMLCanvasElement) => map.toDataURL());
       const outcome = await picture();

@@ -285,12 +285,22 @@ function press(box: RefObject<HTMLElement | null>, name: 'Play' | 'Restart') {
     ?.click();
 }
 
+/**
+ * Moves the page no further than it takes to see the picture and the player's buttons, or
+ * the picture alone in a window too low for both.
+ */
+function bringIntoView(box: RefObject<HTMLElement | null>) {
+  for (const part of ['[data-recap-playback]', 'canvas'])
+    box.current?.querySelector(part)?.scrollIntoView({ block: 'nearest' });
+}
+
 /** The player, playing from the start. With motion reduced it opens on the outcome and waits. */
 function Replay({ play }: { play: NonNullable<Reading['play']> }) {
   const { reducedMotion } = useTheme();
   const [still] = useState(reducedMotion);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    bringIntoView(box);
     if (!still) press(box, 'Play');
   }, [still]);
   return (
@@ -405,8 +415,10 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
               void morning.checkAccess().then((same) => {
                 if (turn !== presses.current) return;
                 if (!same) setRefusedFor(reading);
-                else if (open) press(box, 'Restart');
-                else setOpenedFor(reading);
+                else if (open) {
+                  bringIntoView(box);
+                  press(box, 'Restart');
+                } else setOpenedFor(reading);
               });
             }}
           >

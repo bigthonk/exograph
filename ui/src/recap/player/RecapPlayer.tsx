@@ -119,7 +119,7 @@ function Playback({ plan, summary }: { plan: RecapPlan; summary: RecapSummary })
   };
 
   return (
-    <>
+    <div data-recap-playback>
       <RecapMap
         plan={plan}
         ms={still ? shown : ms}
@@ -199,7 +199,7 @@ function Playback({ plan, summary }: { plan: RecapPlan; summary: RecapSummary })
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }
 
