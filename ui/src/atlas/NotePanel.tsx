@@ -85,10 +85,12 @@ export function NotePanel(props: NotePanelProps) {
     : !props.canWrite
       ? 'You can read this vault and cannot write to it.'
       : null;
+  // On a phone the map can be lower than the heading and the buttons are together, so there
+  // the whole panel scrolls, and not the part between them.
   return (
     <aside
       aria-labelledby="atlas-note-title"
-      className="flex h-full w-80 max-w-full shrink-0 flex-col border-l border-line bg-surface shadow-md max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-20"
+      className="flex h-full w-80 max-w-full shrink-0 flex-col border-l border-line bg-surface shadow-md max-md:overflow-y-auto max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-20"
     >
       <header className="flex items-start gap-2 border-b border-line p-4">
         <div className="min-w-0 flex-1">
@@ -112,7 +114,7 @@ export function NotePanel(props: NotePanelProps) {
           <span className="sr-only">Clear the selection</span>
         </button>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 max-md:flex-none max-md:overflow-visible">
         <dl className={props.lineFocused ? 'hidden' : 'flex flex-col gap-4'}>
           <Row label={asOf === null ? 'Lines' : `Lines valid on ${asOf}`}>
             <span className="tabular-nums">
