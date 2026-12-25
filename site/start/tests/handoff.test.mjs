@@ -2,7 +2,7 @@
 // every write and read, and Chromium opens the actual UI on the same root.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,20 +18,36 @@ test('Kestrel from a clean root through a cold read and Atlas', async t => {
   assert.ok(process.env.EXOGRAPH_BIN, 'Set EXOGRAPH_BIN to the portable UI build');
   const exe = realpathSync(process.env.EXOGRAPH_BIN);
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'kestrel-')));
-  const root = join(home, 'sample');
   t.after(() => rmSync(home, { recursive: true }));
-  writeFileSync(join(home, 'claude'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/registration"\n', { mode: 0o700 });
-  assert.ok(html.includes('"$exo" init --root "${sample:?}" --name alice --client claude-code'));
+  // A temporary directory can have a symlinked parent, as on macOS.
+  const temp = join(home, 'temp');
+  symlinkSync(mkdtempSync(join(home, 'physical-')), temp);
+  const root = mkdtempSync(join(temp, 'sample-'));
+  assert.notEqual(root, realpathSync(root));
+  const capture = 'printf "%s\\n" "$@" > "$HOME/registration"\n';
+  writeFileSync(join(home, 'claude'), '#!/bin/sh\n' + capture, { mode: 0o700 });
+  writeFileSync(join(home, 'codex'), `#!/bin/sh
+if [ "$2" = get ]; then
+  echo "No MCP server named exograph" >&2
+  exit 1
+fi
+` + capture, { mode: 0o700 });
   assert.ok(html.includes('"$exo" ui --root "${sample:?}" --as person:alice'));
   const started = performance.now();
-  const init = execFileSync(exe, ['init', '--root', root, '--name', 'alice', '--client', 'claude-code'], {
-    env: { HOME: home, PATH: home + ':/usr/bin:/bin' }, encoding: 'utf8',
-  });
-  assert.match(init, /Claude Code.*registered/);
-  const writer = ['--as', 'agent:claude-code', '--for', 'person:alice'];
-  assert.deepEqual(readFileSync(join(home, 'registration'), 'utf8').trim().split('\n'), [
-    'mcp', 'add', '--scope', 'user', 'exograph', '--', exe, 'serve', '--root', root, ...writer,
-  ]);
+  function register(client) {
+    assert.ok(html.includes('"$exo" init --root "${sample:?}" --name alice --client ' + client));
+    const init = execFileSync(exe, ['init', '--root', root, '--name', 'alice', '--client', client], {
+      env: { HOME: home, PATH: home + ':/usr/bin:/bin' }, encoding: 'utf8',
+    });
+    assert.match(init, client === 'codex' ? /Codex.*registered/ : /Claude Code.*registered/);
+    const who = ['--as', 'agent:' + client, '--for', 'person:alice'];
+    const scope = client === 'codex' ? [] : ['--scope', 'user'];
+    assert.deepEqual(readFileSync(join(home, 'registration'), 'utf8').trim().split('\n'), [
+      'mcp', 'add', ...scope, 'exograph', '--', exe, 'serve', '--root', root, ...who,
+    ]);
+    return who;
+  }
+  const writer = register('claude-code');
 
   const note = { vault: 'person/alice', note: 'kestrel.md' };
   const read = who => call(root, who, 'read', { ...note, verbosity: 'detailed' });
@@ -77,7 +93,7 @@ test('Kestrel from a clean root through a cold read and Atlas', async t => {
     }
   }
   check(writer);
-  check(['--as', 'agent:codex', '--for', 'person:alice']);
+  check(register('codex'));
   const recalled = performance.now();
   sync(root);
   check(writer);

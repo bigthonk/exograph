@@ -17,14 +17,16 @@ export EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph"
 node --test site/start/browser.test.mjs site/start/tests/handoff.test.mjs
 ```
 
-The first test runs in the existing web gate. It opens the direct URL offline,
+The browser test runs in the existing web gate. It opens the direct URL offline,
 tabs through the guide, opens disclosures with Enter and checks focus, overflow
-and axe at 320, 390 and 1280 pixels across light and dark themes. To check by
+and axe at 320 and 1280 pixels in light mode and 390 in dark mode. To check by
 hand, try the skip link, expand the candidate steps and tab back with Shift+Tab.
 On a phone, check that long commands wrap and can be selected in full.
 
-The second test needs the UI binary. A local stand-in captures Claude Code’s
-registration. Separate `exograph call` processes save the two statements, search
+Run the handoff test manually with the UI binary. It is outside the CI glob.
+Local stand-ins capture Claude Code and Codex registration on the same root
+under a symlinked temporary directory. Separate `exograph call` processes
+save the two statements, search
 and read as both clients, then check again after sync. Chromium opens the real
 local Atlas and searches for Kestrel. Only invented data in a temporary root is
 used. The checks never run the public installer, connect an assistant account
@@ -53,7 +55,8 @@ Leave switching clients outside the clock. Finish with the cleanup section.
 ## Measured locally
 
 One automated run on Linux on 2026-12-25 with the portable UI build at
-`241fd8807` took **134 ms** from init through both fresh readers and **461 ms**
+`c2983713e` (Cargo dev profile with `CARGO_PROFILE_DEV_OPT_LEVEL=1`)
+took **199 ms** from init through both fresh readers and **570 ms**
 from sync through the Atlas result, including browser launch. The test prints
 both intervals on each run. These numbers exclude downloads, builds, humans
 and model responses. No timed participant run was conducted.

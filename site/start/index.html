@@ -159,8 +159,13 @@
       <summary>Missing from /mcp</summary>
       <p>Check <code>claude mcp get exograph</code>. If absent, retry just the
         <a href="#connect">init command</a> with the original folder and restart the client.
-        If an entry points elsewhere, stop. Don’t remove someone else’s connection.
-        Ask for Exograph’s <code>status</code> and look for <code>person:alice</code>
+        If an entry points elsewhere, stop. Don’t remove someone else’s connection.</p>
+      <p>If the root is right but the connection fails, check the registered executable
+        still runs. If you moved it, restore it or remove only this exercise’s registration
+        with <code>claude mcp remove --scope user exograph</code>, set <code>exo</code>
+        to the new full path, repeat
+        <code>init</code> with the same folder and restart Claude Code.</p>
+      <p>Ask for Exograph’s <code>status</code> and look for <code>person:alice</code>
         and <code>agent:claude-code</code> before writing.</p>
     </details>
     <details>
