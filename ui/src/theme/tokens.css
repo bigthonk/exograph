@@ -59,6 +59,11 @@
   --sea: #d7e3e8;
   --land: #f7f1e4;
   --coast: #3d5c68;
+  --map: #ffffff;
+  --map-ground: #f8f8f8;
+  --map-line: #c7c7c7;
+  --map-ink: #141414;
+  --map-ink-muted: #515151;
   --vault-org: #3d5163;
   --vault-team: #0f5f56;
   --vault-person: #6b3d8f;
@@ -114,6 +119,11 @@
   --sea: #0e1418;
   --land: #1a1814;
   --coast: #8aa4ae;
+  --map: #101216;
+  --map-ground: #1a1d22;
+  --map-line: #474c55;
+  --map-ink: #eef0f4;
+  --map-ink-muted: #b4bac4;
   --vault-org: #9bb0c2;
   --vault-team: #5dcdc0;
   --vault-person: #d0a6ea;

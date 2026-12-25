@@ -75,7 +75,7 @@ function Branch({ item, pos, active, inspect, repo, open, k, radius, large, dim 
           pointerEvents="none"
           key={child.node}
           d={line(pos, p, bend)}
-          stroke="#151515"
+          className="stroke-map-ink"
           fill="none"
           strokeOpacity={active ? 0.8 : 0.48}
           strokeWidth={child.kind === 'dir' ? 0.88 : 0.56}
@@ -95,8 +95,7 @@ function Branch({ item, pos, active, inspect, repo, open, k, radius, large, dim 
               cx={p.x}
               cy={p.y}
               r={(isDir ? 3 : 1.5) / Math.max(1, k ** 0.65)}
-              fill={isDir ? 'white' : '#131313'}
-              stroke="black"
+              className={(isDir ? 'fill-map' : 'fill-map-ink') + ' stroke-map-ink'}
               strokeWidth={isDir ? 1.2 : 0}
             />
             <circle cx={p.x} cy={p.y} r={Math.max(3, 6 / k)} fill="transparent" />
@@ -129,11 +128,10 @@ function Branch({ item, pos, active, inspect, repo, open, k, radius, large, dim 
           cx={pos.x}
           cy={pos.y}
           r={r + 2}
-          stroke="#111"
+          className="fill-map stroke-map-ink"
           strokeWidth={active ? 1.5 : 0.65}
-          fill="white"
         />
-        <circle cx={pos.x} cy={pos.y} r={r} fill="#141414" />
+        <circle cx={pos.x} cy={pos.y} r={r} className="fill-map-ink" />
         {large && (
           <text
             x={pos.x}
@@ -418,7 +416,7 @@ export function Structure({
                 <g key={m.id} opacity={focus && focus.id !== m.id ? 0.22 : 1}>
                   <path
                     d={line({ x: space / 2, y: 0 }, m.pos, (m.pos.y / h) * 0.24)}
-                    stroke="#111"
+                    className="stroke-map-ink"
                     strokeDasharray="1 3"
                     strokeLinecap="round"
                     strokeWidth={focus?.id === m.id ? 1.6 : 0.72}
@@ -450,8 +448,7 @@ export function Structure({
                     />
                     <circle
                       r={focus?.id === m.id ? 5 : 3.6}
-                      fill="white"
-                      stroke="black"
+                      className="fill-map stroke-map-ink"
                       strokeWidth="1.1"
                     />
                     <text
@@ -459,7 +456,7 @@ export function Structure({
                       x="-12"
                       textAnchor="end"
                       fontSize="12"
-                      fill="#111"
+                      className="fill-map-ink"
                       fontWeight={focus?.id === m.id ? 650 : 450}
                     >
                       {short(m.title, Math.max(5, Math.floor((space - 65) / 6.8)))}
@@ -471,7 +468,7 @@ export function Structure({
                       fontFamily="Georgia,serif"
                       fontStyle="italic"
                       fontSize="11"
-                      fill="#666"
+                      className="fill-map-ink-muted"
                     >
                       {m.source
                         ? m.name.includes('/chats/') || m.name.includes('/conversations/')
@@ -488,7 +485,7 @@ export function Structure({
                   key={item.node}
                   d={line(origin, pos, 0.14 * Math.sin(i * 2 + 1) + 0.15)}
                   fill="none"
-                  stroke="black"
+                  className="stroke-map-ink"
                   strokeWidth={related.has(item.node) ? 1.65 : large ? 0.86 : 0.57}
                   opacity={focus && !related.has(item.node) ? 0.12 : large ? 0.75 : 0.42}
                 />
@@ -501,9 +498,8 @@ export function Structure({
                       <path
                         key={b.item.node}
                         fill="none"
-                        stroke="black"
                         strokeWidth={related.has(m.id) ? 1.4 : 0.8}
-                        className={related.has(m.id) ? 'ink-trace' : undefined}
+                        className={'stroke-map-ink' + (related.has(m.id) ? ' ink-trace' : '')}
                         strokeDasharray="3 3"
                         d={line(m.pos, b.pos, 0.28)}
                       />
@@ -518,9 +514,9 @@ export function Structure({
                   dim={!!focus && !related.has(item.node)}
                 />
               ))}
-              <circle r="12" fill="white" stroke="black" strokeWidth=".8" />
-              <circle r="8" fill="black" />
-              <circle r="2.6" fill="white" />
+              <circle r="12" className="fill-map stroke-map-ink" strokeWidth=".8" />
+              <circle r="8" className="fill-map-ink" />
+              <circle r="2.6" className="fill-map" />
               <text
                 className="ink-label"
                 y="-19"
@@ -555,8 +551,7 @@ export function Structure({
                     y="-4"
                     width="8"
                     height="8"
-                    fill="white"
-                    stroke="black"
+                    className="fill-map stroke-map-ink"
                     strokeWidth="1.6"
                   />
                   {view.k > 1.45 && (

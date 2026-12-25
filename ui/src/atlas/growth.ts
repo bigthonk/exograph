@@ -3,6 +3,7 @@ import type { EngineInputs } from './engine';
 import { edgeEnd } from './lod';
 import { edgeValidOn, passes, type SceneEdge } from './model';
 import type { PlacedNote } from './layout';
+import type { Palette } from './render';
 
 type Point = { x: number; y: number };
 type MapState = Pick<
@@ -96,6 +97,7 @@ export function drawGrowth(
   c: Camera,
   v: Viewport,
   dpr: number,
+  { fg: ink, sea: paper }: Pick<Palette, 'fg' | 'sea'>,
   now: number,
   still: boolean,
 ) {
@@ -116,7 +118,7 @@ export function drawGrowth(
     if (t <= 0 || t >= 1) return;
     const u = 1 - (1 - t) ** 3;
     ctx.save();
-    ctx.strokeStyle = '#111';
+    ctx.strokeStyle = ink;
     ctx.globalAlpha = fade * (1 - t) ** 2;
     ctx.lineWidth = 1.3;
     ctx.beginPath();
@@ -126,12 +128,12 @@ export function drawGrowth(
       for (let i = 0; i < 9; i++) {
         const angle = (i * Math.PI * 2) / 9;
         const r = 5 + (i % 2 ? 19 : 33) * u;
-        dot({ x: p.x + r * Math.cos(angle), y: p.y + r * Math.sin(angle) }, 1.35 * (1 - t), '#111');
+        dot({ x: p.x + r * Math.cos(angle), y: p.y + r * Math.sin(angle) }, 1.35 * (1 - t), ink);
       }
     ctx.globalAlpha = fade * clamp((1 - t) * 4);
     const radius = still ? 5 : 4 + 4 * Math.sin(Math.PI * u);
-    dot(p, radius + 2, 'white');
-    dot(p, radius, '#101010');
+    dot(p, radius + 2, paper);
+    dot(p, radius, ink);
     ctx.restore();
   }
   for (const [i, e] of g.edges.slice(0, 8).entries()) {
@@ -152,15 +154,15 @@ export function drawGrowth(
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.quadraticCurveTo(q.x, q.y, head.x, head.y);
-    ctx.strokeStyle = 'white';
+    ctx.strokeStyle = paper;
     ctx.lineWidth = 3.7;
     ctx.stroke();
-    ctx.strokeStyle = '#111';
+    ctx.strokeStyle = ink;
     ctx.lineWidth = 1.2;
     ctx.stroke();
     if (t < 1) {
-      dot(head, 5, 'white');
-      dot(head, 3, '#111');
+      dot(head, 5, paper);
+      dot(head, 3, ink);
     }
     bloom(b, delay + 665);
   }
@@ -177,11 +179,11 @@ export function drawGrowth(
   ctx.textBaseline = 'middle';
   const w = Math.min(v.width - 16, ctx.measureText(summary).width + 34);
   const y = 14 + (still ? 0 : 9 * (1 - ease(clamp(elapsed / 300))));
-  ctx.fillStyle = '#141414';
+  ctx.fillStyle = ink;
   ctx.beginPath();
   ctx.roundRect(14, y, w, 31, 16);
   ctx.fill();
-  ctx.fillStyle = 'white';
+  ctx.fillStyle = paper;
   ctx.fillText(summary, 14 + w / 2, y + 15.5, Math.max(1, w - 18));
   ctx.restore();
 }
