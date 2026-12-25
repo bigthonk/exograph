@@ -1,0 +1,10 @@
+schema = 2
+organisation = "kestrel"
+
+[people.alice]
+
+[agents.scout]
+owner = "person:alice"
+
+[agents.relay]
+owner = "person:alice"

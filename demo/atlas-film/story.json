@@ -1,0 +1,65 @@
+{
+  "title": "One memory, one map",
+  "label": "Preview · invented project · scripted assistant",
+  "poster": "focus",
+  "viewer": "person:alice",
+  "vault": "org",
+  "notes": 18,
+  "write": {
+    "as": "agent:relay",
+    "reads": [
+      "launch/launch-date.md",
+      "sources/release-check.md"
+    ],
+    "to": "support/help-pages.md",
+    "title": "Help pages",
+    "adds": {
+      "relations": [
+        {
+          "type": "depends_on",
+          "target": "Launch date"
+        }
+      ]
+    }
+  },
+  "decision": {
+    "note": "Launch date",
+    "path": "launch/launch-date.md",
+    "replaced": "Kestrel launches on Thursday",
+    "current": "Kestrel launches on Friday",
+    "source": "Release check",
+    "evidence": "The first build that has them can go out on Friday."
+  },
+  "scenes": [
+    {
+      "id": "overview",
+      "seconds": 4,
+      "caption": "Every note about the Kestrel launch, on one map.",
+      "shows": "The Atlas shows 18 notes in six groups: launch, product, research, design, partners and support. Thin lines join notes that name each other."
+    },
+    {
+      "id": "link",
+      "seconds": 5.5,
+      "caption": "An assistant adds a link. It grows on the map.",
+      "shows": "Relay, an assistant, reads the launch date and adds a link to Help pages. A line grows from Help pages to Launch date, and a label names Relay and counts one link."
+    },
+    {
+      "id": "focus",
+      "seconds": 4.5,
+      "caption": "Open the launch date. Its neighbors come forward.",
+      "shows": "A press on Launch date fades the map. The note moves to the middle, joined to Announcement, Help pages, Offline maps, Store page and Support rota."
+    },
+    {
+      "id": "evidence",
+      "seconds": 7.5,
+      "caption": "Thursday became Friday. Alice’s source says why.",
+      "shows": "The note’s first line, Kestrel launches on Thursday, is marked superseded. Below it is the line that replaced it: Kestrel launches on Friday, once the offline maps are ready. Alice stated both. The Friday line cites the source Release check, which opens: The offline maps finish building on Thursday night. The first build that has them can go out on Friday."
+    },
+    {
+      "id": "return",
+      "seconds": 3.5,
+      "caption": "One step back, and the whole map is there.",
+      "shows": "All groups closes the note. The map shows its six groups again, with the new link from Help pages to Launch date."
+    }
+  ]
+}
