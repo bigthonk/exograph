@@ -1,7 +1,7 @@
 // What a note's reversals and predictions rest on: the cards of ../reflections over the note
 // as it reads now. It takes the place of the days while it is open.
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { Link } from 'react-router';
 
 import { useApi, useReadySession } from '../../app/session-context';
@@ -18,14 +18,20 @@ type Got = { round: number } & ({ evidence: Evidence } | { error: Error });
 export function EvidenceView({
   note,
   day,
+  life,
   onRefused,
   onBack,
 }: {
   note: EvidenceNote;
   /** The day it was opened from. */
   day: string;
-  /** Told of each call that fails, also after the reader has left. */
+  /** Told of each call that the server refuses, also after the reader has left. */
   onRefused: () => void;
+  /**
+   * Ends with the days, not with this view: a refusal can be on its way when the reader goes
+   * back to them, and a call that is called off would never tell of it.
+   */
+  life: RefObject<AbortController | null>;
   onBack: () => void;
 }) {
   const api = useApi();
@@ -38,21 +44,21 @@ export function EvidenceView({
     top.current?.focus();
   }, []);
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
+    const { signal } = life.current ?? new AbortController();
+    let here = true;
     readEvidence(api, note, signal, onRefused).then(
       (evidence) => {
-        if (!signal.aborted) setGot({ round, evidence });
+        if (here) setGot({ round, evidence });
       },
       (error: unknown) => {
-        if (signal.aborted) return;
+        if (!here || signal.aborted) return;
         setGot({ round, error: error instanceof Error ? error : new Error(String(error)) });
       },
     );
     return () => {
-      controller.abort();
+      here = false;
     };
-  }, [api, note, round, onRefused]);
+  }, [api, note, round, life, onRefused]);
 
   const settled = got?.round === round ? got : null;
   const evidence = settled && 'evidence' in settled ? settled.evidence : undefined;

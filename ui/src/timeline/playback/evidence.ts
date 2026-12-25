@@ -54,7 +54,6 @@ export async function readEvidence(
 ): Promise<Evidence> {
   const { vault } = note;
   const heard = (error: unknown) => {
-    // Also when the reader has left: a call that was only called off gives no such answer.
     if (error instanceof ApiError && REFUSED.has(error.status)) onRefused();
     throw error;
   };

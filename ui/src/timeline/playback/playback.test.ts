@@ -276,6 +276,34 @@ describe('the words', () => {
     expect(links[0]?.says).toBe('not known whether it was there before');
   });
 
+  it('name the vault of a note outside the scope', async () => {
+    const line = (vault: string) => ({ name: 'uses', vault, note: 'plan.md' });
+    const vaults: SyntheticVaults = {
+      [HARBOR]: [
+        {
+          path: 'a.md',
+          title: 'Quay',
+          lines: [
+            { id: 'a', written: '2026-02-01', links: [line('team/dock'), line('team/yard')] },
+          ],
+        },
+      ],
+      'team/dock': [{ path: 'plan.md', lines: [{ id: 'd', date: '2026-02-01' }] }],
+      'team/yard': [{ path: 'plan.md', lines: [{ id: 'y', date: '2026-02-01' }] }],
+    };
+    const history = await readerFor(new SyntheticServer(vaults), Object.keys(vaults)).load({
+      scope: { vaults: [HARBOR] },
+      ...YEAR,
+      time: 'knowledge',
+    });
+    const step = stageOf(history).steps.at(-1);
+    const edges = [...(step?.frame.edges ?? []), ...(step?.frame.undatedEdges ?? [])];
+    expect(edges.map((edge) => linkText(edge, step?.names ?? new Map())).sort()).toEqual([
+      'Link: Quay → plan.md (team/dock) (uses)',
+      'Link: Quay → plan.md (team/yard) (uses)',
+    ]);
+  });
+
   it('call a day known in part what it is, and not empty', async () => {
     const server = new SyntheticServer({ ...HARBOR_VAULTS, 'team/yard': [] });
     const reader = readerFor(server, [HARBOR, 'team/yard']);

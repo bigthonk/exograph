@@ -257,7 +257,9 @@ export function changedLinks({ edges }: FrameChanges, frame: HistoryFrame): List
 export function linkText(edge: HistoryEdge, titles: ReadonlyMap<string, string>): string {
   const from = titles.get(noteKey(edge.from.vault, edge.from.note)) ?? edge.from.note;
   const { note, vault = edge.from.vault, repo } = edge.to;
-  const to = note === undefined ? (repo ?? '') : (titles.get(noteKey(vault, note)) ?? note);
+  // A path is of its vault: another one can have the same.
+  const path = vault === edge.from.vault ? note : `${note ?? ''} (${vault})`;
+  const to = note === undefined ? (repo ?? '') : (titles.get(noteKey(vault, note)) ?? path);
   const name = KINDS[edge.kind];
   return `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${from} → ${to}${edge.kind === 'relation' && edge.name ? ` (${edge.name.replaceAll('_', ' ')})` : ''}`;
 }

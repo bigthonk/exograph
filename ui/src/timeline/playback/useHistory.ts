@@ -1,6 +1,6 @@
 // The history asked for, read for this session alone. A newer question cancels an older one.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { ApiClient } from '../../api/client';
 import type { Session } from '../../api/generated';
@@ -84,9 +84,9 @@ export function useHistory(api: ApiClient, session: Session, ask: Ask): HistoryS
 
   // The session is asked for with each question, and whenever a vault may have closed. An
   // answer is about the viewer, so it holds for whatever is on screen when it comes. An older
-  // one never replaces a newer one, but if it tells of a closed vault the server is asked again.
-  const looks = useRef({ sent: 0, landed: 0 });
-  const [again, setAgain] = useState(0);
+  // one never replaces a newer one, but if it tells of a closed vault it is taken for a refusal.
+  const looks = useRef({ sent: 0, landed: 0, needed: 0 });
+  const latest = useRef<() => void>(() => undefined);
   const [unknown, setUnknown] = useState<{
     reader: HistoryReader;
     ask: Ask;
@@ -97,11 +97,12 @@ export function useHistory(api: ApiClient, session: Session, ask: Ask): HistoryS
   const look = useCallback(
     (needed: boolean) => {
       const n = (looks.current.sent += 1);
+      if (needed) looks.current.needed = n;
       api.session().then(
         ({ vaults }) => {
           const shut = session.vaults.read.filter((vault) => !vaults.read.includes(vault));
           if (n < looks.current.landed) {
-            if (shut.length > 0) setAgain((count) => count + 1);
+            if (shut.length > 0) latest.current();
             return;
           }
           looks.current.landed = n;
@@ -111,17 +112,19 @@ export function useHistory(api: ApiClient, session: Session, ask: Ask): HistoryS
         },
         (error: unknown) => {
           // Without an answer nothing new is shown. What already is stays, unless the reason
-          // to ask was a refusal.
-          if (!needed) quietFailure(error);
-          else if (n > looks.current.landed) {
-            looks.current.landed = n;
-            setHeld((was) => (was && n < was.since ? was : null));
-            setUnknown({
-              reader,
-              ask,
-              error: error instanceof Error ? error : new Error(String(error)),
-            });
+          // to ask was a refusal. A newer look that is needed too speaks for itself.
+          const { landed, needed: last } = looks.current;
+          if (!needed || n < last || n < landed) {
+            quietFailure(error);
+            return;
           }
+          looks.current.landed = n;
+          setHeld(null);
+          setUnknown({
+            reader,
+            ask,
+            error: error instanceof Error ? error : new Error(String(error)),
+          });
         },
       );
       return n;
@@ -130,12 +133,16 @@ export function useHistory(api: ApiClient, session: Session, ask: Ask): HistoryS
   );
   useEffect(() => {
     look(true);
-  }, [look, again]);
+  }, [look]);
   const recheck = useCallback(() => {
     reader.forget();
     // Only an answer to this look, or to a later one, brings the days back.
     setHeld({ ask, since: look(true) });
   }, [reader, look, ask]);
+  // The one for what is on screen now, also for an answer to an earlier question.
+  useLayoutEffect(() => {
+    latest.current = recheck;
+  }, [recheck]);
   // The memory changed, or the reader was away: what is kept may be out of date too. The days
   // on screen stay as they were read, but not those that tell of a vault that closed.
   const refresh = useCallback(() => {

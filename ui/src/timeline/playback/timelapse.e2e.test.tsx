@@ -560,7 +560,8 @@ describe('what cannot be shown', () => {
     expect(within(await sheet()).queryByText(/Harbor refunds/)).toBeNull();
   });
 
-  it('keeps the days out of reach while a refusal is looked into, and the place in them', async () => {
+  /** A timelapse in which a linked note is refused, and the look that follows is held. */
+  async function refusedLink() {
     const { user, server, client } = setup();
     await open(user);
     await user.click(screen.getByRole('button', { name: 'Show 2026-02-16' }));
@@ -581,15 +582,58 @@ describe('what cannot be shown', () => {
     await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
     expect(await screen.findByText('Asking what you may read')).toBeInTheDocument();
     expect(within(await sheet()).queryByRole('heading', { name: /Harbor refunds/ })).toBeNull();
-    screen.getByRole('button', { name: 'Close the timelapse' });
     // jsdom does not take the focus from what is hidden, as a browser does.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return {
+      user,
+      server,
+      answer: () => {
+        answer();
+      },
+    };
+  }
+
+  it('keeps the days out of reach while a refusal is looked into, and the place in them', async () => {
+    const { user, answer } = await refusedLink();
     answer();
     const heading = await screen.findByRole('heading', { name: 'Evidence: Harbor refunds' });
     expect(heading).toHaveFocus();
     expect(await screen.findByText(/1 linked note could not be read/)).toBeVisible();
     await user.keyboard('{Escape}');
     expect(await day()).toHaveTextContent('2026-02-16');
+  });
+
+  it('puts the focus on the sheet when the evidence was closed meanwhile', async () => {
+    const { user, answer } = await refusedLink();
+    await user.keyboard('{Escape}');
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    answer();
+    await waitFor(() => {
+      expect(screen.getByTestId('timelapse-day')).toBeVisible();
+    });
+    expect(screen.getByRole('heading', { name: 'Timelapse' })).toHaveFocus();
+  });
+
+  it('hears a refusal that comes after the reader went back to the days', async () => {
+    const { user, server } = setup();
+    await open(user);
+    await user.click(screen.getByRole('button', { name: 'Show 2026-02-16' }));
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.onCall = (call) =>
+      call.route === 'read' && call.args.note === SHIPPING ? held : undefined;
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    await waitFor(() => {
+      expect(server.calls.some((c) => c.route === 'read' && c.args.note === SHIPPING)).toBe(true);
+    });
+    await user.keyboard('{Escape}');
+    expect(screen.getByTestId('timelapse-day')).toBeVisible();
+    server.closed.add(HARBOR);
+    release();
+    expect(await screen.findByText(/You can no longer read team\/harbor/)).toBeVisible();
+    expect(screen.queryByTestId('timelapse-day')).toBeNull();
   });
 
   it('takes a closed vault from the days on screen, whichever question the news came for', async () => {
@@ -690,6 +734,22 @@ describe('a change of dates', () => {
     expect(screen.getByTestId('timelapse-day')).toHaveTextContent('2026-03-01');
     expect(screen.getByText(/2026-03-01 to 2026-06-01/)).toBeVisible();
     expect(rows().some((row) => row.includes('2026-02'))).toBe(false);
+  });
+
+  it('leaves no call for evidence behind a close', async () => {
+    const { user, server } = setup();
+    await open(user);
+    await user.click(screen.getByRole('button', { name: 'Show 2026-02-16' }));
+    server.onCall = () => new Promise(() => undefined);
+    const before = { calls: server.calls.length, cancelled: server.cancelled };
+    await user.click(screen.getByRole('button', { name: 'Evidence: Harbor refunds' }));
+    const asked = server.calls.length - before.calls;
+    expect(asked).toBeGreaterThan(0);
+    await user.click(screen.getByRole('button', { name: 'Close the timelapse' }));
+    await closed();
+    await waitFor(() => {
+      expect(server.cancelled - before.cancelled).toBe(asked);
+    });
   });
 
   it('is cancelled by a close', async () => {

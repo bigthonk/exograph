@@ -10,7 +10,7 @@ import { publishMemoryChange } from '../../live/changes';
 import { SyntheticServer } from '../history/synthetic';
 import { HARBOR, HARBOR_VAULTS } from '../history/testing';
 import type { Ask } from './range';
-import { useHistory } from './useHistory';
+import { useHistory, type HistoryState } from './useHistory';
 
 const SIGNED: Session = { ...SESSION, vaults: { read: [HARBOR], write: [] } };
 const OPEN = SIGNED;
@@ -41,9 +41,12 @@ function setup() {
   } as unknown as ApiClient;
   const first = ask('2026-02-01');
   type Props = { of: Ask; session?: Session };
-  const hook = renderHook(({ of, session = SIGNED }: Props) => useHistory(api, session, of), {
-    initialProps: { of: first } as Props,
-  });
+  const hook = renderHook<HistoryState, Props>(
+    ({ of, session = SIGNED }: Props) => useHistory(api, session, of),
+    {
+      initialProps: { of: first },
+    },
+  );
   return { looks, first, ...hook };
 }
 type Setup = ReturnType<typeof setup>;
@@ -79,7 +82,7 @@ it('drops the days when an answer to an earlier range tells of a closed vault', 
   await settle(looks, 1, SHUT);
   // Which of the two is true is for the server to say.
   expect(looks).toHaveLength(4);
-  expect(result.current.history).toBeDefined();
+  expect(result.current.checking).toBe(true);
   await settle(looks, 3, SHUT);
   expect(result.current).toMatchObject({ history: undefined, closed: [HARBOR] });
   // They do not come back by themselves.
@@ -166,4 +169,18 @@ it('takes no answer to an earlier sign-in for a later one', async () => {
   expect(result.current).toMatchObject({ history: undefined, loading: true });
   await settle(looks, 1, SHUT);
   expect(result.current).toMatchObject({ history: undefined, closed: [HARBOR] });
+});
+
+it('leaves it to the newer of two checks when the older one fails', async () => {
+  const { looks, result } = await shown();
+  act(() => {
+    result.current.recheck();
+    result.current.recheck();
+  });
+  await refuse(looks, 1);
+  // Held back, and not dropped: the days are still there for when the answer comes.
+  expect(result.current).toMatchObject({ checking: true, error: undefined });
+  expect(result.current.history).toBeDefined();
+  await settle(looks, 2, OPEN);
+  expect(result.current).toMatchObject({ checking: false, error: undefined });
 });

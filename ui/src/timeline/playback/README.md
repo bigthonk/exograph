@@ -46,9 +46,8 @@ three. It keeps no copy of their rules.
 ## What stays as it was
 
 The timelapse is no part of the address. It writes no history entry and moves no camera, and
-playing makes no call. The page under it is inert and its keys rest, so a close
-gives back the same map, selection, day and comparison. Going to another page or entry
-closes it.
+playing makes no call. The page under it is inert and its keys rest, so a close gives back
+the same map, selection, day and comparison. Going to another page or entry closes it.
 
 The reads go to the server as the viewer's own. By stamps, and for evidence, they are `read`
 and `links` calls. The live feed leaves the viewer's own calls out by default. With those
@@ -58,8 +57,10 @@ turned on, it shows them.
 
 Everything is read with the viewer's session, and every open of the sheet reads again. The
 session is asked for with each range, when the memory changes, and when a call for evidence
-is refused. No day is shown before it has answered. If a vault that the days tell of has closed, all
-of the days leave the screen, and the sheet names that vault.
+is refused. No day is shown before it has answered, and after a refusal the days are held
+back until it has answered again. If a vault that the days tell of has closed, all of the
+days leave the screen, and the sheet names that vault. A call for evidence goes on when the
+reader returns to the days, so that a refusal is still heard. It ends with the sheet.
 `absent` and `places` of a history hold names that no day shows yet. They are never shown.
 
 ## Limits
@@ -71,6 +72,7 @@ of the days leave the screen, and the sheet names that vault.
 - By effect, a day has counts of lines and not the lines. When a line gives way to another of
   the same kind, the sheet says "No change in the counts".
 - By effect, a link between notes has no date of its own. It is in no count, and dashed on
-  the map where its two notes stand far enough apart. Citations and code links are counted and listed, and not drawn.
+  the map where its two notes stand far enough apart. Citations and code links are counted
+  and listed, and not drawn.
 - Evidence is read from the note and at most eight notes linked with it either way, in its
   vault. The sheet says how many it did not read, and when more may be linked than it knows.

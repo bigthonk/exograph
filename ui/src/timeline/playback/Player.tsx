@@ -60,7 +60,7 @@ export interface PlayerProps {
   today: string;
   /** Told of the evidence that is open, so that Escape can close it first. */
   onEvidence: (close: (() => void) | null) => void;
-  /** Told of a call for evidence that failed: the viewer may have lost the vault. */
+  /** Told of a call for evidence that was refused: the viewer may have lost the vault. */
   onRefused: () => void;
   /** What there is to know of the whole range, under the map. */
   children: ReactNode;
@@ -76,6 +76,15 @@ export function Player({ history, onDay, today, onEvidence, onRefused, children 
     },
     [clock],
   );
+
+  const life = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    life.current = controller;
+    return () => {
+      controller.abort();
+    };
+  }, []);
 
   const close = useCallback(() => {
     setOpened(null);
@@ -114,7 +123,13 @@ export function Player({ history, onDay, today, onEvidence, onRefused, children 
         </Days>
       </div>
       {opened ? (
-        <EvidenceView note={opened.note} day={opened.day} onRefused={onRefused} onBack={close} />
+        <EvidenceView
+          note={opened.note}
+          day={opened.day}
+          life={life}
+          onRefused={onRefused}
+          onBack={close}
+        />
       ) : null}
     </>
   );

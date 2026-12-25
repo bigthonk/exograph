@@ -66,6 +66,7 @@ function Body({ ticks, onDay, onEvidence, onTop }: TimelapseProps) {
         today={today}
         onDay={asked.ask.time === 'effective' ? onDay : null}
         onEvidence={onEvidence}
+        onTop={onTop}
         onAgain={() => {
           setAsked({ ...asked, ask: { ...asked.ask } });
           onTop();
@@ -188,6 +189,7 @@ function Shown({
   today,
   onDay,
   onEvidence,
+  onTop,
   onAgain,
 }: {
   ask: Ask;
@@ -198,10 +200,11 @@ function Shown({
   today: string;
   onDay: ((day: string) => void) | null;
   onEvidence: (close: (() => void) | null) => void;
+  onTop: () => void;
   onAgain: () => void;
 }) {
   const { history, error, loading, closed, checking, recheck } = useHistory(api, session, ask);
-  const days = useKeptFocus(checking);
+  const days = useKeptFocus(checking, onTop);
   if (closed.length > 0) {
     return (
       <p role="alert" className="text-md">
@@ -242,24 +245,33 @@ function Shown({
   );
 }
 
-/** The focus goes back to where it was in the element once it is no longer `away`. */
-function useKeptFocus(away: boolean) {
+/**
+ * The focus goes back to where it was in the element once it is no longer `away`, and to the
+ * heading of the sheet when that has gone on the way.
+ */
+function useKeptFocus(away: boolean, onTop: () => void) {
   const ref = useRef<HTMLDivElement>(null);
   const last = useRef<Element | null>(null);
+  const was = useRef(away);
   // While nothing is hidden: what is hidden has lost the focus by the time an effect runs.
   useEffect(() => {
+    const back = was.current && !away;
+    was.current = away;
     if (away) return;
     const note = (event: FocusEvent) => {
       last.current = event.target instanceof Element ? event.target : null;
     };
     const kept = last.current;
     const lost = document.activeElement === null || document.activeElement === document.body;
-    if (lost && kept instanceof HTMLElement && ref.current?.contains(kept)) kept.focus();
+    if (back && lost) {
+      if (kept instanceof HTMLElement && ref.current?.contains(kept)) kept.focus();
+      else onTop();
+    }
     document.addEventListener('focusin', note);
     return () => {
       document.removeEventListener('focusin', note);
     };
-  }, [away]);
+  }, [away, onTop]);
   return ref;
 }
 
