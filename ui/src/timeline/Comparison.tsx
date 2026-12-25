@@ -77,6 +77,7 @@ import {
   type Side,
   type WordPart,
 } from './model';
+import { rest } from './rest';
 
 /** The most lines one `read` gives (its schema's `max_lines` maximum), as the atlas asks. */
 const READ_MAX_LINES = 2000;
@@ -160,6 +161,8 @@ export interface ComparisonProps {
   resolved: string | null;
   /** The scrubber's own way to another date. */
   onChange: (asOf: string | null) => void;
+  /** The timelapse lies over it: it keeps its place, and nothing in it can be reached. */
+  resting?: boolean;
 }
 
 /**
@@ -183,7 +186,7 @@ function useCovered() {
   useLayoutEffect(() => {
     const above = ref.current?.parentElement?.previousElementSibling;
     if (!(above instanceof HTMLElement)) return;
-    above.setAttribute('inert', '');
+    const wake = rest(above);
     const measure = () => {
       setRoom(above.clientHeight || null);
     };
@@ -192,7 +195,7 @@ function useCovered() {
     observer?.observe(above);
     return () => {
       observer?.disconnect();
-      above.removeAttribute('inert');
+      wake();
     };
   }, []);
   return { ref, room };
@@ -834,6 +837,7 @@ function OpenComparison({
   asOf,
   resolved,
   onChange,
+  resting = false,
   vault,
   note,
 }: ComparisonProps & { vault: string; note: string }) {
@@ -1312,6 +1316,7 @@ function OpenComparison({
   };
   return (
     <section
+      inert={resting}
       ref={ref}
       id={PANEL_ID}
       aria-labelledby={heading}
