@@ -276,13 +276,14 @@ test.describe('live at 1,200 notes', () => {
       [0, 1, 2].map(() => StdioAgent.start(world.root, 'agent:alice-assistant', 'person:alice')),
     );
     let working = true;
+    let work: Array<Promise<void>> = [];
     try {
       const vault = encodeURIComponent('team/platform');
       await openLive(page, world.alice, `/atlas?live=1&perf=1&vault=${vault}`);
       await expect(page.getByText(/1,?200 of [\d,]+ notes loaded/)).toBeVisible({
         timeout: 30_000,
       });
-      const work = agents.map(async (agent, i) => {
+      work = agents.map(async (agent, i) => {
         while (working) {
           await agent.call('search', { query: `platformword ${i}`, scope: ['notes'] });
           await new Promise((resolve) => setTimeout(resolve, 150));
@@ -309,6 +310,7 @@ test.describe('live at 1,200 notes', () => {
       const { frames } = await walk.evaluate((read) => read());
       working = false;
       await Promise.all(work);
+      work = [];
       const sorted = [...frames].sort((a, b) => a - b);
       const p95 = sorted[Math.floor(0.95 * sorted.length)] ?? Infinity;
       test.info().annotations.push({
@@ -319,6 +321,7 @@ test.describe('live at 1,200 notes', () => {
       expect(p95, 'p95 cost of drawing a frame').toBeLessThanOrEqual(FRAME_P95_MS);
     } finally {
       working = false;
+      await Promise.allSettled(work);
       for (const agent of agents) await agent.stop();
     }
   });

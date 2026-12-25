@@ -10,11 +10,11 @@ import { readToken } from '../../api/token';
 import { subscribeLiveEvents } from '../../live/bus';
 import { isOwnCall } from '../../live/own';
 import type { LiveEvent } from '../../live/types';
-import { EVIDENCE_LINES, evidenceLinks } from '../live/evidence';
+import { EVIDENCE_LINES, evidenceFor } from '../live/evidence';
 import { arrivals, lineKey, type LineId } from '../resonance';
 import type { TrailStep } from '../trails';
 import { MAX_STEPS } from '../trails/useTrails';
-import { lineOf, noteId, pointersOf, weigh, type Weighed } from './reinforce';
+import { lineOf, linksOf, noteId, weigh, type Weighed } from './reinforce';
 
 /** The claims kept, newest first. */
 export const MAX_CLAIMS = 3;
@@ -61,21 +61,27 @@ export function useReinforcement(
     const { signal, abort } = control();
     const token = readToken();
     const shown = new Map<string, Reinforced>();
-    /** The notes read here whose call has not come back yet, with when. */
-    const reading = new Map<string, number>();
+    /** When each note was read here, for the calls that have not come back yet. */
+    const reading = new Map<string, number[]>();
     let waiting = 0;
     let last = Promise.resolve();
 
     const look = async (claim: LineId, lines: readonly LineId[], links: readonly Link[]) => {
       const found = await weigh(api, claim, { lines, links }, signal, (note) => {
-        reading.set(noteId(note), performance.now());
+        const key = noteId(note);
+        reading.set(key, [...(reading.get(key) ?? []), performance.now()]);
       });
       if (!found || signal.aborted || readToken() !== token) return;
       const key = lineKey(claim);
       const news = arrivals(found.before, found.resonance).length > 0;
-      const mark = news ? { id: (count += 1), at: performance.now() } : shown.get(key);
+      const mark = news
+        ? { id: (count += 1), at: performance.now(), before: found.before }
+        : shown.get(key);
       if (!mark) return;
-      shown.set(key, { ...found, id: mark.id, at: mark.at, read: new Date() });
+      const { id, at, before } = mark;
+      shown.set(key, { ...found, id, at, before, read: new Date() });
+      // What was taken back is not listed as reinforced.
+      if (!found.resonance.reinforced) shown.delete(key);
       const kept = [...shown].sort(([, a], [, b]) => b.id - a.id).slice(0, MAX_CLAIMS);
       for (const each of shown.keys()) if (!kept.some(([k]) => k === each)) shown.delete(each);
       setClaims(kept.map(([, each]) => each));
@@ -84,19 +90,18 @@ export function useReinforcement(
     const study = async (event: LiveEvent) => {
       const { write } = event;
       if (!write) return;
-      // The trails ask for this too, and the call is one. After it the line is indexed.
-      const viewed = { replayed: false, signal, viewer: token ?? '' };
-      const evidence = await evidenceLinks(event, api, viewed);
+      // The trails ask for the evidence too, and the call is one. It waits for the index.
+      await evidenceFor(event, api, { replayed: false, signal, viewer: token ?? '' });
       const lines = write.line_ids
         .slice(0, EVIDENCE_LINES)
         .map((line_id) => ({ vault: write.vault, note: write.note, line_id }));
-      const links = [...evidence];
+      const links: Link[] = [];
       for (const line of lines) {
         // An aborted lookup of evidence answers like one that found nothing.
         if (signal.aborted) return;
-        const pointers = await pointersOf(api, line, signal);
-        if (!pointers) return;
-        links.push(...pointers);
+        const found = await linksOf(api, line, signal);
+        if (!found) return;
+        links.push(...found);
       }
       const endorsed = links
         .filter(({ kind, name }) => kind === 'relation' && name === 'endorses')
@@ -122,13 +127,16 @@ export function useReinforcement(
       const { subject } = event;
       if (event.tool === 'read' && subject?.vault && subject.note && isOwnCall(event, viewer)) {
         const note = { vault: subject.vault, note: subject.note };
-        const since = reading.get(noteId(note)) ?? -Infinity;
-        if (performance.now() - since < OWN_READ_MS) {
+        const now = performance.now();
+        const [mine, ...rest] = (reading.get(noteId(note)) ?? []).filter(
+          (at) => now - at < OWN_READ_MS,
+        );
+        reading.set(noteId(note), rest);
+        if (mine !== undefined) {
           own.add(stepKey(event.t, note));
           // More than the steps kept at any time.
           if (own.size > 4 * MAX_STEPS) own.delete([...own][0] ?? '');
         }
-        reading.delete(noteId(note));
       }
       if (late || !event.ok || !event.write?.line_ids.length || waiting >= MAX_WRITES) return;
       waiting += 1;

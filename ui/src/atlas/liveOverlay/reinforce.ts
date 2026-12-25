@@ -3,7 +3,7 @@
 // ../resonance/README.md asks, called as the viewer. Nothing here is kept or shown.
 
 import type { ApiClient } from '../../api/client';
-import type { Link, LinkEnd, NoteLoc, ReadResult } from '../../api/generated';
+import type { Link, LinkEnd, LinksArgs, NoteLoc, ReadResult } from '../../api/generated';
 import { classify, lineKey, type Classified, type LineId } from '../resonance';
 
 type Caller = Pick<ApiClient, 'call'>;
@@ -34,14 +34,14 @@ export function lineOf(end: LinkEnd): LineId | null {
     : null;
 }
 
-/**
- * What a new line points at and is anchored to, or null when the answer is not whole. Its
- * evidence has been asked for already.
- */
-export async function pointersOf(api: Caller, at: LineId, signal: AbortSignal) {
+/** What the records say of a claim, or of a line behind it. */
+const KINDS: NonNullable<LinksArgs['kind']> = ['relation', 'anchor', 'evidence'];
+
+/** The links of a new line, once it is indexed, or null when the answer is not whole. */
+export async function linksOf(api: Caller, at: LineId, signal: AbortSignal) {
   const answer = await api.call(
     'links',
-    { ...at, kind: ['relation', 'anchor'], direction: 'out', limit: MAX_EDGES },
+    { ...at, kind: KINDS, direction: 'out', limit: MAX_EDGES },
     { signal },
   );
   return answer.cut || answer.more ? null : (answer.edges ?? []);
@@ -75,7 +75,7 @@ export async function weigh(
         'links',
         {
           ...at,
-          kind: ['relation', 'anchor', 'evidence'],
+          kind: KINDS,
           direction,
           depth: 1,
           limit: MAX_EDGES,

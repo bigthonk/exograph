@@ -199,25 +199,18 @@ export function evidenceTrail(event: LiveEvent, links: readonly Link[]): AtlasPu
   return { kind: 'evidence', places, from: { vault: write.vault, note: write.note } };
 }
 
-interface Asking {
-  replayed: boolean;
-  signal: AbortSignal;
-  viewer: string;
-}
-
 /**
- * What `links` gives as the evidence of a successful write's new lines (at most
- * EVIDENCE_LINES), unless an answer is kept, asked again while a line is being indexed. Two
- * that ask about one line at once share the call. A replayed step only uses kept answers.
- * A failed or aborted call gives nothing.
+ * The evidence trails of a successful write, asking `links` for each new line (at most
+ * EVIDENCE_LINES) unless an answer is kept, again while the new line is being indexed.
+ * A replayed step only uses kept answers. A failed or aborted call adds no trail.
  */
-export async function evidenceLinks(
+export async function evidenceFor(
   event: LiveEvent,
   api: Caller | null,
-  options: Asking,
-): Promise<readonly Link[]> {
+  options: { replayed: boolean; signal: AbortSignal; viewer: string },
+): Promise<AtlasPulse | null> {
   const write = event.ok ? event.write : undefined;
-  if (!write || write.line_ids.length === 0 || !api) return [];
+  if (!write || write.line_ids.length === 0 || !api) return null;
   const store = storeOf(api, options.viewer);
   const answers = await Promise.all(
     write.line_ids.slice(0, EVIDENCE_LINES).map((line): Promise<readonly Link[]> => {
@@ -236,16 +229,7 @@ export async function evidenceLinks(
       return lookup;
     }),
   );
-  return answers.flat();
-}
-
-/** The evidence trails of a successful write (`evidenceLinks`); null when there is none. */
-export async function evidenceFor(
-  event: LiveEvent,
-  api: Caller | null,
-  options: Asking,
-): Promise<AtlasPulse | null> {
-  return evidenceTrail(event, await evidenceLinks(event, api, options));
+  return evidenceTrail(event, answers.flat());
 }
 
 /** Asks `links` for one line's evidence, again while it is being indexed. */

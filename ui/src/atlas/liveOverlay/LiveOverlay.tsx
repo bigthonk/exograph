@@ -65,14 +65,18 @@ export function LiveOverlay(props: LiveOverlayProps) {
 
   // What the viewer reads, as the map has it now. A vault that leaves it takes along what
   // was shown of it.
-  const readable = JSON.stringify([...scene.world.byId.keys()].sort());
+  const readable = JSON.stringify([
+    [...scene.world.byId.keys()].sort(),
+    [...scene.world.reefByRepo.keys()].sort(),
+  ]);
   const filter = JSON.stringify([session, showOwn]);
   const scope = useMemo<PresenceScope>(() => {
-    const vaults = new Set(JSON.parse(readable) as string[]);
+    const [vaults, repos] = (JSON.parse(readable) as string[][]).map((ids) => new Set(ids));
     const [chosen] = JSON.parse(filter) as [string | null];
     return {
       allows: (_chain, of) => chosen === null || of === chosen,
-      visible: ({ vault }) => vault === undefined || vaults.has(vault),
+      visible: ({ vault, repo }) =>
+        (vault === undefined || !!vaults?.has(vault)) && (repo === undefined || !!repos?.has(repo)),
     };
   }, [readable, filter]);
 

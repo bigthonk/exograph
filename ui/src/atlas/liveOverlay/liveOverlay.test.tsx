@@ -27,6 +27,7 @@ import { LiveOverlay, LiveStory } from '.';
 import { MARK_MS, Markers } from './Markers';
 import { weigh } from './reinforce';
 import {
+  call,
   CAMERA,
   CLAIM,
   COPIED,
@@ -38,6 +39,7 @@ import {
   read,
   READER,
   REINFORCED,
+  REPO,
   SHED,
   VAULT,
   VISIT,
@@ -302,6 +304,20 @@ it('never names or places a note of a vault the viewer does not read', async () 
   expect(words).not.toHaveTextContent('team/closed');
   expect(badges()).toHaveLength(0);
   expect(marks().filter((mark) => mark.includes('stroke'))).toEqual([]);
+});
+
+it('takes the badge of a repository away with the repository', async () => {
+  const { show } = await openMap();
+  const code = { kind: 'code' as const, repo: REPO };
+  send(call(READER, 'map', { subject: code, touched: [code] }));
+  await frames();
+  expect(badges()).toHaveLength(1);
+  show({ scene: mapOf(NOTES, [], [VAULT, SHED], []) });
+  await frames();
+  expect(badges()).toHaveLength(0);
+  send(call(READER, 'map', { subject: code, touched: [code] }));
+  await frames();
+  expect(badges()).toHaveLength(0);
 });
 
 it('takes a burst: the newest are listed, and the map stays within its limits', async () => {

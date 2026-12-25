@@ -67,7 +67,10 @@ describe('a claim is reinforced', () => {
     expect(claim?.before).toMatchObject({ reinforced: false, loaded: true });
     // The line's evidence, what it points at, then the claim and what is behind it.
     expect(asked[0]?.args).toMatchObject({ line_id: VISIT.id, kind: ['evidence'] });
-    expect(asked[1]?.args).toMatchObject({ line_id: VISIT.id, kind: ['relation', 'anchor'] });
+    expect(asked[1]?.args).toMatchObject({
+      line_id: VISIT.id,
+      kind: ['relation', 'anchor', 'evidence'],
+    });
     expect(asked.length).toBeLessThanOrEqual(2 + MAX_CALLS);
     expect(asked.every(({ tool }) => tool === 'read' || tool === 'links')).toBe(true);
   });
@@ -111,6 +114,19 @@ it('reads a claim again when a later write disputes it, without calling that new
   const [second] = claims();
   expect(second?.id).toBe(first?.id);
   expect(second?.resonance.reactions.some(({ state: of }) => of === 'contradiction')).toBe(true);
+});
+
+it('no longer lists a claim once what reinforced it was replaced', async () => {
+  const { claims, state } = watching(REINFORCED);
+  await publish(visit());
+  expect(claims()).toHaveLength(1);
+  const next = { id: '715170000002', says: 'It was the fuse.', by: 'person:priya' };
+  state.memory = {
+    ...REINFORCED,
+    'visit.md': [{ ...VISIT, replaced: { by: next.id, on: '2026-11-06' } }, next],
+  };
+  await publish(write(OTHER, 'visit.md', next.id));
+  expect(claims()).toEqual([]);
 });
 
 it('looks at no more than so many writes of a burst', async () => {
@@ -171,7 +187,7 @@ it('does not judge by a part of what a new line points at', async () => {
       calls.push(args[0]);
       const answer = await api.call(...args);
       const { kind } = args[1] as { kind?: string[] };
-      return kind?.join() === 'relation,anchor' ? { ...answer, more: true } : answer;
+      return kind?.join() === 'relation,anchor,evidence' ? { ...answer, more: true } : answer;
     },
   } as unknown as typeof api;
   const { result } = renderHook(() => useReinforcement(true, short, VIEWER, 'a', isLate));
@@ -280,7 +296,8 @@ describe('a claim that cannot be read whole', () => {
 
 it('knows the reads it made itself from the viewer’s other calls', async () => {
   const { result } = watching(REINFORCED);
-  await publish(visit());
+  // Both read the claim's note before the stream has told of either.
+  await publish(visit(), visit());
   const own = { session: 'ui', chain: VIEWER };
   const step = (event: LiveEvent) => {
     const pulse = trailPulse(event);
@@ -288,10 +305,12 @@ it('knows the reads it made itself from the viewer’s other calls', async () =>
     return trailStep('x', 'live', 0, event, pulse);
   };
   const mine = { ...read(own, 'pump.md'), via: 'ui' as const };
+  const again = { ...read(own, 'pump.md'), via: 'ui' as const, t: '2026-12-25T00:00:00.500Z' };
   const later = { ...read(own, 'pump.md'), via: 'ui' as const, t: '2026-12-25T00:00:01.000Z' };
-  await publish(mine, later);
+  await publish(mine, again, later);
   expect(result.current.isOwnRead(step(mine))).toBe(true);
-  // One call was made for the note: the next read of it is the viewer's.
+  expect(result.current.isOwnRead(step(again))).toBe(true);
+  // Two calls were made for the note: the next read of it is the viewer's.
   expect(result.current.isOwnRead(step(later))).toBe(false);
   expect(
     result.current.isOwnRead(

@@ -233,6 +233,25 @@ describe('live and replay', () => {
   });
 });
 
+it('a live write that growth will draw ends what a replay left on the map', () => {
+  const { add, playing, state } = telling();
+  state.replay = 'playing';
+  add(step('read', [at('beds.md')], { source: 'replay' }));
+  state.replay = 'ending';
+  add(step('write', [at('new.md')]));
+  expect(playing()).toEqual([]);
+});
+
+it('a replayed write leaves the bloom of a new note to the live one', () => {
+  const { add, playing, state, index } = telling();
+  index(mapOf([...NOTES, 'new.md']));
+  state.replay = 'playing';
+  add(step('write', [at('new.md')], { source: 'replay' }));
+  state.replay = 'none';
+  add(step('write', [at('new.md')]));
+  expect(playing()).toEqual([]);
+});
+
 describe('a stream that was away', () => {
   it('brings its old calls to the words only, with their evidence, and new ones to the map', () => {
     const { add, playing, pass } = telling();

@@ -115,11 +115,11 @@ export class LiveStory {
     for (const { step, since } of coming) {
       const late = step.source === 'live' && this.isLate(step.time, wall);
       if (late || !shows(step)) continue;
+      // The first live call after a replay takes the map back, whichever layer draws it.
+      if (step.source === 'live') drawn = drawn.filter(({ source }) => source === 'live');
       const played = this.cast(step, view, now);
       if (played === 'later') this.waiting.push({ step, since });
       if (played === 'later' || played === null) continue;
-      // The first live call after a replay takes the map back.
-      if (step.source === 'live') drawn = drawn.filter(({ source }) => source === 'live');
       drawn.push(since === now ? played : { ...played, at: now });
     }
     const same =
@@ -198,7 +198,7 @@ export class LiveStory {
         }
         const bloomed = isLive ? this.bloomed.get(key) : undefined;
         // One bloom answers for one write.
-        this.bloomed.delete(key);
+        if (isLive) this.bloomed.delete(key);
         return bloomed === undefined || now - bloomed >= SAME_NOTE_MS;
       });
       return news.length > 0 ? { ...step, pulse: { kind, places: news } } : null;

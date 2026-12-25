@@ -57,10 +57,11 @@ export function mapOf(
   notes: readonly string[] = NOTES,
   edges: readonly GraphEdge[] = [edge('digest.md', 'pump.md')],
   vaults: readonly string[] = [VAULT, SHED],
+  repos: readonly string[] = [REPO],
 ): Scene {
   const world = buildWorld(
     vaults.map((id) => ({ id, notes: id === VAULT ? notes.length : 3 })),
-    [REPO],
+    [...repos],
   );
   const loaded = {
     id: VAULT,
