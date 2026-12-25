@@ -19,6 +19,7 @@ import fixture  # noqa: E402
 import judge  # noqa: E402
 import run as evaluation  # noqa: E402
 import secrets_scan  # noqa: E402
+from host import Host  # noqa: E402
 
 SECRET = "0123456789abcdef" * 4
 TOKEN = client.Token("exg_0a1b2c3d4e5f_" + SECRET, "someone")
@@ -110,6 +111,10 @@ class Surfacing(unittest.TestCase):
     def test_org_is_taken_out_as_a_name_and_not_as_letters(self):
         self.assertEqual(judge.neutral("org organisation", "x1", "org"), '"<vault> organisation"')
 
+    def test_the_reference_of_a_credential(self):
+        self.assertRegex(judge.reference(TOKEN.text), r"^[0-9a-f]{16}$")
+        self.assertNotEqual(judge.reference(TOKEN.text), judge.reference(TOKEN.text[:-1] + "0"))
+
     def test_authors(self):
         author = {"actor": "agent:assistant", "chain": ["person:alice", "agent:assistant"], "kind": "ai",
                   "owners": {"agent:assistant": "person:alice"}, "identity_trust": "credential", "origin": "record"}
@@ -145,18 +150,20 @@ class Endings(unittest.TestCase):
         call, denied = (4, "call", "{}"), (11, "denied", "{}")
         check = lambda events, ended=12: judge.denied_problems("x", events, ended, (5, 10), 20)
         self.assertEqual(check([call, denied]), [])
-        for events, ended in (([call], None), ([call, denied], None), ([call, denied, (12, "call", "{}")], 13),
-                              ([(4, "denied", "{}")], 5), ([call, (31, "denied", "{}")], 32)):
+        for events, ended in (([denied], 12), ([(6, "call", "{}"), denied], 12), ([call], None), ([call, denied], None), ([call, denied, (12, "call", "{}")], 13),
+                              ([call, (4.5, "denied", "{}")], 5), ([call, (31, "denied", "{}")], 32)):
             self.assertEqual(len(check(events, ended)), 1, events)
 
     def test_a_lockout(self):
-        no, wait = answer(401, 0, 0.1), answer(429, 0, 0.1, headers={"retry-after": "60"})
+        many = {"error": {"code": "refused", "message": "too many failed attempts; try again in 60 seconds"}}
+        no, wait = answer(401, 0, 0.1), answer(429, 0, 0.1, many, {"retry-after": "60"})
         check = lambda *answers: judge.lockout_problems("x", answers, 2)
         self.assertEqual(check(no, no, wait), [])
-        for answers in ((no, no), (no, wait, wait), (no, no, no), (no, no, answer(429, 0, 0.1, headers={})),
-                        (no, no, answer(429, 0, 0.1, headers={"retry-after": "0"})),
-                        (no, no, answer(429, 0, 0.1, headers={"retry-after": "61"})),
-                        (no, no, answer(429, 0, 0.1, headers={"retry-after": "9"}, took=0.01))):
+        for answers in ((no, no), (no, wait, wait), (no, no, no), (no, no, answer(429, 0, 0.1, many, {})),
+                        (no, no, answer(429, 0, 0.1, many, {"retry-after": "0"})),
+                        (no, no, answer(429, 0, 0.1, many, {"retry-after": "61"})),
+                        (no, no, answer(429, 0, 0.1, {}, {"retry-after": "9"})),
+                        (no, no, answer(429, 0, 0.1, many, {"retry-after": "9"}, took=0.01))):
             self.assertEqual(len(check(*answers)), 1, answers)
 
 
@@ -168,6 +175,12 @@ class KnownGaps(unittest.TestCase):
         self.assertEqual((open_.gaps, open_.problems), (["open session"], []))
         self.assertEqual((closed.gaps, len(closed.problems)), ([], 1))
         self.assertIn("known gap: " + evaluation.KNOWN["open session"], evaluation.report(open_, {}))
+
+    def test_without_its_entry_the_contract_counts(self):
+        for as_contract, problems in ((True, 0), (False, 1)):
+            one = evaluation.Run(None, 0)
+            one.gap("an entry taken out", as_contract)
+            self.assertEqual((one.gaps, len(one.problems)), ([], problems))
 
     def test_the_readme_has_each(self):
         with open(os.path.join(HERE, "README.md"), encoding="utf-8") as f:
@@ -219,11 +232,13 @@ class Tokens(unittest.TestCase):
 
     def test_an_answer_with_half_a_token_is_noticed_wherever_it_is(self):
         self.assertEqual(self.look(client.look, '{"id": "0a1b2c3d4e5f"}', [("date", "today")]), [])
-        for args in ((SECRET,), (TOKEN.text,), ("", [("x-debug", SECRET)])):
+        for args in ((SECRET,), (TOKEN.text,), (SECRET[:32],), (SECRET[32:],), ("", [("x-debug", SECRET)])):
             self.assertEqual(self.look(client.look, *args), ["x"])
 
     def test_a_new_token_may_be_in_its_member_alone(self):
         new = "exg_aaaaaaaaaaaa_" + "ab" * 32
+        self.assertEqual(self.look(client.look_beside, json.dumps({"token": new}), (), "issued"), [])
+        self.assertTrue(self.look(client.look_beside, json.dumps({"token": new}), (), "ab" * 16))
         self.assertEqual(self.look(client.look_beside, json.dumps({"id": "aaaaaaaaaaaa", "token": new})), [])
         for args in ((json.dumps({"id": new, "token": new}),), (json.dumps({"id": "ab" * 32, "token": new}),),
                      (json.dumps({"id": SECRET, "token": new}),),
@@ -232,6 +247,12 @@ class Tokens(unittest.TestCase):
 
     def test_nothing_with_a_token_is_kept(self):
         with tempfile.TemporaryDirectory() as top:
+            with open(os.path.join(top, TOKEN.text), "w"):
+                self.assertFalse(evaluation.fit_to_keep(top))
+            os.remove(os.path.join(top, TOKEN.text))
+            os.symlink(SECRET, os.path.join(top, "link"))
+            self.assertFalse(evaluation.fit_to_keep(top))
+            os.remove(os.path.join(top, "link"))
             path = os.path.join(top, "server.log")
             for text, fit in (("serving", True), ("Bearer " + TOKEN.text, False), (SECRET, False)):
                 with open(path, "w") as f:
@@ -239,7 +260,67 @@ class Tokens(unittest.TestCase):
                 self.assertIs(evaluation.fit_to_keep(top), fit, text[:8])
 
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads every folder")
+    def test_nothing_is_kept_of_a_folder_that_cannot_be_read(self):
+        with tempfile.TemporaryDirectory() as top:
+            shut = os.path.join(top, "shut")
+            os.mkdir(shut, 0)
+            try:
+                self.assertFalse(evaluation.fit_to_keep(top))
+            finally:
+                os.chmod(shut, 0o700)
+
+    def test_a_command_that_prints_its_new_secret_beside_is_noticed(self):
+        with tempfile.TemporaryDirectory() as top:
+            new = "exg_bbbbbbbbbbbb_" + "cd" * 32
+            binary = os.path.join(top, "exograph")
+            for beside, leaks in (("issued", 0), ("cd" * 32, 1)):
+                with open(binary, "w") as f:
+                    f.write("#!/bin/sh\necho '%s'\necho '%s' >&2\n" % (json.dumps({"token": new}), beside))
+                os.chmod(binary, 0o700)
+                host = Host.__new__(Host)
+                host.binary, host.root, host.env = binary, top, {"PATH": os.environ["PATH"]}
+                client.leaked.clear()
+                host.run("credential", "issue", "--as", "agent:builder")
+                self.assertEqual(len(client.leaked), leaks)
+                with self.assertRaises(AssertionError):
+                    host.run("credential", "revoke", new)
+            client.leaked.clear()
+
+    def test_an_error_about_a_token_is_not_quoted(self):
+        self.assertEqual(client.safe(ValueError("no " + SECRET[32:])), "ValueError, about a token")
+        self.assertEqual(client.safe(ValueError("no such file")), "ValueError: no such file")
+
+
 class Results(unittest.TestCase):
+    def answer(self, *events):
+        text = "id: 0/1\ndata: \n\n" + "".join("%sdata: %s\n\n" % (e, json.dumps(d)) for e, d in events)
+        return client.Answer(200, {}, text, 0, 1, 1)
+
+    def test_an_answer_is_one_message(self):
+        body = {"hits": []}
+        good = {"jsonrpc": "2.0", "id": 0, "result": {
+            "content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body}}
+        session = client.Session("127.0.0.1:1", None)
+        self.assertEqual(session.result(self.answer(("", good))), (True, body))
+        stray = {"jsonrpc": "2.0", "method": "notifications/message", "params": {"data": "crimsonibis"}}
+        for events in ((), (("", good), ("", stray)), (("", stray), ("", good)), (("", dict(good, note=1)),),
+                       (("event: other\n", good),), (("", dict(good, id=9)),)):
+            with self.assertRaises(client.Refused):
+                session.result(self.answer(*events))
+
+    def test_all_that_a_caller_is_sent_is_looked_at(self):
+        token = client.Token("exg_cccccccccccc_" + "ef" * 32, "builder")
+        token.caller = "builder"
+        for sent, received, count in (('{"query": "logbook"}', "crimsonibis", 1),
+                                      ("/api/graph?vault=team/review", "no vault team/review", 0),
+                                      ('{"vault": "team/review"}', "team/review and ochrewren", 1),
+                                      ('{"query": "crimsonibis"}', "nothing on crimsonibis", 0)):
+            evaluation.out_of_reach.clear()
+            evaluation.surfaced("x", token, sent, received)
+            self.assertEqual(len(evaluation.out_of_reach), count, received)
+        evaluation.out_of_reach.clear()
+
     def test_a_result_says_one_thing(self):
         body = {"hits": []}
         text = [{"type": "text", "text": json.dumps(body)}]

@@ -10,9 +10,9 @@ from client import TOKEN
 
 
 def found_in(data, tokens):
-    """The labels of the tokens in `data` (bytes): the whole token or its secret half
-    alone. A token of nobody known is a finding too."""
-    labels = {t.label for t in tokens if t.secret.encode() in data}
+    """The labels of the tokens in `data` (bytes): the whole token or either half of its
+    secret. A token of nobody known is a finding too."""
+    labels = {t.label for t in tokens for half in t.halves if half.encode() in data}
     known = {t.text for t in tokens}
     for match in TOKEN.finditer(data.decode("latin-1")):
         if match.group(0) not in known:
@@ -20,9 +20,14 @@ def found_in(data, tokens):
     return sorted(labels)
 
 
+def fail(error):
+    raise error
+
+
 def files(top):
-    """(path from `top`, content) of every regular file below it."""
-    for folder, _, names in os.walk(top):
+    """(path from `top`, content) of every regular file below it. A folder or a file
+    that cannot be read is an error."""
+    for folder, _, names in os.walk(top, onerror=fail):
         for name in names:
             path = os.path.join(folder, name)
             if os.path.isfile(path) and not os.path.islink(path):
@@ -30,16 +35,27 @@ def files(top):
                     yield os.path.relpath(path, top), f.read()
 
 
+def names(top):
+    """Every path below `top` and the target of every link, one a line."""
+    out = []
+    for folder, folders, others in os.walk(top, onerror=fail):
+        for name in folders + others:
+            path = os.path.join(folder, name)
+            out.append(os.fsencode(os.path.relpath(path, top)))
+            if os.path.islink(path):
+                out.append(os.fsencode(os.readlink(path)))
+    return b"\n".join(out)
+
+
 def git_objects(top, env):
     """(path of the repository, every object in it, unpacked). Loose objects are
     compressed, so a scan of the files alone would see nothing in them."""
-    for folder, names, _ in os.walk(top):
-        if "objects" in names and os.path.isfile(os.path.join(folder, "HEAD")):
+    for folder, folders, _ in os.walk(top, onerror=fail):
+        if "objects" in folders and os.path.isfile(os.path.join(folder, "HEAD")):
             done = subprocess.run(["git", "--git-dir", folder, "cat-file", "--batch-all-objects", "--batch"],
                                   capture_output=True, env=env, timeout=120)
             if done.returncode:
-                raise RuntimeError("git cat-file failed in %s: %s" % (
-                    os.path.relpath(folder, top), done.stderr.decode()[:300]))
+                raise RuntimeError("git cat-file ended with %d" % done.returncode)
             yield os.path.relpath(folder, top), done.stdout
 
 

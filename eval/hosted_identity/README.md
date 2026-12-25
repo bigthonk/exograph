@@ -31,6 +31,7 @@ logs for you to look at, unless a token is found in them. CI does not run it.
 | alice | rw | rw | - | - | rw | - | r | r | r | r |
 | assistant for alice | rw | rw | - | - | rw | - | - | - | - | - |
 | relay for alice | - | rw | - | - | - | - | - | - | - | - |
+| builder for alice | rw | rw | - | - | rw | - | - | - | - | - |
 | assistant | rw | - | rw | - | - | - | - | - | rw | - |
 | relay | rw | - | - | - | - | - | - | - | - | rw |
 | dana | rw | - | - | rw | - | rw | - | - | - | - |
@@ -44,13 +45,14 @@ Every cell is tried: a `read` of the note there and a `note_append` to the vault
 - **alice** reads the vaults of agents that she or her team owns, and cannot write to them.
   So what an agent keeps to itself is open to every person of the team that owns it.
 - **assistant for alice** has a `ceiling` without `agent`, so it reaches less than she does.
-  **relay for alice** is a third link in that chain, made by exchange. Its ceiling is `team`.
+  It hands on to two others. **relay for alice** has a ceiling of `team`. **builder for
+  alice** has none of its own, and the assistant's still holds for it.
 - **assistant** acts as itself, in a team that Alice is not in. She owns it and sees that it
   made calls, but not where in that team's vault.
 - **dana** is the stranger: `org`, her own team and herself.
 
 **Code is no part of this.** Whoever holds any working credential reads all indexed code,
-commits and diffs of the root. The run finds the same file, commit and diff with all eight,
+commits and diffs of the root. The run finds the same file, commit and diff with all nine,
 Dana's included. Repositories for different audiences need different roots.
 
 ## What is checked
@@ -59,27 +61,36 @@ Dana's included. Repositories for different audiences need different roots.
   and all of them cite the same line of code. `search`, `links`, `read`, `map`, `symbol`,
   `status` and the UI's activity, graph, review, trace and event routes are asked open
   questions. No answer may hold the word or the name of a vault out of reach, and those
-  that name notes must name every vault within it. Counts must fit too. The text of a tool's
-  answer must be the same JSON as its `structuredContent`, so nothing hides in one of them.
+  that name notes must name every vault within it.
+- **Nor does anything show that they are there.** A new note goes into each vault in turn.
+  Whoever cannot read that vault must get the same answers as before, byte for byte:
+  counts, pages and `more` included. For its readers they must change.
+- **All that is sent counts.** Every answer in the run, with its headers, errors and
+  stream events, may hold nothing of a vault that the caller neither reads nor named in the
+  question. A tool's answer is one message, and its text is the same JSON as its
+  `structuredContent`.
 - **Asking by name tells nothing.** The answer about a restricted note must equal the answer
-  about a note that does not exist, but for the names in the question. A refused write
-  and a correction that points at a restricted line are held to the same. For a caller who
-  may read the note the answers must differ, or the question could not have shown a leak,
-  and they must hold nothing of any other vault.
-- **Authors.** Each line has the writer's whole chain, owners and `identity_trust:
-  credential`, for every reader. An `author`, `agent`, `chain` or `principal` argument is refused.
+  about a note that does not exist, but for the names in the question, and that answer is
+  `not_found` or no hits. A refused write and a correction that points at a restricted line
+  are held to the same. For a caller who may read the note the answers must differ, or the
+  question could not have shown a leak.
+- **Authors.** Each note of the fixture and of the write test has its writer's whole chain,
+  owners and `identity_trust: credential`, for every reader. An `author`, `agent`,
+  `chain` or `principal` argument is refused.
 - **Credentials end.** Expiry, revocation and replacement, for the credential itself and
   for those exchanged from it, two links down as well: in an open session, on an open
   connection, after a reconnect, asking for the last answer again, opening a session,
   exchanging, and at `/api`.
 - **Sessions.** One outlives a dropped connection. It does not outlive `DELETE` or a restart
   of the server, and another credential cannot use it, even one for the same agent.
-- **Bad tokens** all get one answer, no sooner than 100 ms. The eleventh wrong try for an id
-  within a minute gets `429`, and the right token still works beside it.
-- **Tokens stay secret.** The run looks for every token it was given, whole or its secret
-  half, in every answer, header and stream, the servers' logs, the root with the unpacked
-  history of its vaults, the list of processes, the servers' environment (on Linux) and its
-  own report. A new token may be in the one member that hands it over, and nowhere else.
+- **Bad tokens** all get one answer, no sooner than 100 ms, with and without an open session.
+  The eleventh wrong try for an id within a minute gets `429`. The right token still works
+  beside it, and clears the count.
+- **Tokens stay secret.** The run looks for every token it was given, whole or half of its
+  secret, in every answer, header and stream, the servers' logs, the root with the unpacked
+  history of its vaults and the names of its files, the list of processes, the servers'
+  environment (on Linux) and its own report. A new token may be in the one member that
+  hands it over, and nowhere else.
 
 ## When a credential stops working
 
@@ -110,7 +121,7 @@ again for every request, and the difference is noted in
 [exo_tools](../../rattle/rust/crates/exo_tools/NOTES.md) (12). New sessions and `/api` follow
 the file at once, and so does the refusal of someone who is taken out of the file altogether.
 The run prints the gap and passes. Once the server is fixed the run fails until the entry
-is taken out of `KNOWN` in `run.py`.
+is taken out of `KNOWN` in `run.py`. From then on it holds the server to the contract.
 
 So after narrowing someone's teams, **revoke their credentials and issue new ones, or
 restart the server**. Either ends the open sessions.

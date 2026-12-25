@@ -87,13 +87,16 @@ class Host:
         if done.returncode != 0:
             raise RuntimeError("exograph %s: exit %d: %s" % (
                 " ".join(words), done.returncode, client.redact(done.stderr.strip())[:300]))
-        search = client.look_beside if words[-1] == "issue" else client.look
-        search("exograph " + " ".join(words), done.stdout)
-        client.look("exograph %s, standard error" % " ".join(words), done.stderr)
+        what = "exograph " + " ".join(words)
+        if words[-1] == "issue":
+            client.look_beside(what, done.stdout, beside=done.stderr)
+        else:
+            client.look(what, done.stdout + done.stderr)
         return done.stdout
 
     def keep(self, credential):
         self.tokens.append(credential.token)
+        credential.token.caller = fixture.caller_of(credential.chain)
         return credential
 
     def issue(self, label, chain, expires=None):

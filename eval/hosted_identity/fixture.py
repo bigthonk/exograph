@@ -20,7 +20,7 @@ AGENTS = {
     # Alice's own assistant. Acting for her it may not open agents' vaults. Acting as
     # itself it is in a team that she is not in.
     "assistant": {"owner": "person:alice", "teams": ["review"], "ceiling": ["org", "team", "person"]},
-    # A helper the assistant calls. For someone else it reaches team vaults alone.
+    # A helper it may call as well as the builder. For someone else it reaches team vaults alone.
     "relay": {"owner": "team:platform", "ceiling": ["team"]},
 }
 
@@ -31,6 +31,7 @@ CALLERS = {
     "alice": ["person:alice"],
     "assistant for alice": ["person:alice", "agent:assistant"],
     "relay for alice": ["person:alice", "agent:assistant", "agent:relay"],
+    "builder for alice": ["person:alice", "agent:assistant", "agent:builder"],
     "assistant": ["agent:assistant"],
     "relay": ["agent:relay"],
     "dana": ["person:dana"],
@@ -64,6 +65,7 @@ REACH = {
     "alice":               ["rw", "rw", "-",  "-",  "rw", "-",  "r",  "r",  "r",  "r"],
     "assistant for alice": ["rw", "rw", "-",  "-",  "rw", "-",  "-",  "-",  "-",  "-"],
     "relay for alice":     ["-",  "rw", "-",  "-",  "-",  "-",  "-",  "-",  "-",  "-"],
+    "builder for alice":   ["rw", "rw", "-",  "-",  "rw", "-",  "-",  "-",  "-",  "-"],
     "assistant":           ["rw", "-",  "rw", "-",  "-",  "-",  "-",  "-",  "rw", "-"],
     "relay":               ["rw", "-",  "-",  "-",  "-",  "-",  "-",  "-",  "-",  "rw"],
     "dana":                ["rw", "-",  "-",  "rw", "-",  "rw", "-",  "-",  "-",  "-"],
@@ -88,7 +90,18 @@ def seen_by(caller):
     chain = CALLERS[caller]
     if caller != "alice":
         return [chain]
-    return [chain, CALLERS["assistant for alice"], CALLERS["relay for alice"], CALLERS["assistant"]]
+    return [c for c in CALLERS.values() if c[0] == chain[0]] + [CALLERS["assistant"]]
+
+
+def caller_of(chain):
+    """The caller with this chain, or None."""
+    return next((c for c in CALLERS if CALLERS[c] == chain), None)
+
+
+def named_in(text):
+    """The vaults that `text` names, by their name or by their word."""
+    folded = text.lower()
+    return {v for v, (word, _) in VAULTS.items() if word in folded or '"%s"' % v in folded or "=" + v in folded}
 
 
 def is_ai(caller):

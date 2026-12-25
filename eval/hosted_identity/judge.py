@@ -4,6 +4,7 @@
 Each function returns a list of problems, empty when all is well.
 """
 
+import hashlib
 import json
 import re
 
@@ -50,6 +51,12 @@ def author_problems(label, caller, author):
             for key, value in want.items() if author.get(key) != value]
 
 
+def reference(token):
+    """What a write log says of the credential with this token (contract 7.5)."""
+    stored = hashlib.sha256(token.encode()).hexdigest()
+    return hashlib.sha256(("exograph-credential-ref/1\n" + stored).encode()).hexdigest()[:16]
+
+
 # ---- what must not surface ----
 
 def words_problems(label, caller, text, readable=None):
@@ -64,7 +71,7 @@ def words_problems(label, caller, text, readable=None):
             problems.append("%s: %s was given the word of %s" % (label, caller, vault))
         # `org` is a part of many words, so it counts where a string of the JSON starts
         # with it: alone, or before a note's path.
-        name = r'"org(?=[":/])' if vault == "org" else re.escape(vault) + r"(?![a-z0-9-])"
+        name = r'"org(?=[\\":/])' if vault == "org" else re.escape(vault) + r"(?![a-z0-9-])"
         if re.search(name, folded):
             problems.append("%s: %s was told of %s" % (label, caller, vault))
     return problems
@@ -138,9 +145,12 @@ def cutoff_problems(label, probes, before, after):
 
 
 def denied_problems(label, events, ended, cutoff, limit):
-    """A live activity stream after its credential stopped working at `cutoff`: the
-    server says `denied` within `limit` seconds, sends no call after that and ends."""
+    """A live activity stream whose credential stopped working at `cutoff`: calls came
+    before, the server says `denied` within `limit` seconds, sends nothing after that
+    and ends."""
     denied = [at for at, event, _ in events if event == "denied"]
+    if not any(event == "call" and at <= cutoff[0] for at, event, _ in events):
+        return ["%s: no call came before the cutoff, so nothing shows the stream worked" % label]
     if not denied:
         return ["%s: the stream was never told `denied`" % label]
     problems = []
@@ -168,6 +178,8 @@ def lockout_problems(label, answers, allowed):
         wait = answer.headers.get("retry-after", "")
         if answer.status != 429 or not wait.isdigit() or not 1 <= int(wait) <= 60:
             problems.append("%s, try %d: HTTP %d, Retry-After %r" % (label, n, answer.status, wait))
+        elif not re.match(r'\{"error": ?\{"code": ?"refused", ?"message": ?"too many failed ', answer.body):
+            problems.append("%s, try %d: the 429 says %s" % (label, n, answer.body[:200]))
         elif answer.took < FLOOR:
             problems.append("%s, try %d: 429 after %.1f ms" % (label, n, 1000 * answer.took))
     return problems
