@@ -94,8 +94,14 @@ beforeEach(() => {
       }
     },
   );
+  // The map takes its ink and its paper from the token sheet, which jsdom does not load:
+  // without one both are the same grey, and no disc could be told from its outline.
+  const { style } = document.documentElement;
+  style.setProperty('--map', '#ffffff');
+  style.setProperty('--map-ink', '#141414');
 });
 afterEach(() => {
+  document.documentElement.removeAttribute('style');
   vi.unstubAllGlobals();
 });
 

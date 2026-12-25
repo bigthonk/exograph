@@ -1,8 +1,9 @@
 # Idle motion for the Atlas
 
-After four quiet seconds the ink of each note lightens a little and darkens again, slowly
-and out of step with its neighbours (#680). The layer is a transparent canvas over the
-map's own. It is opt in, and nothing in the app mounts it yet: that is #701.
+After four quiet seconds the ink of each note fades a little towards the map's paper and
+comes back, slowly and out of step with its neighbours (#680). The layer is a transparent
+canvas over the map's own. It is opt in, and nothing in the app mounts it yet: that is
+#701.
 
 ## Mount it
 
@@ -55,9 +56,9 @@ clears the canvas before it returns. Two things need it:
 
 |            |                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Geometry   | It only lightens ink the map has drawn, inside its outline and at its place. Names, counts and the hollow rings of notes without observations are left out (in a closed folder the map draws every note as the same dot, and each breathes). Where a thin line or a sign crosses a note's ink, that spot lightens with it.                                                                            |
+| Geometry   | It only fades ink the map has drawn, inside its outline and at its place. Names, counts and the hollow rings of notes without observations are left out (in a closed folder the map draws every note as the same dot, and each breathes). Where a thin line or a sign crosses a note's ink, that spot fades with it.                                                                                  |
 | Meaning    | Nothing travels, grows, rings or takes a colour, as a live call does.                                                                                                                                                                                                                                                                                                                                 |
-| Faintness  | At most 22% of the ground's colour: `#222` becomes `#535353`, still over 7 to 1 on white.                                                                                                                                                                                                                                                                                                             |
+| Faintness  | At most 22% of the paper's colour: `#141414` becomes `#484848` on white, and on the dark map `#eef0f4` becomes `#bdbfc3`. Both keep over 7 to 1.                                                                                                                                                                                                                                                      |
 | Input      | The canvas takes no pointer. Its listeners are passive, on `window`, and leave every event to the page.                                                                                                                                                                                                                                                                                               |
 | Pause      | Pointer, wheel, key, scroll, focus, resize, a new size of the map, a live or replayed call, a reading after a write, new notes or repository data, a filter, folder or vault clear the canvas inside that event. It stays off while a pointer or a key is down, while a pointer is over something the map highlights, through a replay, and while a note, neighbourhood, source or past day is shown. |
 | Off        | Hidden tab, reduced motion (the Motion switch, or the system's where the page has resolved none) and printing: no timer and no frame.                                                                                                                                                                                                                                                                 |

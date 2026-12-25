@@ -1,5 +1,5 @@
-// How the idle map breathes: each note's ink lightens a little and darkens again, slowly,
-// out of step with its neighbours. Nothing travels, grows or rings, as a live call does
+// How the idle map breathes: each note's ink fades a little towards the map's ground and
+// comes back, slowly, out of step with its neighbours. Nothing travels, grows or rings, as a live call does
 // (render.ts, LivePulse), and no colour is used but the map's own ground.
 //
 // The picture depends only on the marks and the time since the breath began. Nothing is
@@ -14,8 +14,8 @@ export const PERIOD_MS = 9000;
 /** The breath deepens from nothing over this long, so that it never starts with a jump. */
 export const FADE_IN_MS = 2000;
 /**
- * The most of the ground's colour ever laid over a note: #222 becomes #535353 on white,
- * which still has a contrast of more than 7 to 1.
+ * The most of the ground's colour ever laid over a note: #141414 becomes #484848 on white,
+ * and #eef0f4 becomes #bdbfc3 on the dark map. Both keep a contrast of more than 7 to 1.
  */
 export const AMPLITUDE = 0.22;
 /** Notes breathe in this many groups, so a frame is as many fills, however many notes. */

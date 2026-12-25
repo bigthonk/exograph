@@ -61,8 +61,8 @@ describe('a breath', () => {
       for (let t = 0; t < FADE_IN_MS + PERIOD_MS; t += FRAME_MS) {
         expect(veil(phase, t)).toBeGreaterThanOrEqual(0);
         expect(veil(phase, t)).toBeLessThanOrEqual(AMPLITUDE);
-        // #222 to white is 221 levels: larger steps could be seen as a flicker.
-        expect(Math.abs(veil(phase, t + FRAME_MS) - veil(phase, t)) * 221).toBeLessThan(3);
+        // #141414 to white is 235 levels: larger steps could be seen as a flicker.
+        expect(Math.abs(veil(phase, t + FRAME_MS) - veil(phase, t)) * 235).toBeLessThan(3);
       }
     }
   });
