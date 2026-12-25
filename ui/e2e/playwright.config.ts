@@ -43,8 +43,12 @@ export default defineConfig({
       dependencies: [`setup ${name}`],
       // These connect a local root on the Setup page. Hosted, that page only says whom to ask.
       ...(name === 'hosted' && { testIgnore: 'setup.e2e.ts', grepInvert: /an empty root/ }),
-      // Two people open one reference at one address, on a hosted server of its own.
-      ...(name === 'local' && { grepInvert: /a shared Atlas reference/ }),
+      // Two people open one reference at one address, on a hosted server of its own; and
+      // hosted-memory/ starts hosted servers only, whatever the mode.
+      ...(name === 'local' && {
+        testIgnore: 'hosted-memory/**',
+        grepInvert: /a shared Atlas reference/,
+      }),
     },
   ]),
   use: {
