@@ -30,35 +30,57 @@ const FEWEST_LINES = 25;
 /** The most links one answer holds (contract 3.1). */
 const LINKS_PAGE = 200;
 
-/** A note as read: every observation line, and every link with the line that carries it. */
-export interface NoteRecord {
-  checksum: string;
+/** How far a note was read. A load that ends for want of requests leaves it for the next. */
+export interface Reading {
+  checksum: string | undefined;
+  /** Lines asked for at once. */
+  size: number;
   lines: readonly Side[];
-  links: ReadonlyArray<{ edge: GraphEdge; line: Side | undefined }>;
-  /** Why some of its links are missing. */
-  linksGap: Gap | null;
+  /** The lines still to read; undefined at the start, null when there are none. */
+  next: [number, number] | null | undefined;
+  links: ReadonlyArray<{ edge: GraphEdge; at: number | undefined }>;
+  /** Where the links go on; undefined at the start, null when there are none. */
+  cursor: string | null | undefined;
 }
 
-type Read<T> = { ok: true; value: T } | { ok: false; gap: Gap; gone?: true };
+const UNREAD: Reading = {
+  checksum: undefined,
+  size: READ_LINES,
+  lines: [],
+  next: undefined,
+  links: [],
+  cursor: undefined,
+};
+
+/** A note as read: every observation line, and every link with the line that carries it. */
+interface NoteRecord {
+  lines: readonly Side[];
+  links: ReadonlyArray<{ edge: GraphEdge; line: Side | undefined }>;
+  /** Why its links are missing. */
+  linksGap: Gap | null;
+}
 
 export interface Corpus {
   /** By path. */
   records: ReadonlyMap<string, NoteRecord>;
+  /** How far each note was read, by path. */
+  readings: ReadonlyMap<string, Reading>;
   /** Notes that could not be read, by path, and why. */
   unread: ReadonlyMap<string, Absence>;
   /** The vault closed while it was read, or nothing says that it did not. */
   closed: Gap | null;
 }
 
-/** Reads the listed notes that have lines, in path order, except those already `held`. */
+/** Reads the listed notes that have lines, in path order, each from where `held` (by `noteKey`) stops. */
 export async function readCorpus(
   source: HistorySource,
   requests: Requests,
   part: Part,
   now: Listing,
-  held: ReadonlyMap<string, NoteRecord>,
+  held: ReadonlyMap<string, Reading>,
 ): Promise<Corpus> {
   const records = new Map<string, NoteRecord>();
+  const readings = new Map<string, Reading>();
   const unread = new Map<string, Absence>();
   const gone: string[] = [];
   const linking = new Set(now.edges.map((e) => e.from.note));
@@ -67,25 +89,24 @@ export async function readCorpus(
   // alike, so one request is kept back to ask for the vault at the end.
   requests.keepBack(1);
   const waiting = now.notes.filter(({ lines }) => lines > 0).values();
-  // Each note is read with its links before the next is begun, so a load that runs out of
-  // requests has whole notes to show.
+  // Each worker reads a note with its links before it takes the next, so a load that runs
+  // out of requests has whole notes to show.
   const work = async () => {
     for (const { path, lines } of waiting) {
+      const from = held.get(noteKey(part.vault, path)) ?? UNREAD;
       const hasLinks = cut || linking.has(path);
-      const read = await readNote(
-        source,
-        requests,
-        part.vault,
-        path,
-        hasLinks,
-        held.get(noteKey(part.vault, path)),
-      );
-      if (!read.ok) {
-        unread.set(path, read.gap);
-        if (read.gone) gone.push(path);
-        // Another version of the note than was listed: it is not known what else changed.
-      } else if (read.value.lines.length !== lines) unread.set(path, 'changed');
-      else records.set(path, read.value);
+      const {
+        reading,
+        gap,
+        gone: isGone,
+      } = await readNote(source, requests, part.vault, path, hasLinks, from);
+      if (isGone) gone.push(path);
+      const { lines: read, next } = reading;
+      // Another version of the note than was listed: it is not known what else changed.
+      if (next === null && read.length !== lines) unread.set(path, 'changed');
+      else if (gap && (next !== null || gap === 'changed' || isGone)) unread.set(path, gap);
+      else records.set(path, recordOf(reading, gap));
+      readings.set(path, reading);
     }
   };
   await Promise.all(Array.from({ length: MAX_IN_FLIGHT }, work));
@@ -94,10 +115,10 @@ export async function readCorpus(
       ? null
       : await requests.ask((options) => source.get('graph', { vault: part.vault }, options), true);
   requests.keepBack(-1);
-  if (still === null) return { records, unread, closed: null };
+  if (still === null) return { records, readings, unread, closed: null };
   if (!still.ok) {
     const closed = still.error?.code === 'not_found' ? 'access' : still.gap;
-    return { records: new Map(), unread, closed };
+    return { records: new Map(), readings: new Map(), unread, closed };
   }
   const page = still.value;
   const there = page.vaults.flatMap((v) => v.folders?.flatMap((f) => f.notes) ?? []);
@@ -108,7 +129,14 @@ export async function readCorpus(
     const back = there.some((note) => note.path === path);
     unread.set(path, passed && !back ? 'removed' : 'changed');
   }
-  return { records, unread, closed: null };
+  return { records, readings, unread, closed: null };
+}
+
+/** How far a note is read now, and why it is not to its end. */
+interface NoteRead {
+  reading: Reading;
+  gap: Gap | null;
+  gone?: true;
 }
 
 async function readNote(
@@ -117,115 +145,83 @@ async function readNote(
   vault: string,
   note: string,
   hasLinks: boolean,
-  had: NoteRecord | undefined,
-): Promise<Read<NoteRecord>> {
-  if (had && !had.linksGap) return { ok: true, value: had };
-  if (had) return withLinks(source, requests, vault, note, had);
-  const lines: Side[] = [];
-  let checksum: string | undefined;
-  let next: [number, number] | undefined;
-  let size = READ_LINES;
-  for (;;) {
+  from: Reading,
+): Promise<NoteRead> {
+  let reading = from;
+  while (reading.next !== null) {
+    const { size, next, checksum } = reading;
     const args = { vault, note, verbosity: 'detailed' as const, max_lines: size };
     const answer = await requests.ask((options) =>
       source.call('read', next ? { ...args, lines: next } : args, options),
     );
-    if (!answer.ok) return refusal(answer);
+    if (!answer.ok) return { reading, ...refusal(answer) };
     const read = answer.value;
     const { loc } = read;
     if (!('note' in loc) || loc.note !== note || loc.vault !== vault) {
-      return { ok: false, gap: 'failed' };
+      return { reading, gap: 'failed' };
     }
-    checksum ??= loc.checksum;
-    if (loc.checksum !== checksum) return { ok: false, gap: 'changed' };
+    if (checksum !== undefined && loc.checksum !== checksum) return { reading, gap: 'changed' };
     if (read.cut) {
       // A shortened answer drops lines without saying which: ask for fewer at a time.
-      if (size / 2 < FEWEST_LINES) return { ok: false, gap: 'cut' };
-      size = Math.floor(size / 2);
+      if (size / 2 < FEWEST_LINES) return { reading, gap: 'cut' };
+      reading = { ...reading, size: Math.floor(size / 2) };
       continue;
     }
-    for (const line of read.lines ?? []) lines.push({ line, raw: rawLine(read, line) });
-    if (!read.truncated) break;
-    if (!read.next) return { ok: false, gap: 'failed' };
-    next = read.next;
+    if (read.truncated && !read.next) return { reading, gap: 'failed' };
+    const more = (read.lines ?? []).map((line) => ({ line, raw: rawLine(read, line) }));
+    reading = {
+      ...reading,
+      checksum: loc.checksum,
+      lines: [...reading.lines, ...more],
+      next: read.truncated ? (read.next ?? null) : null,
+    };
   }
-  const record: NoteRecord = { checksum, lines, links: [], linksGap: null };
-  return hasLinks ? withLinks(source, requests, vault, note, record) : { ok: true, value: record };
-}
-
-/** `record` with its links, or with the reason that they are missing. */
-async function withLinks(
-  source: HistorySource,
-  requests: Requests,
-  vault: string,
-  note: string,
-  { checksum, lines }: NoteRecord,
-): Promise<Read<NoteRecord>> {
-  const links = await readLinks(source, requests, vault, note, checksum);
-  if (!links.ok) {
-    // Its lines are of a version that is no longer there.
-    if (links.gone || links.gap === 'changed') return links;
-    return { ok: true, value: { checksum, lines, links: [], linksGap: links.gap } };
-  }
-  const byNumber = new Map(lines.map((side) => [side.line.loc.lines?.[0], side]));
-  return {
-    ok: true,
-    value: {
-      checksum,
-      lines,
-      links: links.value.map(({ edge, at }) => ({
-        edge,
-        line: at === undefined ? undefined : byNumber.get(at),
-      })),
-      linksGap: null,
-    },
-  };
-}
-
-function refusal(answer: { gap: Gap; error?: { code: string } }): Read<never> {
-  return answer.error?.code === 'not_found'
-    ? { ok: false, gap: 'failed', gone: true }
-    : { ok: false, gap: answer.error?.code === 'cursor_expired' ? 'changed' : answer.gap };
-}
-
-async function readLinks(
-  source: HistorySource,
-  requests: Requests,
-  vault: string,
-  note: string,
-  checksum: string,
-): Promise<Read<Array<{ edge: GraphEdge; at: number | undefined }>>> {
-  const found: Array<{ edge: GraphEdge; at: number | undefined }> = [];
-  let cursor: string | undefined;
-  for (;;) {
+  while (hasLinks && reading.cursor !== null) {
+    const { cursor, checksum } = reading;
+    const args = { vault, note, direction: 'out' as const, limit: LINKS_PAGE };
     const answer = await requests.ask((options) =>
       source.call(
         'links',
-        {
-          vault,
-          note,
-          direction: 'out',
-          kind: ['relation', 'anchor'],
-          limit: LINKS_PAGE,
-          ...(cursor === undefined ? {} : { cursor }),
-        },
+        { ...args, kind: ['relation', 'anchor'], ...(cursor === undefined ? {} : { cursor }) },
         options,
       ),
     );
-    if (!answer.ok) return refusal(answer);
-    const { edges, more, cut } = answer.value;
-    if (cut) return { ok: false, gap: 'cut' };
-    for (const link of edges ?? []) {
-      if (!('note' in link.from)) continue;
-      // Line numbers belong to one version of the note.
-      if (link.from.checksum !== checksum) return { ok: false, gap: 'changed' };
-      const edge = graphEdge(link, link.from);
-      if (edge) found.push({ edge, at: link.from.lines?.[0] });
-    }
-    if (!more) return { ok: true, value: found };
-    if (answer.value.cursor === undefined) return { ok: false, gap: 'failed' };
-    cursor = answer.value.cursor;
+    if (!answer.ok) return { reading, ...refusal(answer) };
+    const { edges, more, cut, cursor: next } = answer.value;
+    if (cut) return { reading, gap: 'cut' };
+    if (more && next === undefined) return { reading, gap: 'failed' };
+    const found = (edges ?? []).flatMap(({ from: at, ...link }) =>
+      'note' in at ? [{ at, edge: graphEdge({ from: at, ...link }, at) }] : [],
+    );
+    // Line numbers belong to one version of the note.
+    if (found.some(({ at }) => at.checksum !== checksum)) return { reading, gap: 'changed' };
+    const links = found.flatMap(({ at, edge }) => (edge ? [{ edge, at: at.lines?.[0] }] : []));
+    reading = {
+      ...reading,
+      links: [...reading.links, ...links],
+      cursor: more ? (next ?? null) : null,
+    };
   }
+  return { reading, gap: null };
+}
+
+/** A note whose lines were all read; `gap` says why its links were not. */
+function recordOf({ lines, links }: Reading, gap: Gap | null): NoteRecord {
+  if (gap) return { lines, links: [], linksGap: gap };
+  const byNumber = new Map(lines.map((side) => [side.line.loc.lines?.[0], side]));
+  return {
+    lines,
+    links: links.map(({ edge, at }) => ({
+      edge,
+      line: at === undefined ? undefined : byNumber.get(at),
+    })),
+    linksGap: null,
+  };
+}
+
+function refusal(answer: { gap: Gap; error?: { code: string } }): { gap: Gap; gone?: true } {
+  if (answer.error?.code === 'not_found') return { gap: 'failed', gone: true };
+  return { gap: answer.error?.code === 'cursor_expired' ? 'changed' : answer.gap };
 }
 
 /** A `links` answer's edge as the graph names it; undefined for the kinds a graph leaves out. */
@@ -337,6 +333,13 @@ export function knowledgeOf(part: Part, now: Listing, corpus: Corpus, today: str
   for (const why of corpus.unread.values()) {
     add(gaps, why === 'removed' ? 'changed' : (why as Gap));
   }
+  // A link that the listing does not have was written since, and other lines may have been.
+  const newer =
+    !now.gaps.includes('cut') &&
+    [...corpus.records.values()].some(({ links }) =>
+      links.some(({ edge }) => !isOwn(edge) && !linked.has(edgeId(edge))),
+    );
+  if (newer) add(gaps, 'changed');
   const changes = new Set<string>();
   let placed = true;
   for (const record of corpus.records.values()) {
@@ -348,14 +351,8 @@ export function knowledgeOf(part: Part, now: Listing, corpus: Corpus, today: str
   }
   return {
     changes: [...changes],
-    changesKnown: placed && listsAll(now) && corpus.unread.size === 0,
-    // A link that the listing does not have was written since. Were it kept, and the vault at
-    // its far end to close, no later listing would tell.
-    steady:
-      !gaps.includes('changed') &&
-      [...corpus.records.values()].every(({ links }) =>
-        links.every(({ edge }) => isOwn(edge) || linked.has(edgeId(edge))),
-      ),
+    changesKnown: placed && !newer && listsAll(now) && corpus.unread.size === 0,
+    steady: !gaps.includes('changed'),
     frame: (day) =>
       day > today
         ? noneOf(part, 'future', now.total, 'knowledge')

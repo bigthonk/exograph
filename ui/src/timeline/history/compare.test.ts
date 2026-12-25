@@ -109,12 +109,39 @@ describe('a link into a vault that no frame is about', () => {
     const links = [{ note: 'sources/s.md', vault: 'ops' }, { note: 'sources/own.md' }];
     const line = { id: 'a', written: '2026-02-01', date: '2026-02-01', links };
     const plain = { ...line, links: [] };
-    const other = on(await load({ eng: [{ path: 'a.md', lines: [plain] }] }), YEAR.to);
     const server = new SyntheticServer({ eng: [{ path: 'a.md', lines: [line] }], ops: [] });
-    const { frames } = await readerFor(server, ['eng']).load(ENG);
+    const reader = readerFor(server, ['eng', 'ops']);
+    const { frames } = await reader.load(ENG);
+    server.edit({ eng: [{ path: 'a.md', lines: [plain] }], ops: [] });
+    const other = on((await reader.load(ENG)).frames, YEAR.to);
     const { edges } = compareFrames(on(frames, YEAR.to), other);
     expect(edges.unknown).toMatchObject([{ side: 'after', why: 'scope' }]);
     expect(linksOf(edges.ended)).toEqual(['a citation own']);
+  });
+});
+
+describe('a link to a note outside the scope of one frame', () => {
+  it('goes by what the other frame says of that note', async () => {
+    const line = { id: 'a', date: '2026-02-01', links: [{ note: 'reviews/z.md' }] };
+    const server = new SyntheticServer({
+      eng: [
+        { path: 'plans/a.md', lines: [line] },
+        { path: 'reviews/z.md', lines: [{ id: 'z', date: '2026-02-01' }] },
+      ],
+    });
+    server.pageNotes = 1;
+    const reader = readerFor(server, ['eng']);
+    const plans = await reader.load({ ...ENG, scope: { vaults: ['eng'], folder: 'plans' } });
+    const before = on(plans.frames, YEAR.to);
+    expect(before.edges).toMatchObject([{ outside: true }]);
+    // The second page, with the note at the far end, does not fit in this one.
+    server.onCall = (call) => {
+      if (call.route === 'graph' && call.query.cursor) throw new Error('lost');
+    };
+    const after = on((await reader.load(ENG)).frames, YEAR.to);
+    expect(ids(after.nodes)).toEqual(['plans/a.md']);
+    const { edges } = compareFrames(before, after);
+    expect(edges).toMatchObject({ ended: [], removed: [], unknown: [{ side: 'after' }] });
   });
 });
 

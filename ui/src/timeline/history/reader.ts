@@ -9,7 +9,7 @@ import { isDay } from '../model';
 import { dayBefore, daysWithin, sampleDays, skippedBefore } from './days';
 import { effectiveOf } from './effective';
 import { buildFrame, noneOf, type PartHistory } from './frame';
-import { knowledgeOf, readCorpus, type NoteRecord } from './knowledge';
+import { knowledgeOf, readCorpus, type Reading } from './knowledge';
 import {
   isListing,
   listPart,
@@ -37,15 +37,15 @@ const KEEP_MS = 60_000;
 /** Who the reader reads for: a session, or the part of one that matters here. */
 export type HistoryViewer = Pick<Session, 'vaults'>;
 
-/** What a load read, for the next one. */
+/** What the last load of each reading of time read, for the next one. */
 interface Held {
   /** Whole answers as of a day, by vault and day. */
   days: ReadonlyMap<string, Listing>;
-  /** Notes with their lines, by `noteKey`. */
-  records: ReadonlyMap<string, NoteRecord>;
+  /** How far each note was read, by `noteKey`. */
+  readings: ReadonlyMap<string, Reading>;
 }
 
-/** What the reader keeps: of the last load only, and only if nothing changed under it. */
+/** What the reader keeps, if nothing changed under it. */
 interface Kept extends Held {
   since: number;
   /** The scope and its listings, as text: when they are not the same, the rest is stale. */
@@ -87,8 +87,8 @@ export class HistoryReader {
    * Anything else that goes wrong is said in the frames.
    */
   async load(request: HistoryRequest, options: { signal?: AbortSignal } = {}) {
-    const parts = partsOf(request);
     this.current?.abort();
+    const parts = partsOf(request);
     const controller = new AbortController();
     this.current = controller;
     const stop = () => {
@@ -170,6 +170,7 @@ export class HistoryReader {
           time,
           parts,
           histories.map((h) => h.frame(day)),
+          this.readable,
         ),
       ),
       places: placesOf(open, request.world),
@@ -188,13 +189,16 @@ export class HistoryReader {
     requests: Requests,
     { from, to, today, maxFrames }: { from: string; to: string; today: string; maxFrames: number },
   ): Promise<Read> {
-    const records = new Map(kept?.records);
+    const held = kept?.readings ?? new Map<string, Reading>();
+    const readings = new Map<string, Reading>();
     const histories = await Promise.all(
       loading.map(async ({ part, now }) => {
         if (!isListing(now)) return nothing(part, now.none, 'knowledge');
-        const corpus = await readCorpus(this.source, requests, part, now, records);
+        const corpus = await readCorpus(this.source, requests, part, now, held);
         if (corpus.closed) return nothing(part, corpus.closed, 'knowledge');
-        for (const [path, record] of corpus.records) records.set(noteKey(part.vault, path), record);
+        for (const [path, reading] of corpus.readings) {
+          readings.set(noteKey(part.vault, path), reading);
+        }
         return knowledgeOf(part, now, corpus, today);
       }),
     );
@@ -203,7 +207,7 @@ export class HistoryReader {
       to > today
         ? knownDays(from, to, today, changes, maxFrames)
         : sampleDays(from, to, changes, maxFrames);
-    return { days, histories, held: { days: kept?.days ?? new Map(), records } };
+    return { days, histories, held: { days: kept?.days ?? new Map(), readings } };
   }
 
   private async effective(
@@ -212,8 +216,9 @@ export class HistoryReader {
     requests: Requests,
     { from, to, maxFrames }: { from: string; to: string; maxFrames: number },
   ): Promise<Read> {
-    const answers = new Map<string, Listed>(kept?.days);
+    let answers: ReadonlyMap<string, Listed> = new Map();
     const closed = new Set<Part>();
+    const scope = loading.map(({ part }) => part);
     for (;;) {
       const open = loading.flatMap(({ part, now }) =>
         isListing(now) && !closed.has(part) ? [{ part, now, before: undatedDay(now, from) }] : [],
@@ -234,23 +239,35 @@ export class HistoryReader {
       };
       const costOf = (days: readonly string[]) =>
         missing(days).reduce((sum, { now }) => sum + now.pages, 0);
-      // No more days than there are to show, or than could be asked for or are there.
-      let max = Math.min(maxFrames, new Set(ticks).size + 2, requests.left + answers.size + 2);
+      // No more days than there are to show, or than could be asked for.
+      let max = Math.min(maxFrames, new Set(ticks).size + 2, requests.left + 2);
       let days = sampleDays(from, to, ticks, max);
       // Fewer frames, each of them whole, rather than more with holes in them.
       while (max > 1 && costOf(days) > requests.left) {
         max -= 1;
         days = sampleDays(from, to, ticks, max);
       }
+      // Days of one load only: an edit that leaves the listing as it was could otherwise show
+      // as a change between a day that was kept and one asked for now.
+      const { days: before } = kept ?? {};
+      if (
+        closed.size === 0 &&
+        before &&
+        missing(days).every(({ part, day }) => before.has(dayKey(part, day)))
+      ) {
+        answers = before;
+      }
+      const asked = new Map(answers);
       const closing = await Promise.all(
         missing(days).map(async ({ part, now, day }) => {
           // As far as the first listing went: past its end, a note would be new.
           const most = listsAll(now) ? Infinity : now.notes.length;
           const listed = await listPart(this.source, requests, part, day, most);
-          answers.set(dayKey(part, day), listed);
+          asked.set(dayKey(part, day), listed);
           return !isListing(listed) && listed.none === 'access' ? [part] : [];
         }),
       );
+      answers = asked;
       // A vault closed on the way. What was read of it goes, and the days are chosen again.
       if (closing.some((parts) => parts.length > 0)) {
         for (const part of closing.flat()) closed.add(part);
@@ -260,7 +277,7 @@ export class HistoryReader {
         if (!isListing(now)) return nothing(part, now.none, 'effective');
         if (closed.has(part)) return nothing(part, 'access', 'effective');
         const before = undatedDay(now, from);
-        return effectiveOf(part, now, before, days, (day) => answers.get(dayKey(part, day)));
+        return effectiveOf(part, now, before, days, scope, (day) => asked.get(dayKey(part, day)));
       });
       const whole = [...answers].flatMap(([key, listed]) =>
         isListing(listed) && listsWhole(listed) ? [[key, listed] as const] : [],
@@ -268,7 +285,7 @@ export class HistoryReader {
       return {
         days,
         histories,
-        held: { days: new Map(whole), records: kept?.records ?? new Map() },
+        held: { days: new Map(whole), readings: kept?.readings ?? new Map() },
       };
     }
   }

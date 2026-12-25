@@ -101,10 +101,12 @@ export function buildFrame(
   time: TimeMeaning,
   scope: readonly Part[],
   parts: readonly PartFrame[],
+  readable: ReadonlySet<string>,
 ): HistoryFrame {
   const nodes = parts.flatMap((p) => p.nodes).sort(byId);
   const shown = new Set(nodes.map((n) => n.id));
-  // Another vault may name a note or a source of one that closed on the way.
+  // A link names its far end. The server gives none into a vault that the viewer may not
+  // read, but one can close on the way.
   const silent = new Set(
     parts.flatMap(({ coverage: { vault, state } }) => (state === 'none' ? [vault] : [])),
   );
@@ -114,7 +116,7 @@ export function buildFrame(
     const { note } = edge.to;
     const vault = edge.to.vault ?? edge.from.vault;
     const far = farEnd(edge);
-    if (note !== undefined && silent.has(vault)) continue;
+    if (note !== undefined && (silent.has(vault) || !readable.has(vault))) continue;
     if (!shown.has(noteKey(edge.from.vault, edge.from.note))) continue;
     if (isOwn(edge)) continue;
     const toNote = note !== undefined && !isSource(note);
@@ -134,6 +136,8 @@ export function buildFrame(
   }
   for (const id of edges.keys()) undated.delete(id);
   const coverage = parts.map((p) => p.coverage);
+  // The dates of lines that no frame shows are not told.
+  const telling = parts.filter((p) => p.coverage.state !== 'none');
   return {
     day,
     state: coverage.every((c) => c.state === 'whole')
@@ -145,7 +149,7 @@ export function buildFrame(
     edges: [...edges.values()].sort(byId),
     undatedEdges: [...undated.values()].sort(byId),
     coverage,
-    sourceDates: [...new Set(parts.flatMap((p) => p.sourceDates))].sort(byStamp),
+    sourceDates: [...new Set(telling.flatMap((p) => p.sourceDates))].sort(byStamp),
     skipped,
     absent: new Map(parts.flatMap((p) => [...p.absent])),
     linksUnread: new Map(parts.flatMap((p) => [...p.linksUnread])),

@@ -40,6 +40,7 @@ export interface FrameChanges {
 
 type Fate = 'ended' | 'removed' | Doubt;
 
+/** Compares two frames of the same reading of time. */
 export function compareFrames(before: HistoryFrame, after: HistoryFrame): FrameChanges {
   const changed: FrameChanges['nodes']['changed'] = [];
   const later = new Map(after.nodes.map((n) => [n.id, n]));
@@ -130,9 +131,10 @@ function edgeFate(edge: HistoryEdge, side: Side): Fate {
     if (!about) return 'scope';
     if (about.state === 'none') return about.gaps[0] ?? 'failed';
   }
-  const isNote = to.note !== undefined && !isSource(to.note) && !edge.outside;
-  if (isNote && !side.shown.has(farEnd(edge))) {
-    return noteFate(to.vault ?? from.vault, to.note ?? '', side);
-  }
+  // Whether the far end is of the scope is for this frame to say, not for the other one.
+  const { note, vault = from.vault } = to;
+  const isNote = note !== undefined && !isSource(note);
+  const within = isNote && side.frame.coverage.some((c) => covers(c, vault, note));
+  if (within && !side.shown.has(farEnd(edge))) return noteFate(vault, note, side);
   return side.frame.linksUnread.get(near) ?? 'ended';
 }

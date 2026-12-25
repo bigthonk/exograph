@@ -82,8 +82,12 @@ export class SyntheticServer implements HistorySource {
   peak = 0;
   /** Requests that were called off before their answer. */
   cancelled = 0;
-  /** Vaults the viewer can no longer read. */
+  /** Vaults the viewer may read; all of them when not set. */
+  readable: ReadonlySet<string> | null = null;
+  /** Those of them that closed since. */
   readonly closed = new Set<string>();
+  /** The server's own day: what a listing without `as_of` counts as valid. */
+  today = '2026-12-31';
   /** Runs before each answer: hold it, fail it, or change the vaults under it. */
   onCall: (call: SyntheticCall) => unknown = () => undefined;
   /** Rewrites a graph answer on its way out. */
@@ -148,8 +152,12 @@ export class SyntheticServer implements HistorySource {
 
   // ---- what the lines say ----
 
+  private opens(vault: string): boolean {
+    return !this.closed.has(vault) && (this.readable?.has(vault) ?? true);
+  }
+
   private notesOf(vault: string): readonly SyntheticNote[] {
-    const notes = this.closed.has(vault) ? undefined : this.vaults[vault];
+    const notes = this.opens(vault) ? this.vaults[vault] : undefined;
     if (!notes) throw new ApiError(404, 'not_found', `no vault "${vault}" that you can read`);
     return notes;
   }
@@ -204,7 +212,8 @@ export class SyntheticServer implements HistorySource {
         path: note.path,
         title: note.title ?? note.path,
         lines: note.lines.length,
-        valid_lines: lines.length,
+        valid_lines: note.lines.filter((l) => this.applies(vault, note.path, l, day ?? this.today))
+          .length,
         cites: false,
         anchored: false,
         prov: { ...countOf(lines), none: 0 },
@@ -250,7 +259,7 @@ export class SyntheticServer implements HistorySource {
       ];
       for (const { link, line } of carried) {
         const to = { vault: link.vault ?? vault, note: link.note ?? '' };
-        if (link.repo === undefined && this.closed.has(to.vault)) continue;
+        if (link.repo === undefined && !this.opens(to.vault)) continue;
         // The server's rule: a relation is not dated by its own line.
         const there =
           link.name === undefined
@@ -351,7 +360,7 @@ export class SyntheticServer implements HistorySource {
       ...(note.relations ?? []).map((link) => linkOf(link)),
     ];
     // As in the graph, a link into a vault that the viewer may not read is not told.
-    const told = edges.filter(({ to }) => !('vault' in to && this.closed.has(to.vault)));
+    const told = edges.filter(({ to }) => !('vault' in to) || this.opens(to.vault));
     const start = this.startOfPage(cursor);
     const end = start + limit;
     const more = end < told.length;

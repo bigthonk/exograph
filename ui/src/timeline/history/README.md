@@ -91,15 +91,16 @@ proves nothing about when the vault first held the line
   readable during a load, everything of it leaves every frame, with the links into it. By
   date of effect only the ends of the range are shown then, since the other days were
   chosen with its dates too: load again for the rest. `requests.sent` counts what was really
-  asked, that vault included. A frame shows no link into a vault
-  that it says nothing of.
-- The reader keeps what its last load read, in memory and for a minute. The next load lists
-  the scope again first, and uses what was kept only if the scope and every listing are the
-  same. Nothing is kept when a vault closed or changed on the way, or when the listing at
-  the start was `cut`; nor is a day whose own listing was.
-- So a second load soon after costs less, and by stamp it goes on from the notes that the
-  first one read. A note that alone takes more requests than the ceiling is never read. By
-  date of effect, asking again need not give more frames: raise `maxRequests` for that.
+  asked, that vault included. A frame shows no link into a vault that it says nothing of.
+- The reader keeps what its last load of each reading of time read, and uses it for a minute.
+  The next load lists the scope again first, and uses what was kept only if the scope and
+  every listing are the same. It is in memory until a later load, `forget()` or `dispose()`.
+  Nothing is kept when a vault closed or changed on the way, or when the listing at the start
+  was `cut`; nor is a day whose own listing was.
+- By stamp, a second load goes on where the first one stopped, also within a note, so a
+  history cut short by its ceiling can be completed by asking again. By date of effect what
+  was kept is used only when it has every day that is wanted, since days of two loads could
+  differ by an edit. Asking again gives no more frames: raise `maxRequests` for that.
 
 ## Limits
 
@@ -125,8 +126,9 @@ proves nothing about when the vault first held the line
   note as changed. By stamp it does, from `applyingIds`.
 - By stamp, a line whose replacement was not read (it is outside the scope, or past the
   ceiling) or has no stamp is `unclear` on every day: nothing says when it stopped applying.
-- `changes.known` is false when a line has no stamp, too. By date of effect a listing does not
-  tell of lines without a date.
+- `changes.known` is false when a line has no stamp, too, and by date of effect when a
+  relation goes to a note outside the scope: it comes and goes with that note's lines, whose
+  dates are not listed. By date of effect a listing does not tell of lines without a date.
 - `absent` and `places` name notes that no frame shows yet. Do not show those names.
 
 ## Check it
@@ -139,6 +141,7 @@ npx vitest run src/timeline/history
 EXOGRAPH_BIN=../rattle/rust/target/debug/exograph npx vitest run src/timeline/history/history.server
 ```
 
-The tests use invented vaults only (`synthetic.ts`, `testing.ts`). The second command writes the Harbor case
-to a temporary folder, starts `exograph ui` on it, and holds its frames against those of the
-synthetic server: every note, link, id, count and date, and the requests themselves.
+The tests use invented vaults only (`synthetic.ts`, `testing.ts`). The second command writes
+the Harbor case to a temporary folder, starts `exograph ui` on it, and holds its frames
+against those of the synthetic server: every note, link, id, count and date, and the requests
+themselves.

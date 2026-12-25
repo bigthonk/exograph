@@ -8,7 +8,15 @@
 // answer holds, no date put there. Both go to `undatedEdges`.
 
 import { noteKey } from '../../atlas/layout';
-import { edgeId, noneOf, stateOf, type Link, type PartFrame, type PartHistory } from './frame';
+import {
+  covers,
+  edgeId,
+  noneOf,
+  stateOf,
+  type Link,
+  type PartFrame,
+  type PartHistory,
+} from './frame';
 import { add, isListing, listsAll, type Listed, type Listing, type Part } from './listing';
 import type { Absence, Gap, HistoryNode, VaultCoverage } from './types';
 
@@ -21,6 +29,7 @@ export function effectiveOf(
   now: Listing,
   before: string,
   days: readonly string[],
+  scope: readonly Part[],
   answer: (day: string) => Listed | undefined,
 ): PartHistory {
   const probe = answer(before);
@@ -36,9 +45,15 @@ export function effectiveOf(
   const steady = [...frames.values()].every((f) => !f.coverage.gaps.includes('changed'));
   // Then the frames are of two versions of the vault, and each says so.
   if (!steady) for (const { coverage } of frames.values()) markChanged(coverage);
+  // A relation comes and goes with the lines of the note at its far end too, and the
+  // listing has no dates of a note outside the scope.
+  const leaves = now.edges.some(
+    ({ kind, from, to }) =>
+      kind === 'relation' && !scope.some((of) => covers(of, to.vault ?? from.vault, to.note ?? '')),
+  );
   return {
     changes: now.ticks,
-    changesKnown: steady && !now.gaps.includes('cut'),
+    changesKnown: steady && !leaves && !now.gaps.includes('cut'),
     steady,
     frame: (day) => frames.get(day) ?? noneOf(part, 'budget', now.total, 'effective'),
   };

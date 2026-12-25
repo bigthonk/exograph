@@ -101,15 +101,46 @@ describe('a year with a fixed request ceiling', () => {
     expect(history.changes.known).toBe(false);
   });
 
-  it.each(TIMES)('goes on from what it kept when asked again, by %s', async (time) => {
+  it('goes on from what it kept when asked again, by stamp', async () => {
     const server = new SyntheticServer({ eng: BUSY });
     const reader = readerFor(server, ['eng']);
-    const request: HistoryRequest = { ...ENG, time, maxFrames: 200, maxRequests: 70 };
+    const request: HistoryRequest = {
+      ...ENG,
+      time: 'knowledge',
+      maxFrames: 200,
+      maxRequests: 70,
+    };
     const first = await reader.load(request);
     const second = await reader.load(request);
     expect(server.calls.length).toBeLessThanOrEqual(140);
     expect(second.frames.length).toBeGreaterThan(first.frames.length);
     expect(second.frames.every((f) => f.state === 'whole')).toBe(true);
+  });
+
+  it.each([
+    ['lines', { count: 401, links: 0 }],
+    ['links', { count: 1, links: 201 }],
+  ] as const)('gets to the end of long notes by asking again: %s', async (_, of) => {
+    const eng = ['a.md', 'b.md'].map((path) => ({
+      path,
+      lines: Array.from({ length: of.count }, (_, i) => ({
+        id: `${path}${String(i)}`,
+        written: '2026-02-02',
+        date: '2026-02-02',
+        links: Array.from({ length: of.links }, (_, n) => ({ repo: `r${String(n)}` })),
+      })),
+    }));
+    const reader = readerFor(new SyntheticServer({ eng }), ['eng']);
+    const load = async () =>
+      on((await reader.load({ ...ENG, time: 'knowledge', maxRequests: 3 })).frames, '2026-12-31');
+    // Each load has one request to read with: one lists, and one is kept back.
+    for (let i = 0; i < 5; i += 1) await load();
+    const last = await load();
+    expect(last.state).toBe('whole');
+    expect(notesOf(last)).toEqual(
+      ['a.md', 'b.md'].map((path) => `${path} ${String(of.count)}/${String(of.count)}`),
+    );
+    expect(last.edges).toHaveLength(2 * of.links);
   });
 
   it('gets to the links of every note by asking again, by stamp', async () => {
@@ -267,6 +298,46 @@ describe('what a reader keeps', () => {
     expect(await cost()).toBe(whole + 1);
   });
 
+  it('is never mixed with days asked for now', async () => {
+    const eng = (start: string): SyntheticNote[] => [
+      { path: 'a.md', lines: [{ id: 'a', date: start }] },
+      {
+        path: 'b.md',
+        lines: [
+          { id: 'b1', date: '2026-02-01' },
+          { id: 'b2', date: '2026-03-01' },
+        ],
+      },
+    ];
+    const server = new SyntheticServer({ eng: eng('2026-03-01') });
+    const reader = readerFor(server, ['eng']);
+    const load = (from: string, to: string) => reader.load({ ...request, from, to });
+    await load('2026-02-15', '2026-02-15');
+    // The listing is the same after this: same counts, same days.
+    server.edit({ eng: eng('2026-02-01') });
+    const { frames } = await load('2026-02-14', '2026-02-15');
+    expect(frames.map(notesOf)).toEqual([
+      ['a.md 1/1', 'b.md 1/1'],
+      ['a.md 1/1', 'b.md 1/1'],
+    ]);
+  });
+
+  it('is of the last load of each reading of time', async () => {
+    const server = new SyntheticServer(world);
+    const reader = readerFor(server, ['eng']);
+    const cost = async (day: string, time: HistoryRequest['time'] = 'effective') => {
+      const { requests } = await reader.load({ ...request, from: day, to: day, time });
+      return requests.sent;
+    };
+    const first = await cost('2026-02-10');
+    expect(await cost('2026-02-10')).toBe(1);
+    await cost('2026-03-10');
+    expect(await cost('2026-02-10')).toBe(first);
+    await cost('2026-02-10', 'knowledge');
+    expect(await cost('2026-02-10')).toBe(1);
+    expect(await cost('2026-02-10', 'knowledge')).toBe(1);
+  });
+
   it('is dropped by a load that saw the vault change', async () => {
     const server = new SyntheticServer(world);
     const reader = readerFor(server, ['eng']);
@@ -320,7 +391,9 @@ describe('what a reader keeps', () => {
       server.edit({ eng: eng(known, { note: 'sources/private.md', vault: 'ops' }), ops: [] });
     });
     const reader = readerFor(server, ['eng', 'ops']);
-    await reader.load({ ...request, time });
+    const during = await reader.load({ ...request, time });
+    expect(on(during.frames, '2026-12-31').coverage[0]?.gaps).toEqual(['changed']);
+    expect(during.changes.known).toBe(false);
     // The server hides the new link now, so its listing is the first one again.
     server.closed.add('ops');
     const after = await reader.load({ ...request, time });
@@ -514,7 +587,17 @@ describe('a vault that is only partly known', () => {
     expect(changes).toEqual({ days: 1, known: false });
     const last = on(frames, '2026-12-31');
     expect(last.absent.get(noteKey('eng', 'a.md'))).toBe('changed');
-    expect(last.sourceDates).toEqual(['2026-02-02']);
+    // Its one note is not known, so the frame is missing, and empty.
+    expect(last).toMatchObject({ state: 'missing', nodes: [], edges: [], undatedEdges: [] });
+    expect(last.sourceDates).toEqual([]);
+    // Beside a note that is known, the date of the new line is not among the sources.
+    const two = new SyntheticServer({ eng: [before, dated('b.md', '2026-02-03')] });
+    once(two, 2, () => {
+      two.edit({ eng: [more, dated('b.md', '2026-02-03')] });
+    });
+    const beside = on((await readerFor(two, ['eng']).load(request)).frames, '2026-12-31');
+    expect(notesOf(beside)).toEqual(['b.md 1/1']);
+    expect(beside.sourceDates).toEqual(['2026-02-02', '2026-02-03']);
   });
 
   it('knows that a date was moved on the way, by effect', async () => {
@@ -527,6 +610,36 @@ describe('a vault that is only partly known', () => {
     for (const { coverage } of frames) {
       expect(coverage).toMatchObject([{ state: 'part', gaps: ['changed'] }]);
     }
+  });
+
+  it('does not know when a relation to a note outside the scope came and went, by effect', async () => {
+    const [from, to] = ['2026-02-01', '2026-03-01'];
+    const reviews = { path: 'reviews/b.md', lines: [{ id: 'b', effective: { from, to } }] };
+    const plans = {
+      path: 'plans/a.md',
+      lines: [{ id: 'a', date: '2026-01-01' }],
+      relations: [{ name: 'depends_on', note: 'reviews/b.md' }],
+    };
+    const reader = readerFor(new SyntheticServer({ eng: [plans, reviews] }), ['eng']);
+    const inPlans = { vaults: ['eng'], folder: 'plans' };
+    const { frames, changes } = await reader.load({ ...request, scope: inPlans });
+    expect(frames.flatMap((f) => f.undatedEdges)).toEqual([]);
+    expect(changes).toEqual({ days: 1, known: false });
+    const whole = await reader.load(request);
+    expect(whole.changes).toEqual({ days: 3, known: true });
+    expect(on(whole.frames, '2026-02-01').undatedEdges).toHaveLength(1);
+  });
+
+  it.each(TIMES)('shows no link into a vault the session does not list, by %s', async (time) => {
+    const links = [{ note: 'sources/private.md', vault: 'ops' }, { note: 'sources/s.md' }];
+    const line = { id: 'a', written: '2026-02-02', date: '2026-02-02', links };
+    const server = new SyntheticServer({ eng: [{ path: 'a.md', lines: [line] }], ops: [] });
+    const reader = readerFor(server, ['eng']);
+    // A server that does not hold back what it should.
+    server.readable = null;
+    const history = await reader.load({ ...request, time });
+    expect(linksOf(on(history.frames, '2026-12-31').edges)).toEqual(['a citation s']);
+    expect(textOf(history)).not.toContain('private');
   });
 
   it('says nothing of a vault of which it read no note', async () => {
@@ -728,6 +841,21 @@ describe('a vault that is only partly known', () => {
     // The listing, and the four that were out when the first was refused.
     expect(server.calls.length).toBeLessThanOrEqual(5);
     expect(frames.every((f) => f.coverage[0]?.gaps[0] === 'busy')).toBe(true);
+  });
+
+  it('ends the load before it, also when the new one makes no sense', async () => {
+    const server = new SyntheticServer({ eng: BUSY });
+    const reader = readerFor(server, ['eng']);
+    const gate = held();
+    server.onCall = () => (server.calls.length > 1 ? gate.until : null);
+    const first = expect(reader.load(request)).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => {
+      expect(server.calls.length).toBeGreaterThan(1);
+    });
+    const wrong = { ...request, from: '2026-04-01', to: '2026-03-01' };
+    await expect(reader.load(wrong)).rejects.toBeInstanceOf(RangeError);
+    gate.release();
+    await first;
   });
 
   it('waits when a load before it is told to only now', async () => {

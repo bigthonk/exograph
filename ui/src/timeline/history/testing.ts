@@ -9,6 +9,8 @@ export function readerFor(
   read: readonly string[],
   today = '2026-12-31',
 ): HistoryReader {
+  // The server knows its viewer too.
+  server.readable = new Set(read);
   const viewer = { vaults: { read: [...read], write: [] } };
   return new HistoryReader(server, viewer, { today: () => today });
 }
