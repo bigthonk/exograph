@@ -31,11 +31,11 @@ it as well.
 | `exograph credential list` | yes | no | no | no |
 | `status` | yes | yes | no | no |
 | `search` | yes | yes | yes | no |
-| `read` | yes | no | yes | no |
+| `read` | yes | yes | yes | no |
 
 **Names** are people, the organisation and vaults. **Notes** are their text or file names.
-The paths of `sync`, `repo list`, `status` and `search` come from repositories you added
-from your own disk. Their ids contain the whole path, for example
+The paths of `sync`, `repo list`, `status`, `search` and `read` come from repositories you
+added from your own disk. Their ids contain the whole path, for example
 `localhost/home/alice/work/payments`. A remote repository shows its address, which can be
 private too. "No" means that we found none in our test. Read what you paste all the same.
 
@@ -87,8 +87,9 @@ the folder.
 1. **Make it useless first.** Replace a leaked key where you got it. For a hosted Exograph
    token run `exograph credential revoke --root <folder> <id>`, with the id from
    `exograph credential list --root <folder>`. Stop `exograph ui` to end the link it printed.
-2. **Then take it down.** Delete your comment. If you edit it instead, also
+2. **Then take it down.** Delete your comment. You can't delete an issue yourself, so edit
+   it and then
    [delete the old revision](https://docs.github.com/en/communities/moderating-comments-and-conversations/tracking-changes-in-a-comment)
-   from its edit history. You can't delete an issue yourself. Edit it, then ask there for
-   it to be deleted, without repeating what leaked.
+   from its edit history, or anyone can still read it there. If the title or a picture gave
+   it away, reply and ask for the issue to be deleted, without repeating what leaked.
 3. **Assume it was seen.** Emails already sent can't be recalled.

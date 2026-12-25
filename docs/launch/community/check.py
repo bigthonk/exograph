@@ -21,8 +21,10 @@ REPO = "https://github.com/bigthonk/exograph"
 API = "https://api.github.com/repos/bigthonk/exograph"
 PRIVATE = REPO + "/security/advisories/new"
 NEW_ISSUE = REPO + "/issues/new"
-# What a tester reads. Each has to name the private route and the privacy page.
-PUBLIC = ("welcome.md", "feedback.md", "first-contribution.md")
+PRIVACY = "before-you-post.md"
+# What a tester reads. Each has to name the private route, and the privacy page if it is
+# another one.
+PUBLIC = ("welcome.md", "feedback.md", "first-contribution.md", PRIVACY)
 # GitHub sends a signed-out reader to its sign-in page for these.
 SIGN_IN = (NEW_ISSUE, PRIVATE)
 LINK = re.compile(r"\[(?:[^\[\]]|\[[^\[\]]*\])+\]\(([^()\s]+)\)")
@@ -87,14 +89,17 @@ def offline(folder=HERE):
         if page.name in PUBLIC:
             if PRIVATE not in targets:
                 problems.append(f"{page.name}: does not link to the private report")
-            if not any(t.partition("#")[0].endswith("before-you-post.md") for t in targets):
-                problems.append(f"{page.name}: does not link to before-you-post.md")
+            if page.name != PRIVACY and not any(
+                    t.partition("#")[0].endswith(PRIVACY) for t in targets):
+                problems.append(f"{page.name}: does not link to {PRIVACY}")
         if page.name == "welcome.md":
             # GitHub resolves a relative link in an issue against the issue's own address.
             problems += [f"welcome.md: a relative link breaks in an issue: {t}"
                          for t in targets if not t.startswith("https://")]
         if page.name == "feedback.md":
             problems += feedback(text, targets)
+        if page.name == "triage.md" and not labels(text):
+            problems.append("triage.md: expected a table of labels, each name in backticks")
     missing = set(PUBLIC) - {page.name for page in pages}
     return problems + [f"{name}: missing" for name in sorted(missing)]
 
@@ -169,14 +174,16 @@ def live(folder=HERE, get=get):
         problems.append(f"{status}: could not read the labels")
     else:
         known = {label["name"] for label in json.loads(body)}
-        used = set(labels((folder / "triage.md").read_text(encoding="utf-8")))
+        used = set(labels((folder / "triage.md").read_text(encoding="utf-8")) or ())
         problems += [f"triage.md: no such label: {name}" for name in sorted(used - known)]
     return problems
 
 
 def labels(text):
-    table = text.partition("| Label |")[2].partition("\n\n")[0]
-    return re.findall(r"^\| `([^`]+)` \|", table, re.M)
+    """The labels in the table of triage.md, or None if a row does not name one."""
+    rows = text.partition("| Label |")[2].partition("\n\n")[0].splitlines()[2:]
+    names = [re.match(r"\| `([^`]+)` \|", row) for row in rows]
+    return [name.group(1) for name in names] if rows and all(names) else None
 
 
 def main(args):

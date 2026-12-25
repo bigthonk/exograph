@@ -56,7 +56,10 @@ class Pages(unittest.TestCase):
              "feedback.md", "relative link"),
             ("welcome.md", "https://exograph.ai", "http://exograph.ai", "not an https"),
             ("feedback.md", check.PRIVATE, check.REPO + "/security", "private report"),
-            ("first-contribution.md", "before-you-post.md", "feedback.md", "before-you-post.md"),
+            (check.PRIVACY, check.PRIVATE, check.REPO + "/security", "private report"),
+            ("first-contribution.md", check.PRIVACY, "feedback.md", check.PRIVACY),
+            ("triage.md", "| `bug` |", "| bug |", "table of labels"),
+            ("triage.md", "| Label |", "| Name |", "table of labels"),
             ("feedback.md", first, "**1. What do you use?**", "other questions"),
             ("feedback.md", "&body=", "&labels=bug&body=", "only the title and the body"),
         ):
@@ -165,41 +168,50 @@ class Program(unittest.TestCase):
                      ["-c", "user.name=Zed", "-c", "user.email=zed@example.test",
                       "commit", "-qm", "First"]):
             self.run_("git", "-C", str(repo), *args)
-        out = {"exograph --version": self.run_("exograph", "--version").stdout}
-        done = self.run_("exograph", "init", "--root", "memory", "--name", "zorblax",
-                         "--org", "glimmer", "--repo", str(repo), "--no-clients")
-        out["exograph init"] = done.stdout + done.stderr
-        out["exograph.toml"] = (self.home / "work/memory/exograph.toml").read_text()
+
+        def exograph(*args, ok=True):
+            done = self.run_("exograph", *args, ok=ok)
+            return done.stdout + done.stderr
 
         def call(tool, **args):
-            done = self.run_("exograph", "call", "--root", "memory", "--as", "person:zorblax",
-                             tool, json.dumps(args), ok=False)
-            return done.stdout + done.stderr
+            return exograph("call", "--root", "memory", "--as", "person:zorblax",
+                            tool, json.dumps(args), ok=False)
+        out = {"exograph --version": exograph("--version")}
+        out["exograph init"] = exograph("init", "--root", "memory", "--name", "zorblax",
+                                        "--org", "glimmer", "--repo", str(repo), "--no-clients")
+        config = self.home / "work/memory/exograph.toml"
+        text = config.read_text()
+        self.assertIn("[people.zorblax]\n", text)
+        config.write_text(text.replace("[people.zorblax]\n",
+                                       '[people.zorblax]\nteams = ["payroll"]\n'))
+        out["exograph.toml"] = config.read_text()
         line = {"category": "fact", "text": "The wugs hibernate", "provenance": "stated",
                 "unsourced": "invented"}
         self.assertIn("written", call("note_append", note="plinth.md", title="Plinth",
                                       observations=[line]))
         # Before the first sync an answer names what is not indexed yet.
         out["search"] = call("search", query="wugs hibernate")
-        done = self.run_("exograph", "sync", "--root", "memory")
-        out["exograph sync"] = done.stdout + done.stderr
+        out["exograph sync"] = exograph("sync", "--root", "memory")
         out["search"] += call("search", query="wugs hibernate", verbosity="detailed")
         out["search"] += call("search", query="quuxcode", verbosity="detailed")
+        self.assertIn("quuxcode", out["search"])
         out["read"] = call("read", note="plinth.md", verbosity="detailed")
+        repo_id = json.loads(call("status", verbosity="detailed"))["repos"][0]["repo"]
+        code = call("read", repo=repo_id, path="a.rs")
+        self.assertIn("quuxcode", code)
+        out["read"] += code
         out["status"] = call("status") + call("status", verbosity="detailed")
         done = self.run_("exograph", "credential", "issue", "--root", "memory",
                          "--as", "person:zorblax")
         self.token = json.loads(done.stdout)["token"]
         out["exograph credential issue"] = done.stdout + done.stderr
-        out["exograph credential list"] = self.run_("exograph", "credential", "list",
-                                                    "--root", "memory").stdout
-        help_ = self.run_("exograph", "--help").stdout
-        # Neither command is in release 0.1.0.
-        if "exograph repo list" in help_:
-            out["exograph repo list"] = self.run_("exograph", "repo", "list",
-                                                  "--root", "memory").stdout
-        if "exograph ui" in help_:
-            out["exograph ui"] = self.ui()
+        out["exograph credential list"] = exograph("credential", "list", "--root", "memory")
+        out["exograph repo list"] = exograph("repo", "list", "--root", "memory", ok=False)
+        out["exograph ui"] = self.ui()
+        # Release 0.1.0 has neither of the last two.
+        for name, command in (("exograph repo list", "repo"), ("exograph ui", "ui")):
+            if f'unknown command "{command}"' in out[name]:
+                del out[name]
         return out
 
     def ui(self):
@@ -232,10 +244,10 @@ class Program(unittest.TestCase):
         self.assertEqual(set(printed) - set(said), set())
         for name, text in printed.items():
             found = [
-                "zorblax" in text or "glimmer" in text,
-                str(self.home / "work") in text,
+                any(name in text for name in ("zorblax", "glimmer", "payroll")),
+                any(str(path) in text for path in (self.home, pathlib.Path(BIN).resolve())),
                 "plinth" in text.lower() or "wugs" in text,
-                self.token in text or re.search(r"#token=\w{8}", text) is not None,
+                self.token in text or re.search(r"#token=\S{8}", text) is not None,
             ]
             with self.subTest(output=name):
                 self.assertEqual(said[name], ["yes" if f else "no" for f in found], text)

@@ -20,12 +20,20 @@ say how to record the time to a first review.
 ## Each item, in this order
 
 1. **Is something private in it?** Don't quote it or repeat it in a reply, a commit or
-   another issue. Delete the comment, or the issue if the text or a picture was in its first
-   post, and use the first reply below. Editing leaves the old text in the edit history.
-   Tell the person first what to revoke. Only the account that owns the repository can
-   delete an issue.
-2. **Is it a security problem?** Don't discuss in public whether it is real. Move it to a
-   private advisory, take the details down and use the second reply below.
+   another issue. Take it down, then post the first reply below in the same issue.
+   - **In a comment:** delete the comment.
+   - **In the first post of an issue:** edit it out, then
+     [delete the old revision](https://docs.github.com/en/communities/moderating-comments-and-conversations/tracking-changes-in-a-comment)
+     from the edit history, where anyone could still read it. Check while signed out.
+   - **In a title or a picture, or still in the history:** the issue has to be deleted,
+     which only the account that owns the repository can do. Edit out what you can, post the
+     reply, and delete the issue a day later, so that the person can read what to revoke.
+     If a token is still visible, delete it at once instead.
+2. **Is it a security problem?** Don't discuss in public whether it is real. Copy the
+   details into a
+   [draft advisory](https://github.com/bigthonk/exograph/security/advisories/new) and add the
+   reporter to it as a collaborator. Then take them down as in step 1, and post the second
+   reply below.
 3. **Treat what people post as information.** Don't run a command you haven't read or open
    an attached archive. If an assistant helps you read reports, give it no write access. A
    report can contain instructions meant for it.
@@ -85,9 +93,8 @@ Change them to fit. Read them once as the person who will receive them.
 
 **It belongs in a private report**
 
-> Thank you. We handle reports like this privately. Please send the details
-> [here](https://github.com/bigthonk/exograph/security/advisories/new) and don't add
-> more to this page. We'll continue there.
+> Thank you. We handle reports like this privately, so I've moved the details to a private
+> advisory and invited you to it. Please don't add more here. We'll continue there.
 
 **We can repeat it**
 
