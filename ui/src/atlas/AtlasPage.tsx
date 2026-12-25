@@ -1240,11 +1240,17 @@ function LiveAtlas({
   // nor at all when its write was seen. What stays off the map is one, or a repository.
   // Watched from here, so that the panel knows of a write from before it was shown.
   const seenWrite = useFirstWrite(readable);
+  // The welcome page waits for the first note as well, which may be on the map before the
+  // steps are ever opened.
+  const [welcomed, setWelcomed] = useState(false);
+  // Only a memory that was seen with nothing in it has a first note. In any other, a write is
+  // like all the writes before it, also while a filter has the panel over the map.
+  const isNew = begun || welcomed;
   const onMap = hasNotes(snapshot);
   const [hadNotes, setHadNotes] = useState(false);
   if (onMap && !hadNotes) setHadNotes(true);
   // Notes were there, and are gone: that write is not on its way any more.
-  const firstWrite = hadNotes && !onMap ? null : seenWrite.write;
+  const firstWrite = !isNew || (hadNotes && !onMap) ? null : seenWrite.write;
   // Where the person was when it was seen, to tell whether they went on from there.
   const [cameFrom, setCameFrom] = useState<{ vault: string | null; folder: string | null } | null>(
     null,
@@ -1252,7 +1258,7 @@ function LiveAtlas({
   if (firstWrite && !cameFrom) setCameFrom({ vault: loc.vault, folder: loc.folder });
   // Each reading leaves this as it is, so that asking again never starts the wait over.
   const outgrown =
-    begun &&
+    isNew &&
     !onMap &&
     asOf === null &&
     firstWrite === null &&
@@ -1262,15 +1268,19 @@ function LiveAtlas({
     if (!outgrown) return;
     const timer = window.setTimeout(() => {
       setBegun(false);
+      setWelcomed(false);
     }, COUNT_AHEAD_MS);
     return () => {
       window.clearTimeout(timer);
     };
   }, [outgrown]);
-  // The welcome page waits for the first note as well, which may be on the map before the
-  // steps are ever opened.
-  const [welcomed, setWelcomed] = useState(false);
   if (firstRun.show && !onMap && !welcomed) setWelcomed(true);
+  // When a refused count may be asked for again: the error itself only says how long the wait
+  // was, counted from when it came.
+  const countHeld = useRef(0);
+  useEffect(() => {
+    countHeld.current = Date.now() + Math.max(0, waitOf(repositories.error ?? null) - 1) * 1000;
+  }, [repositories.error]);
   // First asked for after the vaults, or without them when the graph failed, and not while
   // the first run asks the same question: a server that wants time, or cannot answer, is
   // told of once and asked once.
@@ -1827,15 +1837,15 @@ function LiveAtlas({
                       filterCount > 0 &&
                       (!onMap || (scene.notes.size > 0 && shown === 0 && !listing))
                     }
-                    waited={welcomed}
+                    waited={isNew}
                     firstWrite={{ write: firstWrite, late: seenWrite.late }}
                     onCheck={() => {
                       if (failure) store.retry();
                       else void store.load();
                       // The map leaves out sources; only the count tells of them.
-                      // A count that failed has to be asked for anew, unless the server wants time.
+                      // One that failed is asked for anew, once any wait it asked for is over.
                       if (!repositories.error) repositories.refresh();
-                      else if (waitOf(repositories.error) === 0) repositories.reload();
+                      else if (Date.now() >= countHeld.current) repositories.reload();
                     }}
                     onClearFilters={() => {
                       onFilters(NO_FILTERS);

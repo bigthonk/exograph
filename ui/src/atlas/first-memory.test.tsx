@@ -52,8 +52,9 @@ function counting(client: ReturnType<typeof graphClient>, notes: () => number) {
   client.call = (async (tool: string, ...rest: [never]) => {
     if (tool !== 'status') return call(tool as never, ...rest);
     await Promise.resolve();
-    given.push(notes());
-    return { ...NOTHING, vault: { ...NOTHING.vault, notes: notes() } };
+    const n = notes();
+    given.push(n);
+    return { ...NOTHING, vault: { ...NOTHING.vault, notes: n } };
   }) as typeof client.call;
   return (n: number) => waitFor(() => expect(given).toContain(n), { timeout: 5000 });
 }
@@ -66,6 +67,33 @@ async function drawn() {
     expect(vault).not.toHaveAttribute('aria-busy');
   });
   await pause(50);
+}
+
+/** Turns on a filter that still lets the notes of person/alice through. */
+async function hideOrg(user: ReturnType<typeof userEvent.setup>) {
+  const filters = screen.getByRole('region', { name: 'Atlas filters' });
+  const vaults = within(filters).getByRole('group', { name: 'Vault' });
+  await user.click(within(vaults).getByRole('checkbox', { name: 'org' }));
+  expect(kind()).toBe('filtered');
+}
+
+/** A note is saved and indexed later: nothing tells of a first one, and nothing opens it. */
+async function leavesALiveWriteAlone(memory: LocalMemory) {
+  const kinds = new Set([kind()]);
+  const watch = new MutationObserver(() => kinds.add(kind()));
+  watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+  act(() => {
+    memory.save(600);
+  });
+  await pause(300);
+  expect(screen.queryByRole('heading', { name: 'Saved in person/alice' })).toBeNull();
+  await screen.findByRole('treeitem', { name: /^person\/alice, 1 note/ }, { timeout: 5000 });
+  await drawn();
+  watch.disconnect();
+  expect([...kinds].filter((name) => name !== undefined)).toEqual(['filtered']);
+  expect(panel()).toBeNull();
+  expect(screen.queryByText(/The first note is on the map|Saved in/)).toBeNull();
+  expect(screen.queryByRole('complementary', { name: 'Fernhill picnic' })).toBeNull();
 }
 
 describe('a memory with nothing in it', () => {
@@ -394,6 +422,72 @@ describe('a memory with nothing in it', () => {
     expect(await screen.findByRole('heading', { name: words }, { timeout: 6000 })).toBeVisible();
   }, 10_000);
 
+  it.each([429, 503])(
+    'asks for a count refused with %i again once the wait it asked for is over',
+    async (code) => {
+      const user = userEvent.setup();
+      const memory = new LocalMemory();
+      const { client } = open('/', memory.graph);
+      const steps = await screen.findByRole('button', { name: 'Open Atlas' });
+      let busy = true;
+      let asked = 0;
+      counting(client, () => {
+        asked++;
+        if (busy) throw new ApiError(code, 'refused', 'Busy.', undefined, undefined, 2);
+        return 2;
+      });
+      await user.click(steps);
+      await screen.findByRole('heading', { name: STEPS });
+      await waitFor(() => expect(asked).toBe(1));
+      const refused = Date.now();
+      busy = false;
+      // Two sources are there by now, but the server asked for two seconds.
+      const check = screen.getByRole('button', { name: 'Check again' });
+      await user.click(check);
+      await pause(300);
+      await user.click(check);
+      await pause(300);
+      expect(Date.now() - refused).toBeLessThan(2000);
+      expect(asked).toBe(1);
+      expect(kind()).toBe('empty');
+      await pause(2100 - (Date.now() - refused));
+      expect(asked).toBe(1);
+      await user.click(check);
+      await waitFor(() => expect(asked).toBe(2));
+      const words = '2 notes in sources/ are ready to search.';
+      expect(await screen.findByRole('heading', { name: words }, { timeout: 6000 })).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Open Search' })).toBeVisible();
+      expect(document.body).not.toHaveTextContent(SEEDING);
+    },
+    15_000,
+  );
+
+  it.each(['/', '/atlas?live=1'])(
+    'is no new memory any more once sources were counted, opened at %s',
+    async (path) => {
+      const user = userEvent.setup();
+      const memory = new LocalMemory();
+      let sources = 0;
+      const { client, router } = open(path, memory.graph);
+      const counted = counting(client, () => sources);
+      if (path === '/') await screen.findByRole('button', { name: 'Open Atlas' });
+      else await screen.findByRole('heading', { name: STEPS });
+      sources = 3;
+      if (path === '/') await user.click(screen.getByRole('button', { name: 'Open Atlas' }));
+      act(() => {
+        publishMemoryChange('look');
+      });
+      await counted(3);
+      const words = '3 notes in sources/ are ready to search.';
+      expect(await screen.findByRole('heading', { name: words }, { timeout: 6000 })).toBeVisible();
+      const before = router.state.location.search;
+      await hideOrg(user);
+      await leavesALiveWriteAlone(memory);
+      expect(router.state.location.search).toBe(before);
+    },
+    20_000,
+  );
+
   it('never takes a first note that is late on the map for a source', async () => {
     let notes = 0;
     const { client } = open('/atlas?live=1', () => Promise.resolve(EMPTY));
@@ -450,6 +544,19 @@ describe('a memory that was there before', () => {
     await pause(50);
     expect(panel()).toBeNull();
     expect(document.body).not.toHaveTextContent(SEEDING);
+  });
+
+  it.each([
+    ['sources', { ...NOTHING, vault: { ...NOTHING.vault, notes: 3 } }],
+    ['a repository', { ...NOTHING, totals: STATUS.totals, repos: STATUS.repos }],
+  ])('has no first note with only %s, also under a filter that shows it', async (_, status) => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    const { router } = open('/atlas?live=1', memory.graph, status);
+    await screen.findByRole('button', { name: 'New note' });
+    await hideOrg(user);
+    await leavesALiveWriteAlone(memory);
+    expect(router.state.location.search).toBe('?live=1');
   });
 
   it('has its sources and Search on a past date too', async () => {

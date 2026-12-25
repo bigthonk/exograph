@@ -48,7 +48,11 @@ export interface OnboardingProps {
    * before this is mounted. Without it, writes are seen from the mount on.
    */
   firstWrite?: ReturnType<typeof useFirstWrite>;
-  /** The page waited for the first note before this was mounted, as on the welcome page. */
+  /**
+   * Whether the page waits for a first note: also from before this was mounted, as on the
+   * welcome page, and not in a memory that has other things in it. Without it, an empty map
+   * shown here is what tells.
+   */
   waited?: boolean;
   /** Takes the focus when the panel goes while it has it, or when all of this does. */
   returnFocus: RefObject<HTMLElement | null>;
@@ -400,7 +404,7 @@ export function Onboarding(props: OnboardingProps) {
   if (onMap && arrival === null) {
     setArrival({
       first:
-        (waited || props.waited) && snapshot.asOf === null ? firstMemoryOf(snapshot, write) : null,
+        (props.waited ?? waited) && snapshot.asOf === null ? firstMemoryOf(snapshot, write) : null,
       told: false,
     });
   } else if (!waited && (stage.kind === 'first-write' || (stage.kind === 'empty' && !stage.cut))) {
