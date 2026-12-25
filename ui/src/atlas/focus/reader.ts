@@ -14,8 +14,15 @@ import type {
   ReadResult,
   SearchResult,
 } from '../../api/generated';
-import { anchorFor, noteTitle, textByLine, textPlace, type DriftState } from '../../provenance';
-import { filterHits } from '../../search/filters';
+import {
+  anchorFor,
+  noteTitle,
+  replacedCount,
+  textByLine,
+  textPlace,
+  type DriftState,
+} from '../../provenance';
+import { filterHits, hitReplacements } from '../../search/filters';
 import { toSearchArgs, type SearchState } from '../../search/grammar';
 import { isNoteLoc, notePlace } from '../../search/loc';
 import { noteKey } from '../layout';
@@ -50,6 +57,7 @@ export interface MatchLine {
   /** The line as the file holds it. */
   raw: string;
   line: ObsLine | undefined;
+  replacements: NoteLoc[];
 }
 
 export interface FocusNode {
@@ -341,6 +349,7 @@ class Reading {
       at: textPlace(hit.loc),
       raw: (hit.text ?? []).join('\n'),
       line: hit.line,
+      replacements: hitReplacements(hit),
     });
   }
 
@@ -761,6 +770,13 @@ class Reading {
   }
 
   private matchNode(match: Match): FocusNode {
+    // A replacement may be in the note without matching the query. Use the full
+    // read for its start date, just as the note panel does.
+    const day = this.day;
+    const startOf = (loc: NoteLoc) =>
+      this.reads
+        .get(noteKey(loc.vault, loc.note))
+        ?.lines?.find((line) => loc.line_id && line.loc.line_id === loc.line_id)?.valid?.from;
     return {
       key: match.key,
       kind: 'match',
@@ -771,7 +787,19 @@ class Reading {
       path: match.path,
       anchor: null,
       drift: null,
-      lines: match.lines,
+      lines:
+        day === null
+          ? match.lines
+          : match.lines.map((matchLine) => ({
+              ...matchLine,
+              replacements: matchLine.replacements.filter(
+                (by) =>
+                  replacedCount({ valid: matchLine.line?.valid, superseded_by: [by] }, day, {
+                    raw: matchLine.raw,
+                    startOf,
+                  }) > 0,
+              ),
+            })),
       alsoMatches: false,
     };
   }

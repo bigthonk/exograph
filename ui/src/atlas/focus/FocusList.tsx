@@ -12,9 +12,11 @@ import {
   CodeGlyph,
   DriftChip,
   ProvenanceChip,
+  SupersededMark,
   codeReaderHref,
   describeAnchor,
   inspectHref,
+  inspectLineHref,
   lineBody,
   textParts,
 } from '../../provenance';
@@ -332,6 +334,7 @@ function Mark({ kind }: { kind: NodeKind }) {
 function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
   // The words, without the tokens the chips below repeat.
   const text = line.line ? lineBody(line.raw) || line.raw : line.raw;
+  const replacement = line.replacements.length === 1 ? line.replacements[0] : undefined;
   return (
     <>
       <p className="font-mono text-mono break-words text-fg">
@@ -360,11 +363,25 @@ function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
           );
         })}
       </p>
-      {line.line ? (
+      {line.line || line.replacements.length > 0 ? (
         <span className="mt-1 flex flex-wrap items-center gap-2">
-          <ProvenanceChip provenance={line.line.provenance} />
-          <AuthorChip author={line.line.author} />
-          {line.line.date ? <span className="text-sm text-fg-muted">{line.line.date}</span> : null}
+          {line.replacements.length > 0 ? (
+            <SupersededMark count={line.replacements.length} />
+          ) : null}
+          {line.line ? (
+            <>
+              <ProvenanceChip provenance={line.line.provenance} />
+              <AuthorChip author={line.line.author} />
+              {line.line.date ? (
+                <span className="text-sm text-fg-muted">{line.line.date}</span>
+              ) : null}
+            </>
+          ) : null}
+          {replacement?.line_id && !replacement.cut ? (
+            <Link className={LINKS} to={inspectLineHref(replacement, state.as_of || undefined)}>
+              Open replacement
+            </Link>
+          ) : null}
         </span>
       ) : null}
     </>

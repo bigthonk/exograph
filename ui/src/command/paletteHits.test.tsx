@@ -13,7 +13,7 @@ import { ThemeProvider } from '../theme/theme';
 import { rememberNote, resetRecentNotes } from './recent';
 import { resetPalettePause } from './usePaletteHits';
 
-const NOTE: Hit = {
+const NOTE = {
   loc: {
     vault: 'eng',
     note: 'refund.md',
@@ -45,7 +45,7 @@ const NOTE: Hit = {
     pointers: [],
     anchors: [],
   },
-};
+} satisfies Hit;
 
 function renderApp(client: ReturnType<typeof fakeClient>, path = '/atlas') {
   const router = createMemoryRouter(ROUTES, { initialEntries: [path] });
@@ -103,6 +103,49 @@ describe('palette note hits', () => {
     });
     await user.keyboard('{ArrowDown}{Enter}');
     expect(router.state.location.pathname).toBe('/inspect');
+  });
+
+  it('marks only replaced hits, whether the replacement is on the hit or its line', async () => {
+    const user = userEvent.setup();
+    const next = { ...NOTE.line.loc, line_id: 'bbbbbbbbbbbb' };
+    const other = { ...NOTE.line.loc, line_id: 'cccccccccccc' };
+    const hits: Hit[] = [
+      { ...NOTE, superseded_by: [next] },
+      {
+        ...NOTE,
+        loc: other,
+        text: ['The refund window is 45 days'],
+        line: { ...NOTE.line, loc: other, superseded_by: [next] },
+      },
+      {
+        ...NOTE,
+        loc: next,
+        line: { ...NOTE.line, loc: next },
+        text: ['The refund window is 60 days'],
+      },
+    ];
+    renderApp(fakeClient({ search: { more: false, hits } }));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}refund');
+    const dialog = within(screen.getByRole('dialog'));
+    expect(await dialog.findByRole('option', { name: /30 days/ })).toHaveTextContent('superseded');
+    expect(dialog.getByRole('option', { name: /45 days/ })).toHaveTextContent('superseded');
+    expect(dialog.getByRole('option', { name: /60 days/ })).not.toHaveTextContent('superseded');
+  });
+
+  it('leaves a palette hit unmarked before its replacement takes effect', async () => {
+    const user = userEvent.setup();
+    const hit = {
+      ...NOTE,
+      line: { ...NOTE.line, valid: { from: '2026-10-01', to: '2026-10-20' } },
+      superseded_by: [{ ...NOTE.line.loc, line_id: 'bbbbbbbbbbbb' }],
+    };
+    renderApp(fakeClient({ search: { more: false, hits: [hit] } }));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}refund as_of:2026-10-19');
+    expect(await screen.findByRole('option', { name: /30 days/ })).not.toHaveTextContent(
+      'superseded',
+    );
   });
 
   it('passes palette vault and author facets into the live note search', async () => {

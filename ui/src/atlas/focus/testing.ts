@@ -28,6 +28,8 @@ export interface FakeLine {
   anchors?: string[];
   from?: string;
   to?: string;
+  /** Index of the replacement in the same note, reported on the search hit. */
+  replacedBy?: number;
   provenance?: 'stated' | 'inferred' | 'hunch';
 }
 
@@ -198,6 +200,9 @@ export class FakeMemory {
             scope: 'notes',
             score: 1,
             line: parsed,
+            ...(line.replacedBy === undefined
+              ? {}
+              : { superseded_by: [this.loc(note, line.replacedBy)] }),
             text: [`- [rule] ${line.text} #stated`],
           },
         ];
