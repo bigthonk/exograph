@@ -12,7 +12,7 @@ of a comment you edit. So take private things out before you post.
 | A confusing step, a missing feature, or a wrong answer you can show with invented notes | [Public feedback](feedback.md) |
 | Someone can read, change or detect a vault they shouldn't. A write appears under another name. A revoked token still works. A token or private note leaks | [A private report](https://github.com/bigthonk/exograph/security/advisories/new). The [security policy](../../../SECURITY.md) says what to include |
 | You aren't sure whether it is a security problem | A private report |
-| A real vault, note, index, log or configuration file | Nowhere, private reports included. Make an invented example |
+| A real vault, note, index or log, or a whole configuration file | Nowhere, private reports included. Make an invented example. A private report may quote the few settings that matter, without secrets |
 
 A private report reaches the maintainers through GitHub. Take tokens and note text out of
 it as well.

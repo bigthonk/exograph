@@ -26,9 +26,9 @@ say how to record the time to a first review.
      [delete the old revision](https://docs.github.com/en/communities/moderating-comments-and-conversations/tracking-changes-in-a-comment)
      from the edit history, where anyone could still read it. Check while signed out.
    - **In a title or a picture, or still in the history:** the issue has to be deleted,
-     which only the account that owns the repository can do. Edit out what you can, post the
-     reply, and delete the issue a day later, so that the person can read what to revoke.
-     If a token is still visible, delete it at once instead.
+     which only the account that owns the repository can do. Post the reply first, because
+     GitHub emails it to most people, and then delete the issue at once. Don't leave it up
+     so that they can read the reply there.
 2. **Is it a security problem?** Don't discuss in public whether it is real. Copy the
    details into a
    [draft advisory](https://github.com/bigthonk/exograph/security/advisories/new) and add the
