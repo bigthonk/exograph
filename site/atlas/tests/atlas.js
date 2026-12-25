@@ -136,14 +136,18 @@ function describe(relations) {
   byId('title').textContent = (node ?? lead).label;
   byId('story').textContent = !node && step === events.length - 1 ? sample.summary : '';
   byId('story').hidden = !byId('story').textContent;
-  // A line's finished summary repeats the quote and can reveal a future correction.
+  // During replay use only events so far. Finished summaries can reveal later work.
+  const context = node && step < events.length - 1
+    ? events.slice(0, step + 1).findLast(e => e.nodeIds.includes(selected))
+    : node ?? event;
   const replaced = relations.find(e => e.kind === 'replaces' && e.target === selected);
   const summary = node?.kind === 'line'
     ? (replaced ? `Replaced by “${labels[replaced.source]}”.` : '')
-    : (node ?? event).summary;
+    : context.summary;
   byId('summary').textContent = summary;
   byId('summary').hidden = !summary;
   byId('excerpt').textContent = text ?? '';
+  byId('excerpt').classList.toggle('code', record.kind === 'code');
   byId('excerpt').hidden = !text;
   byId('source').textContent = credit.join(' · ');
   byId('detail').querySelector('blockquote').hidden = !credit.length;

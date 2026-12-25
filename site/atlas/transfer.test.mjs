@@ -21,14 +21,16 @@ const files = new Map([
 
 // Serve only the six static resources. Don't allow a request to leave this origin,
 // even on the error path where the sample script returns 404.
-async function load(t, viewport, missing = false) {
+async function load(t, viewport, fault) {
   const server = createServer((req, res) => {
-    if (!files.has(req.url) || (missing && req.url.endsWith('/kestrel.js'))) {
+    const script = req.url.endsWith('/kestrel.js');
+    if (!files.has(req.url) || (script && fault === 'missing')) {
       res.writeHead(404).end();
       return;
     }
     res.writeHead(200, { 'Content-Type': files.get(req.url) + '; charset=utf-8' });
-    res.end(readFileSync(new URL(req.url.slice(1), site)));
+    const body = readFileSync(new URL(req.url.slice(1), site), 'utf8');
+    res.end(script && fault === 'incompatible' ? body + '\nkestrel.version = 2;' : body);
   });
   server.listen(0, 'localhost');
   await once(server, 'listening');
@@ -53,13 +55,15 @@ async function load(t, viewport, missing = false) {
   return page;
 }
 
-test('a missing sample leaves the story and routes, without a broken graph', async t => {
-  const page = await load(t, { width: 320, height: 720 }, true);
-  await expect(page.locator('#fallback')).toBeVisible();
-  await expect(page.locator('#fallback')).toContainText('Friday 4 June');
-  await expect(page.getByRole('button')).toHaveCount(0);
-  await expect(page.getByRole('link')).toHaveCount(2);
-});
+for (const fault of ['missing', 'incompatible']) {
+  test(`${fault} sample leaves the story and routes, without a broken graph`, async t => {
+    const page = await load(t, { width: 320, height: 720 }, fault);
+    await expect(page.locator('#fallback')).toBeVisible();
+    await expect(page.locator('#fallback')).toContainText('Friday 4 June');
+    await expect(page.getByRole('button')).toHaveCount(0);
+    await expect(page.getByRole('link')).toHaveCount(2);
+  });
+}
 
 for (const [name, width, height] of [['mobile', 390, 844], ['desktop', 1280, 800]]) {
   test(`cold ${name} load and interactions`, async t => {

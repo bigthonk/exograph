@@ -8,10 +8,10 @@ Scout and Relay are simulated clients.
 This is the [offline handoff question](../../eval/memory.md) with Kestrel’s
 own evidence. Start with the finished graph or choose **Replay**.
 
-1. Choose **Plan**, then **Correction**. Select **Launch on Friday** and follow
+1. Choose **Plan**, then **Correction**. Select **Friday** and follow
    **Rollout call** for the evidence. Thursday is still there as history.
 2. Choose **Handoff** to see what Relay found in a new session. **Growth**
-   adds the launch-week note. Select it to see the links to trail reports
+   adds the launch-week note. Select **Week** to see the links to trail reports
    and the first screen. Relay’s store text is an inference.
 3. Tap a point or use Tab and Enter. Escape or **Back to atlas** restores
    the starting point, pan and zoom. Select the percentage to fit the map.

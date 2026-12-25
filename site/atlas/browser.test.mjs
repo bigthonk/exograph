@@ -47,7 +47,16 @@ async function checkMap(page, count, links) {
   await expect(page.locator('#world path:visible')).toHaveCount(links);
   const clippedOrOverlapping = await points.evaluateAll(buttons => {
     const field = document.querySelector('#viewport').getBoundingClientRect();
-    const boxes = buttons.map(b => b.getBoundingClientRect());
+    // Compact labels extend beyond the fixed touch targets.
+    const boxes = buttons.map(b => {
+      const box = b.getBoundingClientRect();
+      const label = b.querySelector('span').getBoundingClientRect();
+      if (!label.width) return box;
+      return {
+        left: Math.min(box.left, label.left), right: Math.max(box.right, label.right),
+        top: Math.min(box.top, label.top), bottom: Math.max(box.bottom, label.bottom),
+      };
+    });
     return buttons.filter((button, i) => {
       const a = boxes[i];
       return a.left < field.left || a.right > field.right ||
@@ -135,6 +144,7 @@ for (const [width, height, colorScheme] of [
     const code = nodes['code-build-pack'];
     await expect(detail).toContainText(code.text);
     await expect(detail).toContainText(code.ref.commit);
+    await expect(page.locator('#excerpt')).toHaveCSS('font-family', /monospace/);
     await expect(faint).toHaveCount(43);
     assert.deepEqual(await overflow(), []);
     await button('Back to atlas').click();
@@ -149,6 +159,8 @@ for (const [width, height, colorScheme] of [
     await checkMap(page, 10, 10);
     await button('Zoom in').click();
     await button('Theo').tap();
+    await expect(detail).toContainText(sample.events[1].summary);
+    await expect(detail).not.toContainText('reports');
     await button('Reset').click();
     await expect(button('100% · Fit atlas')).toBeVisible();
     await checkMap(page, 29, 45);
@@ -276,7 +288,9 @@ test('follow both routes to installation from the offline explorer', async t => 
   await page.getByRole('link', { name: 'Install Exograph' }).press('Enter');
   await expect(page.locator('#install')).toBeInViewport();
   await page.goBack();
-  await page.getByRole('link', { name: 'Try the original demo' }).tap();
+  const demo = page.getByRole('link', { name: 'Try the original demo' });
+  await expect(demo).toHaveCSS('text-decoration-line', 'underline');
+  await demo.tap();
   await expect(page).toHaveURL(new URL('../../demo/index.html', atlas).href);
   await page.locator('#next').click();
   await page.locator('#fresh').click();

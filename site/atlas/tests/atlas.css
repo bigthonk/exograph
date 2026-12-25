@@ -185,7 +185,7 @@ path[data-kind="replaces"] {
   display: none;
 }
 
-.node[data-kind="source"], .node[data-kind="code"] {
+.node[data-kind="source"], .node[data-kind="code"], #excerpt.code {
   font-family: var(--mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
 }
 
@@ -351,6 +351,10 @@ main nav {
   align-items: center;
   gap: var(--space-4, 1.5rem);
   margin-top: var(--space-4, 1.5rem);
+}
+
+main nav a:not(.button) {
+  text-decoration: underline;
 }
 
 @media (max-width: 920px) {
