@@ -51,8 +51,7 @@ const GAPS: Record<GapReason, string> = {
   'trace-partial': 'Not all recorded calls were looked at.',
   'writes-partial': 'Not all writes were looked at.',
   'links-partial': 'Some links of the lines looked at were not loaded.',
-  'served-not-asked':
-    'Lines that name no note were not asked what their author had been served before.',
+  'served-not-asked': 'Lines that name no note, not asked what their author had been served',
   'call-limit': 'The limit of calls to the server was reached before everything was looked at.',
   'answer-missing': 'A note that was asked for could not be read, or not all of it.',
   'read-lines-unknown': 'Lines in a note that was read, where the call does not tell which it sent',

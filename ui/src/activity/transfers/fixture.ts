@@ -178,6 +178,7 @@ export function story(lines: StoryLine[], calls: StoryRead[] = []): Required<Tra
         ...read.over,
       };
     }),
+    notAsked: [],
     missing: [],
   };
 }

@@ -53,10 +53,13 @@ describe('loadTransferInput', () => {
     const { api, asked } = server();
     const input = await loadTransferInput(api);
     const { transfers, gaps } = classifyTransfers(input);
-    expect(input.missing).toEqual(['served-not-asked']);
+    expect(input.missing).toEqual([]);
+    expect(input.notAsked?.map((at) => at.line_id)).toEqual(
+      expect.arrayContaining([IDS.thursday, IDS.unrelated]),
+    );
     expect(transfers).toEqual(classifyTransfers(HANDOFF).transfers);
     // The write that names nothing is known from the read before it in its session.
-    expect(gaps.map((gap) => gap.reason)).toEqual(['served-not-asked', 'write-names-nothing']);
+    expect(gaps.map((gap) => gap.reason)).toEqual(['write-names-nothing', 'served-not-asked']);
     // The three lines with a pointer are asked for, and each note is read once.
     expect(asked.map(({ what }) => what)).toEqual([
       'session',
@@ -77,7 +80,7 @@ describe('loadTransferInput', () => {
     const { api, asked } = server();
     const input = await loadTransferInput(api, { limits: { calls: 8 } });
     expect(asked).toHaveLength(8);
-    expect(input.missing).toEqual(['served-not-asked', 'call-limit']);
+    expect(input.missing).toEqual(['call-limit']);
     expect(classifyTransfers(input).gaps.map((gap) => gap.reason)).toContain('call-limit');
     // Without the read, the authors come from the writes: the citations stand.
     expect(classifyTransfers(input).transfers.map((t) => t.kind)).toEqual(['citation', 'action']);
@@ -88,16 +91,11 @@ describe('loadTransferInput', () => {
       activity: () => ({ writes: [], more: true, cursor: 'next' }),
       trace: () => ({ events: [], older: 'e-1' }),
     });
-    const input = await loadTransferInput(api, { limits: { writePages: 2, tracePages: 3 } });
-    expect([count('activity'), count('trace')]).toEqual([2, 6]);
+    const input = await loadTransferInput(api, { limits: { writePages: 2 } });
+    expect([count('activity'), count('trace')]).toEqual([2, 2]);
     expect(asked[2]?.args).toEqual({ limit: 200, cursor: 'next' });
-    expect(asked[4]?.args).toEqual({ limit: 1000, before: 'e-1' });
+    expect(asked[3]?.args).toEqual({ limit: 1000 });
     expect(input.missing).toEqual(['writes-partial', 'trace-partial']);
-  });
-
-  it('says so when the trace began anew between two pages', async () => {
-    const { api } = server({ trace: () => ({ events: [], reset: true }) });
-    expect((await loadTransferInput(api)).missing).toContain('trace-partial');
   });
 
   it('does without a trace that the server does not have', async () => {
@@ -112,7 +110,7 @@ describe('loadTransferInput', () => {
   it('goes on when a note is gone, and says that an answer is missing', async () => {
     const { api } = server({ read: fails(404, 'not_found'), links: fails(404, 'not_found') });
     const input = await loadTransferInput(api);
-    expect(input.missing).toEqual(['served-not-asked', 'links-partial', 'answer-missing']);
+    expect(input.missing).toEqual(['links-partial', 'answer-missing']);
     expect(classifyTransfers(input).transfers).toEqual([]);
   });
 
@@ -152,7 +150,7 @@ describe('loadTransferInput', () => {
     expect(calls).toEqual([read]);
   });
 
-  it('keeps nothing when somebody else was signed in meanwhile, even for a moment', async () => {
+  it('asks for nothing as somebody else who signs in meanwhile, and keeps nothing', async () => {
     let token = 'alice';
     let sent = 0;
     const { api, count } = server({
@@ -182,6 +180,33 @@ describe('loadTransferInput', () => {
       AccessChanged,
     );
     expect(asked).toBe(2);
+  });
+
+  it('keeps nothing when a call was taken from between others', async () => {
+    const [read] = HANDOFF.calls ?? [];
+    const call = (seq: number, note: string) => ({
+      ...read,
+      seq,
+      subject: { kind: 'note', vault: VAULT, note },
+    });
+    const [hidden, open, old] = [call(9, 'plans.md'), call(8, LAUNCH), call(7, 'old.md')];
+    const load = (end: unknown[]) => {
+      let asked = 0;
+      const { api } = server({
+        activity: () => ({ writes: [], more: false }),
+        trace: () => {
+          asked += 1;
+          return { events: asked === 1 ? [hidden, open, old] : end };
+        },
+      });
+      return loadTransferInput(api, { limits: { calls: 6 } });
+    };
+    // One call is left for a note, and the newest gets it.
+    await expect(load([open, old])).rejects.toThrow(AccessChanged);
+    // The oldest was only forgotten. Its note comes last, so it takes nothing from the others.
+    const forgot = await load([hidden, open]);
+    expect(forgot.calls).toEqual([hidden, open]);
+    expect(forgot.missing).toEqual(['call-limit']);
   });
 
   it('drops a note it read only for a call that is gone, and what the note lacked', async () => {
@@ -246,7 +271,7 @@ describe('loadTransferInput', () => {
       read: () => named.reads?.[0],
     });
     const { gaps } = classifyTransfers(await loadTransferInput(api));
-    expect(gaps.map((gap) => gap.reason)).toEqual(['served-not-asked', 'names-note-only']);
+    expect(gaps.map((gap) => gap.reason)).toEqual(['names-note-only', 'served-not-asked']);
   });
 
   it('makes no call once it is aborted', async () => {

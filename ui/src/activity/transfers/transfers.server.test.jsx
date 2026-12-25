@@ -203,9 +203,12 @@ describe.skipIf(BIN === '')('against a real server', () => {
         ['read', 'agent:first', friday, undefined, 'sent', 'none'],
       ].sort(),
     );
-    expect(input.missing).toEqual(['served-not-asked']);
-    expect(gaps).toEqual([
-      { reason: 'served-not-asked', count: 0, examples: [] },
+    expect(input.missing).toEqual([]);
+    const [silent, ...others] = gaps.filter((gap) => gap.reason === 'served-not-asked');
+    expect(others).toEqual([]);
+    expect(silent.examples.map((at) => at.line_id).sort()).toEqual([day, task, other].sort());
+    expect(silent.count).toBe(3);
+    expect(gaps.filter((gap) => gap !== silent)).toEqual([
       {
         reason: 'write-names-nothing',
         count: 2,

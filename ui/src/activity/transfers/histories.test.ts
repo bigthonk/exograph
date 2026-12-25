@@ -36,6 +36,15 @@ function history(seed: number) {
     const note = next() < 0.6 ? LAUNCH : LOG;
     const inVault = lines.filter((line) => line.vault === vault);
     const inNote = inVault.filter((line) => line.note === note);
+    const old = inNote[below(inNote.length)];
+    if (old && next() < 0.15) {
+      // Its author writes a line again, under another model.
+      const id = `${String(seed).padStart(6, '0')}${second.padStart(6, '0')}`;
+      const model = `example/${second}`;
+      const again = author(old.by.actor, { model });
+      lines.push({ ...old, id, by: again, t: `2026-12-01T10:00:${second}Z` });
+      continue;
+    }
     if (step < 4 || next() < 0.5) {
       const id = `${String(seed).padStart(6, '0')}${second.padStart(6, '0')}`;
       const to = inVault[below(inVault.length)];
@@ -76,6 +85,14 @@ function history(seed: number) {
   return { lines, calls, sent };
 }
 
+/** The history, where the lines that name nothing were not asked about. */
+const unasked = (lines: StoryLine[]) => ({
+  ...story(lines),
+  notAsked: lines
+    .filter((line) => !line.points?.length)
+    .map(({ id, vault = VAULT, note = LAUNCH }) => ({ vault, note, line_id: id })),
+});
+
 describe('over random histories', () => {
   it('never reports a read that did not send the line', () => {
     let reported = 0;
@@ -100,8 +117,8 @@ describe('over random histories', () => {
     for (let seed = 1; seed <= 400; seed += 1) {
       const { lines } = history(seed);
       const asOf = '2026-12-01T10:00:15Z';
-      const now = classifyTransfers(story(lines), { asOf: '2026-12-01T10:00:15.999Z' });
-      const then = classifyTransfers(story(lines.filter((line) => (line.t ?? '') <= asOf)));
+      const now = classifyTransfers(unasked(lines), { asOf: '2026-12-01T10:00:15.999Z' });
+      const then = classifyTransfers(unasked(lines.filter((line) => (line.t ?? '') <= asOf)));
       compared += then.transfers.length;
       expect(now, `seed ${seed}`).toEqual(then);
     }

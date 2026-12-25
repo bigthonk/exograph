@@ -41,7 +41,12 @@ export interface TransferInput {
   links?: readonly Link[] | undefined;
   /** `GET /api/trace` or `GET /api/events`. Undefined: no trace was available. */
   calls?: readonly RecordedCall[] | undefined;
-  /** What whoever collected the input knows to be missing from it. */
+  /** Lines for which `links` was not asked, so that no evidence edge of theirs is there. */
+  notAsked?: readonly LineRef[] | undefined;
+  /**
+   * What whoever collected the input knows to be missing from it. It is said of the input, so
+   * it holds whatever the cutoff.
+   */
   missing?: readonly GapReason[] | undefined;
 }
 
@@ -108,10 +113,10 @@ export interface Transfer {
   /** For an action: what the receiver's line does to the source line. */
   action?: Pointer['type'];
   /**
-   * `original`: the first line of the note in which this author said the same, the line itself
-   * when it was written once. Count lines by it.
+   * `countAs` stands for all lines of the note in which this author said the same: the highest
+   * in the file or, where the note was not read, the earliest written. Count lines by it.
    */
-  source: LineRef & { original: LineRef; author: Author; replaced: Replaced };
+  source: LineRef & { countAs: LineRef; author: Author; replaced: Replaced };
   /**
    * `actor` after aliases; `chain` as recorded, first the identity the work was for. The trace
    * does not give the kind of its caller, and the config may have a person under `agent:`. So

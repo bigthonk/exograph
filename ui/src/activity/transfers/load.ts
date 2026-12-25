@@ -20,12 +20,11 @@ import type { GapReason, LineRef, NoteRef, TransferInput } from './types';
 export interface LoadLimits {
   /** Calls to the server in all, the two for the session included. At least 2 are made. */
   calls: number;
-  /** Pages of writes (200 each) and of recorded calls (1,000 each, asked for twice). */
+  /** Pages of writes, 200 each. */
   writePages: number;
-  tracePages: number;
 }
 
-export const LOAD_LIMITS: LoadLimits = { calls: 60, writePages: 2, tracePages: 5 };
+export const LOAD_LIMITS: LoadLimits = { calls: 60, writePages: 2 };
 
 /** Answers that leave one place out. Any other failure ends the load. */
 const SOFT: ReadonlySet<string> = new Set([
@@ -43,12 +42,6 @@ export class AccessChanged extends Error {
   constructor() {
     super('What you may read changed while the records were loaded.');
   }
-}
-
-interface Trace {
-  calls: Event[] | undefined;
-  pages: number;
-  missing: Set<GapReason>;
 }
 
 interface NoteAnswers {
@@ -70,8 +63,8 @@ export async function loadTransferInput(
   const getToken = options.getToken ?? readToken;
   const token = getToken();
   /**
-   * Every request goes through here. The client reads the token as it sends, so no request can
-   * go out for somebody else who signed in to the tab, not even for a moment.
+   * Every request goes through here. The client reads the token as it sends, so none goes out
+   * for somebody else who signed in to the tab meanwhile.
    */
   const send = <T>(request: () => Promise<T>): Promise<T> => {
     options.signal?.throwIfAborted();
@@ -103,29 +96,12 @@ export async function loadTransferInput(
     left -= cost;
   };
 
-  /** Up to `pages` pages of the trace, newest first; each is announced to `page` before. */
-  const trace = async (pages: number, page: () => void): Promise<Trace> => {
-    const found: Trace = { calls: undefined, pages: 0, missing: new Set() };
-    let older: string | undefined;
-    while (found.pages < pages) {
-      const at = older;
-      page();
-      const answer = await get(
-        () => api.get('trace', { limit: 1000, ...(at ? { before: at } : {}) }, call),
-        at ? 'trace-partial' : 'trace-missing',
-        found.missing,
-      );
-      if (!answer) return found;
-      found.pages += 1;
-      // The event file was made anew between two pages: the new one starts from its newest.
-      if (answer.reset) found.missing.add('trace-partial');
-      found.calls = [...(found.calls ?? []), ...answer.events];
-      older = answer.older;
-      if (!older) return found;
-    }
-    if (older) found.missing.add('trace-partial');
-    return found;
-  };
+  /**
+   * The newest calls the viewer may see, in one answer, so that one moment decides whose calls
+   * those are.
+   */
+  const trace = (gone: Set<GapReason>) =>
+    get(() => api.get('trace', { limit: 1000 }, call), 'trace-missing', gone);
 
   /** All of a note, in as many spans as it takes. */
   const readNote = async ({ vault, note }: NoteRef): Promise<NoteAnswers> => {
@@ -161,7 +137,8 @@ export async function loadTransferInput(
   const writes: ActivityWrite[] = [];
   const links: Link[] = [];
   const pointedAt = new Map<string, NoteRef>();
-  let seen: Trace = { calls: undefined, pages: 0, missing: new Set() };
+  let notAsked: LineRef[] = [];
+  let first: Event[] | undefined;
   try {
     let cursor: string | undefined;
     for (let page = 0; page < limits.writePages; page += 1) {
@@ -178,13 +155,12 @@ export async function loadTransferInput(
     }
     if (cursor) missing.add('writes-partial');
 
-    seen = await trace(limits.tracePages, () => {
-      pay(2); // it is asked for again at the end
-    });
+    pay(2); // it is asked for again at the end
+    first = (await trace(missing))?.events;
 
     // The lines that name another line, newest first, and what they point at.
     const { naming, silent } = byWhatTheyName(writes);
-    if (silent) missing.add('served-not-asked');
+    notAsked = silent;
     for (const at of naming) {
       let next: string | undefined;
       do {
@@ -215,7 +191,7 @@ export async function loadTransferInput(
 
   // The notes pointed at, then those that agents read, newest first.
   const answers = new Map<string, NoteAnswers>();
-  for (const [key, at] of new Map([...pointedAt, ...notesRead(seen.calls)])) {
+  for (const [key, at] of new Map([...pointedAt, ...notesRead(first)])) {
     if (!(left >= 1)) break;
     answers.set(key, await readNote(at));
   }
@@ -224,13 +200,15 @@ export async function loadTransferInput(
   // trace that chose the notes above is dropped, and the one that counts is asked for last. A
   // call made since is left for the next load: the notes were read before it.
   let calls: Event[] | undefined;
-  if (seen.calls) {
-    const last = await trace(seen.pages, () => undefined);
-    const before = new Set(seen.calls.map(callKey));
-    calls = last.calls?.filter((made) => before.has(callKey(made)));
-    for (const reason of last.missing) missing.add(reason);
-  } else {
-    for (const reason of seen.missing) missing.add(reason);
+  if (first) {
+    const last = await trace(missing);
+    const [before, after] = [first.map(callKey), new Set(last?.events.map(callKey))];
+    // The server forgets its oldest calls first. One that is gone from between others was
+    // taken from the viewer, and may have used up what was left for the others.
+    const kept = before.findLastIndex((key) => after.has(key)) + 1;
+    if (last && before.slice(0, kept).some((key) => !after.has(key))) throw new AccessChanged();
+    if (last?.older) missing.add('trace-partial');
+    calls = last && first.slice(0, kept);
   }
   // What was read only because of a call that is gone goes with it, and what that lacked.
   const reads: ReadResult[] = [];
@@ -245,7 +223,15 @@ export async function loadTransferInput(
   const now = await send(() => api.session(call));
   if (access(now) !== access(session) || getToken() !== token) throw new AccessChanged();
   if (now.vaults.cut) missing.add('answer-missing');
-  return { readable: now.vaults.read, writes, reads, links, calls, missing: [...missing] };
+  return {
+    readable: now.vaults.read,
+    writes,
+    reads,
+    links,
+    calls,
+    notAsked,
+    missing: [...missing],
+  };
 }
 
 const access = ({ caller, vaults }: Session) =>
@@ -270,19 +256,22 @@ function notesRead(calls: readonly Event[] = []): Map<string, NoteRef> {
 
 /**
  * The lines to ask the links of: those that point at a line, then those that name a note, each
- * newest first. `silent`: other lines exist, which name none.
+ * newest first. `silent` are the other lines, which name none.
  */
-function byWhatTheyName(writes: readonly ActivityWrite[]): { naming: LineRef[]; silent: boolean } {
+function byWhatTheyName(writes: readonly ActivityWrite[]): {
+  naming: LineRef[];
+  silent: LineRef[];
+} {
   const pointing = new Map<string, LineRef>();
   const others = new Map<string, LineRef>();
-  let silent = false;
+  const silent: LineRef[] = [];
   for (const write of writes) {
     for (const line of write.lines) {
       const ref = { vault: write.vault, note: write.note, line_id: line.line_id };
       // `lineBody` has no `src:` citations: those name sources, which nobody's lines are in.
       if (line.cut || POINTER.test(line.text)) pointing.set(lineKey(ref), ref);
       else if (lineBody(line.text).includes('[[')) others.set(lineKey(ref), ref);
-      else silent = true;
+      else silent.push(ref);
     }
   }
   return { naming: [...pointing.values(), ...others.values()], silent };

@@ -408,6 +408,63 @@ describe('counted once', () => {
     }
   });
 
+  it('lines of one second that say the same, by the higher in the note', () => {
+    const again: StoryLine = { ...source, by: author(FIRST_AGENT.actor, { model: 'example/2' }) };
+    const cited = run([{ ...source, id: A2 }, again, cites]);
+    expect(cited.transfers).toMatchObject([{ source: { line_id: A, countAs: { line_id: A2 } } }]);
+  });
+
+  it('lines of a note that was not read, by the earlier one', () => {
+    const newer = author(FIRST_AGENT.actor, { model: 'example/newer' });
+    const later: StoryLine = { ...source, by: newer, t: '2026-12-01T09:30:00Z' };
+    const input = story([later, { ...source, id: A2 }, cites]);
+    expect(classifyTransfers({ ...input, reads: [] }).transfers).toMatchObject([
+      { source: { line_id: A, countAs: { line_id: A2 } } },
+    ]);
+  });
+
+  it('counts by a line that was there at the cutoff', () => {
+    // The day of the stamp began, somewhere, before the first writing.
+    const again: StoryLine = { ...source, id: A2, stamp: '2026-12-01' };
+    delete again.t;
+    const asOf = '2026-12-01T10:30:00Z';
+    for (const lines of [
+      [source, again, cites],
+      [again, source, cites],
+    ]) {
+      expect(run(lines, [], { asOf }).transfers).toMatchObject([
+        { source: { line_id: A, countAs: { line_id: A } } },
+      ]);
+    }
+  });
+
+  it('two pointers with one id in two notes, after a retry', () => {
+    const newer = author(FIRST_AGENT.actor, { model: 'example/newer' });
+    const twice: StoryLine = { ...source, id: A2, by: newer, t: '2026-12-01T09:30:00Z' };
+    const both = (id: string, to: string, t: string): StoryLine => ({
+      ...cites,
+      id,
+      t,
+      note: 'work/third.md',
+      text: `Applied [[Launch#^${to}]] and [[Log#^${A2}]]`,
+      points: [
+        { name: 'mentions', to: { note: LAUNCH, line_id: to } },
+        { name: 'mentions', to: { note: LOG, line_id: A2 } },
+      ],
+    });
+    const { transfers } = run([
+      source,
+      twice,
+      { ...twice, note: LOG },
+      both(B, A, '2026-12-01T10:00:00Z'),
+      both(B2, A2, '2026-12-01T11:00:00Z'),
+    ]);
+    expect(transfers.map((t) => [t.source.countAs, t.repeats])).toEqual([
+      [{ vault: VAULT, note: LAUNCH, line_id: A }, 1],
+      [{ vault: VAULT, note: LOG, line_id: A2 }, 1],
+    ]);
+  });
+
   it('a source written again after the line it points at was written again', () => {
     const newer = author(FIRST_AGENT.actor, { model: 'example/newer' });
     const [C, C2] = ['cccccccccccc', 'cccccccccccd'];
@@ -428,17 +485,17 @@ describe('counted once', () => {
       cites,
       { ...cites, id: B2, points: [{ name: 'mentions', to: A2 }], text: `See [[Launch#^${A2}]]` },
     ]);
-    expect(transfers.map(({ source: { original } }) => original.line_id)).toEqual([A, A]);
+    expect(transfers.map(({ source: { countAs } }) => countAs.line_id)).toEqual([A, A]);
   });
 
-  it('a line read and cited under two ids, by its original', () => {
+  it('a line read and cited under two ids, counted as one', () => {
     const newer = author(FIRST_AGENT.actor, { model: 'example/newer' });
-    // The second writing has the smaller id: the first is told by its time.
+    // The one higher in the note stands for both, though its id is the greater.
     const first: StoryLine = { ...source, id: A2 };
     const again: StoryLine = { ...source, by: newer, t: '2026-12-01T09:30:00Z' };
     const read = readBy('2026-12-01T09:45:00.000Z');
     const { transfers } = run([first, again, cites], [read]);
-    expect(transfers.map(({ kind, source: { original } }) => [kind, original.line_id])).toEqual([
+    expect(transfers.map(({ kind, source: { countAs } }) => [kind, countAs.line_id])).toEqual([
       ['read', A2],
       ['citation', A2],
     ]);
@@ -748,6 +805,36 @@ describe('what the viewer may not read', () => {
 });
 
 describe('partial history', () => {
+  it('does not say that a line names nothing when the line it names has no record', () => {
+    const other: StoryLine = { ...source, id: B2, note: 'other.md' };
+    const names: StoryLine = {
+      ...cites,
+      text: `See [[Other#^${B2}]]`,
+      points: [{ name: 'mentions', to: B2 }],
+    };
+    const input = story([source, other, names], [readBy('2026-12-01T09:30:00.000Z')]);
+    const result = classifyTransfers({
+      ...input,
+      writes: input.writes?.filter((write) => write.note !== 'other.md'),
+      reads: input.reads?.filter((read) => 'note' in read.loc && read.loc.note !== 'other.md'),
+    });
+    expect(reasons(result)).toEqual(['line-unknown']);
+  });
+
+  it('tells of the lines not asked about that were there at the cutoff', () => {
+    const notAsked = [A, B].map((line_id) => ({
+      vault: VAULT,
+      note: line_id === A ? LAUNCH : LOG,
+      line_id,
+    }));
+    const input = { ...story([source, { ...cites, points: [], text: 'Mine' }]), notAsked };
+    const count = (asOf?: string) =>
+      classifyTransfers(input, { asOf }).gaps.map((gap) => [gap.reason, gap.count]);
+    expect(count()).toEqual([['served-not-asked', 2]]);
+    expect(count('2026-12-01T09:30:00Z')).toEqual([['served-not-asked', 1]]);
+    expect(count('2026-11-30')).toEqual([]);
+  });
+
   it('does not say that a line names nothing when only some of its pointers were followed', () => {
     const earlier: StoryLine = {
       ...cites,
