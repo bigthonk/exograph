@@ -31,7 +31,11 @@ export interface TransferInput {
   readable: readonly string[];
   /** `GET /api/activity`: who wrote which lines, and when to the second. */
   writes?: readonly ActivityWrite[] | undefined;
-  /** `read` of notes at `detailed`. A long note may come in several spans. */
+  /**
+   * `read` of notes at `detailed`. A long note may come in several spans. Read them after
+   * `calls` was answered: what a call sent is told from how long the note is, and a note that
+   * grew before the call and after its reading here would look too short.
+   */
   reads?: readonly ReadResult[] | undefined;
   /** `links` of kind `relation` and `evidence`. */
   links?: readonly Link[] | undefined;
@@ -123,7 +127,7 @@ export interface Transfer {
 export type GapReason =
   /** No trace was given, so no read can be shown. */
   | 'trace-missing'
-  /** Older calls exist that were not looked at, or were dropped by the server. */
+  /** Not all calls, writes or links were looked at. */
   | 'trace-partial'
   | 'writes-partial'
   | 'links-partial'
@@ -131,10 +135,12 @@ export type GapReason =
   | 'served-not-asked'
   /** The adapter reached its limit of calls. */
   | 'call-limit'
-  /** The server did not find or could not answer for a place that was asked for. */
+  /** The server gave no answer for a place that was asked for, or not all of it. */
   | 'answer-missing'
   /** A read of a note that does not tell which of its lines were sent. */
   | 'read-lines-unknown'
+  /** A line whose text points at a line, for which the input has no link. */
+  | 'pointer-unresolved'
   /** A line that is part of a link or a read, but whose record was not found. */
   | 'line-unknown'
   /** A line whose author has no record: a name typed in the file proves nothing. */

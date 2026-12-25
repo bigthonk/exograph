@@ -14,6 +14,8 @@ export interface When {
 }
 
 const HOUR = 3_600_000;
+// With its offset: a time without one means another moment on another machine.
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -71,9 +73,11 @@ export function before(a: When | undefined, b: When | undefined): boolean {
 /** Tells whether something is recorded as of a day or a time. Throws on any other text. */
 export function cutoff(asOf: string | undefined): (when: When) => 'yes' | 'no' | 'unclear' {
   if (asOf === undefined) return () => 'yes';
-  const day = DAY.test(asOf) && isNoteDate(asOf) ? asOf : undefined;
-  const last = day === undefined ? Date.parse(asOf) : Date.parse(`${day}T23:59:59.999Z`);
-  if (Number.isNaN(last) || (day === undefined && !asOf.includes('T'))) {
+  const day = DAY.test(asOf) ? asOf : undefined;
+  const last = Date.parse(day === undefined ? asOf : `${day}T23:59:59.999Z`);
+  const isTime = day !== undefined || RFC3339.test(asOf);
+  // `Date.parse` takes 30 February for 2 March.
+  if (!isTime || !isNoteDate(asOf.slice(0, 10)) || Number.isNaN(last)) {
     throw new RangeError(`asOf is neither a day nor a time: ${asOf}`);
   }
   return (when) => {

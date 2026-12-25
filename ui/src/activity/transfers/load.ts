@@ -1,17 +1,17 @@
-// Collects the detector's input from the existing API with a fixed number of calls at most.
+// Collects the detector's input from the existing API with a limited number of calls.
 // It reads and never writes. Its answers are those the server gives the signed-in viewer,
 // so it can ask for nothing the viewer may not see.
 
 import { ApiError, type ApiClient, type CallOptions } from '../../api/client';
-import type { ActivityWrite, Event, Link, ReadResult } from '../../api/generated';
+import type { ActivityWrite, Event, Link, ReadResult, Session } from '../../api/generated';
 import { lineBody } from '../../provenance/model';
-import { lineKey, noteKey } from './facts';
+import { callKey, lineKey, noteKey, POINTER } from './facts';
 import type { GapReason, LineRef, NoteRef, TransferInput } from './types';
 
 export interface LoadLimits {
   /** Calls to the server in all, the two for the session included. At least 2 are made. */
   calls: number;
-  /** Pages of writes (200 each) and of recorded calls (1,000 each). */
+  /** Pages of writes (200 each) and of recorded calls (1,000 each, asked for twice). */
   writePages: number;
   tracePages: number;
 }
@@ -26,10 +26,17 @@ const SOFT: ReadonlySet<string> = new Set([
   'cursor_expired',
 ]);
 
-/** A pointer at a line of a note, `[[Title#^0123456789ab]]`; a note alone is `[[Title]]`. */
-const POINTER = /#\^[0-9a-f]{12}\s*(?:\|[^[\]]*)?\]\]/;
-
 class LimitReached extends Error {}
+
+/** The viewer's access changed during a load, so its answers do not belong together. */
+export class AccessChanged extends Error {
+  override readonly name = 'AccessChanged';
+}
+
+interface Trace {
+  calls: Event[] | undefined;
+  pages: number;
+}
 
 export async function loadTransferInput(
   api: Pick<ApiClient, 'session' | 'get' | 'call'>,
@@ -42,10 +49,8 @@ export async function loadTransferInput(
   let left = limits.calls - 2; // the session is asked for at the start and at the end
 
   /** One answer, or undefined when the server has none for that place. */
-  const ask = async <T>(request: () => Promise<T>, absent: GapReason): Promise<T | undefined> => {
+  const get = async <T>(request: () => Promise<T>, absent: GapReason): Promise<T | undefined> => {
     options.signal?.throwIfAborted();
-    if (left <= 0) throw new LimitReached();
-    left -= 1;
     try {
       return await request();
     } catch (error) {
@@ -56,11 +61,37 @@ export async function loadTransferInput(
       return undefined;
     }
   };
+  const ask = <T>(request: () => Promise<T>, absent: GapReason, cost = 1) => {
+    if (!(left >= cost)) return Promise.reject(new LimitReached());
+    left -= cost;
+    return get(request, absent);
+  };
+
+  /** Pages of the trace into `into`, newest first. */
+  const trace = async (into: Trace, pages: number, request: typeof ask): Promise<void> => {
+    let older: string | undefined;
+    for (let page = 0; page < pages; page += 1) {
+      const at = older;
+      const answer = await request(
+        () => api.get('trace', { limit: 1000, ...(at ? { before: at } : {}) }, call),
+        at ? 'trace-partial' : 'trace-missing',
+        2, // it is asked for again at the end
+      );
+      if (!answer) return;
+      into.pages += 1;
+      // The event file was made anew between two pages: the new one starts from its newest.
+      if (answer.reset) missing.add('trace-partial');
+      into.calls = [...(into.calls ?? []), ...answer.events];
+      older = answer.older;
+      if (!older) return;
+    }
+    if (older) missing.add('trace-partial');
+  };
 
   const writes: ActivityWrite[] = [];
   const links: Link[] = [];
   const reads: ReadResult[] = [];
-  let calls: Event[] | undefined;
+  const seen: Trace = { calls: undefined, pages: 0 };
 
   try {
     let cursor: string | undefined;
@@ -76,21 +107,7 @@ export async function loadTransferInput(
     }
     if (cursor) missing.add('writes-partial');
 
-    let older: string | undefined;
-    for (let page = 0; page < limits.tracePages; page += 1) {
-      const at = older;
-      const answer = await ask(
-        () => api.get('trace', { limit: 1000, ...(at ? { before: at } : {}) }, call),
-        at ? 'trace-partial' : 'trace-missing',
-      );
-      if (!answer) break;
-      // The event file was made anew between two pages: the new one starts from its newest.
-      if (answer.reset) missing.add('trace-partial');
-      calls = [...(calls ?? []), ...answer.events];
-      older = answer.older;
-      if (!older) break;
-    }
-    if (older) missing.add('trace-partial');
+    await trace(seen, limits.tracePages, ask);
 
     // The lines that name another line, newest first, and what they point at.
     const wanted = new Map<string, NoteRef>();
@@ -125,7 +142,7 @@ export async function loadTransferInput(
     }
 
     // The notes agents read, newest first.
-    for (const { tool, ok, subject, chain } of calls ?? []) {
+    for (const { tool, ok, subject, chain } of seen.calls ?? []) {
       if (tool !== 'read' || !ok || !chain?.at(-1)?.startsWith('agent:')) continue;
       if (subject?.kind === 'note' && subject.vault && subject.note) {
         want({ vault: subject.vault, note: subject.note });
@@ -167,16 +184,32 @@ export async function loadTransferInput(
     if (!(error instanceof LimitReached)) throw error;
     missing.add('call-limit');
   }
-  // What was read a moment ago may be closed to the viewer by now, or the tab may be signed in
-  // as somebody else: what is shown is what the caller of the last answer may read.
+  // Whose calls the viewer sees depends on who owns which agent, which no answer gives. So the
+  // trace that chose the notes above is dropped, and the one that counts is asked for last.
+  const last: Trace = { calls: undefined, pages: 0 };
+  await trace(last, seen.pages, get);
+  // A call made since is left for the next load: the notes were read before it.
+  const before = new Set(seen.calls?.map(callKey));
+  const calls = last.calls?.filter((made) => before.has(callKey(made)));
+  // Access to a vault may have ended after some of its lines were loaded, or the tab may be
+  // signed in as somebody else. Even what is missing would tell of them, so nothing is kept.
   const now = await api.session(call);
-  if (JSON.stringify(now.caller.chain) !== JSON.stringify(session.caller.chain)) {
-    throw new Error('The signed-in caller changed while the records were loaded.');
+  if (access(now) !== access(session)) {
+    throw new AccessChanged('What you may read changed while the records were loaded.');
   }
   if (now.vaults.cut) missing.add('answer-missing');
-  const readable = now.vaults.read.filter((vault) => session.vaults.read.includes(vault));
-  return { readable, writes, reads, links, calls, missing: [...missing] };
+  return {
+    readable: now.vaults.read,
+    writes,
+    reads,
+    links,
+    calls,
+    missing: [...missing],
+  };
 }
+
+const access = ({ caller, vaults }: Session) =>
+  JSON.stringify([caller.actor, caller.chain, vaults.read]);
 
 /**
  * The lines to ask the links of: those that point at a line, then those that name a note, each

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { classifyTransfers, loadTransferInput } from '.';
+import { AccessChanged, classifyTransfers, loadTransferInput } from '.';
 import { ApiError, type ApiClient } from '../../api/client';
 import type { LinksArgs, ReadArgs } from '../../api/generated';
 import { SESSION } from '../../test/fixtures';
@@ -66,16 +66,17 @@ describe('loadTransferInput', () => {
       'links',
       'links',
       'read',
+      'trace',
       'session',
     ]);
     expect(asked[3]?.args).toMatchObject({ vault: VAULT, direction: 'out' });
-    expect(asked.at(-2)?.args).toMatchObject({ note: LAUNCH, verbosity: 'detailed' });
+    expect(asked.at(-3)?.args).toMatchObject({ note: LAUNCH, verbosity: 'detailed' });
   });
 
   it('stops at its limit of calls and keeps what it has', async () => {
     const { api, asked } = server();
-    const input = await loadTransferInput(api, { limits: { calls: 7 } });
-    expect(asked).toHaveLength(7);
+    const input = await loadTransferInput(api, { limits: { calls: 8 } });
+    expect(asked).toHaveLength(8);
     expect(input.missing).toEqual(['served-not-asked', 'call-limit']);
     expect(classifyTransfers(input).gaps.map((gap) => gap.reason)).toContain('call-limit');
     // Without the read, the authors come from the writes: the citations stand.
@@ -88,7 +89,7 @@ describe('loadTransferInput', () => {
       trace: () => ({ events: [], older: 'e-1' }),
     });
     const input = await loadTransferInput(api, { limits: { writePages: 2, tracePages: 3 } });
-    expect([count('activity'), count('trace')]).toEqual([2, 3]);
+    expect([count('activity'), count('trace')]).toEqual([2, 6]);
     expect(asked[2]?.args).toEqual({ limit: 200, cursor: 'next' });
     expect(asked[4]?.args).toEqual({ limit: 1000, before: 'e-1' });
     expect(input.missing).toEqual(['writes-partial', 'trace-partial']);
@@ -121,33 +122,53 @@ describe('loadTransferInput', () => {
     }
   });
 
-  it('drops what the viewer lost access to while it was loaded', async () => {
-    let asked = 0;
-    const { api } = server({
-      session: () => {
-        asked += 1;
-        const read = asked === 1 ? HANDOFF.readable : ['org'];
-        return { ...SESSION, vaults: { read, write: [] } };
-      },
-      read: fails(404, 'not_found'), // the vault closed before the note was read
-    });
-    const input = await loadTransferInput(api);
-    expect(input.writes).not.toEqual([]);
-    const { transfers, gaps } = classifyTransfers(input);
-    expect(transfers).toEqual([]);
-    expect(gaps.every((gap) => gap.count === 0)).toBe(true);
+  it('keeps nothing when what the viewer may read changed meanwhile', async () => {
+    const vaults = { read: ['org'], write: [] };
+    const bob = { ...SESSION.caller, chain: ['person:bob'] };
+    for (const change of [{ vaults }, { caller: bob }]) {
+      let asked = 0;
+      const { api } = server({
+        session: () => {
+          asked += 1;
+          const before = { ...SESSION, vaults: { read: HANDOFF.readable, write: [] } };
+          return asked === 1 ? before : { ...before, ...change };
+        },
+      });
+      await expect(loadTransferInput(api)).rejects.toThrow(AccessChanged);
+    }
   });
 
-  it('gives nothing when the tab was signed in as somebody else meanwhile', async () => {
+  it('keeps only the calls that the trace still gives at the end, and that the notes follow', async () => {
     let asked = 0;
-    const { api } = server({
-      session: () => {
-        asked += 1;
-        const chain = [asked === 1 ? 'person:alice' : 'person:bob'];
-        return { ...SESSION, caller: { ...SESSION.caller, chain } };
-      },
-    });
-    await expect(loadTransferInput(api)).rejects.toThrow('signed-in caller changed');
+    const [read] = HANDOFF.calls ?? [];
+    const later = { ...read, seq: 99, t: '2026-12-03T11:00:00.000Z' };
+    const trace = (end: unknown[]) => () => {
+      asked += 1;
+      return { events: asked % 2 === 1 ? HANDOFF.calls : end };
+    };
+    // The agent whose call it was has another owner now.
+    expect((await loadTransferInput(server({ trace: trace([]) }).api)).calls).toEqual([]);
+    const { calls } = await loadTransferInput(server({ trace: trace([later, read]) }).api);
+    expect(calls).toEqual([read]);
+  });
+
+  it('does not take a citation it could not look up for a write that names nothing', async () => {
+    for (const over of [{ limits: { calls: 5 } }, {}]) {
+      const { api } = server({ links: fails(404, 'not_found') });
+      const result = classifyTransfers(await loadTransferInput(api, over));
+      const places = (reason: string) =>
+        result.gaps.find((gap) => gap.reason === reason)?.examples.map((at) => at.line_id);
+      expect(places('pointer-unresolved')).toEqual([IDS.friday, IDS.rehearsed, IDS.endorsed]);
+      expect(places('write-names-nothing') ?? []).not.toContain(IDS.rehearsed);
+    }
+  });
+
+  it('makes no more calls than its limit, whatever number that is', async () => {
+    for (const calls of [Number.NaN, 0, 2]) {
+      const { api, asked } = server();
+      expect((await loadTransferInput(api, { limits: { calls } })).missing).toEqual(['call-limit']);
+      expect(asked).toHaveLength(2);
+    }
   });
 
   it('finds a line that names a note and no line of it', async () => {
@@ -197,7 +218,7 @@ describe('loadTransferInput', () => {
       read: ({ lines }: ReadArgs) => (lines ? span(3) : span(1, [3, 4])),
     });
     expect((await loadTransferInput(long.api)).reads).toHaveLength(2);
-    expect(long.asked.at(-2)?.args).toMatchObject({ lines: [3, 4] });
+    expect(long.asked.at(-3)?.args).toMatchObject({ lines: [3, 4] });
 
     const stuck = server({ read: () => span(1, [3, 4]) });
     const input = await loadTransferInput(stuck.api);

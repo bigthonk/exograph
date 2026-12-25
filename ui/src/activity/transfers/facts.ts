@@ -37,6 +37,10 @@ export interface Facts {
 export const noteKey = (at: NoteRef) => `${at.vault}\n${at.note}`;
 export const lineKey = (at: LineRef) => `${noteKey(at)}\n${at.line_id}`;
 
+/** One recorded call. A new event file counts `seq` from 1 again. */
+export const callKey = (call: Pick<RecordedCall, 'session' | 'seq' | 't'>) =>
+  `${call.session}\n${String(call.seq)}\n${call.t}`;
+
 export function lineRef(at: {
   vault: string;
   note: string;
@@ -46,6 +50,9 @@ export function lineRef(at: {
     ? undefined
     : { vault: at.vault, note: at.note, line_id: at.line_id };
 }
+
+/** A pointer at a line of a note, `[[Title#^0123456789ab]]`; a note alone is `[[Title]]`. */
+export const POINTER = /#\^[0-9a-f]{12}\s*(?:\|[^[\]]*)?\]\]/;
 
 /** Adds to the list under `key`. */
 export function push<T>(lists: Map<string, T[]>, key: string, item: T): void {
@@ -60,8 +67,7 @@ export function gatherFacts(input: TransferInput): Facts {
 
   const calls = new Map<string, RecordedCall>();
   for (const call of input.calls ?? []) {
-    // A page and the live stream can both hold a call. A new event file counts from 1 again.
-    calls.set(`${call.session}\n${String(call.seq)}\n${call.t}`, call);
+    calls.set(callKey(call), call); // a page and the live stream can both hold it
   }
 
   for (const write of input.writes ?? []) {

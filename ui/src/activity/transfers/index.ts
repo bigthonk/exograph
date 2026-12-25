@@ -7,7 +7,7 @@
 
 export { classifyTransfers } from './classify';
 export { explainGap, explainTransfer, LIMITS } from './explain';
-export { LOAD_LIMITS, loadTransferInput, type LoadLimits } from './load';
+export { AccessChanged, LOAD_LIMITS, loadTransferInput, type LoadLimits } from './load';
 export {
   STRENGTHS,
   type Gap,

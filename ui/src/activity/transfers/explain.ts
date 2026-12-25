@@ -48,14 +48,16 @@ export function explainTransfer(transfer: Transfer): string {
 
 const GAPS: Record<GapReason, string> = {
   'trace-missing': 'There is no trace of calls, so no read can be shown.',
-  'trace-partial': 'Older recorded calls exist that were not looked at.',
-  'writes-partial': 'Older writes exist that were not looked at.',
+  'trace-partial': 'Not all recorded calls were looked at.',
+  'writes-partial': 'Not all writes were looked at.',
   'links-partial': 'Some links of the lines looked at were not loaded.',
   'served-not-asked':
     'Lines that name no note were not asked what their author had been served before.',
   'call-limit': 'The limit of calls to the server was reached before everything was looked at.',
-  'answer-missing': 'The server had no answer for a place that was asked for.',
+  'answer-missing': 'A note that was asked for could not be read, or not all of it.',
   'read-lines-unknown': 'Lines in a note that was read, where the call does not tell which it sent',
+  'pointer-unresolved':
+    'Lines that point at a line, with no link to it at hand: it may be gone, or was not looked up',
   'line-unknown': 'Lines that a link or a call names, whose record was not found',
   'author-unverified': 'Lines whose author is only a name in the file',
   'time-unclear': 'Lines whose time does not tell what came first',
