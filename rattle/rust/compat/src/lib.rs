@@ -8,12 +8,15 @@
 
 mod normal;
 pub mod play;
+pub mod version;
 mod wire;
 
 use std::path::{Path, PathBuf};
 
 use exo_json::Value;
+use normal::sha256;
 use play::{items, text};
+use version::Change;
 
 /// Where the fixtures are.
 pub fn fixtures() -> PathBuf {
@@ -221,6 +224,14 @@ pub enum Program {
 }
 
 impl Program {
+    /// The version this program has to say it is. The original is the one recorded.
+    fn version(self) -> &'static str {
+        match self {
+            Program::Original => version::RECORDED,
+            _ => version::BUILT,
+        }
+    }
+
     /// The mark of a place that is about this program. The skeleton's own goes first.
     pub fn mark_in(self, node: &Value) -> Option<&Value> {
         let marks = marks(node);
@@ -353,14 +364,14 @@ fn change_lines(value: &mut Value, recorded: &Value, lines: &[Value], stay: bool
 }
 
 /// Plays every scenario of `group` with `binary` and says where it does something else
-/// than the fixture expects; empty when it does not.
+/// than the fixture expects; empty when it does not. A rewrite has to be of the version
+/// that this crate was built with ([`version`]).
 pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
     let mut fixture = load(&format!("{group}.json"));
     validate(&fixture, group);
     if matches!(group, "ui" | "ui-tools") && program == Program::Embedded {
         embedded_pages(&mut fixture);
     }
-    let differences = load("differences.json");
     let mut wrong = Vec::new();
     let places = places(&fixture);
     let listed = manifest()
@@ -382,17 +393,32 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
             &format!("/scenarios/{n}"),
         ));
     }
-    for at in &places {
+    wrong.extend(judge(&fixture, program, program.version(), group, &seen));
+    wrong
+}
+
+/// Where what was `seen` of a program of this `version` is not what `fixture` expects.
+fn judge(
+    fixture: &Value,
+    program: Program,
+    version: &str,
+    group: &str,
+    seen: &play::Seen,
+) -> Vec<String> {
+    let differences = load("differences.json");
+    let change = Change::new(fixture, version);
+    let mut wrong = Vec::new();
+    for at in &places(fixture) {
         let node = fixture.pointer(at).expect("it was just found");
-        let place = || describe(&fixture, group, at);
-        if node.get("expect").is_none() {
+        let place = || describe(fixture, group, at);
+        let Some(recorded) = node.get("expect") else {
             wrong.push(format!("{}: nothing is recorded for it", place()));
             continue;
-        }
+        };
         let marked = program.mark_in(node);
         let found = seen.iter().find(|(a, _)| a == at).map(|(_, v)| v);
         let Some(found) = found else {
-            if !server_is_marked(&fixture, at, program) {
+            if !server_is_marked(fixture, at, program) {
                 wrong.push(format!("{}: nothing was seen", place()));
             }
             continue;
@@ -401,8 +427,9 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
             wrong.push(format!("{}: {}", place(), clip(found)));
             continue;
         }
+        let original = change.apply(node, recorded);
         let Some(marked) = marked else {
-            if let Some(how) = first_difference(&node["expect"], found, "") {
+            if let Some(how) = first_difference(&original, found, "") {
                 wrong.push(format!("{}: {how}", place()));
             }
             continue;
@@ -411,14 +438,14 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
         for id in unlisted(marked, &differences) {
             wrong.push(format!("{}: differences.json has no {id:?}", place()));
         }
-        if first_difference(&node["expect"], found, "").is_none() {
+        if first_difference(&original, found, "").is_none() {
             wrong.push(format!(
                 "{}: marked {why:?}, but it does what the original did: take the mark away",
                 place()
             ));
             continue;
         }
-        let expected = rewrite(&node["expect"], marked);
+        let expected = change.apply(node, &rewrite(recorded, marked));
         if let Some(how) = first_difference(&expected, found, "") {
             wrong.push(format!(
                 "{}: not the difference recorded for {why:?}: {how}",

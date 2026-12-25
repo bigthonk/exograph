@@ -15,6 +15,9 @@
 //! Without a group, every group of `manifest.json`. `--binary` for `record` and
 //! `generate` is the original, built from its tag.
 //!
+//! The binary of `check` and `mark` is of this checkout: it has to say the version that
+//! this program was built with, where the original said its own (`version.rs`).
+//!
 //! `--skeleton` with `check` or `mark`: the binary is `exograph-skeleton` of `exo_cli`.
 //! Where only the rewrite differs and the skeleton does what the original did, there is
 //! no way to say so yet.
@@ -24,6 +27,7 @@ mod generate;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use exo_compat::version::{BUILT, Change, RECORDED};
 use exo_compat::{Program, compare, describe, fixtures, load, manifest, marks, places, play};
 use exo_json::{Map, ObjectBuilder, Value};
 
@@ -149,11 +153,19 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
     );
     let mut fixture = load(&format!("{group}.json"));
     exo_compat::validate(&fixture, group);
-    for (at, value) in play_all(binary, group, &fixture) {
+    let change = Change::new(&fixture, BUILT);
+    for (at, seen) in play_all(binary, group, &fixture) {
         let place = describe(&fixture, group, &at);
         if !place.contains(only) {
             continue;
         }
+        // A mark, like the rest of a fixture, says the version that was recorded.
+        let node = fixture.pointer(&at).expect("it was just played");
+        let value = change.back().apply(node, &seen);
+        assert!(
+            change.apply(node, &value) == seen,
+            "{place}: it says {RECORDED}, and is built as {BUILT}"
+        );
         let node = object(&mut fixture, &at);
         // A mark is changed only with the program that it is about; the other's stays.
         let skeleton = program == Program::Skeleton;
