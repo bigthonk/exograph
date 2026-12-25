@@ -2,7 +2,7 @@
 // what it relates to, and the ways on: the Inspector, neighbourhood focus, and a new
 // observation, which is off while the map shows a past date.
 
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import { Button } from '../components/Button';
 import {
@@ -86,9 +86,14 @@ export function NotePanel(props: NotePanelProps) {
       ? 'You can read this vault and cannot write to it.'
       : null;
   // On a phone the map can be lower than the heading and the buttons are together, so there
-  // the whole panel scrolls, and not the part between them.
+  // the whole panel scrolls, and not the part between them. Another note starts at its top.
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (panel.current) panel.current.scrollTop = 0;
+  }, [placed.key]);
   return (
     <aside
+      ref={panel}
       aria-labelledby="atlas-note-title"
       className="flex h-full w-80 max-w-full shrink-0 flex-col border-l border-line bg-surface shadow-md max-md:overflow-y-auto max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-20"
     >

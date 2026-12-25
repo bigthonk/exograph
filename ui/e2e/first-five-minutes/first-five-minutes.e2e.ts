@@ -381,6 +381,13 @@ test.describe('the first steps in windows of many sizes', () => {
             .toBe(true);
           await expect.poll(() => inSight(copy)).toBe(true);
           await expect.poll(() => inSight(prompt)).toBe(true);
+          // All of its words, with nothing to scroll inside the field.
+          expect(
+            await prompt.evaluate((node) => [
+              node.scrollHeight - node.clientHeight,
+              node.scrollWidth - node.clientWidth,
+            ]),
+          ).toEqual([0, 0]);
           await expectPanelFits(page);
           // What does not fit fades out along the lower edge of the panel.
           const edge = () =>
@@ -395,7 +402,8 @@ test.describe('the first steps in windows of many sizes', () => {
                 over: last.getBoundingClientRect().bottom > top,
               };
             });
-          expect(await edge()).toEqual({ gap: 1, fades: true, over: true });
+          const more = await section.evaluate((node) => node.scrollHeight > node.clientHeight);
+          expect(await edge()).toEqual({ gap: 1, fades: true, over: more });
 
           await copy.click();
           const said = panel(page).getByText('Copied. Paste it into your assistant.');

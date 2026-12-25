@@ -621,7 +621,7 @@ describe('the bars around the map', () => {
 
   it('are back when the server has left some of the map out', async () => {
     let cut = false;
-    open('/atlas?live=1', () => Promise.resolve({ ...EMPTY, cut }));
+    open('/atlas?live=1', () => Promise.resolve(cut ? { ...EMPTY, cut } : EMPTY));
     await screen.findByRole('heading', { name: STEPS });
     expect(bars()).toEqual(NONE);
     cut = true;
