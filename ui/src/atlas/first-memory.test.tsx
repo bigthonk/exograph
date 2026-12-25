@@ -317,9 +317,17 @@ describe('a memory with nothing in it', () => {
     expect(new URLSearchParams(router.state.location.search).has('note')).toBe(false);
   });
 
-  it('selects no first note whose event came while the person looked at another day', async () => {
+  it.each([
+    ['looked at another day', false],
+    ['waited for another day', true],
+  ])('selects no first note whose event came while the person %s', async (_, waits) => {
     const memory = new LocalMemory();
-    const { router } = open('/atlas?live=1', memory.graph);
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const { client, router } = open('/atlas?live=1', async (query) => {
+      if (waits && query.as_of !== undefined) await answered;
+      return memory.graph(query);
+    });
     await screen.findByRole('heading', { name: STEPS });
     // The note is on the map of that day too.
     memory.indexed = 0;
@@ -329,10 +337,16 @@ describe('a memory with nothing in it', () => {
     await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
     await drawn();
     await act(() => router.navigate('/atlas?as_of=2099-01-01'));
-    await screen.findByText(/^Viewing lines valid on 2099-01-01/);
+    const day = () => screen.findByText(/^Viewing lines valid on 2099-01-01/);
+    if (waits)
+      await waitFor(() => expect(client.graphCalls).toContainEqual({ as_of: '2099-01-01' }));
+    else await day();
     act(() => {
       publishLiveEvent(WRITTEN);
     });
+    answer();
+    await day();
+    expect(screen.queryByText(/The first note is on the map: /)).toBeNull();
     await act(() => router.navigate('/atlas'));
     await waitFor(() => expect(screen.queryByText(/^Viewing lines valid on/)).toBeNull());
     await drawn();

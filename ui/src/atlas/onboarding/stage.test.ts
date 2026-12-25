@@ -189,15 +189,24 @@ describe('where the first memory goes and is', () => {
     expect(onlyNoteOf({ ...none, vaults: listed() })).toEqual(write);
     const one = at({ org: 0, 'person/alice': 1 }, { vaults: listed() });
     expect(onlyNoteOf(one)).toEqual(write);
-    // None, one that is not listed yet, two, and another day.
+    // Counted, and not listed yet.
+    expect(onlyNoteOf({ ...one, vaults: new Map() })).toBeUndefined();
+    const before = listed({ loaded: 0, total: 0, folders: [] });
+    expect(onlyNoteOf({ ...one, vaults: before })).toBeUndefined();
+    // None, two, and another day, or one that is asked for.
     expect(onlyNoteOf(none)).toBeNull();
-    expect(onlyNoteOf({ ...one, vaults: new Map() })).toBeNull();
     expect(onlyNoteOf(at({ 'person/alice': 2 }, { vaults: listed() }))).toBeNull();
     expect(onlyNoteOf(at({ org: 1, 'person/alice': 1 }, { vaults: listed() }))).toBeNull();
     expect(onlyNoteOf({ ...one, asOf: '2026-01-01' })).toBeNull();
-    // One that is listed, of more.
+    expect(onlyNoteOf({ ...one, pendingAsOf: '2026-01-01' })).toBeNull();
+    // One that is listed, of more, here or in another vault.
     for (const more of [{ loaded: 2 }, { total: 2 }, { cut: true }, { partial: true }]) {
       expect(onlyNoteOf({ ...none, vaults: listed(more) })).toBeNull();
+    }
+    for (const more of [{ total: 1 }, { cut: true }]) {
+      const [org] = listed({ loaded: 0, total: 0, folders: [], ...more }).values();
+      if (!org) throw new Error('no listing');
+      expect(onlyNoteOf({ ...one, vaults: new Map([...listed(), ['org', org]]) })).toBeNull();
     }
     expect(
       onlyNoteOf({ ...one, overview: one.overview && { ...one.overview, cut: true } }),

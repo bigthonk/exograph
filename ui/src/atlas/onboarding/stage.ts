@@ -128,15 +128,26 @@ export function firstMemoryOf(
   return vault === null ? null : { vault };
 }
 
-/** The one note that the map has, at Now, when it has no other; null when that cannot be told. */
-export function onlyNoteOf(snapshot: AtlasSnapshot): { vault: string; note: string } | null {
-  if (snapshot.asOf !== null || (snapshot.overview?.cut ?? true)) return null;
-  const counts = countsOf(snapshot);
-  const vault = onlyVault(counts);
-  if (vault === null || counts.some(({ notes }) => notes > 1)) return null;
-  const listing = snapshot.vaults.get(vault);
-  // The listing can know of more notes than it holds.
-  if (!listing || listing.total !== 1 || listing.partial || listing.cut) return null;
-  const note = listing.folders.flatMap(({ notes }) => notes)[0]?.path;
-  return note === undefined ? null : { vault, note };
+/**
+ * The one note that the map has, at Now. Undefined while its listing is on the way, and null
+ * when there can be another, or the map is not of Now or is about to leave it.
+ */
+export function onlyNoteOf({
+  overview,
+  vaults,
+  asOf,
+  pendingAsOf,
+}: AtlasSnapshot): { vault: string; note: string } | null | undefined {
+  if (!overview || overview.cut || asOf !== null || typeof pendingAsOf === 'string') return null;
+  // A listing can know of more notes than the overview counted, or than it holds.
+  const held = overview.vaults
+    .map(({ id, notes }) => ({ id, notes, listing: vaults.get(id) }))
+    .filter(({ notes, listing }) => notes || listing?.total || listing?.loaded || listing?.cut);
+  const [only] = held;
+  if (!only || held.length > 1 || only.notes > 1) return null;
+  const { id: vault, listing } = only;
+  if (listing && (listing.total > 1 || listing.loaded > 1 || listing.partial || listing.cut))
+    return null;
+  const note = listing?.folders.flatMap(({ notes }) => notes)[0]?.path;
+  return note === undefined ? undefined : { vault, note };
 }
