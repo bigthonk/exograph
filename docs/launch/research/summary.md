@@ -2,6 +2,8 @@
 
 Copy outside the repository for internal use only. Use counts. No codes, dates
 of visits, free-text feedback, quotations, contacts or project details.
+Apply the [suppression rule](session.md#consent-and-deletion) to all fields,
+including the decisive count and next action. Leave suppressed fields blank.
 
 Study build ___ · USD/hour fixed on day 1 ___ · retained rows ___ / 10
 
@@ -19,6 +21,7 @@ Study build ___ · USD/hour fixed on day 1 ___ · retained rows ___ / 10
 | Qualifying hosted commitments | — | | |
 
 - First obstacle counts by task (setup / handoff / source / week / none) ___
+- First obstacle cause counts (command / flag / interpretation / other / unclear) ___
 - Objection counts (price / control / trust / setup / other / none) ___
 - Compliment counts (history / source / other / none) ___
 

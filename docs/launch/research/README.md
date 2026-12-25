@@ -55,7 +55,8 @@ but only local work meets the evidence threshold.
    Keep a private paper tally and a blank [summary](summary.md) copied outside
    the checkout. Keep all study information off GitHub. Never enter real rows in
    these scripts. Keep missed sessions in the denominator. Leave withdrawn
-   slots empty and do not replace participants after enrollment.
+   slots empty and do not replace participants after enrollment. Even one
+   withdrawal means pausing at day 30 because the cohort is incomplete.
 4. On day 30 total the summary by segment, apply the rule below and record one
    choice with the limiting count or cost. Ten selected prospects can guide
    the next experiment. They cannot establish market demand.
@@ -84,5 +85,10 @@ of the hosted group to take a concrete step.
 | --- | --- |
 | Fewer than five retained study rows in either segment, or fewer than five repeats overall | Pause new investment and document the gap |
 | At least three commitments and hosted cost ≤ $400 | Plan a bounded managed pilot, subject to separate approval |
-| Local cost ≤ $400 | Fund one local improvement targeting the most frequent observed failure and retest |
+| Local cost ≤ $400 | Fund one local improvement and retest |
 | Otherwise | Pause new investment and revisit the cost estimate before another study |
+
+For local work, choose the task most often marked as the first obstacle.
+Break ties in session order. Target the most common observed cause there.
+If causes tie or are unclear, reproduce the difficulty before choosing a fix.
+If nobody struggled, use the local budget for a harder unassisted retest.
