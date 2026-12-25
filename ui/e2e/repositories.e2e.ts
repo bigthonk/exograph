@@ -456,7 +456,7 @@ test.describe('exploring a repository on the Atlas', () => {
             await new Promise(requestAnimationFrame);
           }
           const whole = svg.closest('section')?.offsetHeight ?? 0;
-          const panel = svg.closest('[data-code-panel]')?.clientHeight ?? 0;
+          const panel = svg.closest('[data-code-panel]')?.clientHeight ?? window.innerHeight;
           return { heights: [...seen], off: whole - Math.max(panel, 340 + whole - height()) };
         });
       const settles = async (what: string) => {
@@ -485,15 +485,30 @@ test.describe('exploring a repository on the Atlas', () => {
         ).toBeInViewport();
       }
 
-      // The window changes while the map is open, and so does the room beside it.
-      await page.setViewportSize({ width: 1280, height: 720 });
-      await settles('made smaller');
+      // The window changes while the map is open, and so does the room beside it. At this
+      // size the bars wrap beside the details, and the map is higher than its least height.
+      const resized = async (height: number) => {
+        const before = await field.evaluate((svg) => svg.parentElement?.offsetHeight);
+        await page.setViewportSize({ width: 1280, height });
+        await expect
+          .poll(() => field.evaluate((svg) => svg.parentElement?.offsetHeight))
+          .not.toBe(before);
+      };
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await open(page, alice, place({ repo: TIDEPOOL }));
+      await settles('1280×900');
       await map.getByRole('button', { name: 'Expand map' }).click();
       await settles('expanded');
-      const before = (await field.boundingBox())?.height ?? 0;
-      await page.setViewportSize({ width: 1280, height: 900 });
-      await expect.poll(async () => (await field.boundingBox())?.height).toBeGreaterThan(before);
+      await map.getByRole('button', { name: 'Notes' }).click();
+      await settles('beside the details again');
+      await resized(720);
+      await settles('made lower');
+      await resized(900);
       await settles('made higher');
+      await map.getByRole('button', { name: 'Full screen' }).click();
+      await settles('full screen');
+      await resized(720);
+      await settles('full screen, made lower');
     });
   });
 

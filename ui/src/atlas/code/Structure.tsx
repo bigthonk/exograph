@@ -178,20 +178,19 @@ export function Structure({
   useLayoutEffect(() => {
     const node = box.current;
     if (!node) return;
-    // The panel that scrolls the map and the files: no box in it may set its height, or the
-    // map would grow by what it is measured against. The bars wrap where there is less room.
-    const panel = node.closest('[data-code-panel]');
+    // What the map fills: the window in full screen, else the panel that scrolls the map and
+    // the files. Never a box the map gives its height, or the map would grow by what it is
+    // measured against. The bars wrap where there is less room.
+    const panel = full ? node.parentElement : node.closest('[data-code-panel]');
     const bars = [...(node.parentElement?.querySelectorAll<HTMLElement>('.ink-bar') ?? [])];
     const measure = () =>
       setSize({
         w: Math.max(300, node.clientWidth),
         h: Math.max(
           340,
-          full
-            ? window.innerHeight - 99
-            : window.innerWidth > 1100
-              ? (panel?.clientHeight ?? 560) - bars.reduce((sum, bar) => sum + bar.offsetHeight, 0)
-              : 455,
+          full || window.innerWidth > 1100
+            ? (panel?.clientHeight ?? 560) - bars.reduce((sum, bar) => sum + bar.offsetHeight, 0)
+            : 455,
         ),
       });
     measure();
