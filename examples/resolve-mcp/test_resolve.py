@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -16,6 +17,8 @@ from fixture_root import FIXTURE, fixture_root
 from tool_client import Session
 
 BINARY = os.environ.get("EXOGRAPH", "exograph")
+# Python strips U+001C as whitespace. Exograph preserves it. Windows forbids it in paths.
+COURIER = "courier.md" if os.name == "nt" else "\x1cdesk.md"
 ALICE = ("--as", "person:alice")
 BOB = ("--as", "person:bob")
 INIT = {"protocolVersion": "2025-06-18", "clientInfo": {"name": "test", "version": "1"},
@@ -28,6 +31,10 @@ def seed(source):
     private.mkdir(parents=True)
     (private / "ledger.md").write_text(
         "# Ledger\n\n- [decision] Reserve cobalt for winter #stated (by:alice 2026-01-01) (2026-01-01)\n",
+        encoding="utf-8")
+
+    (source / "vaults/org" / COURIER).write_text(
+        "# Courier\n\n- [decision] Parcels go via rail #stated (by:alice 2026-01-01) (2026-01-01)\n",
         encoding="utf-8")
 
     # A real pinned line whose bytes differ at the indexed head.
@@ -50,7 +57,8 @@ def seed(source):
     git("commit", "--no-gpg-sign", "-qam", "Friday")
     git("clone", "-q", "--bare", ".", source / "mirrors/example.test/team/desk.git")
     with (source / "exograph.toml").open("a", encoding="utf-8") as config:
-        config.write('\n[[repo]]\nid = "example.test/team/desk"\n'
+        config.write('\n[agents.limited]\nkind = "ai"\nowner = "person:alice"\nceiling = ["org"]\n'
+                     '\n[[repo]]\nid = "example.test/team/desk"\n'
                      f'url = {json.dumps(str(repo))}\nrefs = ["main"]\n')
     (source / "vaults/org/desk.md").write_text(
         f"# Desk\n\n- [decision] Dispatch on Monday code://example.test/team/desk/schedule#L1@{pin} "
@@ -79,6 +87,27 @@ class Resolve(unittest.TestCase):
             [sys.executable, HERE / "server.py", "--root", root or self.root, "--binary", binary, *who],
             input=data, text=True, timeout=60)
         return [json.loads(line) for line in output.splitlines()]
+
+    def test_interactive(self):
+        # Keep stdin open while reading, as a client waiting for each reply would.
+        with subprocess.Popen([sys.executable, HERE / "server.py", "--root", self.root,
+                               "--binary", BINARY, *ALICE], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as child:
+            timeout = threading.Timer(30, child.kill)
+            timeout.start()
+
+            def send(**frame):
+                print(json.dumps(dict(frame, jsonrpc="2.0")), file=child.stdin, flush=True)
+
+            try:
+                send(id=1, method="initialize", params=INIT)
+                self.assertEqual(json.loads(child.stdout.readline())["id"], 1)
+                send(method="notifications/initialized")
+                send(id=2, method="tools/list")
+                self.assertEqual(json.loads(child.stdout.readline())["result"]["tools"][0]["name"],
+                                 "resolve")
+            finally:
+                timeout.cancel()
 
     def test_handshake(self):
         frames = [{"id": 0, "method": "ping", "params": {"x": float("nan")}},
@@ -166,6 +195,8 @@ class Resolve(unittest.TestCase):
         self.assertEqual(a["unconfirmed"][0]["provenance"], "inferred")
 
     def test_project_and_vault(self):
+        exact = self.ask("parcels", project=COURIER, day="2026-12-10")
+        self.assertEqual(exact["current"][0]["note"], COURIER)
         args = dict(project="Launch", day="2026-12-10")
         self.assertEqual(self.ask("launch date", **args)["state"], "unknown")
         a = self.ask("launch date", vault="team/harbor", **args)
@@ -183,6 +214,19 @@ class Resolve(unittest.TestCase):
         a = self.ask("north garage", day="2026-12-10")
         self.assertEqual(a["state"], "previous")
         self.assertEqual(a["previous"][0]["to"], "2026-11-15")
+
+    def test_delegation(self):
+        scout = ("--as", "agent:scout")
+        limited = ("--as", "agent:limited", "--for", "person:alice")
+        delegated = (*scout, "--for", "person:alice")
+        private = self.ask("cobalt", who=delegated, day="2026-12-10")
+        self.assertEqual(private["state"], "current")
+        self.assertIn("winter", private["current"][0]["quote"])
+        for who in (scout, limited, (*scout, "--for", "person:alice", "--for", "agent:limited")):
+            self.assertEqual(self.ask("support rota", who=who, day="2026-12-10")["state"], "current")
+            answer = self.ask("cobalt", who=who, day="2026-12-10")
+            self.assertEqual(answer["state"], "unknown")
+            self.assertNotIn("winter", json.dumps(answer))
 
     def test_visibility(self):
         shared = self.ask("support rota", who=BOB, day="2026-12-10")

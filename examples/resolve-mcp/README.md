@@ -11,10 +11,12 @@ build and test, then make a fresh copy of the invented organisation for your cli
 ```sh
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/resolve-mcp/test_resolve.py -v
-mkdir -p target
-cp -R examples/current-answer/fixture target/resolve-demo
-rattle/rust/target/debug/exograph sync --root target/resolve-demo --no-fetch
+python3 -c 'import shutil; shutil.copytree("examples/current-answer/fixture", "target/resolve-demo")' &&
+  rattle/rust/target/debug/exograph sync --root target/resolve-demo --no-fetch
 ```
+
+The copy stops if `target/resolve-demo` already exists. To start again, choose
+a fresh path in both commands and the configuration.
 
 Use this client configuration from the repository root. For a client that starts
 elsewhere, make all three paths absolute.

@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "current-answer"))
-from current_answer import MAX_QUERY, REASONS, STATES, current_answer, unknown
+from current_answer import MAX_QUERY, REASONS, SPACE, STATES, current_answer, unknown
 from question_words import written
 from tool_client import Session
 
@@ -38,7 +38,7 @@ TOOL = {
 def valid(args):
     if not isinstance(args, dict) or "query" not in args or args.keys() - FIELDS.keys():
         return False
-    if any(not isinstance(v, str) or not v.strip() or "\0" in v for v in args.values()):
+    if any(not isinstance(v, str) or not v.strip(SPACE) or "\0" in v for v in args.values()):
         return False
     try:
         for value in args.values():
@@ -48,7 +48,7 @@ def valid(args):
     except ValueError:
         return False
     project = args.get("project", "")
-    return (project.strip() == project and "*" not in args.get("vault", "")
+    return (project.strip(SPACE) == project and "*" not in args.get("vault", "")
             and bool(written(args["query"])) and len(args["query"].encode()) <= MAX_QUERY)
 
 
