@@ -44,7 +44,9 @@ type BranchProps = {
 function Branch({ item, pos, active, inspect, repo, open, k, radius, large, dim }: BranchProps) {
   const { data } = useToolQuery(
     'map',
-    item.kind === 'dir' && large ? { node: item.node, budget_tokens: 3500 } : null,
+    item.kind === 'dir' && large && (item.files <= 128 || active || k > 1)
+      ? { node: item.node, budget_tokens: 3500 }
+      : null,
   );
   const children = (data?.children ?? []).filter(usable).sort(sort).slice(0, 64);
   const rng = seeded(hashString(item.node));
@@ -166,7 +168,7 @@ export function Structure({
   const [page, setPage] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 940, h: 510 });
-  const [wide, setWide] = useState(true);
+  const [wide, setWide] = useState(false);
   const [full, setFull] = useState(false);
   const [focus, setFocus] = useState<Point | null>(null);
   const [view, setView] = useState(home);
@@ -428,7 +430,7 @@ export function Structure({
                     className="ink-target"
                     role="link"
                     tabIndex={0}
-                    aria-label={'Open mention ' + m.name}
+                    aria-description={'Open mention ' + m.name}
                     onPointerEnter={() => setFocus(m)}
                     onPointerLeave={() => setFocus(null)}
                     onFocus={() => setFocus(m)}
