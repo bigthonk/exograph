@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 import { rulesOf } from '../../briefing/rediscovery/exclusions';
-import { SCOPES, TODAY, VAULT, World, HIDDEN, SMALL } from '../../recap/review/testing';
+import { SCOPES, SESSION, TODAY, VAULT, World, HIDDEN, SMALL } from '../../recap/review/testing';
 import { shareReader } from './read';
 import {
   accessKey,
@@ -16,7 +16,7 @@ const ENDS = { before: '2026-12-20', after: TODAY };
 const NONE = rulesOf({});
 const pick = (vaults: string[]) => new Set(vaults);
 const readOf = (world: World, rules = NONE) =>
-  shareReader(world.api, SCOPES)(ENDS, rules, new AbortController().signal);
+  shareReader(world.api, SCOPES)(ENDS, rules, SESSION, new AbortController().signal);
 
 it('makes the two templates of a ticked vault, and nothing until one is ticked', async () => {
   const reading = await readOf(new World());

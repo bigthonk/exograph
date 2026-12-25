@@ -16,6 +16,7 @@ import {
 import { inScope, type Scope } from '../../briefing/scope';
 import {
   accessKey,
+  callerKey,
   isSource,
   isVisible,
   noteKey,
@@ -30,10 +31,15 @@ export interface Ends {
 }
 
 export interface ReadShare {
-  /** `onSession` hears each session the server answers with at once, also if the rest fails. */
+  /**
+   * `onSession` hears each session the server answers with at once, also if the rest fails.
+   * The first one that is not of `viewer` ends the reading: nothing is listed or read as
+   * somebody else, in whose trace it could stand.
+   */
   (
     ends: Ends,
     rules: Rules,
+    viewer: Session,
     signal: AbortSignal,
     onSession?: (session: Session) => void,
   ): Promise<ShareReading>;
@@ -68,11 +74,12 @@ export function shareReader(
   scopes: readonly Scope[],
   budget: Budget = BUDGET,
 ): ReadShare {
-  const read = async (...[ends, rules, signal, onSession]: Parameters<ReadShare>) => {
+  const read = async (...[ends, rules, viewer, signal, onSession]: Parameters<ReadShare>) => {
     const ask = async () => {
       const answer = await api.session({ signal });
       signal.throwIfAborted();
       onSession?.(answer);
+      if (callerKey(answer) !== callerKey(viewer)) throw new Error('Not the viewer’s session.');
       return answer;
     };
     const session = await ask();

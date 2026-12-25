@@ -448,10 +448,16 @@ async function playAgainst({ base64, preview }) {
   }
   const rows = [];
   for (const { part } of preview) {
+    // Just inside the last frame, not after it.
+    const at = Math.min(12 * part + 0.01, 11.98);
+    // A seek can be over before its picture is there: wait for the picture of that time.
     await new Promise((done) => {
-      video.onseeked = done;
-      // Just inside the last frame, not after it.
-      video.currentTime = Math.min(12 * part + 0.01, 11.98);
+      const look = (_now, { mediaTime }) => {
+        if (Math.abs(mediaTime - at) < 0.1) done();
+        else video.requestVideoFrameCallback(look);
+      };
+      video.requestVideoFrameCallback(look);
+      video.currentTime = at;
     });
     const frame = pixels(video);
     rows.push(

@@ -146,18 +146,13 @@ function Panel({
       setStep({ at: 'reading' });
     };
     try {
-      const reading = await read(
+      return await read(
         { before: period.before, after: period.after },
         rules,
+        session,
         signal,
         hear,
       );
-      const { actor, chain } = reading.session.caller;
-      const same =
-        reading.session.mode === session.mode &&
-        JSON.stringify([actor, chain]) ===
-          JSON.stringify([session.caller.actor, session.caller.chain]);
-      return same ? reading : null;
     } catch {
       // Whatever it says may name a note or a vault: only that it failed is shown.
       return null;

@@ -45,8 +45,18 @@ const readShare = useMemo(() => shareReader(api, [scope]), [api, scope]);
   the page brings the new session, the recap then shows only what both reach, and says so.
 
 "Hide sources" is for showing the recap on one's own screen. Titles and summaries stay, so it is
-not fit to publish. The choice stays when the session changes. The recap leaves the page while a public picture is made, and nothing of it is
-handed over: that part lists the notes itself. The server is asked for nothing until then.
+not fit to publish. The choice stays when the session changes. The recap leaves the page while a
+public picture is made, and nothing of it is handed over: that part lists the notes itself. The
+server is asked for nothing until then.
+
+## Known limits
+
+- **A history line without `text`** passes a note or folder exclusion when its only tie to the
+  excluded note is an ordinary wiki link. It can then count for a private milestone, such as one more
+  year of activity. A host that gives `text` with every note does not have this. The export reads the
+  notes itself and is not concerned.
+- **A vault can come back ticked** in the export form when its access ended while a listing failed,
+  and was given back later. Nothing is made without a new approval of the form that shows it.
 
 ## Check it
 

@@ -39,6 +39,11 @@ export const isSource = (note: GraphNote) => note.path.startsWith('sources/');
 /** Shown on that day: the rule of the Atlas for a past day (docs/ui/DESIGN.md, 8.1). */
 export const isVisible = (note: GraphNote) => note.valid_lines > 0;
 
+/** Whose session this is, whatever it reaches. */
+export function callerKey({ mode, caller }: Session): string {
+  return JSON.stringify([mode, caller.actor, caller.chain]);
+}
+
 /** Whose view this is and what it reaches, as one string. Any change ends a preview. */
 export function accessKey(session: Session): string {
   const { mode, caller, vaults, cut } = session;

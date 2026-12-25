@@ -435,3 +435,38 @@ it.each(['Approve', 'Save'])(
     expect(saved).toEqual([]);
   },
 );
+
+it.each(['opening', 'Approve', 'Try again', 'Save'])(
+  'asks for no list or text once the session is somebody else’s, at %s',
+  async (at) => {
+    const user = userEvent.setup();
+    // The same reach, and a word to look for in every note.
+    const other = { ...SESSION, caller: { ...SESSION.caller, actor: 'person:bob' } };
+    if (at === 'opening') world.session = other;
+    const onSession = vi.fn();
+    render(panel({ exclusions: { words: ['zebra'] }, onSession }));
+    if (at === 'Save') await preview(user);
+    else if (at !== 'opening') await choose(user);
+    if (at === 'Try again') {
+      world.broken = new Error('gone');
+      await user.click(approve());
+      await screen.findByRole('button', { name: 'Try again' });
+      world.broken = null;
+    }
+    if (at !== 'opening') {
+      world.session = other;
+      world.calls = [];
+      await user.click(
+        at === 'Approve' ? approve() : button(at === 'Save' ? 'Save to this device' : at),
+      );
+    }
+    expect(await screen.findByText(/could not be checked, so nothing can be made/)).toBeVisible();
+    // Two at the opening: strict mode mounts twice.
+    expect(world.calls.filter((call) => call !== 'session')).toEqual([]);
+    if (at !== 'opening') expect(world.calls).toEqual(['session']);
+    expect(onSession).toHaveBeenLastCalledWith(other);
+    expect(screen.queryByText('A public description.')).toBeNull();
+    expect(saved).toEqual([]);
+    expect(urls.made).not.toHaveBeenCalled();
+  },
+);

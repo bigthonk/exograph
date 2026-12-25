@@ -1,8 +1,17 @@
 import { expect, it } from 'vitest';
 
-import type { Graph } from '../../api/generated';
+import type { Graph, Session } from '../../api/generated';
 import { rulesOf } from '../../briefing/rediscovery/exclusions';
-import { HIDDEN, SCOPES, SMALL, SOURCE, TODAY, VAULT, World } from '../../recap/review/testing';
+import {
+  HIDDEN,
+  SCOPES,
+  SESSION,
+  SMALL,
+  SOURCE,
+  TODAY,
+  VAULT,
+  World,
+} from '../../recap/review/testing';
 import { shareReader } from './read';
 import { noteKey, publicModels } from './selection';
 
@@ -12,7 +21,7 @@ const signal = () => new AbortController().signal;
 
 it('lists every page of the recap’s projects on both days, and only reads', async () => {
   const world = new World();
-  const reading = await shareReader(world.api, SCOPES)(ENDS, NONE, signal());
+  const reading = await shareReader(world.api, SCOPES)(ENDS, NONE, SESSION, signal());
   expect(reading.before.complete && reading.after.complete).toBe(true);
   expect(reading.after.notes).toHaveLength(96);
   expect(reading.before.notes.filter((n) => n.valid_lines > 0)).toHaveLength(41);
@@ -24,7 +33,7 @@ it('lists every page of the recap’s projects on both days, and only reads', as
 it('does not ask for a project out of reach', async () => {
   const world = new World();
   const scopes = [...SCOPES, { vault: HIDDEN, folder: null }];
-  const reading = await shareReader(world.api, scopes)(ENDS, NONE, signal());
+  const reading = await shareReader(world.api, scopes)(ENDS, NONE, SESSION, signal());
   expect(world.calls.join()).not.toContain(HIDDEN);
   expect(reading.after.complete).toBe(true);
 });
@@ -34,7 +43,7 @@ it('counts a note once when a project lies in another', async () => {
     { vault: VAULT, folder: null },
     { vault: VAULT, folder: 'canary-old' },
   ];
-  const reading = await shareReader(new World().api, scopes)(ENDS, NONE, signal());
+  const reading = await shareReader(new World().api, scopes)(ENDS, NONE, SESSION, signal());
   expect(reading.after.notes).toHaveLength(70);
   expect(reading.after.complete).toBe(true);
 });
@@ -68,7 +77,7 @@ it.each<[string, (graph: Graph) => Graph]>([
 ])('calls a listing with %s incomplete', async (_name, change) => {
   const world = new World();
   world.change = change;
-  const reading = await shareReader(world.api, SCOPES)(ENDS, NONE, signal());
+  const reading = await shareReader(world.api, SCOPES)(ENDS, NONE, SESSION, signal());
   expect(reading.after.complete).toBe(false);
 });
 
@@ -76,6 +85,7 @@ it('stops at its limit of pages, and calls that incomplete', async () => {
   const reading = await shareReader(new World().api, SCOPES, { pages: 2, texts: 9, spans: 9 })(
     ENDS,
     NONE,
+    SESSION,
     signal(),
   );
   expect(reading.after.complete).toBe(false);
@@ -88,16 +98,28 @@ it('gives nothing when access ends between two pages, or another viewer answers'
     return graph;
   };
   // The reach is the news, and the refusal that came of it is not repeated.
-  const refused = await shareReader(world.api, SCOPES)(ENDS, NONE, signal());
+  const refused = await shareReader(world.api, SCOPES)(ENDS, NONE, SESSION, signal());
   expect(refused.session.vaults.read).not.toContain(VAULT);
   expect(refused.after).toMatchObject({ notes: [], complete: false });
+
+  // Every list was answered whole, and then the reach was another one.
+  const late = new World();
+  late.change = (graph) => {
+    if (late.calls.at(-1) === `graph org ${TODAY}`) late.revoke(VAULT);
+    return graph;
+  };
+  const past = await shareReader(late.api, SCOPES)(ENDS, NONE, SESSION, signal());
+  expect(past.after.notes).not.toHaveLength(0);
+  expect(past.before.complete || past.after.complete).toBe(false);
 
   // With the same reach, a refusal is only that.
   const down = new World();
   down.change = () => {
     throw new Error('gone');
   };
-  await expect(shareReader(down.api, SCOPES)(ENDS, NONE, signal())).rejects.toThrow('gone');
+  await expect(shareReader(down.api, SCOPES)(ENDS, NONE, SESSION, signal())).rejects.toThrow(
+    'gone',
+  );
 
   const other = new World();
   other.change = (graph) => {
@@ -105,8 +127,25 @@ it('gives nothing when access ends between two pages, or another viewer answers'
     other.session = { ...other.session, caller: { ...caller, actor: 'person:bob' } };
     return graph;
   };
-  const reading = await shareReader(other.api, SCOPES)(ENDS, NONE, signal());
-  expect(reading.before.complete || reading.after.complete).toBe(false);
+  await expect(shareReader(other.api, SCOPES)(ENDS, NONE, SESSION, signal())).rejects.toThrow();
+  expect(other.calls.at(-1)).toBe('session');
+});
+
+it.each<[string, Partial<Session>]>([
+  ['person', { caller: { ...SESSION.caller, actor: 'person:bob' } }],
+  ['chain', { caller: { ...SESSION.caller, chain: ['person:bob', 'person:alice'] } }],
+  ['mode', { mode: 'local' }],
+])('lists and reads nothing for a session of another %s', async (_name, change) => {
+  const world = new World();
+  world.session = { ...SESSION, ...change };
+  const heard: Session[] = [];
+  const words = rulesOf({ words: ['zebra'] });
+  const read = shareReader(world.api, SCOPES)(ENDS, words, SESSION, signal(), (now) => {
+    heard.push(now);
+  });
+  await expect(read).rejects.toThrow();
+  expect(world.calls).toEqual(['session']);
+  expect(heard).toEqual([world.session]);
 });
 
 it('stops asking when it is cancelled', async () => {
@@ -116,7 +155,7 @@ it('stops asking when it is cancelled', async () => {
     stop.abort();
     return graph;
   };
-  await expect(shareReader(world.api, SCOPES)(ENDS, NONE, stop.signal)).rejects.toThrow();
+  await expect(shareReader(world.api, SCOPES)(ENDS, NONE, SESSION, stop.signal)).rejects.toThrow();
   expect(world.calls).toHaveLength(3);
 });
 
@@ -136,7 +175,7 @@ it.each([true, false])(
           for (const { notes } of folders ?? []) for (const note of notes) note.cut = true;
       return graph;
     }) as typeof get;
-    const reading = await shareReader(world.api, scopes)(ENDS, NONE, signal());
+    const reading = await shareReader(world.api, scopes)(ENDS, NONE, SESSION, signal());
     expect(reading.after.complete).toBe(false);
   },
 );
@@ -165,9 +204,14 @@ it.each([
   ['title behind a path', { words: ['salary'] }, { text: 'See [[sources/canary-call.md#^a]]' }],
   ['link that leads nowhere', { folders: ['people'] }, { text: '- [fact] So src:[[people/bob]]' }],
 ])('does not count a note for an excluded %s', async (_name, exclusions, change) => {
-  const whole = await shareReader(ten(change).api, SCOPES)(ENDS, NONE, signal());
+  const whole = await shareReader(ten(change).api, SCOPES)(ENDS, NONE, SESSION, signal());
   expect(publicModels(whole, new Set([VAULT])).after?.band).toBe('10–49');
-  const reading = await shareReader(ten(change).api, SCOPES)(ENDS, rulesOf(exclusions), signal());
+  const reading = await shareReader(ten(change).api, SCOPES)(
+    ENDS,
+    rulesOf(exclusions),
+    SESSION,
+    signal(),
+  );
   expect([...reading.after.excluded]).toEqual([noteKey(VAULT, 'plain/note-3.md')]);
   expect(publicModels(reading, new Set([VAULT]))).toEqual({ before: null, after: null });
 });
@@ -175,7 +219,7 @@ it.each([
 it('reads no text without a word, note or folder to look for', async () => {
   const world = new World();
   const rules = rulesOf({ categories: ['canary-salary'] });
-  const reading = await shareReader(world.api, SCOPES)(ENDS, rules, signal());
+  const reading = await shareReader(world.api, SCOPES)(ENDS, rules, SESSION, signal());
   expect(world.calls.filter((call) => call.startsWith('read'))).toEqual([]);
   expect(reading.after.excluded.size).toBeGreaterThan(0);
 });
@@ -191,7 +235,7 @@ it('looks through a long note to its end, and does not count one it cannot', asy
       ? { ...read, text: 'the salary' }
       : { ...read, truncated: true, next: [401, 800] };
   };
-  const found = await shareReader(world.api, SCOPES)(ENDS, words, signal());
+  const found = await shareReader(world.api, SCOPES)(ENDS, words, SESSION, signal());
   expect([found.after.excluded.size, found.after.unchecked.size]).toEqual([1, 0]);
 
   const unsure = async (
@@ -200,7 +244,7 @@ it('looks through a long note to its end, and does not count one it cannot', asy
   ) => {
     const other = ten({});
     other.changeText = change;
-    const reading = await shareReader(other.api, SCOPES, budget)(ENDS, words, signal());
+    const reading = await shareReader(other.api, SCOPES, budget)(ENDS, words, SESSION, signal());
     expect(publicModels(reading, new Set([VAULT])).after).toBeNull();
     return reading.after.unchecked.size;
   };
@@ -225,7 +269,12 @@ it('finds an excluded phrase or link that goes over from one span to the next', 
         ? { ...read, text: first, truncated: true, next: [2, 3] }
         : { ...read, text: second };
     };
-    const reading = await shareReader(world.api, SCOPES)(ENDS, rulesOf(exclusions), signal());
+    const reading = await shareReader(world.api, SCOPES)(
+      ENDS,
+      rulesOf(exclusions),
+      SESSION,
+      signal(),
+    );
     expect(reading.after.excluded.size).toBe(1);
   }
 });
@@ -237,7 +286,9 @@ it('calls it incomplete when a source has two titles in one listing', async () =
   ];
   const world = ten({ cites: SOURCE.path });
   const rules = rulesOf({ words: ['salary'] });
-  expect((await shareReader(world.api, scopes)(ENDS, rules, signal())).after.complete).toBe(true);
+  expect(
+    (await shareReader(world.api, scopes)(ENDS, rules, SESSION, signal())).after.complete,
+  ).toBe(true);
   const { get } = world.api;
   world.api.get = (async (route: 'graph', query: { folder?: string }) => {
     const graph = await get(route, query);
@@ -245,7 +296,7 @@ it('calls it incomplete when a source has two titles in one listing', async () =
     const renamed = { ...SOURCE, title: 'Quarterly review' };
     return { ...graph, vaults: graph.vaults.map((v) => ({ ...v, sources: [renamed] })) };
   }) as typeof get;
-  const reading = await shareReader(world.api, scopes)(ENDS, rules, signal());
+  const reading = await shareReader(world.api, scopes)(ENDS, rules, SESSION, signal());
   expect(reading.after.complete).toBe(false);
 });
 
@@ -272,7 +323,9 @@ it('asks for no more texts once one of them fails', async () => {
     return read;
   };
   const words = rulesOf({ words: ['salary'] });
-  await expect(shareReader(world.api, SCOPES)(ENDS, words, signal())).rejects.toThrow('gone');
+  await expect(shareReader(world.api, SCOPES)(ENDS, words, SESSION, signal())).rejects.toThrow(
+    'gone',
+  );
   const { length } = world.calls;
   expect(asked).toBeLessThanOrEqual(8);
   await new Promise((done) => setTimeout(done, 20));
@@ -288,7 +341,7 @@ it('tells of each session at once, also when the rest fails, and of none once st
   const heard: string[][] = [];
   const stop = new AbortController();
   const read = () =>
-    shareReader(world.api, SCOPES)(ENDS, NONE, stop.signal, ({ vaults }) => {
+    shareReader(world.api, SCOPES)(ENDS, NONE, SESSION, stop.signal, ({ vaults }) => {
       heard.push([...vaults.read]);
     });
   await expect(read()).rejects.toThrow('gone');
@@ -318,7 +371,7 @@ it('does not count a note that changed between two spans of it', async () => {
       const loc = { ...read.loc, checksum: asked === 1 ? 'one' : second };
       return asked === 1 ? { ...read, loc, truncated: true, next: [2, 3] } : { ...read, loc };
     };
-    const { after } = await shareReader(world.api, SCOPES)(ENDS, words, signal());
+    const { after } = await shareReader(world.api, SCOPES)(ENDS, words, SESSION, signal());
     return after.unchecked.size;
   };
   expect([await of('one'), await of('two')]).toEqual([0, 1]);
@@ -338,7 +391,9 @@ it('goes on with no span of a long note once another note failed', async () => {
     return { ...read, truncated: true, next: [2, 3] };
   }) as unknown as typeof call;
   const words = rulesOf({ words: ['salary'] });
-  await expect(shareReader(world.api, SCOPES)(ENDS, words, signal())).rejects.toThrow('gone');
+  await expect(shareReader(world.api, SCOPES)(ENDS, words, SESSION, signal())).rejects.toThrow(
+    'gone',
+  );
   await new Promise((done) => setTimeout(done, 30));
   expect(asked).toBe(4);
 });

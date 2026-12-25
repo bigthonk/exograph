@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 
 import { rulesOf } from '../../briefing/rediscovery/exclusions';
-import { SCOPES, TODAY, VAULT, World } from '../../recap/review/testing';
+import { SCOPES, SESSION, TODAY, VAULT, World } from '../../recap/review/testing';
 import * as movie from '../movie';
 import { makeFile, type Look } from './file';
 import { shareReader } from './read';
@@ -19,7 +19,7 @@ it.each(['still', 'video'] as const)('describes no more than a %s shows', async 
   vi.mocked(movie.exportMovie).mockResolvedValue(made as never);
   const { signal } = new AbortController();
   const ends = { before: '2026-12-20', after: TODAY };
-  const reading = await shareReader(new World().api, SCOPES)(ends, rulesOf({}), signal);
+  const reading = await shareReader(new World().api, SCOPES)(ends, rulesOf({}), SESSION, signal);
   const models = publicModels(reading, new Set([VAULT]));
   const { words, still } = await makeFile(models, LOOK, signal, () => undefined);
   expect(words).toMatch(/50–199.*As drawn\.$/);

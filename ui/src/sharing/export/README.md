@@ -51,6 +51,8 @@ const read = useMemo(() => shareReader(api, [scope]), [api, scope]);
 - **The preview is the file.** A PNG is decoded from the bytes that Save hands over. An SVG is shown
   as its own elements. The app's content security policy plays no `blob:` video, so the movie is
   drawn by the code and the plan that made it, with a slider.
+- **Nothing is asked for as somebody else.** The first session that is not of the viewer ends the
+  look, before any list or text, and the file is dropped.
 - **Another project, viewer, reach, period or exclusion starts it again.** `onSession` tells the page
   whose session each look was answered for.
 - **One file in memory.** Discard, Back, Cancel and any change stop the work and let go of the file,
@@ -68,6 +70,11 @@ const read = useMemo(() => shareReader(api, [scope]), [api, scope]);
 - The steps of the movie are evenly spaced and made up. They say nothing about when notes came.
 - A change on the server between the last look and the download is not seen. A copy that was saved
   cannot be called back.
+- The server says whose session it is, and no list or text says it again. When the session becomes
+  somebody else's while a listing runs, the calls up to the next look at the session are made as
+  that person. The answer is dropped.
+- A vault can stay ticked when its access ended while a listing failed and has come back since. The
+  form shows the tick, and nothing is made without a new approval.
 - A listing longer than 50 pages (10,000 notes in one project) is called incomplete.
 - While a note, a folder or a word is excluded, at most 400 notes are read, and 2,000 lines of
   each. The others do not count, nor does a note with a link to what is not in the project's

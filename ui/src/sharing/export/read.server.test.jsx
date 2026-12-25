@@ -95,14 +95,15 @@ describe.skipIf(BIN === '')('against a real server', () => {
     const ticked = new Set([VAULT, HIDDEN]);
 
     const first = await start();
+    const viewer = await first.api.session();
     const read = shareReader(first.api, scopes);
     // The server indexes what was put there while it is already answering.
     await expect
-      .poll(async () => (await read(ends, rulesOf({}), signal)).after.notes.length, {
+      .poll(async () => (await read(ends, rulesOf({}), viewer, signal)).after.notes.length, {
         timeout: 20_000,
       })
       .toBe(363);
-    const reading = await read(ends, rulesOf({}), signal);
+    const reading = await read(ends, rulesOf({}), viewer, signal);
     expect(reading.session.vaults.read).not.toContain(HIDDEN);
     expect([reading.before.complete, reading.after.complete]).toEqual([true, true]);
     // More than one page, and each note with its own count for the day asked about.
@@ -113,20 +114,20 @@ describe.skipIf(BIN === '')('against a real server', () => {
     expect(JSON.stringify(models)).not.toMatch(/planted|juniper|walnut|2026/i);
 
     // The words are in the text of the notes and nowhere in their list.
-    const wordless = await read(ends, rulesOf({ words: ['of the WEEK'] }), signal);
+    const wordless = await read(ends, rulesOf({ words: ['of the WEEK'] }), viewer, signal);
     expect(wordless.after.excluded.size).toBe(230);
     expect(publicModels(wordless, ticked).after?.band).toBe('10–49');
-    const cited = await read(ends, rulesOf({ folders: ['people'] }), signal);
+    const cited = await read(ends, rulesOf({ folders: ['people'] }), viewer, signal);
     expect([cited.after.excluded.size, cited.after.unchecked.size]).toEqual([1, 0]);
 
     const approval = approvalKey(reading, ticked);
-    const same = await read(ends, rulesOf({}), signal);
+    const same = await read(ends, rulesOf({}), viewer, signal);
     expect(approvalKey(same, ticked)).toBe(approval);
 
     await stop(first.child);
     config('');
     const second = await start();
-    const later = await shareReader(second.api, scopes)(ends, rulesOf({}), signal);
+    const later = await shareReader(second.api, scopes)(ends, rulesOf({}), viewer, signal);
     expect(later.after.notes).toEqual([]);
     expect(approvalKey(later, ticked)).not.toBe(approval);
     expect(publicModels(later, ticked)).toEqual({ before: null, after: null });
