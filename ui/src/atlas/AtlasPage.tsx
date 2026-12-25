@@ -1495,7 +1495,10 @@ function LiveAtlas({
             Repositories
           </button>
           {/* It moves the map, so it is out of reach while code covers that. */}
-          <div inert={code !== null} className={code !== null ? 'invisible' : ''}>
+          <div
+            inert={code !== null}
+            className={code !== null ? 'hidden md:invisible md:block' : ''}
+          >
             <AtlasToolbar
               presentation={
                 <Presentation
