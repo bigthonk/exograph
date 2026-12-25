@@ -24,7 +24,7 @@ import { RecapPlayer } from '../player';
 import type { RecapChange, RecapWindow, WriteChange } from '../window';
 import type { Reading } from './read';
 import { forgetSeen, markSeen, useSeen, viewerOf } from './seen';
-import type { Morning } from './useMorning';
+import { isCut, type Morning } from './useMorning';
 
 /** The words around the dates are English, and so are these. */
 const DATE = new Intl.DateTimeFormat('en', {
@@ -483,7 +483,16 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
   );
 }
 
-function Failure({ error, onRetry }: { error: Error; onRetry: () => void }) {
+function Failure({
+  error,
+  cut,
+  onRetry,
+}: {
+  error: Error;
+  /** The server shortened what it said of the viewer: no recap can cover all their vaults. */
+  cut: boolean;
+  onRetry: () => void;
+}) {
   if (error instanceof ApiError) return <ErrorState error={error} onRetry={onRetry} />;
   return (
     <div
@@ -493,7 +502,9 @@ function Failure({ error, onRetry }: { error: Error; onRetry: () => void }) {
       <p>
         {error instanceof RangeError
           ? 'This browser’s clock is behind the last recap you marked as seen. Check the clock, then read again.'
-          : 'What you can read changed while the recap was read, so this reading was dropped.'}
+          : cut
+            ? 'There are more vaults you can read than the server lists in one answer, so no recap can cover them all.'
+            : 'What you can read changed while the recap was read, so this reading was dropped.'}
       </p>
       <Button className="mt-2" onClick={onRetry}>
         Try again
@@ -516,7 +527,7 @@ export function MorningRecap({ morning }: { morning: Morning }) {
       </h2>
       {error ? (
         <div className="mt-3">
-          <Failure error={error} onRetry={reload} />
+          <Failure error={error} cut={isCut(morning.session)} onRetry={reload} />
         </div>
       ) : null}
       {reading ? (

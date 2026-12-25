@@ -368,6 +368,19 @@ describe('a recap that could not be read whole', () => {
     expect(screen.getAllByRole('article')).toHaveLength(3);
   });
 
+  it('says when the server shortened the list of vaults, and reads once it is whole', async () => {
+    const memory = eveningMemory();
+    memory.viewer = { ...ALICE, vaults: { ...ALICE.vaults, cut: true } };
+    visit(memory);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'more vaults you can read than the server lists in one answer',
+    );
+    memory.viewer = ALICE;
+    await userEvent.click(button('Try again'));
+    await find('Mark as seen');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('says that the clock is behind, and keeps the last recap', async () => {
     const memory = eveningMemory();
     await sleep(memory);
