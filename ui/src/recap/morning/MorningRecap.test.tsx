@@ -349,22 +349,23 @@ describe('a line that a later one replaced', () => {
     expect(old).toHaveTextContent(FRIDAY);
   });
 
-  it('still holds until the day its replacement starts, and is marked from midnight on', async () => {
+  it('is not marked before the day its replacement starts, and is from then on', async () => {
     const memory = eveningMemory();
     corrected(memory, 0);
-    memory.records['old-0'] = { valid: { from: '2026-12-25', to: '2026-12-26' } };
-    memory.records['new-0'] = { valid: { from: '2026-12-26' } };
+    // Days enough for every time zone: it is the 24th in some while it is the 25th in others.
+    memory.records['old-0'] = { valid: { from: '2026-12-25', to: '2026-12-28' } };
+    memory.records['new-0'] = { valid: { from: '2026-12-28' } };
     visit(memory);
     const old = await row(THURSDAY);
     expect(mark(old)).toBeNull();
-    expect(old).toHaveTextContent('Still holds. Will be replaced from 2026-12-26 by');
+    expect(old).toHaveTextContent('Will be replaced from 2026-12-28 by');
     expect(old).toHaveTextContent(FRIDAY);
-    vi.setSystemTime(MORNING + 86_400_000);
+    vi.setSystemTime(MORNING + 5 * 86_400_000);
     act(() => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     expect(mark(await row(THURSDAY))).toBeVisible();
-    expect(await row(THURSDAY)).not.toHaveTextContent('Still holds');
+    expect(await row(THURSDAY)).not.toHaveTextContent('Will be');
   });
 
   it('counts replacements that disagree and names each of the first three', async () => {
@@ -407,13 +408,17 @@ describe('a line that a later one replaced', () => {
     const old = await row(THURSDAY);
     expect(old).toHaveTextContent('Not checked for a replacement');
     expect(mark(old)).toBeNull();
-    expect(screen.getByText(/^Replaced lines: the server did not say of every line/)).toBeVisible();
+    expect(
+      screen.getByText(/^Not every line below was checked .*: the server did not give the whole/),
+    ).toBeVisible();
     // The counts are whole, so the recap can be marked as seen all the same.
+    expect(text()).toContain('Complete: every agent write');
+    expect(text()).not.toContain('Incomplete');
     expect(button('Mark as seen')).toBeVisible();
     down = false;
     await userEvent.click(button('Read the recap again'));
     await screen.findByText('Replaced by');
-    expect(text()).not.toMatch(/Not checked|Replaced lines:/);
+    expect(text()).not.toMatch(/Not checked|Not every line/);
   });
 
   it('checks more notes when asked, once the limit on reads left some out', async () => {
@@ -428,13 +433,13 @@ describe('a line that a later one replaced', () => {
       memory.replacedBy[`${id}-0`] = [`${id}-1`];
     }
     visit(memory);
-    expect(await screen.findByText(/^Replaced lines: one reading does not take/)).toBeVisible();
+    expect(await screen.findByText(/more notes than one reading reads/)).toBeVisible();
     // What is in sight first was read first.
     expect(text()).not.toContain('Not checked');
     expect(document.querySelectorAll('[data-mark="superseded"]')).toHaveLength(5);
     await userEvent.click(button('Read further'));
     await waitFor(() => {
-      expect(text()).not.toContain('Replaced lines:');
+      expect(text()).not.toContain('Not every line');
     });
     await userEvent.click(button('Show 50 more: Agent writes'));
     await userEvent.click(button('Show 15 more: Agent writes'));

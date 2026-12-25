@@ -62,9 +62,64 @@ describe('what became of a line', () => {
     const of = (id: string, day: string) => short(replaced.of(HARBOR, 'days.md', id, day));
     expect(of('a-0', TODAY)).toEqual(['replaced', 'b']);
     expect(of('b-0', TODAY)).toEqual(['coming', 'c']);
-    expect(replaced.of(HARBOR, 'days.md', 'b-0', TODAY)).toMatchObject({ from: '2027-01-01' });
+    expect(replaced.of(HARBOR, 'days.md', 'b-0', TODAY)).toMatchObject({
+      by: [{ from: '2027-01-01' }],
+    });
     expect(of('a-0', '2027-01-01')).toEqual(['replaced', 'c']);
     expect(of('b-0', '2027-01-01')).toEqual(['replaced', 'c']);
+  });
+
+  it('gives each coming replacement the day it starts itself, or none', async () => {
+    const memory = chain(['a', 'b', 'c'], { a: ['b', 'c'] });
+    memory.records['a-0'] = { valid: { from: TODAY, to: '2027-01-01' } };
+    memory.records['b-0'] = { valid: { from: '2027-01-01' } };
+    memory.records['c-0'] = { valid: { from: '2027-02-01' } };
+    const from = async (budget: number) => {
+      const fate = (await read(memory, ['a'], { budget })).of(HARBOR, 'days.md', 'a-0', TODAY);
+      return fate.state === 'coming' ? fate.by.map((by) => by.from) : fate.state;
+    };
+    expect(await from(9)).toEqual(['2027-01-01', '2027-02-01']);
+    // With neither read, the line's own end is the start of one of them, and not of which.
+    memory.span = 1;
+    expect(await from(1)).toEqual([undefined, undefined]);
+    memory.replacedBy['a-0'] = ['b-0'];
+    expect(await from(1)).toEqual(['2027-01-01']);
+  });
+
+  it('reads two replacements far apart in a note without what is between them', async () => {
+    const ids = Array.from({ length: 1000 }, (_, i) => `l${String(i)}`);
+    const memory = chain(ids, { l0: ['l1', 'l999'] });
+    memory.span = 1;
+    const replaced = await read(memory, ['l0']);
+    expect(short(replaced.of(HARBOR, 'days.md', 'l0-0', TODAY))).toEqual([
+      'replaced',
+      'l1',
+      'l999',
+    ]);
+    expect(replaced.reads).toBe(3);
+  });
+
+  it('follows the first notes of the page to the end before a limit stops the rest', async () => {
+    const memory = chain([], {});
+    const places = Array.from({ length: 12 }, (_, i) => ({
+      vault: HARBOR,
+      note: `n${String(i)}.md`,
+      lineIds: [`n${String(i)}-0`],
+    }));
+    for (const [i, { note }] of places.entries()) {
+      const id = String(i);
+      memory.writes.push(written(`n${id}`, '2026-12-25T01:00:00Z', SCOUT, note, ['Old.']));
+      memory.byHand.push(written(`h${id}`, '2026-12-25T02:00:00Z', SCOUT, `h${note}`, ['New.']));
+      memory.replacedBy[`n${id}-0`] = [`h${id}-0`];
+    }
+    const replaced = await readReplaced(memory, places, () => 1, { budget: 8 });
+    expect(replaced.gap).toBe('budget');
+    expect(
+      places.map(({ note, lineIds: [id = ''] }) => {
+        const fate = replaced.of(HARBOR, note, id, TODAY);
+        return 'by' in fate && fate.by[0]?.record !== undefined;
+      }),
+    ).toEqual(places.map((_, i) => i < 4));
   });
 
   it('asks nothing of a note whose listing has no replaced line', async () => {
@@ -132,6 +187,19 @@ describe('what could not be read', () => {
       state: 'replaced',
       count: undefined,
     });
+    expect(replaced.gap).toBe('unavailable');
+    // With one that starts later, another that holds today may have been left out.
+    memory.records['b-0'] = { valid: { from: '2027-01-01' } };
+    const later = await read(memory, ['a']);
+    expect(later.of(HARBOR, 'days.md', 'a-0', TODAY)).toEqual({ state: 'unchecked' });
+  });
+
+  it('minds a shortened record of a replacement, and not that of a line nobody asked for', async () => {
+    const memory = chain(['a', 'b', 'c'], { a: ['b'] });
+    memory.records['c-0'] = { cut: true };
+    expect((await read(memory, ['a'])).gap).toBeNull();
+    memory.records['b-0'] = { cut: true };
+    expect((await read(memory, ['a'])).gap).toBe('unavailable');
   });
 
   it('rejects when the tab is signed out or the reading was stopped', async () => {

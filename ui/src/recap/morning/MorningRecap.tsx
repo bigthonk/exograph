@@ -65,27 +65,20 @@ const GAPS: Record<
   incomplete: { words: 'the server’s answers do not add up to a whole listing', help: null },
 };
 
-/** Why some lines say that nothing was checked about their replacement. */
-const UNCHECKED: Record<'budget' | 'unavailable', (typeof GAPS)['budget']> = {
-  budget: {
-    words: 'one reading does not take as many notes as it needs to tell which lines were replaced',
-    help: 'further',
-  },
-  unavailable: {
-    words: 'the server did not say of every line whether a later one replaced it',
-    help: 'again',
-  },
-};
-
-function gapsOf({ window: { coverage }, replaced: { gap } }: Reading) {
-  const gaps = (
+function gapsOf({ coverage }: RecapWindow) {
+  return (
     [
       ['Agent writes', coverage.activity],
       ['Notes and connections', coverage.graph],
     ] as const
   ).flatMap(([part, state]) => (state === 'complete' ? [] : [{ part, ...GAPS[state] }]));
-  return gap ? [...gaps, { part: 'Replaced lines', ...UNCHECKED[gap] }] : gaps;
 }
+
+/** Why it may not be known of a line whether a later one replaced it. */
+const UNCHECKED: Record<NonNullable<Reading['replaced']['gap']>, string> = {
+  budget: 'that takes more notes than one reading reads',
+  unavailable: 'the server did not give the whole record of each',
+};
 
 /** One sentence that says what the night brought, and never "nothing" when it is unsure. */
 function verdict(window: RecapWindow): string {
@@ -200,29 +193,36 @@ const NAMED = 3;
 /** What holds instead of a line, or will: the words of the replacement, and the way to it. */
 function Replacement({
   fate,
-  note,
+  write,
   titleOf,
 }: {
   fate: Extract<Fate, { by: Successor[] }>;
-  /** The note of the line replaced. */
-  note: string;
+  /** The write of the line replaced. */
+  write: WriteChange;
   titleOf: Reading['titleOf'];
 }) {
   const rest = fate.by.length - NAMED;
+  /** The start of the sentence that the replacement ends. */
+  const label = (by: Successor & { from?: string | undefined }) => {
+    const { vault, note } = by.loc;
+    const same = vault === write.vault && note === write.note;
+    const where = same ? '' : ` in ${titleOf(by.loc) ?? noteName(note)}`;
+    return fate.state === 'replaced'
+      ? `Replaced${where} by`
+      : `Will be replaced${where}${by.from ? ` from ${by.from}` : ' on a later day'} by`;
+  };
   return (
     <span className="flex min-w-0 basis-full flex-col gap-1 border-s-2 border-line ps-3 text-sm text-fg-muted">
-      {fate.by.slice(0, NAMED).map(({ loc, record }) => {
-        const words = record ? decisionText(record) : null;
-        const where = loc.note === note ? '' : ` in ${titleOf(loc) ?? noteName(loc.note)}`;
+      {fate.by.slice(0, NAMED).map((by) => {
+        const { loc, record } = by;
+        const words = record?.raw === undefined ? null : decisionText(record);
         return (
           <span
-            key={JSON.stringify([loc.note, loc.line_id])}
+            key={JSON.stringify([loc.vault, loc.note, loc.line_id])}
             className="flex min-w-0 flex-wrap items-center gap-2"
           >
             <span>
-              {fate.state === 'replaced'
-                ? `Replaced${where} by`
-                : `Still holds. Will be replaced${where}${fate.from ? ` from ${fate.from}` : ''} by`}
+              {label(by)}
               {words === null ? ' a line that was not read' : ''}
             </span>
             {record ? <ProvenanceChip provenance={record.line.provenance} /> : null}
@@ -284,7 +284,7 @@ function Write({ write, reading, day }: { write: WriteChange; reading: Reading; 
                   <LineText text={words} struck={fate.state === 'replaced'} />
                 </span>
                 {'by' in fate ? (
-                  <Replacement fate={fate} note={write.note} titleOf={reading.titleOf} />
+                  <Replacement fate={fate} write={write} titleOf={reading.titleOf} />
                 ) : null}
               </li>
             );
@@ -413,7 +413,21 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
   const watch = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const said = useRef<HTMLParagraphElement>(null);
-  const gaps = gapsOf(reading);
+  const gaps = gapsOf(window);
+  const unchecked = reading.replaced.gap;
+  const furtherHelps = gaps.some(({ help }) => help === 'further');
+  // This button goes away once everything was read.
+  const further = (
+    <Button
+      className="mt-2"
+      onClick={() => {
+        said.current?.focus();
+        morning.readFurther();
+      }}
+    >
+      Read further
+    </Button>
+  );
   const says = verdict(window);
   const first = coverage.baseline === 'first-visit';
   return (
@@ -456,20 +470,18 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
                 </li>
               ))}
             </ul>
-            {gaps.some(({ help }) => help === 'further') ? (
-              <Button
-                className="mt-2"
-                onClick={() => {
-                  // This button goes away once everything was read.
-                  said.current?.focus();
-                  morning.readFurther();
-                }}
-              >
-                Read further
-              </Button>
-            ) : null}
+            {furtherHelps ? further : null}
           </div>
         )}
+        {unchecked ? (
+          <div className="mt-2 rounded-md border border-warning bg-warning-soft px-3 py-2 text-fg">
+            <p>
+              Not every line below was checked for a later one that replaces it:{' '}
+              {UNCHECKED[unchecked]}. The counts are not affected.
+            </p>
+            {unchecked === 'budget' && !furtherHelps ? further : null}
+          </div>
+        ) : null}
         {counts.observations === null && coverage.activity === 'complete' ? (
           <p className="mt-1">
             Observations are unknown: lines of at least one write have been edited or removed since,

@@ -44,7 +44,8 @@ and the card are apart so that the page can move between its states without a ne
   named with that day, and the line is not marked until then.
 - **What was not checked says so.** A recap makes at most 60 of these reads, in the order of
   the page, and "Read further" allows more. A line whose record could not be read says "Not
-  checked for a replacement", and the card says why.
+  checked for a replacement", and the card says why. The counts do not rest on these reads,
+  so such a recap can be marked as seen.
 - **Late writes**, indexed after the last recap though made before it, are listed apart.
   They are not in the counts or the replay.
 

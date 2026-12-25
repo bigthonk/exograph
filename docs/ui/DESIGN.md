@@ -1657,7 +1657,8 @@ though made before it, is listed as late and not counted.
   Inspector on it.
 - A line that a later one replaced is marked "superseded", and the words of the line that
   holds instead stand under it with a link, whoever wrote that and however far down it
-  comes. A line whose replacement could not be looked for says so.
+  comes. A line whose replacement could not be looked for says so, and so does the card.
+  The counts are whole without that, so such a recap can be marked as seen.
 - "Mark as seen" alone moves the start of the next recap. Opening the page,
   watching, leaving in the middle and a reload do not. An incomplete reading
   cannot be marked as seen.

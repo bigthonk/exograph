@@ -17,6 +17,8 @@ import { replacementStart } from '../../provenance/plain';
 /** Calls of `read` for one recap, and how many of them run at once. */
 export const READS = 60;
 const IN_FLIGHT = 4;
+/** Lines of a note that one answer of `read` holds. */
+const SPAN = 400;
 
 /** Lines of one note that the recap shows. */
 export interface Place {
@@ -48,8 +50,8 @@ export type Fate =
    * and undefined when the server shortened its record.
    */
   | { state: 'replaced'; count: number | undefined; by: Successor[] }
-  /** It still holds: its replacements start on a later day, the first of them on `from`. */
-  | { state: 'coming'; from: string | undefined; by: Successor[] };
+  /** Not replaced yet: each line of `by` replaces it on a later day, `from` when that is known. */
+  | { state: 'coming'; by: (Successor & { from: string | undefined })[] };
 
 export interface Replaced {
   /** What became of a line by `day` (`YYYY-MM-DD`). */
@@ -73,23 +75,26 @@ interface Target {
   lines?: [number, number];
 }
 
-/** The lines `locs` names, each note once. */
+/** The lines `locs` names, those of a note together where one answer can hold them. */
 function targetsOf(locs: readonly NoteLoc[]): Target[] {
-  const targets = new Map<string, Target>();
-  for (const { vault, note, line_id, lines } of locs) {
+  const targets: Target[] = [];
+  const first = ({ lines }: NoteLoc) => lines?.[0] ?? 0;
+  for (const { vault, note, line_id, lines } of [...locs].sort((a, b) => first(a) - first(b))) {
     if (line_id === undefined) continue;
-    const key = noteKey(vault, note);
-    const known = targets.get(key);
-    if (!known) {
-      targets.set(key, { vault, note, ids: new Set([line_id]), ...(lines ? { lines } : {}) });
+    const near = targets.find(
+      (target) =>
+        target.vault === vault &&
+        target.note === note &&
+        (target.lines && lines ? lines[1] - target.lines[0] < SPAN : !target.lines && !lines),
+    );
+    if (!near) {
+      targets.push({ vault, note, ids: new Set([line_id]), ...(lines ? { lines } : {}) });
       continue;
     }
-    known.ids.add(line_id);
-    if (known.lines && lines)
-      known.lines = [Math.min(known.lines[0], lines[0]), Math.max(known.lines[1], lines[1])];
-    else delete known.lines;
+    near.ids.add(line_id);
+    if (near.lines && lines) near.lines = [near.lines[0], Math.max(near.lines[1], lines[1])];
   }
-  return [...targets.values()];
+  return targets;
 }
 
 /**
@@ -144,8 +149,6 @@ export async function readReplaced(
     }
     if (missing()) gap ??= 'unavailable';
   };
-  /** A shortened record that names no replacement does not say that there is none. */
-  const says = ({ line }: LineRecord) => !line.cut || (line.superseded_by ?? []).length > 0;
 
   const shown = new Map<string, Target>();
   for (const { vault, note, lineIds } of places) {
@@ -159,30 +162,35 @@ export async function readReplaced(
     for (const id of lineIds) target.ids.add(id);
     shown.set(key, target);
   }
-  const chase = async (targets: readonly Target[]) => {
-    await inTurn(
-      targets.map((target) => () => readNote(target)),
-      IN_FLIGHT,
-    );
+
+  /** The lines looked for: those of the recap, and every line that replaces one of them. */
+  const wanted = new Set<string>();
+  /** Reads the lines of a note, then what replaces them, and what replaces that. */
+  const follow = async (target: Target) => {
+    const met = new Set<string>();
+    let targets = [target];
+    while (targets.length > 0) {
+      const next = new Map<string, NoteLoc>();
+      for (const at of targets) {
+        await readNote(at);
+        for (const id of at.ids) {
+          const key = lineKey(at.vault, at.note, id);
+          wanted.add(key);
+          met.add(key);
+          for (const loc of records.get(key)?.line.superseded_by ?? []) next.set(keyOf(loc), loc);
+        }
+      }
+      targets = targetsOf([...next].flatMap(([key, loc]) => (met.has(key) ? [] : loc)));
+    }
   };
-  await chase([...shown.values()]);
-
-  if ([...records.values()].some((record) => !says(record))) gap ??= 'unavailable';
-
-  // What replaces them, and what replaces that. Each line is looked for once.
-  const met = new Set<string>();
-  let frontier = [...shown.values()].flatMap(({ vault, note, ids }) =>
-    [...ids].map((id) => lineKey(vault, note, id)),
+  // Each note with its replacements before the next one: what a limit leaves out is last on
+  // the page.
+  await inTurn(
+    [...shown.values()].map((target) => () => follow(target)),
+    IN_FLIGHT,
   );
-  while (frontier.length > 0) {
-    for (const key of frontier) met.add(key);
-    const next = new Map<string, NoteLoc>();
-    for (const key of frontier)
-      for (const loc of records.get(key)?.line.superseded_by ?? [])
-        if (!met.has(keyOf(loc))) next.set(keyOf(loc), loc);
-    await chase(targetsOf([...next.values()].filter((loc) => !records.has(keyOf(loc)))));
-    frontier = [...next.keys()];
-  }
+  // A shortened record may leave out the line that replaces it.
+  if ([...wanted].some((key) => records.get(key)?.line.cut)) gap ??= 'unavailable';
 
   const startOf = (loc: NoteLoc) => records.get(keyOf(loc))?.line.valid?.from;
   /** The lines that had replaced `record` by `day`, by the rule every view goes by. */
@@ -214,10 +222,9 @@ export async function readReplaced(
       if (untouched.has(noteKey(vault, note))) return { state: 'stands' };
       const key = lineKey(vault, note, lineId);
       const record = records.get(key);
-      if (!record || !says(record)) return { state: 'unchecked' };
+      if (!record) return { state: 'unchecked' };
       const { line, raw } = record;
       const all = line.superseded_by ?? [];
-      if (all.length === 0) return { state: 'stands' };
       const direct = started(record, day);
       if (direct.length > 0) {
         return {
@@ -226,10 +233,13 @@ export async function readReplaced(
           by: ends(direct, key, day),
         };
       }
+      if (line.cut) return { state: 'unchecked' };
+      if (all.length === 0) return { state: 'stands' };
+      // Its own end tells when its replacement starts only when it has just the one.
+      const known = all.length === 1 ? replacementStart(line, { raw, startOf })?.day : undefined;
       return {
         state: 'coming',
-        from: replacementStart(line, { raw, startOf })?.day,
-        by: all.map(successor),
+        by: all.map((loc) => ({ ...successor(loc), from: startOf(loc) ?? known })),
       };
     },
     written: [...records.values()].map(({ line }) => line.written),
