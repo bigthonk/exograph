@@ -1,0 +1,2746 @@
+{
+ "binary": {
+  "name": "exograph",
+  "version": "exograph 0.1.0",
+  "revision_as_given": "188423be6",
+  "sha256": "4cd83168baf54bb4c6b51952647a8f61f8c2637f65e63f13819ec8624c5bbeee"
+ },
+ "question": "For how many days are finished exports kept, who says so, and is that settled?",
+ "query": "exports kept",
+ "day": "2026-12-15",
+ "reader": "--as agent:relay --for person:dee",
+ "commands": {
+  "current-answer JSON": "python3 examples/current-answer/current_answer.py --binary \"$EXOGRAPH\" --root \"$ROOT\" --as agent:relay --for person:dee --on 2026-12-15 --settle 0 --json \"exports kept\"",
+  "compact projection": "python3 examples/current-answer/current_answer.py --binary \"$EXOGRAPH\" --root \"$ROOT\" --as agent:relay --for person:dee --on 2026-12-15 --settle 0 --json \"exports kept\" | python3 eval/resolution_cost/project.py"
+ },
+ "cases": [
+  {
+   "shape": "settled",
+   "revisions": 1,
+   "state": "current",
+   "files_sha256": "a409831958b4c0430ad54dc885d70c9dff40e546fb66231a8d71c383a1f29a69",
+   "routes": [
+    {
+     "route": "raw, line by line",
+     "model": {
+      "tool_calls": 5,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 594,
+       "results": 24562,
+       "final_context": 37874
+      }
+     },
+     "backend": {
+      "calls": 5,
+      "bytes": 24562,
+      "by_tool": {
+       "search": {
+        "calls": 2,
+        "argument_bytes": 173,
+        "result_bytes": 21206
+       },
+       "read": {
+        "calls": 2,
+        "argument_bytes": 180,
+        "result_bytes": 2420
+       },
+       "links": {
+        "calls": 1,
+        "argument_bytes": 96,
+        "result_bytes": 936
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 21088,
+      "search.more": 24,
+      "search.vaults": 86,
+      "read.drift": 20,
+      "read.lines": 1472,
+      "read.loc": 316,
+      "read.superseded": 211,
+      "read.text": 320,
+      "read.truncated": 34,
+      "read.vaults": 32,
+      "links.edges": 877,
+      "links.more": 12,
+      "links.vaults": 43,
+      "(framing)": 27
+     },
+     "wrong": []
+    },
+    {
+     "route": "raw, whole notes",
+     "model": {
+      "tool_calls": 7,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 564,
+       "results": 9661,
+       "final_context": 22943
+      }
+     },
+     "backend": {
+      "calls": 7,
+      "bytes": 9661,
+      "by_tool": {
+       "search": {
+        "calls": 1,
+        "argument_bytes": 53,
+        "result_bytes": 4615
+       },
+       "read": {
+        "calls": 5,
+        "argument_bytes": 216,
+        "result_bytes": 4110
+       },
+       "links": {
+        "calls": 1,
+        "argument_bytes": 96,
+        "result_bytes": 936
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 4556,
+      "search.more": 12,
+      "search.vaults": 43,
+      "read.drift": 50,
+      "read.loc": 671,
+      "read.text": 2982,
+      "read.truncated": 85,
+      "read.vaults": 80,
+      "read.superseded": 211,
+      "links.edges": 877,
+      "links.more": 12,
+      "links.vaults": 43,
+      "(framing)": 39
+     },
+     "wrong": []
+    },
+    {
+     "route": "current-answer JSON",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 188,
+       "results": 7228,
+       "final_context": 20134
+      }
+     },
+     "backend": {
+      "calls": 52,
+      "bytes": 103346,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 61524
+       },
+       "read": {
+        "calls": 20,
+        "argument_bytes": 1366,
+        "result_bytes": 38078
+       },
+       "links": {
+        "calls": 4,
+        "argument_bytes": 428,
+        "result_bytes": 3744
+       }
+      }
+     },
+     "wrong": []
+    },
+    {
+     "route": "compact projection",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 230,
+       "results": 585,
+       "final_context": 13533
+      }
+     },
+     "backend": {
+      "calls": 52,
+      "bytes": 103346,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 61524
+       },
+       "read": {
+        "calls": 20,
+        "argument_bytes": 1366,
+        "result_bytes": 38078
+       },
+       "links": {
+        "calls": 4,
+        "argument_bytes": 428,
+        "result_bytes": 3744
+       }
+      }
+     },
+     "wrong": []
+    }
+   ],
+   "projection": [
+    {
+     "removes": "indentation",
+     "bytes": 2202,
+     "leaves": 5026,
+     "wrong": []
+    },
+    {
+     "removes": "settled history",
+     "bytes": 921,
+     "leaves": 4105,
+     "wrong": []
+    },
+    {
+     "removes": "leads",
+     "bytes": 3002,
+     "leaves": 1103,
+     "wrong": []
+    },
+    {
+     "removes": "repeated and empty fields",
+     "bytes": 518,
+     "leaves": 585,
+     "wrong": []
+    }
+   ],
+   "answer_fields": {
+    "id": 102,
+    "vault": 26,
+    "note": 70,
+    "line": 18,
+    "copies": 22,
+    "checksum": 168,
+    "quote": 318,
+    "category": 44,
+    "provenance": 42,
+    "by": 154,
+    "written": 44,
+    "from": 38,
+    "to": 26,
+    "sources": 414,
+    "anchors": 24,
+    "unsourced": 32,
+    "has_source": 34,
+    "replaces": 72,
+    "replaced_by": 78,
+    "contradicts": 32,
+    "endorsed_by": 32,
+    "ended": 44
+   },
+   "shortcuts": [
+    {
+     "shortcut": "only the first claim",
+     "result_bytes": 530,
+     "state": "current",
+     "wrong": []
+    },
+    {
+     "shortcut": "only the first two links",
+     "result_bytes": 9661,
+     "state": "current",
+     "wrong": []
+    }
+   ]
+  },
+  {
+   "shape": "settled",
+   "revisions": 10,
+   "state": "current",
+   "files_sha256": "bd9d698ff6dfb802ddfebf276696181dbda9facf725e425a1383e40521a0dc49",
+   "routes": [
+    {
+     "route": "raw, line by line",
+     "model": {
+      "tool_calls": 14,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 1656,
+       "results": 39737,
+       "final_context": 54111
+      }
+     },
+     "backend": {
+      "calls": 14,
+      "bytes": 39737,
+      "by_tool": {
+       "search": {
+        "calls": 2,
+        "argument_bytes": 173,
+        "result_bytes": 22965
+       },
+       "read": {
+        "calls": 11,
+        "argument_bytes": 990,
+        "result_bytes": 15836
+       },
+       "links": {
+        "calls": 1,
+        "argument_bytes": 96,
+        "result_bytes": 936
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 22847,
+      "search.more": 24,
+      "search.vaults": 86,
+      "read.drift": 110,
+      "read.lines": 9464,
+      "read.loc": 1738,
+      "read.superseded": 2110,
+      "read.text": 1964,
+      "read.truncated": 187,
+      "read.vaults": 176,
+      "links.edges": 877,
+      "links.more": 12,
+      "links.vaults": 43,
+      "(framing)": 99
+     },
+     "wrong": []
+    },
+    {
+     "route": "raw, whole notes",
+     "model": {
+      "tool_calls": 7,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 564,
+       "results": 13639,
+       "final_context": 26921
+      }
+     },
+     "backend": {
+      "calls": 7,
+      "bytes": 13639,
+      "by_tool": {
+       "search": {
+        "calls": 1,
+        "argument_bytes": 53,
+        "result_bytes": 5257
+       },
+       "read": {
+        "calls": 5,
+        "argument_bytes": 216,
+        "result_bytes": 7446
+       },
+       "links": {
+        "calls": 1,
+        "argument_bytes": 96,
+        "result_bytes": 936
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 5198,
+      "search.more": 12,
+      "search.vaults": 43,
+      "read.drift": 50,
+      "read.loc": 671,
+      "read.superseded": 1984,
+      "read.text": 4545,
+      "read.truncated": 85,
+      "read.vaults": 80,
+      "links.edges": 877,
+      "links.more": 12,
+      "links.vaults": 43,
+      "(framing)": 39
+     },
+     "wrong": []
+    },
+    {
+     "route": "current-answer JSON",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 188,
+       "results": 20727,
+       "final_context": 33633
+      }
+     },
+     "backend": {
+      "calls": 88,
+      "bytes": 191912,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 68070
+       },
+       "read": {
+        "calls": 38,
+        "argument_bytes": 2986,
+        "result_bytes": 94988
+       },
+       "links": {
+        "calls": 22,
+        "argument_bytes": 2354,
+        "result_bytes": 28854
+       }
+      }
+     },
+     "wrong": []
+    },
+    {
+     "route": "compact projection",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 230,
+       "results": 598,
+       "final_context": 13546
+      }
+     },
+     "backend": {
+      "calls": 88,
+      "bytes": 191912,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 68070
+       },
+       "read": {
+        "calls": 38,
+        "argument_bytes": 2986,
+        "result_bytes": 94988
+       },
+       "links": {
+        "calls": 22,
+        "argument_bytes": 2354,
+        "result_bytes": 28854
+       }
+      }
+     },
+     "wrong": []
+    }
+   ],
+   "projection": [
+    {
+     "removes": "indentation",
+     "bytes": 6220,
+     "leaves": 14507,
+     "wrong": []
+    },
+    {
+     "removes": "settled history",
+     "bytes": 10238,
+     "leaves": 4269,
+     "wrong": []
+    },
+    {
+     "removes": "leads",
+     "bytes": 3153,
+     "leaves": 1116,
+     "wrong": []
+    },
+    {
+     "removes": "repeated and empty fields",
+     "bytes": 518,
+     "leaves": 598,
+     "wrong": []
+    }
+   ],
+   "answer_fields": {
+    "id": 561,
+    "vault": 143,
+    "note": 385,
+    "line": 99,
+    "copies": 121,
+    "checksum": 924,
+    "quote": 1953,
+    "category": 251,
+    "provenance": 231,
+    "by": 847,
+    "written": 242,
+    "from": 209,
+    "to": 179,
+    "sources": 2277,
+    "anchors": 132,
+    "unsourced": 176,
+    "has_source": 187,
+    "replaces": 603,
+    "replaced_by": 636,
+    "contradicts": 176,
+    "endorsed_by": 176,
+    "ended": 440
+   },
+   "shortcuts": [
+    {
+     "shortcut": "only the first claim",
+     "result_bytes": 542,
+     "state": "current",
+     "wrong": []
+    },
+    {
+     "shortcut": "only the first two links",
+     "result_bytes": 13639,
+     "state": "current",
+     "wrong": []
+    }
+   ]
+  },
+  {
+   "shape": "settled",
+   "revisions": 100,
+   "state": "current",
+   "files_sha256": "d2cc019fe2d1e8b4dc168e0a361d261d0e209b322d9cf5be54a43d909f25b6c2",
+   "routes": [
+    {
+     "route": "raw, line by line",
+     "model": {
+      "tool_calls": 104,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 12310,
+       "results": 197021,
+       "final_context": 222049
+      }
+     },
+     "backend": {
+      "calls": 104,
+      "bytes": 197021,
+      "by_tool": {
+       "search": {
+        "calls": 2,
+        "argument_bytes": 173,
+        "result_bytes": 45911
+       },
+       "read": {
+        "calls": 101,
+        "argument_bytes": 9124,
+        "result_bytes": 150168
+       },
+       "links": {
+        "calls": 1,
+        "argument_bytes": 96,
+        "result_bytes": 942
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 45793,
+      "search.more": 24,
+      "search.vaults": 86,
+      "read.drift": 1010,
+      "read.lines": 89513,
+      "read.loc": 15992,
+      "read.superseded": 21150,
+      "read.text": 18363,
+      "read.truncated": 1717,
+      "read.vaults": 1616,
+      "links.edges": 883,
+      "links.more": 12,
+      "links.vaults": 43,
+      "(framing)": 819
+     },
+     "wrong": []
+    },
+    {
+     "route": "raw, whole notes",
+     "model": {
+      "tool_calls": 7,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 564,
+       "results": 55377,
+       "final_context": 68659
+      }
+     },
+     "backend": {
+      "calls": 7,
+      "bytes": 55377,
+      "by_tool": {
+       "search": {
+        "calls": 1,
+        "argument_bytes": 53,
+        "result_bytes": 13620
+       },
+       "read": {
+        "calls": 5,
+        "argument_bytes": 216,
+        "result_bytes": 40815
+       },
+       "links": {
+        "calls": 1,
+        "argument_bytes": 96,
+        "result_bytes": 942
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 13561,
+      "search.more": 12,
+      "search.vaults": 43,
+      "read.drift": 50,
+      "read.loc": 671,
+      "read.superseded": 19764,
+      "read.text": 20134,
+      "read.truncated": 85,
+      "read.vaults": 80,
+      "links.edges": 883,
+      "links.more": 12,
+      "links.vaults": 43,
+      "(framing)": 39
+     },
+     "wrong": []
+    },
+    {
+     "route": "current-answer JSON",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 188,
+       "results": 156426,
+       "final_context": 169332
+      }
+     },
+     "backend": {
+      "calls": 448,
+      "bytes": 1080520,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 153420
+       },
+       "read": {
+        "calls": 218,
+        "argument_bytes": 19254,
+        "result_bytes": 646814
+       },
+       "links": {
+        "calls": 202,
+        "argument_bytes": 21614,
+        "result_bytes": 280286
+       }
+      }
+     },
+     "wrong": []
+    },
+    {
+     "route": "compact projection",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 230,
+       "results": 590,
+       "final_context": 13538
+      }
+     },
+     "backend": {
+      "calls": 448,
+      "bytes": 1080520,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 153420
+       },
+       "read": {
+        "calls": 218,
+        "argument_bytes": 19254,
+        "result_bytes": 646814
+       },
+       "links": {
+        "calls": 202,
+        "argument_bytes": 21614,
+        "result_bytes": 280286
+       }
+      }
+     },
+     "wrong": []
+    }
+   ],
+   "projection": [
+    {
+     "removes": "indentation",
+     "bytes": 46601,
+     "leaves": 109825,
+     "wrong": []
+    },
+    {
+     "removes": "settled history",
+     "bytes": 103583,
+     "leaves": 6242,
+     "wrong": []
+    },
+    {
+     "removes": "leads",
+     "bytes": 5134,
+     "leaves": 1108,
+     "wrong": []
+    },
+    {
+     "removes": "repeated and empty fields",
+     "bytes": 518,
+     "leaves": 590,
+     "wrong": []
+    }
+   ],
+   "answer_fields": {
+    "id": 5151,
+    "vault": 1313,
+    "note": 3535,
+    "line": 926,
+    "copies": 1111,
+    "checksum": 8484,
+    "quote": 18262,
+    "category": 2321,
+    "provenance": 2121,
+    "by": 7777,
+    "written": 2222,
+    "from": 1919,
+    "to": 1709,
+    "sources": 20968,
+    "anchors": 1212,
+    "unsourced": 1616,
+    "has_source": 1717,
+    "replaces": 5913,
+    "replaced_by": 6216,
+    "contradicts": 1616,
+    "endorsed_by": 1616,
+    "ended": 4400
+   },
+   "shortcuts": [
+    {
+     "shortcut": "only the first claim",
+     "result_bytes": 533,
+     "state": "current",
+     "wrong": []
+    },
+    {
+     "shortcut": "only the first two links",
+     "result_bytes": 55377,
+     "state": "current",
+     "wrong": []
+    }
+   ]
+  },
+  {
+   "shape": "disputed",
+   "revisions": 1,
+   "state": "disputed",
+   "files_sha256": "6db30da4f25e0b0aebcfb6c0c1b633e9e977102bdf3fffd6475676bff4eb963c",
+   "routes": [
+    {
+     "route": "raw, line by line",
+     "model": {
+      "tool_calls": 7,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 815,
+       "results": 26956,
+       "final_context": 40489
+      }
+     },
+     "backend": {
+      "calls": 7,
+      "bytes": 26956,
+      "by_tool": {
+       "search": {
+        "calls": 2,
+        "argument_bytes": 173,
+        "result_bytes": 21207
+       },
+       "read": {
+        "calls": 3,
+        "argument_bytes": 258,
+        "result_bytes": 3455
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2294
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 21089,
+      "search.more": 24,
+      "search.vaults": 86,
+      "read.drift": 30,
+      "read.lines": 2135,
+      "read.loc": 462,
+      "read.superseded": 211,
+      "read.text": 496,
+      "read.truncated": 51,
+      "read.vaults": 48,
+      "links.edges": 2176,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 38
+     },
+     "wrong": []
+    },
+    {
+     "route": "raw, whole notes",
+     "model": {
+      "tool_calls": 9,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 762,
+       "results": 11391,
+       "final_context": 24871
+      }
+     },
+     "backend": {
+      "calls": 9,
+      "bytes": 11391,
+      "by_tool": {
+       "search": {
+        "calls": 1,
+        "argument_bytes": 53,
+        "result_bytes": 4616
+       },
+       "read": {
+        "calls": 6,
+        "argument_bytes": 271,
+        "result_bytes": 4481
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2294
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 4557,
+      "search.more": 12,
+      "search.vaults": 43,
+      "read.drift": 60,
+      "read.loc": 817,
+      "read.text": 3158,
+      "read.truncated": 102,
+      "read.vaults": 96,
+      "read.superseded": 211,
+      "links.edges": 2176,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 49
+     },
+     "wrong": []
+    },
+    {
+     "route": "current-answer JSON",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 188,
+       "results": 8539,
+       "final_context": 21445
+      }
+     },
+     "backend": {
+      "calls": 58,
+      "bytes": 110372,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 61526
+       },
+       "read": {
+        "calls": 24,
+        "argument_bytes": 1682,
+        "result_bytes": 42386
+       },
+       "links": {
+        "calls": 6,
+        "argument_bytes": 622,
+        "result_bytes": 6460
+       }
+      }
+     },
+     "wrong": []
+    },
+    {
+     "route": "compact projection",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 230,
+       "results": 1158,
+       "final_context": 14106
+      }
+     },
+     "backend": {
+      "calls": 58,
+      "bytes": 110372,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 61526
+       },
+       "read": {
+        "calls": 24,
+        "argument_bytes": 1682,
+        "result_bytes": 42386
+       },
+       "links": {
+        "calls": 6,
+        "argument_bytes": 622,
+        "result_bytes": 6460
+       }
+      }
+     },
+     "wrong": []
+    }
+   ],
+   "projection": [
+    {
+     "removes": "indentation",
+     "bytes": 2590,
+     "leaves": 5949,
+     "wrong": []
+    },
+    {
+     "removes": "settled history",
+     "bytes": 921,
+     "leaves": 5028,
+     "wrong": []
+    },
+    {
+     "removes": "leads",
+     "bytes": 3002,
+     "leaves": 2026,
+     "wrong": []
+    },
+    {
+     "removes": "repeated and empty fields",
+     "bytes": 868,
+     "leaves": 1158,
+     "wrong": []
+    }
+   ],
+   "answer_fields": {
+    "id": 143,
+    "vault": 39,
+    "note": 95,
+    "line": 26,
+    "copies": 33,
+    "checksum": 252,
+    "quote": 493,
+    "category": 70,
+    "provenance": 63,
+    "by": 229,
+    "written": 66,
+    "from": 57,
+    "to": 35,
+    "sources": 621,
+    "anchors": 36,
+    "unsourced": 48,
+    "has_source": 51,
+    "replaces": 85,
+    "replaced_by": 94,
+    "contradicts": 94,
+    "endorsed_by": 48,
+    "ended": 44
+   },
+   "shortcuts": [
+    {
+     "shortcut": "only the first claim",
+     "result_bytes": 530,
+     "state": "current",
+     "wrong": [
+      "state is current, not disputed",
+      "holds: reviews/audit.md line 6 is missing or wrongly cited"
+     ]
+    },
+    {
+     "shortcut": "only the first two links",
+     "result_bytes": 9768,
+     "state": "current",
+     "wrong": [
+      "state is current, not disputed",
+      "holds: reviews/audit.md line 6 is missing or wrongly cited"
+     ]
+    }
+   ]
+  },
+  {
+   "shape": "disputed",
+   "revisions": 10,
+   "state": "disputed",
+   "files_sha256": "023a72d6121feda5f48d53f9ac4d3befafb65f08d9346937d04a4c99a23524c0",
+   "routes": [
+    {
+     "route": "raw, line by line",
+     "model": {
+      "tool_calls": 16,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 1877,
+       "results": 42129,
+       "final_context": 56724
+      }
+     },
+     "backend": {
+      "calls": 16,
+      "bytes": 42129,
+      "by_tool": {
+       "search": {
+        "calls": 2,
+        "argument_bytes": 173,
+        "result_bytes": 22964
+       },
+       "read": {
+        "calls": 12,
+        "argument_bytes": 1068,
+        "result_bytes": 16871
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2294
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 22846,
+      "search.more": 24,
+      "search.vaults": 86,
+      "read.drift": 120,
+      "read.lines": 10127,
+      "read.loc": 1884,
+      "read.superseded": 2110,
+      "read.text": 2140,
+      "read.truncated": 204,
+      "read.vaults": 192,
+      "links.edges": 2176,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 110
+     },
+     "wrong": []
+    },
+    {
+     "route": "raw, whole notes",
+     "model": {
+      "tool_calls": 9,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 762,
+       "results": 15368,
+       "final_context": 28848
+      }
+     },
+     "backend": {
+      "calls": 9,
+      "bytes": 15368,
+      "by_tool": {
+       "search": {
+        "calls": 1,
+        "argument_bytes": 53,
+        "result_bytes": 5257
+       },
+       "read": {
+        "calls": 6,
+        "argument_bytes": 271,
+        "result_bytes": 7817
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2294
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 5198,
+      "search.more": 12,
+      "search.vaults": 43,
+      "read.drift": 60,
+      "read.loc": 817,
+      "read.superseded": 1984,
+      "read.text": 4721,
+      "read.truncated": 102,
+      "read.vaults": 96,
+      "links.edges": 2176,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 49
+     },
+     "wrong": []
+    },
+    {
+     "route": "current-answer JSON",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 188,
+       "results": 22038,
+       "final_context": 34944
+      }
+     },
+     "backend": {
+      "calls": 94,
+      "bytes": 198934,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 68068
+       },
+       "read": {
+        "calls": 42,
+        "argument_bytes": 3302,
+        "result_bytes": 99296
+       },
+       "links": {
+        "calls": 24,
+        "argument_bytes": 2548,
+        "result_bytes": 31570
+       }
+      }
+     },
+     "wrong": []
+    },
+    {
+     "route": "compact projection",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 230,
+       "results": 1171,
+       "final_context": 14119
+      }
+     },
+     "backend": {
+      "calls": 94,
+      "bytes": 198934,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 68068
+       },
+       "read": {
+        "calls": 42,
+        "argument_bytes": 3302,
+        "result_bytes": 99296
+       },
+       "links": {
+        "calls": 24,
+        "argument_bytes": 2548,
+        "result_bytes": 31570
+       }
+      }
+     },
+     "wrong": []
+    }
+   ],
+   "projection": [
+    {
+     "removes": "indentation",
+     "bytes": 6608,
+     "leaves": 15430,
+     "wrong": []
+    },
+    {
+     "removes": "settled history",
+     "bytes": 10238,
+     "leaves": 5192,
+     "wrong": []
+    },
+    {
+     "removes": "leads",
+     "bytes": 3153,
+     "leaves": 2039,
+     "wrong": []
+    },
+    {
+     "removes": "repeated and empty fields",
+     "bytes": 868,
+     "leaves": 1171,
+     "wrong": []
+    }
+   ],
+   "answer_fields": {
+    "id": 602,
+    "vault": 156,
+    "note": 410,
+    "line": 107,
+    "copies": 132,
+    "checksum": 1008,
+    "quote": 2128,
+    "category": 277,
+    "provenance": 252,
+    "by": 922,
+    "written": 264,
+    "from": 228,
+    "to": 188,
+    "sources": 2484,
+    "anchors": 144,
+    "unsourced": 192,
+    "has_source": 204,
+    "replaces": 616,
+    "replaced_by": 652,
+    "contradicts": 238,
+    "endorsed_by": 192,
+    "ended": 440
+   },
+   "shortcuts": [
+    {
+     "shortcut": "only the first claim",
+     "result_bytes": 542,
+     "state": "current",
+     "wrong": [
+      "state is current, not disputed",
+      "holds: reviews/audit.md line 6 is missing or wrongly cited"
+     ]
+    },
+    {
+     "shortcut": "only the first two links",
+     "result_bytes": 13745,
+     "state": "current",
+     "wrong": [
+      "state is current, not disputed",
+      "holds: reviews/audit.md line 6 is missing or wrongly cited"
+     ]
+    }
+   ]
+  },
+  {
+   "shape": "disputed",
+   "revisions": 100,
+   "state": "disputed",
+   "files_sha256": "f8110b26db115232903fb8a4a1b99a5605b5453bc6368e70bb74125a264db8cc",
+   "routes": [
+    {
+     "route": "raw, line by line",
+     "model": {
+      "tool_calls": 106,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 12531,
+       "results": 199428,
+       "final_context": 224677
+      }
+     },
+     "backend": {
+      "calls": 106,
+      "bytes": 199428,
+      "by_tool": {
+       "search": {
+        "calls": 2,
+        "argument_bytes": 173,
+        "result_bytes": 45919
+       },
+       "read": {
+        "calls": 102,
+        "argument_bytes": 9202,
+        "result_bytes": 151205
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2304
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 45801,
+      "search.more": 24,
+      "search.vaults": 86,
+      "read.drift": 1020,
+      "read.lines": 90177,
+      "read.loc": 16138,
+      "read.superseded": 21150,
+      "read.text": 18540,
+      "read.truncated": 1734,
+      "read.vaults": 1632,
+      "links.edges": 2186,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 830
+     },
+     "wrong": []
+    },
+    {
+     "route": "raw, whole notes",
+     "model": {
+      "tool_calls": 9,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 762,
+       "results": 57111,
+       "final_context": 70591
+      }
+     },
+     "backend": {
+      "calls": 9,
+      "bytes": 57111,
+      "by_tool": {
+       "search": {
+        "calls": 1,
+        "argument_bytes": 53,
+        "result_bytes": 13620
+       },
+       "read": {
+        "calls": 6,
+        "argument_bytes": 271,
+        "result_bytes": 41187
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2304
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 13561,
+      "search.more": 12,
+      "search.vaults": 43,
+      "read.drift": 60,
+      "read.loc": 817,
+      "read.superseded": 19764,
+      "read.text": 20311,
+      "read.truncated": 102,
+      "read.vaults": 96,
+      "links.edges": 2186,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 49
+     },
+     "wrong": []
+    },
+    {
+     "route": "current-answer JSON",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 188,
+       "results": 157739,
+       "final_context": 170645
+      }
+     },
+     "backend": {
+      "calls": 454,
+      "bytes": 1087492,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 153436
+       },
+       "read": {
+        "calls": 222,
+        "argument_bytes": 19570,
+        "result_bytes": 651046
+       },
+       "links": {
+        "calls": 204,
+        "argument_bytes": 21808,
+        "result_bytes": 283010
+       }
+      }
+     },
+     "wrong": []
+    },
+    {
+     "route": "compact projection",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 230,
+       "results": 1165,
+       "final_context": 14113
+      }
+     },
+     "backend": {
+      "calls": 454,
+      "bytes": 1087492,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 153436
+       },
+       "read": {
+        "calls": 222,
+        "argument_bytes": 19570,
+        "result_bytes": 651046
+       },
+       "links": {
+        "calls": 204,
+        "argument_bytes": 21808,
+        "result_bytes": 283010
+       }
+      }
+     },
+     "wrong": []
+    }
+   ],
+   "projection": [
+    {
+     "removes": "indentation",
+     "bytes": 46989,
+     "leaves": 110750,
+     "wrong": []
+    },
+    {
+     "removes": "settled history",
+     "bytes": 103583,
+     "leaves": 7167,
+     "wrong": []
+    },
+    {
+     "removes": "leads",
+     "bytes": 5134,
+     "leaves": 2033,
+     "wrong": []
+    },
+    {
+     "removes": "repeated and empty fields",
+     "bytes": 868,
+     "leaves": 1165,
+     "wrong": []
+    }
+   ],
+   "answer_fields": {
+    "id": 5192,
+    "vault": 1326,
+    "note": 3560,
+    "line": 934,
+    "copies": 1122,
+    "checksum": 8568,
+    "quote": 18438,
+    "category": 2347,
+    "provenance": 2142,
+    "by": 7852,
+    "written": 2244,
+    "from": 1938,
+    "to": 1718,
+    "sources": 21176,
+    "anchors": 1224,
+    "unsourced": 1632,
+    "has_source": 1734,
+    "replaces": 5926,
+    "replaced_by": 6232,
+    "contradicts": 1678,
+    "endorsed_by": 1632,
+    "ended": 4400
+   },
+   "shortcuts": [
+    {
+     "shortcut": "only the first claim",
+     "result_bytes": 533,
+     "state": "current",
+     "wrong": [
+      "state is current, not disputed",
+      "holds: reviews/audit.md line 6 is missing or wrongly cited"
+     ]
+    },
+    {
+     "shortcut": "only the first two links",
+     "result_bytes": 55483,
+     "state": "current",
+     "wrong": [
+      "state is current, not disputed",
+      "holds: reviews/audit.md line 6 is missing or wrongly cited"
+     ]
+    }
+   ]
+  },
+  {
+   "shape": "unconfirmed",
+   "revisions": 1,
+   "state": "unknown",
+   "files_sha256": "d16d129779fbfe9f5eb4b32b212f55578bb9f27d77bf9f4f46a3baab807fe8fe",
+   "routes": [
+    {
+     "route": "raw, line by line",
+     "model": {
+      "tool_calls": 7,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 815,
+       "results": 27352,
+       "final_context": 40885
+      }
+     },
+     "backend": {
+      "calls": 7,
+      "bytes": 27352,
+      "by_tool": {
+       "search": {
+        "calls": 2,
+        "argument_bytes": 173,
+        "result_bytes": 21206
+       },
+       "read": {
+        "calls": 3,
+        "argument_bytes": 258,
+        "result_bytes": 3854
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2292
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 21088,
+      "search.more": 24,
+      "search.vaults": 86,
+      "read.drift": 30,
+      "read.lines": 2335,
+      "read.loc": 462,
+      "read.superseded": 410,
+      "read.text": 495,
+      "read.truncated": 51,
+      "read.vaults": 48,
+      "links.edges": 2174,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 39
+     },
+     "wrong": []
+    },
+    {
+     "route": "raw, whole notes",
+     "model": {
+      "tool_calls": 9,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 762,
+       "results": 11572,
+       "final_context": 25052
+      }
+     },
+     "backend": {
+      "calls": 9,
+      "bytes": 11572,
+      "by_tool": {
+       "search": {
+        "calls": 1,
+        "argument_bytes": 53,
+        "result_bytes": 4615
+       },
+       "read": {
+        "calls": 6,
+        "argument_bytes": 271,
+        "result_bytes": 4665
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2292
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 4556,
+      "search.more": 12,
+      "search.vaults": 43,
+      "read.drift": 60,
+      "read.loc": 817,
+      "read.text": 3157,
+      "read.truncated": 102,
+      "read.vaults": 96,
+      "read.superseded": 396,
+      "links.edges": 2174,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 49
+     },
+     "wrong": []
+    },
+    {
+     "route": "current-answer JSON",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 188,
+       "results": 8693,
+       "final_context": 21599
+      }
+     },
+     "backend": {
+      "calls": 58,
+      "bytes": 112302,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 61524
+       },
+       "read": {
+        "calls": 24,
+        "argument_bytes": 1682,
+        "result_bytes": 44322
+       },
+       "links": {
+        "calls": 6,
+        "argument_bytes": 622,
+        "result_bytes": 6456
+       }
+      }
+     },
+     "wrong": []
+    },
+    {
+     "route": "compact projection",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 230,
+       "results": 1978,
+       "final_context": 14926
+      }
+     },
+     "backend": {
+      "calls": 58,
+      "bytes": 112302,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 61524
+       },
+       "read": {
+        "calls": 24,
+        "argument_bytes": 1682,
+        "result_bytes": 44322
+       },
+       "links": {
+        "calls": 6,
+        "argument_bytes": 622,
+        "result_bytes": 6456
+       }
+      }
+     },
+     "wrong": []
+    }
+   ],
+   "projection": [
+    {
+     "removes": "indentation",
+     "bytes": 2641,
+     "leaves": 6052,
+     "wrong": []
+    },
+    {
+     "removes": "settled history",
+     "bytes": 922,
+     "leaves": 5130,
+     "wrong": []
+    },
+    {
+     "removes": "leads",
+     "bytes": 0,
+     "leaves": 5130,
+     "wrong": []
+    },
+    {
+     "removes": "repeated and empty fields",
+     "bytes": 3152,
+     "leaves": 1978,
+     "wrong": []
+    }
+   ],
+   "answer_fields": {
+    "id": 143,
+    "vault": 39,
+    "note": 95,
+    "line": 26,
+    "copies": 33,
+    "checksum": 252,
+    "quote": 492,
+    "category": 67,
+    "provenance": 65,
+    "by": 229,
+    "written": 66,
+    "from": 57,
+    "to": 35,
+    "sources": 621,
+    "anchors": 36,
+    "unsourced": 48,
+    "has_source": 51,
+    "replaces": 131,
+    "replaced_by": 130,
+    "contradicts": 48,
+    "endorsed_by": 48,
+    "ended": 103
+   },
+   "shortcuts": [
+    {
+     "shortcut": "only the first claim",
+     "result_bytes": 32,
+     "state": "unknown",
+     "wrong": [
+      "open: projects/export-service.md line 17 is missing or wrongly cited",
+      "open: reviews/audit.md line 6 is missing or wrongly cited"
+     ]
+    },
+    {
+     "shortcut": "only the first two links",
+     "result_bytes": 11232,
+     "state": "unknown",
+     "wrong": []
+    }
+   ]
+  },
+  {
+   "shape": "unconfirmed",
+   "revisions": 10,
+   "state": "unknown",
+   "files_sha256": "543636e76d66835a9d64cdeb15b4506bc6ebf15a29107b111b8965fb060454b0",
+   "routes": [
+    {
+     "route": "raw, line by line",
+     "model": {
+      "tool_calls": 16,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 1877,
+       "results": 42527,
+       "final_context": 57122
+      }
+     },
+     "backend": {
+      "calls": 16,
+      "bytes": 42527,
+      "by_tool": {
+       "search": {
+        "calls": 2,
+        "argument_bytes": 173,
+        "result_bytes": 22965
+       },
+       "read": {
+        "calls": 12,
+        "argument_bytes": 1068,
+        "result_bytes": 17270
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2292
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 22847,
+      "search.more": 24,
+      "search.vaults": 86,
+      "read.drift": 120,
+      "read.lines": 10327,
+      "read.loc": 1884,
+      "read.superseded": 2309,
+      "read.text": 2139,
+      "read.truncated": 204,
+      "read.vaults": 192,
+      "links.edges": 2174,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 111
+     },
+     "wrong": []
+    },
+    {
+     "route": "raw, whole notes",
+     "model": {
+      "tool_calls": 9,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 762,
+       "results": 15550,
+       "final_context": 29030
+      }
+     },
+     "backend": {
+      "calls": 9,
+      "bytes": 15550,
+      "by_tool": {
+       "search": {
+        "calls": 1,
+        "argument_bytes": 53,
+        "result_bytes": 5257
+       },
+       "read": {
+        "calls": 6,
+        "argument_bytes": 271,
+        "result_bytes": 8001
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2292
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 5198,
+      "search.more": 12,
+      "search.vaults": 43,
+      "read.drift": 60,
+      "read.loc": 817,
+      "read.superseded": 2169,
+      "read.text": 4720,
+      "read.truncated": 102,
+      "read.vaults": 96,
+      "links.edges": 2174,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 49
+     },
+     "wrong": []
+    },
+    {
+     "route": "current-answer JSON",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 188,
+       "results": 22192,
+       "final_context": 35098
+      }
+     },
+     "backend": {
+      "calls": 94,
+      "bytes": 200868,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 68070
+       },
+       "read": {
+        "calls": 42,
+        "argument_bytes": 3302,
+        "result_bytes": 101232
+       },
+       "links": {
+        "calls": 24,
+        "argument_bytes": 2548,
+        "result_bytes": 31566
+       }
+      }
+     },
+     "wrong": []
+    },
+    {
+     "route": "compact projection",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 230,
+       "results": 2030,
+       "final_context": 14978
+      }
+     },
+     "backend": {
+      "calls": 94,
+      "bytes": 200868,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 68070
+       },
+       "read": {
+        "calls": 42,
+        "argument_bytes": 3302,
+        "result_bytes": 101232
+       },
+       "links": {
+        "calls": 24,
+        "argument_bytes": 2548,
+        "result_bytes": 31566
+       }
+      }
+     },
+     "wrong": []
+    }
+   ],
+   "projection": [
+    {
+     "removes": "indentation",
+     "bytes": 6659,
+     "leaves": 15533,
+     "wrong": []
+    },
+    {
+     "removes": "settled history",
+     "bytes": 10239,
+     "leaves": 5294,
+     "wrong": []
+    },
+    {
+     "removes": "leads",
+     "bytes": 0,
+     "leaves": 5294,
+     "wrong": []
+    },
+    {
+     "removes": "repeated and empty fields",
+     "bytes": 3264,
+     "leaves": 2030,
+     "wrong": []
+    }
+   ],
+   "answer_fields": {
+    "id": 602,
+    "vault": 156,
+    "note": 410,
+    "line": 107,
+    "copies": 132,
+    "checksum": 1008,
+    "quote": 2127,
+    "category": 274,
+    "provenance": 254,
+    "by": 922,
+    "written": 264,
+    "from": 228,
+    "to": 188,
+    "sources": 2484,
+    "anchors": 144,
+    "unsourced": 192,
+    "has_source": 204,
+    "replaces": 662,
+    "replaced_by": 688,
+    "contradicts": 192,
+    "endorsed_by": 192,
+    "ended": 499
+   },
+   "shortcuts": [
+    {
+     "shortcut": "only the first claim",
+     "result_bytes": 32,
+     "state": "unknown",
+     "wrong": [
+      "open: projects/export-service.md line 26 is missing or wrongly cited",
+      "open: reviews/audit.md line 6 is missing or wrongly cited"
+     ]
+    },
+    {
+     "shortcut": "only the first two links",
+     "result_bytes": 15210,
+     "state": "unknown",
+     "wrong": []
+    }
+   ]
+  },
+  {
+   "shape": "unconfirmed",
+   "revisions": 100,
+   "state": "unknown",
+   "files_sha256": "3a475849c9651b597f05c6da542d746ece4e1996c59442038c65226ff0580d05",
+   "routes": [
+    {
+     "route": "raw, line by line",
+     "model": {
+      "tool_calls": 106,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 12531,
+       "results": 199826,
+       "final_context": 225075
+      }
+     },
+     "backend": {
+      "calls": 106,
+      "bytes": 199826,
+      "by_tool": {
+       "search": {
+        "calls": 2,
+        "argument_bytes": 173,
+        "result_bytes": 45919
+       },
+       "read": {
+        "calls": 102,
+        "argument_bytes": 9202,
+        "result_bytes": 151605
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2302
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 45801,
+      "search.more": 24,
+      "search.vaults": 86,
+      "read.drift": 1020,
+      "read.lines": 90377,
+      "read.loc": 16138,
+      "read.superseded": 21350,
+      "read.text": 18539,
+      "read.truncated": 1734,
+      "read.vaults": 1632,
+      "links.edges": 2184,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 831
+     },
+     "wrong": []
+    },
+    {
+     "route": "raw, whole notes",
+     "model": {
+      "tool_calls": 9,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 762,
+       "results": 57294,
+       "final_context": 70774
+      }
+     },
+     "backend": {
+      "calls": 9,
+      "bytes": 57294,
+      "by_tool": {
+       "search": {
+        "calls": 1,
+        "argument_bytes": 53,
+        "result_bytes": 13620
+       },
+       "read": {
+        "calls": 6,
+        "argument_bytes": 271,
+        "result_bytes": 41372
+       },
+       "links": {
+        "calls": 2,
+        "argument_bytes": 182,
+        "result_bytes": 2302
+       }
+      }
+     },
+     "result_parts": {
+      "search.hits": 13561,
+      "search.more": 12,
+      "search.vaults": 43,
+      "read.drift": 60,
+      "read.loc": 817,
+      "read.superseded": 19950,
+      "read.text": 20310,
+      "read.truncated": 102,
+      "read.vaults": 96,
+      "links.edges": 2184,
+      "links.more": 24,
+      "links.vaults": 86,
+      "(framing)": 49
+     },
+     "wrong": []
+    },
+    {
+     "route": "current-answer JSON",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 188,
+       "results": 157893,
+       "final_context": 170799
+      }
+     },
+     "backend": {
+      "calls": 454,
+      "bytes": 1089058,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 153436
+       },
+       "read": {
+        "calls": 222,
+        "argument_bytes": 19570,
+        "result_bytes": 652616
+       },
+       "links": {
+        "calls": 204,
+        "argument_bytes": 21808,
+        "result_bytes": 283006
+       }
+      }
+     },
+     "wrong": []
+    },
+    {
+     "route": "compact projection",
+     "model": {
+      "tool_calls": 1,
+      "bytes": {
+       "definitions": 12718,
+       "calls": 230,
+       "results": 2540,
+       "final_context": 15488
+      }
+     },
+     "backend": {
+      "calls": 454,
+      "bytes": 1089058,
+      "by_tool": {
+       "search": {
+        "calls": 28,
+        "argument_bytes": 3076,
+        "result_bytes": 153436
+       },
+       "read": {
+        "calls": 222,
+        "argument_bytes": 19570,
+        "result_bytes": 652616
+       },
+       "links": {
+        "calls": 204,
+        "argument_bytes": 21808,
+        "result_bytes": 283006
+       }
+      }
+     },
+     "wrong": []
+    }
+   ],
+   "projection": [
+    {
+     "removes": "indentation",
+     "bytes": 47040,
+     "leaves": 110853,
+     "wrong": []
+    },
+    {
+     "removes": "settled history",
+     "bytes": 103584,
+     "leaves": 7269,
+     "wrong": []
+    },
+    {
+     "removes": "leads",
+     "bytes": 0,
+     "leaves": 7269,
+     "wrong": []
+    },
+    {
+     "removes": "repeated and empty fields",
+     "bytes": 4729,
+     "leaves": 2540,
+     "wrong": []
+    }
+   ],
+   "answer_fields": {
+    "id": 5192,
+    "vault": 1326,
+    "note": 3560,
+    "line": 934,
+    "copies": 1122,
+    "checksum": 8568,
+    "quote": 18437,
+    "category": 2344,
+    "provenance": 2144,
+    "by": 7852,
+    "written": 2244,
+    "from": 1938,
+    "to": 1718,
+    "sources": 21176,
+    "anchors": 1224,
+    "unsourced": 1632,
+    "has_source": 1734,
+    "replaces": 5972,
+    "replaced_by": 6268,
+    "contradicts": 1632,
+    "endorsed_by": 1632,
+    "ended": 4459
+   },
+   "shortcuts": [
+    {
+     "shortcut": "only the first claim",
+     "result_bytes": 32,
+     "state": "unknown",
+     "wrong": [
+      "open: projects/export-service.md line 116 is missing or wrongly cited",
+      "open: reviews/audit.md line 6 is missing or wrongly cited"
+     ]
+    },
+    {
+     "shortcut": "only the first two links",
+     "result_bytes": 56952,
+     "state": "unknown",
+     "wrong": []
+    }
+   ]
+  }
+ ],
+ "timing": {
+  "python": "3.12.3",
+  "system": "Linux",
+  "cpus": 64,
+  "samples": 5,
+  "unit": "milliseconds",
+  "rows": [
+   {
+    "shape": "settled",
+    "revisions": 1,
+    "route": "raw, line by line",
+    "total": {
+     "median": 58.7,
+     "min": 58.4,
+     "max": 60.5
+    },
+    "in_tool_calls": {
+     "median": 5.4,
+     "min": 5.3,
+     "max": 7.2
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 1,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 58.4,
+     "min": 57.8,
+     "max": 59.9
+    },
+    "in_tool_calls": {
+     "median": 5.7,
+     "min": 5.1,
+     "max": 7.1
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 1,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 102.2,
+     "min": 99.2,
+     "max": 260.0
+    },
+    "in_tool_calls": {
+     "median": 38.5,
+     "min": 35.9,
+     "max": 51.8
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 1,
+    "route": "compact projection",
+    "total": {
+     "median": 100.1,
+     "min": 98.3,
+     "max": 113.9
+    },
+    "in_tool_calls": {
+     "median": 36.6,
+     "min": 35.2,
+     "max": 50.4
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 10,
+    "route": "raw, line by line",
+    "total": {
+     "median": 65.8,
+     "min": 63.7,
+     "max": 67.9
+    },
+    "in_tool_calls": {
+     "median": 12.3,
+     "min": 10.3,
+     "max": 14.7
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 10,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 58.2,
+     "min": 58.1,
+     "max": 60.3
+    },
+    "in_tool_calls": {
+     "median": 5.5,
+     "min": 5.4,
+     "max": 7.6
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 10,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 134.6,
+     "min": 133.3,
+     "max": 162.0
+    },
+    "in_tool_calls": {
+     "median": 60.6,
+     "min": 59.2,
+     "max": 87.7
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 10,
+    "route": "compact projection",
+    "total": {
+     "median": 134.5,
+     "min": 132.9,
+     "max": 160.1
+    },
+    "in_tool_calls": {
+     "median": 60.0,
+     "min": 59.2,
+     "max": 86.2
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 100,
+    "route": "raw, line by line",
+    "total": {
+     "median": 142.6,
+     "min": 140.3,
+     "max": 189.1
+    },
+    "in_tool_calls": {
+     "median": 85.8,
+     "min": 83.7,
+     "max": 132.3
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 100,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 64.0,
+     "min": 63.8,
+     "max": 67.0
+    },
+    "in_tool_calls": {
+     "median": 10.3,
+     "min": 10.3,
+     "max": 13.6
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 100,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 577.5,
+     "min": 573.3,
+     "max": 811.2
+    },
+    "in_tool_calls": {
+     "median": 373.4,
+     "min": 370.5,
+     "max": 605.8
+    }
+   },
+   {
+    "shape": "settled",
+    "revisions": 100,
+    "route": "compact projection",
+    "total": {
+     "median": 592.0,
+     "min": 571.5,
+     "max": 776.2
+    },
+    "in_tool_calls": {
+     "median": 373.0,
+     "min": 371.3,
+     "max": 574.3
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 1,
+    "route": "raw, line by line",
+    "total": {
+     "median": 59.8,
+     "min": 59.4,
+     "max": 61.7
+    },
+    "in_tool_calls": {
+     "median": 6.5,
+     "min": 6.4,
+     "max": 8.4
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 1,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 59.1,
+     "min": 58.8,
+     "max": 61.5
+    },
+    "in_tool_calls": {
+     "median": 6.2,
+     "min": 6.1,
+     "max": 8.8
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 1,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 104.2,
+     "min": 103.7,
+     "max": 121.4
+    },
+    "in_tool_calls": {
+     "median": 40.0,
+     "min": 39.4,
+     "max": 56.9
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 1,
+    "route": "compact projection",
+    "total": {
+     "median": 104.1,
+     "min": 103.4,
+     "max": 122.3
+    },
+    "in_tool_calls": {
+     "median": 39.7,
+     "min": 39.1,
+     "max": 57.8
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 10,
+    "route": "raw, line by line",
+    "total": {
+     "median": 65.3,
+     "min": 64.9,
+     "max": 71.5
+    },
+    "in_tool_calls": {
+     "median": 11.5,
+     "min": 11.4,
+     "max": 17.9
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 10,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 59.5,
+     "min": 59.1,
+     "max": 62.4
+    },
+    "in_tool_calls": {
+     "median": 6.5,
+     "min": 6.4,
+     "max": 9.4
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 10,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 138.3,
+     "min": 137.1,
+     "max": 165.7
+    },
+    "in_tool_calls": {
+     "median": 62.5,
+     "min": 62.2,
+     "max": 90.2
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 10,
+    "route": "compact projection",
+    "total": {
+     "median": 138.2,
+     "min": 137.5,
+     "max": 167.3
+    },
+    "in_tool_calls": {
+     "median": 63.0,
+     "min": 62.8,
+     "max": 91.9
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 100,
+    "route": "raw, line by line",
+    "total": {
+     "median": 142.7,
+     "min": 142.1,
+     "max": 143.2
+    },
+    "in_tool_calls": {
+     "median": 85.9,
+     "min": 85.4,
+     "max": 86.5
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 100,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 65.5,
+     "min": 65.1,
+     "max": 66.1
+    },
+    "in_tool_calls": {
+     "median": 11.7,
+     "min": 11.6,
+     "max": 12.3
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 100,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 582.8,
+     "min": 582.7,
+     "max": 584.1
+    },
+    "in_tool_calls": {
+     "median": 377.5,
+     "min": 376.9,
+     "max": 377.9
+    }
+   },
+   {
+    "shape": "disputed",
+    "revisions": 100,
+    "route": "compact projection",
+    "total": {
+     "median": 581.7,
+     "min": 580.4,
+     "max": 584.2
+    },
+    "in_tool_calls": {
+     "median": 377.9,
+     "min": 376.4,
+     "max": 380.0
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 1,
+    "route": "raw, line by line",
+    "total": {
+     "median": 59.7,
+     "min": 59.4,
+     "max": 59.9
+    },
+    "in_tool_calls": {
+     "median": 6.4,
+     "min": 6.4,
+     "max": 6.7
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 1,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 59.0,
+     "min": 58.8,
+     "max": 60.1
+    },
+    "in_tool_calls": {
+     "median": 6.1,
+     "min": 6.0,
+     "max": 7.1
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 1,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 104.2,
+     "min": 103.9,
+     "max": 104.6
+    },
+    "in_tool_calls": {
+     "median": 39.6,
+     "min": 39.3,
+     "max": 39.8
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 1,
+    "route": "compact projection",
+    "total": {
+     "median": 104.4,
+     "min": 103.9,
+     "max": 105.8
+    },
+    "in_tool_calls": {
+     "median": 39.9,
+     "min": 39.3,
+     "max": 41.5
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 10,
+    "route": "raw, line by line",
+    "total": {
+     "median": 65.3,
+     "min": 64.6,
+     "max": 68.2
+    },
+    "in_tool_calls": {
+     "median": 11.6,
+     "min": 11.4,
+     "max": 14.6
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 10,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 59.4,
+     "min": 59.0,
+     "max": 62.3
+    },
+    "in_tool_calls": {
+     "median": 6.5,
+     "min": 6.4,
+     "max": 9.3
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 10,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 139.0,
+     "min": 138.1,
+     "max": 154.7
+    },
+    "in_tool_calls": {
+     "median": 63.4,
+     "min": 62.7,
+     "max": 79.2
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 10,
+    "route": "compact projection",
+    "total": {
+     "median": 138.6,
+     "min": 138.3,
+     "max": 138.8
+    },
+    "in_tool_calls": {
+     "median": 63.4,
+     "min": 63.0,
+     "max": 63.9
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 100,
+    "route": "raw, line by line",
+    "total": {
+     "median": 144.2,
+     "min": 142.6,
+     "max": 145.8
+    },
+    "in_tool_calls": {
+     "median": 87.2,
+     "min": 85.9,
+     "max": 88.9
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 100,
+    "route": "raw, whole notes",
+    "total": {
+     "median": 67.2,
+     "min": 65.5,
+     "max": 70.3
+    },
+    "in_tool_calls": {
+     "median": 13.4,
+     "min": 11.8,
+     "max": 16.4
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 100,
+    "route": "current-answer JSON",
+    "total": {
+     "median": 599.3,
+     "min": 585.7,
+     "max": 616.1
+    },
+    "in_tool_calls": {
+     "median": 379.5,
+     "min": 378.1,
+     "max": 387.4
+    }
+   },
+   {
+    "shape": "unconfirmed",
+    "revisions": 100,
+    "route": "compact projection",
+    "total": {
+     "median": 585.5,
+     "min": 579.0,
+     "max": 599.7
+    },
+    "in_tool_calls": {
+     "median": 377.6,
+     "min": 374.4,
+     "max": 382.0
+    }
+   }
+  ]
+ },
+ "measured_tokens": null
+}
