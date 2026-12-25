@@ -17,7 +17,8 @@ approved setting. Read aloud at both visits.
 > categories on paper for our investment decision, including your response to
 > a hypothetical price and pilot request? Only the study operator sees
 > individual marks. No recordings, identifying details or quotes. Skip any question
-> or stop at any time. Keep your slip. To withdraw, tell me during a session
+> or stop at any time. If you stop, I'll keep earlier marks unless you also
+> withdraw. Keep your slip. To withdraw, tell me during a session
 > or put just your code in the marked box by the cutoff on the slip. On day
 > 30 I'll destroy the rows and keep only an anonymous decision summary for
 > internal use. Do you agree?
@@ -54,6 +55,9 @@ minutes per task. Start each clock at the prompt. Allow local
 demonstration within time, **help** for any hint or rescue, **fail** for other
 incomplete attempts, **skip** for a declined task. After scoring, supply the
 reference command if needed so one obstacle doesn't prevent the next task.
+If someone stops early, mark the remaining tasks and unanswered pilot request
+for that visit as skipped unless they withdraw. A skip or miss gives no
+evidence of what went wrong, so neither counts as an observed obstacle.
 Mark one observed cause for the first obstacle (finding a command, using a
 flag, interpreting output, other or unclear). Use fictional inputs throughout.
 

@@ -80,8 +80,8 @@ Credit no hypothetical sales.
   inspection, then an observed independent pass at the week visit. Count each
   person once. Setup friction is reported separately. This measures prompted
   repeat use. Track any reported spontaneous use separately.
-- **Commitment** requires a hosted repeat user who accepted the specific $20/month
-  pilot step in the script. Count a qualified yes once. Praise, general interest,
+- **Commitment** requires a hosted repeat user who accepted the pilot at $20
+  per person per month. Count a qualified yes once. Praise, general interest,
   a missing answer or an unobserved return earns no credit.
 
 Apply the first matching row. The $400 cap limits downside, five repeats require

@@ -11,7 +11,7 @@ Study build ___ · USD/hour fixed on day 1 ___
 | --- | --- |
 | Complete cohort (five retained in each segment) | |
 | At least five repeat users overall | |
-| At least three qualifying hosted commitments at $20/month | |
+| At least three qualifying hosted commitments at $20 per person per month | |
 
 | Next month | Hours × rate | Infrastructure + other cash | Total USD |
 | --- | --- | --- | --- |
