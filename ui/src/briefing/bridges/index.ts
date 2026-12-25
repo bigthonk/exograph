@@ -1,4 +1,4 @@
-import type { GraphEdge, NoteLoc, ObsLine } from '../../api/generated';
+import type { GraphEdge, Link, NoteLoc, ObsLine } from '../../api/generated';
 import { topFolder } from '../scope';
 import { isDay } from '../time';
 
@@ -17,6 +17,8 @@ export interface BridgeInput {
   /** The viewer's current allowlist, including readable source notes. */
   visible: readonly BridgeNote[];
   edges: readonly GraphEdge[];
+  /** Supplemental note relations, including endorsements and replacements absent from graph. */
+  links?: readonly Link[];
 }
 
 type Endpoint = Pick<BridgeNote, 'loc' | 'title' | 'provenance'> & { written: string };
@@ -61,7 +63,7 @@ interface Vertex {
   labels: Set<string>;
 }
 
-function graph({ visible, edges }: BridgeInput) {
+function graph({ visible, edges, links = [] }: BridgeInput) {
   const notes = visible.filter((note) => !note.template && !note.cut && !note.loc.cut);
   const imports = new Map<string, string>();
   for (const { loc, origin } of notes) {
@@ -89,6 +91,16 @@ function graph({ visible, edges }: BridgeInput) {
       neighbours: new Set(),
       out: new Map(),
     });
+  }
+  // Supplemental relations count towards degree and suppress direct pairs.
+  // Only graph edges can contribute to a returned path.
+  for (const { kind, from, to } of links) {
+    if (kind !== 'relation' || !('note' in from) || !('note' in to) || from.cut || to.cut) continue;
+    const a = nodes.get(key(from));
+    const b = nodes.get(key(to));
+    if (!a || !b || a.origin === b.origin) continue;
+    a.peers.add(b.origin);
+    b.peers.add(a.origin);
   }
   for (const edge of edges) {
     const { vault, note } = edge.to;
@@ -173,7 +185,7 @@ const day = 86_400_000;
 export function rankBridges(input: BridgeInput): BridgeResult {
   if (
     input.visible.length > LIMITS.notes ||
-    input.edges.length > LIMITS.edges ||
+    input.edges.length + (input.links?.length ?? 0) > LIMITS.edges ||
     input.visible.some((note) => (note.concepts?.length ?? 0) > LIMITS.concepts)
   ) {
     return { status: 'over-budget', bridges: [] };
@@ -235,9 +247,12 @@ export function rankBridges(input: BridgeInput): BridgeResult {
     });
   }
 
+  const compare = (a: string, b: string) => (a === b ? 0 : a < b ? -1 : 1);
   matches.sort(
     (a, b) =>
-      b.bridge.score.total - a.bridge.score.total || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1),
+      b.bridge.score.total - a.bridge.score.total ||
+      compare(a.bridge.older.written, b.bridge.older.written) ||
+      compare(a.id, b.id),
   );
   const bridges: Bridge[] = [];
   for (const { source, bridge } of matches) {

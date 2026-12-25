@@ -32,11 +32,16 @@ note, keyed by vault and path. Choose a representative observation and use its
 locator, provenance and stamp from detailed reads, along with the note title.
 For a readable source with no observation, use its locator, null provenance
 and no stamp. An undated note can only be an intermediate.
-Pass the same viewer's graph edges. Edges to absent notes never establish visibility. Rebuild the inputs after permissions or
+Pass the same viewer's graph edges. The graph omits `supersedes` and
+`endorses`. Include the viewer's `links` results for note relations in both
+directions as `links` to suppress those pairs too. Supplemental links affect
+neighbour counts and direct exclusions only.
+Edges to absent notes never establish visibility. Rebuild the inputs after permissions or
 identity change. There is no access check here beyond this allowlist.
 
 Only use complete snapshots for claims about coverage. Missing edges can hide
-a direct relationship or make a hub look specific. Templates and stable import
+a direct relationship or make a hub look specific.
+Cut and template notes are excluded even from degree counts. Templates and stable import
 identities are optional caller annotations. Without them, identical checksums
 collapse repeats but edited imports and unmarked templates may slip through.
 Concepts are optional subject labels supplied locally. Titles and raw prose
@@ -57,7 +62,8 @@ selected passage is always inferred.
 - Skip cut notes, templates, the focus and direct neighbours in either direction.
   Ignore repository anchors. A cut edge with intact endpoints counts towards
   degree and direct links only. Count neighbours by original across imports
-  and keep one result per original. Break score ties by vault and path.
+  and keep one result per original. Break score ties by earliest recording,
+  then vault and path.
 - Give a shared citation 6 points and a directed two-hop chain 4. Keep only
   the strongest path. Subtract one point for each extra neighbour of the
   intermediate beyond two. Ignore intermediates above three neighbours and
@@ -66,7 +72,7 @@ selected passage is always inferred.
   over 80 UTF-16 units. A rare label occurs on at most a fifth of originals
   (threshold rounded down and clamped to 2–8). With no path require two rare
   labels. Return only positive scores.
-- Above 2,000 notes, 20,000 edges or 16 labels per note, return `over-budget`
+- Above 2,000 notes, 20,000 graph edges and links combined or 16 labels per note, return `over-budget`
   with no suggestions. A missing, cut, template or undated focus gives `no-focus`.
   Build adjacency once, visit each qualifying intermediate's edges once,
   and sort candidates. For bounded fields this takes O(E + N log N) time and
@@ -81,6 +87,7 @@ The first case adapts the Tickets → Seating → Capacity question in
 In the original evaluation Capacity is an unstamped source. It can only be an
 intermediate, so the unmodified dates yield no suggestion. The test checks that
 case and also supplies a synthetic stamp for Capacity to exercise ranking.
-The last checks the exact top three against a fixed synthetic answer, then
+The 1,000-note case checks the exact top three against a fixed synthetic answer, then
 prints median and p95 over 25 warm runs, excluding data loading and rendering.
-This measures the fixture only. It cannot estimate relevance in a real vault.
+The last case times one dense snapshot at all three input limits.
+These measurements cover the fixtures only. They cannot estimate relevance in a real vault.

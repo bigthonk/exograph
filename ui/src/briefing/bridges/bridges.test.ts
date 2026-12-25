@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import type { GraphEdge } from '../../api/generated';
+import type { GraphEdge, Link } from '../../api/generated';
 import { LIMITS, rankBridges, type BridgeNote } from './index';
 
 function note(path: string, fields: Partial<BridgeNote> = {}): BridgeNote {
@@ -222,6 +222,49 @@ it('ignores long labels, labels shared by nine originals and label-only hubs', (
   ).toEqual([]);
 });
 
+it('suppresses direct replacements and endorsements omitted by the graph', () => {
+  const input = { focus: current.loc, visible: [current, match, source], edges: citations };
+  const replaces: Link = {
+    kind: 'relation',
+    name: 'supersedes',
+    from: current.loc,
+    to: match.loc,
+    depth: 1,
+  };
+  const endorses: Link = { ...replaces, name: 'endorses', from: match.loc, to: current.loc };
+  for (const pointer of [replaces, endorses]) {
+    expect(rankBridges({ ...input, links: [pointer] }).bridges).toEqual([]);
+  }
+  expect(rankBridges({ ...input, links: [{ ...replaces, to: seats.loc }] })).toEqual(
+    rankBridges(input),
+  );
+  expect(rankBridges({ ...input, links: Array<Link>(LIMITS.edges).fill(replaces) }).status).toBe(
+    'over-budget',
+  );
+});
+
+it('prefers the oldest recording when imports have equal support', () => {
+  const copy = note('a/copy.md', {
+    origin: match.loc.checksum,
+    written: '2026-11-30',
+    concepts: labels,
+  });
+  expect(rank([match, copy]).map((b) => b.older.loc)).toEqual([match.loc]);
+});
+
+it('prefers a citation over parallel relations and sorts those by name', () => {
+  const mentions = link(current, source);
+  const edges = [mentions, ...citations];
+  for (const order of [edges, [...edges].reverse()]) {
+    expect(rank([source, match], order)[0]?.established?.edges).toEqual(citations);
+  }
+  const earlier = { ...link(current, seats), name: 'depends' };
+  const parallel = [...chain, earlier];
+  for (const order of [parallel, [...parallel].reverse()]) {
+    expect(rank([seats, hall], order)[0]?.established?.edges[0]).toEqual(earlier);
+  }
+});
+
 it('requires a previous recording in another project or at least 90 days earlier', () => {
   const recent = { ...match, written: '2026-11-30' };
   expect(rank([recent])).toEqual([]);
@@ -293,4 +336,21 @@ it('measures top-three quality and latency on a thousand visible notes', () => {
     samples[12],
     samples[23],
   );
+});
+
+it('measures one dense snapshot at the note, label and edge limits', () => {
+  const concepts = Array.from({ length: LIMITS.concepts }, (_, i) => `subject ${i}`);
+  const visible = Array.from({ length: LIMITS.notes }, (_, i) => note(`n${i}`, { concepts }));
+  const edges = Array.from({ length: LIMITS.edges }, (_, i) => {
+    const from = visible[i % visible.length];
+    const to = visible[(i + 1 + Math.floor(i / visible.length)) % visible.length];
+    if (!from || !to) throw new Error('Missing fixture node');
+    return link(from, to);
+  });
+  const focus = { ...current, loc: note('n0').loc };
+  visible[0] = { ...focus, concepts };
+  const start = performance.now();
+  const result = rankBridges({ focus: focus.loc, visible, edges });
+  console.info('Dense snapshot, ms', performance.now() - start);
+  expect(result).toEqual({ status: 'ranked', bridges: [] });
 });
