@@ -105,36 +105,39 @@ function between(a: Point & { r: number }, b: Point & { r: number }, bow: number
 
 export class TrailPainter {
   private readonly log = new Map<string, number[]>();
-  /** By step, whether each place shown took a pulse or came over the region's limit. */
-  private admitted = new Map<string, Map<string, boolean>>();
+  /** By step, when the ring of each place shown opens after it; null over the limit. */
+  private admitted = new Map<string, Map<string, number | null>>();
 
   /**
-   * Whether `place` may pulse for this step, from `at` for `lasts`: decided once, when it
-   * first shows. A ring at the end of a stroke counts for when the stroke arrives, so no
-   * second has more than PULSES_PER_SECOND of them, whatever order they were decided in.
+   * How long after the step the ring of `place` opens, or null when it does not: decided
+   * once, when the place first shows. `wait` is for the end of a stroke, which counts for
+   * when the stroke arrives, so no second has more than PULSES_PER_SECOND rings, whatever
+   * order they were decided in.
    */
-  private pulses(
-    step: string,
+  private opening(
+    step: TrailStep,
     place: FiringPlace,
     now: number,
-    at: number,
+    wait: number | 'by rank',
     lasts: number,
-  ): boolean {
-    const mine = this.admitted.get(step) ?? new Map<string, boolean>();
-    this.admitted.set(step, mine);
+  ): number | null {
+    const mine = this.admitted.get(step.id) ?? new Map<string, number | null>();
+    this.admitted.set(step.id, mine);
     const key = placeKey(place);
     const known = mine.get(key);
     if (known !== undefined) return known;
+    const before = [...mine.values()].filter((opens) => opens !== null).length;
+    const after = wait === 'by rank' ? before * RANK_MS : wait;
     // It came onto the map after its ring would have closed: it takes no pulse.
-    if (at + lasts <= now) return false;
+    if (step.at + after + lasts <= now) return null;
     const region = regionOf(place);
     const kept = (this.log.get(region) ?? []).filter((t) => now - t < 1000);
-    const opens = Math.max(now, at);
+    const opens = Math.max(now, step.at + after);
     const free = kept.filter((t) => Math.abs(opens - t) < 1000).length < PULSES_PER_SECOND;
     if (free) kept.push(opens);
     this.log.set(region, kept);
-    mine.set(key, free);
-    return free;
+    mine.set(key, free ? after : null);
+    return free ? after : null;
   }
 
   frame(steps: readonly TrailStep[], now: number, view: View): Frame {
@@ -144,7 +147,7 @@ export class TrailPainter {
       const { kind } = step.pulse;
       const joins = kind === 'traverse' || kind === 'evidence';
       const last = view.still && !joins ? STILL_MS : TIMING[kind].last;
-      const late = view.still || kind !== 'hit' ? 0 : (step.pulse.places.length - 1) * RANK_MS;
+      const late = view.still || kind !== 'hit' ? 0 : step.pulse.places.length * RANK_MS;
       if (now - step.at >= last + late) continue;
       active = true;
       this.draw(step, now, view, marks);
@@ -172,7 +175,6 @@ export class TrailPainter {
       marks.push({ key, kind, shape: 'stub', x, y, r, why, opacity: this.fade(step, now, still) });
     };
 
-    let rank = 0;
     for (const place of places) {
       const key = placeKey(place);
       // `links` lists the note it started from among the places it touched.
@@ -191,15 +193,14 @@ export class TrailPainter {
       // Past the number of strokes a place is left to the text: a ring alone would say that
       // it was reached without a link.
       if (joined && strokes >= MAX_STROKES) continue;
-      const wait = still ? 0 : joined ? draw : kind === 'hit' ? rank * RANK_MS : 0;
+      const wait = still ? 0 : joined ? draw : kind === 'hit' ? 'by rank' : 0;
       const lasts = still ? STILL_MS : joins ? ARRIVAL_MS : last;
-      const pulsing = this.pulses(step.id, place, now, step.at + wait, lasts);
-      if (pulsing) rank += 1;
+      const opens = this.opening(step, place, now, wait, lasts);
       const age = now - step.at;
       if (joined) {
         strokes += 1;
         // Over the region's limit, a stroke is whole at once and nothing moves.
-        const t = still || !pulsing ? 1 : ease(clamp(age / draw));
+        const t = still || opens === null ? 1 : ease(clamp(age / draw));
         const curve = between(origin, at, kind === 'evidence' ? 0.2 : 0.1, t);
         marks.push({
           key: `${step.id}/${key}/stroke`,
@@ -210,8 +211,8 @@ export class TrailPainter {
           opacity: this.fade(step, now, still),
         });
       }
-      if (!pulsing) continue;
-      const ring = this.ring(kind, at, age - wait, still, lasts);
+      if (opens === null) continue;
+      const ring = this.ring(kind, at, age - opens, still, lasts);
       if (ring) marks.push({ key: `${step.id}/${key}/ring`, kind, shape: 'ring', ...ring });
     }
   }

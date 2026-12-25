@@ -4,6 +4,8 @@
 //
 // The one call it can make is the evidence lookup useLiveFiring makes (live/evidence.ts):
 // `links` for the new lines of a live write, as the viewer, kept for its replay.
+// The stream publishes no such lookup, live or replayed (live/useLiveTrace.ts), so none is
+// a step here.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 

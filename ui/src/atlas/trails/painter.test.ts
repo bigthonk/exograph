@@ -108,6 +108,15 @@ describe('timing', () => {
     expect(marksAt([stepOf(SEARCH)], 200)).toHaveLength(2);
   });
 
+  it('does not start a hit again when one of a better rank comes onto the map', () => {
+    const painter = new TrailPainter();
+    const steps = [stepOf(SEARCH)];
+    const alone = painter.frame(steps, 10, { ...VIEW, project: without(FROST.note, 'missing') });
+    expect(alone.marks).toMatchObject([{ x: 90, y: 230 }]);
+    const seeds = painter.frame(steps, 40, VIEW).marks.filter((m) => m.key.includes(SEEDS.note));
+    expect(seeds).toMatchObject([{ x: 90, y: 230 }]);
+  });
+
   it('follows the camera without starting again or pulsing again', () => {
     const painter = new TrailPainter();
     const steps = [stepOf(READ)];
