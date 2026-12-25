@@ -254,6 +254,17 @@ describe('the pulses of a region', () => {
     expect(rest).toEqual([]);
   });
 
+  it('are not used up by places that come onto the map after their ring', () => {
+    const painter = new TrailPainter();
+    const steps = ['a', 'b', 'c'].map((id) => stepOf(LINKS, 0, id));
+    painter.frame(steps, 0, { ...VIEW, project: without(BEDS.note, 'missing') });
+    expect(shapes(painter.frame(steps, 2000, VIEW).marks)).toEqual(
+      Array(3).fill('traverse stroke'),
+    );
+    const read = [...steps, stepOf(READ, 2100, 'read')];
+    expect(shapes(painter.frame(read, 2200, VIEW).marks)).toContain('read ring');
+  });
+
   it('do not start again when the same place is seen at a later frame', () => {
     const painter = new TrailPainter();
     const steps = burst(4);

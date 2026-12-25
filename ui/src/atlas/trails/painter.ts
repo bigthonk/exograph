@@ -109,20 +109,29 @@ export class TrailPainter {
   private admitted = new Map<string, Map<string, boolean>>();
 
   /**
-   * Whether `place` may pulse for this step, at `at`: decided once, when it first shows. A
-   * ring at the end of a stroke counts for when the stroke arrives, so no second has more
-   * than PULSES_PER_SECOND of them, whatever order they were decided in.
+   * Whether `place` may pulse for this step, from `at` for `lasts`: decided once, when it
+   * first shows. A ring at the end of a stroke counts for when the stroke arrives, so no
+   * second has more than PULSES_PER_SECOND of them, whatever order they were decided in.
    */
-  private pulses(step: string, place: FiringPlace, now: number, at: number): boolean {
+  private pulses(
+    step: string,
+    place: FiringPlace,
+    now: number,
+    at: number,
+    lasts: number,
+  ): boolean {
     const mine = this.admitted.get(step) ?? new Map<string, boolean>();
     this.admitted.set(step, mine);
     const key = placeKey(place);
     const known = mine.get(key);
     if (known !== undefined) return known;
+    // It came onto the map after its ring would have closed: it takes no pulse.
+    if (at + lasts <= now) return false;
     const region = regionOf(place);
     const kept = (this.log.get(region) ?? []).filter((t) => now - t < 1000);
-    const free = kept.filter((t) => Math.abs(at - t) < 1000).length < PULSES_PER_SECOND;
-    if (free) kept.push(at);
+    const opens = Math.max(now, at);
+    const free = kept.filter((t) => Math.abs(opens - t) < 1000).length < PULSES_PER_SECOND;
+    if (free) kept.push(opens);
     this.log.set(region, kept);
     mine.set(key, free);
     return free;
@@ -183,7 +192,8 @@ export class TrailPainter {
       // it was reached without a link.
       if (joined && strokes >= MAX_STROKES) continue;
       const wait = still ? 0 : joined ? draw : kind === 'hit' ? rank * RANK_MS : 0;
-      const pulsing = this.pulses(step.id, place, now, Math.max(now, step.at + wait));
+      const lasts = still ? STILL_MS : joins ? ARRIVAL_MS : last;
+      const pulsing = this.pulses(step.id, place, now, step.at + wait, lasts);
       if (pulsing) rank += 1;
       const age = now - step.at;
       if (joined) {
@@ -201,7 +211,7 @@ export class TrailPainter {
         });
       }
       if (!pulsing) continue;
-      const ring = this.ring(kind, at, age - wait, still, joins ? ARRIVAL_MS : last);
+      const ring = this.ring(kind, at, age - wait, still, lasts);
       if (ring) marks.push({ key: `${step.id}/${key}/ring`, kind, shape: 'ring', ...ring });
     }
   }
@@ -219,8 +229,8 @@ export class TrailPainter {
     still: boolean,
     last: number,
   ) {
-    if (still) return age < STILL_MS ? { x, y, r: r + 5, sweep: 1, opacity: 1 } : null;
     if (age < 0 || age >= last) return null;
+    if (still) return { x, y, r: r + 5, sweep: 1, opacity: 1 };
     const end = clamp((last - age) / FADE_MS);
     // A read is drawn round its note once and stays. A refusal does not move.
     if (kind === 'read') {

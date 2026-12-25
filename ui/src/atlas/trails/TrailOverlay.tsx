@@ -27,8 +27,8 @@ const path = ({ from, bend, to }: Curve) =>
 
 /** A ring, clockwise from its top, as far as `sweep`. */
 function ring(x: number, y: number, r: number, sweep: number) {
-  // An arc cannot close on its own start, so a whole ring is two halves.
-  if (sweep >= 1) {
+  // An arc whose ends round to one point is not drawn, so a ring all but whole is two halves.
+  if (sweep > 0.99) {
     return `M${n(x)} ${n(y - r)}A${n(r)} ${n(r)} 0 0 1 ${n(x)} ${n(y + r)}A${n(r)} ${n(r)} 0 0 1 ${n(x)} ${n(y - r)}`;
   }
   const angle = sweep * Math.PI * 2;
@@ -62,7 +62,8 @@ function shapeOf(mark: Mark): string {
 
 function MarkShape({ mark }: { mark: Mark }) {
   const d = shapeOf(mark);
-  const dash = mark.shape === 'stub' && mark.why === 'missing' ? '2 3' : DASH[mark.kind];
+  const dash =
+    mark.shape === 'stub' ? (mark.why === 'missing' ? '2 3' : undefined) : DASH[mark.kind];
   return (
     <g
       className={TONE[mark.kind]}

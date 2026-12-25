@@ -262,6 +262,19 @@ describe('the overlay', () => {
     expect(hand.waiting()).toBe(0);
   });
 
+  it('draws a ring that is all but whole, and the bar of a refused end solid', () => {
+    const refused: Project = (place) =>
+      place.note === FROST.note ? { state: 'refused' } : projectOnMap()(place);
+    const { pass, show } = overlay([stepOf(READ, 1000)]);
+    pass(494);
+    // Two halves: one arc would end on the point it starts from.
+    const path = (at: string) => screen.getByTestId('trail-overlay').querySelector(at);
+    expect(path('path')?.getAttribute('d')?.match(/A/g)).toHaveLength(2);
+    show([evidenceOf([{ vault: TEAM, note: FROST.note }], 1494)], refused);
+    pass(100);
+    expect(path('[data-why="refused"] path:last-of-type')).not.toHaveAttribute('stroke-dasharray');
+  });
+
   it('tells the kinds apart without colour, and stays out of the way', () => {
     const { pass } = overlay([
       stepOf(SEARCH, 1000, 'a'),
