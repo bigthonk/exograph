@@ -153,6 +153,8 @@ test('early access links back to the homepage from disk', async t => {
   const page = await browser.newPage({ offline: true, javaScriptEnabled: false, reducedMotion: 'reduce' });
   t.after(() => page.close());
   await page.goto(pathToFileURL(join(out, 'early-access/index.html')).href);
+  const links = await page.locator('a[href^="../"]').evaluateAll(all => all.map(a => a.getAttribute('href')));
+  assert.deepEqual(links, ['../index.html', '../index.html#data', '../index.html#install', '../index.html#install']);
   await page.getByRole('link', { name: 'Install Exograph' }).press('Enter');
   await expect(page.locator('#install h2')).toBeInViewport();
 });

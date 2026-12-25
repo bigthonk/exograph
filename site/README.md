@@ -77,7 +77,10 @@ node --test site/launch-hero/*.test.mjs site/atlas/*.test.mjs site/start/*.test.
 
 The design tests load public assets from the export and the unpublished specimen from source.
 For the portable binary check, follow the [quickstart test](start/README.md#reproduce-the-checks).
-Keep the [still](launch-hero/README.md) until media approval. Before collecting
+A merge to main publishes the site. Before merging, [capture the Atlas assets](atlas/README.md#check-from-the-repository-root)
+and complete the [privacy check](../scripts/launch-privacy/README.md) with a private word list
+and human review of the screenshots, icon and [still](launch-hero/README.md).
+Keep video out until approved. Before collecting
 any requests, the owner must [approve the destination and test deletion](early-access/README.md#before-it-opens).
 
 ## Checks
