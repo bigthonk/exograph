@@ -33,6 +33,10 @@ export function useArrival(resonance: Resonance, before?: Resonance): Arrival {
   let { arrival } = state;
   if (state.given !== resonance) {
     let { base } = state;
+    // A past day shows no news, and neither does a claim that lost what reinforced it.
+    if (resonance.asOf !== undefined || !resonance.reinforced) {
+      arrival = { ...arrival, playing: false };
+    }
     if (base && lineKey(base.claim) !== lineKey(resonance.claim)) {
       base = undefined;
       arrival = NONE;
@@ -41,7 +45,13 @@ export function useArrival(resonance: Resonance, before?: Resonance): Arrival {
       const fresh = base ? arrivals(base, resonance) : [];
       if (fresh.length > 0) {
         arrival = arrival.playing
-          ? { ...arrival, origins: [...arrival.origins, ...fresh] }
+          ? {
+              ...arrival,
+              origins: [
+                ...arrival.origins.filter((o) => !fresh.some((f) => f.key === o.key)),
+                ...fresh,
+              ],
+            }
           : { id: arrival.id + 1, origins: fresh, playing: true };
       }
       base = resonance;

@@ -27,7 +27,8 @@ export function ResonanceMark({
   const rings = reinforced ? Math.min(origins.length, MOST_RINGS) : 0;
   const playing = reinforced && (arrival?.playing ?? false);
   // New rings are heavier for as long as the ink moves, which also shows without motion.
-  const fresh = playing ? (arrival?.origins.length ?? 0) : 0;
+  const came = new Set(playing ? arrival?.origins.map(({ key }) => key) : []);
+  const fresh = origins.filter(({ key }) => came.has(key)).length;
   return (
     <svg
       width={size}

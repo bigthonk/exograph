@@ -21,7 +21,7 @@ import type {
 import {
   currentDay,
   isSource,
-  rawLine,
+  textByLine,
   standing,
   worstDrift,
   type DriftState,
@@ -180,10 +180,11 @@ function holdNotes(reads: readonly ReadResult[]): Map<string, HeldNote> {
     }
     // The server names no span for a note it gave whole (contract 3.2).
     if (read.loc.lines === undefined && !read.truncated && !read.cut) note.whole = true;
+    const text = textByLine(read);
     for (const line of read.lines ?? []) {
       // Equal lines share an id, and a pointer to it means each of them (contract 4.4).
       if (line.loc.line_id !== undefined && !note.lines.has(line.loc.line_id)) {
-        note.lines.set(line.loc.line_id, { line, raw: rawLine(read, line) });
+        note.lines.set(line.loc.line_id, { line, raw: text.get(line.loc.lines?.[0] ?? 0) });
       }
     }
   }
@@ -282,7 +283,7 @@ function groupOrigins(found: Trace['ends']): Origin[] {
       places: [...places.values()],
       versions: [...new Set(versions)].sort(),
       ...(drift ? { drift } : {}),
-      paths: items.map(({ path }) => path),
+      paths: [...new Map(items.map(({ path }) => [path.map(lineKey).join(), path])).values()],
     };
   });
 }
@@ -327,11 +328,15 @@ export function classify(input: ResonanceInput): Resonance {
     else out.set(key, [link]);
     const to = lineOf(link.to);
     if (link.kind !== 'relation' || !to || lineKey(to) !== claimKey || key === claimKey) continue;
-    if (link.name === 'contradicts' || link.name === 'endorses') {
+    if (link.name === 'contradicts' || (link.name === 'endorses' && !roles.has(key))) {
       roles.set(key, { at: from, loc: link.from as NoteLoc, role: link.name });
     }
   }
   const contradicts = (at: LineId) => roles.get(lineKey(at))?.role === 'contradicts';
+
+  /** Why nothing is carried through a line. */
+  const stops = (at: LineId): GapReason | undefined =>
+    lapse(at) !== undefined ? 'not-current' : contradicts(at) ? 'contradicts' : undefined;
 
   /** The one line a citation of a derived note means, or why there is none. */
   const target = (at: LineId, loc: NoteLoc): LineId | Gap => {
@@ -392,7 +397,10 @@ export function classify(input: ResonanceInput): Resonance {
       } else if (lineKey(found) === claimKey) reasons.add('circular');
       else step.next.push(found);
     }
-    step.gaps.push(...[...reasons].map((reason) => ({ reason, at })));
+    step.gaps.push(...[...reasons].sort().map((reason) => ({ reason, at })));
+    // The same answers in another order make the same list.
+    step.ends.sort((a, b) => compare(JSON.stringify(a.to), JSON.stringify(b.to)));
+    step.next.sort((a, b) => compare(lineKey(a), lineKey(b)));
     return step;
   };
 
@@ -408,8 +416,8 @@ export function classify(input: ResonanceInput): Resonance {
       found.gaps.push(...step.gaps);
       const follow: string[] = [];
       for (const to of step.next) {
-        if (contradicts(to)) found.gaps.push({ reason: 'contradicts', at });
-        else if (lapse(to) !== undefined) found.gaps.push({ reason: 'not-current', at });
+        const reason = stops(to);
+        if (reason) found.gaps.push({ reason, at });
         else {
           follow.push(lineKey(to));
           if (!paths.has(lineKey(to))) paths.set(lineKey(to), [...path, to]);
@@ -424,10 +432,16 @@ export function classify(input: ResonanceInput): Resonance {
   };
 
   const own = stepFrom(claim);
+  const ownGaps = [...own.gaps];
   for (const at of own.next) {
+    const reason = stops(at);
+    if (reason) ownGaps.push({ reason, at: claim });
+    const step = stepFrom(at);
+    if (step.ends.length + step.next.length + step.gaps.length === 0) {
+      ownGaps.push({ reason: 'no-origin', at });
+    }
     const loc = held(at)?.line.loc;
     if (loc && !roles.has(lineKey(at))) roles.set(lineKey(at), { at, loc, role: 'cited' });
-    else if (!loc) own.gaps.push({ reason: 'not-current', at: claim });
   }
   const written = ({ at }: { at: LineId }) => held(at)?.line.written ?? '9999';
   const order = [...roles.values()].sort(
@@ -487,7 +501,7 @@ export function classify(input: ResonanceInput): Resonance {
 
   const why = lapse(claim);
   const status = why !== undefined ? 'not-current' : held(claim) ? 'current' : 'unread';
-  const gaps = [...own.gaps, ...reactions.flatMap((r) => r.gaps)];
+  const gaps = [...ownGaps, ...reactions.flatMap((r) => r.gaps)];
   const loaded =
     !input.partial &&
     status !== 'unread' &&
@@ -500,7 +514,7 @@ export function classify(input: ResonanceInput): Resonance {
     ...(why !== undefined ? { standing: why } : {}),
     origins,
     reactions,
-    gaps: own.gaps,
+    gaps: ownGaps,
     loaded,
     complete: loaded && gaps.length === 0,
     ...(asOf !== undefined ? { asOf } : {}),

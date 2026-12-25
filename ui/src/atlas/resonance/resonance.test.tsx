@@ -99,6 +99,37 @@ describe('the ink', () => {
     expect([ink(), rings()]).toEqual([0, '3']);
   });
 
+  it('stops on a past day, and when what came is taken back', () => {
+    const { rerender } = render(page(<Resonance resonance={of(COPIED)} />));
+    rerender(page(<Resonance resonance={of(REINFORCED)} />));
+    rerender(page(<Resonance resonance={of(REINFORCED, { asOf: '2026-11-06' })} />));
+    expect([ink(), rings()]).toEqual([0, '2']);
+    rerender(page(<Resonance resonance={of(COPIED)} />));
+    rerender(page(<Resonance resonance={of(REINFORCED)} />));
+    pass(INK_MS / 2);
+    rerender(page(<Resonance resonance={of(COPIED)} />));
+    expect(ink()).toBe(0);
+    rerender(page(<Resonance resonance={of(REINFORCED)} />));
+    expect(ink()).toBe(3);
+    expect(document.querySelectorAll('[data-fresh]')).toHaveLength(1);
+    expect(said()).toBe('New separate evidence for this claim: night-visit.');
+    // It plays to its own end, not to that of the one before.
+    pass(INK_MS - 1);
+    expect(ink()).toBe(3);
+    pass(1);
+    expect(ink()).toBe(0);
+  });
+
+  it('names an origin once when it goes and comes while the ink moves', () => {
+    const third = burst({ ...REINFORCED, 'sources/new.md': 'new' }, 'sources/new.md', 1);
+    const { rerender } = render(page(<Resonance resonance={of(REINFORCED)} />));
+    for (const memory of [third, REINFORCED, third]) {
+      rerender(page(<Resonance resonance={of(memory)} />));
+    }
+    expect(said()).toBe('New separate evidence for this claim: new.');
+    expect(document.querySelectorAll('[data-fresh]')).toHaveLength(1);
+  });
+
   it('starts afresh for another claim', () => {
     const other = { ...of(REINFORCED), claim: { ...CLAIM, line_id: 'c1a100000002' } };
     const { rerender } = render(page(<Resonance resonance={of(COPIED)} />));

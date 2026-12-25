@@ -136,7 +136,7 @@ export function ResonanceExplanation({ resonance, id }: { resonance: Resonance; 
         <ol aria-label="Origins" className="flex flex-col gap-3">
           {origins.map((origin, n) => {
             const note = originNote(origin);
-            const code = origin.places.some((place) => 'path' in place);
+            const code = origin.places.some((place) => !('note' in place));
             return (
               <li key={origin.key} className="border-l border-line-control pl-3">
                 <p className="flex min-w-0 items-baseline gap-2 font-medium">

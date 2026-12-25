@@ -67,6 +67,7 @@ export function Example() {
           Dark
         </Button>
       </div>
+      <h2 className="text-lg font-medium">What backs it</h2>
       <Resonance resonance={resonance} defaultOpen />
       <p className="text-sm break-words text-fg-muted">
         A link would open {pathname}

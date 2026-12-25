@@ -5,7 +5,9 @@
 .resonance-ink {
   transform-box: fill-box;
   transform-origin: center;
-  animation: resonance-ink var(--ease-out) both;
+  /* Unseen until its turn. */
+  opacity: 0;
+  animation: resonance-ink var(--ease-out) forwards;
 }
 @keyframes resonance-ink {
   from {

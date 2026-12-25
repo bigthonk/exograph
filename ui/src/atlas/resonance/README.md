@@ -35,8 +35,8 @@ arrives.
 2. `links` for the claim, `kind: ["relation", "anchor", "evidence"]`, `direction: "both"`,
    `depth: 1`, all pages.
 3. `classify`. For each gap `unread`, `read` the note at `to`. For each gap `unlinked`, ask
-   `links` for the line at `at`, with `direction: "out"`. Repeat until neither is left; #653
-   follows eight steps at most, which is a good limit here too.
+   `links` for the line at `at`, with `direction: "out"`. Repeat until a round brings nothing
+   new. A line the server cut stays `unlinked`, and #653 follows eight steps at most.
 
 Set `partial` until that is done, and when a call failed or was cut. The first loaded
 classification is what later ones are compared with, so loading plays nothing. When a view

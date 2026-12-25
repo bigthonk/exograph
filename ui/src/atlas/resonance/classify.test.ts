@@ -117,7 +117,17 @@ describe('origins', () => {
     });
     const r = of(DISPUTED);
     expect(states(turned)).toEqual(states(r));
-    expect(turned.origins.map((o) => o.key).sort()).toEqual(r.origins.map((o) => o.key).sort());
+    expect(turned.origins).toEqual(r.origins);
+  });
+
+  it('lists a path once, though the line cites the origin twice', () => {
+    const r = of({
+      ...COPIED,
+      'pump.md': [{ ...CLAIM_LINE, src: ['sources/pump-log.md', 'sources/again.md'] }],
+      'sources/again.md': 'Pump log, first copy',
+    });
+    expect(r.origins).toHaveLength(1);
+    expect(r.origins[0]?.paths.filter((path) => path.length === 0)).toHaveLength(1);
   });
 
   it('changes nothing it is given, and no confidence', () => {
@@ -230,6 +240,35 @@ describe('what a line does', () => {
     expect([replaced.reinforced, state(replaced, 'top.md')]).toEqual([false, 'uncertain']);
     const against = through({ contradicts: backs });
     expect([against.reinforced, state(against, 'top.md')]).toEqual([false, 'uncertain']);
+  });
+
+  it('takes a line that both contradicts and endorses the claim for a contradiction', () => {
+    const both = {
+      ...COPIED,
+      'x.md': [says('f3', { src: ['sources/x.md'], endorses: backs, contradicts: backs })],
+      'sources/x.md': 'x',
+    };
+    const { reads, links } = answers(both);
+    for (const order of [links, [...links].reverse()]) {
+      const r = classify({ claim: CLAIM, reads, links: order });
+      expect([state(r, 'x.md'), r.reinforced]).toEqual(['contradiction', false]);
+    }
+  });
+
+  it.each([
+    ['not-current', 'not-current', { replaced: { by: 'd19e57000001', on: '2026-11-03' } }],
+    ['contradiction', 'contradicts', { contradicts: backs }],
+    ['endorsement', 'no-origin', { endorses: backs, src: [] }],
+  ])('is not complete when the claim itself cites a line that is: %s', (does, reason, change) => {
+    const r = of({
+      ...COPIED,
+      'pump.md': [{ ...CLAIM_LINE, src: ['sources/pump-log.md', 'x.md'] }],
+      'x.md': [says('f4', { src: ['sources/x.md'], ...change })],
+      'sources/x.md': 'x',
+    });
+    expect(state(r, 'x.md')).toBe(does);
+    expect(r.gaps.map((g) => g.reason)).toEqual([reason]);
+    expect([r.reinforced, r.complete]).toEqual([false, false]);
   });
 
   it('reinforces no claim that was replaced or was not read', () => {
