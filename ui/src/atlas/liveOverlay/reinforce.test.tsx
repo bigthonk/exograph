@@ -314,6 +314,8 @@ it('knows the reads it made itself from the viewer’s other calls', async () =>
   await publish(mine, again, later);
   expect(result.current.isOwnRead(step(mine))).toBe(true);
   expect(result.current.isOwnRead(step(again))).toBe(true);
+  // Nor is an assistant's, in the same millisecond.
+  expect(result.current.isOwnRead(step({ ...mine, chain: OTHER.chain }))).toBe(false);
   // Two calls were made for the note: the next read of it is the viewer's.
   expect(result.current.isOwnRead(step(later))).toBe(false);
   expect(

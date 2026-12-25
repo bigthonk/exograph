@@ -67,6 +67,8 @@ describe('the state of the trace', () => {
     act(() => handlers?.onOpen());
     act(() => handlers?.onLost());
     expect(readLiveState().status).toBe('lost');
+    act(() => handlers?.onDenied('Not signed in.'));
+    expect(readLiveState().status).toBe('denied');
     unmount();
   });
 

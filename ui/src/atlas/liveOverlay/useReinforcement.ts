@@ -8,6 +8,7 @@ import type { ApiClient } from '../../api/client';
 import type { Link } from '../../api/generated';
 import { readToken } from '../../api/token';
 import { subscribeLiveEvents } from '../../live/bus';
+import { agentName } from '../../live/format';
 import { isOwnCall } from '../../live/own';
 import type { LiveEvent } from '../../live/types';
 import { EVIDENCE_LINES, evidenceFor } from '../live/evidence';
@@ -135,7 +136,7 @@ export function useReinforcement(
         );
         reading.set(noteId(note), rest);
         if (mine !== undefined) {
-          own.add(stepKey(event.t, note));
+          own.add(stepKey(event.t, agentName(event), note));
           // More than the steps kept at any time.
           if (own.size > 4 * MAX_STEPS) own.delete([...own][0] ?? '');
         }
@@ -158,14 +159,14 @@ export function useReinforcement(
   }, [on, api, viewer, scope, own, isLate]);
 
   const isOwnRead = useCallback(
-    ({ tool, time, pulse }: TrailStep) => {
+    ({ tool, time, actor, pulse }: TrailStep) => {
       const [place] = pulse.places;
       const { vault, note } = place ?? {};
       return (
         tool === 'read' &&
         vault !== undefined &&
         note !== undefined &&
-        own.has(stepKey(time, { vault, note }))
+        own.has(stepKey(time, actor, { vault, note }))
       );
     },
     [own],
@@ -173,8 +174,12 @@ export function useReinforcement(
   return { claims, newest, isOwnRead };
 }
 
-function stepKey(time: string, note: { vault: string; note: string }): string {
-  return `${time}\u0000${noteId(note)}`;
+function stepKey(
+  time: string,
+  actor: string | undefined,
+  note: { vault: string; note: string },
+): string {
+  return `${time}\u0000${actor ?? ''}\u0000${noteId(note)}`;
 }
 
 function control() {

@@ -60,6 +60,7 @@ export async function weigh(
 ): Promise<Weighed | null> {
   const links: Link[] = [...fresh.links];
   const reads = new Map<string, ReadResult>();
+  const vaults = new Set([claim.vault]);
   const asked = new Set(fresh.lines.map(lineKey));
   let calls = 0;
   const spend = () => {
@@ -92,6 +93,7 @@ export async function weigh(
   const open = async ({ vault, note }: Pick<NoteLoc, 'vault' | 'note'>) => {
     if (!spend()) return false;
     asks({ vault, note });
+    vaults.add(vault);
     const args = { vault, note, verbosity: 'detailed', max_lines: MAX_LINES } as const;
     reads.set(noteId({ vault, note }), await api.call('read', args, { signal }));
     return true;
@@ -127,7 +129,7 @@ export async function weigh(
     return {
       resonance: found,
       before,
-      vaults: new Set([claim.vault, ...ends.map(({ vault }) => vault)]),
+      vaults: new Set([...vaults, ...ends.map(({ vault }) => vault)]),
       notes: new Set([noteId(claim), ...reads.keys(), ...ends.map(noteId)]),
     };
   }
