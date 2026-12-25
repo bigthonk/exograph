@@ -71,6 +71,9 @@ cutoff (3 December 2026, after the correction), the prompts, the identities
 between client and server and applies the call limits and the reader's missing `note_append`,
 so these do not depend on what a client can be configured to do.
 
+A trial keeps the digest of `protocol.json` it was set up under. Once that file changes, no session of
+the trial is started, frozen, added or collected, so its readers cannot have had different prompts.
+
 ## What is graded
 
 | Item | Right when |
@@ -97,7 +100,8 @@ own, or shows a call that never arrived. The last one is found by matching each 
 and arguments with what the tap saw. Naming a tool or server that was never offered is the model's
 mistake and no adapter failure. A failed trial is counted, shown with its reason, and run again as a
 new attempt. A graded trial cannot be run again. When the writer's client fails, `freeze` says so
-and no reader is started.
+and no reader is started. `collect` never replaces the transcript of another session: two folders for
+the same trial and attempt are refused, and the first transcript stays.
 
 **A person settles open items.** Rules decide only what needs no reading of a sentence. The rest
 is `review`, and stays so in the report until `--review` names a file such as this, with the

@@ -33,8 +33,12 @@ import run as handoff  # eval/handoff/run.py: the scripted sessions
 PROTOCOL = scenario.PROTOCOL
 
 
+def text(value):
+    return json.dumps(value, indent=1, ensure_ascii=False) + "\n"
+
+
 def save(path, value):
-    path.write_text(json.dumps(value, indent=1, ensure_ascii=False) + "\n")
+    path.write_text(text(value))
 
 
 def load(path):
@@ -154,7 +158,7 @@ def start(folder, executable=None, seconds=None, extra=()):
     argv = [executable or recipe.EXECUTABLE,
             *recipe.command(home, setup, servers(plan, folder, folder), scenario.PROMPTS[plan["role"]])]
     began, clock = datetime.datetime.now(datetime.timezone.utc), time.monotonic()
-    out = {"started": began.strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": None, "exit": None, "end": "running"}
+    out = {"started": began.strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "seconds": None, "exit": None, "end": "running"}
     with broken_off_by_signals(), open(folder / "stream.jsonl", "wb") as stream, open(folder / "stderr.txt", "wb") as err, \
             open(folder / "lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -310,7 +314,11 @@ def public(value, folder):
 
 
 def collect(folder, out, simulated=False):
-    info, written = of_trial(folder), []
+    """Writes the transcript of each session that ran, and never in the place of another one.
+
+    Of the same sessions it makes the same text every time, so it can be done again. Any other
+    text under that name is another session of the same trial and attempt, and it has to stay."""
+    info, made = of_trial(folder), {}
     frozen = folder / "frozen"
 
     def keep(setup, attempt, record, reader):
@@ -319,10 +327,7 @@ def collect(folder, out, simulated=False):
                  "trial": info["trial"], "attempt": attempt, "protocol_sha256": info["protocol_sha256"],
                  "scenario": PROTOCOL["scenario"], "server": info["server"], "record": record,
                  "sessions": {"writer": told(folder / "writer"), "reader": reader}}
-        whole = public(whole, folder)
-        out.mkdir(parents=True, exist_ok=True)
-        save(out / name, whole)
-        written.append(out / name)
+        made[out / name] = text(public(whole, folder))
 
     if not frozen.exists() and ran(folder / "writer") and failed(folder / "writer"):
         keep(None, "%d.0" % info["attempt"], None, None)
@@ -334,7 +339,17 @@ def collect(folder, out, simulated=False):
         if record_digest(place / "root") != record_digest(frozen):
             raise SystemExit("%s: the record changed under the reader" % place.name)
         keep(setup, "%d.%s" % (info["attempt"], n), {"sha256": record_digest(frozen), "files": files(frozen)}, told(place))
-    return written
+    # All are looked at before one is written.
+    for path, said in made.items():
+        if path.exists() and path.read_bytes() != said.encode():
+            raise SystemExit("%s holds another session. Nothing was written. A trial that is run again needs a new --attempt, "
+                             "and a graded one is not run again" % path)
+    out.mkdir(parents=True, exist_ok=True)
+    for path, said in made.items():
+        if not path.exists():
+            with open(path, "x", encoding="utf-8") as new_file:
+                new_file.write(said)
+    return list(made)
 
 
 def main():

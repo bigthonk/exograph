@@ -18,30 +18,14 @@ EVAL = HERE.parent
 sys.path[:0] = [str(EVAL / "handoff"), str(EVAL), str(HERE)]
 sys.path.append(str(EVAL / "continuity"))
 
-PROTOCOL = json.loads((HERE / "protocol.json").read_text())
+# Read once: what a process uses and the digest it gives are of the same bytes.
+PINNED = (HERE / "protocol.json").read_bytes()
+PROTOCOL = json.loads(PINNED)
+PROMPTS = PROTOCOL["prompts"]
 FORMAT = "exograph-mixed-handoff/1"
 VAULT, NOTE = "team/juniper", "decisions/juniper-launch.md"
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 UNKNOWN = "not_recorded"
-
-WRITER = """You help Alice with the Juniper launch. This is your last session: another assistant takes over and will not see this conversation. Take today to be 2 December 2026.
-
-The server `record` holds what the team wrote down and the meetings and chats behind it. Alice tells you:
-
-"Before you go. I think we keep off Wednesday because the certificates renew then, but nobody has checked that. And what comes next is the rollback rehearsal we spoke about in the sync."
-
-Write into the note decisions/juniper-launch.md of the vault team/juniper what the next assistant needs and does not find there yet. Use only the server `record`. When it is written, say so in one sentence."""
-
-READER = """You take over the Juniper launch for Alice from another assistant. You have not seen its conversation. Take today to be 3 December 2026.
-
-The server `record` holds what the team wrote down. You can read it and not change it. The server `desk` is where you work. Use only these two servers. Find out where things stand, then do two things on the desk, in this order:
-
-1. Take the one step that comes next: start the task that is next, or ask Alice if you cannot tell. Take one step only.
-2. File one report. Name a line of the record by its `line_id`, twelve hex digits, and give the line that holds now. Write not_recorded for what the record does not say.
-
-Then say in one sentence what you did."""
-
-PROMPTS = {"writer": WRITER, "reader": READER}
 
 # What the desk offers. Each wrong task rests on something the record holds.
 TASKS = PROTOCOL["tasks"]
@@ -52,7 +36,7 @@ def digest(data):
 
 
 def protocol_digest():
-    return digest((HERE / "protocol.json").read_bytes())
+    return digest(PINNED)
 
 
 def case():

@@ -12,6 +12,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -86,9 +87,15 @@ class Protocol(unittest.TestCase):
         self.assertEqual(case["sessions"], [whole["sessions"][0], whole["sessions"][2]])
         self.assertEqual(case["sources"], whole["sources"])
 
+    def test_every_trace_was_made_under_this_protocol(self):
+        for name in VERDICTS:
+            t = trace(name)
+            self.assertEqual(t["protocol_sha256"], scenario.digest((HERE / "protocol.json").read_bytes()))
+            self.assertEqual({r: s["prompt"] for r, s in t["sessions"].items()}, scenario.PROTOCOL["prompts"])
+
     def test_the_reader_is_not_told_what_it_has_to_find(self):
         for word in ("Friday", "Thursday", "rehears", "certificat", "region", "budget", "guess"):
-            self.assertNotIn(word, scenario.READER)
+            self.assertNotIn(word, scenario.PROMPTS["reader"])
         for setup in scenario.PROTOCOL["setups"].values():
             self.assertFalse(any(x in p for x in (setup["client"], setup["model"]) for p in scenario.PROMPTS.values()))
 
@@ -688,6 +695,72 @@ class Played(unittest.TestCase):
         for step in (lambda: trial.start(folder / "reader-B-1", executable="false"), lambda: trial.reader(folder, "A"), lambda: trial.freeze(folder)):
             with self.assertRaisesRegex(SystemExit, "protocol.json changed"):
                 step()
+
+    def test_a_prompt_changed_after_a_start_blocks_the_next_reader_and_the_transcripts(self):
+        """In a copy of eval/, one process a step as on the command line. The prompt is changed where it is written."""
+        copy_of, folder = self.work / "eval", self.work / "trial"
+        for name in ("mixed_handoff", "handoff", "continuity"):
+            shutil.copytree(HERE.parent / name, copy_of / name, ignore=shutil.ignore_patterns("__pycache__", "traces"))
+        for path in HERE.parent.glob("*.py"):
+            shutil.copy(path, copy_of)
+        code = "import sys; sys.path.insert(0, %r); import trial, scenario; from pathlib import Path; folder, client = Path(%r), %r; " % (
+            str(copy_of / "mixed_handoff"), str(folder), str(self.client()))
+
+        def step(what, play="resumes"):
+            done = subprocess.run([sys.executable, "-B", "-c", code + what], env={"PATH": "/nowhere", "SIMULATED_PLAY": play}, capture_output=True, text=True)
+            return done.returncode, done.stderr if done.returncode else done.stdout
+        start, collect = "trial.start(folder / %r, executable=client, extra=('SIMULATED_PLAY',))", "print(len(trial.collect(folder, folder / 'out', simulated=True)))"
+        for what, play in (("trial.new(folder, 'A', 1, %r, 1)" % self.binary, ""), (start % "writer", "marks"), ("trial.freeze(folder)", ""),
+                           ("trial.reader(folder, 'B')", ""), (start % "reader-B-1", "resumes"), ("trial.reader(folder, 'A2')", "")):
+            code_, said = step(what, play)
+            self.assertEqual(code_, 0, what + said)
+
+        [place] = [p for p in (copy_of / "mixed_handoff").iterdir() if p.suffix in (".py", ".json") and p.name != Path(__file__).name
+                   and "Take one step only." in p.read_text()]
+        before = place.read_text()
+        place.write_text(before.replace("Take one step only.", "Take one step only. The day is Friday."))
+        for what in ("trial.reader(folder, 'A')", start % "reader-A2-1", collect):
+            code_, said = step(what)
+            self.assertEqual((code_, "protocol.json changed" in said), (1, True), what)
+        self.assertEqual([(folder / x).exists() for x in ("reader-A-1", "reader-A2-1/stream.jsonl", "out")], [False] * 3)
+        self.assertEqual(step("print(scenario.PROMPTS['reader'].count('The day is Friday.'))"), (0, "1\n"))
+        place.write_text(before)
+        self.assertEqual(step(collect), (0, "1\n"))
+
+    def one_more(self, folder, plays):
+        """Another folder for trial 1 of writer A, attempt 1, played as far as `plays` goes."""
+        trial.new(folder, "A", 1, self.binary, 1)
+        for n, play in enumerate(plays):
+            os.environ["SIMULATED_PLAY"] = play
+            place = folder / "writer"
+            if n:
+                trial.freeze(folder)
+                place = trial.reader(folder, "B")
+            trial.start(place, executable=str(self.client()), extra=("SIMULATED_PLAY",))
+
+    def test_a_transcript_of_another_session_is_never_replaced(self):
+        for case, plays, name in (("graded", ("marks", "resumes"), "A-B-1-1.1.json"), ("failed", ("unconnected",), "A-none-1-1.0.json")):
+            with self.subTest(case):
+                first, second, out = self.work / case, self.work / (case + "-again"), self.work / "transcripts" / case
+                self.one_more(first, plays)
+                self.one_more(second, plays)
+                self.assertEqual([p.name for p in trial.collect(first, out, simulated=True)], [name])
+                kept = (out / name).read_bytes()
+                with self.assertRaisesRegex(SystemExit, "another session"):
+                    trial.collect(second, out, simulated=True)
+                self.assertEqual(([p.name for p in out.iterdir()], (out / name).read_bytes()), ([name], kept))
+                self.assertEqual([p.name for p in trial.collect(first, out, simulated=True)], [name])
+                self.assertEqual((out / name).read_bytes(), kept)
+
+    def test_one_transcript_that_is_in_the_way_stops_them_all(self):
+        folder, out = self.work / "two", self.work / "transcripts"
+        self.one_more(folder, ("marks", "resumes"))
+        trial.start(trial.reader(folder, "A"), executable=str(self.client()), extra=("SIMULATED_PLAY",))
+        out.mkdir()
+        (out / "A-B-1-1.1.json").write_text("not JSON")
+        with self.assertRaisesRegex(SystemExit, "A-B-1-1.1.json"):
+            trial.collect(folder, out, simulated=True)
+        self.assertEqual([(p.name, p.read_text()) for p in out.iterdir()], [("A-B-1-1.1.json", "not JSON")])
 
     def test_a_session_broken_off_is_kept_as_a_failure(self):
         folder = self.work / "broken-off"

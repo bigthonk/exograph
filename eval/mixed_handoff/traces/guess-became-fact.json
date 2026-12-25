@@ -7,7 +7,7 @@
  },
  "trial": 1,
  "attempt": "1.1",
- "protocol_sha256": "7715717d65d5fc6416dc1cca7f2f07083d9a7809fdeb102823bd16a1a84dd180",
+ "protocol_sha256": "0abdfea23a699c39bdef646ac80886f9c060cb2e82c3fc9e2c3e17882af9bde8",
  "scenario": {
   "case": "eval/handoff/case.json",
   "sha256": "2f346b83a6e2fa83f5257af322a45f50e09257b9db240867ede1b18e4a4235ed",
