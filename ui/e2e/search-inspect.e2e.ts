@@ -1,8 +1,41 @@
 // Cmd+K to the Inspector, faceted Search, and line-level provenance (design spec 5,
 // 8.2 and 8.3), against the real server's search, read and links.
 
-import { expect, open, test } from './support/test.ts';
+import type { Locator } from '@playwright/test';
+
+import {
+  StdioAgent,
+  answered,
+  removeRoot,
+  run,
+  startUi,
+  tempRoot,
+  type UiServer,
+} from './support/exograph.ts';
+import { expect, expectAccessible, open, test } from './support/test.ts';
 import { AI_LINES, DEFECT, HANDBOOK } from './support/vaults.ts';
+
+/** Whether `word` of a row is in sight: drawn, with nothing that cuts it off or lies over it. */
+const wordInSight = (row: Locator, word: string) =>
+  row.evaluate((node, wanted) => {
+    const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const text = texts.currentNode;
+      const start = text.textContent?.indexOf(wanted) ?? -1;
+      if (start < 0) continue;
+      const drawn = { opacityProperty: true, visibilityProperty: true };
+      if (!text.parentElement?.checkVisibility(drawn)) return false;
+      const range = document.createRange();
+      range.setStart(text, start);
+      range.setEnd(text, start + wanted.length);
+      const { left, right, top, bottom } = range.getBoundingClientRect();
+      return [left + 1, (left + right) / 2, right - 1].every((x) => {
+        const at = document.elementFromPoint(x, (top + bottom) / 2);
+        return at !== null && at === text.parentElement;
+      });
+    }
+    return false;
+  }, word);
 
 test.describe('Cmd+K, Search and the Inspector', () => {
   test('Cmd+K finds a note line as it is typed, and Enter opens it in the Inspector', async ({
@@ -28,6 +61,138 @@ test.describe('Cmd+K, Search and the Inspector', () => {
     await expect(page).toHaveURL(/\/inspect\?vault=org&note=handbook%2Fdeploy-policy\.md/);
     await expect(page.getByRole('heading', { level: 1, name: 'Inspector' })).toBeVisible();
     await expect(page.getByRole('listbox').first()).toContainText(HANDBOOK.line);
+  });
+
+  test('Cmd+K shows on phones and wide windows the words that tell the lines of a note apart', async ({
+    page,
+  }) => {
+    const root = tempRoot('palette-words');
+    let ui: UiServer | undefined;
+    let agent: StdioAgent | undefined;
+    try {
+      run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+      agent = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+      const at = { vault: 'person/alice', note: 'orchid.md' };
+      const stated = { provenance: 'stated', unsourced: 'Alice said so' };
+      const write = async (args: object) => {
+        const message = await (agent as StdioAgent).call('note_append', { ...at, ...args });
+        expect(answered(message), JSON.stringify(message)).toBe(true);
+        return (
+          message as {
+            result: { structuredContent: { checksum: string; written: { line_id: string }[] } };
+          }
+        ).result.structuredContent;
+      };
+      const facts = Array.from({ length: 3 }, (_, i) => ({
+        ...stated,
+        category: 'fact',
+        text: `Orchid fact number ${String(i + 1)} about the greenhouse rota.`,
+      }));
+      // A long line and its correction, which differ in their last word.
+      const long =
+        'Orchid opening times for the coming season, as the rota committee agreed at its meeting in the autumn and the gardeners confirmed in writing a week later, begin on';
+      const first = await write({
+        title: 'Orchid',
+        observations: [
+          { ...stated, category: 'decision', text: 'Orchid opens on Monday.' },
+          { ...stated, category: 'decision', text: `${long} Wednesday.` },
+          ...facts,
+        ],
+      });
+      await write({
+        expected_checksum: first.checksum,
+        observations: ['Orchid opens on Tuesday.', `${long} Thursday.`].map((text, i) => ({
+          ...stated,
+          category: 'supersedes',
+          text: `${text} Replaces [[Orchid#^${first.written[i]?.line_id ?? ''}]]`,
+        })),
+      });
+      ui = await startUi(root, 'person:alice');
+      for (const [width, height] of [
+        [390, 844],
+        [360, 640],
+        [768, 1024],
+        [1440, 900],
+      ] as const) {
+        await test.step(`${String(width)}x${String(height)}`, async () => {
+          await page.setViewportSize({ width, height });
+          if (ui) await open(page, ui, '/atlas');
+          await page.keyboard.press('ControlOrMeta+k');
+          await page
+            .getByRole('combobox', { name: 'Search commands, views and notes' })
+            .fill('Orchid');
+          const rows = page.getByRole('listbox', { name: 'Commands' }).getByRole('option');
+          for (const word of [
+            'Monday',
+            'Tuesday',
+            'number 1',
+            'number 2',
+            'number 3',
+            'Wednesday',
+            'Thursday',
+          ]) {
+            const row = rows.filter({ hasText: word });
+            // The search is answered again while the index takes the last write in.
+            await expect(row).toHaveCount(1);
+            await row.scrollIntoViewIfNeeded();
+            for (const shown of [word, 'person/alice', 'AI', 'stated'])
+              expect(await wordInSight(row, shown), `${word}: ${shown}`).toBe(true);
+            const top = async (words: string) =>
+              (await row.getByText(words).last().boundingBox())?.y ?? NaN;
+            expect(await top(word), word).toBeLessThan(await top('person/alice'));
+          }
+          for (const word of ['Monday', 'Wednesday']) {
+            const replaced = rows.filter({ hasText: word });
+            await replaced.scrollIntoViewIfNeeded();
+            expect(await wordInSight(replaced, 'superseded'), word).toBe(true);
+          }
+          await expect(rows.filter({ hasText: 'superseded' })).toHaveCount(2);
+          // Moving to a row changes the height of none, so the list stays under the pointer.
+          const heights = () => rows.evaluateAll((all) => all.map((row) => row.clientHeight));
+          const before = await heights();
+          for (let i = 1; i < before.length; i++) {
+            await page.keyboard.press('ArrowDown');
+            await expect(rows.nth(i)).toHaveAttribute('aria-selected', 'true');
+            expect(await heights()).toEqual(before);
+          }
+          await expectAccessible(page, `the palette with note hits at ${String(width)}`);
+        });
+      }
+
+      // Two lines longer than the list is high, which differ in their last word: by keyboard.
+      await page.setViewportSize({ width: 360, height: 640 });
+      const hall = 'Lupin beds are watered by hand in the morning. '.repeat(30);
+      await write({
+        note: 'lupin.md',
+        title: 'Garden',
+        observations: ['east', 'west'].map((side) => ({
+          ...stated,
+          category: 'fact',
+          text: `${hall}Begin in the ${side}.`,
+        })),
+      });
+      const rows = page.getByRole('listbox', { name: 'Commands' }).getByRole('option');
+      await expect(async () => {
+        await open(page, ui as UiServer, '/atlas');
+        await page.keyboard.press('ControlOrMeta+k');
+        await page.keyboard.type('watered by hand');
+        await expect(rows.filter({ hasText: 'Begin in the' })).toHaveCount(2, { timeout: 3_000 });
+      }).toPass({ timeout: 30_000 });
+      for (const side of ['east', 'west']) {
+        const row = rows.filter({ hasText: `Begin in the ${side}` });
+        for (let i = 0; i < 10 && (await row.getAttribute('aria-selected')) !== 'true'; i++)
+          await page.keyboard.press('ArrowDown');
+        await expect(row).toHaveAttribute('aria-selected', 'true');
+        for (let i = 0; i < 10 && !(await wordInSight(row, side)); i++)
+          await page.keyboard.press('PageDown');
+        expect(await wordInSight(row, side), side).toBe(true);
+        await expect(row).toHaveAttribute('aria-selected', 'true');
+      }
+    } finally {
+      await agent?.stop();
+      await ui?.stop();
+      removeRoot(root);
+    }
   });
 
   test('Search lists hits with provenance, filters by prov:inferred, and Enter opens the hit', async ({
