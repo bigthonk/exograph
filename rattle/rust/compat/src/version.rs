@@ -7,7 +7,9 @@
 //! * `serverInfo.version` in the answers of MCP to `initialize` and `server/discover`;
 //! * the name the web UI's own writes go under, `exograph-ui <version>`: `author.harness`
 //!   of an answer, `client` of an event, and `harness` in the author's record on disk.
-//!   An author's id is a hash of its record, so it is worked out anew (contract 7.5).
+//!   An author's id is a hash of its record, so it is worked out anew (contract 7.5), and
+//!   is another wherever the author is named: in the answer, the record and its name, the
+//!   log of writes, and `(by:<name>@<id>` in a line of a note.
 //!
 //! What is expected is changed, never what was seen: a program that says another version
 //! than its own, or the recorded one still, differs. `0.1.0` anywhere else, such as in a
@@ -27,9 +29,6 @@ pub const BUILT: &str = env!("CARGO_PKG_VERSION");
 /// The web UI's name for itself, before its version.
 const UI: &str = "exograph-ui ";
 
-/// `"ms":{ms}` stands in a line of JSON for how long a call took, and is no JSON.
-const MS: [&str; 2] = ["\"ms\":{ms}", "\"ms\":\"{ms}\""];
-
 /// Puts one version in the place of another.
 pub struct Change {
     from: String,
@@ -41,224 +40,267 @@ pub struct Change {
 impl Change {
     /// From what is recorded in `fixture` to what a program of version `to` shows.
     pub fn new(fixture: &Value, to: &str) -> Change {
-        let mut change = Change {
-            from: RECORDED.to_string(),
-            to: to.to_string(),
-            ids: Vec::new(),
-        };
+        let mut ids = Vec::new();
         for at in places(fixture) {
             let author = fixture
                 .pointer(&at)
                 .and_then(|node| node.pointer("/expect/json/author"));
-            if let Some(ids) = author.and_then(|author| change.id(author))
-                && !change.ids.contains(&ids)
+            // An id that is not the hash of what is recorded stays.
+            if let Some(author) = author
+                && text(author, "harness") == Some(&format!("{UI}{RECORDED}"))
+                && let Some(id) = text(author, "id")
+                && author_id(author, RECORDED) == id
+                && !ids.iter().any(|(known, _)| known == id)
             {
-                change.ids.push(ids);
+                ids.push((id.to_string(), author_id(author, to)));
             }
         }
-        change
+        Change {
+            from: RECORDED.to_string(),
+            to: to.to_string(),
+            ids,
+        }
     }
 
     /// From what such a program shows to what would be recorded of it.
     pub fn back(&self) -> Change {
+        let turned = |(from, to): &(String, String)| (to.clone(), from.clone());
         Change {
             from: self.to.clone(),
             to: self.from.clone(),
-            ids: self
-                .ids
-                .iter()
-                .map(|(a, b)| (b.clone(), a.clone()))
-                .collect(),
+            ids: self.ids.iter().map(turned).collect(),
         }
-    }
-
-    /// The id of an author who is this web UI's, and the one it has with the new version.
-    /// `None` when the recorded id is not the hash of what is recorded.
-    fn id(&self, author: &Value) -> Option<(String, String)> {
-        let harness = text(author, "harness")?;
-        let new = self.client(harness)?;
-        let id = text(author, "id")?;
-        (author_id(author, harness) == id).then(|| (id.to_string(), author_id(author, &new)))
     }
 
     /// What is at `node`, a place of the fixture, with the version changed in it. `value`
     /// is what the place expects, or what was seen there.
     pub fn apply(&self, node: &Value, value: &Value) -> Value {
         let mut value = value.clone();
-        if self.from == self.to {
-            return value;
+        if self.from != self.to {
+            walk(node, &mut value, &mut |field, said| match field {
+                Field::Version => (said == self.from).then(|| self.to.clone()),
+                Field::Author => {
+                    let known = self.ids.iter().find(|(from, _)| from == said);
+                    known.map(|(_, to)| to.clone())
+                }
+            });
         }
-        if node.get("files").is_some() {
-            self.files(&mut value);
-        } else {
-            self.shown(&mut value);
-        }
-        self.rename(&mut value);
         value
     }
+}
 
-    /// What one step, message or request shows, or a list of them.
-    fn shown(&self, value: &mut Value) {
-        match value {
-            Value::String(_) => self.line(value),
-            Value::Array(list) => list.iter_mut().for_each(|one| self.shown(one)),
-            Value::Object(map) => {
-                for key in ["json", "answer"] {
-                    if let Some(answer) = map.get_mut(key) {
-                        self.answer(answer);
-                    }
-                }
-                for key in ["opened", "body"] {
-                    if let Some(lines) = map.get_mut(key) {
-                        self.shown(lines);
-                    }
-                }
-                if let Some(earlier) = map.get_mut("earlier").and_then(Value::as_array_mut) {
-                    for one in earlier {
-                        if let Some(answer) = one.get_mut("answer") {
-                            self.shown(answer);
-                        }
-                    }
-                }
-                // Nothing but the version: what else is printed can be a note's text.
-                if let Some([line, end]) = map.get_mut("stdout").and_then(|out| {
-                    let out = out.as_array_mut()?;
-                    Some(out.as_mut_slice())
-                }) && end.as_str() == Some("")
-                {
-                    self.after("exograph ", line);
+/// Every version that `value` says at `node`, in the fields that carry the program's own.
+pub fn said(node: &Value, value: &Value) -> Vec<String> {
+    let mut versions = Vec::new();
+    walk(node, &mut value.clone(), &mut |field, said| {
+        if let Field::Version = field {
+            versions.push(said.to_string());
+        }
+        None
+    });
+    versions
+}
+
+/// What a field holds.
+#[derive(Clone, Copy)]
+enum Field {
+    /// The program's own version.
+    Version,
+    /// The id of an author, whoever it is.
+    Author,
+}
+
+/// Is shown what a field holds, and says what to put there, if it is something else.
+type See<'a> = &'a mut dyn FnMut(Field, &str) -> Option<String>;
+
+/// Shows `see` every field of `value`, which is what the program showed at `node`.
+fn walk(node: &Value, value: &mut Value, see: See) {
+    if node.get("files").is_some() {
+        files(value, see);
+    } else if let [arg] = items(node, "run")
+        && matches!(arg.as_str(), Some("--version" | "-V"))
+    {
+        // One line.
+        if let Some([line, _]) = value
+            .get_mut("stdout")
+            .and_then(Value::as_array_mut)
+            .map(Vec::as_mut_slice)
+        {
+            visit(line, "exograph ", Field::Version, see);
+        }
+    } else if node.get("git").is_none() {
+        shown(value, see);
+    }
+}
+
+/// What one step, message or request shows, or a list of them.
+fn shown(value: &mut Value, see: See) {
+    match value {
+        Value::String(_) => line(value, see),
+        Value::Array(list) => list.iter_mut().for_each(|one| shown(one, see)),
+        Value::Object(map) => {
+            for key in ["json", "answer"] {
+                if let Some(body) = map.get_mut(key) {
+                    answer(body, see);
                 }
             }
-            _ => {}
-        }
-    }
-
-    /// The body of an answer, of a tool or of the web UI.
-    fn answer(&self, answer: &mut Value) {
-        self.after_at("/server/version", "", answer);
-        self.after_at("/author/harness", UI, answer);
-        if let Some(events) = answer.get_mut("events").and_then(Value::as_array_mut) {
-            for event in events {
-                self.after_at("/client", UI, event);
+            for key in ["opened", "body"] {
+                if let Some(lines) = map.get_mut(key) {
+                    shown(lines, see);
+                }
+            }
+            if let Some(earlier) = map.get_mut("earlier").and_then(Value::as_array_mut) {
+                for one in earlier {
+                    if let Some(answer) = one.get_mut("answer") {
+                        shown(answer, see);
+                    }
+                }
             }
         }
+        _ => {}
     }
+}
 
-    /// A line that is a message of MCP or an event of the web UI, on its own or as the
-    /// data of a stream. Any other line stays as it is.
-    fn line(&self, value: &mut Value) {
-        let Some(line) = value.as_str() else { return };
-        let (data, json) = match line.strip_prefix("data: ") {
-            Some(json) => ("data: ", json),
-            None => ("", line),
-        };
-        let json = json.replace(MS[0], MS[1]);
-        let Some(mut message) = whole(&json) else {
-            return;
-        };
+/// The body of an answer, of a tool or of the web UI.
+fn answer(body: &mut Value, see: See) {
+    at(body, "/server/version", "", Field::Version, see);
+    at(body, "/author/harness", UI, Field::Version, see);
+    if body.get("author").is_some() {
+        at(body, "/author/id", "", Field::Author, see);
+        // The lines that `note_append` wrote.
+        each(body, "text", &mut |line| note_line(line, see));
+    }
+    each(body, "events", &mut |event| {
+        at(event, "/client", UI, Field::Version, see);
+    });
+}
+
+/// A line that is a message of MCP or an event of the web UI, on its own or as the data
+/// of a stream. Any other line stays as it is.
+fn line(value: &mut Value, see: See) {
+    // How long a call took is no JSON as it is recorded. In a line, only that is so.
+    let ms = ["\"ms\":{ms}", "\"ms\":\"{ms, a number}\""];
+    let Some(line) = value.as_str() else { return };
+    let (data, json) = match line.strip_prefix("data: ") {
+        Some(json) => ("data: ", json),
+        None => ("", line),
+    };
+    let changed = within(&json.replace(ms[0], ms[1]), |message| {
         for info in [
-            "/result/serverInfo",
-            "/result/_meta/io.modelcontextprotocol~1serverInfo",
+            "/result/serverInfo/version",
+            "/result/_meta/io.modelcontextprotocol~1serverInfo/version",
         ] {
-            self.after_at(&format!("{info}/version"), "", &mut message);
+            at(message, info, "", Field::Version, see);
         }
-        self.after_at("/client", UI, &mut message);
-        if let Some(answer) = message.pointer_mut("/result/structuredContent") {
-            self.answer(answer);
+        at(message, "/client", UI, Field::Version, see);
+        if let Some(body) = message.pointer_mut("/result/structuredContent") {
+            answer(body, see);
             // The same body again, as text.
             if let Some(content) = message.pointer_mut("/result/content/0/text")
-                && let Some(mut answer) = content.as_str().and_then(whole)
+                && let Some(text) = content
+                    .as_str()
+                    .and_then(|text| within(text, |body| answer(body, see)))
             {
-                self.answer(&mut answer);
-                *content = Value::from(exo_json::to_string(&answer));
+                *content = Value::from(text);
             }
         }
-        let json = exo_json::to_string(&message).replace(MS[1], MS[0]);
-        *value = Value::from(format!("{data}{json}"));
-    }
-
-    /// The records of authors, in a tree of files.
-    fn files(&self, tree: &mut Value) {
-        let Value::Object(map) = tree else { return };
-        let names: Vec<String> = map.keys().map(str::to_string).collect();
-        for name in names.iter().filter(|name| name.contains(AUTHORS)) {
-            let lines = map.get_mut(name).and_then(Value::as_array_mut);
-            for line in lines.into_iter().flatten() {
-                self.after(&format!("harness: {UI}"), line);
-            }
-        }
-    }
-
-    /// Gives the authors their new ids, in each form that an id is written in. A tree of
-    /// files is in the order of its names.
-    fn rename(&self, value: &mut Value) {
-        let new = |text: &str| {
-            let mut out = text.to_string();
-            for (from, to) in &self.ids {
-                // By itself, or a line of the author's record.
-                for before in ["", "id: "] {
-                    if text.strip_prefix(before) == Some(from) {
-                        return format!("{before}{to}");
-                    }
-                }
-                for (before, after) in NAMED {
-                    out = out.replace(
-                        &format!("{before}{from}{after}"),
-                        &format!("{before}{to}{after}"),
-                    );
-                }
-            }
-            out
-        };
-        match value {
-            Value::String(text) => *text = new(text),
-            Value::Array(list) => list.iter_mut().for_each(|one| self.rename(one)),
-            Value::Object(map) => {
-                map.values_mut().for_each(|one| self.rename(one));
-                if map.keys().any(|key| new(key) != key) {
-                    let entries = map.iter().map(|(key, one)| (new(key), one.clone()));
-                    *map = exo_json::Map::from_entries(entries.collect());
-                    map.sort_keys();
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn after_at(&self, pointer: &str, before: &str, value: &mut Value) {
-        if let Some(value) = value.pointer_mut(pointer) {
-            self.after(before, value);
-        }
-    }
-
-    /// Changes `value` when it is `before` and the version, and nothing else.
-    fn after(&self, before: &str, value: &mut Value) {
-        if value.as_str().and_then(|v| v.strip_prefix(before)) == Some(self.from.as_str()) {
-            *value = Value::from(format!("{before}{}", self.to));
-        }
-    }
-
-    fn client(&self, name: &str) -> Option<String> {
-        (name.strip_prefix(UI)? == self.from).then(|| format!("{UI}{}", self.to))
+    });
+    if let Some(json) = changed {
+        *value = Value::from(format!("{data}{}", json.replace(ms[1], ms[0])));
     }
 }
 
-/// Where the records of authors are.
-const AUTHORS: &str = ".exograph/authors/";
-
-/// What is around an author's id inside other text: in a line of a note, in the log of
-/// writes and in the name of the author's record.
-const NAMED: [(&str, &str); 3] = [("@", " "), ("\"author\":\"", "\""), ("authors/", ".md")];
-
-/// JSON that is written as the program writes it, so that it can be written again.
-fn whole(text: &str) -> Option<Value> {
-    exo_json::parse(text)
-        .ok()
-        .filter(|value| exo_json::to_string(value) == text)
+/// A tree of files, which is in the order of their names.
+fn files(tree: &mut Value, see: See) {
+    let Value::Object(map) = tree else { return };
+    let mut renamed = false;
+    let mut entries = Vec::new();
+    for (name, text) in map.iter() {
+        let (mut name, mut text) = (name.to_string(), text.clone());
+        let lines = text.as_array_mut().into_iter().flatten();
+        if let Some((before, record)) = name.split_once(".exograph/authors/") {
+            for line in lines {
+                visit(line, &format!("harness: {UI}"), Field::Version, see);
+                visit(line, "id: ", Field::Author, see);
+            }
+            if let Some((id, after)) = record.split_once(".md")
+                && let Some(id) = see(Field::Author, id)
+            {
+                name = format!("{before}.exograph/authors/{id}.md{after}");
+                renamed = true;
+            }
+        } else if name.contains(".exograph/writes/") {
+            for line in lines {
+                let changed = line.as_str().and_then(|text| {
+                    within(text, |write| {
+                        at(write, "/author", "", Field::Author, see);
+                        each(write, "lines", &mut |line| note_line(line, see));
+                    })
+                });
+                if let Some(changed) = changed {
+                    *line = Value::from(changed);
+                }
+            }
+        } else {
+            lines.for_each(|line| note_line(line, see));
+        }
+        entries.push((name, text));
+    }
+    *map = exo_json::Map::from_entries(entries);
+    if renamed {
+        map.sort_keys();
+    }
 }
 
-/// The id of an author with `harness`, from the fields of its record (contract 7.5).
-fn author_id(author: &Value, harness: &str) -> String {
+/// The author at the end of a line of a note: `(by:<name>@<id> <day>)`.
+fn note_line(line: &mut Value, see: See) {
+    let Some(text) = line.as_str().filter(|text| text.starts_with("- [")) else {
+        return;
+    };
+    if let Some((before, after)) = text.rsplit_once(" (by:")
+        && let Some((name, rest)) = after.split_once('@')
+        && let Some((id, rest)) = rest.split_once(' ')
+        && let Some(id) = see(Field::Author, id)
+    {
+        *line = Value::from(format!("{before} (by:{name}@{id} {rest}"));
+    }
+}
+
+/// Shows what comes after `before` in a string that starts with it.
+fn visit(value: &mut Value, before: &str, field: Field, see: See) {
+    if let Some(said) = value.as_str().and_then(|text| text.strip_prefix(before))
+        && let Some(new) = see(field, said)
+    {
+        *value = Value::from(format!("{before}{new}"));
+    }
+}
+
+fn at(value: &mut Value, pointer: &str, before: &str, field: Field, see: See) {
+    if let Some(value) = value.pointer_mut(pointer) {
+        visit(value, before, field, see);
+    }
+}
+
+fn each(value: &mut Value, key: &str, one: &mut dyn FnMut(&mut Value)) {
+    let list = value.get_mut(key).and_then(Value::as_array_mut);
+    list.into_iter().flatten().for_each(one);
+}
+
+/// The JSON in `text` after `edit`, when that changed it. Text that the program would
+/// not write so is no JSON of its own, and stays.
+fn within(text: &str, edit: impl FnOnce(&mut Value)) -> Option<String> {
+    let mut value = exo_json::parse(text).ok()?;
+    if exo_json::to_string(&value) != text {
+        return None;
+    }
+    edit(&mut value);
+    let new = exo_json::to_string(&value);
+    (new != text).then_some(new)
+}
+
+/// The id of the web UI's `author` at `version`, from the fields of its record (contract
+/// 7.5).
+fn author_id(author: &Value, version: &str) -> String {
     let field = |key: &str| text(author, key).unwrap_or("");
     let chain: Vec<&str> = items(author, "chain")
         .iter()
@@ -269,7 +311,7 @@ fn author_id(author: &Value, harness: &str) -> String {
         .filter_map(|agent| Some(format!("{agent}={}", text(&author["owners"], agent)?)))
         .collect();
     let block = format!(
-        "exograph-author/2\nkind={}\nchain={}\nowners={}\nidentity_trust={}\nmodel={}\nmodel_trust={}\nharness={harness}\nharness_trust={}\n",
+        "exograph-author/2\nkind={}\nchain={}\nowners={}\nidentity_trust={}\nmodel={}\nmodel_trust={}\nharness={UI}{version}\nharness_trust={}\n",
         field("kind"),
         chain.join(" > "),
         owners.join("; "),
@@ -336,6 +378,7 @@ mod tests {
                     holding(&value, old, &mut left);
                 }
                 let node = fixture.pointer(&at).unwrap();
+                assert!(said(node, &value).iter().all(|v| v == RAISED[0]), "{at}");
                 let recorded = change.back().apply(node, &value);
                 assert_eq!(change.apply(node, &recorded), value, "{group}{at}");
                 carries |= recorded != value;
@@ -414,10 +457,146 @@ mod tests {
         }
     }
 
+    fn json(text: &str) -> Value {
+        exo_json::parse(text).unwrap_or_else(|e| panic!("{text}: {e:?}"))
+    }
+
+    /// A fixture with one place, a step or a request with `what`, that expects `expect`.
+    /// The first step is a write by the web UI, whose author the ids are worked out for.
+    fn fixture(what: &str, expect: &str) -> Value {
+        let author = r#"{"chain":["person:alex"],"harness":"exograph-ui 0.1.0","harness_trust":"client-reported","id":"a751f038","identity_trust":"credential","kind":"human"}"#;
+        json(&format!(
+            r#"{{"scenarios":[{{"name":"a","steps":[{{"ui":[],"expect":{{"json":{{"author":{author}}}}}}},{{{what},"expect":{expect}}}]}}]}}"#
+        ))
+    }
+
+    const PLACE: &str = "/scenarios/0/steps/1";
+
+    /// Each field that carries the version, written out as recorded and as a build of
+    /// 0.2.0-rc.1 has it. The ids are those of `author_id` in `eval/session.py`.
+    #[test]
+    fn each_field_is_the_built_versions() {
+        let (old, new) = (RECORDED, RAISED[0]);
+        let rpc = |v: &str| {
+            let body = format!(r#"{{"server":{{"version":"{v}"}},"text":"0.1.0"}}"#);
+            let text = Value::from(body.as_str());
+            let message = format!(
+                r#"data: {{"result":{{"content":[{{"text":{text}}}],"structuredContent":{body}}}}}"#
+            );
+            format!(r#"{{"body":["id: 1",{}]}}"#, Value::from(message))
+        };
+        let opened = |v: &str| {
+            let message = format!(
+                r#"{{"id":1,"result":{{"serverInfo":{{"name":"exograph","version":"{v}"}}}}}}"#
+            );
+            format!(r#"{{"opened":{}}}"#, Value::from(message))
+        };
+        let discover = |v: &str| {
+            let message = format!(
+                r#"{{"result":{{"_meta":{{"io.modelcontextprotocol/serverInfo":{{"version":"{v}"}}}}}}}}"#
+            );
+            format!("[{}]", Value::from(message))
+        };
+        let event = |v: &str| {
+            let event = format!(
+                r#"data: {{"ms":{{ms}},"client":"exograph-ui {v}","args":{{"ms":"{{ms}}"}}}}"#
+            );
+            format!(r#"{{"body":[{}]}}"#, Value::from(event))
+        };
+        let status = |v: &str| format!(r#"{{"answer":{{"server":{{"version":"{v}"}}}}}}"#);
+        let earlier = |v: &str| format!(r#"{{"earlier":[{{"times":2,"answer":{}}}]}}"#, event(v));
+        let trace = |v: &str| {
+            format!(
+                r#"{{"json":{{"events":[{{"client":"exograph-ui {v}"}},{{"client":"t 0.1.0"}}]}}}}"#
+            )
+        };
+        let printed = |v: &str| format!(r#"{{"exit":0,"stdout":["exograph {v}",""]}}"#);
+        let wrote = |v: &str, id: &str| {
+            format!(
+                r#"{{"json":{{"author":{{"harness":"exograph-ui {v}","id":"{id}"}},"text":["- [fact] By {OLD} at 0.1.0, @{OLD} says #stated (by:alex@{id} {{today}}) ({{today}})"]}}}}"#
+            )
+        };
+        let tree = |v: &str, id: &str| {
+            let log = format!(
+                r#"{{"id":"{{session1}}.1","author":"{id}","lines":["- [fact] x (by:alex@{id} {{today}})"]}}"#
+            );
+            // `c0000000` comes between the two ids.
+            let record = format!(
+                r#"".exograph/authors/{id}.md (private)":["---","id: {id}","harness: exograph-ui {v}",""]"#
+            );
+            let other =
+                r#"".exograph/authors/c0000000.md":["id: c0000000","harness: cli 0.1.0",""]"#;
+            let records = if id < "c0" {
+                format!("{record},{other}")
+            } else {
+                format!("{other},{record}")
+            };
+            format!(
+                r#"{{{records},".exograph/writes/{{month}}/{{session1}}.jsonl":[{},""],"a.md":["- [fact] x (by:alex@{id} {{today}})",""],"plain.txt":"{OLD}","prose.md":["See @{OLD} and authors/{OLD}.md","id: {OLD}",""]}}"#,
+                Value::from(log)
+            )
+        };
+        for (what, recorded, built, says) in [
+            (r#""run":["--version"]"#, printed(old), printed(new), 1),
+            (r#""run":["-V"]"#, printed(old), printed(new), 1),
+            (r#""stdio":[]"#, opened(old), opened(new), 1),
+            (r#""line":"x""#, discover(old), discover(new), 1),
+            (r#""path":"/mcp""#, rpc(old), rpc(new), 2),
+            (r#""path":"/api/events""#, event(old), event(new), 1),
+            (r#""path":"/api/events""#, earlier(old), earlier(new), 1),
+            (r#""path":"/api/trace""#, trace(old), trace(new), 1),
+            (r#""call":"status""#, status(old), status(new), 1),
+            (r#""path":"/api/x""#, wrote(old, OLD), wrote(new, NEW), 1),
+            (r#""files":"v""#, tree(old, OLD), tree(new, NEW), 1),
+        ] {
+            let fixture = fixture(what, &recorded);
+            let node = fixture.pointer(PLACE).unwrap();
+            let change = Change::new(&fixture, new);
+            let shown = change.apply(node, &node["expect"]);
+            assert_eq!(exo_json::to_string(&shown), built, "{what}");
+            assert_eq!(said(node, &shown), vec![new; says], "{what}");
+            assert_eq!(change.back().apply(node, &shown), node["expect"], "{what}");
+        }
+    }
+
+    /// The author of the first step of `fixture`, at 0.1.0 and at 0.2.0-rc.1.
+    const OLD: &str = "a751f038";
+    const NEW: &str = "d6cbf3d7";
+
+    /// A note's text is all that differs, and the program says its own version.
+    #[test]
+    fn a_change_inside_a_notes_text_is_a_difference() {
+        let answer = |version: &str, note: &str| {
+            format!(
+                r#"{{"answer":{{"server":{{"version":"{version}"}},"text":"Release {note} is out."}}}}"#
+            )
+        };
+        let fixture = fixture(r#""stdio":[],"send":[]"#, &answer("0.1.0", "0.1.0"));
+        let judge = |built: &str, version: &str, note: &str| {
+            let first = shown(&fixture, built).remove(0);
+            let seen = vec![first, (PLACE.to_string(), json(&answer(version, note)))];
+            judged(&fixture, built, &seen)
+        };
+        for built in RAISED {
+            assert_eq!(judge(built, built, "0.1.0"), [""; 0]);
+            for (version, note, at) in [
+                (built, built, "/answer/text"),
+                (built, "0.1.1", "/answer/text"),
+                ("0.1.0", "0.1.0", "/answer/server/version"),
+                ("0.2.1", "0.1.0", "/answer/server/version"),
+            ] {
+                let wrong = judge(built, version, note);
+                assert!(
+                    wrong.len() == 1 && wrong[0].contains(&format!("at {at:?}")),
+                    "{built}: {version} and {note}: {wrong:?}"
+                );
+            }
+        }
+    }
+
     /// Text that looks like each of the fields, where a note or a tool's words can stand.
     #[test]
     fn a_note_that_reads_like_a_field_keeps_its_text() {
-        let json = |text: &str| exo_json::parse(text).expect("JSON");
         let own = r#"{"text":"exograph 0.1.0","harness":"exograph-ui 0.1.0","lines":["harness: exograph-ui 0.1.0","{\"server\":{\"version\":\"0.1.0\"}}"],"serverInfo":{"version":"0.1.0"}}"#;
         let files = r#"{"a.md":["harness: exograph-ui 0.1.0",""],"b/.exograph/writes/l":["{\"client\":\"exograph-ui 0.1.0\"}",""]}"#;
         let message = exo_json::to_string(&json(&format!(
@@ -425,31 +604,28 @@ mod tests {
             Value::from(own)
         )));
         let event = r#"data: {"args_summary":"\"client\":\"exograph-ui 0.1.0\"","client":"cli 0.1.0","ms":{ms}}"#;
-        for (kind, value) in [
-            ("call", format!(r#"{{"answer":{own}}}"#)),
-            ("path", format!(r#"{{"json":{own}}}"#)),
+        for (what, value) in [
+            (r#""call":"read""#, format!(r#"{{"answer":{own}}}"#)),
+            (r#""path":"/api/read""#, format!(r#"{{"json":{own}}}"#)),
             (
-                "path",
+                r#""path":"/api/events""#,
                 format!(r#"{{"body":[{},"0.1.0"]}}"#, Value::from(event)),
             ),
-            ("line", format!("[{}]", Value::from(message))),
+            (r#""line":"x""#, format!("[{}]", Value::from(message))),
             (
-                "run",
-                r#"{"exit":0,"stdout":["exograph 0.1.0","more",""]}"#.to_string(),
+                r#""run":["call","read"]"#,
+                r#"{"exit":0,"stdout":["exograph 0.1.0",""]}"#.to_string(),
             ),
             (
-                "run",
-                r#"{"exit":0,"stdout":["exograph 0.1.0.1",""]}"#.to_string(),
+                r#""git":["config","--get","a.b"]"#,
+                r#"["{\"client\":\"exograph-ui 0.1.0\"}",""]"#.to_string(),
             ),
-            ("files", files.to_string()),
+            (r#""files":"v""#, files.to_string()),
         ] {
-            let text = format!(
-                r#"{{"scenarios":[{{"name":"a","steps":[{{"{kind}":"x","expect":{value}}}]}}]}}"#
-            );
-            let fixture = json(&text);
-            let node = &fixture["scenarios"].at(0).unwrap()["steps"].at(0).unwrap();
+            let fixture = fixture(what, &value);
+            let node = fixture.pointer(PLACE).unwrap();
             let changed = Change::new(&fixture, "0.2.0").apply(node, &node["expect"]);
-            assert_eq!(changed, node["expect"], "{kind}");
+            assert_eq!(changed, node["expect"], "{what}");
         }
     }
 
