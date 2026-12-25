@@ -34,10 +34,10 @@ arrived, and delete the message where you can.
 > answers removed before then. Totals already published stay.
 
 Give the code privately, never in a public issue or thread, and give the two dates to write
-back. **By default no list links codes to people:** the person keeps the code and writes
-back. If they ask for a reminder, keep the code and where to reach them in a file apart from
-the sheets, and delete that line once they have answered or 17 days have passed since they
-installed. Without reminders more answers will be `unknown`, and the report says so.
+back: 7 and 14 days after they installed. **Keep no list that links codes to people.** The
+person keeps the code and writes back; someone who wants a reminder can put the two dates in
+their own calendar. Some will not write back. Their answers are `unknown`, and the report
+says so.
 
 ## The questions
 
@@ -55,8 +55,8 @@ Ask them in these words, without explaining what a good answer would be.
 
 - Someone who has not installed yet can say so later: add a new answer, and leave the old one.
 - A day they do not remember is `unknown`. Do not work it out for them.
-- Write `no_answer` when they skipped a question, or have not written back three days after
-  a date you gave them. If you neither asked nor gave a date, write nothing.
+- Write `no_answer` when they skipped a question, or have not written back by the end of
+  the second day after a date you gave them. If you neither asked nor gave a date, write nothing.
 - Ask once. Do not chase.
 
 **`shown`** needs you to have seen it: on a call where they share a conversation about
@@ -86,5 +86,5 @@ they did not reply. What was said is not kept here. The
 ## When someone wants out
 
 Delete every row with their code from `people.csv` and `answers.csv`, codes merged into it
-included, and any reminder. Delete the earlier reports made from the sheets, and run the
+included. Delete the earlier reports made from the sheets, and run the
 report again. On the deletion day, delete the folder and its backups.

@@ -55,16 +55,15 @@ def check(binary):
             "vault": "person/sam", "note": NOTE, "title": "Juniper", "observations": [
                 {"category": "decision", "text": FACT, "provenance": "stated",
                  "unsourced": "invented for this check"}]})])
-        found, note = conversation(binary, root, [
-            question, ("read", {"note": NOTE, "vault": "person/sam", "verbosity": "detailed"})])
+        found = conversation(binary, root, [question])[0]
         last_day = datetime.datetime.now(datetime.timezone.utc).date()
-    hits = json.dumps(found["hits"])
+    hit = next((hit for hit in found["hits"] if FACT in " ".join(hit["text"])), None)
     days = {str(first_day), str(last_day)}
     return {
         "nothing is recalled before anything is saved": before["hits"] == [],
-        "a new conversation finds the line": FACT in hits,
-        "it names the note": NOTE in hits,
-        "the line carries the day it was saved": any(day in note["text"] for day in days),
+        "a new conversation finds the line": hit is not None,
+        "the hit names the note": hit is not None and hit["loc"]["note"] == NOTE,
+        "the line carries the day it was saved": hit is not None and hit["line"]["written"] in days,
     }
 
 

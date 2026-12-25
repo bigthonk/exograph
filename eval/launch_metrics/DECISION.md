@@ -20,11 +20,14 @@ Take the first that fits.
 1. **Pause** if notes were lost, private content was exposed, or collection went beyond
    [the protocol](PROTOCOL.md). Stop inviting people, deal with it, and say what happened.
    No count is needed and no good number outweighs it.
-2. **Pause** if a change was made for a bar and the next two cohorts to install after it, once
-   mature, still miss that bar. Read their own rows, not the total, which holds the weeks from
-   before the change. Decide what to try before inviting anyone else.
+2. **Pause** if a change was made for a bar and it is still missed by the next two cohorts to
+   begin after the change, once they are mature. Add up their two rows in that result's own
+   table: the total holds the weeks from before the change. The cohorts are by first contact
+   for install and by installation for recall and reuse. Together they need 10 answers.
+   Decide what to try before inviting anyone else.
 3. **Change** one thing if, in the "At a glance" table, a result has enough answers and its
-   **At most** is below the bar: even the kindest reading misses it. Also change if three or
+   **At most** is below the bar: even the kindest reading misses it. That is what *missed*
+   means here. Also change if three or
    more people were stopped by the same obstacle.
 4. **Continue** otherwise, and write down which of these it was:
    - **Reached:** all three results have enough answers and an **At least** at the bar or above.

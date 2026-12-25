@@ -207,6 +207,18 @@ class Windows(Case):
                         _, rows = rows_of(self.run_on(number), title)
                         self.assertEqual(rows["**Mature cohorts**"][0], people)
 
+    def test_the_notes_say_nothing_about_an_immature_cohort(self):
+        self.installed("P001", on=1)
+        self.answer("P001", 3, "recall", "no")
+        self.answer("P001", 8, "recall", "yes", 8, "shown")
+        self.answer("P001", 8, "reuse", "yes", 4, "said")
+        self.answer("P001", 9, "reuse", "yes", 8, "said")
+        starts = ["In mature cohorts: answers of no", "In mature cohorts: first recalls",
+                  "In mature cohorts: days of use"]
+        for number, want in ((15, [0, 0, 0]), (16, [1, 1, 0]), (22, [1, 1, 0]), (23, [1, 1, 1])):
+            text = self.run_on(number)
+            self.assertEqual([left_out(text, start) for start in starts], want, number)
+
     def test_an_early_yes_waits_for_its_cohort(self):
         self.installed("P001", on=1)
         self.answer("P001", 9, "reuse", "yes", 8, "shown")
@@ -277,6 +289,23 @@ class Unknowns(Case):
         self.assertIn("Unknown: 1 no answer, 1 not asked.", text)
         self.assertEqual(rows_of(text, "Seven-day reuse")[1]["**Mature cohorts**"][:5],
                          ["2", "0", "0", "0", "2"])
+
+    def test_why_an_answer_is_unknown(self):
+        for given, want in (((5, "no"), "asked too early"), ((5, "no_answer"), "asked too early"),
+                            ((20, "yes", 4, "said"), "used on other days only"),
+                            ((20, "no_answer"), "no answer"), (None, "not asked")):
+            with self.subTest(want):
+                self.people, self.answers = [], []
+                self.installed("P001")
+                if given:
+                    self.answer("P001", given[0], "reuse", *given[1:])
+                self.answer("P001", 20, "recall", "no")
+                self.assertIn(f"\nUnknown: 1 {want}.\n\n### Interviews", self.run_on(60))
+
+    def test_an_undated_recall_told_after_the_window_is_unknown(self):
+        self.installed("P001")
+        self.answer("P001", 8, "recall", "yes", "unknown", "shown")
+        self.assertEqual(self.state("First cross-session recall"), "Unknown")
 
     def test_a_yes_without_a_day_is_unknown(self):
         self.installed("P001")
@@ -367,6 +396,20 @@ class Contradictions(Case):
         self.answer("P001", 5, "install", "no")
         self.answer("P001", 8, "install", "yes", 5, "said")
         self.assertIn("contradict", self.refused())
+
+    def test_a_recall_without_a_day_that_is_later_denied_is_refused(self):
+        self.installed("P001")
+        self.answer("P001", 3, "recall", "yes", "unknown", "said")
+        self.assertEqual(self.state("First cross-session recall"), "Said")
+        self.answer("P001", 8, "recall", "no")
+        self.assertIn("contradict", self.refused())
+
+    def test_the_earliest_first_recall_stands(self):
+        self.installed("P001")
+        self.answer("P001", 9, "recall", "yes", 9, "shown")
+        self.assertEqual(self.state("First cross-session recall"), "No")
+        self.answer("P001", 9, "recall", "yes", 2, "said")
+        self.assertEqual(self.state("First cross-session recall"), "Said")
 
     def test_reuse_shown_and_denied(self):
         self.installed("P001")

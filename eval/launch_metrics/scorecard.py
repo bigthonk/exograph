@@ -13,6 +13,7 @@ file, line and column but never the cell, which may hold what should not be ther
 """
 
 import argparse
+import collections
 import csv
 import datetime
 import json
@@ -21,7 +22,7 @@ import re
 import sys
 
 DAYS = 30           # the scorecard's length; day 1 is the launch day
-ANSWER_DAYS = 3     # after a window ends, time to ask and to hear back
+ANSWER_DAYS = 3     # after a window ends: the day to ask, and two more to hear back
 ENOUGH = 10         # answers a result needs before a decision may rest on it
 
 COUNTED = {"visitor": "Visitors", "demo_completion": "Demo completions", "download": "Downloads"}
@@ -57,9 +58,11 @@ QUESTIONS = {
     "hosting": Question("Hosting interest", "said yes to the hosting question"),
 }
 
-EARLY_NO = "Answers of no or silence from before the window had ended, which settle nothing"
-LATE_RECALL = "First recalls later than seven days after installing, counted as no"
-OTHER_DAYS = "Days of use outside the window, not counted as seven-day reuse"
+EARLY_NO = ("In mature cohorts: answers of no or silence from before the window had ended, which "
+            "settle nothing")
+LATE_RECALL = ("In mature cohorts: first recalls later than seven days after installing, counted as "
+               "no")
+OTHER_DAYS = "In mature cohorts: days of use outside the window, not counted as seven-day reuse"
 
 
 class Refused(Exception):
@@ -294,6 +297,15 @@ def contradiction(rows):
                    "one with replaces set to the wrong one's id")
 
 
+def refuse_denied(yes, no):
+    """A no means "not up to now": it contradicts a yes from before it, not one from after."""
+    for one in yes:
+        when = one["day"] if dated(one) else one["received"]
+        against = [row for row in no if row["received"] >= when]
+        if against:
+            raise contradiction([one] + against)
+
+
 def open_state(person, name):
     """What is known of a question that has no window: a state, and why if it is unknown."""
     rows = person.answers[name]
@@ -304,11 +316,7 @@ def open_state(person, name):
         yes, no = ([row for row in some if row["received"] == last] for some in (yes, no))
         if yes and no:
             raise contradiction(yes + no)
-    for one in yes:                             # "not yet" and later "yes" is no contradiction
-        when = one["day"] if dated(one) else one["received"]
-        against = [row for row in no if row["received"] >= when]
-        if against:
-            raise contradiction([one] + against)
+    refuse_denied(yes, no)
     if yes:
         return strongest(yes), None
     if no:
@@ -323,24 +331,34 @@ def window_state(person, name, notes):
     first, last = (plus(person.install_day, days) for days in QUESTIONS[name].window)
     rows = person.answers[name]
     yes = [row for row in rows if row["answer"] == "yes"]
-    inside = [row for row in yes if dated(row) and first <= row["day"] <= last]
+    # A first recall told before the window ended fell inside it, whatever the day was.
+    inside = [row for row in yes if (first <= row["day"] <= last if dated(row) else
+                                     name == "recall" and row["received"] <= last)]
+    others = [row for row in yes if dated(row) and row not in inside]
     late = [row for row in rows if row["answer"] != "yes" and row["received"] > last]
     no = [row for row in late if row["answer"] == "no"]
-    notes[EARLY_NO] += len(rows) - len(yes) - len(late)
-    if inside and no:
-        raise contradiction(inside + no)
+    early = len(rows) - len(yes) - len(late)
+    notes[EARLY_NO] += early
+    if name == "reuse":
+        notes[OTHER_DAYS] += len({row["day"] for row in others})
+        if inside and no:
+            raise contradiction(inside + no)
+    else:
+        refuse_denied(yes, [row for row in rows if row["answer"] == "no"])
     if inside:
         return strongest(inside), None
-    if name == "recall" and any(dated(row) for row in yes):
+    if name == "recall" and others:
         notes[LATE_RECALL] += 1
         return "no", None
-    if name == "reuse":
-        notes[OTHER_DAYS] += sum(dated(row) for row in yes)
     if no:
         return "no", None
-    if any(not dated(row) for row in yes):
+    if len(others) < len(yes):
         return "unknown", "yes without a day"
-    return "unknown", "no answer" if late else "not asked"
+    if late:
+        return "unknown", "no answer"
+    if early:
+        return "unknown", "asked too early"
+    return "unknown", "used on other days only" if others else "not asked"
 
 
 def strongest(rows):
@@ -414,9 +432,12 @@ def make_cohorts(people, launch, as_of, notes):
         elif person.contact > plus(person.install_day, 6):
             notes[late] += 1
         else:
+            week = week_of(launch, person.install_day)
             for name in ("recall", "reuse"):
-                cohorts[name].members[week_of(launch, person.install_day)].append(
-                    (person.channel, *window_state(person, name, notes)))
+                # What an immature cohort answered must not show in the notes either.
+                seen = notes if cohorts[name].mature(week) else collections.Counter()
+                cohorts[name].members[week].append(
+                    (person.channel, *window_state(person, name, seen)))
     return cohorts
 
 
@@ -566,7 +587,7 @@ def report(folder, as_of):
     for name in SHEETS:
         sheets[name], dropped = load_sheet(folder, name, forms[name])
         repeats += dropped
-    notes["Rows entered twice, counted once"] = repeats
+    notes["Rows entered twice in the sheets, whatever their day, counted once"] = repeats
     latest = latest_counts(sheets["counts.csv"], launch, as_of, notes)
     people = gather(sheets["people.csv"], sheets["answers.csv"], as_of, notes)
     cohorts = make_cohorts(people, launch, as_of, notes)

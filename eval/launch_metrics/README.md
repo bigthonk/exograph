@@ -77,7 +77,7 @@ days. Use one time zone for every date, UTC unless you have a reason.
 
 A cohort is **mature** three days after the last of its people could have finished: the end
 of the week, plus the window (6 days for recall, 13 for reuse, none for the rest), plus
-3 days to ask and answer. Until then the report gives its size and the day it matures, and leaves it out of
+3 days to hear back (the day the question is due, and two more). Until then the report gives its size and the day it matures, and leaves it out of
 every total. On day 30, recall can be read for weeks 1 to 3 and reuse for weeks 1 and 2.
 **The last reuse cohort matures on day 46**, so run the report again then.
 
@@ -102,7 +102,12 @@ says so at the top.
 | `count` | A whole number, or `unknown`. Never `0` for something that was not measured |
 
 GitHub's `download_count` is a running total. Read it at each week's end and write down the
-difference. If a reading was missed, that week is `unknown`.
+difference. Take the first reading just before the launch day. A missed reading makes
+**two** weeks `unknown`, the one it ends and the one it begins.
+
+The channels of one source must not overlap, because its rows are added up. If a source
+first gave a total under `unknown` and later splits it, also give `unknown` a new reading
+with what the split leaves over, `0` if nothing.
 
 **`people.csv`** has a row for each person who wrote in.
 
@@ -133,12 +138,14 @@ form cannot tell what a word means, so do not list a person's name as a channel 
 - **Denominators.** People are always "k of n", with n the people in the mature cohorts.
   Downloads are never a denominator for people, nor people for downloads. Demo completions
   stand beside the visitors of the same source, channel and week, or beside `unknown`.
-- **Unknowns.** Silence, a question nobody asked and a yes without a day are `unknown`, never
-  `no`. "At least" is what was shown, and "At most" adds what was only said and every
+- **Unknowns.** Silence and a question nobody asked are `unknown`, never `no`. So is a yes to
+  recall or reuse without a day, unless it came before the recall window had ended. An
+  install without a day is an install, but it has no cohort for recall and reuse. "At least" is what was shown, and "At most" adds what was only said and every
   unknown. The truth about these people lies between.
 - **Duplicates.** A row entered twice counts once. A later reading of a source's week takes
   the place of the earlier. Two codes of one person become one with `duplicate_of`: the
-  earliest installation and the strongest evidence stand. Two codes nobody recognised as one
+  earliest day of installation and of first recall and the strongest evidence stand, as they
+  do when one person answers twice. Two codes nobody recognised as one
   person count as two, which the script cannot see.
 - **Contradictions** stop the run until an answer with `replaces` settles them. "Not yet" and
   a later yes do not contradict. For hosting, the latest answer stands.
@@ -156,5 +163,9 @@ The report's last table says how many of each there were.
 
 People who write in chose to. Their results are not a rate for everyone who installed, and
 nothing here estimates one. Channels with a few people in them cannot be compared. The
-report holds no codes, but a row of one person can still point at them: keep it in the
-private folder, and share only the "At a glance" table.
+report holds no codes, but a count of one person, or the change between two reports, can
+still point at them.
+
+**So the reports stay in the private folder.** If the owner publishes results, do it once,
+after day 46, from the "At a glance" table: only rows with at least 10 answers, and none where
+all the answers are the same.

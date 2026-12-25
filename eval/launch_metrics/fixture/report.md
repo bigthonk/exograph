@@ -133,7 +133,7 @@ People who got back, in a new conversation and within seven days of installing, 
 | Of them, from `social` | 1 | 1 | 0 | 0 | 0 |  |
 | Of them, from `unknown` | 1 | 1 | 0 | 0 | 0 |  |
 
-Unknown: 1 not asked.
+Unknown: 1 asked too early.
 
 ### Seven-day reuse
 
@@ -197,7 +197,7 @@ Unknown: 1 no answer, 10 not asked.
 
 | What | Number |
 |---|---|
-| Rows entered twice, counted once | 1 |
+| Rows entered twice in the sheets, whatever their day, counted once | 1 |
 | Counts replaced by a later reading of the same week | 1 |
 | Counts read after the report's day | 0 |
 | Codes merged into another code of the same person | 1 |
@@ -209,6 +209,6 @@ Unknown: 1 no answer, 10 not asked.
 | People who first wrote more than six days after installing, left out of recall and reuse | 1 |
 | Installs without a day, left out of recall and reuse | 1 |
 | Installs after day 30, left out of recall and reuse | 0 |
-| First recalls later than seven days after installing, counted as no | 1 |
-| Days of use outside the window, not counted as seven-day reuse | 1 |
-| Answers of no or silence from before the window had ended, which settle nothing | 1 |
+| In mature cohorts: first recalls later than seven days after installing, counted as no | 1 |
+| In mature cohorts: days of use outside the window, not counted as seven-day reuse | 1 |
+| In mature cohorts: answers of no or silence from before the window had ended, which settle nothing | 1 |
