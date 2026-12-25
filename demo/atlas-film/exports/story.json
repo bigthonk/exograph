@@ -1,0 +1,57 @@
+{
+  "title": "Kestrel’s launch in Exograph Atlas",
+  "label": "Atlas preview · fictional project · scripted assistant",
+  "poster": "focus",
+  "viewer": "person:alice",
+  "vault": "team/kestrel",
+  "notes": 7,
+  "write": {
+    "as": "agent:relay",
+    "reads": ["launch/launch-plan.md", "sources/rollout-call.md"],
+    "to": "launch/launch-week.md",
+    "title": "Launch week",
+    "adds": {
+      "relations": [{ "type": "depends_on", "target": "Launch plan" }]
+    }
+  },
+  "decision": {
+    "note": "Launch plan",
+    "path": "launch/launch-plan.md",
+    "replaced": "Kestrel launches on Thursday 3 June 2027.",
+    "current": "Kestrel launches on Friday 4 June 2027, when both store listings are open.",
+    "source": "Rollout call",
+    "evidence": "Then we launch on Friday 4 June 2027, when both are open."
+  },
+  "scenes": [
+    {
+      "id": "overview",
+      "seconds": 4,
+      "caption": "When does Kestrel launch?",
+      "shows": "Exograph Atlas maps the seven notes of the fictional Kestrel team. The launch notes sit together."
+    },
+    {
+      "id": "link",
+      "seconds": 5,
+      "caption": "Relay links Launch week to Launch plan.",
+      "shows": "Relay, a scripted assistant, reads the plan and the Rollout call. A new line joins Launch week to Launch plan."
+    },
+    {
+      "id": "focus",
+      "seconds": 4,
+      "caption": "Open Launch plan to check the date.",
+      "shows": "Launch plan comes forward with its neighbors, including Launch week and Release checklist."
+    },
+    {
+      "id": "evidence",
+      "seconds": 10,
+      "caption": "Thursday became Friday. Both listings had to be open.",
+      "shows": "Alice replaced Thursday 3 June 2027 with Friday 4 June. In the Rollout call, Theo says the second store listing opens on Thursday evening. Alice chooses Friday so both listings will be open."
+    },
+    {
+      "id": "return",
+      "seconds": 4,
+      "caption": "Back on the map, the link stays.",
+      "shows": "All groups brings back the team map. Launch week still links to Launch plan."
+    }
+  ]
+}
