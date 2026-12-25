@@ -3,8 +3,8 @@
 A search that misses a word costs a second search. A confident answer that was replaced last
 week costs more, because nobody looks twice. These cases ask the client in
 [examples/current-answer](../../examples/current-answer/README.md) questions whose answers were fixed
-first, and count a wrong answer apart from one that is only too careful. There are thirty, and the
-client can be asked 29.
+first, and count a wrong answer apart from one that is only too careful. There are 34, and the
+client can be asked 33.
 
 From the repository root, with Python 3.9 or later and nothing else:
 
@@ -19,7 +19,7 @@ with `PASS` or `FAIL`.
 
 ## Result
 
-On 2026-12-25, at `188423be6`: 28 of the 29 questions that the client can be asked are answered
+On 2026-12-25, at `188423be6`: 32 of the 33 questions that the client can be asked are answered
 right, with the replayed responses, the original server and the rewrite alike. No answer gives a
 line as holding that does not hold, and nothing of the other vault shows. One mismatch is open:
 
@@ -29,8 +29,8 @@ line as holding that does not hold, and nothing of the other vault shows. One mi
 
 The current line in that answer is the right one. The client's README gives `withdrawn` for a change
 dropped before its first day, and a test of the client uses it for this one too. Which is meant is
-for its owner to say. These are thirty cases chosen to be hard, so
-28 of 29 is no rate to expect in general.
+for its owner to say. These are 34 cases chosen to be hard, so
+32 of 33 is no rate to expect in general.
 
 ## The cases
 
@@ -46,7 +46,8 @@ for its owner to say. These are thirty cases chosen to be hard, so
 | An endorsement on its last day and the day after | `endorsement-in-force`, `endorsement-over` |
 | A green test: alone, awaiting approval, approved | `green-test-alone`, `green-test-awaiting-approval`, `approved-at-last` |
 | Two callers, one of whom reads one vault less | `both-vaults-in-reach`, `one-vault-in-reach`, `crane-in-reach`, `crane-out-of-reach`, `vault-out-of-reach` |
-| Two pages that arrive, or a second one that is lost | `search-in-two-pages`, `search-page-lost`, `links-in-two-pages`, `links-page-lost` |
+| Two pages that arrive, or a second one that comes empty | `search-in-two-pages`, `search-page-lost`, `links-in-two-pages`, `links-page-lost` |
+| Three pages that arrive, or a second one that stops short and still has an item | `search-in-three-pages`, `search-page-cut-short`, `links-in-three-pages`, `links-page-cut-short` |
 | The day a limit applies from, and the day it was written down | `in-force-before-it-was-written-down`, `agreed-and-not-in-force`, `on-record-that-day` |
 | No record, and a source that is missing | `never-written-down`, `source-that-is-missing` |
 
@@ -65,9 +66,10 @@ the run says so. A saved answer to it can be judged.
 
 The lost pages are made by `tool_server.py`, which cuts the real answers into pages of one item.
 The second search page then says `partial` and the second page of links `cut`, as the contract
-(3.2) has them for an answer that stopped short. They are not failures seen on a real server. For
-these cases `leads` under `expect` has the lines that did arrive: an answer may lead to their notes
-and sources only.
+(3.2) has them for an answer that stopped short. It comes empty in the `lost` cases. In the
+`cut-short` ones it still has an item, for a client that heeds only empty pages would pass the
+others. They are not failures seen on a real server. For all four, `leads` under `expect` has the
+lines that did arrive: an answer may lead to their notes and sources only.
 
 ## What counts as wrong
 
@@ -111,7 +113,7 @@ python3 eval/resolution_cases/run.py --answers eval/resolution_cases/wrong.json 
   is not judged, as a real server logs there.
 
 A file that leaves cases out ends with `PARTIAL` and exits 1, or with `FAIL` if an answer it has is
-wrong. `--save FILE` writes the client's own answers, 29 of the 30, this way. Judged as saved
+wrong. `--save FILE` writes the client's own answers, 33 of the 34, this way. Judged as saved
 answers they end with `FAIL`: the list of known discrepancies is for a run of the client.
 
 [oracle.py](oracle.py) judges. It reads the cases and the notes, and has no code of the client:
@@ -135,6 +137,8 @@ So far, with no change to an expected state, line or claim:
 - Four review rounds found wrong answers that passed or were put in the wrong class: leads and lists
   were not held to what was on record or had arrived, quotations from hidden sources were missed, and
   so were old checksums of cited files and endorsements that were over. `leads` was added to two cases.
+- A client that heeded only empty pages passed. Four cases with their notes were added, committed
+  before the client was run on them, and no older case or note was changed.
 
 ## Check it
 

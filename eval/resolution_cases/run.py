@@ -170,12 +170,18 @@ def check_wrong(judge):
     return out
 
 
+def path_of(text):
+    if not text:   # an unset variable, say: as if the option were not there, the run would pass
+        raise argparse.ArgumentTypeError("the path is empty")
+    return text
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--binary", help="ask this exograph, over a copy of the notes")
+    parser.add_argument("--binary", type=path_of, help="ask this exograph, over a copy of the notes")
     parser.add_argument("--record", action="store_true", help="with --binary: write recorded/ anew")
-    parser.add_argument("--answers", metavar="FILE", help="judge these saved answers; the client is not run")
-    parser.add_argument("--save", metavar="FILE", help="write the client's answers, as --answers takes them")
+    parser.add_argument("--answers", type=path_of, metavar="FILE", help="judge these saved answers; the client is not run")
+    parser.add_argument("--save", type=path_of, metavar="FILE", help="write the client's answers, as --answers takes them")
     parser.add_argument("--freeze", action="store_true", help="write frozen.sha256 anew, and do nothing else")
     args = parser.parse_args()
     if args.record and not args.binary or args.answers and (args.binary or args.save):

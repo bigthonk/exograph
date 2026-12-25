@@ -7,9 +7,10 @@ as `run.py --binary` does, the file names a `binary` and a `root`: then that ser
 calls are passed on, and what it answered is written to `record`.
 
 Either way the client sees `paging`. Its `size` cuts the answers of one `tool` into pages. With
-`lost_after`, every page after that many arrives without its items: a search says `partial`, as
-one that stopped early does, and links say `cut` (docs/CONTRACT.md 3.2). The recorded responses
-have this in them already, and `uncut` keeps what the server said, to compare with. Python standard library only.
+`lost_after`, the page after that many is the last and stops short, with the first `kept` of the
+items that are left (none, if it is not given): a search says `partial`, as one that stopped early
+does, and links say `cut` (docs/CONTRACT.md 3.2). The recorded responses have this in them already,
+and `uncut` keeps what the server said, to compare with. Python standard library only.
 """
 
 import json
@@ -98,10 +99,11 @@ class Live:
         body = dict(body, **{field: rest[:size]}, more=len(rest) > size)
         if body["more"]:
             body["cursor"] = "page-%d" % (page + 1)
-        if page > paging.get("lost_after", page):
-            body = {k: v for k, v in dict(body, **{field: []}, more=False).items() if k != "cursor"}
+        kept = paging.get("kept", 0)
+        if page > paging.get("lost_after", page) and len(rest) > kept:   # else nothing is lost
+            body = {k: v for k, v in dict(body, **{field: rest[:kept]}, more=False).items() if k != "cursor"}
             if tool == "search":
-                body["partial"] = [{k: rest[0]["loc"][k] for k in ("vault", "note")}]
+                body["partial"] = [{k: rest[kept]["loc"][k] for k in ("vault", "note")}]
             else:
                 body["cut"] = True
         return ok, body
