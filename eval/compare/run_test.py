@@ -24,6 +24,9 @@ import trials  # noqa: E402
 class Retirement(unittest.TestCase):
     def test_set3_historical_writers_keep_their_kind_after_departure(self):
         _, model = retirement.dataset(3)
+        departed = model["people_all"].keys() - model["org"]["people"].keys()
+        self.assertEqual(len(model["events"]), 8693)
+        self.assertEqual(sum(bool(departed.intersection(e["chain"])) for e in model["events"]), 800)
         for event in model["events"]:
             chain = event["chain"]
             day = seed2.org_on(model, event["date"])
@@ -33,6 +36,15 @@ class Retirement(unittest.TestCase):
             self.assertEqual([seed2.ident(model, name) for name in chain], expected, event["id"])
             argv = seed2.serve_argv("exo", "root", model, chain)
             self.assertEqual(argv[7::2] + [argv[5]], expected, event["id"])
+
+    def test_reject_plain_workspace_with_pre_fix_trailers(self):
+        model = {"org": {"people": {}}, "people_all": {"former": {}},
+                 "events": [{"chain": ["former", "bot"]}]}
+        with patch.object(seed2, "git", return_value="agent:former > agent:bot\n") as git:
+            with self.assertRaisesRegex(ValueError, "Chain"):
+                retirement.check_chains("notes", model)
+            git.return_value = "person:former > agent:bot\n"
+            retirement.check_chains("notes", model)
 
     def test_compare_search_checks_evidence_and_seed_identity(self):
         def hit(write, text="current"):
@@ -61,6 +73,20 @@ class Retirement(unittest.TestCase):
             retirement.comparison_report(rows)
         with self.assertRaisesRegex(ValueError, "incomplete comparison"):
             retirement.comparison_report(rows[:-1])
+
+    def test_compare_pairs_replies_including_plain_text_search_errors(self):
+        calls = [dict(tool="search", error=e) for e in (False, True)]
+        archive = [dict(id="a", calls=calls), dict(id="b", calls=[dict(tool="read", error=False)])]
+
+        def replay(arm, run, responses):
+            responses.extend(['{"hits":[]}', "denied", arm])
+            return [["a", "01", [1, 1]], ["b", "0", [1]]]
+
+        with patch.object(retirement, "archive", return_value=archive), \
+                patch.object(retirement, "verify", side_effect=lambda work, arm, **kw: (arm, None)), \
+                patch.object(retirement, "write_events", return_value={}), \
+                patch.object(retirement, "replay", side_effect=replay):
+            self.assertEqual(list(retirement.compare(None, None)), [["a", "=="], ["b", "!"]])
 
     def test_replay_against_archive(self):
         for arm in retirement.BINS:

@@ -75,6 +75,12 @@ def check_corpus(work, n, heads):
     return corpus
 
 
+def check_chains(notes, model):
+    trailers = seed2.git(notes, "log", "--reverse", "--format=%(trailers:key=Chain,valueonly,separator=%x00)")
+    expected = [" > ".join(seed2.ident(model, name) for name in e["chain"]) for e in model["events"]]
+    require(trailers.splitlines() == expected, "wrong Chain trailers, rebuild the plain workspace")
+
+
 def verify(work, arm, n=2, original_hash=HASHES["original"]):
     binary = (work / BINS[arm]).resolve(strict=True)
     pinned(binary, HASHES[arm] if arm == "candidate" else original_hash)
@@ -98,6 +104,7 @@ def verify(work, arm, n=2, original_hash=HASHES["original"]):
     notes = run / "workspace/notes"
     require(int(seed2.git(notes, "rev-list", "--count", "HEAD")) == len(ids)
             and not seed2.git(notes, "status", "--porcelain"), "incomplete plain workspace")
+    check_chains(notes, model)
     check_index(json.loads(subprocess.check_output([binary, "sync", "--root", root, "--no-fetch"])), model["heads"])
     if n == 2:
         subprocess.run([sys.executable, HERE.parent / "rewrite/checked.py", binary, HERE / "access2.py",

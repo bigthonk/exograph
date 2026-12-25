@@ -58,18 +58,20 @@ The older `run.py` records a harness error and continues.
 
 ## Response comparison, 2026-12-25
 
-The same two executables answered the 423 archived tool calls on fresh
-Set 2 stores. Both passed all 54 direct checks again. In
+We replayed the 423 archived tool calls against fresh Set 2 stores with
+the same executables. Both passed all 54 direct checks again. In
 [responses.jsonl](responses.jsonl) each question ID has one mark per call
 in archive order.
 
 | Mark | Calls | What matched |
 |---|---:|---|
 | `=` | 311 | Identical text returned by the adapter, including any error message |
-| `w` | 112 | Equal search JSON after mapping write IDs to seed events |
+| `w` | 112 | Equal search JSON after mapping write IDs to seed events and ignoring JSON formatting |
 | `!` | 0 | Responses differed |
 
-Each store gives a write its own handle. For successful searches we look up
+Three of the 311 identical replies came from the adapter after the servers
+refused a session. They establish agreement on refusal only. Each store
+gives a write its own handle. For successful searches we look up
 each `hits[].line.write_id` in that store's seed log and compare the event
 IDs, even when the handles look the same. We compare the rest of the JSON
 with object keys sorted, preserving array order. Other replies must match as
@@ -83,6 +85,7 @@ The seeder used the final roster to identify a person who had since left
 as an agent. This affected 800 of the 8,693 historical chains, including
 the plain workspace's Git trailers. The seeder now uses the full roster for
 identity kinds and still uses each day's membership for permissions.
+The preflight checks every Git commit's `Chain` trailer against the events.
 Move aside any partial Set 3 directories made with the old seeder, including
 their plain workspaces, before rebuilding.
 
@@ -196,11 +199,12 @@ clean_eval python3 "$C/retirement.py" --compare > "$W/responses.jsonl"
 
 To prepare the two Set 3 stores and verify the indexed heads and session
 permissions for both sets without a key or model, run the paid runner's
-setup step on its own. This can take hours. The runner reuses complete
-stores and checks them again before the first request.
+setup step from the repository root after preparing Set 2 and both corpora.
+Both executables must have the exact hashes above. This can take hours.
+The runner reuses complete stores and checks them again before the first request.
 
 ```sh
-clean_eval env PYTHONPATH="$C" python3 -c '
+env -i HOME="$PWD/target/571/home" PATH=/usr/bin:/bin PYTHONPATH=eval/compare python3 -c '
 from pathlib import Path
 import trials
 for n in (2, 3):
