@@ -20,8 +20,9 @@ LIMITS = ("Visible records cannot establish truth, independence or what a writer
 class Replay:
     """Only the public fixture. A missing call is unavailable, never a live fallback."""
 
-    def __init__(self):
-        self.rows = [json.loads(line) for line in (HERE / "lift.jsonl").read_text().splitlines()]
+    def __init__(self, garden=False):
+        fixture = HERE / ("garden.jsonl" if garden else "lift.jsonl")
+        self.rows = [json.loads(line) for line in fixture.read_text().splitlines()]
 
     def call(self, tool, args):
         for name, request, body in self.rows:
@@ -36,13 +37,16 @@ def key(value):
 
 def read(server, target):
     query = {k: target[k] for k in ("vault", "note")}
+    if target["note"].startswith("sources/"):
+        # Contract 3.2 can cut text, never the location. No observations in this layer.
+        ok, body, _ = server.call("read", dict(query, max_lines=1))
+        if not ok or any(body["loc"].get(k) != v for k, v in target.items()):
+            raise why.CannotInspect("source unavailable or changed")
+        return None
     body = why.page(server, "read", dict(query, verbosity="detailed", max_lines=2000))
     loc = body["loc"]
     if any(loc[k] != target[k] for k in target if k in ("vault", "note", "checksum")):
         raise why.CannotInspect("changed target")
-    if target["note"].startswith("sources/"):
-        # No observation metadata in this layer. Only the location is needed.
-        return None
     if body["truncated"]:
         raise why.CannotInspect("read limit")
     matches = [obs for obs in body["lines"]
@@ -55,20 +59,23 @@ def read(server, target):
     return obs
 
 
-def edges(server, obs):
+def edges(server, obs, kinds):
     args = {k: obs["loc"][k] for k in ("vault", "note", "line_id")}
-    args.update(direction="out", depth=1, kind=["relation", "anchor", "evidence"], limit=50)
+    args.update(direction="out", depth=1, kind=kinds, limit=50)
     found = {}
     for _ in range(MAX_PAGES):
-        page = why.page(server, "links", args)
+        try:
+            page = why.page(server, "links", args)
+        except why.CannotInspect:
+            return list(found.values()), "unavailable or cut page"
         for edge in page["edges"]:
-            if edge["from"] != obs["loc"] or edge["depth"] != 1:
-                raise why.CannotInspect("changed links")
+            if edge["from"] != obs["loc"] or edge["depth"] != 1 or edge["kind"] not in kinds:
+                return list(found.values()), "changed links"
             found[key(edge)] = edge
         if not page["more"]:
-            return [found[k] for k in sorted(found)]
+            return list(found.values()), None
         args["cursor"] = page["cursor"]
-    raise why.CannotInspect("links page limit")
+    return list(found.values()), "links page limit"
 
 
 def citations(obs, links):
@@ -88,7 +95,7 @@ def citations(obs, links):
         if edge["kind"] == "anchor":
             drift = edge["drift"]
             seen.add(drift["anchor"])
-            if drift["drift"] == "unresolved" or "commit" not in loc:
+            if drift["anchor"] not in anchors or drift["drift"] == "unresolved" or "commit" not in loc:
                 problems.append("unresolved anchor")
             else:
                 targets[key(loc)] = ("anchor", loc)
@@ -103,18 +110,31 @@ def citations(obs, links):
         actual = sorted(loc.get("line_id", "") for name, loc in targets.values() if name == kind)
         if actual != ids:
             problems.append("citation targets disagree")
-            targets = {k: v for k, v in targets.items() if v[0] != kind}
     if seen != anchors:
-        raise why.CannotInspect("anchor targets disagree")
-    if not targets and not problems:
-        problems.append("no explicit origin")
+        problems.append("anchor targets disagree")
     return [targets[k] for k in sorted(targets)], sorted(set(problems))
+
+
+def expand(server, obs, served):
+    links, citation_gap = edges(server, obs, ["relation", "anchor"])
+    evidence, served_gap = edges(server, obs, ["evidence"])
+    children, problems = citations(obs, links)
+    if citation_gap:
+        problems.append("citations " + citation_gap)
+    if not children and not problems:
+        problems.append("no explicit origin")
+    if served_gap:
+        problems.append("served " + served_gap)
+    for edge in evidence:
+        item = {"from": obs["loc"], "actor": obs["author"]["actor"], "to": edge["to"]}
+        served[key(item)] = item
+    return obs, children, problems
 
 
 def trace(server, vault, note, line_id):
     start = dict(vault=vault, note=note, line_id=line_id)
     groups, served, gaps = {}, {}, []
-    cache = {}
+    cache, failures = {}, {}
     visits = 0
 
     def gap(reason, path):
@@ -123,6 +143,8 @@ def trace(server, vault, note, line_id):
     def origin(target, path):
         fields = ("vault", "note") if "note" in target else ("repo", "path")
         source = {k: target[k] for k in fields if k in target}
+        if "repo" in source and "path" not in source:
+            source["commit"] = target["commit"]
         group = groups.setdefault(key(source), dict(source=source, versions=[], paths=[]))
         version = target.get("checksum", target.get("commit"))
         if version not in group["versions"]:
@@ -139,26 +161,24 @@ def trace(server, vault, note, line_id):
             return
         if via == "anchor":
             return origin(target, path)
-        try:
-            identity = key(target)
-            if identity not in cache:
+        identity = key(target)
+        if identity in failures:
+            return gap(failures[identity], path)
+        if identity not in cache:
+            try:
                 obs = read(server, target)
                 if obs is None and via != "src":
                     raise why.CannotInspect("expected an observation")
-                cache[identity] = (obs, edges(server, obs) if obs else [])
-            obs, links = cache[identity]
-            if obs is None:
-                return origin(target, path)
-            hop.update(loc=obs["loc"], actor=obs["author"]["actor"])
-            if any(prev["loc"] == obs["loc"] for prev in path[:-1]):
-                return gap("cycle", path)
-            children, problems = citations(obs, links)
-        except why.CannotInspect as error:
-            return gap(str(error), path)
-        for edge in links:
-            if edge["kind"] == "evidence":
-                item = {"from": obs["loc"], "to": edge["to"]}
-                served[key(item)] = item
+                cache[identity] = expand(server, obs, served) if obs else None
+            except why.CannotInspect as error:
+                failures[identity] = str(error)
+                return gap(str(error), path)
+        if cache[identity] is None:
+            return origin(target, path)
+        obs, children, problems = cache[identity]
+        hop.update(loc=obs["loc"], actor=obs["author"]["actor"])
+        if any(prev["loc"] == obs["loc"] for prev in path[:-1]):
+            return gap("cycle", path)
         for problem in problems:
             gap(problem, path)
         for name, child in children:
@@ -203,9 +223,9 @@ def render(report):
     for item in report["served"]:
         target = item["to"]
         version = target.get("checksum", "")
-        rows.append(f'  {place(item["from"])} received {place(target)} {version}'.rstrip())
+        rows.append(f'  {key(item["actor"])} at {place(item["from"])} <- {place(target)} {version}'.rstrip())
     if not report["served"]:
-        rows.append("  None returned.")
+        rows.append("  No visible records shown.")
     return "\n".join(rows + [report["limits"]])
 
 
@@ -214,6 +234,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--root")
     mode.add_argument("--replay", action="store_true")
+    mode.add_argument("--garden", action="store_true")
     parser.add_argument("--binary", default="exograph")
     parser.add_argument("--as", dest="actor")
     parser.add_argument("--for", dest="parents", action="append", default=[])
@@ -226,10 +247,10 @@ def main():
         parser.error("--line-id requires 12 lowercase hexadecimal digits")
     target = (args.vault, args.note, args.line_id)
     try:
-        if args.replay:
+        if args.replay or args.garden:
             if args.actor or args.parents:
                 parser.error("replay has a fixed public view")
-            report = trace(Replay(), *target)
+            report = trace(Replay(args.garden), *target)
         else:
             if not args.actor:
                 parser.error("--root requires --as")

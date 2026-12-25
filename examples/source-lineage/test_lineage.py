@@ -96,10 +96,15 @@ class Lift(unittest.TestCase):
         with patch.object(lineage, "MAX_PAGES", 1):
             result = trace(self.server)
             self.assertFalse(result["complete"])
-            self.assertEqual(result["gaps"][0]["reason"], "links page limit")
+            self.assertIn("citations links page limit", [gap["reason"] for gap in result["gaps"]])
+            self.assertGreater(result["origin_count"], 0)
 
-    def test_incomplete_inputs_never_become_origins(self):
-        for problem in ("duplicate", "cut", "truncated", "changed", "failed page", "missing edge"):
+    def test_incomplete_inputs(self):
+        for problem, reason in [("duplicate", "missing or ambiguous observation"),
+                                ("cut", "citations unavailable or cut page"),
+                                ("truncated", "read limit"), ("changed", "changed observation"),
+                                ("failed page", "citations unavailable or cut page"),
+                                ("missing edge", "citation targets disagree")]:
             server = lineage.Replay()
             for tool, args, body in server.rows:
                 if args.get("note") != "claims.md":
@@ -111,7 +116,7 @@ class Lift(unittest.TestCase):
                         body.update(truncated=True, next=[6, 8])
                     elif problem == "changed":
                         body["loc"]["checksum"] = "new"
-                elif args["line_id"] == LATE:
+                elif args["line_id"] == LATE and "relation" in args["kind"]:
                     if problem == "cut":
                         body["edges"][0]["cut"] = True
                     elif problem == "failed page":
@@ -120,7 +125,61 @@ class Lift(unittest.TestCase):
                         body["edges"].pop()
             result = trace(server)
             self.assertFalse(result["complete"], problem)
-            self.assertEqual(result["origin_count"], 0, problem)
+            self.assertIn(reason, [gap["reason"] for gap in result["gaps"]], problem)
+            self.assertEqual(result["origin_count"], {"failed page": 2, "missing edge": 1}
+                             .get(problem, 0), problem)
+
+    def test_alias_and_missing_anchor_preserve_valid_paths(self):
+        for tool, args, body in self.server.rows:
+            if tool == "read" and args["note"] == "claims.md":
+                obs = body["lines"][1]
+                obs["sources"].append(dict(target="Notice alias", resolved=True))
+                obs["anchors"].append(dict(anchor="code://org/project/tool@1234567"))
+        result = trace(self.server)
+        self.assertEqual(result["origins"], trace(lineage.Replay())["origins"])
+        self.assertEqual({gap["reason"] for gap in result["gaps"]},
+                         {"citation targets disagree", "anchor targets disagree"})
+
+    def test_cut_source_text_and_failed_read_cache(self):
+        for tool, args, body in self.server.rows:
+            if args["note"] == "sources/notice.md":
+                body.update(cut=True)
+                self.assertEqual(args["max_lines"], 1)
+                self.assertEqual(trace(self.server), trace(lineage.Replay()))
+                body["loc"]["checksum"] = "changed"
+        with patch.object(self.server, "call", wraps=self.server.call) as calls:
+            result = trace(self.server)
+            self.assertEqual(result["origin_count"], 1)
+            self.assertEqual(len(result["gaps"]), 4)
+            self.assertEqual(sum(call.args[1]["note"] == "sources/notice.md"
+                                 for call in calls.call_args_list), 1)
+
+    def test_garden_replay_and_served_overflow(self):
+        server = lineage.Replay(garden=True)
+        target = ("org", "watering.md", "58c5a310473c")
+        result = lineage.trace(server, *target)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["origin_count"], 1)
+        self.assertEqual(len(result["served"]), 2)
+        self.assertEqual(len({item["to"]["checksum"] for item in result["served"]}), 2)
+        self.assertNotIn("person/alice", lineage.render(result))
+
+        # Simulate five pages of evidence for the same citation.
+        args, body = next((a, b) for _, a, b in server.rows if a.get("kind") == ["evidence"])
+        edge = body["edges"][0]
+        for page in range(5):
+            if page:
+                body = {}
+                server.rows.append(["links", dict(args, cursor=str(page)), body])
+            body.update(more=page < 4, edges=[
+                dict(edge, to=dict(repo="example", commit=f"{50 * page + i:040x}"))
+                for i in range(50)])
+            if body["more"]:
+                body["cursor"] = str(page + 1)
+        partial = lineage.trace(server, *target)
+        self.assertEqual(partial["origins"], result["origins"])
+        self.assertEqual(len(partial["served"]), 200)
+        self.assertEqual(partial["gaps"][0]["reason"], "served links page limit")
 
     def test_pinned_versions_and_served_only(self):
         # Simulate two resolved pins, plus one unrelated served file.
@@ -131,8 +190,9 @@ class Lift(unittest.TestCase):
                 obs = body["lines"][1]
                 obs["sources"] = []
                 loc = obs["loc"]
-            elif args["line_id"] == LATE:
+            elif args["line_id"] == LATE and "anchor" in args["kind"]:
                 body["edges"] = []
+                pins = body["edges"]
                 for digit in "ab":
                     commit = digit * 40
                     anchor = dict(anchor="code://org/project/tool/main.rs@" + commit, drift="none")
@@ -140,6 +200,7 @@ class Lift(unittest.TestCase):
                     target = dict(repo="org/project/tool", path="main.rs", commit=commit)
                     body["edges"].append({"kind": "anchor", "depth": 1, "drift": anchor,
                                           "from": loc, "to": target})
+            elif args["line_id"] == LATE:
                 body["edges"].append({"kind": "evidence", "depth": 1, "from": loc,
                                       "to": dict(repo="other", commit="c" * 40)})
         result = trace(self.server)
@@ -148,6 +209,10 @@ class Lift(unittest.TestCase):
         self.assertEqual(result["origins"][0]["versions"], ["a" * 40, "b" * 40])
         self.assertNotIn("other", json.dumps(result["origins"]))
         self.assertEqual(len(result["served"]), 1)
+        for pin in pins:
+            del pin["to"]["path"]
+            pin["drift"]["anchor"] = pin["drift"]["anchor"].replace("/main.rs", "")
+        self.assertEqual(trace(self.server)["origin_count"], 2)
         anchor["drift"] = "unresolved"
         self.assertFalse(trace(self.server)["complete"])
 

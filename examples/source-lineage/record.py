@@ -43,24 +43,41 @@ def record(binary, root):
         (org / (name + ".md")).write_bytes(f"# {title}\n\n{text}\n".encode())
     subprocess.run([binary, "sync", "--root", root, "--no-fetch"], check=True,
                    stdout=subprocess.DEVNULL)
+    return capture_notes(binary, root, "person:alex", NOTES)
+
+
+def garden(binary, root):
+    import demo
+    demo.seed(binary, root)
+    return capture_notes(binary, root, "person:bob", ["watering", "sources/walk"])
+
+
+def capture_notes(binary, root, reader, names):
     rows = []
-    with why.connect(binary, root, ["--as", "person:alex"]) as server:
+    with why.connect(binary, root, ["--as", reader]) as server:
         def capture(tool, **args):
             body = why.page(server, tool, args)
             rows.append([tool, args, body])
             return body
 
-        for name in NOTES:
+        for name in names:
             target = dict(vault="org", note=name + ".md")
+            if name.startswith("sources/"):
+                capture("read", **target, max_lines=1)
+                continue
             note = capture("read", **target, verbosity="detailed", max_lines=2000)
             for obs in note.get("lines", []):
-                capture("links", **target, line_id=obs["loc"]["line_id"], direction="out",
-                        depth=1, kind=["relation", "anchor", "evidence"], limit=50)
+                for kinds in (["relation", "anchor"], ["evidence"]):
+                    capture("links", **target, line_id=obs["loc"]["line_id"], direction="out",
+                            depth=1, kind=kinds, limit=50)
     return "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
+    parser.add_argument("--garden", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
-        print(record(parser.parse_args().binary, Path(directory)), end="")
+        run = garden if args.garden else record
+        print(run(args.binary, Path(directory)), end="")
