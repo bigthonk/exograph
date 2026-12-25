@@ -43,10 +43,10 @@ BUILDS = {
         "sums": "80394367077f1936291a65dcda8804a76068c4201aa77da54f46db88cc54d956",
     },
     "candidate": {
-        "name": "v0.1.0-dev.57d5d5685eea",
+        "name": "v0.1.0-dev.b3ca5fb28c6a",
         "version": "0.1.0",
-        "revision": "57d5d5685eea0df479f9e1d4ec7f440a34df5cda",
-        "sums": "c6f82243ad33cdf2adc3381557b34aa738ba1934b7fe41a759b5710f7066d42f",
+        "revision": "b3ca5fb28c6aaa0620ad73530feaa12c63fd7cef",
+        "sums": "bfba963dbd01f156f84fdf05e0494e1032db8cf97c8e9e2bc69659122e699cd0",
     },
 }
 TARGETS = ("aarch64-apple-darwin", "aarch64-unknown-linux-musl",
@@ -284,13 +284,17 @@ def hosted_session(build, change):
             {"category": "fact", "text": "Handoff is Monday", "provenance": "stated", "unsourced": "test"}])
         if not ok:
             raise RuntimeError(body)
-        change(m, root, issued)
         ok, body = session.ask("read", vault="team/platform", note="rota.md")
+        if not ok or "Handoff is Monday" not in json.dumps(body):
+            raise RuntimeError("the note can't be read before the change: %s" % body)
+        change(m, root, issued)
+        try:
+            ok, body = session.ask("read", vault="team/platform", note="rota.md")
+        except RuntimeError as refused:     # the client's, for an answer that is not HTTP 200
+            if "tools/call: HTTP 401" not in str(refused):
+                raise
+            return "HTTP 401"
         return "still reads the team's note" if ok else body["error"]["code"]
-    except RuntimeError as refused:     # the client's, for an answer that is not HTTP 200
-        if "tools/call: HTTP 401" not in str(refused):
-            raise
-        return "HTTP 401"
     finally:
         server.stop()
 
@@ -343,7 +347,7 @@ def returning(old, new):
     m.sync()
     config, note = (m.root / "exograph.toml").read_bytes(), note_file(m).read_bytes()
     backup = m.home / "exograph-backup"
-    m.run("cp", "-Rp", m.root, backup)
+    m.run("cp", "-RLp", m.root, backup)
 
     answers = {}
     m.install(new.release)

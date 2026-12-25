@@ -18,19 +18,19 @@
    }
   },
   "candidate": {
-   "name": "v0.1.0-dev.57d5d5685eea",
+   "name": "v0.1.0-dev.b3ca5fb28c6a",
    "files": {
-    "exograph-v0.1.0-dev.57d5d5685eea-aarch64-apple-darwin.tar.gz": "6f9782894dddbdc5fb10fde1c63e5c161e0a5e7b2a14c864e55f7dad98a94f33",
-    "exograph-v0.1.0-dev.57d5d5685eea-aarch64-unknown-linux-musl.tar.gz": "756317212895149c76455c663e25c7ee4e22eb486bf9ea7e0e3bc4b5e7916d23",
-    "exograph-v0.1.0-dev.57d5d5685eea-x86_64-apple-darwin.tar.gz": "67be2dd7d81e8f3c2a56f78494f9e6f0ae465265bd14d5eabe4adf5409c94ce5",
-    "exograph-v0.1.0-dev.57d5d5685eea-x86_64-unknown-linux-musl.tar.gz": "3051fbac0ec3d979e983ef75e56e7ddc05e1a45847e6703135c16fe43d81ae10",
-    "install.sh": "84b7bbda97eeaa242ed5b745e643b1c2392cc8b1a5cf45e27586e0be54e22372"
+    "exograph-v0.1.0-dev.b3ca5fb28c6a-aarch64-apple-darwin.tar.gz": "ed6b4ed604ce22ebb3dc66964f3a53738a0f991437e6820583812bc859e2a01e",
+    "exograph-v0.1.0-dev.b3ca5fb28c6a-aarch64-unknown-linux-musl.tar.gz": "9ddb8ae2e28cebc632587cb6a96b8bbe1066822accc687eb50ba4f183ee7794d",
+    "exograph-v0.1.0-dev.b3ca5fb28c6a-x86_64-apple-darwin.tar.gz": "7452aa9422d828b852561cfbfee2c7c02aa414e1d1a49effeb758115880db332",
+    "exograph-v0.1.0-dev.b3ca5fb28c6a-x86_64-unknown-linux-musl.tar.gz": "94e2cf8fa49f01fdb52c810f38ab618a5c80e3a70bb1db727588e8192a035b49",
+    "install.sh": "61bdbb669d7cc6d176716870c06b74ed7ead5df81efcb8104ae357edea54099b"
    },
    "stamps": {
-    "aarch64-apple-darwin": "57d5d5685eea0df479f9e1d4ec7f440a34df5cda",
-    "aarch64-unknown-linux-musl": "57d5d5685eea0df479f9e1d4ec7f440a34df5cda",
-    "x86_64-apple-darwin": "57d5d5685eea0df479f9e1d4ec7f440a34df5cda",
-    "x86_64-unknown-linux-musl": "57d5d5685eea0df479f9e1d4ec7f440a34df5cda"
+    "aarch64-apple-darwin": "b3ca5fb28c6aaa0620ad73530feaa12c63fd7cef",
+    "aarch64-unknown-linux-musl": "b3ca5fb28c6aaa0620ad73530feaa12c63fd7cef",
+    "x86_64-apple-darwin": "b3ca5fb28c6aaa0620ad73530feaa12c63fd7cef",
+    "x86_64-unknown-linux-musl": "b3ca5fb28c6aaa0620ad73530feaa12c63fd7cef"
    }
   }
  },
@@ -45,7 +45,7 @@
   },
   "views": {
    "public": "unknown command",
-   "candidate": "atlas search inspect activity review status setup"
+   "candidate": "atlas search inspect activity review status setup briefing"
   },
   "repo_add": {
    "public": "unknown command",
@@ -77,7 +77,7 @@
   },
   "removed_member": {
    "public": "not_found",
-   "candidate": "still reads the team's note"
+   "candidate": "not_found"
   },
   "revoked": {
    "public": "HTTP 401",

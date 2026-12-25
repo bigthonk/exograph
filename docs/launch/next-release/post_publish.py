@@ -17,6 +17,7 @@ import pathlib
 import re
 import sys
 import tarfile
+import urllib.error
 import urllib.request
 import zlib
 
@@ -26,6 +27,7 @@ API = "https://api.github.com/repos/" + REPO
 DOWNLOAD = "https://github.com/%s/releases/" % REPO
 RAW = "https://raw.githubusercontent.com/"
 FORMULA = RAW + "bigthonk/homebrew-tap/HEAD/Formula/exograph.rb"
+INSTALL = "curl -fsSL %slatest/download/install.sh | sh" % DOWNLOAD
 CRATE = "https://crates.io/api/v1/crates/exograph"
 TARGETS = ("aarch64-apple-darwin", "aarch64-unknown-linux-musl",
            "x86_64-apple-darwin", "x86_64-unknown-linux-musl")
@@ -41,6 +43,15 @@ def fetch(url):
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+# The release that people get now, and have to keep getting after a prerelease.
+PUBLIC = json.loads((HERE / "evidence.json").read_text())["builds"]["public"]
+
+
+def notes_for(tag):
+    """The reviewed text of a tag's release. One with a hyphen is a prerelease, as in release.yml."""
+    return HERE / ("prerelease-notes.md" if "-" in tag else "release-notes.md")
 
 
 def lines(text):
@@ -64,7 +75,25 @@ def changed(patch, sign):
             if line.startswith(sign) and not line.startswith(sign * 3) and line[1:].strip()]
 
 
-def checks(tag, revision, sums, notes, patch, crate, get):
+def downloads(formula):
+    """The versions in a formula, and for each kind of machine the addresses and checksums it gets."""
+    found, where = {}, [None, None]
+    for line in formula.splitlines():
+        if on := re.fullmatch(r" *on_(macos|linux|arm|intel) do", line):
+            where = [on[1], None] if on[1] in ("macos", "linux") else [where[0], on[1]]
+        elif given := re.fullmatch(r' *(?:url|sha256) "(.*)"', line):
+            found.setdefault(tuple(where), []).append(given[1])
+    return re.findall(r'^ *version "(.*)"$', formula, re.M), found
+
+
+def expected(tag, digests):
+    """What `downloads` finds in the formula of a release with these files."""
+    names = {t: "exograph-%s-%s.tar.gz" % (tag, t) for t in TARGETS}
+    return [tag[1:]], {("macos" if "apple" in t else "linux", "arm" if "aarch64" in t else "intel"):
+                       [DOWNLOAD + "download/%s/%s" % (tag, n), digests.get(n)] for t, n in names.items()}
+
+
+def checks(tag, revision, sums, notes, patch, crate, get, public=PUBLIC):
     """Yields (what, whether it holds, what to look at) for each check."""
     stable = "-" not in tag
     release = json.loads(get(API + "/releases/tags/" + tag))
@@ -93,12 +122,10 @@ def checks(tag, revision, sums, notes, patch, crate, get):
 
     latest = json.loads(get(API + "/releases/latest"))["tag_name"]
     formula = get(FORMULA).decode()
-    # What a formula of this release holds: its version, and the checksum of each archive.
-    held = ['version "%s"' % tag[1:] in formula]
-    digests = [reviewed.get(a + ".tar.gz") for a in archives.values()]
-    held += [d is not None and d in formula for d in digests]
+    readme = get(RAW + "%s/%s/README.md" % (REPO, tag)).decode().splitlines()
+    commands = [line for line in readme if re.search(r"https?://\S*install\.sh", line)]
+    yield "the tag's README has the usual install command and no other", commands == [INSTALL], "it has %s" % commands
     if stable:
-        readme = set(get(RAW + "%s/%s/README.md" % (REPO, tag)).decode().splitlines())
         lacks = [line for line in changed(patch, "+") if line not in readme]
         stale = [line for line in changed(patch, "-") if line in readme]
         yield ("the tag's README has the patch", not lacks and not stale,
@@ -106,10 +133,27 @@ def checks(tag, revision, sums, notes, patch, crate, get):
         yield "it is the latest release", latest == tag, "latest is " + latest
         yield ("the README's command gets this installer",
                get(DOWNLOAD + "latest/download/install.sh") == script, "it gets another")
-        yield "the Homebrew tap has it", all(held), "the formula is another version's"
+        yield "the Homebrew tap has it", downloads(formula) == expected(tag, reviewed), "the formula is another version's"
     else:
-        yield "latest is another release", latest != tag, "a prerelease became the latest"
-        yield "the Homebrew tap does not have it", not any(held), "a prerelease is in the tap"
+        name, files = public["name"], public["files"]
+        gone = [line for line in changed(patch, "-") if line not in readme]
+        yield ("the tag's README does not have the patch", not gone and not any(tag in line for line in readme),
+               "it lacks %d old lines, or names %s" % (len(gone), tag))
+        yield "latest is still " + name, latest == name, "latest is " + latest
+        yield ("the README's command still gets the installer of " + name,
+               sha256(get(DOWNLOAD + "latest/download/install.sh")) == files["install.sh"], "it gets another")
+        # Its SHA256SUMS lists the other files, in this order.
+        manifest = "".join("%s  %s\n" % (d, n) for n, d in files.items()).encode()
+        lost = []
+        for file, digest in {**files, "SHA256SUMS": sha256(manifest)}.items():
+            try:
+                same = sha256(get(DOWNLOAD + "download/%s/%s" % (name, file))) == digest
+            except urllib.error.HTTPError:
+                same = False
+            lost += [] if same else [file]
+        yield "every file of %s is as it was" % name, not lost, "not %s" % lost
+        yield ("the Homebrew tap still has " + name,
+               downloads(formula) == expected(name, files), "the formula is another version's")
     newest = json.loads(get(CRATE))["crate"]["max_version"]
     yield "crates.io has %s, as the notes say" % crate, newest == crate, "it has " + newest
 
@@ -119,12 +163,12 @@ def main():
     ap.add_argument("tag")
     ap.add_argument("--revision", required=True, help="the full commit id that was reviewed")
     ap.add_argument("--sums", required=True, type=pathlib.Path, help="SHA256SUMS of the reviewed tag run")
-    ap.add_argument("--notes", type=pathlib.Path, default=HERE / "release-notes.md")
+    ap.add_argument("--notes", type=pathlib.Path, help="default: release-notes.md, or prerelease-notes.md")
     ap.add_argument("--patch", type=pathlib.Path, default=HERE / "readme.patch")
     ap.add_argument("--crate", default="0.1.0", help="the version crates.io should have")
     a = ap.parse_args()
     failed = 0
-    for what, holds, otherwise in checks(a.tag, a.revision, a.sums.read_bytes(), a.notes.read_text(),
+    for what, holds, otherwise in checks(a.tag, a.revision, a.sums.read_bytes(), (a.notes or notes_for(a.tag)).read_text(),
                                          a.patch.read_text(), a.crate, fetch):
         print("ok    " + what if holds else "FAIL  %s: %s" % (what, otherwise))
         failed += not holds

@@ -3,8 +3,12 @@
 
     python3 docs/launch/next-release/reachable.py <candidate commit> <later commit>
 
+For a whole build, give v0.1.0 first: it has no web UI, so all of the later one counts as new.
+
 Follows the imports of both commits from ui/src/main.tsx and reads nothing but Git. An import
-whose path is put together when the program runs would be missed; ui/src has none.
+whose path is put together when the program runs is missed; ui/src has none. An import of
+types alone counts too. So a folder listed here is not opened, but one that is not listed still
+has to be seen in the app: README.md names the browser journeys for that.
 """
 
 import posixpath
@@ -13,7 +17,7 @@ import subprocess
 import sys
 
 START = "ui/src/main.tsx"
-IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*['"](\.[^'"?]+)""")
+IMPORT = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*['"`](\.[^'"`?$]+)['"`?]""")
 
 
 def sources(commit):
@@ -33,7 +37,7 @@ def sources(commit):
 
 def reached(files):
     """The files that START imports, directly or not."""
-    seen, todo = set(), [START]
+    seen, todo = set(), [START] if files else []
     while todo:
         name = todo.pop()
         if name in seen:
@@ -62,7 +66,8 @@ def main():
         sys.exit("usage: reachable.py <candidate commit> <later commit>")
     before, after = map(sources, sys.argv[1:])
     new = sorted(reached(after) - reached(before))
-    print("files the app opens now and did not before: %s" % (" ".join(new) or "none"))
+    print("files the app opens now and did not before: %s" % (
+        " ".join(new) or "none" if before else "all %d, the first commit has no web UI" % len(new)))
     folders = unopened(before, after)
     print("%d new folders that no page opens:" % len(folders), *folders, sep="\n  ")
 
