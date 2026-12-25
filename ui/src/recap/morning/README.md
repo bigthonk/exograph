@@ -27,7 +27,7 @@ and the card are apart so that the page can move between its states without a ne
 | `seen.ts`          | The last recap marked as seen, in `localStorage`                                                                                                                           |
 | `useMorning.ts`    | The viewer's access as it is now, and the reading that goes with it                                                                                                        |
 | `MorningRecap.tsx` | The card                                                                                                                                                                   |
-| `slot.ts`          | `DiscoveryCard`, the type of an optional card under the recap. The page shows it when it is asked for: the discovery panel, or `<BriefingPage discovery={Card} />`                        |
+| `slot.ts`          | `DiscoveryCard`, the type of an optional card under the recap. The page shows it when it is asked for: the discovery panel, or `<BriefingPage discovery={Card} />`         |
 | `testing.ts`       | An invented night, for tests only                                                                                                                                          |
 
 - **The map** is the Atlas's own layout of the same listings, with the relations between
