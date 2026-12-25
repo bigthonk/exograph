@@ -26,9 +26,9 @@
 mod generate;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
-use exo_compat::version::{BUILT, Change, said};
+use exo_compat::version::{BUILT, Change, said, strays};
 use exo_compat::{Program, compare, describe, fixtures, load, manifest, marks, places, play};
 use exo_json::{Map, ObjectBuilder, Value};
 
@@ -149,12 +149,23 @@ fn record(binary: &Path, mut fixtures: Vec<(String, Value)>) {
 
 fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
     // A mark would make another version the expected one.
-    let output = Command::new(binary).arg("--version").output();
-    let says = output.expect("run it with --version").stdout;
-    assert_eq!(
-        String::from_utf8_lossy(&says),
-        format!("exograph {BUILT}\n"),
-        "it is not of this checkout"
+    let asked = exo_json::parse(r#"{"name":"version","steps":[{"run":["--version"]}]}"#);
+    let says = play::play(
+        binary,
+        &fixtures().join("inputs"),
+        &asked.expect("JSON"),
+        "",
+    );
+    let built = ObjectBuilder::new()
+        .field("exit", 0)
+        .field(
+            "stdout",
+            vec![Value::from(format!("exograph {BUILT}")), Value::from("")],
+        )
+        .build();
+    assert!(
+        matches!(&says[..], [(_, said)] if *said == built),
+        "it is not of this checkout, version {BUILT}: {says:?}"
     );
     assert!(
         load("differences.json")["differences"].get(why).is_some(),
@@ -174,6 +185,10 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
         assert!(
             versions.iter().all(|version| version == BUILT),
             "{place}: it says version {versions:?}, and {BUILT} is what it has to be"
+        );
+        assert!(
+            !strays(&change, node, &seen),
+            "{place}: it says a version where none is known to stand: {seen}"
         );
         let value = change.back().apply(node, &seen);
         let node = object(&mut fixture, &at);
