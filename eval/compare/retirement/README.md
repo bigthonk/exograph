@@ -58,7 +58,8 @@ The older `run.py` records a harness error and continues.
 
 ## Response comparison, 2026-12-25
 
-We replayed the 423 archived tool calls against fresh Set 2 stores with
+Using [the harness at b8c22a304](https://github.com/bigthonk/exograph/tree/b8c22a304153428078fcce59b4cbad8b3f28d839/eval/compare),
+we replayed the 423 archived tool calls against fresh Set 2 stores with
 the same executables. Both passed all 54 direct checks again. In
 [responses.jsonl](responses.jsonl) each question ID has one mark per call
 in archive order.

@@ -244,7 +244,7 @@ def main():
     mode.add_argument("--replay", choices=BINS, help="write fresh measurements to stdout")
     mode.add_argument("--compare", action="store_true", help="compare fresh Set 2 tool responses")
     parser.add_argument("--work", type=Path, default=Path("target/571"))
-    parser.add_argument("--original-sha256", default=HASHES["original"], help="local rebuild for free replay only")
+    parser.add_argument("--original-sha256", default=HASHES["original"], help="local rebuild for --replay or --compare")
     args = parser.parse_args()
     if args.compare:
         rows = list(compare(args.work.resolve(), args.original_sha256))

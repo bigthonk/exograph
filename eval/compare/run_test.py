@@ -39,12 +39,15 @@ class Retirement(unittest.TestCase):
 
     def test_reject_plain_workspace_with_pre_fix_trailers(self):
         model = {"org": {"people": {}}, "people_all": {"former": {}},
-                 "events": [{"chain": ["former", "bot"]}]}
-        with patch.object(seed2, "git", return_value="agent:former > agent:bot\n") as git:
+                 "events": [{"chain": ["former", "bot"]}, {"chain": ["bot"]}]}
+        with tempfile.TemporaryDirectory() as notes:
+            seed2.git(notes, "init", "-q")
+            for chain in ("person:former > agent:bot", "agent:bot"):
+                seed2.git(notes, "-c", "user.name=Test", "-c", "user.email=test@example.test",
+                          "commit", "-q", "--allow-empty", "-m", "Write\n\nChain: " + chain)
+            retirement.check_chains(notes, model)
             with self.assertRaisesRegex(ValueError, "Chain"):
-                retirement.check_chains("notes", model)
-            git.return_value = "person:former > agent:bot\n"
-            retirement.check_chains("notes", model)
+                retirement.check_chains(notes, dict(model, people_all={}))
 
     def test_compare_search_checks_evidence_and_seed_identity(self):
         def hit(write, text="current"):
@@ -116,6 +119,12 @@ class Retirement(unittest.TestCase):
         self.assertIn("If the memory records only who wrote it",
                       next(q for q in questions if q["id"] == "g041")["q"])
         holdout, model = retirement.dataset(3)
+        # Query sessions use the final roster, unlike historical writes.
+        roster = model["org"]["people"].keys() | model["org"]["agents"].keys()
+        for q in holdout:
+            self.assertIn(q["as"], roster)
+            if q.get("for"):
+                self.assertTrue(set(q["for"].split(" > ")) <= roster)
         self.assertEqual(list(json.loads(retirement.SETS[3][0].read_bytes())["heads"]), list(model["heads"]))
         self.assertEqual(len(set(q["id"] for q in holdout) - trials.SEEN), 202)
         self.assertEqual({q["id"] for q in holdout if "from" in q}, trials.SEEN)
