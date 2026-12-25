@@ -348,6 +348,11 @@
     },
     {
       "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › on a phone › swipes pan the full screen map and scroll past the inline map to files and notes",
+      "areas": ["graph"]
+    },
+    {
+      "file": "repositories.e2e.ts",
       "title": "exploring a repository on the Atlas › beside a full vault that never mentions it, a symbol is found without its notes",
       "areas": ["graph", "search"]
     },

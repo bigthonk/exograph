@@ -433,6 +433,62 @@ test.describe('exploring a repository on the Atlas', () => {
     });
   });
 
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('swipes pan the full screen map and scroll past the inline map to files and notes', async ({
+      page,
+    }) => {
+      const root = bareRoot('swipe', (at) => {
+        const commit = addRepository(at);
+        write(
+          at,
+          'team/platform/pricing.md',
+          `- [rule] Ten items earn the bulk price #stated (unsourced - pricing desk) code://${TIDEPOOL}/${KNOWN.path}#${KNOWN.symbol}@${commit} (2026-12-01)`,
+        );
+      });
+      await serving(root, [ALICE], async (alice) => {
+        await open(page, alice, place({ repo: TIDEPOOL }));
+        const map = page.getByRole('region', { name: 'Code map' });
+        const drawing = map.locator('svg > g').first();
+        const touch = await page.context().newCDPSession(page);
+        // Start on the map background. Keep swiping at that point in the panel
+        // even as the map scrolls away, without Playwright scrolling to a target.
+        const swipe = async (y: number) => {
+          const start = Date.now() / 1000 - 0.5;
+          for (let i = 0; i <= 6; i++) {
+            await touch.send('Input.dispatchTouchEvent', {
+              type: i === 0 ? 'touchStart' : 'touchMove',
+              touchPoints: [{ x: 30, y: y - 30 * i }],
+              timestamp: start + i * 0.05,
+            });
+          }
+          // Lift after a pause so the panel does not coast past the files.
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        };
+        await map.getByRole('button', { name: 'Full screen' }).tap();
+        const exit = map.getByRole('button', { name: 'Exit full screen' });
+        await expect(exit).toBeInViewport();
+        const full = await drawing.getAttribute('transform');
+        await swipe(400);
+        await expect(drawing).not.toHaveAttribute('transform', String(full));
+        await exit.tap();
+
+        const file = level(page, `In ${TIDEPOOL}`).getByRole('button', { name: /^README\.md/ });
+        const note = linked(page).getByRole('link', { name: 'pricing' });
+        await expect(note).toBeVisible();
+        await expect(file).not.toBeInViewport();
+        const inline = await drawing.getAttribute('transform');
+        const y = await map.evaluate((el) => el.getBoundingClientRect().top + 235);
+        for (let i = 0; i < 4; i++) await swipe(y);
+        await expect(file).toBeInViewport();
+        await expect(drawing).toHaveAttribute('transform', String(inline));
+        for (let i = 0; i < 4; i++) await swipe(y);
+        await expect(note).toBeInViewport();
+      });
+    });
+  });
+
   test('beside a full vault that never mentions it, a symbol is found without its notes', async ({
     page,
   }) => {

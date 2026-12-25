@@ -399,6 +399,8 @@ export function Structure({
           viewBox={`0 0 ${size.w} ${h}`}
           aria-label="Repository, folders, files and linked notes"
           onPointerDown={(e) => {
+            // Leave swipes to the repository panel, including moves before pointercancel.
+            if (!full && e.pointerType === 'touch') return;
             if ((e.target as Element).closest('.ink-target')) return;
             drag.current = { x: e.clientX, y: e.clientY };
             e.currentTarget.setPointerCapture(e.pointerId);

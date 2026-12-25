@@ -46,6 +46,8 @@
 .ink-field {
   position: relative;
   cursor: grab;
+}
+.ink-full .ink-field {
   touch-action: none;
 }
 .ink-field:active {
