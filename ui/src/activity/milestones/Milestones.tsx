@@ -100,7 +100,8 @@ export function Milestones({ session, history, topics = NO_TOPICS, now }: Milest
   if (visit !== stored) setVisit(visit);
 
   useEffect(() => {
-    if (visible && card?.complete) updateMemory(viewer, (m) => withShown(m, scope, card));
+    // Seen is seen, also while not everything was read.
+    if (visible && card) updateMemory(viewer, (m) => withShown(m, scope, card));
   }, [visible, card, viewer, scope]);
 
   const id = useId();

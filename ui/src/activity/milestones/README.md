@@ -84,10 +84,10 @@ Three measures side by side, each with its explanation and its lines, and no tot
 
 ## Once for each viewer and scope
 
-A visit shows at most one card. A milestone counts as shown when its card is on a visible page, and
-does not come back by itself, dismissed or not. The list keeps every one reached,
-each year and size too, and shows any again. **Stop showing milestones** ends the cards for that viewer
-in every scope.
+A visit shows at most one card. A milestone counts as shown when its card is on a visible page, also
+while not everything was read, and does not come back by itself, dismissed or not. The list keeps every
+one reached, each year and size too, and shows any again. **Stop showing milestones** ends the cards for
+that viewer in every scope.
 
 The browser remembers this under `exograph.milestones`: the viewer's identity, the vault and the
 folder's path, the kinds shown with their level, and the two choices. It keeps no note's path, line,
@@ -114,4 +114,8 @@ is off until the viewer asks, and is shown to that viewer alone.
   both are readable, their authors are the two named and differ, and their days fit the time given.
 - A link to a whole note cannot be placed in time while that note holds a line with no server record:
   that line may be the last one before the link.
+- A first can be worded more carefully than it needs to be: provisional while a later correction of its
+  settlement, or the claim of an objection that was replaced later, was not read, and "with a recorded
+  day" beside a hand-typed link to a line that is too young to connect distant periods.
+- When the browser cannot store anything, **Stop showing milestones** lasts until the page is reloaded.
 - Two sources that copy each other count as two.

@@ -159,12 +159,34 @@ describe('a milestone nobody asked for', () => {
     expect(card()).toBeNull();
   });
 
-  it('is not spent by a tab in the background that finishes reading', async () => {
+  it('is spent by a look at it before everything was read', async () => {
+    // The others were shown before, so a card that comes by itself can only be this one.
+    updateMemory(viewerKey(SESSION), (m) => ({
+      ...m,
+      shown: { '["team/harbor",null]': { connection: 0, conflict: 0, years: 3 } },
+    }));
+    const part = { ...HARBOR, notes: { ...HARBOR.notes, complete: false } };
+    const first = visit({ history: part });
+    expect(card()).toBeNull();
+    await open();
+    await userEvent.click(button('Show: Earliest verified handoff found so far'));
+    expect(card()).toHaveTextContent('Earliest verified handoff found so far');
+    await userEvent.click(button('Dismiss'));
+    first.unmount();
+    visit();
+    expect(card()).toBeNull();
+    await open();
+    await userEvent.click(button(`Show again: ${HANDOFF}`));
+    expect(card()).toHaveTextContent(HANDOFF);
+  });
+
+  it('is not spent by a tab in the background, before or after everything was read', async () => {
     const part = { ...HARBOR, notes: { ...HARBOR.notes, complete: false } };
     const { rerender } = visit({ history: part });
     await open();
-    await userEvent.click(button('Show: Earliest verified handoff found so far'));
     setVisibility('hidden');
+    await userEvent.click(button('Show: Earliest verified handoff found so far'));
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
     rerender(view());
     expect(card()).toHaveTextContent(HANDOFF);
     expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
