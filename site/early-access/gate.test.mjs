@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { problems, unnamed } from './gate.js';
 import { settings } from './settings.js';
-import { example } from './tests/mock.mjs';
+import { example, kept } from './tests/mock.mjs';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
 const policyOf = html => html.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/)[1];
@@ -20,6 +20,11 @@ test('the settings in the repository fit the page', () => {
   else assert.deepEqual(problems(settings, committed), []);
   assert.match(committed, /; form-action 'none'$/);
   assert.deepEqual(Object.keys(settings), Object.keys(example));
+  // Who keeps the answers, how long, and who deletes them: all three or none, and in the page itself.
+  const named = [settings.operator, settings.deletionContact, settings.keepDays].filter(value => value !== null);
+  assert.ok([0, 3].includes(named.length));
+  assert.equal(unnamed(settings).length, 3 - named.length);
+  assert.ok(read('index.html').includes(kept(settings)), `index.html needs this line: ${kept(settings)}`);
 });
 
 test('complete settings open the form, with an amount to ask about or without', () => {
@@ -42,7 +47,9 @@ const bad = {
   endpoint: [undefined, '', 7, 'interest', 'http://interest.example.test/v1/requests', 'http://127.0.0.1/interest',
     'https://user:secret@interest.example.test/', 'https://interest.example.test/?key=secret',
     'https://interest.example.test/#secret', 'https://interest.example.test/?', ' https://interest.example.test/',
-    'mailto:a@example.test', 'javascript:alert(1)'],
+    'mailto:a@example.test', 'javascript:alert(1)',
+    'https:interest.example.test/v1/requests', 'https:/interest.example.test/', 'https:\\\\interest.example.test/',
+    '//interest.example.test/'],
   operator: [null, undefined, '', '  ', ' Someone', 'x'.repeat(81), 3],
   deletionContact: [null, undefined, '', 'someone', 'https://github.com/bigthonk/exograph/issues', 'a@b',
     'a@example.test?subject=x', 'a b@example.test', 'mailto:a@example.test', 'a@example..test', 'a..b@example.test',

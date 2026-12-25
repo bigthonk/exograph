@@ -4,7 +4,8 @@ export const settings = {
   // Where a request goes. While this is null, the form is closed and the page connects to
   // nothing. To open it, also name the address's origin in the connect-src of index.html.
   endpoint: null,
-  // These three stay when the form closes again, until the last request has been deleted.
+  // These three are also written in index.html, in the paragraph with the id "kept". They stay
+  // when the form closes again, until the last request has been deleted.
   // The person or organisation that receives the requests, as visitors should read it.
   operator: null,
   // The email address a visitor writes to, to have a request deleted.

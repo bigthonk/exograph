@@ -93,17 +93,31 @@ describe('the early-access page', { concurrency: 8 }, () => {
   test('without an endpoint the form is closed, says so and connects to nothing', async t => {
     const { page, endpoint, address } = await visit(t, { settings: closed, noisy: true });
     await isClosed(page, address);
-    assert.ok(await page.locator('#before').isVisible() && await page.locator('#sent').isHidden());
+    assert.ok(await page.getByText(/^Before it opens, this page will name/).isVisible());
     assert.deepEqual(endpoint.seen, []);
   });
 
   test('a form that is closed again still says how long answers are kept and who deletes them', async t => {
-    const { page, address } = await visit(t, { settings: { ...example, endpoint: null }, noisy: true });
-    await isClosed(page, address);
-    assert.equal(await text(page.locator('#sent')), 'If you sent us your answers while it was open, Example Operator '
-      + 'keeps them for 90 days at most. To have them deleted sooner, write to privacy@example.test.');
-    assert.equal(await page.locator('#sent a').getAttribute('href'), 'mailto:privacy@example.test');
-    assert.ok(await page.locator('#before').isHidden());
+    // The words are in the page itself, so that no script has to work.
+    for (const block of [undefined, '**/*.js']) {
+      const { page, address } = await visit(t, { settings: { ...example, endpoint: null }, block, noisy: true });
+      await isClosed(page, address);
+      assert.equal(await text(page.locator('#kept')), 'If you sent us your answers while it was open, Example Operator '
+        + 'keeps them for 90 days at most. To have them deleted sooner, write to privacy@example.test.');
+      assert.equal(await page.locator('#kept a').getAttribute('href'), 'mailto:privacy@example.test');
+    }
+  });
+
+  test('consent and answers do not come back with the page, where the terms may have changed', async t => {
+    const { page, site, address } = await visit(t);
+    await answer(page);
+    await page.getByLabel('Yes').check();
+    await page.goto(`${site.origin}/`);
+    await page.goBack();
+    assert.equal(page.url(), address);
+    assert.equal(await page.getByRole('checkbox').isChecked(), false);
+    assert.ok(await page.getByLabel('I’d rather not say').isChecked());
+    assert.equal(await page.getByLabel('Email address').inputValue(), '');
   });
 
   test('half-made settings, a policy that does not fit and a missing script keep it closed', async t => {
@@ -112,14 +126,13 @@ describe('the early-access page', { concurrency: 8 }, () => {
       { settings: { ...real, deletionContact: null } },
       { settings: { ...real, deletionTested: null } },
       { settings: { ...real, apiKey: 'x' } },
-      { settings: { ...real, endpoint: 'interest' }, named: true },
+      { settings: { ...real, endpoint: 'interest' } },
       { policy: "'none'" },
       { block: '**/settings.js' },
       { block: '**/interest.js' },
     ]) {
       const { page, address } = await visit(t, { ...how, noisy: true });
       await isClosed(page, address);
-      if (how.named) assert.ok(await page.locator('#sent').isVisible());
     }
   });
 
@@ -252,7 +265,7 @@ describe('the early-access page', { concurrency: 8 }, () => {
     for (const tries of [1, 2]) {
       await answer(page, 'lost@example.test');
       await page.locator('#send').click();
-      await outcome(page, 'If you send them again now, without changing them or reloading this page, they are saved only once.');
+      await outcome(page, 'If you send them again now, without changing them or reloading this page, they can’t be saved twice.');
       assert.equal(endpoint.saved.length, tries);
       await page.reload();
     }
@@ -280,8 +293,19 @@ describe('the early-access page', { concurrency: 8 }, () => {
     await outcome(page, 'We have your request.');
   });
 
+  test('the other status that a word may come with counts too', async t => {
+    for (const [name, words] of [['stored', 'We have your request.'], ['conflict', 'We already had this request']]) {
+      const { page } = await visit(t, { noisy: true });
+      await answer(page, `${name}@example.test`);
+      await page.locator('#send').click();
+      await outcome(page, words);
+      assert.ok(await page.locator('#questions').isHidden());
+    }
+  });
+
   const told = {
     refused: 'The email address or another answer was refused.',
+    unfit: 'The email address or another answer was refused.',
     unavailable: 'We can’t take requests right now.',
     busy: 'We can’t take requests right now.',
   };

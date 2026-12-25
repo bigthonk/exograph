@@ -69,15 +69,12 @@
   <div id="closed" class="notice">
     <p><strong>This form isn’t open.</strong> You can read what we would ask, but you can’t
       fill it in, and nothing is sent from this page.</p>
-    <p id="before">Before it opens, this page will name who receives your answers, how long they
-      are kept and whom to ask for deletion.</p>
-    <p id="sent" hidden>If you sent us your answers while it was open, <span data-term="operator"></span>
-      keeps them for <span data-term="keep"></span> at most. To have them deleted sooner, write to
-      <a data-term="contact"></a>.</p>
+    <p id="kept">Before it opens, this page will name who receives your answers, how long they are kept and whom to ask for deletion.</p>
     <noscript><p>The form will also need JavaScript, which is off in your browser.</p></noscript>
   </div>
 
-  <form id="interest" method="post" novalidate>
+  <!-- Without "off", a browser brings back the consent after a reload, when the terms may differ. -->
+  <form id="interest" method="post" autocomplete="off" novalidate>
     <fieldset id="questions" disabled>
       <legend class="hidden">Your request</legend>
       <div class="question">

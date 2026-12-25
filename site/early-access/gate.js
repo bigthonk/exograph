@@ -18,14 +18,15 @@ function day(value) {
 function destination(endpoint, page) {
   // A name, a password or a key in the address would be public, and end up in logs.
   if (typeof endpoint !== 'string' || /[?#@\s]/.test(endpoint) || !URL.canParse(endpoint)) return undefined;
+  // The browser reads "https:host/path" as a path beside this page.
+  if (!/^https?:\/\/[^/\\]/.test(endpoint)) return undefined;
   const url = new URL(endpoint);
   // A preview on this machine may use a mock on this machine. Nothing else goes unencrypted.
   const preview = [url.hostname, new URL(page).hostname].every(host => local.includes(host));
   return url.protocol === 'https:' || (url.protocol === 'http:' && preview) ? url : undefined;
 }
 
-/** What the settings lack to say who keeps requests, how long, and who deletes them. A form that
- *  is closed again still owes that to the people who used it. */
+/** What the settings lack to say who keeps requests, how long, and who deletes them. */
 export function unnamed(settings) {
   const wrong = [];
   if (!phrase(settings.operator)) wrong.push('operator does not name anyone');

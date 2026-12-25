@@ -68,13 +68,16 @@ place of storage changes.
 
 ## Open it, and close it
 
-One pull request, which the owner approves, does both of these:
+One pull request, which the owner approves, does all of these:
 
 - fill in [`settings.js`](settings.js), with the day the deletion test passed;
 - in `index.html`, replace `connect-src 'none'` with `connect-src` and the endpoint's origin,
-  such as `connect-src https://interest.example.org`.
+  such as `connect-src https://interest.example.org`;
+- in `index.html`, replace the paragraph `<p id="kept">` with the one that the failing test
+  prints. It names the operator, the days and the deletion contact for people who sent their
+  answers, also when the form is closed again or JavaScript is off.
 
-The tests fail unless the two fit. `settings.js` says what each setting is. **All of it is
+The tests fail unless these fit. `settings.js` says what each setting is. **All of it is
 public.** A form service's key, or a webhook address that lets anyone post, is a secret: keep it
 in the endpoint and give the page an address that needs none. The page refuses an address with a
 query, a fragment or a sign-in, and settings it does not know. It cannot recognise a secret in a
@@ -82,9 +85,9 @@ path.
 
 To close the form, set `endpoint` to `null` and `connect-src` to `'none'`. Pages that visitors
 have open can still send, so make the endpoint answer `unavailable` as well. Closing deletes
-nothing. Leave `operator`, `deletionContact` and `keepDays` as they are until the last request has
-been deleted: the closed page then goes on telling people how long their answers are kept and
-where to ask for deletion.
+nothing. Leave `operator`, `deletionContact`, `keepDays` and the paragraph `kept` as they are
+until the last request has been deleted, so that people still find out how long their answers are
+kept and where to ask for deletion.
 
 ## The endpoint
 
@@ -110,9 +113,9 @@ It answers with JSON, `{"status": "<word>"}`. Only these pairs count:
 | `unavailable` | 429 or 503 | Too many requests, or closed. Not stored |
 
 On anything else, and after 15 seconds, the page says that it can't tell whether the request
-arrived, keeps the answers and says that sending them again now saves them only once. That is true
-only if the endpoint recognises the `id`. After a reload the same answers get a new `id`, because
-the page stores nothing. They are then kept twice, under one address.
+arrived, keeps the answers and says that sending them again now can't save them twice. That is
+true only if the endpoint recognises the `id`. After a reload the same answers get a new `id`,
+because the page stores nothing. They may then be kept twice, under one address.
 
 The endpoint also has to
 

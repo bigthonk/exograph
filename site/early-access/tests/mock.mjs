@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { unnamed } from '../gate.js';
 
 const site = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -16,6 +17,13 @@ export const example = {
   deletionTested: '2026-12-01',
   priceToAskAbout: 'US$10 per person a month',
 };
+
+/** The paragraph "kept" of index.html, which tells people what holds for answers they sent, also
+ *  after the form closed and without JavaScript. */
+export const kept = settings => `<p id="kept">${unnamed(settings).length
+  ? 'Before it opens, this page will name who receives your answers, how long they are kept and whom to ask for deletion.'
+  : `If you sent us your answers while it was open, ${settings.operator} keeps them for ${settings.keepDays} days at most. `
+    + `To have them deleted sooner, write to <a href="mailto:${settings.deletionContact}">${settings.deletionContact}</a>.`}</p>`;
 
 async function listen(handler, port = 0) {
   const server = createServer((request, reply) => {
@@ -34,6 +42,7 @@ async function listen(handler, port = 0) {
 // The name in front of the @ picks a fault. Any other address is saved.
 export const faults = {
   refused: reply => reply(400, 'invalid'),
+  unfit: reply => reply(422, 'invalid'),
   unavailable: reply => reply(503, 'unavailable'),
   busy: reply => reply(429, 'unavailable'),
   broken: (_, raw) => raw.writeHead(500, { 'Content-Type': 'text/html' }).end('<h1>Error</h1>'),
@@ -44,6 +53,12 @@ export const faults = {
   none: (_, raw) => raw.writeHead(200, { 'Content-Type': 'application/json' }).end('null'),
   moved: (_, raw) => raw.writeHead(307, { Location: '/elsewhere' }).end(),
   silent: () => {},
+};
+
+// The other status that README.md allows with a word.
+const others = {
+  stored: reply => reply(200, 'received'),
+  conflict: reply => reply(409, 'duplicate'),
 };
 
 /** The endpoint of README.md. `saved` holds the requests, `seen` what each call looked like. */
@@ -63,7 +78,8 @@ export async function startEndpoint() {
     if (request.method !== 'POST' || request.url !== '/interest') return raw.writeHead(404).end();
     const sent = JSON.parse(body);
     const name = sent.email.split('@')[0];
-    if (Object.hasOwn(faults, name)) return faults[name](reply, raw);
+    const fixed = { ...faults, ...others };
+    if (Object.hasOwn(fixed, name)) return fixed[name](reply, raw);
     if (saved.some(({ id }) => id === sent.id)) return reply(200, 'duplicate');
     saved.push(sent);
     // Saved, but a proxy in between gives up before the first answer gets back.
@@ -94,7 +110,8 @@ export async function startSite(settings, policy, port) {
       return reply.writeHead(404).end();
     }
     if (path === '/early-access/index.html') {
-      file = file.toString().replace(/connect-src [^;]*/, `connect-src ${connect}`);
+      file = file.toString().replace(/connect-src [^;]*/, () => `connect-src ${connect}`)
+        .replace(/<p id="kept">.*<\/p>/, () => kept(settings));
     }
     if (path === '/early-access/settings.js') file = `export const settings = ${JSON.stringify(settings)};`;
     return reply.writeHead(200, { 'Content-Type': types[extname(path)] ?? 'text/plain' }).end(file);

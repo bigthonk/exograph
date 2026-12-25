@@ -1,6 +1,6 @@
 // Opens the early-access form when settings.js is complete, and sends a request to the owner's
 // private endpoint. Nothing here stores, logs or puts into an address what a visitor types.
-import { problems, unnamed } from './gate.js';
+import { problems } from './gate.js';
 import { settings } from './settings.js';
 
 const WAIT = 15_000;
@@ -20,7 +20,7 @@ const said = {
   duplicate: ['We already had this request, so it is saved once. Thank you.', later],
   invalid: ['This try wasn’t saved.', 'The email address or another answer was refused. Check them and send it again.'],
   unavailable: ['We can’t take requests right now.', 'This try wasn’t saved. Your answers are still here, so you can send them again later.'],
-  unknown: ['We can’t tell whether your request arrived.', 'Your answers are still here. If you send them again now, without changing them or reloading this page, they are saved only once.'],
+  unknown: ['We can’t tell whether your request arrived.', 'Your answers are still here. If you send them again now, without changing them or reloading this page, they can’t be saved twice.'],
 };
 
 function say(what) {
@@ -116,17 +116,15 @@ async function submit(event) {
   say(what);
 }
 
-function name() {
-  const terms = { operator: settings.operator, keep, contact: settings.deletionContact };
-  if (URL.canParse(settings.endpoint)) terms.host = new URL(settings.endpoint).hostname;
-  for (const place of document.querySelectorAll('[data-term]')) {
-    place.textContent = terms[place.dataset.term];
-    if (place.matches('a')) place.href = `mailto:${settings.deletionContact}`;
-  }
-}
-
 function open() {
-  name();
+  const terms = {
+    operator: settings.operator,
+    host: new URL(settings.endpoint).hostname,
+    keep,
+    contact: settings.deletionContact,
+  };
+  for (const place of document.querySelectorAll('[data-term]')) place.textContent = terms[place.dataset.term];
+  document.querySelector('a[data-term]').href = `mailto:${settings.deletionContact}`;
   if (settings.priceToAskAbout) {
     find('price').textContent = `Suppose it cost ${settings.priceToAskAbout}. We picked that amount only to ask the `
       + 'question. It isn’t a price or an offer.';
@@ -138,14 +136,4 @@ function open() {
 }
 
 const policy = document.querySelector('meta[http-equiv="Content-Security-Policy"]').content;
-if (problems(settings, policy, location.href).length === 0) {
-  open();
-} else {
-  // Some browsers bring back a field's state on a reload.
-  setBusy(true);
-  if (unnamed(settings).length === 0) {
-    name();
-    find('before').hidden = true;
-    find('sent').hidden = false;
-  }
-}
+if (problems(settings, policy, location.href).length === 0) open();
