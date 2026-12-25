@@ -1,0 +1,96 @@
+# What memory was used for
+
+A read-only view of whether memory helped: a few numbers over a window of time, each with
+the records behind it. It fetches nothing and is registered nowhere. The caller reads the
+records, and this folder measures and shows them.
+
+```tsx
+import { ActivityValue, type ValueInput } from '../activity/value';
+
+<ActivityValue input={input} wordsOf={(place) => textOf(place)} />;
+```
+
+`measureValue(input)` is the same without the page, a pure function, and `<ValueView
+report={report} />` shows its answer. `Example.tsx` is a whole example over invented
+records. The view links to the Inspector, so it needs the app's router around it. It has
+no `h1`: the page that holds it has one.
+
+## What is counted
+
+A **memory** is a note of a vault. Each thing counts once, whatever number of calls,
+sessions or lines show it. There is no total and no score.
+
+| Value                           | Counted                                                                                                                                                                      | Out of                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Memories recalled               | Notes an agent opened with a `read` that succeeded. A note the same session had written to is its own work and is left out                                                   | Notes a `search` listed for an agent, or that an agent opened    |
+| Reused across sessions          | Notes that a new line names, when a line of the note was written before by another session and the write's read-set has the note                                             | Notes of other sessions in the read-set of a new line            |
+| Claims independently reinforced | Lines still current, whose `endorsed` line in the window cites an origin that neither the claim nor an earlier endorsement cites                                             | Lines still current with an `endorsed` line in the window        |
+| Contradictions resolved         | Disputed lines whose every `contradiction` ended in the window: a later line replaced the disputed line or the contradiction                                                 | Disputed lines whose dispute was open at some time in the window |
+| New relationships verified      | Pairs of notes with a typed relation that the baseline lacks, when a write in the window to the linking note has the other note in its read-set                              | Pairs of notes with a typed relation that the baseline lacks     |
+| Used by another agent           | Notes that one agent wrote and another cited or acted on, from the caller's records                                                                                          | Notes in the caller's records, those only read included          |
+| Explanations avoided            | An estimate only: what people confirmed, each memory once a session; or the reuses times the range of a comparison that somebody validated. Without either it is unavailable | None                                                             |
+
+- An **origin** is a cited note that cites nothing further, a file of a repository, or a
+  commit. Citations are followed through `origins`. A cycle, a citation that does not
+  resolve, a source nobody followed and an owner's word with no source have no known
+  origin, and a claim with one of these is not counted.
+- **Not counted** lists the rest of the denominator, with the reason for each.
+- **Not settled by the records** lists what is in neither number, because a time is known
+  only to the day or a line was not read. A claim with an endorsement that was not read,
+  or a dispute with a contradiction that was not read, is here too. The value is then
+  marked incomplete.
+
+## What to give it
+
+Take one time before the first request. Use it as `window.until` and as the `until` and
+`at` of every feed.
+
+| Field           | From                                                                                                                                                                               |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `readable`      | `session.vaults.read`. A record that names any other vault is dropped, and nothing says so                                                                                         |
+| `viewer`        | `session.caller.chain`, to leave out this page's own calls                                                                                                                         |
+| `calls`         | `callsFrom(pages, readAt)` over the pages of `GET /api/trace`                                                                                                                      |
+| `writes`        | `writesFrom(pages, { since, until })` over the pages of `GET /api/activity`, with no other filter                                                                                  |
+| `lines`         | `lines` of `read` at `detailed`, for the notes written to in the window and the notes their links lead to                                                                          |
+| `links`         | `links` out of each of those lines, of kinds `relation`, `anchor` and `evidence`. `links` into a claim or a disputed line finds the endorsements and contradictions in other notes |
+| `origins`       | For each cited note, its own `src` links. `complete: false` when one does not resolve or was not read                                                                              |
+| `relations`     | `edges` of `GET /api/graph` for each vault                                                                                                                                         |
+| `baseline`      | The same `edges`, saved when the window began, with the vaults they covered. `as_of` cannot give it: relations have no date                                                        |
+| `crossAgent`    | Optional: transfers between agents (issue 677)                                                                                                                                     |
+| `confirmations` | Optional: a person's word that a session needed no explanation. Nothing in Exograph records this today                                                                             |
+
+Give `{ state: 'unread', why }` for what was not read, and `gaps` for what is missing from
+what was. A value that needs an unread feed says so, and is never shown as zero.
+
+## What the records cannot say
+
+- The trace keeps at most a day of calls, 5,000 in all and 1,000 a session, and shows a
+  person their own and their agents' calls only. Over a longer window, memories recalled
+  is incomplete.
+- A read-set says what the writer was shown, search results included, not what it used.
+  Memory that shaped an answer and is named in no line is not seen.
+- Activity lists the writes of agents. A person's line has only the day of its stamp, so
+  what happened within one day, or at the edge of the window, can stay undecided.
+- A line edited or deleted by hand is gone, with its dispute or endorsement.
+- A relation has no author or date of its own. The write cited beside it is one that went
+  to the same note in the window, and a write of relations alone has no line to cite.
+- A source can repeat another without citing it. Separate origins on record do not prove
+  independence, and nothing here says that a claim is true.
+
+## Check it
+
+```sh
+cd ui
+npx vitest run src/activity/value
+```
+
+`measure.test.ts` holds the cases that must not inflate a number: retries, repeated reads,
+shared and circular origins, a session's own work, and vaults the viewer may not read.
+`captured.test.ts` measures what a real server answered. To record that again, from the
+repository root:
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+python3 ui/src/activity/value/capture.py rattle/rust/target/debug/exograph > ui/src/activity/value/captured.json
+cd ui && npx prettier --write src/activity/value/captured.json
+```

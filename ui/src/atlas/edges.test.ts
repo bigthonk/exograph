@@ -450,6 +450,7 @@ describe('a write’s evidence trails (spec 8.6)', () => {
 const PALETTE: Palette = {
   sea: '#d7e3e8',
   land: '#f7f1e4',
+  ground: '#f8f8f8',
   coast: '#3d5c68',
   vault: { org: '#3d5163', team: '#0f5f56', person: '#6b3d8f', agent: '#1e4f86' },
   fg: '#12141a',

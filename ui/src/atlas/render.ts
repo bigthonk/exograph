@@ -11,6 +11,8 @@ import type { SceneEdgeKind } from './model';
 export interface Palette {
   sea: string;
   land: string;
+  /** The area of one vault, on a map of several. */
+  ground: string;
   coast: string;
   vault: Record<VaultKind, string>;
   fg: string;
@@ -34,58 +36,38 @@ export interface Palette {
   font: string;
 }
 
-const TOKENS = {
-  sea: '--sea',
-  land: '--land',
-  coast: '--coast',
-  fg: '--fg',
-  fgMuted: '--fg-muted',
-  fgSubtle: '--fg-subtle',
-  surface: '--surface',
-  line: '--line',
-  accent: '--accent',
-  focus: '--focus',
-  firing: '--firing',
-  driftChanged: '--drift-changed',
-  danger: '--danger',
-} as const;
-
 /** Reads the token sheet as the page has resolved it for the current theme. */
 export function readPalette(element: Element = document.documentElement): Palette {
   const style = getComputedStyle(element);
   const get = (name: string) => style.getPropertyValue(name).trim() || '#808080';
-  const base = Object.fromEntries(
-    Object.entries(TOKENS).map(([key, name]) => [key, get(name)]),
-  ) as Record<keyof typeof TOKENS, string>;
+  // The map is drawn in one ink on plain paper. Shapes and strokes tell its marks apart;
+  // only a vault's name has a colour, that of its dot in the list beside the map.
+  const paper = get('--map');
+  const ink = get('--map-ink');
+  const muted = get('--map-ink-muted');
   return {
-    ...base,
-    sea: '#fff',
-    land: '#fff',
-    surface: '#fff',
-    coast: '#262626',
-    fg: '#141414',
-    fgMuted: '#515151',
-    fgSubtle: '#666',
-    focus: '#111',
-    accent: '#222',
+    sea: paper,
+    land: paper,
+    ground: get('--map-ground'),
+    surface: paper,
+    line: get('--map-line'),
+    coast: ink,
+    fg: ink,
+    fgMuted: muted,
+    fgSubtle: muted,
+    accent: ink,
+    focus: ink,
     vault: {
-      org: '#222',
-      team: '#222',
-      person: '#222',
-      agent: '#222',
+      org: get('--vault-org'),
+      team: get('--vault-team'),
+      person: get('--vault-person'),
+      agent: get('--vault-agent'),
     },
-    edge: {
-      relation: '#222',
-      citation: '#222',
-      anchor: '#222',
-      evidence: '#222',
-      supersedes: '#222',
-    },
-    prov: {
-      stated: '#222',
-      inferred: '#222',
-      hunch: '#222',
-    },
+    edge: { relation: ink, citation: ink, anchor: ink, evidence: ink, supersedes: ink },
+    prov: { stated: ink, inferred: ink, hunch: ink },
+    firing: get('--firing'),
+    driftChanged: get('--drift-changed'),
+    danger: get('--danger'),
     font: getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif',
   };
 }
@@ -330,8 +312,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   // Separate access scopes only on the multi-vault map.
   if (!plan.groups.length && input.kinds.size > 1) {
     ctx.save();
-    ctx.fillStyle = '#f8f8f8';
-    ctx.strokeStyle = '#c7c7c7';
+    ctx.fillStyle = p.ground;
+    ctx.strokeStyle = p.line;
     ctx.lineWidth = 0.85 / zoom;
     for (const { island, muted } of plan.islands) {
       ctx.globalAlpha = muted ? 0.35 : 1;
@@ -420,7 +402,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
         } else arc(path, e.from, target);
       }
     }
-    ctx.strokeStyle = '#111';
+    ctx.strokeStyle = p.fg;
     ctx.lineWidth = 0.55 / zoom;
     ctx.globalAlpha = Math.max(0.05, Math.min(0.36, 0.42 / zoom - 0.14));
     if (!input.traceOnly && !pivot && plan.lod < 2) ctx.stroke(branches);
@@ -439,7 +421,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     ctx.lineWidth = 0.81 / zoom;
     ctx.stroke(activePaths);
     ctx.globalAlpha = 1;
-    ctx.fillStyle = '#181818';
+    ctx.fillStyle = p.fg;
     ctx.fill(dots);
     const match = input.projectMatches;
     const repo = match && scene.world.reefByRepo.get(match.repo);
@@ -494,25 +476,25 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       if (r > 105 && i < 16 && item.kind === 'dir') {
         ctx.textAlign = 'center';
         ctx.font = '11px monospace';
-        ctx.strokeStyle = '#fff';
+        ctx.strokeStyle = p.sea;
         ctx.lineWidth = 3;
         const label = item.node.slice(reef.repo.length + 1);
         ctx.strokeText(label, x, y - 7);
-        ctx.fillStyle = '#111';
+        ctx.fillStyle = p.fg;
         ctx.fillText(label, x, y - 7);
       }
     }
-    ctx.strokeStyle = '#111';
+    ctx.strokeStyle = p.fg;
     ctx.lineWidth = 0.75;
     ctx.stroke(lines);
-    ctx.fillStyle = '#111';
+    ctx.fillStyle = p.fg;
     ctx.fill(dots);
     ctx.beginPath();
     ctx.arc(0, 0, input.hoveredRepo === reef.repo ? 10 : 7, 0, Math.PI * 2);
     ctx.fill();
     ctx.beginPath();
     ctx.arc(0, 0, 2, 0, Math.PI * 2);
-    ctx.fillStyle = 'white';
+    ctx.fillStyle = p.sea;
     ctx.fill();
     ctx.restore();
   }
@@ -648,22 +630,17 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     ctx.globalAlpha = 1;
   }
 
-  // Discs, by vault kind; hollow when no line is shown.
+  // Discs; hollow when no line is shown.
   if (plan.discs.length) {
     const dimmed = input.neighbourhood;
-    const groups = new Map<
-      string,
-      { solid: Path2D; hollow: Path2D; faint: boolean; color: string }
-    >();
+    const groups = new Map<boolean, { solid: Path2D; hollow: Path2D; faint: boolean }>();
     for (const note of plan.discs) {
       const faint =
         (detail && !!pivot && !nearby.has(note.key)) || (dimmed !== null && !dimmed.has(note.key));
-      const kind = input.kinds.get(note.note.vault) ?? 'org';
-      const id = `${kind}${faint ? ':f' : ''}`;
-      let group = groups.get(id);
+      let group = groups.get(faint);
       if (!group) {
-        group = { solid: new Path2D(), hollow: new Path2D(), faint, color: p.vault[kind] };
-        groups.set(id, group);
+        group = { solid: new Path2D(), hollow: new Path2D(), faint };
+        groups.set(faint, group);
       }
       const shown = input.asOf === null ? note.note.lines : note.note.valid_lines;
       const target = shown > 0 ? group.solid : group.hollow;
@@ -674,7 +651,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     }
     for (const group of groups.values()) {
       ctx.globalAlpha = group.faint ? 0.18 : 1;
-      ctx.fillStyle = group.color;
+      ctx.fillStyle = p.fg;
       ctx.fill(group.solid);
       ctx.lineWidth = 1.25 / zoom;
       ctx.strokeStyle = p.land;
@@ -682,7 +659,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       ctx.fillStyle = p.land;
       ctx.fill(group.hollow);
       ctx.lineWidth = 1.75 / zoom;
-      ctx.strokeStyle = group.color;
+      ctx.strokeStyle = p.fg;
       ctx.stroke(group.hollow);
     }
     ctx.globalAlpha = 1;
@@ -806,8 +783,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   ctx.textBaseline = 'middle';
   for (const { island, label, muted } of plan.islands) {
     if (!label) continue;
-    ctx.globalAlpha = muted ? 0.5 : 1;
-    const ink = p.vault[island.kind];
+    // A vault the filter hides keeps a name that can be read, without its colour.
+    const ink = muted ? p.fgMuted : p.vault[island.kind];
     drawLabel(ctx, label, `600 ${plan.lod === 0 ? 15 : 14}px ${sans}`, ink, p.land);
     if (plan.lod === 0) {
       const count = input.counts.get(island.id) ?? island.count;
@@ -827,10 +804,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       ctx.fillText(text, label.x, y + 10.5);
     }
   }
-  ctx.globalAlpha = 1;
   for (const { name, count, muted } of plan.groups) {
-    ctx.globalAlpha = muted ? 0.5 : 1;
-    if (name) drawLabel(ctx, name, `italic 18px Georgia, serif`, p.fg, p.land);
+    if (name) drawLabel(ctx, name, `italic 18px Georgia, serif`, muted ? p.fgMuted : p.fg, p.land);
     if (count) drawLabel(ctx, count, `500 12px ${sans}`, p.fgMuted, p.land);
   }
   ctx.globalAlpha = 1;
@@ -886,14 +861,14 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
         ? title
         : null;
     const w = ctx.measureText(citation ?? message).width + (citation ? 40 : 22);
-    ctx.fillStyle = '#fff';
-    ctx.strokeStyle = '#ddd';
+    ctx.fillStyle = p.surface;
+    ctx.strokeStyle = p.line;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(10, 10, w, 27, 13);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#222';
+    ctx.fillStyle = p.fg;
     if (citation) {
       ctx.fillText('↗', 24, 24);
       ctx.fillText(citation, 19 + w / 2, 24);

@@ -10,6 +10,15 @@ on:
   # Run by hand from the Actions tab, on any branch.
   workflow_dispatch:
 
+# A newer push to the same pull request cancels that pull request's older run, so
+# superseded runs stop waiting for a runner. Pushes to main and manual runs each get
+# their own group (the run id), so they never wait behind or cancel one another.
+# A re-run (run_attempt above 1) also gets its own group and cancels nothing, so
+# re-running an older pull request run cannot cancel the run of the latest commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
 permissions:
   contents: read
 
