@@ -180,13 +180,11 @@ describe('where the first memory goes and is', () => {
   });
 
   it('knows a write by its note only when the map has that one and no other, at Now', () => {
-    const listed = (path: string, loaded = 1) =>
-      new Map([
-        [
-          'person/alice',
-          { loaded, folders: [{ path: '', notes: [{ path }] }] } as unknown as VaultState,
-        ],
-      ]);
+    const listed = (path: string, more: Partial<VaultState> = {}) => {
+      const folders = [{ path: '', notes: [{ path }] }];
+      const whole = { status: 'ready', loaded: 1, total: 1, partial: false, cut: false };
+      return new Map([['person/alice', { ...whole, folders, ...more } as unknown as VaultState]]);
+    };
     // The listing is ahead of the overview, or level with it.
     expect(isOnlyNote({ ...none, vaults: listed('a.md') }, write)).toBe(true);
     const one = at({ org: 0, 'person/alice': 1 }, { vaults: listed('a.md') });
@@ -195,7 +193,15 @@ describe('where the first memory goes and is', () => {
     expect(isOnlyNote({ ...one, vaults: new Map() }, write)).toBe(false);
     expect(isOnlyNote({ ...one, vaults: listed('b.md') }, write)).toBe(false);
     expect(isOnlyNote(one, { ...write, vault: 'org' })).toBe(false);
-    expect(isOnlyNote({ ...one, vaults: listed('a.md', 2) }, write)).toBe(false);
+    expect(isOnlyNote({ ...one, vaults: listed('a.md', { loaded: 2 }) }, write)).toBe(false);
+    // One that is listed, of more.
+    for (const more of [{ total: 2 }, { cut: true }, { partial: true }]) {
+      expect(isOnlyNote({ ...none, vaults: listed('a.md', more) }, write)).toBe(false);
+    }
+    const cut = at({ 'person/alice': 1 }, { vaults: listed('a.md') });
+    expect(
+      isOnlyNote({ ...cut, overview: cut.overview && { ...cut.overview, cut: true } }, write),
+    ).toBe(false);
     expect(isOnlyNote(at({ org: 1, 'person/alice': 1 }, { vaults: listed('a.md') }), write)).toBe(
       false,
     );

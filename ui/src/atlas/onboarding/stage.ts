@@ -130,8 +130,10 @@ export function firstMemoryOf(
 
 /** Whether the map, at Now, has one note and no other, and it is the one this write made. */
 export function isOnlyNote(snapshot: AtlasSnapshot, { vault, note }: FirstWrite): boolean {
-  if (snapshot.asOf !== null) return false;
+  if (snapshot.asOf !== null || (snapshot.overview?.cut ?? true)) return false;
   if (countsOf(snapshot).reduce((sum, { notes }) => sum + notes, 0) !== 1) return false;
-  const folders = snapshot.vaults.get(vault)?.folders ?? [];
-  return folders.some(({ notes }) => notes.some(({ path }) => path === note));
+  const listing = snapshot.vaults.get(vault);
+  // The listing can know of more notes than it holds.
+  if (!listing || listing.total !== 1 || listing.partial || listing.cut) return false;
+  return listing.folders.some(({ notes }) => notes.some(({ path }) => path === note));
 }

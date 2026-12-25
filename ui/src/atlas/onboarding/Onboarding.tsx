@@ -440,7 +440,7 @@ export function Onboarding(props: OnboardingProps) {
     arrival?.first &&
     arrival.first.note === undefined &&
     !arrival.told &&
-    write &&
+    write?.vault === arrival.first.vault &&
     isOnlyNote(snapshot, write)
   ) {
     setArrival({ ...arrival, first: write });

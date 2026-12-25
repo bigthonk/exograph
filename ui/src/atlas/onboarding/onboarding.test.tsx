@@ -395,6 +395,29 @@ describe('the first write', () => {
       expect(onFirstMemory).toHaveBeenCalledOnce();
     });
 
+    it('is not taken for the only note of another vault, which came in its place', async () => {
+      const { memory, onFirstMemory } = await ahead();
+      await note();
+      const answers = memory.graph;
+      // The one vault has what the other had.
+      vi.spyOn(memory, 'graph').mockImplementation(async (...asked) => {
+        const said = JSON.stringify(await answers(...asked));
+        const swap = (id: string) => (id === '"org"' ? '"person/alice"' : '"org"');
+        return JSON.parse(said.replace(/"(org|person\/alice)"/g, swap)) as Awaited<
+          ReturnType<typeof answers>
+        >;
+      });
+      await readAfter(() => {
+        publishMemoryChange('look');
+      });
+      await screen.findByText('Fernhill picnic, in org');
+      act(() => {
+        publishLiveEvent(write('org'));
+      });
+      expect(said()).toBe(FOUND);
+      expect(onFirstMemory).toHaveBeenCalledOnce();
+    });
+
     it('is not told of again by a write long after it', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const { onFirstMemory } = await ahead();

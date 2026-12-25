@@ -429,9 +429,9 @@ def planted(args, base, code, phases):
     return run.group(base / "0", old, bad, None, phases)
 
 
-def too_late(args, base):
+def too_late(args, base, ends=False):
     """The candidate itself, when the first try of each cut-off write comes after the index is
-    whole, as it does when the write takes long."""
+    whole, as it does when the write takes long. With `ends`, the server is gone by then."""
     kill, late = made.Session.kill, set()
 
     def one(drill, n, write=run.Drill.stopped_write):
@@ -440,6 +440,9 @@ def too_late(args, base):
         def wait(session):
             while n not in late and not stamp.exists() and time.monotonic() < until:
                 time.sleep(0.001)
+            if ends and n not in late:
+                session.proc.terminate()
+                session.proc.wait(made.DEADLINE)
             late.add(n)
             kill(session)
         with unittest.mock.patch.object(made.Session, "kill", wait):
@@ -457,7 +460,7 @@ def plant(args):
         cases = {"(no fault)": (":", ["every_client", "pages"], None), **FAULTS}
         running = {name: pool.submit(planted, args, base / str(n), code, phases)
                    for n, (name, (code, phases, _)) in enumerate(cases.items())}
-        late = pool.submit(too_late, args, base / "late")
+        late, ended = pool.submit(too_late, args, base / "late"), pool.submit(too_late, args, base / "ended", True)
         for name, (_, _, words) in cases.items():
             got = running[name].result()
             fine = not isinstance(got, str) if words is None else isinstance(got, str) and words in got.splitlines()[-1] + got
@@ -468,6 +471,12 @@ def plant(args):
         got = late.result()
         fine = not isinstance(got, str) and min(got["tries it took to cut them off there"]) > 1
         print("%-8s %s" % ("passed" if fine else "MISSED", "(no fault) with a first try too late for each write"))
+        if not fine:
+            wrong += 1
+            print(got)
+        got = ended.result()
+        fine = isinstance(got, str) and "the server ended by itself with 0" in got
+        print("%-8s %s" % ("caught" if fine else "MISSED", "a server that ended by itself before a write was cut off"))
         if not fine:
             wrong += 1
             print(got)

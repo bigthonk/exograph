@@ -222,14 +222,20 @@ async function holdWrites(page: Page): Promise<() => Promise<void>> {
     window.fetch = async (...args) => {
       const answer = await ask(...args);
       if (!answer.body || new URL(answer.url).pathname !== '/api/events') return answer;
-      const words = new TextDecoder();
-      const held = new TransformStream<Uint8Array, Uint8Array>({
+      // Whole events only, however the network cuts them. A blank line ends one.
+      let rest = '';
+      const held = new TransformStream<string, string>({
         async transform(chunk, controller) {
-          if (words.decode(chunk, { stream: true }).includes('note_append')) await released;
-          controller.enqueue(chunk);
+          const events = (rest + chunk).split('\n\n');
+          rest = events.pop() ?? '';
+          for (const event of events) {
+            if (event.includes('note_append')) await released;
+            controller.enqueue(`${event}\n\n`);
+          }
         },
       });
-      return new Response(answer.body.pipeThrough(held), answer);
+      const words = answer.body.pipeThrough(new TextDecoderStream()).pipeThrough(held);
+      return new Response(words.pipeThrough(new TextEncoderStream()), answer);
     };
   });
   return () =>
@@ -490,6 +496,11 @@ test.describe('a first note that is on the map before its live event', () => {
 
       client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
       await record(client);
+      // The page's own server has it too, or one check would not find it.
+      const server = ui;
+      await expect
+        .poll(async () => JSON.stringify((await server.get('graph', { vault: VAULT })).body), SHOWN)
+        .toContain(NOTE);
       await panel(page).getByRole('button', { name: 'Check again' }).click();
       await expect(panel(page)).toHaveCount(0);
       const said = (words: string) => page.getByRole('status').filter({ hasText: words });
