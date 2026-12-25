@@ -1496,7 +1496,7 @@ function LiveAtlas({
             <button
               type="button"
               disabled={!scene.notes.size}
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full bg-map-ink px-4 text-sm font-medium text-map hover:bg-map-ink-muted disabled:opacity-50"
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full bg-map-ink px-4 text-sm font-medium text-map enabled:hover:bg-map-ink-muted disabled:bg-surface-2 disabled:text-fg-subtle"
               onClick={() => canvas.current?.previewGrowth?.()}
             >
               <span aria-hidden="true">▶</span> Preview growth

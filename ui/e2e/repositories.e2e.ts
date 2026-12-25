@@ -97,19 +97,23 @@ async function offPaper(area: Locator, paper: number[]): Promise<number> {
 }
 
 /**
- * The texts of `area` below 4.5:1 against the background they are on. One with no opaque
- * background inside `area` counts too: whatever lies under the area shows through it.
+ * The texts of `area` below 4.5:1 as they are shown: with the opacity of what they are in,
+ * against the backgrounds they are on. `under` is the colour below the area. Without it, a
+ * text with no opaque background inside the area counts too: the map shows through.
  */
-function unreadable(area: Locator): Promise<string[]> {
-  return area.evaluate((box) => {
+function unreadable(area: Locator, under: number[] | null = null): Promise<string[]> {
+  return area.evaluate((box, base) => {
     const ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('no 2D context');
     const rgba = (colour: string) => {
       ctx.clearRect(0, 0, 1, 1);
       ctx.fillStyle = colour;
       ctx.fillRect(0, 0, 1, 1);
-      return [...ctx.getImageData(0, 0, 1, 1).data];
+      const [r = 0, g = 0, b = 0, a = 0] = ctx.getImageData(0, 0, 1, 1).data;
+      return { rgb: [r, g, b], alpha: a / 255 };
     };
+    const over = (top: { rgb: number[]; alpha: number }, below: number[]) =>
+      top.rgb.map((v, i) => v * top.alpha + (below[i] ?? 0) * (1 - top.alpha));
     const luminance = (colour: number[]) => {
       const [r = 0, g = 0, b = 0] = colour.map((v) => {
         const c = v / 255;
@@ -125,23 +129,31 @@ function unreadable(area: Locator): Promise<string[]> {
       const parent = walker.currentNode.parentElement;
       if (!text || !parent?.checkVisibility()) continue;
       texts += 1;
-      let under: Element | null = parent;
-      while (under && rgba(getComputedStyle(under).backgroundColor)[3] !== 255)
-        under = under === box ? null : under.parentElement;
-      if (!under) {
+      const chain: CSSStyleDeclaration[] = [];
+      for (let el: Element | null = parent; el; el = el === box ? null : el.parentElement)
+        chain.unshift(getComputedStyle(el));
+      // From the area down to the text, each layer as see-through as all it is in.
+      let below = base;
+      let opacity = 1;
+      for (const style of chain) {
+        opacity *= Number(style.opacity);
+        const layer = rgba(style.backgroundColor);
+        layer.alpha *= opacity;
+        if (below || layer.alpha === 1) below = over(layer, below ?? layer.rgb);
+      }
+      if (!below) {
         out.push(`${text}: nothing behind it`);
         continue;
       }
       const style = getComputedStyle(parent);
-      const ink = parent instanceof SVGElement ? style.fill : style.color;
-      const [hi = 0, lo = 0] = [ink, getComputedStyle(under).backgroundColor]
-        .map((c) => luminance(rgba(c)))
-        .sort((a, b) => b - a);
+      const ink = rgba(parent instanceof SVGElement ? style.fill : style.color);
+      ink.alpha *= opacity;
+      const [hi = 0, lo = 0] = [over(ink, below), below].map(luminance).sort((a, b) => b - a);
       const ratio = (hi + 0.05) / (lo + 0.05);
       if (ratio < 4.5) out.push(`${text}: ${ratio.toFixed(2)}`);
     }
     return texts ? out : ['no text'];
-  });
+  }, under);
 }
 
 async function findCode(page: Page, text: string) {
@@ -708,6 +720,8 @@ test.describe('exploring a repository on the Atlas', () => {
       }
     });
     await serving(root, [ALICE], async (alice) => {
+      // The colours at rest: the subgraph and the code map fade in otherwise.
+      await page.emulateMedia({ reducedMotion: 'reduce' });
       for (const [width, height] of [
         [1440, 900],
         [390, 844],
@@ -720,8 +734,11 @@ test.describe('exploring a repository on the Atlas', () => {
             const off = await offPaper(area, PAPER[theme]);
             expect.soft(off, `the paper of ${where(what)}`).toBeLessThanOrEqual(2);
           };
-          await page.emulateMedia({ colorScheme: theme });
+          // The theme changes while the map is open: the canvas has to paint itself again.
+          await page.emulateMedia({ colorScheme: theme === 'dark' ? 'light' : 'dark' });
           await open(page, alice);
+          await expect(page.getByTestId('atlas-canvas')).toBeVisible();
+          await page.emulateMedia({ colorScheme: theme });
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
           const key = page.getByRole('button', { name: 'Key', exact: true });
           await key.click();
@@ -738,12 +755,24 @@ test.describe('exploring a repository on the Atlas', () => {
             const subgraph = page.getByRole('region', { name: 'Selected note connections' });
             await expect(subgraph.getByRole('button', { name: 'Links 1' })).toBeVisible();
             await expect(subgraph).toHaveCSS('--fade', '1');
+            // A sheet of the paper, which lets a little of the map through.
+            const sheet = () =>
+              subgraph.evaluate((el) =>
+                (getComputedStyle(el).backgroundColor.match(/[\d.]+/g) ?? []).map((v) =>
+                  Math.round(Number(v) * 255),
+                ),
+              );
+            await expect.poll(sheet).toEqual([...PAPER[theme], Math.round(0.79 * 255)]);
+            expect
+              .soft(await unreadable(subgraph, PAPER[theme]), where('the subgraph'))
+              .toEqual([]);
             await expectPaper(subgraph, 'the subgraph');
           }
 
           await open(page, alice, place({ repo: TIDEPOOL }));
           const map = page.getByRole('region', { name: 'Code map' });
           await expect(map.getByRole('button', { name: /^Explore src,/ })).toBeVisible();
+          // At rest: under the pointer the map dims, on purpose, what is not linked.
           expect.soft(await unreadable(map), where('the code map')).toEqual([]);
           await expectAccessible(page, where('the code map'));
           await expectPaper(map, 'the code map');

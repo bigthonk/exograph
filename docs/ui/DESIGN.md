@@ -667,7 +667,8 @@ The atlas is the home view. It draws the caller's readable memory as a map:
   (`--drift-changed`) and live firing (`--firing`) keep a colour of their own.
 - A vault is an island. Fill `--map-ground`, edge `--map-line`, name in the
   vault kind's ink (`--vault-org`, `--vault-team`, `--vault-person`,
-  `--vault-agent`), which is the colour of its dot in the tree.
+  `--vault-agent`), which is the colour of its dot in the tree. A vault or
+  a folder that a filter hides has its name in `--map-ink-muted`.
 - A top-level folder is a region inside the island, named in small
   capitals.
 - A derived note is a disc. Radius grows with the square root of its

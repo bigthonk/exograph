@@ -137,28 +137,60 @@ describe('the components', () => {
     expect(off).toEqual([]);
   });
 
+  /** The colours `code` spells out itself, in the ways this code base has used or could. */
+  function rawColours(code: string): string[] {
+    const names =
+      'white|black|gr[ae]y|silver|red|maroon|orange|yellow|gold|lime|green|teal|cyan|aqua|blue|navy|purple|fuchsia|magenta|pink|brown';
+    const scales =
+      'slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose';
+    const patterns = [
+      // A hex, also as a class's arbitrary value: `bg-[#fff]`.
+      /(?<=['"`:\s[(,])#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})(?=['"`;,\s\])])/gi,
+      /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/gi,
+      // A name as a whole string, or in a declaration of a style sheet.
+      new RegExp(`(?<=['"])(?:${names})(?=['"])`, 'g'),
+      new RegExp(
+        `\\b(?:color|background|fill|stroke|outline|border|shadow)[a-z-]*:[^;{}'"]*?(?<![\\w-])(?:${names})(?![\\w-])`,
+        'g',
+      ),
+      // Tailwind's own colours. styles.css clears them, so such a class sets nothing.
+      new RegExp(`(?<=[a-z]-)(?:white|black|(?:${scales})-\\d+)(?![\\w-])`, 'g'),
+    ];
+    const text = code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    return patterns.flatMap((pattern) => [...text.matchAll(pattern)].map((m) => m[0]));
+  }
+
   it('take every colour from the token sheet (issue 705)', () => {
+    for (const raw of [
+      '<path fill="white" />',
+      `fill={dir ? 'white' : 'red'}`,
+      `ctx.fillStyle = '#141414';`,
+      '`rgba(255,255,255,${a})`',
+      'a { background: white; }',
+      'a { box-shadow: 0 0 0 1px #888; }',
+      'a { border: 1px solid black; }',
+      'className="bg-white"',
+      'className="hover:bg-neutral-100"',
+      'className="border-t-neutral-200"',
+      'className="bg-[#fff]"',
+    ])
+      expect([raw, rawColours(raw).length > 0]).toEqual([raw, true]);
+    for (const fine of [
+      'className="bg-map text-map-ink hover:bg-map-ink/10"',
+      'a { background: color-mix(in srgb, var(--map) 65%, transparent); white-space: nowrap; }',
+      'fill="transparent"',
+    ])
+      expect([fine, rawColours(fine)]).toEqual([fine, []]);
+
     const styled = import.meta.glob<string>(
       ['../**/*.{ts,tsx,css}', '!../**/*.test.{ts,tsx}', '!./tokens.css'],
       { query: '?raw', import: 'default', eager: true },
     );
-    const raw = [
-      // A hex, or a colour spelled as a function with its numbers.
-      /['"`:\s]#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})(?=['"`;\s])/gi,
-      /\b(?:rgba?|hsla?|oklch|oklab|hwb)\(/gi,
-      // A named colour as a whole value: `fill="white"`, `= 'white'`, `background: white`.
-      /(?:=\s*\{?|[(,?:]\s*)['"](?:white|black|gr[ae]y)['"]/gi,
-      /\b(?:color|background(?:-color)?|fill|stroke|outline|border|box-shadow)[a-z-]*:[^;{}'"]*\b(?:white|black|gr[ae]y)\b/gi,
-      // Tailwind's own colours. styles.css clears them, so such a class sets nothing.
-      /(?<![\w-])(?:bg|text|border|fill|stroke|ring|outline|divide|from|via|to|decoration|accent|caret|shadow)-(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+)\b/g,
-    ];
-    const found = Object.entries(styled).flatMap(([file, text]) => {
-      const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-      return raw.flatMap((r) => [...code.matchAll(r)].map((m) => `${file}: ${m[0].trim()}`));
-    });
     expect(Object.keys(styled).length).toBeGreaterThan(100);
-    // What the canvas falls back to when the page has no token sheet.
-    expect(found).toEqual(["../atlas/render.ts: '#808080"]);
+    // One is left: what the canvas falls back to when the page has no token sheet.
+    expect(
+      Object.entries(styled).flatMap(([file, text]) => rawColours(text).map((c) => [file, c])),
+    ).toEqual([['../atlas/render.ts', '#808080']]);
   });
 
   it('use only the type scale, never an arbitrary size', () => {

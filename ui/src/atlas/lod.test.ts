@@ -529,6 +529,13 @@ describe('a painted frame', () => {
     expect(VAULTS.map(inkOf)).toEqual(
       (['org', 'team', 'team', 'person', 'agent'] as const).map((kind) => PALETTE.vault[kind]),
     );
+    // One that the filter hides is still named, in the muted ink and not see-through.
+    const filters = { ...NO_FILTERS, hiddenVaults: new Set(['org']) };
+    const camera = fitBounds(scene.world.bounds, viewport);
+    const hidden = paint(scene, camera, state({ filters })).calls.find(
+      (c) => c.name === 'fillText' && c.args[0] === 'org',
+    );
+    expect([hidden?.fill, hidden?.alpha]).toEqual([PALETTE.fgMuted, 1]);
     const island = scene.world.byId.get('person/ada') as Island;
     const notes = paint(scene, { x: island.cx, y: island.cy, zoom: 1 }, state());
     const discs = notes.calls.filter(
@@ -602,6 +609,19 @@ describe('the palette', () => {
       for (const [, name] of tokens.matchAll(/^\s*--([a-z0-9-]+):/gm))
         page.style.setProperty(`--${name ?? ''}`, `${theme} ${name ?? ''}`);
       expect(colours().filter((c) => !c.startsWith(`${theme} `))).toEqual([]);
+      expect(readPalette(page)).toMatchObject({
+        sea: `${theme} map`,
+        ground: `${theme} map-ground`,
+        fg: `${theme} map-ink`,
+        fgMuted: `${theme} map-ink-muted`,
+        // As the dots in the list: AtlasTree's `bg-vault-org` and so on.
+        vault: {
+          org: `${theme} vault-org`,
+          team: `${theme} vault-team`,
+          person: `${theme} vault-person`,
+          agent: `${theme} vault-agent`,
+        },
+      });
     }
     page.remove();
   });

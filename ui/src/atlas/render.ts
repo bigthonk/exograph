@@ -783,8 +783,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   ctx.textBaseline = 'middle';
   for (const { island, label, muted } of plan.islands) {
     if (!label) continue;
-    ctx.globalAlpha = muted ? 0.5 : 1;
-    const ink = p.vault[island.kind];
+    // A vault the filter hides keeps a name that can be read, without its colour.
+    const ink = muted ? p.fgMuted : p.vault[island.kind];
     drawLabel(ctx, label, `600 ${plan.lod === 0 ? 15 : 14}px ${sans}`, ink, p.land);
     if (plan.lod === 0) {
       const count = input.counts.get(island.id) ?? island.count;
@@ -804,10 +804,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       ctx.fillText(text, label.x, y + 10.5);
     }
   }
-  ctx.globalAlpha = 1;
   for (const { name, count, muted } of plan.groups) {
-    ctx.globalAlpha = muted ? 0.5 : 1;
-    if (name) drawLabel(ctx, name, `italic 18px Georgia, serif`, p.fg, p.land);
+    if (name) drawLabel(ctx, name, `italic 18px Georgia, serif`, muted ? p.fgMuted : p.fg, p.land);
     if (count) drawLabel(ctx, count, `500 12px ${sans}`, p.fgMuted, p.land);
   }
   ctx.globalAlpha = 1;
