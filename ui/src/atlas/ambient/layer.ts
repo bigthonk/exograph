@@ -25,6 +25,11 @@ export const IDLE_MS = 4000;
 export const FRAME_MS = 80;
 
 export interface AmbientInputs extends MapInputs {
+  /**
+   * A replay of a trace is running. Its steps cannot stand for it: those that only look up
+   * evidence are passed over without a word (live/useLiveTrace.ts), for as long as they last.
+   */
+  replaying: boolean;
   /** Where the map is now; asked before each frame, so it must be cheap. Null: no map yet. */
   view: () => AmbientView | null;
 }
@@ -38,6 +43,7 @@ function motionReduced(): boolean {
 /** Whether the map shows a choice or a day in the past, which stays as it is while shown. */
 function held(inputs: AmbientInputs): boolean {
   return (
+    inputs.replaying ||
     inputs.selected !== null ||
     inputs.neighbourhood !== null ||
     inputs.asOf !== null ||
@@ -49,6 +55,7 @@ function held(inputs: AmbientInputs): boolean {
 /** Whether the page now shows something else, and not only rendered again. */
 function changed(a: AmbientInputs, b: AmbientInputs): boolean {
   return (
+    a.replaying !== b.replaying ||
     a.scene !== b.scene ||
     a.selected !== b.selected ||
     a.focusedVault !== b.focusedVault ||
@@ -59,7 +66,10 @@ function changed(a: AmbientInputs, b: AmbientInputs): boolean {
     a.extraEdges.length !== b.extraEdges.length ||
     (a.openGroup ?? null) !== (b.openGroup ?? null) ||
     // The names the map writes, which marks keep clear of.
-    a.repoName !== b.repoName
+    a.repoName !== b.repoName ||
+    // What arrives about the repositories, which the map draws around them.
+    a.projectMatches !== b.projectMatches ||
+    a.previewItems !== b.previewItems
   );
 }
 
@@ -108,10 +118,11 @@ export class AmbientLayer {
   private printing = false;
   private readonly pressed = new Set<number>();
   /**
-   * A press began on something the map highlights. The engine keeps the highlight through
-   * the press and after it, whatever the cursor says, until the pointer next moves.
+   * The pointers whose last press began on something the map highlights. The engine keeps
+   * the highlight through the press and after it, whatever the cursor says, until that
+   * pointer moves without a button down or leaves.
    */
-  private kept = false;
+  private readonly highlighting = new Set<number>();
   private readonly cleanups: Array<() => void> = [];
 
   constructor(
@@ -147,7 +158,7 @@ export class AmbientLayer {
       document.visibilityState === 'visible' &&
       !this.printing &&
       this.pressed.size === 0 &&
-      !this.kept &&
+      this.highlighting.size === 0 &&
       !held(this.inputs) &&
       !motionReduced()
     );
@@ -217,16 +228,19 @@ export class AmbientLayer {
     };
     const pointer = (event: Event) => {
       const { type, pointerId, buttons } = event as PointerEvent;
-      if (type === 'pointerdown') {
-        // Heard before the engine hears it, so the cursor is still the last move's.
-        if (this.pressed.size === 0) this.kept ||= this.inputs.view()?.hovered ?? false;
+      const down = type === 'pointerdown';
+      if (down || (type === 'pointermove' && buttons !== 0)) {
+        // Heard before the engine hears it, so the cursor is still the last move's. Of a
+        // press that began before the layer was there, nobody knows on what: it may be so.
+        const known = this.pressed.has(pointerId);
+        if (!known && (!down || this.inputs.view()?.hovered)) this.highlighting.add(pointerId);
         this.pressed.add(pointerId);
       } else if (type === 'pointerout') {
-        this.kept = false;
-      } else if (type !== 'pointermove' || buttons === 0) {
+        this.highlighting.delete(pointerId);
+      } else {
         // A release outside the window is never heard, but the next move has no button down.
         this.pressed.delete(pointerId);
-        if (type === 'pointermove') this.kept = false;
+        if (type === 'pointermove') this.highlighting.delete(pointerId);
       }
       this.poke();
     };
@@ -262,6 +276,14 @@ export class AmbientLayer {
       attributes: true,
       attributeFilter: ['data-theme', 'data-motion'],
     });
+    // The map can get another size, and with it another view, while the window keeps its own.
+    if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
+      const box = new ResizeObserver(poke);
+      box.observe(this.canvas.parentElement);
+      this.cleanups.push(() => {
+        box.disconnect();
+      });
+    }
     this.cleanups.push(
       () => {
         root.disconnect();

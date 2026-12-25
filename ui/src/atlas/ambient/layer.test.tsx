@@ -35,6 +35,7 @@ const resting = restingInputs(scene);
 const props = (patch: Partial<AmbientProps> = {}): AmbientProps => ({
   ...resting,
   enabled: true,
+  replaying: false,
   view: () => view,
   ...patch,
 });
@@ -203,6 +204,64 @@ describe('the idle layer', () => {
     },
   );
 
+  it('is not freed from it by another pointer', () => {
+    view = { ...view, hovered: true };
+    render(<AmbientCanvas {...props()} />);
+    document.body.dispatchEvent(event('pointerdown', { buttons: 1 }));
+    view = { ...view, hovered: false };
+    document.body.dispatchEvent(event('pointerup'));
+    // A finger, elsewhere.
+    for (const type of ['pointerdown', 'pointerup', 'pointerout'])
+      document.body.dispatchEvent(event(type, { pointerId: 2 }));
+    expectOff();
+    document.body.dispatchEvent(event('pointermove'));
+    wait(IDLE_MS + 1000);
+    expect(shown()).toBe(true);
+  });
+
+  it('sees a press that began before it was there', () => {
+    document.body.dispatchEvent(event('pointerdown', { buttons: 1 }));
+    render(<AmbientCanvas {...props()} />);
+    document.body.dispatchEvent(event('pointermove', { buttons: 1 }));
+    expectOff();
+    document.body.dispatchEvent(event('pointerup'));
+    document.body.dispatchEvent(event('pointermove'));
+    wait(IDLE_MS + 1000);
+    expect(shown()).toBe(true);
+  });
+
+  it('notices a new size of its box, painted or with nothing to wait for', () => {
+    let resized = () => {};
+    const observed: Element[] = [];
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resized = callback;
+        }
+        observe(box: Element) {
+          observed.push(box);
+        }
+        disconnect = disconnect;
+      },
+    );
+    const page = breathing();
+    expect(observed).toEqual([screen.getByTestId('atlas-ambient').parentElement]);
+    resized();
+    expect(shown()).toBe(false);
+    // So small that no note is on it: nothing is scheduled any more.
+    view = { ...view, viewport: { width: 1, height: 1 }, camera: { x: 1e6, y: 1e6, zoom: 1 } };
+    wait(IDLE_MS + 1000);
+    expectOff();
+    view = { ...view, viewport: { width: 1000, height: 700 }, camera: { x: 0, y: 0, zoom: 0.4 } };
+    resized();
+    wait(IDLE_MS + 1000);
+    expect(shown()).toBe(true);
+    page.unmount();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+  });
+
   it('is off the canvas when the page says the camera moves, and waits anew', () => {
     const handle = createRef<AmbientHandle>();
     const page = breathing({ ref: handle });
@@ -238,6 +297,7 @@ describe('the idle layer', () => {
   });
 
   it.each<[string, Partial<AmbientProps>]>([
+    ['a trace is replayed, however long its steps say nothing', { replaying: true }],
     ['a note is selected', { selected: first }],
     ['a neighbourhood is in focus', { neighbourhood: new Set([first]) }],
     ['a day in the past is shown or replayed', { asOf: '2025-03-01' }],
@@ -260,6 +320,8 @@ describe('the idle layer', () => {
     ['a vault takes the focus', { focusedVault: 'org' }],
     ['a folder opens', { openGroup: 'decisions' }],
     ['the repositories get other names', { repoName: (id) => id }],
+    ["a repository's contents arrive", { previewItems: [] }],
+    ['matches with a repository arrive', { projectMatches: null }],
   ])('pauses when %s', (_, patch) => {
     const page = breathing();
     page.rerender(<AmbientCanvas {...props(patch)} />);

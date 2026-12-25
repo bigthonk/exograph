@@ -20,6 +20,8 @@ export type MapInputs = Pick<
   | 'extraEdges'
   | 'openGroup'
   | 'repoName'
+  | 'projectMatches'
+  | 'previewItems'
 >;
 
 /** The solid ink of one note, in world units. */

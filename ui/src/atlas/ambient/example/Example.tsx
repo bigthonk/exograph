@@ -13,6 +13,7 @@ import {
   paintBreath,
   type AmbientHandle,
 } from '..';
+import { clear } from '../breath';
 import { ambientScene, restingInputs } from '../fixture';
 
 const params = new URLSearchParams(window.location.search);
@@ -80,9 +81,11 @@ export function Example() {
     // One moment, over the map wherever it is fitted: the engine heard of the size first.
     const moment = new ResizeObserver(() => {
       const view = engineView(created, map.current);
-      const breath = view && breathOf(resting, view);
-      const ctx = breath && still.current && fitCanvas(still.current, view);
-      if (ctx && at !== null) paintBreath(ctx, breath, at);
+      const ctx = view && still.current && fitCanvas(still.current, view);
+      if (!ctx || at === null) return;
+      const breath = breathOf(resting, view);
+      if (breath) paintBreath(ctx, breath, at);
+      else clear(ctx);
     });
     if (at !== null) moment.observe(box.current);
     return () => {
@@ -111,7 +114,11 @@ export function Example() {
           {selected === null ? 'No note selected' : scene.notes.get(selected)?.note.title}
         </output>
       </div>
-      <div ref={box} className="relative min-h-0 flex-1 overflow-hidden">
+      {/* One moment is a picture: its map takes no pointer, so the two cannot part. */}
+      <div
+        ref={box}
+        className={`relative min-h-0 flex-1 overflow-hidden ${at === null ? '' : 'pointer-events-none'}`}
+      >
         <canvas
           ref={map}
           aria-hidden="true"
@@ -123,6 +130,7 @@ export function Example() {
             ref={ambient}
             {...inputs}
             enabled={enabled}
+            replaying={false}
             view={() => engineView(engine.current, map.current)}
           />
         ) : (

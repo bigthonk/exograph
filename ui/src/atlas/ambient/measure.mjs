@@ -143,6 +143,10 @@ try {
   // One moment is one picture, a period or a day later too; its first is the still map.
   const picture = async (query, name) => {
     const page = await open(checks, query);
+    if (query.includes('zoom=')) {
+      const zoom = await page.evaluate(() => window.exampleEngine.zoom);
+      assert.equal(zoom, Number(new URLSearchParams(query).get('zoom')));
+    }
     if (query.includes('at=4500')) {
       // In place, and never stronger than it says, also where notes overlap.
       const [veiled, share] = await page.evaluate(() => [window.veiled(), window.shareOnInk(45)]);
@@ -244,6 +248,38 @@ try {
     return 'a zoom by the page, without input: blank before the map moves';
   };
 
+  // Another size of the map alone: the picture of a moment follows, the live layer is blank.
+  const resize = async () => {
+    const shrink = () =>
+      document
+        .querySelector('[data-testid="atlas-canvas"]')
+        .parentElement.style.setProperty('margin-right', '300px');
+    const [moment, live] = await Promise.all([open(checks, 'at=4500'), open(checks)]);
+    const { width } = await moment.getByTestId('atlas-canvas').boundingBox();
+    // Neither a drag nor a wheel can part the picture from its map.
+    await moment.mouse.move(700, 450);
+    await moment.mouse.wheel(0, -400);
+    assert.equal(await moment.evaluate(() => window.probe.pending.size), 0);
+    await moment.evaluate(shrink);
+    await moment.waitForFunction(
+      (before) =>
+        document.querySelector('[data-testid="atlas-canvas"]').width < before &&
+        !window.probe.pending.size,
+      width,
+    );
+    const share = await moment.evaluate(() => window.shareOnInk(45));
+    assert(share > 0.9, `after a resize only ${share} of the veil lies on ink`);
+    await breathe(live);
+    await live.evaluate(shrink);
+    // The next frame painted, and before the layer's own next one is due.
+    const left = await live.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => done(window.veiled()))),
+    );
+    assert.equal(left, 0, 'the map got another size under the layer');
+    await Promise.all([moment.close(), live.close()]);
+    return 'another size of the map alone: the picture follows, the live layer is blank';
+  };
+
   // Released after a drag, the pointer rests on a map that still highlights a note.
   const drag = async () => {
     const page = await open(checks, 'vaults=3&zoom=0.8');
@@ -290,6 +326,7 @@ try {
     input('a key', 'keydown', (page) => page.keyboard.press('Tab'))(),
     click(),
     camera(),
+    resize(),
     drag(),
     reduced(),
   ]))
