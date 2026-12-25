@@ -455,7 +455,10 @@ export default function BriefingPage({
           go(scope, asked, true, part);
         }}
       >
-        <Suspense fallback={<LoadingState label="Opening" lines={3} />}>
+        {/* The router moves in a transition, and one keeps the page as it was, the buttons
+            too, while a boundary that is already shown waits for code. So each part has a
+            boundary of its own, which says at once that it is opening. */}
+        <Suspense key={show} fallback={<LoadingState label="Opening" lines={3} />}>
           {show === 'discover' ? (
             <Discovery
               session={session}

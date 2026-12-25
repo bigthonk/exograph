@@ -125,6 +125,11 @@
     },
     {
       "file": "briefing.e2e.ts",
+      "title": "looking further back from the briefing › shows at once that a part is opening, however long its code takes",
+      "areas": ["accessibility"]
+    },
+    {
+      "file": "briefing.e2e.ts",
       "title": "looking further back from the briefing › takes both parts away when the vault is taken away, also under an open preview",
       "areas": ["access"]
     },

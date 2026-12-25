@@ -3,6 +3,7 @@
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { lazy } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +12,7 @@ import { STORAGE_KEY as MILESTONES_KEY, viewerKey } from '../activity/milestones
 import { SessionContext } from '../app/session-context';
 import { KeyboardContext } from '../keyboard/context';
 import '../test/views';
+import type { DiscoveryCard } from '../recap/morning';
 import { ThemeProvider } from '../theme/theme';
 import BriefingPage from './BriefingPage';
 import {
@@ -62,7 +64,7 @@ function Where() {
   return null;
 }
 
-function open(path = TERN_BRIEFING, override?: Override) {
+function open(path = TERN_BRIEFING, override?: Override, page = <BriefingPage />) {
   const api = ternClient(wholePage(override));
   const view = render(
     <ThemeProvider>
@@ -79,7 +81,7 @@ function open(path = TERN_BRIEFING, override?: Override) {
           <MemoryRouter initialEntries={['/before', path]} initialIndex={1}>
             <Where />
             <Routes>
-              <Route path="/briefing" element={<BriefingPage />} />
+              <Route path="/briefing" element={page} />
               <Route path="*" element={<p>Elsewhere</p>} />
             </Routes>
           </MemoryRouter>
@@ -149,6 +151,44 @@ describe('the optional parts of the briefing', () => {
     // Opening and closing are no steps of Back.
     act(() => void goTo(-1));
     expect(where).toBe('/before');
+  });
+
+  it('opens a part at once, and says so until its code has come', async () => {
+    const user = userEvent.setup();
+    let arrive: (() => void) | undefined;
+    const code = new Promise<{ default: DiscoveryCard }>((resolve) => {
+      arrive = () => {
+        resolve({ default: () => <p>The older line</p> });
+      };
+    });
+    const Held = lazy(() => code);
+    open(TERN_BRIEFING, undefined, <BriefingPage discovery={Held} />);
+    await read();
+    const opening = () => {
+      expect(discover()).toHaveAttribute('aria-expanded', 'true');
+      expect(within(part()).getByRole('status')).toHaveTextContent('Opening');
+    };
+    await user.click(discover());
+    opening();
+    expect(discover()).toHaveFocus();
+    // The rest of the page stays as it was.
+    expect(await read()).toBeVisible();
+    // It closes too, and gives way to the other part, before its code has come.
+    await user.click(discover());
+    expect(discover()).toHaveAttribute('aria-expanded', 'false');
+    expect(part()).toBeEmptyDOMElement();
+    await user.click(discover());
+    await user.click(review());
+    expect(discover()).toHaveAttribute('aria-expanded', 'false');
+    expect(review()).toHaveAttribute('aria-expanded', 'true');
+    await recap();
+    // From a part that is open, too.
+    await user.click(discover());
+    opening();
+    expect(screen.queryByRole('heading', { name: 'Weekly recap' })).toBeNull();
+    act(() => arrive?.());
+    expect(await within(part()).findByText('The older line')).toBeVisible();
+    expect(within(part()).queryByRole('status')).toBeNull();
   });
 
   it('briefing-7: shows the private recap of the week and of the year, from the lines read', async () => {
