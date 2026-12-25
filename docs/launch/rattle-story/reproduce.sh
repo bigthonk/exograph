@@ -22,7 +22,7 @@ if [[ ! -x "$rattle/rattle/build/rattle" || $(git -C "$rattle" rev-parse HEAD) !
 fi
 read -ra flags <<<"${BAZEL_FLAGS:-}"
 
-scratch=$(realpath "$(mktemp -d)")
+scratch=$(realpath "$(mktemp -d "${TMPDIR:-/tmp}/rattle-story.XXXXXX")")
 tree=$scratch/exograph
 cleanup() {
     if [[ -f "$tree/.git" ]]; then
