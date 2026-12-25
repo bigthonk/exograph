@@ -46,7 +46,7 @@ Each group depends only on the ones above it and could be cut out as it stands.
 | `exo_mcp_schema` | `schema`, `rules`, `error`, `contract` | 633 + 290 + 120 + 232 | exo_json, exo_regex |
 | `exo_mcp_session` | `session` | 692 | the two above, exo_access (`Caller` only) |
 | `exo_mcp_stdio` | `stdio` | 227 | session |
-| `exo_mcp_http` | `http`, `http_checks`, `limits`, `serde_text` | 1138 + 472 + 311 + 380 | session, exo_http, exo_access |
+| `exo_mcp_http` | `http`, `http_checks`, `limits`, `serde_text` | 1138 + 472 + 311 + 380 | session, exo_http, exo_access, exo_config |
 
 5,040 lines of code (232 of them the embedded contract), 3,463 lines of tests (1,141 of
 them tables generated from the reference binary's answers). `http.rs` is over the

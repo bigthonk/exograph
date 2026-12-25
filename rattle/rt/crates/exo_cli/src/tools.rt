@@ -35,8 +35,9 @@ use crate::status;
 pub struct SessionInfo<'a> {
     /// The root, absolute.
     pub root_dir: &'a Path,
-    /// `exograph.toml` as it was when the session opened, with the `[[repo]]` list
-    /// that is in force now ([`crate::follow`]).
+    /// The session's opening config with the current `[[repo]]` list ([`crate::follow`]).
+    /// Over HTTP, people, agents and organisation come from this request's
+    /// credential check.
     pub config: &'a Config,
     /// Why the `exograph.toml` on disk is not in force, when the server goes on with the
     /// last good one and this session may say so: what `status` reports as
@@ -211,9 +212,8 @@ pub struct SessionTools<S: ToolSet> {
     catalog: Arc<Catalog>,
     root_dir: PathBuf,
     roots: Vec<String>,
-    /// The config as the session found it and the tools opened over it, or why the
-    /// config could not be read.
-    open: Result<(Arc<Config>, S), String>,
+    config: Arc<Config>,
+    set: S,
     /// The `[[repo]]` list of the server this session belongs to, and whether the
     /// session says why a file on disk is not in force. `None` for a one-shot command.
     follow: Option<(Arc<Follow>, bool)>,
@@ -228,20 +228,8 @@ impl<S: ToolSet> SessionTools<S> {
             catalog,
             root_dir: root_dir.to_path_buf(),
             roots: root_texts(root_dir),
-            open: Ok((config, set)),
-            follow: None,
-        }
-    }
-
-    /// A session of a root whose config could not be read: every call is answered
-    /// with `why`, as `internal`.
-    #[unconfined]
-    pub fn broken(catalog: Arc<Catalog>, root_dir: &Path, why: &str) -> SessionTools<S> {
-        SessionTools {
-            catalog,
-            root_dir: root_dir.to_path_buf(),
-            roots: root_texts(root_dir),
-            open: Err(why.to_string()),
+            config,
+            set,
             follow: None,
         }
     }
@@ -252,16 +240,13 @@ impl<S: ToolSet> SessionTools<S> {
     /// while the file is bad, so a call that runs was let in under a good one.
     #[unconfined]
     pub fn following(self, follow: Arc<Follow>, report: bool) -> SessionTools<S> {
-        let SessionTools { catalog, root_dir, roots, open, follow: _ } = self;
-        SessionTools { catalog, root_dir, roots, open, follow: Some((follow, report)) }
+        let SessionTools { catalog, root_dir, roots, config, set, follow: _ } = self;
+        SessionTools { catalog, root_dir, roots, config, set, follow: Some((follow, report)) }
     }
 
     #[unconfined]
     fn run(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
-        let (config, set) = match &mut self.open {
-            Ok((config, set)) => (config, set),
-            Err(why) => return Err(ToolError::new("internal", why)),
-        };
+        let (config, set) = (&mut self.config, &mut self.set);
         // Before each call, as the reference's `Ctx::follow_repos`: the list in force
         // now, whatever this session knew before.
         let mut config_error: Option<String> = None;
@@ -319,17 +304,15 @@ pub fn served(answer: Value) -> ToolResult
 impl<S: ToolSet> exo_mcp_rt::http::HostedTools for SessionTools<S> {
     #[unconfined]
     fn refresh_access(&mut self, mut config: Config) {
-        if let Ok((current, _)) = &mut self.open {
-            // Org has no Clone. Keep the checked people, agents and org together
-            // and carry over the session settings and the list managed by Follow.
-            config.principal = current.principal.clone();
-            config.max_text_bytes = current.max_text_bytes;
-            config.poll_seconds = current.poll_seconds;
-            config.commit_seconds = current.commit_seconds;
-            config.legacy = current.legacy.clone();
-            config.repos = current.repos.clone();
-            *current = Arc::new(config);
-        }
+        // Org has no Clone. Keep the checked people, agents and org together
+        // and carry over the session settings and the list managed by Follow.
+        config.principal = self.config.principal.clone();
+        config.max_text_bytes = self.config.max_text_bytes;
+        config.poll_seconds = self.config.poll_seconds;
+        config.commit_seconds = self.config.commit_seconds;
+        config.legacy = self.config.legacy.clone();
+        config.repos = self.config.repos.clone();
+        self.config = Arc::new(config);
     }
 }
 

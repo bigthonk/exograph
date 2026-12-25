@@ -76,7 +76,14 @@ fn config(with_helper: bool) -> Config {
 }
 
 impl crate::http::HostedTools for Stub {
-    fn refresh_access(&mut self, _config: &Config) {}
+    fn refresh_access(&mut self, config: &Config) {
+        // Let the status result tell us which config reached this call.
+        self.failing = if config.org.agent("helper").is_none() {
+            Some("status".to_string())
+        } else {
+            None
+        };
+    }
 }
 
 impl Host for TestHost {
@@ -1412,6 +1419,23 @@ fn rest(events: &mut Events) -> Vec<(String, String)> {
 
 fn ids(events: &mut Events) -> Vec<String> {
     rest(events).into_iter().map(|(id, _)| id).collect()
+}
+
+#[test]
+fn queued_calls_use_the_access_rules_that_admitted_each_one() {
+    let fixture = fixture();
+    let host = fixture.hosted.host();
+    let session = fixture.open();
+    host.gate.shut();
+    let mut first = fixture.call(&session, 1, "status");
+    assert_eq!(fixture.called(1), ["status"]);
+    let mut before = fixture.call(&session, 2, "status");
+    host.with_helper.store(false, Ordering::SeqCst);
+    let mut after = fixture.call(&session, 3, "status");
+    host.gate.open();
+    assert!(rest(&mut first)[1].1.contains(r#""isError":false"#));
+    assert!(rest(&mut before)[1].1.contains(r#""isError":false"#));
+    assert!(rest(&mut after)[1].1.contains(r#""code":"not_found""#));
 }
 
 #[test]

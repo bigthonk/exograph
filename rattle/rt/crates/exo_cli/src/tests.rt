@@ -1811,7 +1811,7 @@ impl Hosted {
     }
 }
 
-/// The same session gains the person's team, then loses it through the agent's ceiling.
+/// The same session follows membership changes and the agent's ceiling.
 #[test]
 #[unconfined]
 fn an_open_http_session_follows_people_and_agents_in_both_builds() {
@@ -1823,6 +1823,11 @@ fn an_open_http_session_follows_people_and_agents_in_both_builds() {
         server.write_config(&member);
         let added = server.call(&session, "status", "{}");
         assert!(added.contains("\"write_vaults\":[\"person/dan\",\"org\",\"team/platform\"]"), "{added}");
+        server.write_config(DAN_CONFIG);
+        let left = server.call(&session, "status", "{}");
+        assert!(left.contains("\"write_vaults\":[\"person/dan\",\"org\"]"), "{left}");
+        server.write_config(&member);
+        assert_eq!(server.call(&session, "status", "{}"), added);
         server.write_config(&limited);
         let removed = server.call(&session, "status", "{}");
         assert!(removed.contains("\"write_vaults\":[\"person/dan\"]"), "{removed}");

@@ -1428,6 +1428,55 @@ fn keep(name: &str, report: &str) {
     let _ = std::fs::write(dir.join(name), report);
 }
 
+#[unconfined]
+#[partial]
+fn team_call(session: &mut exo_cli_rt::SessionTools<crate::source::Set>, name: &str, args: &str) -> String {
+    let caller = exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:alex").ok().unwrap());
+    let exo_json_rt::Value::Object(given) = exo_json_rt::parse(args).unwrap() else { panic!("not an object") };
+    let id = exo_mcp_rt::RequestId::Number(1);
+    let context = exo_mcp_rt::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+    match exo_mcp_rt::session::run_tool(session, name, &given, Some(&caller), &context) {
+        Ok(value) => exo_json_rt::to_string(&value),
+        Err(error) => error.code,
+    }
+}
+
+/// The native tools stay open when a hosted session takes a new set of identities.
+#[unconfined]
+#[partial]
+#[test]
+fn team_access_changes_on_the_same_set_of_tools() {
+    let dir = root("membership");
+    let file = dir.join("exograph.toml");
+    let member = CONFIG.replace("[people.alex]", "[people.alex]\nteams = [\"platform\"]");
+    std::fs::write(&file, &member).unwrap();
+    let config = exo_config_rt::Config::load(&dir).ok().unwrap();
+    let set = exo_cli_rt::ToolSource::open(&crate::Source::new(), &dir, &config);
+    let catalog = exo_cli_rt::serve::contract_catalog().ok().unwrap();
+    let mut session = exo_cli_rt::SessionTools::new(catalog, &dir, std::sync::Arc::new(config), set);
+
+    let append = r#"{"vault":"team/platform","note":"rota.md","title":"Rota",
+        "observations":[{"category":"fact","text":"Handoff is Monday",
+        "provenance":"stated","unsourced":"the test"}]}"#;
+    let read = r#"{"vault":"team/platform","note":"rota.md"}"#;
+    let search = r#"{"query":"Handoff","scope":["notes"]}"#;
+    assert!(team_call(&mut session, "note_append", append).contains("write_id"));
+    assert!(team_call(&mut session, "search", search).contains("rota.md"));
+
+    std::fs::write(&file, CONFIG).unwrap();
+    exo_mcp_rt::http::HostedTools::refresh_access(&mut session, exo_config_rt::Config::load(&dir).ok().unwrap());
+    assert_eq!(team_call(&mut session, "read", read), "not_found");
+    assert!(team_call(&mut session, "search", search).contains(r#""hits":[]"#));
+    let other = append.replace("rota.md", "other.md").replace("Rota", "Other");
+    assert_eq!(team_call(&mut session, "note_append", &other), "refused");
+    assert!(!dir.join("vaults/team/platform/other.md").exists());
+
+    std::fs::write(&file, &member).unwrap();
+    exo_mcp_rt::http::HostedTools::refresh_access(&mut session, exo_config_rt::Config::load(&dir).ok().unwrap());
+    assert!(team_call(&mut session, "read", read).contains("Handoff is Monday"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// One session's calls through `Source`'s `Set` and through the twin's `Tools`, each on
 /// a root of its own: a read, then a write citing what was read, twice. The writes are
 /// numbered 1 and 2 in both, so the write count is carried from call to call, and each
