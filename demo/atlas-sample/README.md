@@ -118,11 +118,14 @@ names every node that the event is about, first the ones to look at:
 | `corrected` | the new line, then the one it replaces | A line takes the place of an earlier one |
 | `retrieved` | the agent, the line it found, then every line that one replaced | An assistant asks and gets the line that holds now |
 
-An event that shows a new line also names its note and its writer. A `retrieved` event
-finds a line that nothing has replaced by then.
-
 To replay the graph, start with nothing and add each event's `nodeIds`. Show an edge as
-soon as both its ends are there. The last event leaves the whole graph.
+soon as both its ends are there. The last event leaves the whole graph. `graph.py` checks
+that such a replay is true at every step:
+
+- A new line comes with its note and its writer. Its evidence, and any line it replaces, is
+  there by then, and no source is dated after a line that cites it.
+- The agent of a `retrieved` event is new, or its `found` edge would show too early. The
+  line it finds is one that nothing has replaced by then.
 
 **Without the picture.** The summaries of the events, read in order, tell the whole story,
 and each node's summary says what the node is. A node's summary describes the finished
@@ -136,11 +139,12 @@ its meaning. A reader should refuse a version it does not know.
 - `seed.py` exports only the root it has just made. It takes no root to read from.
 - The commands get a temporary home folder and only `PATH`, `TZ` and `TMPDIR` from your
   environment, and git may fetch from local folders only.
-- Every text must be the one in `kestrel.json` or `code.fi`. A note or a line that the story
-  does not have stops the export. Line ids, checksums, stamps, client names and folders
+- Every line that `search` or `read` serves must be the story's in words, author, date,
+  provenance, source and code, and every source and function must be the text that was put
+  in. A note or a line that the story does not have stops the export. Line ids, checksums, stamps, client names and folders
   are left out.
-- `graph.py` refuses other members, repositories outside `example.test` and a weekday that
-  does not fit its date. It also looks for web and mail addresses, common host names, paths
+- `graph.py` refuses other members, repositories outside `example.test` and a wrong weekday
+  before a date, as in “Friday 3 June 2027”. It also looks for web and mail addresses, common host names, paths
   and long ids in every text. That is a sieve: it cannot know that a plain word is private.
 
 Read a changed story yourself before you publish it. None of this clears a screenshot or a

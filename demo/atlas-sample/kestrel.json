@@ -4,7 +4,7 @@
   "organisation": "fernhill",
   "team": "kestrel",
   "repo": "example.test/fernhill/kestrel",
-  "reader": "person:alice",
+  "reader": "alice",
   "people": {
     "alice": {"name": "Alice", "summary": "Alice leads Kestrel and decides when it launches."},
     "nadia": {"name": "Nadia", "summary": "Nadia designs Kestrel and tests it with a screen reader."},

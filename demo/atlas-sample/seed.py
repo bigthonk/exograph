@@ -113,13 +113,23 @@ class Session:
 
 
 def check(story):
-    """Names that become files, folders or tables of the config are plain ids."""
-    for name in [story["team"], story["organisation"], *story["people"], *story["agents"], *story["sources"]]:
-        need(shape.ID.fullmatch(name), "%r in the story is not an id" % name)
+    """Every name that becomes a file, a folder, a table of the config or a node is a plain
+    id, and none is used twice. The other rules of the story are those of the graph."""
+    steps = story["steps"]
+    for names in ([story["organisation"]], [story["team"]], [*story["people"], *story["agents"]], [*story["sources"]],
+                  [step["id"] for step in steps],
+                  [step["note"]["id"] for step in steps if "path" in step.get("note", {})],
+                  [line["id"] for step in steps for line in step.get("lines", [])]):
+        for name in names:
+            need(shape.ID.fullmatch(name), "%r in the story is not an id" % name)
+            need(names.count(name) == 1, "%r is in the story twice" % name)
+    need(story["reader"] in story["people"], "the reader is not one of the people")
 
 
 class Root:
     """A new root in an empty folder, with the story's people, code and written sources."""
+
+    client = Session
 
     def __init__(self, binary, folder, story, env=None):
         check(story)
@@ -128,7 +138,7 @@ class Root:
         home = folder / "home"
         home.mkdir()
         self.env = env or environment(home)
-        code = folder / "code.git"
+        code = self.code = folder / "code.git"
         self.run("git", "init", "--quiet", "--bare", "--initial-branch=main", code)
         with open(HERE / "code.fi", "rb") as stream:
             self.run("git", "-C", code, "fast-import", "--quiet", "--done", stdin=stream)
@@ -164,8 +174,8 @@ class Root:
     def session(self, name):
         """A new client for a person, or for an assistant that works for its owner."""
         agent = self.story["agents"].get(name)
-        return Session(self, ["--as", "agent:" + name, "--for", person(agent["owner"])] if agent
-                       else ["--as", person(name)])
+        return self.client(self, ["--as", "agent:" + name, "--for", person(agent["owner"])] if agent
+                           else ["--as", person(name)])
 
 
 def source_file(source):
@@ -184,16 +194,18 @@ class Export:
         self.notes = {}         # story id of a note -> its place, title and kept checksum
         self.lines = {}         # line id of the server -> the story's line, with its note
         self.titles = {source["title"]: name for name, source in self.story["sources"].items()}
-        self.shown = set()
+        self.shown = {}         # id of a node -> the node
 
     # ---- the graph ----
 
     def node(self, node):
         """Adds a node the first time the story needs it. Returns its id."""
-        if node["id"] not in self.shown:
-            self.shown.add(node["id"])
+        before = self.shown.setdefault(node["id"], node)
+        if before is node:
             self.new.add(node["id"])
             self.graph["nodes"].append(node)
+        # A later step may meet a source or a function again. It stays in its first cluster.
+        same("the node " + node["id"], dict(node, cluster=before["cluster"]), before)
         return node["id"]
 
     def edge(self, source, kind, target, **more):
@@ -232,7 +244,7 @@ class Export:
                 self.ask(step)
             else:
                 self.write(step)
-        with self.root.session(self.story["reader"].split(":")[1]) as reader:
+        with self.root.session(self.story["reader"]) as reader:
             self.replaced(reader)
             self.nothing_else(reader)
         return self.graph
@@ -242,14 +254,14 @@ class Export:
         note = step["note"]
         with self.root.session(step["as"]) as client:
             for other in step.get("reads", []):
-                client.call("read", vault=self.root.vault, note=self.notes[other]["path"])
+                self.read(client, self.notes[other]["path"])
             lines = [self.observation(line, step) for line in step["lines"]]
             args = {"vault": self.root.vault, "observations": lines,
                     "relations": [{"type": relation["type"], "target": self.notes[relation["note"]]["title"]}
                                   for relation in step.get("relations", [])]}
             if note["id"] in self.notes:
                 note = self.notes[note["id"]]
-                args["expected_checksum"] = client.call("read", vault=self.root.vault, note=note["path"])["loc"]["checksum"]
+                args["expected_checksum"] = self.read(client, note["path"])[1]
             else:
                 self.notes[note["id"]] = note
                 args.update(title=note["title"], type="project")
@@ -263,7 +275,7 @@ class Export:
         for line, sent, place in zip(step["lines"], lines, answer["written"]):
             self.lines[place["line_id"]] = dict(line, note=note, date=step["date"], by=step["as"], sent=sent["text"])
         self.root.sync()
-        with self.root.session(self.story["reader"].split(":")[1]) as reader:
+        with self.root.session(self.story["reader"]) as reader:
             self.export(reader, step, note)
 
     def observation(self, line, step):
@@ -278,7 +290,7 @@ class Export:
 
     def anchor(self, code):
         """The code as of the last commit that changed its file."""
-        with self.root.session(self.story["reader"].split(":")[1]) as reader:
+        with self.root.session(self.story["reader"]) as reader:
             log = reader.call("history", op="log", repo=[self.root.repo], path=code["path"])["commits"]
         return "code://%s/%s#%s@%s" % (self.root.repo, code["path"], code["symbol"], log[0]["loc"]["commit"])
 
@@ -286,16 +298,13 @@ class Export:
         """The step's note as the reader now gets it: its new lines, and all they point at."""
         cluster = note["path"].split("/")[0]
         about = self.actor(step["as"])
-        text = reader.call("read", vault=self.root.vault, note=note["path"], verbosity="detailed")
-        need("\ntitle: %s\n" % note["title"] in text["text"], "%s has another title" % note["path"])
+        lines, _ = self.read(reader, note["path"])
         holder = self.node({"id": "note-" + note["id"], "label": note["title"], "kind": "note", "cluster": cluster,
                             "summary": note["summary"],
                             "ref": {"vault": self.root.vault, "note": note["path"]}})
-        rows = text["text"].splitlines()
         written, told = [], []
-        for line in text["lines"]:
-            known = self.told(line, rows)
-            if known not in [self.lines[i] for i in self.fresh]:
+        for line, known in lines:
+            if line["loc"]["line_id"] not in self.fresh:
                 continue
             one = self.node({
                 "id": "line-" + known["id"], "label": known["label"], "kind": "line", "cluster": cluster,
@@ -314,12 +323,24 @@ class Export:
         self.event(step, "corrected" if old else "added",
                    written + old + [holder] + about + told if old else [holder] + written + about + told, step["summary"])
 
-    def told(self, line, rows):
-        """The story's line for one that `read` serves, when every part of it is the story's."""
+    def read(self, client, path):
+        """A note as `read` serves it: its lines, each beside the story's, and its checksum.
+        Every note that anybody reads goes through here, so every line of it is checked."""
+        note, = [note for note in self.notes.values() if note["path"] == path]
+        got = client.call("read", vault=self.root.vault, note=path, verbosity="detailed")
+        need("\ntitle: %s\n" % note["title"] in got["text"], "%s has another title" % path)
+        rows = got["text"].splitlines()
+        lines = [(line, self.told(line, rows[line["loc"]["lines"][0] - 1])) for line in got["lines"]]
+        same("the lines of " + path, [line["loc"]["line_id"] for line, _ in lines],
+             [i for i, line in self.lines.items() if line["note"] is note])
+        return lines, got["loc"]["checksum"]
+
+    def told(self, line, words):
+        """The story's line for one that a tool serves, when every part of it is the story's."""
         known = self.lines.get(line["loc"]["line_id"])
         need(known, "%s holds a line that is not in the story" % line["loc"]["note"])
         name, source = known["id"], self.story["sources"][known["source"]]["title"]
-        same("the words of " + name, rows[line["loc"]["lines"][0] - 1],
+        same("the words of " + name, words,
              "- [%s] %s #%s (by:%s@%s %s) src:[[%s]] (%s)" % (
                  known["category"], known["sent"], known["provenance"], known["by"], line["author"]["id"],
                  line["written"], source, known["date"]))
@@ -356,6 +377,9 @@ class Export:
             loc = code["loc"]
             same("the code read for " + one, "code://%s/%s#%s@%s" % (
                 loc["repo"], loc["path"], loc["symbol"], loc["commit"]), anchor["anchor"])
+            file = self.root.run("git", "-C", self.root.code, "show", "%s:%s" % (loc["commit"], loc["path"])).decode()
+            first, last = loc["lines"]
+            same("the code of " + loc["symbol"], code["text"].splitlines(), file.splitlines()[first - 1:last])
             found.append(self.node({
                 "id": "code-" + loc["symbol"].replace("_", "-"), "label": loc["symbol"], "kind": "code", "cluster": cluster,
                 "summary": "The function %s in Kestrel’s made-up code." % loc["symbol"], "text": code["text"].rstrip("\n"),
@@ -379,17 +403,21 @@ class Export:
         with self.root.session(step["as"]) as client:
             hits = client.call("search", query=step["question"], scope=["notes"], verbosity="detailed")["hits"]
             # A hit can also be the text of a source, which nobody states and nothing replaces.
-            hit = next((hit for hit in hits if "line" in hit), None)
-            need(hit, "%s finds no line" % step["id"])
-            line = self.line(client, hit["loc"], hit["text"])
+            hits = [hit for hit in hits if "line_id" in hit["loc"]]
+            need(hits, "%s finds no line" % step["id"])
+            for hit in hits:
+                self.told(hit["line"], "\n".join(hit["text"]))
+            line, known = self.line(client, hits[0]["loc"], [])
+            passed = [known]
             while line.get("superseded_by"):
-                line = self.line(client, line["superseded_by"][0])
-            chain, old = [line], line
+                line, known = self.line(client, line["superseded_by"][0], passed)
+                passed.append(known)
+            old, chain = line, [known]
             while any(pointer["type"] == "supersedes" for pointer in old["pointers"]):
-                old, = [self.line(client, dict(line["loc"], line_id=pointer["line_id"]))
-                        for pointer in old["pointers"] if pointer["type"] == "supersedes"]
-                chain.append(old)
-        known = [self.lines[line["loc"]["line_id"]] for line in chain]
+                to, = [pointer for pointer in old["pointers"] if pointer["type"] == "supersedes"]
+                old, replaced = self.line(client, dict(old["loc"], line_id=to["line_id"]), chain)
+                chain.append(replaced)
+        known = chain
         same("the answer of " + step["id"], [line["id"] for line in known], step["finds"])
         about = self.actor(step["as"])
         ids = ["line-" + line["id"] for line in known]
@@ -402,24 +430,20 @@ class Export:
             said += " It also sees the line that this replaced: “%s”" % known[1]["text"]
         self.event(step, "retrieved", [about[0]] + ids + about[1:], said)
 
-    def line(self, client, loc, words=None):
-        """The line at a place, from a read of its note, held against the story."""
-        found = client.call("read", vault=loc["vault"], note=loc["note"], verbosity="detailed")
-        one, = [line for line in found["lines"] if line["loc"]["line_id"] == loc["line_id"]]
-        rows = found["text"].splitlines()
-        self.told(one, rows)
-        if words is not None:
-            same("the words that search found", words, [rows[one["loc"]["lines"][0] - 1]])
-        return one
+    def line(self, client, loc, passed):
+        """The line at a place, from a read of its note, and the story's. Not one already passed."""
+        found, = [pair for pair in self.read(client, loc["note"])[0] if pair[0]["loc"]["line_id"] == loc["line_id"]]
+        need(found[1] not in passed, "%s replaces itself" % found[1]["id"])
+        return found
 
     def replaced(self, reader):
         """Says in the summary of a line which later line replaced it, as `read` marks it."""
         nodes = {node["id"]: node for node in self.graph["nodes"]}
         got = set()
         for place in sorted({line["note"]["path"] for line in self.lines.values()}):
-            for line in reader.call("read", vault=self.root.vault, note=place, verbosity="detailed")["lines"]:
+            for line, old in self.read(reader, place)[0]:
                 for loc in line.get("superseded_by", []):
-                    old, new = (self.lines[where["line_id"]] for where in (line["loc"], loc))
+                    new = self.lines[loc["line_id"]]
                     got.add(("line-" + new["id"], "line-" + old["id"]))
                     nodes["line-" + old["id"]]["summary"] += " %s replaced it on %s with “%s”." % (
                         self.name(new["by"]), shape.written(shape.day(new["date"])), new["label"])
@@ -479,7 +503,7 @@ def main():
         print("The fresh export is graph.json, byte for byte")
     if made:
         print("To open the root, with a build that has the web UI:\n  %s ui --root %s --as %s --open" % (
-            shlex.quote(str(binary)), shlex.quote(str(made / "root")), story["reader"]))
+            shlex.quote(str(binary)), shlex.quote(str(made / "root")), person(story["reader"])))
     return 0
 
 

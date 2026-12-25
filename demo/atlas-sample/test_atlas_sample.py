@@ -127,6 +127,8 @@ class Format(unittest.TestCase):
     def test_a_weekday_in_a_text_is_the_right_one(self):
         self.node("line-launch-friday")["text"] = "Kestrel launches on Friday 3 June 2027."
         self.refused("3 June 2027 is a Thursday, not a Friday")
+        self.node("line-launch-friday")["text"] = "Kestrel launches on Friday, 3 June 2027."
+        self.refused("3 June 2027 is a Thursday, not a Friday")
         self.node("line-launch-friday")["text"] = "Kestrel launches on 31 June 2027."
         self.refused("31 June 2027 is not a day")
 
@@ -155,6 +157,28 @@ class Format(unittest.TestCase):
         self.setUp()
         self.event("plan-launch")["nodeIds"].remove("person-alice")
         self.refused("shows line-launch-thursday without person-alice")
+
+    def test_an_edge_shows_with_the_event_that_tells_of_it(self):
+        self.event("move-launch")["nodeIds"].append("agent-relay")
+        self.refused("events.7.: is not the first to show agent-relay")
+        # For each kind, the end that should be there by then is held back to the last event.
+        for kind, held in (("cites", "source-screen-reader-test"), ("points_at", "code-path-list"),
+                           ("wrote", "person-nadia"), ("contains", "note-path-list"), ("acts_for", "person-alice"),
+                           ("relates", "note-offline-maps"), ("replaces", "line-launch-thursday")):
+            self.setUp()
+            for event in self.graph["events"][:-1]:
+                event["nodeIds"] = [i for i in event["nodeIds"] if i != held]
+            self.graph["events"][-1]["nodeIds"].append(held)
+            pair = next((e["source"], e["target"]) for e in self.graph["edges"]
+                        if e["kind"] == kind and held in (e["source"], e["target"]))
+            self.refused("%s to %s: would show later than" % pair)
+
+    def test_a_line_cites_nothing_that_came_later(self):
+        for event in self.graph["events"]:
+            event["nodeIds"] = [i for i in event["nodeIds"] if i != "source-rollout-call"]
+        self.event("ask-relay")["nodeIds"].append("source-rollout-call")
+        self.node("source-rollout-call")["date"] = "2026-12-02"
+        self.refused("line-launch-friday to source-rollout-call: cites what came later")
 
     def test_a_retrieval_finds_the_line_that_holds_and_names_what_it_replaced(self):
         self.event("ask-relay")["nodeIds"].remove("line-launch-thursday")
@@ -262,11 +286,12 @@ class Exported(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name).resolve()
 
-    def export(self, name, told, **env):
+    def export(self, name, told, client=seed.Session, **env):
         """The graph of a fresh root in a new folder, with more variables for its commands."""
         folder = self.folder / name
         folder.mkdir()
         root = seed.Root(BINARY, folder, told, dict(seed.environment(folder / "home"), **env))
+        root.client = client
         return shape.text_of(seed.Export(root).play())
 
     def run_script(self, *args):
@@ -302,7 +327,6 @@ class Exported(unittest.TestCase):
     def test_an_old_line_that_ranks_first_leads_to_the_one_that_holds(self):
         told = story()
         next(step for step in told["steps"] if "question" in step)["question"] = "Kestrel launches on Thursday 3 June 2027"
-        root = seed.Root(BINARY, self.folder, told)
         first = []
 
         class Watched(seed.Session):
@@ -311,14 +335,14 @@ class Exported(unittest.TestCase):
                 first.extend(hit["text"][0] for hit in body.get("hits", [])[:1])
                 return body
 
-        with mock.patch.object(seed, "Session", Watched):
-            graph = seed.Export(root).play()
+        graph = shape.parse(self.export("ranked", told, Watched))
         self.assertIn("Thursday 3 June 2027", first[0])
         answer, = [event for event in graph["events"] if event["kind"] == "retrieved"]
         self.assertEqual(answer["nodeIds"][:3], ["agent-relay", "line-launch-friday", "line-launch-thursday"])
 
     def garbled(self, name, why, change):
-        """An export through clients whose calls or answers are changed. It must say why it stops."""
+        """An export through clients whose calls or answers are changed: it stops and says why.
+        Without a `why`, it must give the saved graph."""
         class Garbled(seed.Session):
             def call(self, tool, **args):
                 args = copy.deepcopy(args)
@@ -327,8 +351,11 @@ class Exported(unittest.TestCase):
                 change(tool, args, body)
                 return body
 
-        with mock.patch.object(seed, "Session", Garbled), self.assertRaisesRegex(seed.Failed, why):
-            self.export(name, story())
+        if why is None:
+            self.assertEqual(self.export(name, story(), Garbled), SAVED)
+            return
+        with self.assertRaisesRegex(seed.Failed, why, msg=name):
+            self.export(name, story(), Garbled)
 
     def test_other_words_than_the_storys_are_not_exported(self):
         def write(tool, args, body):
@@ -340,8 +367,47 @@ class Exported(unittest.TestCase):
                 for hit in body["hits"]:
                     hit["text"] = [text.replace("Friday 4", "Thursday 3") for text in hit["text"]]
 
+        def code(tool, args, body):
+            if body and "build_pack" in args.get("anchor", ""):
+                body["text"] = "def build_pack():\n    return None\n"
+
         self.garbled("write", "the words of launch-thursday", write)
-        self.garbled("search", "the words that search found", search)
+        self.garbled("search", "the words of launch-friday", search)
+        self.garbled("code", "the code of build_pack", code)
+
+    def test_every_answer_with_lines_is_checked(self):
+        """One fault, planted in the last line of each answer that has lines, one run for each."""
+        def fault(place, seen):
+            def change(tool, args, body):
+                lines = [hit["line"] for hit in (body or {}).get("hits", []) if "line_id" in hit["loc"]]
+                lines += (body or {}).get("lines", [])
+                if lines:
+                    seen.append(tool)
+                    if len(seen) == place:
+                        lines[-1]["provenance"] = "hunch"
+            return change
+
+        seen = []
+        self.garbled("run", None, fault(0, seen))
+        self.assertEqual(seen.count("search"), 1)
+        self.assertGreater(seen.count("read"), 20)
+        with ThreadPoolExecutor(6) as pool:
+            for _ in pool.map(lambda place: self.garbled("run-%d" % place, "the provenance of", fault(place, [])),
+                              range(1, len(seen) + 1)):
+                pass
+
+    def test_a_line_that_replaces_itself_ends_the_run(self):
+        def round_and_round(tool, args, body):
+            for line in (body or {}).get("lines", []):
+                line["superseded_by"] = [line["loc"]]
+
+        self.garbled("forward", "launch-friday replaces itself", round_and_round)
+
+        def back(tool, args, body):
+            for line in (body or {}).get("lines", []):
+                line["pointers"] = [{"type": "supersedes", "line_id": line["loc"]["line_id"]}]
+
+        self.garbled("back", "launch-friday replaces itself", back)
 
     def test_other_evidence_or_another_author_is_not_exported(self):
         def lines(change):
@@ -357,6 +423,19 @@ class Exported(unittest.TestCase):
                 ("author", "the author of pilot-packs", lambda line: line["author"].update(
                     chain=line["author"]["chain"][-1:]))):
             self.garbled(name, why, lines(change))
+
+    def test_a_name_in_the_story_is_used_once(self):
+        told = story()
+        lines = told["steps"][1]["lines"]
+        lines[1]["id"] = lines[0]["id"]
+        with self.assertRaisesRegex(seed.Failed, "'pack-before-walk' is in the story twice"):
+            self.export("lines", told)
+        told = story()
+        told["steps"][4]["note"]["id"] = told["steps"][0]["note"]["id"]
+        with self.assertRaisesRegex(seed.Failed, "'launch-plan' is in the story twice"):
+            self.export("notes", told)
+        with self.assertRaisesRegex(seed.Failed, "the reader is not one of the people"):
+            self.export("reader", dict(story(), reader="alice:; echo unexpected"))
 
     def test_a_name_in_the_story_cannot_leave_the_root(self):
         kept = self.folder / "sentinel.md"
@@ -420,7 +499,9 @@ class Exported(unittest.TestCase):
         self.assertEqual({p: p.read_bytes() for p in kept.rglob("*") if p.is_file()}, before)
 
     def test_a_failed_run_leaves_no_folder_and_the_saved_graph_alone(self):
-        told = json.dumps(dict(story(), reader="person:nobody"))
+        told = story()
+        told["steps"][-1]["lines"][0]["category"] = "Not A Category"        # fails in the last step
+        told = json.dumps(told)
         path = self.folder / "story.json"
         path.write_text(told, encoding="utf-8")
         kept = self.folder / "kept"

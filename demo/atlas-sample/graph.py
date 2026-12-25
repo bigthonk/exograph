@@ -34,6 +34,9 @@ NODES = {
     "line": ({"date": True, "text": True, "provenance": True, "ref": True}, dict(IN_VAULT, line=True)),
     "code": ({"text": True, "ref": True}, {"repo": True, "path": True, "symbol": True, "commit": True}),
 }
+# The end of an edge that tells of it, in a replay: the edge belongs to the event that first
+# shows this node, so the other end must be there by then.
+TELLER = {"acts_for": 0, "wrote": 1, "contains": 1, "cites": 0, "points_at": 0, "replaces": 0, "relates": 0, "found": 0}
 # Edge kind: the node kinds it may start at, and those it may end at.
 EDGES = {
     "acts_for": ({"agent"}, {"person"}),
@@ -55,7 +58,7 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 MONTHS = ("January February March April May June July August September October November "
           "December").split()
 DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
-WRITTEN_DAY = re.compile(r"\b(?:(%s) )?(\d{1,2}) (%s) (\d{4})\b" % ("|".join(DAYS), "|".join(MONTHS)))
+WRITTEN_DAY = re.compile(r"\b(?:(%s),? )?(\d{1,2}) (%s) (\d{4})\b" % ("|".join(DAYS), "|".join(MONTHS)))
 # Text of this sample never needs one of these, and a leak from a real machine often has one.
 # It is a sieve and not a proof: a name that looks like any other word goes through.
 FOREIGN = re.compile(r"://|@|\\|~/|(?<![\w.])/\w|\b\d{1,3}(\.\d{1,3}){3}\b|\b[0-9a-f]{12,}\b|\bwww\."
@@ -253,7 +256,7 @@ class Check:
             places[place] = i
 
     def events(self, graph, nodes):
-        ids, shown, last, told = set(), set(), None, set()
+        ids, shown, last, told, first = set(), set(), None, set(), {}
         replaces, found = self.ends["replaces"], self.ends["found"]
         for n, event in enumerate(self.items(graph["events"], "events")):
             where = "events[%d]" % n
@@ -272,6 +275,7 @@ class Check:
             new = [i for i in about if i not in shown]
             before = set(shown)
             shown.update(about)
+            first.update((i, n) for i in new)
             lines = [i for i in new if nodes[i]["kind"] == "line"]
             for pair in self.ends["contains"] | self.ends["wrote"]:
                 self.need(pair[1] not in lines or pair[0] in about, where, "shows %s without %s" % pair[::-1])
@@ -294,6 +298,7 @@ class Check:
                 self.need(len(about) > 1 and tuple(about[:2]) in found, where,
                           "does not start with an agent and the line it found")
                 self.need(not lines, where, "retrieves, and adds a line")
+                self.need(about[0] in new, where, "is not the first to show %s, so its find would show too early" % about[0])
                 current = about[1] if len(about) > 1 else None
                 self.need(not any(b == current and a in shown for a, b in replaces), where,
                           "%s was replaced by then" % current)
@@ -304,6 +309,14 @@ class Check:
                 self.need(about[1:1 + len(named)] == history, where, "does not name every line that %s replaced" % current)
         for ends in sorted((replaces | found) - told):
             self.need(False, "%s to %s" % ends, "is in no event that corrects or retrieves")
+        for kind, teller in TELLER.items():
+            for ends in sorted(self.ends[kind]):
+                there, needs = ends[teller], ends[1 - teller]
+                self.need(first.get(needs, -1) <= first.get(there, len(first)), "%s to %s" % ends,
+                          "would show later than %s, which tells of it" % there)
+        for line, source in sorted(self.ends["cites"]):
+            dates = day(nodes[line].get("date")), day(nodes[source].get("date"))
+            self.need(None in dates or dates[1] <= dates[0], "%s to %s" % (line, source), "cites what came later")
         for i in sorted(set(nodes) - shown):
             self.need(False, "node " + i, "is in no event, so a replay never shows it")
 
