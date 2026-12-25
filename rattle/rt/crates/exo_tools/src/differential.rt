@@ -1466,7 +1466,9 @@ fn team_access_changes_on_the_same_set_of_tools() {
         "provenance":"stated","unsourced":"the test"}]}"#;
     let read = r#"{"vault":"team/platform","note":"rota.md"}"#;
     let search = r#"{"query":"Handoff","scope":["notes"]}"#;
-    assert!(team_call(&mut session, "note_append", append).contains("write_id"));
+    let first = exo_json::parse(&team_call(&mut session, "note_append", append)).unwrap();
+    let prefix = first.get("write_id").unwrap().as_str().unwrap().strip_suffix(".1").unwrap();
+    assert!(team_call(&mut session, "read", read).contains("Handoff is Monday"));
     assert!(team_call(&mut session, "search", search).contains("rota.md"));
 
     std::fs::write(&file, CONFIG).unwrap();
@@ -1480,10 +1482,16 @@ fn team_access_changes_on_the_same_set_of_tools() {
     let mut outside = team_session(&dir);
     assert!(team_call(&mut outside, "search", search).contains(r#""hits":[]"#));
     std::fs::write(&file, &member).unwrap();
-    for tools in [&mut session, &mut outside] {
-        exo_mcp_rt::http::HostedTools::refresh_access(tools, exo_config_rt::Config::load(&dir).ok().unwrap());
-        assert!(team_call(tools, "read", read).contains("Handoff is Monday"));
-    }
+    exo_mcp_rt::http::HostedTools::refresh_access(&mut outside, exo_config_rt::Config::load(&dir).ok().unwrap());
+    assert!(team_call(&mut outside, "read", read).contains("Handoff is Monday"));
+
+    // Before reading again, check that the session still remembers the first read.
+    exo_mcp_rt::http::HostedTools::refresh_access(&mut session, exo_config_rt::Config::load(&dir).ok().unwrap());
+    let detailed = other.replace(r#""title":"Other""#, r#""title":"Other","verbosity":"detailed""#);
+    let second = exo_json::parse(&team_call(&mut session, "note_append", &detailed)).unwrap();
+    assert_eq!(second.get("write_id").unwrap().as_str().unwrap(), format!("{prefix}.2"));
+    assert_eq!(second.pointer("/served/notes/0/path").unwrap().as_str(), Some("rota.md"));
+    assert!(team_call(&mut session, "read", read).contains("Handoff is Monday"));
     let _ = std::fs::remove_dir_all(dir);
 }
 

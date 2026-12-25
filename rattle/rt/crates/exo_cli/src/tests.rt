@@ -1817,6 +1817,7 @@ impl Hosted {
 fn an_open_http_session_follows_people_and_agents_in_both_builds() {
     let member = DAN_CONFIG.replace("[people.dan]", "[people.dan]\nteams = [\"platform\"]");
     let limited = member.replace("[agents.claude-code]", "[agents.claude-code]\nceiling = [\"person\"]");
+    let mut answers = Vec::new();
     for native in [true, false] {
         let server = hosted(native);
         let session = server.open();
@@ -1834,11 +1835,14 @@ fn an_open_http_session_follows_people_and_agents_in_both_builds() {
         let removed = server.call(&session, "status", "{}");
         assert!(removed.contains("\"write_vaults\":[\"person/dan\"]"), "{removed}");
 
+        answers.push((added, left, removed));
+
         let Hosted { root, addr: _, token: _, tell, serving, log: _ } = server;
         tell.send(()).unwrap();
         serving.join().unwrap();
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
     }
+    assert_eq!(answers[0], answers[1]);
 }
 
 /// A session of an HTTP server that is open while `exograph.toml` changes follows its

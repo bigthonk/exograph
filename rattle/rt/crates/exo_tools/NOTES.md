@@ -1093,8 +1093,7 @@ without end, no IO. That is everything in `request.rt`, `place.rt`, `groups.rt` 
 `#[unconfined]` and `#[partial]`. There are no functional contracts: that the answers
 are the twin's is tested, not proved.
 
-**Tests.** `src/tools/history/tests.rt` (13 tests, on top of the number under "Tests"
-above) runs calls through the native dispatch and the
+**Tests.** `src/tools/history/tests.rt` (13 tests) runs calls through the native dispatch and the
 twin's `Tools::run` and compares each answer or error byte for byte, following cursors.
 Its root is the shared fixture with two repositories more: `more` (two merges, one of
 which takes a parent's tree whole; attribution trailers, git-ai notes and a `.mailmap`;
