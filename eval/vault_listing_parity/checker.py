@@ -28,15 +28,21 @@ KINDS = {
     "shape": "an answer is cut, over a page's limits, or not of the documented shape",
 }
 
-# The fields of docs/contract/api-v1.json and tools-v2.json that these answers may have. The
-# fixture has no repositories, anchors, dates or links, so what draws those stays empty.
-GRAPH = {"vaults", "more", "cursor", "reefs", "edges", "ticks"}
-LISTED = {"id", "notes", "sources", "folders", "folder_index"}
-NOTE = {"vault", "path", "title", "lines", "valid_lines", "cites", "anchored", "prov", "kinds",
-        "categories", "drifted", "superseded"}
-SEARCH = {"hits", "vaults", "more", "cursor"}
-HIT = {"scope", "loc", "score", "by"}
-PLACE = {"vault", "note", "checksum", "lines", "line_id"}
+# What docs/contract/api-v1.json and tools-v2.json let these answers hold, all the way down: a
+# dict is an object with no other fields, a list of one is a list of such values, a type is
+# a plain value. The fixture has no repositories, anchors, dates or links, so the lists that
+# draw those are empty: `[]`.
+PLACE = {"vault": str, "note": str, "checksum": str, "lines": [int], "line_id": str}
+HIT = {"scope": str, "loc": PLACE, "score": (int, float), "by": {"actor": str, "kind": str}}
+SEARCH = {"hits": [HIT], "vaults": [str], "more": bool, "cursor": str}
+NOTE = {"vault": str, "path": str, "title": str, "lines": int, "valid_lines": int, "cites": bool,
+        "anchored": bool, "prov": {"stated": int, "inferred": int, "hunch": int, "none": int},
+        "kinds": {"human": int, "ai": int}, "categories": [str], "drifted": int, "superseded": int}
+DRAWN = {"more": bool, "cursor": str, "reefs": [], "edges": [], "ticks": []}
+OVERVIEW = {"vaults": [{"id": str, "notes": int}], **DRAWN}
+LISTING = {"vaults": [{"id": str, "notes": int, "sources": [{"path": str, "title": str}],
+                       "folders": [{"path": str, "notes": [NOTE]}],
+                       "folder_index": [{"path": str, "notes": int}]}], **DRAWN}
 
 
 @dataclass(frozen=True)
@@ -59,16 +65,22 @@ class Answer(dict):
     size = None
 
 
-def undocumented(where, *pairs):
-    """A problem for each object with a field outside its documented ones. A private note
-    could sit in one."""
-    return [("shape", f"{where}: unexpected {sorted(set(given) - fields)}")
-            for given, fields in pairs if set(given) - fields]
-
-
-def graph_fields(where, page):
-    extra = [k for k in ("reefs", "edges", "ticks") if page.get(k)]
-    return undocumented(where, (page, GRAPH)) + [("shape", f"{where}: {k} is not empty") for k in extra]
+def undocumented(where, value, shape):
+    """A problem for everything the answer may not hold, however deep. A private note could
+    sit there. That a field is absent is not judged here."""
+    if isinstance(shape, dict):
+        if not isinstance(value, dict):
+            return [("shape", f"{where} is not an object")]
+        problems = [("shape", f"{where}: unexpected {key}") for key in value if key not in shape]
+        return problems + [p for key in shape if key in value
+                           for p in undocumented(f"{where}.{key}", value[key], shape[key])]
+    if isinstance(shape, list):
+        if not isinstance(value, list) or (value and not shape):
+            return [("shape", f"{where} is not " + ("a list" if shape else "an empty list"))]
+        return [p for i, each in enumerate(value) for p in undocumented(f"{where}[{i}]", each, shape[0])]
+    if not isinstance(value, shape) or (isinstance(value, bool) and shape is not bool):
+        return [("shape", f"{where} is not a plain value of its type")]
+    return []
 
 
 def over_limits(page, count=0):
@@ -95,7 +107,7 @@ def parse(name, pages):
         wrong("shape", "no page")
     for number, page in enumerate(pages, 1):
         last = number == len(pages)
-        problems += graph_fields(f"page {number}", page)
+        problems += undocumented(f"page {number}", page, LISTING)
         if page.get("more") is not (not last) or ("cursor" in page) is last:
             wrong("shape", f"page {number} of {len(pages)}: more and cursor disagree")
         vaults = page.get("vaults") or []
@@ -103,11 +115,9 @@ def parse(name, pages):
             wrong("shape", f"page {number} is not of {name} alone")
         items = []
         for vault in vaults:
-            problems += undocumented(f"page {number}", (vault, LISTED))
             totals.add(vault.get("notes"))
             rows = [Item(s["path"], s["title"], True, vault.get("id")) for s in vault.get("sources", ())]
             sources += rows
-            problems += undocumented(f"page {number}", *((s, {"path", "title"}) for s in vault.get("sources", ())))
             if number == 1:
                 index = vault.get("folder_index")
             elif rows or "folder_index" in vault:
@@ -119,8 +129,6 @@ def parse(name, pages):
             for group in groups:
                 if not group["notes"]:
                     wrong("shape", f"page {number}: folder {group['path']!r} is empty")
-                problems += undocumented(f"page {number}", (group, {"path", "notes"}),
-                                         *((note, NOTE) for note in group["notes"]))
                 for note in group["notes"]:
                     if top_folder(note["path"]) != group["path"]:
                         wrong("shape", f"{note['path']} is under folder {group['path']!r}")
@@ -251,8 +259,7 @@ def check_overview(root, caller, body):
     derived notes."""
     if isinstance(body, Refusal):
         return [("refused", f"the overview for {caller}: {body.body}")]
-    problems = graph_fields("the overview", body) + undocumented(
-        "the overview", *((v, {"id", "notes"}) for v in body.get("vaults", ())))
+    problems = undocumented("the overview", body, OVERVIEW)
     if body.get("more") is not False or "cursor" in body or over_limits(body):
         problems.append(("shape", "the overview is paged or too long"))
     listed = [(v.get("id"), v.get("notes")) for v in body.get("vaults", ())]
@@ -273,15 +280,16 @@ def check_overview(root, caller, body):
 
 
 def check_search(root, caller, pages):
-    """One hit for each note the caller may read, and no other. Ranking is not judged."""
+    """One hit for each note the caller may read, and no other, each vault's in path order.
+    Every note holds the phrase in the same line, so all hits score alike, and such hits keep
+    the order in which the vault's notes were listed. Between vaults no order is judged."""
     if isinstance(pages, Refusal):
         return [("refused", f"the search for {caller}: {pages.body}")] + [
             ("missing", f"{n.vault}/{n.path}") for n in root.all_expected(caller)]
-    problems, seen = [], set()
+    problems, seen, reached = [], set(), {}
     readable = root.readable(caller)
     for number, page in enumerate(pages, 1):
-        problems += undocumented(f"page {number}", (page, SEARCH), *((h, HIT) for h in page["hits"]),
-                                 *((h["loc"], PLACE) for h in page["hits"]))
+        problems += undocumented(f"page {number}", page, SEARCH)
         if not page["hits"] and len(pages) > 1:
             problems.append(("shape", f"page {number} of {len(pages)} is empty"))
         if page["more"] is not (number < len(pages)) or ("cursor" in page) is not page["more"]:
@@ -296,6 +304,10 @@ def check_search(root, caller, pages):
             problems.append(("repeated", f"page {number} names a searched vault twice"))
         for hit in page["hits"]:
             loc = hit["loc"]
+            before = reached.get(loc["vault"], "")
+            if loc["note"].encode() < before.encode():
+                problems.append(("order", f"{loc['vault']}: {loc['note']} after {before}"))
+            reached[loc["vault"]] = loc["note"]
             note = root.by_place.get((loc["vault"], loc["note"], loc["checksum"]))
             if note is None:
                 problems.append(("unknown", f"{loc}"))
@@ -383,6 +395,14 @@ def search_controls(root, caller, pages, refused):
         return [*pages[:-1], {**pages[-1], "more": True, "cursor": "c"},
                 {"hits": [hit], "vaults": vaults, "more": False}]
 
+    def swapped():
+        """The first and the last hit of a vault, wherever their pages end."""
+        hits = [hit for page in pages for hit in page["hits"]]
+        ends = [i for i, hit in enumerate(hits) if hit["loc"]["vault"] == hits[0]["loc"]["vault"]]
+        hits[ends[0]], hits[ends[-1]] = hits[ends[-1]], hits[ends[0]]
+        rest = iter(hits)
+        return [{**page, "hits": [next(rest) for _ in page["hits"]]} for page in pages]
+
     return [
         ("nothing changed", pages, set()),
         ("an allowed hit dropped",
@@ -392,7 +412,8 @@ def search_controls(root, caller, pages, refused):
         ("a hit in a private vault added", adding(leak), {"hidden"}),
         ("a hit that names no note added",
          adding({"loc": {**leak["loc"], "note": "invented.md"}}), {"unknown"}),
-        ("a hit given twice", adding(first["hits"][0]), {"repeated"}),
+        ("a hit given twice", adding(pages[-1]["hits"][-1]), {"repeated"}),
+        ("two hits of a vault swapped", swapped(), {"order"}),
         ("a private vault named among those searched",
          [{**first, "vaults": [*vaults, refused]}, *rest], {"served"}),
     ]

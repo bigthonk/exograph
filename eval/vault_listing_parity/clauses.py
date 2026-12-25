@@ -112,10 +112,11 @@ CLAUSES = (
            ("listing", "overview", "search"),
            "The route splits, groups and pages the list. No clause covers that code", empty=True),
     Clause("`complete`: their order",
-           "The rows are in table order", ("listing",),
-           "Seen among the sources, inside a folder of a page, and from page to page. Not "
-           "seen between two folders of a page, or between a source and a derived note. "
-           "That table order is path order comes from sealing, not from this clause"),
+           "For an admitted vault, the rows are in table order", ("listing", "search"),
+           "The clause is about one vault. That table order is path order comes from sealing. "
+           "`GET /api/graph` does not show the order between two folders of a page, or between "
+           "a source and a derived note. `search` shows it on this fixture only: every hit has "
+           "the same score, and such hits keep the order of the scan"),
     Clause("`member`",
            "Every row of an admitted vault is somewhere in the result",
            ("listing", "search"),

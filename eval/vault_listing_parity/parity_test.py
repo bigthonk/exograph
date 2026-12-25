@@ -132,6 +132,18 @@ class Checker(unittest.TestCase):
                         {"loc": {"vault": note.vault, "note": note.path, "checksum": note.checksum}})
                     self.assertEqual(kinds(checker.check_search(root, caller, found)), {"hidden"})
 
+    def test_the_hits_of_a_vault_must_be_in_path_order(self):
+        """Also between folders, and between a source and a derived note: the listing groups
+        those, so only the search shows their order."""
+        root = fixtures.MIXED
+        for one, other in (("a.md", "a/b.md"), ("same.md", "sources/2026/talk.md")):
+            for size in (200, 1):
+                pages = search(root, "alice", size)
+                self.assertEqual(checker.check_search(root, "alice", pages), [])
+                hits = {h["loc"]["note"]: h for p in pages for h in p["hits"] if h["loc"]["vault"] == "org"}
+                hits[one]["loc"], hits[other]["loc"] = hits[other]["loc"], hits[one]["loc"]
+                self.assertEqual(kinds(checker.check_search(root, "alice", pages)), {"order"})
+
     def test_an_answer_that_is_not_whole_or_miscounts(self):
         def after(change):
             pages = listing(PAGED, "alice", "org")
@@ -146,6 +158,11 @@ class Checker(unittest.TestCase):
         self.assertEqual(after(lambda p: p[0]["vaults"][0].update(nearby=[private])), {"shape"})
         self.assertEqual(after(lambda p: p[0]["vaults"][0]["folders"][0].update(nearby=[private])), {"shape"})
         self.assertEqual(after(lambda p: p[0]["vaults"][0]["folders"][0]["notes"][0].update(next=private)), {"shape"})
+        for field, value in (("prov", {"nearby": private}), ("kinds", {"nearby": private}), ("lines", private),
+                             ("categories", [private]), ("prov", {"stated": private}), ("kinds", {"ai": "bob"})):
+            with self.subTest(field, value=value):
+                self.assertEqual(after(lambda p: p[0]["vaults"][0]["folders"][0]["notes"][0].update(
+                    {field: value})), {"shape"})
         self.assertEqual(after(lambda p: p[0]["vaults"][0]["sources"][0].update(next=private)), {"shape"})
         self.assertEqual(after(lambda p: p[-1].update(more=True)), {"shape"})
         self.assertEqual(after(lambda p: p[1]["vaults"][0].update(sources=p[0]["vaults"][0]["sources"])),
@@ -164,7 +181,9 @@ class Checker(unittest.TestCase):
         del more["vaults"][0]["folder_index"]
         self.assertEqual(kinds(checker.check_listing(PAGED, "alice", "team/even", [
             {**even[0], "more": True, "cursor": "c"}, more])), {"shape"})
-        for change in (lambda h: h.update(near=private), lambda h: h["loc"].update(near=private)):
+        for change in (lambda h: h.update(near=private), lambda h: h["loc"].update(near=private),
+                       lambda h: h.update(by={"actor": "agent:unknown", "kind": "unknown", "nearby": private}),
+                       lambda h: h.update(by={"actor": private}), lambda h: h["loc"].update(lines=[private])):
             pages = search(PAGED, "alice")
             change(pages[0]["hits"][0])
             self.assertEqual(kinds(checker.check_search(PAGED, "alice", pages)), {"shape"})

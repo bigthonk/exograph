@@ -46,8 +46,12 @@ refuses a vault's name before it asks the gate, so a binary whose gate admits ev
 answers all its listings correctly. The recorded faulty build shows just that, and `search`
 finds it.
 
-Row ids, a handle the gate did not give, and the order between two folders of a page are not
-observable. The report marks them.
+The order of a vault's notes takes both as well. The route groups a page by folder and sets
+the sources apart, which hides the order between those. In `search` every hit of this fixture
+has the same score, and such hits come in the order in which the vault's notes were listed.
+That is evidence from this fixture, not a rule for other searches.
+
+Row ids and a handle the gate did not give are not observable. The report marks them.
 
 ## Run it
 
