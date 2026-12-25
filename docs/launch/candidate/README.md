@@ -1,0 +1,112 @@
+# Which build can we ship?
+
+**Hold distribution and retirement.** On 2026-12-25 the candidate was the
+[Release run 51730738049, attempt 1](https://github.com/bigthonk/exograph/actions/runs/51730738049/attempts/1)
+on main at `57d5d5685eea0df479f9e1d4ec7f440a34df5cda` (A).
+The [workflow at A](https://github.com/bigthonk/exograph/blob/57d5d5685eea0df479f9e1d4ec7f440a34df5cda/.github/workflows/release.yml)
+built the portable Cargo program with the Inspector embedded. Each row passed
+the native build, clean install, upgrade from v0.1.0 and local Homebrew test.
+The final column is SHA-256 of the executable inside the archive.
+
+| Target | Build | Install | Executable |
+|---|---|---|---|
+| aarch64-apple-darwin | [pass](https://github.com/bigthonk/exograph/actions/runs/51730738049/job/159918926813) | [macos-15](https://github.com/bigthonk/exograph/actions/runs/51730738049/job/159920486740) | `76853b60549b1ab6ccb9cbd29fce51078c3cb0202e891f9b53c3bbfbada184f3` |
+| aarch64-unknown-linux-musl | [pass](https://github.com/bigthonk/exograph/actions/runs/51730738049/job/159918926432) | [ubuntu-24.04-arm](https://github.com/bigthonk/exograph/actions/runs/51730738049/job/159920486719) | `70023cad454c03ec6abc439ece4cbea7b9204c964a625f86a8e38e12b01ed4bf` |
+| x86_64-apple-darwin | [pass](https://github.com/bigthonk/exograph/actions/runs/51730738049/job/159918926791) | [macos-15-intel](https://github.com/bigthonk/exograph/actions/runs/51730738049/job/159920486661) | `c3314c8a6a2e1f36994cd1d2bd374cd3fe85cb2a0242a922af83203f54aeb7aa` |
+| x86_64-unknown-linux-musl | [pass](https://github.com/bigthonk/exograph/actions/runs/51730738049/job/159918926869) | [ubuntu-24.04](https://github.com/bigthonk/exograph/actions/runs/51730738049/job/159920486753) | `b46062c520aa901a87cd36cd5fead6cba94e6690c2abfcadcba283f6c7cf3f12` |
+
+[SHA256SUMS](SHA256SUMS) is the exact list of archive names, hashes and
+installer hash from the [checksum job](https://github.com/bigthonk/exograph/actions/runs/51730738049/job/159920402011).
+The [exograph-release artifact](https://github.com/bigthonk/exograph/actions/runs/51730738049/artifacts/17827740071)
+has ZIP digest `sha256:1643de4e5f440e00180c6f2de738def3cf578e76982d7382f54ffaeab38d9258`
+and scheduled expiry 2027-03-25. All four binary stamps match A.
+This was a manual dispatch. The [draft](https://github.com/bigthonk/exograph/actions/runs/51730738049/job/159921135611)
+was skipped, so there is no public URL for the dev installer to fetch from.
+[Latest](https://github.com/bigthonk/exograph/releases/latest) still served
+[the original v0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0)
+without the UI. Both print `exograph 0.1.0`.
+
+## What remains
+
+Main at `c6a0cb7d1b5d4e003fa97a8317cde922213b3c93` (B) differs from A only
+in [UI documentation](https://github.com/bigthonk/exograph/compare/57d5d5685eea0df479f9e1d4ec7f440a34df5cda...c6a0cb7d1b5d4e003fa97a8317cde922213b3c93).
+These are issue reports and proposed release holds, with responsibility
+identified by workstream. Recheck each issue and PR before deciding.
+A distribution hold also holds retirement. A retirement-only check can use
+a reviewed prerelease to collect evidence.
+
+| Check and owner | Reproduction and impact | Next check |
+|---|---|---|
+| [#744](https://github.com/bigthonk/exograph/issues/744), hosted MCP maintainer | B, distribution. Remove Alice from a team while keeping her HTTP MCP session. Reads, search and appends still succeed. The original cuts access. | Start `"$bin" serve --http "$addr" --root "$root"` with the synthetic organisation in the issue. Repeat in the same session after the edit. Require hidden reads, no hits and refused writes, then test adding Bob. |
+| [#745](https://github.com/bigthonk/exograph/issues/745), original test maintainer | B, retirement and clean CI. The original's queued calls race on the announced client. [CI](https://github.com/bigthonk/exograph/actions/runs/51735169156) missed the demo. No product failure established. | `cargo test --locked --lib --no-run`, then repeat the printed test binary on two cores as in the issue. Require green CI including demo. |
+| [#704](https://github.com/bigthonk/exograph/issues/704), [Atlas #739](https://github.com/bigthonk/exograph/pull/739) | A, distribution. Open a repository at 1280 × 720. The growing map hides the graph and files. | Run the repository journeys below with #739. Verify stable panel height over time. |
+| [#705](https://github.com/bigthonk/exograph/issues/705), [Atlas #741](https://github.com/bigthonk/exograph/pull/741) | A, distribution. Switch to dark mode at 1440 and 390 px. The key becomes unreadable on white. | Run the repository journeys with #741. Check contrast, key, subgraph and code map in both themes. |
+| [#706](https://github.com/bigthonk/exograph/issues/706), [Atlas #738](https://github.com/bigthonk/exograph/pull/738) | A, distribution. Swipe up from the toolbar then over the map at 390 × 844. The graph moves and files stay unreachable. | Run the repository journeys with #738. Reach a file and linked note and pan in full screen. |
+| [#571](https://github.com/bigthonk/exograph/issues/571), [benchmark #742](https://github.com/bigthonk/exograph/pull/742) | Retirement. The [offline replay at b8c22a3](https://github.com/bigthonk/exograph/blob/b8c22a304153428078fcce59b4cbad8b3f28d839/eval/compare/retirement/README.md) pairs package `51fc99ea220be5a67d2ab98da5c12a4ddf3eab7b` with `6bc1419e83f798681edb7e5dbfbb7c39be430622`. Neither 423 tool outcomes nor historical 199/199 establish agent accuracy on A. | `gh pr view 742 --comments`. Check matched trials, holds, costs and recommendation against the actual package hash. Resolve any revision gap with the owner. Do not rerun paid trials. |
+| [#350](https://github.com/bigthonk/exograph/issues/350), UI integration and release owner | Retirement. [216/216](../../ui/parity/rewrite-x86_64-unknown-linux-musl.md) on A's installed Linux x86-64 artifact, including three process scenarios. Public v0.1.0 rejects `ui`. | From the published tag run `(cd ui && npm run parity -- --binary "$bin" --revision "$tag" --record)`. Repeat [package, opener, routes and plain MCP checks](../../ui/PARITY.md), recording target, hashes and limits. |
+
+Run the Atlas tests from the matching fixed checkout after building the UI
+and installing Playwright's Chromium. Set `bin` to the absolute installed path.
+
+```sh
+(cd ui && EXOGRAPH_BIN="$bin" E2E_STRICT=1 npx playwright test -c e2e/playwright.config.ts repositories.e2e.ts)
+```
+
+## Recheck this run
+
+From the repository root with Python 3 and GitHub CLI, stage in fresh directories.
+The unit tests need no network. After the downloads the rest works offline.
+Use the matching source at A or B for the packaging and handoff scripts.
+
+```sh
+set -eu
+python3 docs/launch/candidate/check_test.py
+name=v0.1.0-dev.57d5d5685eea
+target=x86_64-unknown-linux-musl
+gh run download 51730738049 -n exograph-release -D dist
+gh release download v0.1.0 -p "exograph-v0.1.0-$target.tar.gz" -D original
+python3 docs/launch/candidate/check.py dist
+python3 packaging/test_install.py --release dist --name "$name" --original original
+python3 eval/release_handoff/run.py --release dist --name "$name" --target "$target" --original original
+```
+
+At B on Linux x86-64 both scripts passed against A. The first checked
+notes, code after offline sync, a new write and switching back. The second
+passed replay v1, including stale edits, team isolation and offline restore
+on a root indexed by v0.1.0. **Three native handoffs remain unverified.**
+[Release](../../../.github/workflows/release.yml) runs the installer tests
+only. Repeat the [handoff](../../../eval/release_handoff/README.md) with
+each native target before promotion. If the artifact expires, a new run
+gets its own ledger.
+
+## Owner release and recovery
+
+1. Merge reviewed fixes. Raise the workspace version, exact dependencies,
+   lockfile and Bazel copies together per [CONTRIBUTING](../../../CONTRIBUTING.md).
+   Get green CI. Dispatch Release on the reviewed revision. Replace A's
+   evidence after any fix or version change. Check the run SHA, four build
+   and install pairs, all checksums, stamps, native handoffs and fixed cases.
+2. Only the owner pushes the matching `v<version>` tag at that commit.
+   Use a hyphenated version for a prerelease. A tag rebuilds everything.
+   Inspect the draft and prerelease flag. Download all six assets to a fresh
+   directory, run `sha256sum -c SHA256SUMS` there and repeat checks against
+   the actual tagged files before publishing. Stop at the draft if any check
+   fails. Leave it unpublished, correct the fault and use a new version.
+3. Manual publication triggers [Publish](../../../.github/workflows/publish.yml).
+   A prerelease keeps latest and the tap unchanged. A stable release updates
+   latest and pushes the formula if the deploy key is available. Otherwise
+   the formula remains an artifact. Crates are disabled by `publish = false`.
+   Enabling trusted publishing after first uploads permits registry uploads
+   even for prereleases. The registry build lacks the embedded UI.
+   Check job logs for partial publication before retrying.
+4. Verify downloads again via the public tag, including #350. Keep the original
+   until #571 and all retirement checks pass. The annotated `legacy-rust-final`
+   peels to ancestor `58a25c57b125e920c630e0b6a2e94751081df3cd`.
+   It predates demo and repo changes. Record the last main SHA before removal
+   separately and keep the [fixture tag](../../decisions/2026-12-23-freeze-the-original.md) fixed.
+5. To roll back, stop servers, back up the root, verify the previous tag's
+   checksums and reinstall with its versioned installer. Restart clients
+   and sync before code queries. Verify old and new notes. Avoid concurrent
+   indexers. Restore the previous stable release as latest and revert any tap
+   change separately. A release edit cannot recall installed binaries or
+   registry uploads. Yank affected crate versions if needed and ship new ones.
