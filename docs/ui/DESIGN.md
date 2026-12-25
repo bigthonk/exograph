@@ -1508,11 +1508,11 @@ stdio and HTTP agents both appear, because the server records both.
 **Several tabs.** A hidden tab gives up its stream and resumes from its
 cursor when shown. Several windows can be visible at once. To keep a
 connection free for searches and other requests on HTTP/1.1, the tabs
-use Web Locks on the UI origin. Four visible tabs can listen continuously.
-Further visible tabs take two-second turns on a fifth connection, so their
-trace can lag by the time they wait for a turn. Without Web Locks each
-visible tab releases its connection every six seconds and reconnects.
-Each tab sends its own token and cursor. No events pass between tabs.
+use Web Locks on the UI origin. Five visible tabs can listen continuously.
+Other tabs, or all tabs where Web Locks are unavailable, check the trace
+once a second until a stream is available. The drawer says so. This
+also applies behind HTTP/2 proxies. Each tab sends its own token and
+keeps its own cursor. Calls missed while hidden return as history.
 
 **A page left open.** An assistant in another window writes while the
 page is open, so no view goes on showing what it read before the write.
@@ -1905,7 +1905,7 @@ notes and 4,000 lines, in a current desktop browser.
 | Local interaction (select, facet toggle, drawer) | 100ms to the next paint |
 | Search, after the response arrives | 200ms to the results painted |
 | Atlas pan and zoom, 1,000 notes | 60 frames a second; p95 frame at most 16.7ms |
-| Live event | 500ms from the tool call finishing to the atlas and the drawer showing it |
+| Live event | 500ms from the tool call finishing to the atlas and the drawer showing it on a stream. A tab without a stream checks every second (section 8.6). |
 | Scrubber step | 300ms to the redrawn atlas, after the `as_of` answers arrive |
 
 The shell lazy-loads each view. The atlas draws the fit view from vault

@@ -4,12 +4,14 @@
 
 import { readToken } from '../api/token';
 import { createSseParser, deniedMessage, parseLiveEvent } from './parse';
-import { type Listen, streamSlot } from './streamSlot';
+import { type Outcome, streamSlot } from './streamSlot';
+import { fetchTracePage } from './trace';
 import type { LiveSource, StreamHandlers } from './types';
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000] as const;
 
 export interface StreamOptions {
+  coordinateTabs?: boolean;
   getToken?: () => string | null;
   fetch?: typeof globalThis.fetch;
   /** First connection asks for every event still kept, then live. */
@@ -26,6 +28,14 @@ export interface StreamOptions {
 
 function backoff(attempt: number): number {
   return BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 15000;
+}
+
+/** The page ends before we can be sure it reaches the last delivered call. */
+function mayHaveMissed(previous: string | undefined, older: string | undefined): boolean {
+  if (!older) return false;
+  const [epoch, seq] = previous?.split('-') ?? [];
+  const [pageEpoch, first] = older.split('-');
+  return epoch !== pageEpoch || Number(first) > Number(seq) + 1;
 }
 
 async function refusalMessage(response: Response): Promise<string> {
@@ -118,7 +128,7 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
       const lastId = { current: null as string | null };
       let attempt = 0;
 
-      const listen: Listen = async (connection, opened) => {
+      const listen = async (connection: AbortSignal): Promise<Outcome> => {
         connection.throwIfAborted();
         const token = getToken();
         const headers: Record<string, string> = { Accept: 'text/event-stream' };
@@ -151,7 +161,6 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
             return 'stop';
           }
           if (response.ok) {
-            opened();
             const result = await readStream(response, handlers, lastId, connection, token);
             if (result === 'denied') return 'stop';
           }
@@ -162,19 +171,69 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
         return connection.aborted ? 'yield' : 'retry';
       };
 
+      // On return from a hidden tab the calls we missed belong in the drawer,
+      // without playing them on the map or announcing them as new.
+      let history = false;
+      const readPage = async (connection: AbortSignal): Promise<Outcome> => {
+        const previous = lastId.current ?? options.from;
+        const page = (limit: number) => fetchTracePage({ ...options, signal: connection, limit });
+        let result = await page(history ? 1000 : 100);
+        connection.throwIfAborted();
+        // A burst can exceed a normal page. Read up to the drawer's full
+        // capacity before advancing the cursor past anything we could show.
+        if (!history && result.kind === 'page' && mayHaveMissed(previous, result.page.older)) {
+          result = await page(1000);
+          connection.throwIfAborted();
+        }
+        if (result.kind === 'denied') {
+          handlers.onDenied('unauthorized', result.token);
+          return 'stop';
+        }
+        if (result.kind === 'refused') {
+          handlers.onLost(result.message);
+          return 'stop';
+        }
+        if (result.kind !== 'page') return 'retry';
+        const { events, newest, older } = result.page;
+        const [epoch, seq] = previous?.split('-') ?? [];
+        const pageEpoch = newest?.split('-')[0];
+        const reset = previous !== undefined && newest !== undefined && pageEpoch !== epoch;
+        if (reset) handlers.onReset();
+        const after = reset ? 0 : Number(seq ?? 0);
+        if (mayHaveMissed(previous, older)) handlers.onGap();
+        if (!history) handlers.onOpen(true);
+        for (const event of events.reverse()) {
+          if (event.seq <= after) continue;
+          if (pageEpoch) event.cursor = `${pageEpoch}-${event.seq}`;
+          handlers.onEvent(event, history);
+        }
+        if (newest) lastId.current = newest;
+        attempt = 0;
+        return 'poll';
+      };
+
       const cancelled = () => signal.aborted;
       const run = async () => {
         while (!cancelled()) {
-          const result = await streamSlot(signal, listen);
+          const result = options.coordinateTabs
+            ? await streamSlot(signal, listen, readPage, history)
+            : await listen(signal);
           if (signal.aborted || result === 'stop') return;
-          if (result === 'yield') continue;
-          handlers.onLost();
+          if (result === 'yield') {
+            history = true;
+            continue;
+          }
+          if (result === 'poll') {
+            history = false;
+          } else {
+            handlers.onLost();
+          }
           try {
             await sleep(backoff(attempt), signal);
           } catch {
             return;
           }
-          attempt += 1;
+          if (result === 'retry') attempt += 1;
         }
       };
 

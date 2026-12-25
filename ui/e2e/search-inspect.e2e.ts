@@ -59,6 +59,16 @@ test.describe('Cmd+K, Search and the Inspector', () => {
       await main.getByLabel('Search notes, code and history').fill('Thursday afternoons');
       await expect(main.getByText(HANDBOOK.line).first()).toBeVisible();
     }
+    // A sixth stream would take the last connection. The other two tabs
+    // should say that they check for calls instead.
+    await expect
+      .poll(async () => {
+        const states = await Promise.all(
+          tabs.map((tab) => tab.locator('[data-trace-drawer]').textContent()),
+        );
+        return states.filter((text) => text?.includes('Checking every second')).length;
+      })
+      .toBe(2);
 
     // The extra tabs must still receive new calls, even when all stay visible
     // (as in headless Chromium and side-by-side windows).

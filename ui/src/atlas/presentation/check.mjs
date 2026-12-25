@@ -161,11 +161,16 @@ try {
   const released = page.waitForEvent('requestfailed', (request) => request === streams[0]);
   await hide(true);
   await released;
+  const missed = 'whilehidden';
+  assert(answered(await agent.call('search', { query: missed, scope: ['notes'] })));
   await expectStill('Simulated hidden tab');
   assert.equal(streams.length, 1);
   await hide(false);
   await expect.poll(() => streams.length).toBe(2);
   assert(streams[1].headers()['last-event-id']);
+  const drawer = page.locator('[data-trace-drawer]');
+  await expect(drawer).toContainText(missed);
+  await expect(drawer.locator('[aria-live="polite"]')).not.toContainText(missed);
   await expect(page.getByText('Illustration, not your graph')).toBeVisible();
   await page.keyboard.press('Escape');
   await settings.click();

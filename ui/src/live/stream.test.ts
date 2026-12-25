@@ -13,85 +13,153 @@ function sseBody(chunks: string[]): ReadableStream<Uint8Array> {
   });
 }
 
-/** A stream that stays open until the fetch is aborted. */
-function ongoingFetch() {
-  return vi.fn<typeof globalThis.fetch>((_, init) =>
-    Promise.resolve(
-      new Response(
-        new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(new TextEncoder().encode('id: ab-3\nevent: gap\ndata: {}\n\n'));
-            init?.signal?.addEventListener('abort', () => {
-              controller.close();
-            });
-          },
-        }),
-      ),
-    ),
-  );
+function tracePage(newest: string, seq: number) {
+  const event = {
+    seq,
+    t: '2026-12-21T14:02:11.000Z',
+    session: 's1',
+    tool: 'search',
+    ok: true,
+    ms: 8,
+  };
+  return new Response(JSON.stringify({ events: [event], newest }));
 }
 
 describe('the events stream', () => {
-  it('releases a hidden tab’s connection and resumes only while mounted and visible', async () => {
-    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  it('releases a hidden tab’s connection, catches up as history and resumes at the new cursor', async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     function show(state: DocumentVisibilityState) {
       visibility.mockReturnValue(state);
       document.dispatchEvent(new Event('visibilitychange'));
     }
-    const fetch = ongoingFetch();
-    const source = createEventStream({ fetch, from: 'ab-2', own: true });
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: (_name: string, _options: LockOptions, take: (lock: object) => Promise<unknown>) =>
+          take({}),
+      },
+    });
+    const fetch = vi.fn<typeof globalThis.fetch>((url, init) => {
+      if (typeof url === 'string' && url.startsWith('/api/trace')) {
+        return Promise.resolve(tracePage('ab-4', 4));
+      }
+      return Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('id: ab-3\nevent: gap\ndata: {}\n\n'));
+              init?.signal?.addEventListener('abort', () => {
+                controller.close();
+              });
+            },
+          }),
+        ),
+      );
+    });
     const controller = new AbortController();
     const onLost = vi.fn();
-    const onGap = vi.fn();
+    const onEvent = vi.fn();
     try {
-      source.start(
-        { onEvent: vi.fn(), onReset: vi.fn(), onGap, onOpen: vi.fn(), onLost, onDenied: vi.fn() },
+      createEventStream({ fetch, from: 'ab-2', own: true, coordinateTabs: true }).start(
+        { onEvent, onReset: vi.fn(), onGap: vi.fn(), onOpen: vi.fn(), onLost, onDenied: vi.fn() },
         controller.signal,
       );
-      expect(fetch).not.toHaveBeenCalled();
-      show('visible');
-      await vi.waitFor(() => expect(onGap).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(0);
       expect(fetch.mock.calls[0]?.[0]).toBe('/api/events?from=ab-2&own=1');
       show('hidden');
       expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetch).toHaveBeenCalledTimes(1);
       show('visible');
-      await vi.waitFor(() => expect(onGap).toHaveBeenCalledTimes(2));
-      expect(fetch.mock.calls[1]?.[0]).toBe('/api/events?own=1');
-      expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('Last-Event-ID')).toBe('ab-3');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ seq: 4 }), true);
+      expect(fetch.mock.calls[2]?.[0]).toBe('/api/events?own=1');
+      expect(new Headers(fetch.mock.calls[2]?.[1]?.headers).get('Last-Event-ID')).toBe('ab-4');
       show('hidden');
+      await vi.advanceTimersByTimeAsync(0);
       controller.abort();
       show('visible');
-      await new Promise((resolve) => window.setTimeout(resolve, 0));
-      expect(fetch).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(fetch).toHaveBeenCalledTimes(3);
       expect(onLost).not.toHaveBeenCalled();
     } finally {
       controller.abort();
       visibility.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
     }
   });
 
-  it('yields periodically without Web Locks, without reporting a lost stream', async () => {
+  it('uses finite trace pages without locks and switches to streaming without duplicate calls', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal('navigator', {});
-    const fetch = ongoingFetch();
+    const request = vi.fn().mockRejectedValue(new Error('locks unavailable'));
+    vi.stubGlobal('navigator', { locks: { request } });
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(tracePage('ab-3', 3))
+      .mockResolvedValueOnce(tracePage('ab-3', 3))
+      .mockResolvedValueOnce(tracePage('cd-1', 1))
+      .mockResolvedValueOnce(new Response('', { status: 401 }));
     const controller = new AbortController();
+    const onEvent = vi.fn();
+    const onReset = vi.fn();
+    const onDenied = vi.fn();
     const onLost = vi.fn();
     try {
-      createEventStream({ fetch }).start(
-        {
-          onEvent: vi.fn(),
-          onReset: vi.fn(),
-          onGap: vi.fn(),
-          onOpen: vi.fn(),
-          onLost,
-          onDenied: vi.fn(),
-        },
+      createEventStream({
+        fetch,
+        coordinateTabs: true,
+        from: 'ab-2',
+        getToken: () => 't',
+        own: true,
+      }).start(
+        { onEvent, onReset, onGap: vi.fn(), onOpen: vi.fn(), onLost, onDenied },
         controller.signal,
       );
-      await vi.advanceTimersByTimeAsync(6000);
-      expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-      expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('Last-Event-ID')).toBe('ab-3');
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(fetch.mock.calls[0]?.[0]).toBe('/api/trace?limit=100&own=1');
+      expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer t');
+      expect(onEvent).toHaveBeenCalledTimes(2);
+      expect(onReset).toHaveBeenCalledOnce();
+      request.mockImplementation(
+        (_name: string, _options: LockOptions, take: (lock: object) => Promise<unknown>) =>
+          take({}),
+      );
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(fetch.mock.calls[3]?.[0]).toBe('/api/events?own=1');
+      expect(new Headers(fetch.mock.calls[3]?.[1]?.headers).get('Last-Event-ID')).toBe('cd-1');
+      expect(onDenied).toHaveBeenCalledWith('unauthorized', 't');
       expect(onLost).not.toHaveBeenCalled();
+    } finally {
+      controller.abort();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('looks past a short page before declaring a gap in the trace', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('navigator', {});
+    const short = () =>
+      new Response(JSON.stringify({ events: [], newest: 'ab-150', older: 'ab-51' }));
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(short())
+      .mockResolvedValueOnce(tracePage('ab-150', 150));
+    const controller = new AbortController();
+    const onGap = vi.fn();
+    const onEvent = vi.fn();
+    try {
+      createEventStream({ fetch, coordinateTabs: true, from: 'ab-1' }).start(
+        { onEvent, onReset: vi.fn(), onGap, onOpen: vi.fn(), onLost: vi.fn(), onDenied: vi.fn() },
+        controller.signal,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetch.mock.calls[1]?.[0]).toBe('/api/trace?limit=1000');
+      expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ cursor: 'ab-150' }), false);
+      expect(onGap).not.toHaveBeenCalled();
     } finally {
       controller.abort();
       vi.unstubAllGlobals();

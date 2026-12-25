@@ -1,27 +1,21 @@
 // HTTP/1.1 browsers can share just six connections across all tabs of an origin.
-// Leave one for ordinary requests. Four visible pages can listen continuously,
-// and any others take turns on the fifth connection, resuming from their own
-// cursor each time. Only the lock names are shared, never credentials or events.
-const CONTINUOUS = 4;
-const TURN_MS = 2000;
+// Leave one for ordinary requests, even when several windows are visible.
+// Only lock names are shared, never credentials or events.
+const STREAMS = 5;
 
-type Outcome = 'retry' | 'stop' | 'yield';
-export type Listen = (signal: AbortSignal, opened: () => void) => Promise<Outcome>;
+export type Outcome = 'retry' | 'stop' | 'yield' | 'poll';
 
-/** Release the lock and the fetch together, including when hidden while waiting. */
-export async function streamSlot(signal: AbortSignal, listen: Listen): Promise<Outcome> {
+/** A visible tab either holds a lock for one fetch or reads a finite trace page. */
+export async function streamSlot(
+  signal: AbortSignal,
+  listen: (signal: AbortSignal) => Promise<Outcome>,
+  readPage: (signal: AbortSignal) => Promise<Outcome>,
+  history: boolean,
+): Promise<Outcome> {
   const turn = new AbortController();
   const stop = () => {
     turn.abort();
   };
-  let timer: number | undefined;
-  // Start the clock after the headers. Slow connections must get a chance
-  // to read, and a refused request must still report its reason.
-  const bounded = (ms: number) =>
-    listen(turn.signal, () => {
-      timer = window.setTimeout(stop, ms);
-    });
-
   signal.addEventListener('abort', stop);
   document.addEventListener('visibilitychange', stop);
   try {
@@ -37,31 +31,27 @@ export async function streamSlot(signal: AbortSignal, listen: Listen): Promise<O
       });
       return 'yield';
     }
-
+    if (history) return await readPage(turn.signal);
     try {
       if ('locks' in navigator) {
-        for (let i = 0; i < CONTINUOUS; i++) {
+        for (let i = 0; i < STREAMS; i++) {
           if (turn.signal.aborted) return 'yield';
           const result = await navigator.locks.request(
             `exograph-events-${i}`,
             { ifAvailable: true },
-            (lock) => (lock ? listen(turn.signal, () => undefined) : null),
+            (lock) => (lock ? listen(turn.signal) : null),
           );
           if (result !== null) return result;
         }
-        return await navigator.locks.request('exograph-events-turn', { signal: turn.signal }, () =>
-          bounded(TURN_MS),
-        );
       }
-    } catch (error) {
+    } catch {
+      // A browser can expose Web Locks but refuse a request.
       if (turn.signal.aborted) return 'yield';
-      if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
     }
-    // Web Locks need a secure context and can be disabled by browser settings.
-    // Without coordination every connection must yield periodically.
-    return await bounded(6000);
+    return await readPage(turn.signal);
+  } catch {
+    return turn.signal.aborted ? 'yield' : 'retry';
   } finally {
-    window.clearTimeout(timer);
     signal.removeEventListener('abort', stop);
     document.removeEventListener('visibilitychange', stop);
     stop();

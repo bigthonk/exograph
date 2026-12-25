@@ -197,6 +197,7 @@ export function TraceDrawer({
     : undefined;
   const connecting = trace.status === 'connecting' || trace.status === 'idle';
   const lost = trace.status === 'lost' || trace.status === 'denied';
+  const checking = trace.status === 'live' && trace.polling;
   // Every call seen, oldest first: an agent keeps its colour whichever session is shown,
   // and once its steps are pruned (spec 8.6).
   const [knownTones, setKnownTones] = useState<ReadonlyMap<string, AgentTone>>(() => new Map());
@@ -307,6 +308,11 @@ export function TraceDrawer({
             </div>
           </div>
           <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+            {checking ? (
+              <p className="text-sm text-fg-muted">
+                No live connection available. Checking for new calls every second.
+              </p>
+            ) : null}
             {connecting && trace.visible.length === 0 ? (
               <LoadingState label="Connecting to live activity" />
             ) : lost && trace.visible.length === 0 ? (
@@ -377,6 +383,7 @@ export function TraceDrawer({
             </span>
           ) : null}
           <span className="min-w-0 flex-1 truncate text-fg-muted">
+            {checking ? 'Checking every second · ' : null}
             {latest
               ? handleLine(latest)
               : connecting
