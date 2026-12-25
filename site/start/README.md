@@ -3,7 +3,8 @@
 Serve [the site](../README.md#preview) and open `/start/`, or open
 [index.html](index.html) directly. No JavaScript or build is needed. The route
 uses [noindex](../../scripts/discovery/README.md#add-a-page) until homepage
-integration. When linking it, remove that tag, regenerate the sitemap and
+integration. When linking it, add it to [Routes](../README.md#routes),
+remove that tag, regenerate the sitemap and
 list the CSS steps used here in the [design table](../design/README.md#who-uses-what).
 
 ## Reproduce the checks
@@ -37,8 +38,9 @@ or call a model. Keep the UI sign-in link private.
 
 These are target splits for a walkthrough, **not measured user times**. Prepare
 the UI candidate and a clean Claude Code setup beforehand. Record the build
-commit with `git rev-parse HEAD` in the checkout. Time installation
-or compilation separately. Use the sample only. No screen recording, account
+commit with `git rev-parse HEAD` in the checkout. Start the participant in a
+separate empty folder with `exo` set to the candidate’s absolute path.
+Time installation or compilation separately. Use the sample only. No screen recording, account
 details or transcripts are needed.
 
 | Target | Say or check |

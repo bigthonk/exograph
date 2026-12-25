@@ -12,6 +12,16 @@ let browser;
 before(async () => { browser = await chromium.launch(); });
 after(() => browser.close());
 
+async function checkFocus(control) {
+  const focused = await control.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return el.matches(':focus-visible') && style.outlineStyle === 'solid' &&
+      parseFloat(style.outlineWidth) >= 3 && box.top >= 0 && box.bottom <= innerHeight;
+  });
+  assert.ok(focused, await control.innerText());
+}
+
 for (const [width, colorScheme] of [[320, 'light'], [390, 'dark'], [1280, 'light']]) {
   test(`/start/ by keyboard at ${width}px in ${colorScheme} mode`, async t => {
     const context = await browser.newContext({
@@ -40,21 +50,17 @@ for (const [width, colorScheme] of [[320, 'light'], [390, 'dark'], [1280, 'light
 
     await page.keyboard.press('Tab');
     assert.equal(await page.locator(':focus').innerText(), 'Skip to content');
-    for (const link of await page.locator('header a').all()) {
+    const links = await page.locator('header a').all();
+    for (const link of links) {
       await page.keyboard.press('Tab');
-      assert.ok(await link.evaluate(el => el.matches(':focus-visible')));
+      await checkFocus(link);
     }
-    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+Tab');
+    for (let i = 0; i < links.length; i++) await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Enter');
     assert.equal(await page.locator(':focus').getAttribute('id'), 'main');
     for (const control of await page.locator('main a, main summary').all()) {
       await page.keyboard.press('Tab');
-      const focused = await control.evaluate(el => {
-        const box = el.getBoundingClientRect();
-        return document.activeElement === el && parseFloat(getComputedStyle(el).outlineWidth) >= 3 &&
-          box.top >= 0 && box.bottom <= innerHeight;
-      });
-      assert.ok(focused, await control.innerText());
+      await checkFocus(control);
       if (await control.evaluate(el => el.matches('summary'))) {
         await page.keyboard.press('Enter');
         assert.ok(await control.evaluate(el => el.parentElement.open));
