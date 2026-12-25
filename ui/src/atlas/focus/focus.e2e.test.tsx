@@ -221,6 +221,27 @@ describe('replaced lines on the map', () => {
     }
   });
 
+  it('gives the day also for a match the server sent no record of', async () => {
+    const { memory, user } = open('/atlas', [
+      { ...orchid, lines: [{ text: 'Monday' }, { text: 'Tuesday', from: '2999-01-14' }] },
+    ]);
+    const loc = (index: number) => ({
+      vault: 'org',
+      note: 'orchid.md',
+      checksum: 'x',
+      line_id: `orchid.md:${String(index)}`,
+    });
+    memory.extra = {
+      hits: [{ loc: loc(0), scope: 'notes', score: 1, text: ['Monday'], superseded_by: [loc(1)] }],
+    };
+    await user.type(await field(), 'Monday{Enter}');
+    await section(/^Matching notes/);
+    await user.click(row(/^Orchid/));
+    const lines = within(screen.getByRole('list', { name: 'Matching lines' }));
+    expect(lines.getByText('Will be replaced from 2999-01-14')).toBeVisible();
+    expect(lines.queryByText('superseded')).toBeNull();
+  });
+
   it('counts and links the replacement that holds, and not one still to come', async () => {
     const { user } = open('/atlas?q=Monday', [
       {

@@ -180,10 +180,9 @@ export interface ReplacementOn {
  * every replacement counts as started.
  *
  * A replacement counts from the day its line starts to hold: `startOf` gives it when the
- * caller knows that line (a line of the same note, say). Otherwise the line's own
- * `valid.to` tells, but only when the line has no `@effective` end of its own (its `raw`
- * text says), because then the server ends it where its first replacement starts. With
- * neither, it counts as started.
+ * caller knows that line (a line of the same note, say). Otherwise the end of `line`
+ * tells, unless that end may be its own (`firstReplacementStart`). With neither, it
+ * counts as started.
  */
 export function replacementsOn(
   line: ReplacedFields,
@@ -191,7 +190,7 @@ export function replacementsOn(
   known: KnownOfLine = {},
 ): ReplacementOn[] {
   const by = line.superseded_by ?? [];
-  const first = firstStart(line, known);
+  const first = firstReplacementStart(line, known.raw);
   return by.map((loc) => {
     const own = known.startOf?.(loc);
     return {
@@ -202,11 +201,19 @@ export function replacementsOn(
   });
 }
 
-/** Where the server ended `line` because its first replacement starts, if that is why. */
-function firstStart(line: ReplacedFields, { raw }: KnownOfLine): string | undefined {
-  const to = line.superseded_by?.length ? line.valid?.to : undefined;
-  if (to === undefined || raw === undefined) return undefined;
-  return parseLine(raw).effective?.to === undefined ? to : undefined;
+/**
+ * The end of `line` where the server set it because its first replacement starts then, and
+ * not one of the line's own (contract 4.2). The text tells which it is; without the text, an
+ * end that leaves the line no day cannot be its own.
+ */
+export function firstReplacementStart(
+  { valid, superseded_by }: ReplacedFields,
+  raw: string | undefined,
+): string | undefined {
+  if (!superseded_by?.length || valid?.to === undefined) return undefined;
+  const own =
+    raw === undefined ? valid.to > valid.from : parseLine(raw).effective?.to !== undefined;
+  return own ? undefined : valid.to;
 }
 
 /** What is not known to come later has started. */
@@ -225,7 +232,7 @@ export function replacedCount(
   known: KnownOfLine = {},
 ): number {
   const started = replacementsOn(line, date, known).filter((by) => by.started).length;
-  const first = firstStart(line, known);
+  const first = firstReplacementStart(line, known.raw);
   return started === 0 && first !== undefined && startedBy(first, date) ? 1 : started;
 }
 

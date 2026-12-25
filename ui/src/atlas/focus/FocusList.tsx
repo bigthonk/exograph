@@ -28,7 +28,6 @@ import {
 } from '../../provenance';
 import type { SearchState } from '../../search/grammar';
 import { markParts } from '../../search/highlight';
-import { asOfDay } from '../day';
 import { useNamesAmongAll, type RepositoryNames } from '../code/names';
 import type { Place } from './memory';
 import {
@@ -46,6 +45,8 @@ export interface FocusListProps {
   answer: FocusAnswer;
   state: SearchState;
   asOf: string | null;
+  /** The day of `asOf`; null for now. */
+  day: string | null;
   selected: string | null;
   growing: boolean;
   /** Back from a note: the row it was opened from takes the focus. */
@@ -65,10 +66,10 @@ const SECTIONS: ReadonlyArray<{ kind: NodeKind; title: string }> = [
 ];
 
 export function FocusList(props: FocusListProps) {
-  const { answer, asOf, selected, start, onPlace, returning } = props;
-  // The day the lines are marked for. Now, it moves on at midnight with the results open.
+  const { answer, selected, start, onPlace, returning } = props;
+  // Now, the day the lines are marked for moves on at midnight with the results open.
   useLocalDay();
-  const day = (asOf === null ? null : asOfDay(asOf)) ?? currentDay(answer.written);
+  const markDay = props.day ?? currentDay(answer.written);
   const box = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLButtonElement>(null);
   // Where the list was, before the row is looked for: it is then usually in view already.
@@ -152,7 +153,7 @@ export function FocusList(props: FocusListProps) {
                   }}
                   node={node}
                   names={names}
-                  day={day}
+                  markDay={markDay}
                   button={node.key === selected ? row : undefined}
                 />
               ))}
@@ -180,7 +181,7 @@ export function FocusList(props: FocusListProps) {
 function Row({
   node,
   names,
-  day,
+  markDay,
   button,
   answer,
   state,
@@ -193,7 +194,8 @@ function Row({
 }: FocusListProps & {
   node: FocusNode;
   names: RepositoryNames;
-  day: string;
+  /** The day the lines are marked for: `day`, or today for now. */
+  markDay: string;
   button: RefObject<HTMLButtonElement | null> | undefined;
   onFollow: (key: string) => void;
 }) {
@@ -251,7 +253,7 @@ function Row({
             <ul aria-label="Matching lines" className="flex flex-col gap-3">
               {node.lines.map((line, i) => (
                 <li key={line.id ?? i}>
-                  <Excerpt line={line} state={state} day={day} />
+                  <Excerpt line={line} state={state} day={markDay} />
                 </li>
               ))}
             </ul>
@@ -393,7 +395,7 @@ function Excerpt({ line, state, day }: { line: MatchLine; state: SearchState; da
           );
         })}
       </p>
-      {line.line || count > 0 ? (
+      {line.line || count > 0 || later ? (
         <span className="mt-1 flex flex-wrap items-center gap-2">
           {count > 0 ? line.cut ? <SupersededMark /> : <SupersededMark count={count} /> : null}
           {line.line ? (

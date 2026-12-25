@@ -5,6 +5,7 @@
 
 import type { Author, ObsLine, Provenance } from '../api/generated';
 import {
+  firstReplacementStart,
   identityName,
   isPerson,
   parseLine,
@@ -167,11 +168,8 @@ export function replacementStart(
 ): { day: string; latest: boolean } | undefined {
   const by = line.superseded_by ?? [];
   if (by.length === 0) return undefined;
-  const { from, to } = line.valid ?? {};
-  const ownEnd = raw !== undefined && parseLine(raw).effective?.to !== undefined;
-  if (to && !ownEnd && (raw !== undefined || (from && to <= from))) {
-    return { day: to, latest: false };
-  }
+  const first = firstReplacementStart(line, raw);
+  if (first) return { day: first, latest: false };
   const starts = by.flatMap((loc) => startOf?.(loc) ?? []).sort();
   return starts[0] ? { day: starts[0], latest: starts.length < by.length } : undefined;
 }

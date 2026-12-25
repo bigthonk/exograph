@@ -410,6 +410,9 @@ describe('replacedLater', () => {
     const cut = { ...line, valid: { from: '2026-12-01', to: '2026-12-20' } };
     const startOf = () => '2027-01-14';
     expect(replacedLater(cut, '2026-12-25', { raw, startOf })).toBeUndefined();
+    // Nor without the text, where the end leaves the line no day and so is not its own.
+    const never = { ...line, valid: { from: '2026-12-01', to: '2026-11-20' } };
+    expect(replacedLater(never, '2026-12-25', { startOf })).toBeUndefined();
   });
 
   it('is undefined once one of several has started', () => {
