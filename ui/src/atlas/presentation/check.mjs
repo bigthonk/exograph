@@ -133,7 +133,9 @@ try {
   await expect(button('Uncover')).toBeVisible();
   await button('Uncover').click();
   await expect(page.getByText('Illustration, not your graph')).toBeVisible();
+  await page.keyboard.press('Control+k');
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Command palette' })).toHaveCount(0);
   await expect(settings).toBeFocused();
   await page.waitForFunction(() => window.contexts.every((ctx) => ctx.state === 'closed'));
   await page.emulateMedia({ reducedMotion: 'reduce' });

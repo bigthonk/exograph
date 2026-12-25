@@ -89,6 +89,7 @@ export function AmbientDisplay({
   const uncover = useRef<HTMLButtonElement>(null);
   const [full, setFull] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [openedWithRing] = useState(() => ring !== null);
   const [controls, setControls] = useState(true);
   // Outside the app's frame (the example page) there is no provider, and the keys are on.
   const keyboard = useContext(KeyboardContext);
@@ -264,7 +265,14 @@ export function AmbientDisplay({
 
   const isPrivate = state.view === 'private';
   // Both, if there are both: an older refusal must not hide why the graph has gone.
-  const message = [state.ended && ENDED[state.ended], problem].filter(Boolean).join(' ');
+  const ringEnded = openedWithRing && !ring && !isPrivate && !state.ended;
+  const message = [
+    state.ended && ENDED[state.ended],
+    ringEnded && 'The size ring ended because the selection or connection changed.',
+    problem,
+  ]
+    .filter(Boolean)
+    .join(' ');
   if (!isPrivate && problem === NO_SOUND) setProblem(null);
   return createPortal(
     <div

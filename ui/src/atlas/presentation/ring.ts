@@ -29,6 +29,7 @@ export function confirmedRing(
   const vault = snapshot.vaults.get(focusedVault);
   if (
     vault?.status !== 'ready' ||
+    snapshot.overview.vaults.find(({ id }) => id === focusedVault)?.notes !== vault.total ||
     vault.refreshing ||
     vault.asOf !== null ||
     vault.partial ||

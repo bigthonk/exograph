@@ -25,6 +25,9 @@ it('releases the same synthetic ring regardless of inaccessible notes and fails 
   expect(
     confirmedRing({ ...view, snapshot: { ...snapshot, asOf: '2026-10-01' } }, session),
   ).toBeNull();
+  if (!snapshot.overview) throw new Error('Missing overview');
+  const overview = { ...snapshot.overview, vaults: [{ id: 'org', notes: 61 }] };
+  expect(confirmedRing({ ...view, snapshot: { ...snapshot, overview } }, session)).toBeNull();
   const vault = snapshot.vaults.get('org');
   if (!vault) throw new Error('Missing vault');
   for (const change of [

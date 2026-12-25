@@ -64,7 +64,12 @@ export function Presentation(props: Props) {
     muted: false,
   });
   const [audio] = useState(() => graphAudio({ ...preferences }));
-  const loading = props.snapshot.status === 'loading' || props.snapshot.pendingAsOf !== undefined;
+  const loading =
+    props.snapshot.status === 'loading' ||
+    props.snapshot.pendingAsOf !== undefined ||
+    (!props.hasNotes &&
+      props.focusedVault !== null &&
+      props.snapshot.vaults.get(props.focusedVault)?.status === 'loading');
   const historical = props.snapshot.asOf !== null;
   const available =
     props.mapOpen && props.hasNotes && !loading && !historical && status !== 'denied';

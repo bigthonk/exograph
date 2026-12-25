@@ -135,6 +135,7 @@ it('offers a static public band only for a confirmed current selection', async (
   act(() => feed.onOpen());
   expect(display).toHaveTextContent('Illustration, not your graph');
   expect(display).not.toHaveTextContent('50–199');
+  expect(within(display).getByRole('status')).toHaveTextContent('The size ring ended');
 });
 
 it('rejects synthetic sound clicks on both surfaces', async () => {
@@ -258,7 +259,7 @@ it('tears down pending sound even when a denied older token leaves Atlas open', 
   const teardown = vi.fn();
   vi.spyOn(palette, 'createGraphSound').mockReturnValue({
     play: vi.fn(),
-    unlock: vi.fn().mockResolvedValue(true),
+    unlock: vi.fn(() => new Promise<boolean>(() => {})),
     teardown,
     configure: vi.fn(),
     stop: vi.fn(),
@@ -304,4 +305,17 @@ it('explains initial loading without asking the viewer to change the date', asyn
   expect(button('Atlas sound')).toBeDisabled();
   expect(screen.getByText(/Wait for Atlas to load/)).toBeVisible();
   expect(screen.queryByText(/Return to Now/)).toBeNull();
+});
+
+it('explains a slow vault listing even when the overview is already loaded', async () => {
+  const client = graphClient({
+    answer: (query) => (query.vault ? new Promise(() => {}) : answerFromWorld(world, query)),
+    session: { ...SESSION, vaults: { read: ['team/orchard'], write: [] } },
+  });
+  renderApp(client, '/atlas?vault=team%2Forchard');
+  const user = userEvent.setup();
+  await waitFor(() => expect(client.graphCalls.some((query) => query.vault)).toBe(true));
+  await user.click(button('Display and sound'));
+  expect(button('Atlas sound')).toBeDisabled();
+  expect(screen.getByText(/Wait for Atlas to load/)).toBeVisible();
 });
