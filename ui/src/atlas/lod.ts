@@ -95,7 +95,7 @@ export interface FramePlan {
   folders: Array<{ region: FolderRegion; label: Label | null }>;
   discs: PlacedNote[];
   edges: SceneEdge[];
-  outside?: { sources: number; links: number };
+  outside?: { sources: number; links: number; title: string | null };
   edgeLabels: Array<Label & { leader?: { x: number; y: number } }>;
   titles: Array<{ note: PlacedNote; label: Label }>;
   /** Notes that carry citation and code glyphs. */
@@ -461,14 +461,17 @@ export function planFrame(
     const here = (p: { x: number; y: number }) =>
       p.x >= view.minX && p.x <= view.maxX && p.y >= view.minY && p.y <= view.maxY;
     const pivot = state.hovered ?? state.selected;
+    let title: string | null = null;
     const sources = new Set<string>(),
       links = new Set<string>();
     plan.edges = plan.edges.filter((edge) => {
       const dest = edgeEnd(edge);
       if (!dest || (here(edge.from) && here(dest))) return true;
       if (pivot && (edge.from.key === pivot || edge.toNote?.key === pivot)) {
-        if (edge.toShelf) sources.add(JSON.stringify([edge.toShelf.vault, edge.toShelf.path]));
-        else
+        if (edge.toShelf) {
+          title = edge.toShelf.title;
+          sources.add(JSON.stringify([edge.toShelf.vault, edge.toShelf.path]));
+        } else
           links.add(
             edge.from.key === pivot
               ? (edge.toNote?.key ?? edge.toReef?.repo ?? edge.kind)
@@ -477,7 +480,8 @@ export function planFrame(
       }
       return false;
     });
-    if (sources.size || links.size) plan.outside = { sources: sources.size, links: links.size };
+    if (sources.size || links.size)
+      plan.outside = { sources: sources.size, links: links.size, title };
   }
   // Titles: the selection always; at 0.35 small folders; from 0.7 every disc with room,
   // which means clear of other names and of other discs.

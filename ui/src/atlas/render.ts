@@ -327,6 +327,21 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
+  // Separate access scopes only on the multi-vault map.
+  if (!plan.groups.length && input.kinds.size > 1) {
+    ctx.save();
+    ctx.fillStyle = '#f8f8f8';
+    ctx.strokeStyle = '#c7c7c7';
+    ctx.lineWidth = 0.85 / zoom;
+    for (const { island, muted } of plan.islands) {
+      ctx.globalAlpha = muted ? 0.35 : 1;
+      const path = coastPath(island);
+      ctx.fill(path);
+      ctx.stroke(path);
+    }
+    ctx.restore();
+  }
+
   // At low magnification show the actual membership and known cross-links
   // without changing the positions of the notes when their labels appear.
   const groupsByPath = new Map(
@@ -857,7 +872,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   }
   for (const label of plan.edgeLabels) drawLabel(ctx, label, `500 12px ${sans}`, p.fg, p.land);
   if (plan.outside && pivot) {
-    const { sources, links } = plan.outside;
+    const { sources, links, title } = plan.outside;
     const message =
       [
         sources ? String(sources) + ' source' + (sources === 1 ? '' : 's') : '',
@@ -866,7 +881,11 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
         .filter(Boolean)
         .join(' · ') + ' outside view';
     ctx.font = '12px ' + sans;
-    const w = ctx.measureText(message).width + 22;
+    const citation =
+      sources === 1 && !links && title && ctx.measureText(title).width < viewport.width - 65
+        ? title
+        : null;
+    const w = ctx.measureText(citation ?? message).width + (citation ? 40 : 22);
     ctx.fillStyle = '#fff';
     ctx.strokeStyle = '#ddd';
     ctx.lineWidth = 1;
@@ -875,6 +894,9 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#222';
-    ctx.fillText(message, 10 + w / 2, 24);
+    if (citation) {
+      ctx.fillText('↗', 24, 24);
+      ctx.fillText(citation, 19 + w / 2, 24);
+    } else ctx.fillText(message, 10 + w / 2, 24);
   }
 }
