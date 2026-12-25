@@ -185,9 +185,7 @@ export class SyntheticServer implements HistorySource {
   private graph({ vault = '', folder, as_of: day, cursor }: GraphQuery): Graph {
     const all = [...this.notesOf(vault)].sort((a, b) => (a.path < b.path ? -1 : 1));
     const notes = all.filter((n) => folder === undefined || n.path.startsWith(`${folder}/`));
-    const [version, offset] = (cursor ?? `${String(this.version)}:0`).split(':').map(Number);
-    if (version !== this.version) throw new ApiError(410, 'cursor_expired', 'expired');
-    const start = offset ?? 0;
+    const start = this.startOfPage(cursor);
     const page = notes.slice(start, start + this.pageNotes);
     const counts = (note: SyntheticNote) =>
       note.lines.filter((l) => day === undefined || this.applies(vault, note.path, l, day));
@@ -336,7 +334,7 @@ export class SyntheticServer implements HistorySource {
     };
   }
 
-  private links({ vault = '', note: path = '' }: LinksArgs): LinksResult {
+  private links({ vault = '', note: path = '', limit = 50, cursor }: LinksArgs): LinksResult {
     const note = this.noteAt(vault, path);
     const linkOf = (link: SyntheticLink, id?: string): Link => ({
       kind: link.repo === undefined ? 'relation' : 'anchor',
@@ -353,9 +351,20 @@ export class SyntheticServer implements HistorySource {
       ...(note.relations ?? []).map((link) => linkOf(link)),
     ];
     // As in the graph, a link into a vault that the viewer may not read is not told.
+    const told = edges.filter(({ to }) => !('vault' in to && this.closed.has(to.vault)));
+    const start = this.startOfPage(cursor);
+    const end = start + limit;
+    const more = end < told.length;
     return {
-      more: false,
-      edges: edges.filter(({ to }) => !('vault' in to && this.closed.has(to.vault))),
+      more,
+      edges: told.slice(start, end),
+      ...(more ? { cursor: `${String(this.version)}:${String(end)}` } : {}),
     };
+  }
+
+  private startOfPage(cursor: string | undefined): number {
+    const [version, offset] = (cursor ?? `${String(this.version)}:0`).split(':').map(Number);
+    if (version !== this.version) throw new ApiError(410, 'cursor_expired', 'expired');
+    return offset ?? 0;
   }
 }

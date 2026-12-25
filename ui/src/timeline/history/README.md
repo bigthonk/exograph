@@ -88,13 +88,15 @@ proves nothing about when the vault first held the line
 - At most `maxRequests` in all and four at a time. After a 429 or a 503 nothing more is
   asked, and a load before `retryAfter` has passed sends nothing. A 401 rejects the load.
 - A vault that the session does not list is not asked for. When a vault stops being
-  readable during a load, everything of it leaves every frame, with the links into it, and
-  the days are chosen again without its days of change. A frame shows no link into a vault
+  readable during a load, everything of it leaves every frame, with the links into it. By
+  date of effect only the ends of the range are shown then, since the other days were
+  chosen with its dates too: load again for the rest. `requests.sent` counts what was really
+  asked, that vault included. A frame shows no link into a vault
   that it says nothing of.
 - The reader keeps what its last load read, in memory and for a minute. The next load lists
   the scope again first, and uses what was kept only if the scope and every listing are the
-  same. Nothing is kept when a vault closed or changed on the way, or when a listing was
-  `cut`.
+  same. Nothing is kept when a vault closed or changed on the way, or when the listing at
+  the start was `cut`; nor is a day whose own listing was.
 - So a second load soon after costs less, and by stamp it goes on from the notes that the
   first one read. A note that alone takes more requests than the ceiling is never read. By
   date of effect, asking again need not give more frames: raise `maxRequests` for that.

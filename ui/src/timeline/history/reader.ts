@@ -173,7 +173,10 @@ export class HistoryReader {
         ),
       ),
       places: placesOf(open, request.world),
-      changes: { days: changes.length, known: histories.every((h) => h.changesKnown) },
+      changes: {
+        days: changes.length,
+        known: histories.every((h) => h.changesKnown) && (time === 'effective' || to <= today),
+      },
       requests: { sent: requests.sent, max: maxRequests },
       ...(requests.retryAfter === undefined ? {} : { retryAfter: requests.retryAfter }),
     };
@@ -215,14 +218,20 @@ export class HistoryReader {
       const open = loading.flatMap(({ part, now }) =>
         isListing(now) && !closed.has(part) ? [{ part, now, before: undatedDay(now, from) }] : [],
       );
-      const ticks = open.flatMap(({ now }) => now.ticks);
-      const missing = (days: readonly string[]) =>
-        open.flatMap((o) =>
-          // Those that a comparison needs first, should the requests run out.
-          [...new Set([o.before, days[0] ?? to, days.at(-1) ?? to, ...days])]
-            .filter((day) => !answers.has(dayKey(o.part, day)))
-            .map((day) => ({ ...o, day })),
+      // Once a vault closed on the way, only the ends of the range: they were asked for first,
+      // whatever the vault held, and how far the requests go for other days would tell of
+      // its days of change. The next load finds it closed from the start.
+      const ticks = closed.size > 0 ? [] : open.flatMap(({ now }) => now.ticks);
+      const missing = (days: readonly string[]) => {
+        // Those that a comparison needs first, should the requests run out.
+        const ends = [days.at(-1) ?? to, days[0] ?? to];
+        const inOrder = open.map((o) =>
+          [...new Set([...ends, o.before, ...days])].map((day) => ({ ...o, day })),
         );
+        return Array.from({ length: days.length + 1 }, (_, i) => i)
+          .flatMap((i) => inOrder.flatMap((all) => all[i] ?? []))
+          .filter(({ part, day }) => !answers.has(dayKey(part, day)));
+      };
       const costOf = (days: readonly string[]) =>
         missing(days).reduce((sum, { now }) => sum + now.pages, 0);
       // No more days than there are to show, or than could be asked for or are there.
@@ -242,8 +251,7 @@ export class HistoryReader {
           return !isListing(listed) && listed.none === 'access' ? [part] : [];
         }),
       );
-      // A vault closed on the way. What was read of it goes, and the days are chosen again
-      // without its own: which days those were is not for this viewer either.
+      // A vault closed on the way. What was read of it goes, and the days are chosen again.
       if (closing.some((parts) => parts.length > 0)) {
         for (const part of closing.flat()) closed.add(part);
         continue;

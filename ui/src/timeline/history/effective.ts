@@ -8,9 +8,9 @@
 // answer holds, no date put there. Both go to `undatedEdges`.
 
 import { noteKey } from '../../atlas/layout';
-import { edgeId, noneOf, type Link, type PartFrame, type PartHistory } from './frame';
+import { edgeId, noneOf, stateOf, type Link, type PartFrame, type PartHistory } from './frame';
 import { add, isListing, listsAll, type Listed, type Listing, type Part } from './listing';
-import type { Absence, Gap, HistoryNode } from './types';
+import type { Absence, Gap, HistoryNode, VaultCoverage } from './types';
 
 /**
  * The history of `part` from its listings as of each day. `now` is the one at the start of
@@ -24,10 +24,18 @@ export function effectiveOf(
   answer: (day: string) => Listed | undefined,
 ): PartHistory {
   const probe = answer(before);
+  const start: Start = {
+    now,
+    notes: new Set(now.notes.map((note) => note.path)),
+    links: new Set(now.edges.map(edgeId)),
+    ticks: new Set(now.ticks),
+  };
   const frames = new Map(
-    [before, ...days].map((day) => [day, effectiveFrame(part, day, now, answer(day), probe)]),
+    [before, ...days].map((day) => [day, effectiveFrame(part, day, start, answer(day), probe)]),
   );
   const steady = [...frames.values()].every((f) => !f.coverage.gaps.includes('changed'));
+  // Then the frames are of two versions of the vault, and each says so.
+  if (!steady) for (const { coverage } of frames.values()) markChanged(coverage);
   return {
     changes: now.ticks,
     changesKnown: steady && !now.gaps.includes('cut'),
@@ -36,14 +44,38 @@ export function effectiveOf(
   };
 }
 
+/** The listing at the start, and what is in it. */
+interface Start {
+  now: Listing;
+  notes: ReadonlySet<string>;
+  links: ReadonlySet<string>;
+  ticks: ReadonlySet<string>;
+}
+
+function markChanged(coverage: VaultCoverage) {
+  if (coverage.state === 'none' || coverage.gaps.includes('changed')) return;
+  coverage.gaps = [...coverage.gaps, 'changed'];
+  coverage.state = 'part';
+}
+
+/** Whether a later listing has a date or a link that the one at the start has not. */
+function isNewer({ now, notes, links, ticks }: Start, then: Listing): boolean {
+  if (now.gaps.includes('cut')) return false;
+  return (
+    then.ticks.some((tick) => !ticks.has(tick)) ||
+    then.edges.some((edge) => notes.has(edge.from.note) && !links.has(edgeId(edge)))
+  );
+}
+
 /** `then` is the listing as of the day, `probe` the one with only undated links. */
 function effectiveFrame(
   part: Part,
   day: string,
-  now: Listing,
+  start: Start,
   then: Listed | undefined,
   probe: Listed | undefined,
 ): PartFrame {
+  const { now } = start;
   if (!isListing(then)) return noneOf(part, then?.none ?? 'budget', now.total, 'effective');
   const listed = new Map(then.notes.map((note) => [note.path, note]));
   const gaps: Gap[] = [];
@@ -76,7 +108,11 @@ function effectiveFrame(
   // Notes that were not there at the start of the load are in no frame of it.
   const arrived = listsAll(now) ? [...listed.values()] : [];
   for (const note of arrived) absent.set(noteKey(note.vault, note.path), 'changed');
-  if (arrived.length > 0 || reasons.some((why) => why === 'removed' || why === 'changed')) {
+  if (
+    arrived.length > 0 ||
+    reasons.some((why) => why === 'removed' || why === 'changed') ||
+    isNewer(start, then)
+  ) {
     add(gaps, 'changed');
   }
   const links = then.edges.map((edge): Link => {
@@ -84,15 +120,16 @@ function effectiveFrame(
     return { edge, dated };
   });
   const known: readonly Absence[] = ['no-evidence', 'removed'];
+  const answered = nodes.length + reasons.filter((why) => known.includes(why)).length;
   return {
     coverage: {
       vault: part.vault,
       folder: part.folder,
-      state: gaps.length === 0 ? 'whole' : 'part',
+      state: stateOf(gaps, answered, now.notes.length),
       gaps,
       total: now.total,
       listed: now.notes.length,
-      answered: nodes.length + reasons.filter((why) => known.includes(why)).length,
+      answered,
       unplacedLines: null,
     },
     nodes,
@@ -100,7 +137,7 @@ function effectiveFrame(
     // An end of effect after the day is on record today, and says nothing of the day.
     // One that the listing at the start does not have is of a line written since.
     sourceDates: then.ticks.filter(
-      (tick) => tick <= day && (now.gaps.includes('cut') || now.ticks.includes(tick)),
+      (tick) => tick <= day && (now.gaps.includes('cut') || start.ticks.has(tick)),
     ),
     absent,
     linksUnread: new Map(then.gaps.includes('cut') ? nodes.map((n) => [n.id, 'cut']) : []),

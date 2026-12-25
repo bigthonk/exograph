@@ -129,9 +129,8 @@ describe.skipIf(BIN === '')('against a real server', () => {
           return client.call(route, args, options);
         },
       };
-      const real = await new HistoryReader(recording, await client.session(), { today }).load(
-        request,
-      );
+      const reader = new HistoryReader(recording, await client.session(), { today });
+      const real = await reader.load(request);
       const synthetic = new SyntheticServer(withRealIds(HARBOR_VAULTS));
       const invented = await readerFor(synthetic, [HARBOR]).load(request);
       // Whole: every note, link, id, date, count, place and gap.
@@ -139,6 +138,10 @@ describe.skipIf(BIN === '')('against a real server', () => {
       expect(real.frames.length).toBeGreaterThan(4);
       const sorted = (all) => all.map((call) => JSON.stringify(call)).sort();
       expect(sorted(calls)).toEqual(sorted(synthetic.calls));
+      // Nothing changed, so a second load takes the listing alone.
+      const again = await reader.load(request);
+      expect(again.frames).toEqual(real.frames);
+      expect(again.requests.sent).toBe(1);
     },
   );
 

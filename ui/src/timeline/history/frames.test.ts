@@ -243,7 +243,8 @@ describe('later evidence never appears early', () => {
   });
 
   it('says nothing of a day to come, by stamp', async () => {
-    const { frames } = await harbor('knowledge', '2026-03-01');
+    const { frames, changes } = await harbor('knowledge', '2026-03-01');
+    expect(changes).toEqual({ days: 2, known: false });
     expect(frames.map((f) => [f.day, f.state])).toEqual([
       ['2026-01-01', 'whole'],
       ['2026-02-02', 'whole'],
@@ -335,6 +336,21 @@ describe('lines that cannot be placed', () => {
     expect(last.edges.map((e) => e.since)).toEqual(['2026-02-02']);
     expect(last.nodes[0]?.stamps).toEqual(['2026-02-02', '2026-02']);
     expect(last.sourceDates).toEqual(['2026-02-02', '2026-02']);
+  });
+
+  it('keeps an end that the line gives itself, though a replacement starts before it', async () => {
+    const effective = { from: '2026-01-01', to: '2026-07-01' };
+    const lines = [
+      { id: 'x', written: '2026-01-01', date: '2026-01-01', effective },
+      { id: 'y', written: '2026-03-10', date: '2026-02-01', supersedes: 'a.md#x' },
+    ];
+    const { frames } = await load(lines, '2026-01-05', '2026-12-31');
+    expect(frames.map((f) => [f.day, f.nodes[0]?.applyingIds])).toEqual([
+      ['2026-01-05', ['x']],
+      ['2026-03-10', ['x', 'y']],
+      ['2026-07-01', ['y']],
+      ['2026-12-31', ['y']],
+    ]);
   });
 
   it('knows the day on which a line ends by itself', async () => {

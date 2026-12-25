@@ -104,6 +104,20 @@ describe('comparing two frames', () => {
   });
 });
 
+describe('a link into a vault that no frame is about', () => {
+  it('is not said to have ended when it is no longer listed', async () => {
+    const links = [{ note: 'sources/s.md', vault: 'ops' }, { note: 'sources/own.md' }];
+    const line = { id: 'a', written: '2026-02-01', date: '2026-02-01', links };
+    const plain = { ...line, links: [] };
+    const other = on(await load({ eng: [{ path: 'a.md', lines: [plain] }] }), YEAR.to);
+    const server = new SyntheticServer({ eng: [{ path: 'a.md', lines: [line] }], ops: [] });
+    const { frames } = await readerFor(server, ['eng']).load(ENG);
+    const { edges } = compareFrames(on(frames, YEAR.to), other);
+    expect(edges.unknown).toMatchObject([{ side: 'after', why: 'scope' }]);
+    expect(linksOf(edges.ended)).toEqual(['a citation own']);
+  });
+});
+
 describe('the example', () => {
   it('says each frame in a line, and what it does not know', async () => {
     const request: HistoryRequest = { scope: { vaults: [HARBOR] }, ...YEAR, time: 'knowledge' };

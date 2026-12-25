@@ -7,7 +7,7 @@ import { isSource } from '../../provenance';
 import { covers, farEnd } from './frame';
 import type { Absence, Gap, HistoryEdge, HistoryFrame, HistoryNode } from './types';
 
-/** `scope`: the other frame is not about that note. `undated`: nothing dates the link there. */
+/** `scope`: the other frame is not about that note, or not about the vault a link goes to. `undated`: nothing dates the link there. */
 export type Doubt = Gap | 'unplaced' | 'scope' | 'undated';
 
 export interface Unknown {
@@ -122,12 +122,14 @@ function edgeFate(edge: HistoryEdge, side: Side): Fate {
   const { from, to } = edge;
   const near = noteKey(from.vault, from.note);
   if (!side.shown.has(near)) return noteFate(from.vault, from.note, side);
-  // A frame shows no link into a vault it says nothing of, to a source neither.
-  const silent = side.frame.coverage.find(
-    (c) => c.state === 'none' && c.vault === (to.vault ?? from.vault),
-  );
-  if (to.note !== undefined && silent) return silent.gaps[0] ?? 'failed';
   if (side.undated.has(edge.id)) return 'undated';
+  if (to.note !== undefined && to.vault !== undefined && to.vault !== from.vault) {
+    // The server leaves out a link into a vault that closed, and a frame one into a vault it
+    // says nothing of. So only a frame about that vault can tell that the link ended.
+    const about = side.frame.coverage.find((c) => c.vault === to.vault);
+    if (!about) return 'scope';
+    if (about.state === 'none') return about.gaps[0] ?? 'failed';
+  }
   const isNote = to.note !== undefined && !isSource(to.note) && !edge.outside;
   if (isNote && !side.shown.has(farEnd(edge))) {
     return noteFate(to.vault ?? from.vault, to.note ?? '', side);

@@ -68,6 +68,12 @@ export function noneOf(part: Part, gap: Gap, total: number | null, time: TimeMea
   };
 }
 
+/** `answered` of the `listed` notes have an answer. */
+export function stateOf(gaps: readonly Gap[], answered: number, listed: number) {
+  if (gaps.length === 0) return 'whole';
+  return answered === 0 && listed > 0 ? 'none' : 'part';
+}
+
 /** The far end of a link: its note's id, or the repository. */
 export function farEnd({ from, to }: GraphEdge): string {
   return to.note === undefined ? (to.repo ?? '') : noteKey(to.vault ?? from.vault, to.note);
@@ -77,6 +83,11 @@ export function farEnd({ from, to }: GraphEdge): string {
 export function edgeId(edge: GraphEdge): string {
   const from = noteKey(edge.from.vault, edge.from.note);
   return JSON.stringify([edge.kind, edge.name ?? '', from, farEnd(edge)]);
+}
+
+/** A line about another line of its own note: no link between notes. */
+export function isOwn(edge: GraphEdge): boolean {
+  return farEnd(edge) === noteKey(edge.from.vault, edge.from.note);
 }
 
 /** Whether a note is one of the scope's. */
@@ -105,8 +116,7 @@ export function buildFrame(
     const far = farEnd(edge);
     if (note !== undefined && silent.has(vault)) continue;
     if (!shown.has(noteKey(edge.from.vault, edge.from.note))) continue;
-    // A line about another line of its own note is no link between notes.
-    if (far === noteKey(edge.from.vault, edge.from.note)) continue;
+    if (isOwn(edge)) continue;
     const toNote = note !== undefined && !isSource(note);
     const outside = toNote && !scope.some((part) => covers(part, vault, note));
     if (toNote && !outside && !shown.has(far)) continue;

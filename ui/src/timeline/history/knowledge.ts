@@ -10,7 +10,16 @@ import { noteKey } from '../../atlas/layout';
 import { parseLine, rawLine } from '../../provenance';
 import { span, stampedBy, type Side } from '../model';
 import { dayBefore } from './days';
-import { noneOf, type Link, type PartFrame, type PartHistory, byStamp } from './frame';
+import {
+  noneOf,
+  stateOf,
+  type Link,
+  type PartFrame,
+  type PartHistory,
+  byStamp,
+  edgeId,
+  isOwn,
+} from './frame';
 import { add, listsAll, type HistorySource, type Listing, type Part } from './listing';
 import { MAX_IN_FLIGHT, type Requests } from './requests';
 import type { Absence, Gap, HistoryNode } from './types';
@@ -269,12 +278,14 @@ function endUntold(side: Side, find: Find): boolean {
 
 /**
  * Whether a line applies on `day` by what is stamped by that day. An end of the line's own
- * holds; one that a replacement set holds only when that replacement is stamped by the day.
+ * holds, whatever replaced it; one that a replacement set holds only when that replacement is stamped by the day.
  */
 function standingOn(side: Side, day: string, find: Find): Standing {
   const { valid } = side.line;
   if (!valid || day < valid.from) return 'does-not';
-  if (valid.to !== undefined && day >= valid.to && endsItself(side) === true) return 'does-not';
+  if (valid.to !== undefined && endsItself(side) === true) {
+    return day < valid.to ? 'applies' : 'does-not';
+  }
   let unclear = endUntold(side, find);
   for (const { later, start } of replacementsOf(side, find)) {
     if (start > day) continue;
@@ -320,6 +331,7 @@ export function knowledgeOf(part: Part, now: Listing, corpus: Corpus, today: str
     loc.vault === part.vault && loc.line_id !== undefined
       ? byLine.get(`${loc.note}\n${loc.line_id}`)
       : undefined;
+  const linked = new Set(now.edges.map(edgeId));
   const gaps: Gap[] = [];
   add(gaps, ...now.gaps.filter((gap) => gap !== 'cut'));
   for (const why of corpus.unread.values()) {
@@ -337,7 +349,13 @@ export function knowledgeOf(part: Part, now: Listing, corpus: Corpus, today: str
   return {
     changes: [...changes],
     changesKnown: placed && listsAll(now) && corpus.unread.size === 0,
-    steady: !gaps.includes('changed'),
+    // A link that the listing does not have was written since. Were it kept, and the vault at
+    // its far end to close, no later listing would tell.
+    steady:
+      !gaps.includes('changed') &&
+      [...corpus.records.values()].every(({ links }) =>
+        links.every(({ edge }) => isOwn(edge) || linked.has(edgeId(edge))),
+      ),
     frame: (day) =>
       day > today
         ? noneOf(part, 'future', now.total, 'knowledge')
@@ -398,7 +416,7 @@ function frameBy(
     coverage: {
       vault: part.vault,
       folder: part.folder,
-      state: gaps.length === 0 ? 'whole' : 'part',
+      state: stateOf(gaps, answered, now.notes.length),
       gaps,
       total: now.total,
       listed: now.notes.length,

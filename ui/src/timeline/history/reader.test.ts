@@ -9,7 +9,7 @@ import { compareFrames } from './compare';
 import { sampleDays, skippedBefore } from './days';
 import { HistoryReader } from './reader';
 import { daysFrom, linksOf, notesOf, on, readerFor, textOf, YEAR } from './testing';
-import { SyntheticServer, type SyntheticNote } from './synthetic';
+import { SyntheticServer, type SyntheticLink, type SyntheticNote } from './synthetic';
 import type { HistoryRequest } from './types';
 
 afterEach(() => {
@@ -295,18 +295,37 @@ describe('what a reader keeps', () => {
     expect(server.calls.length - sent).toBeGreaterThan(1);
   });
 
-  it('holds no link into a vault that closed since, when the listing lacks links', async () => {
-    const links = [{ note: 'sources/private.md', vault: 'ops' }];
-    const line = { id: 'a', written: '2026-02-02', date: '2026-02-02', links };
-    const server = new SyntheticServer({ eng: [{ path: 'a.md', lines: [line] }], ops: [] });
-    server.rewrite = (graph) => ({ ...graph, edges: [], cut: true });
+  it.each(TIMES)(
+    'holds no link into a vault that closed since, when the listing lacks links, by %s',
+    async (time) => {
+      const links = [{ note: 'sources/private.md', vault: 'ops' }];
+      const line = { id: 'a', written: '2026-02-02', date: '2026-02-02', links };
+      const server = new SyntheticServer({ eng: [{ path: 'a.md', lines: [line] }], ops: [] });
+      // The listing at the start does not fit; that of a day does.
+      server.rewrite = (graph, query) => (query.as_of ? graph : { ...graph, edges: [], cut: true });
+      const reader = readerFor(server, ['eng', 'ops']);
+      const before = await reader.load({ ...request, time });
+      expect(textOf(before)).toContain('private');
+      server.closed.add('ops');
+      expect(textOf(await reader.load({ ...request, time }))).not.toContain('private');
+    },
+  );
+
+  it.each(TIMES)('holds no link that was written since its listing, by %s', async (time) => {
+    const line = { id: 'a', written: '2026-02-02', date: '2026-02-02' };
+    const known = { note: 'sources/s.md' };
+    const eng = (...links: SyntheticLink[]) => [{ path: 'a.md', lines: [{ ...line, links }] }];
+    const server = new SyntheticServer({ eng: eng(known), ops: [] });
+    once(server, 2, () => {
+      server.edit({ eng: eng(known, { note: 'sources/private.md', vault: 'ops' }), ops: [] });
+    });
     const reader = readerFor(server, ['eng', 'ops']);
-    const alone: HistoryRequest = { ...request, time: 'knowledge' };
-    expect(linksOf(on((await reader.load(alone)).frames, '2026-12-31').edges)).toEqual([
-      'a citation private',
-    ]);
+    await reader.load({ ...request, time });
+    // The server hides the new link now, so its listing is the first one again.
     server.closed.add('ops');
-    expect(textOf(await reader.load(alone))).not.toContain('private');
+    const after = await reader.load({ ...request, time });
+    expect(textOf(after)).not.toContain('private');
+    expect(linksOf(on(after.frames, '2026-12-31').edges)).toEqual(['a citation s']);
   });
 
   it('goes with the access to the vault', async () => {
@@ -385,7 +404,7 @@ describe('a vault that is only partly known', () => {
       ...request,
       scope: { vaults: ['eng', 'ops'] },
     });
-    expect(frames.map((f) => f.day)).toEqual(['2026-01-01', '2026-02-02', '2026-12-31']);
+    expect(frames.map((f) => f.day)).toEqual(['2026-01-01', '2026-12-31']);
     expect(changes).toEqual({ days: 1, known: false });
   });
 
@@ -426,25 +445,38 @@ describe('a vault that is only partly known', () => {
     expect(edges.unknown.every((u) => u.side === 'after' && u.why === 'access')).toBe(true);
   });
 
-  it('chooses its days without those of a vault that closed on the way', async () => {
-    const eng = [dated('a.md', '2026-02-01'), dated('b.md', '2026-02-03')];
-    const daysWith = async (secret: string) => {
-      const server = new SyntheticServer({ eng, ops: [dated('o.md', secret)] });
-      server.onCall = (call) => {
-        if (call.route === 'graph' && call.query.as_of) server.closed.add('ops');
+  it.each([8, 9, 120])(
+    'shows the same days whenever a vault changed that closed on the way: %i requests',
+    async (maxRequests) => {
+      const eng = [dated('a.md', '2026-02-01'), dated('b.md', '2026-02-03')];
+      const daysWith = async (secret: string) => {
+        const server = new SyntheticServer({ eng, ops: [dated('o.md', secret)] });
+        server.onCall = (call) => {
+          if (call.route === 'graph' && call.query.as_of) server.closed.add('ops');
+        };
+        const reader = readerFor(server, ['eng', 'ops']);
+        const load = () =>
+          reader.load({
+            ...request,
+            maxFrames: 3,
+            maxRequests,
+            scope: { vaults: ['eng', 'ops'] },
+          });
+        const { frames, changes } = await load();
+        expect(changes.days).toBe(2);
+        expect(frames.map((f) => f.coverage[0]?.state)).toEqual(['whole', 'whole']);
+        // The other vault's days are there again once this one is closed from the start.
+        expect((await load()).frames).toHaveLength(3);
+        return frames.map((f) => [f.day, f.skipped]);
       };
-      const { frames } = await readerFor(server, ['eng', 'ops']).load({
-        ...request,
-        maxFrames: 3,
-        scope: { vaults: ['eng', 'ops'] },
-      });
-      expect(frames.map((f) => f.coverage[0]?.state)).toEqual(['whole', 'whole', 'whole']);
-      return frames.map((f) => f.day);
-    };
-    const days = await daysWith('2026-02-02');
-    expect(days).toEqual(['2026-01-01', '2026-02-03', '2026-12-31']);
-    expect(await daysWith('2026-02-04')).toEqual(days);
-  });
+      const days = await daysWith('2026-02-02');
+      expect(days).toEqual([
+        ['2026-01-01', 0],
+        ['2026-12-31', 2],
+      ]);
+      expect(await daysWith('2026-02-04')).toEqual(days);
+    },
+  );
 
   it('shows no link into a vault it could not ask about again, by stamp', async () => {
     const links = [{ note: 'sources/private.md', vault: 'ops' }];
@@ -483,6 +515,57 @@ describe('a vault that is only partly known', () => {
     const last = on(frames, '2026-12-31');
     expect(last.absent.get(noteKey('eng', 'a.md'))).toBe('changed');
     expect(last.sourceDates).toEqual(['2026-02-02']);
+  });
+
+  it('knows that a date was moved on the way, by effect', async () => {
+    const server = new SyntheticServer({ eng: [dated('a.md', '2026-02-01')] });
+    once(server, 2, () => {
+      server.edit({ eng: [dated('a.md', '2026-03-01')] });
+    });
+    const { frames, changes } = await readerFor(server, ['eng']).load(request);
+    expect(changes.known).toBe(false);
+    for (const { coverage } of frames) {
+      expect(coverage).toMatchObject([{ state: 'part', gaps: ['changed'] }]);
+    }
+  });
+
+  it('says nothing of a vault of which it read no note', async () => {
+    const server = new SyntheticServer({ eng: [dated('a.md', '2026-02-02')] });
+    const once: HistoryRequest = { ...request, time: 'knowledge', maxRequests: 1 };
+    const { frames } = await readerFor(server, ['eng']).load(once);
+    expect(frames.map((f) => f.state)).toEqual(['missing', 'missing']);
+    expect(frames[0]?.coverage).toMatchObject([{ state: 'none', gaps: ['budget'], answered: 0 }]);
+  });
+
+  it('asks for the day itself before the one that dates its links', async () => {
+    const server = new SyntheticServer({ eng: [dated('a.md', '2026-02-01')] });
+    const day = { from: '2026-02-20', to: '2026-02-20', maxRequests: 2 };
+    const { frames } = await readerFor(server, ['eng']).load({ ...request, ...day });
+    expect(notesOf(on(frames, '2026-02-20'))).toEqual(['a.md 1/1']);
+    expect(frames[0]?.coverage).toMatchObject([{ state: 'part', gaps: ['budget'] }]);
+  });
+
+  it('reads every page of a note’s links, and says when it could not', async () => {
+    const links = Array.from({ length: 201 }, (_, i) => ({ repo: `r${String(i)}` }));
+    const line = { id: 'a', written: '2026-02-02', date: '2026-02-02', links };
+    const vaults = { eng: [{ path: 'a.md', lines: [line] }] };
+    const load = async (maxRequests: number, editAt = Infinity) => {
+      const server = new SyntheticServer(vaults);
+      once(server, editAt, () => {
+        server.edit(vaults);
+      });
+      const loaded = readerFor(server, ['eng']).load({
+        ...request,
+        time: 'knowledge',
+        maxRequests,
+      });
+      return on((await loaded).frames, '2026-12-31');
+    };
+    expect((await load(120)).edges).toHaveLength(201);
+    const short = await load(4);
+    expect(short.edges).toEqual([]);
+    expect(short.linksUnread.get(noteKey('eng', 'a.md'))).toBe('budget');
+    expect((await load(120, 4)).absent.get(noteKey('eng', 'a.md'))).toBe('changed');
   });
 
   it('does not call a note removed that is there again', async () => {
