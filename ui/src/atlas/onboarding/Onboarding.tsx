@@ -23,9 +23,9 @@ import type { StreamStatus } from '../../live/types';
 import type { AtlasSnapshot } from '../data';
 import { CopyPrompt } from './CopyPrompt';
 import { FirstPlace } from './FirstPlace';
-import { destinationOf, firstMemoryOf, hasNotes, stageOf } from './stage';
+import { destinationOf, firstMemoryOf, hasNotes, isOnlyNote, stageOf } from './stage';
 import type { FirstMemory, Stage } from './stage';
-import { useFirstWrite } from './useFirstWrite';
+import { LATE_MS, useFirstWrite } from './useFirstWrite';
 
 export interface OnboardingProps {
   session: Session;
@@ -46,7 +46,10 @@ export interface OnboardingProps {
   onNow: () => void;
   /** Opens quick capture. Without it, only the assistant's way is offered. */
   onAdd?: () => void;
-  /** The empty map has its first note. Called once. */
+  /**
+   * The empty map has its first note. Called once, and once more when only the vault could be
+   * told at first: a map read before the write's live event came has the note ahead of it.
+   */
   onFirstMemory?: (memory: FirstMemory) => void;
   /**
    * The first write and whether it is late, from a page that watches for it (`useFirstWrite`)
@@ -432,6 +435,15 @@ export function Onboarding(props: OnboardingProps) {
     });
   } else if (!waited && (stage.kind === 'first-write' || (stage.kind === 'empty' && !stage.cut))) {
     setWaited(true);
+  } else if (
+    // The map was read before the event of the write came, which now says which note it is.
+    arrival?.first &&
+    arrival.first.note === undefined &&
+    !arrival.told &&
+    write &&
+    isOnlyNote(snapshot, write)
+  ) {
+    setArrival({ ...arrival, first: write });
   }
   // Coming back from a filter, a date or an emptied map is no first note.
   if (arrival && !arrival.told && stage.kind !== 'shown') setArrival({ ...arrival, told: true });
@@ -443,6 +455,17 @@ export function Onboarding(props: OnboardingProps) {
   useEffect(() => {
     if (first) report.current?.(first);
   }, [first]);
+  // An event that is still not there is not waited for: a later write is no first note.
+  const unnamed = first !== null && first.note === undefined && arrival?.told === false;
+  useEffect(() => {
+    if (!unnamed) return;
+    const timer = window.setTimeout(() => {
+      setArrival((now) => now && { ...now, told: true });
+    }, LATE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [unnamed]);
 
   // The panel changed or went with the focus in it: the focus goes to the next one, or on.
   const panel = useRef<HTMLElement>(null);

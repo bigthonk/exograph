@@ -176,6 +176,11 @@
     },
     {
       "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "a first note that is on the map before its live event › is told of at once, then named and selected when the event comes",
+      "areas": ["graph", "live activity"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
       "title": "the Atlas of a new memory on a desktop › by keyboard alone, the first note takes the place of the steps, with no reload",
       "areas": ["graph", "live activity", "keyboard", "accessibility"]
     },

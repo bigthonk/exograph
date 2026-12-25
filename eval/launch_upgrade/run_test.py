@@ -7,6 +7,7 @@ With the archives, `--release`, `--name` and `--original` as for run.py also pla
 real upgrade: each phase must then fail, and for the reason given.
 """
 import argparse
+import collections
 import copy
 import json
 import pathlib
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 import unittest.mock
 from concurrent.futures import ProcessPoolExecutor
@@ -324,6 +326,34 @@ class Stopping(unittest.TestCase):
                 self.assertIn(words, str(caught.exception))
 
 
+class CutOff(unittest.TestCase):
+    """stopped_writes, with made-up ends in place of a program."""
+
+    def writes(self, late):
+        """What it reports when the first `late` tries of each write find the index whole."""
+        drill, asked = object.__new__(run.Drill), collections.Counter()
+        drill.report = {}
+
+        def one(n):
+            asked[n] += 1
+            return (True, "too late") if asked[n] <= late else (False, "landed")
+        drill.stopped_write = one
+        drill.stopped_writes()
+        return drill.report
+
+    def test_a_write_that_came_too_late_is_made_again(self):
+        """And does not count as one that was cut off."""
+        for late in (0, 1, run.TRIES + 2):
+            self.assertEqual(self.writes(late), {"killed writes": {"landed": run.WRITES},
+                                                 "tries it took to cut them off there": [late + 1] * run.WRITES})
+
+    def test_it_ends(self):
+        with unittest.mock.patch.object(run, "DEADLINE", 0):
+            self.assertEqual(self.writes(run.TRIES - 1)["killed writes"], {"landed": run.WRITES})
+            with self.assertRaisesRegex(AssertionError, "no try cut write 0 off before the index was whole: %d tries" % run.TRIES):
+                self.writes(run.TRIES)
+
+
 class Recipe(unittest.TestCase):
     text = run.RECIPE.read_text(encoding="utf-8")
 
@@ -399,6 +429,26 @@ def planted(args, base, code, phases):
     return run.group(base / "0", old, bad, None, phases)
 
 
+def too_late(args, base):
+    """The candidate itself, when the first try of each cut-off write comes after the index is
+    whole, as it does when the write takes long."""
+    kill, late = made.Session.kill, set()
+
+    def one(drill, n, write=run.Drill.stopped_write):
+        stamp, until = drill.root / "index/rattle-v1/vault/stamp", time.monotonic() + made.DEADLINE
+
+        def wait(session):
+            while n not in late and not stamp.exists() and time.monotonic() < until:
+                time.sleep(0.001)
+            late.add(n)
+            kill(session)
+        with unittest.mock.patch.object(made.Session, "kill", wait):
+            return write(drill, n)
+    with unittest.mock.patch.object(run.Drill, "stopped_write", one):
+        old, new = run.releases(base, args)
+        return run.group(base / "0", old, new, None, ["stopped_writes"])
+
+
 def plant(args):
     """Each fault must fail the drill for its own reason, and the same wrapper without one pass."""
     wrong = 0
@@ -407,6 +457,7 @@ def plant(args):
         cases = {"(no fault)": (":", ["every_client", "pages"], None), **FAULTS}
         running = {name: pool.submit(planted, args, base / str(n), code, phases)
                    for n, (name, (code, phases, _)) in enumerate(cases.items())}
+        late = pool.submit(too_late, args, base / "late")
         for name, (_, _, words) in cases.items():
             got = running[name].result()
             fine = not isinstance(got, str) if words is None else isinstance(got, str) and words in got.splitlines()[-1] + got
@@ -414,6 +465,12 @@ def plant(args):
             if not fine:
                 wrong += 1
                 print(got)
+        got = late.result()
+        fine = not isinstance(got, str) and min(got["tries it took to cut them off there"]) > 1
+        print("%-8s %s" % ("passed" if fine else "MISSED", "(no fault) with a first try too late for each write"))
+        if not fine:
+            wrong += 1
+            print(got)
     return wrong
 
 

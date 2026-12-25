@@ -347,6 +347,70 @@ describe('the first write', () => {
     expect(document.activeElement).toBe(before);
   });
 
+  // The page can read the map between the write and its event: on Check again, or when the
+  // person comes back to the window.
+  describe('on the map before its live event came', () => {
+    const FOUND = 'The first note is on the map, in person/alice.';
+    const NAMED = `The first note is on the map: ${NOTE}, in person/alice.`;
+    const note = () => screen.findByText('Fernhill picnic, in person/alice');
+
+    /** The map has the note, and the stream has said nothing. */
+    async function ahead() {
+      const onFirstMemory = vi.fn();
+      const { memory } = open({ onFirstMemory });
+      await title(EMPTY_TITLE);
+      memory.indexed = 0;
+      await userEvent.click(button('Check again'));
+      await waitFor(() => {
+        expect(panel()).toBeNull();
+      });
+      expect(said()).toBe(FOUND);
+      expect(onFirstMemory).toHaveBeenCalledExactlyOnceWith({ vault: 'person/alice' });
+      return { memory, onFirstMemory };
+    }
+
+    it('is named and pointed out once the event is there, and only then', async () => {
+      const { onFirstMemory } = await ahead();
+      expect(await note()).not.toHaveAttribute('aria-current');
+      act(() => {
+        publishLiveEvent(WRITTEN);
+      });
+      expect(said()).toBe(NAMED);
+      expect(await note()).toHaveAttribute('aria-current', 'true');
+      const whole = { vault: 'person/alice', note: NOTE, line: '58944434dae2' };
+      expect(onFirstMemory.mock.calls).toEqual([[{ vault: 'person/alice' }], [whole]]);
+      act(() => {
+        publishLiveEvent(write('person/alice', 'projects/other.md'));
+      });
+      expect(onFirstMemory).toHaveBeenCalledTimes(2);
+    });
+
+    it('is not taken for the note of another write', async () => {
+      const { onFirstMemory } = await ahead();
+      await note();
+      act(() => {
+        publishLiveEvent(write('person/alice', 'projects/other.md'));
+      });
+      expect(said()).toBe(FOUND);
+      expect(onFirstMemory).toHaveBeenCalledOnce();
+    });
+
+    it('is not told of again by a write long after it', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { onFirstMemory } = await ahead();
+      await note();
+      act(() => {
+        vi.advanceTimersByTime(LATE_MS);
+      });
+      act(() => {
+        publishLiveEvent(WRITTEN);
+      });
+      expect(said()).toBe('');
+      expect(await note()).not.toHaveAttribute('aria-current');
+      expect(onFirstMemory).toHaveBeenCalledOnce();
+    });
+  });
+
   it('takes no replay, refusal, read or vault out of reach for a write', async () => {
     const { memory } = open();
     await title(EMPTY_TITLE);
