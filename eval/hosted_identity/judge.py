@@ -10,7 +10,7 @@ import re
 import fixture
 
 UNAUTHORIZED = {"error": {"code": "refused", "message": "unauthorized"}}
-FLOOR = 0.1        # seconds a 401 takes at least (contract 7.4)
+FLOOR = 0.1        # seconds a refused token takes at least (contract 7.4)
 
 
 # ---- the access matrix ----
@@ -53,8 +53,8 @@ def author_problems(label, caller, author):
 # ---- what must not surface ----
 
 def words_problems(label, caller, text, readable=None):
-    """`text`, an answer to a question that named no vault and no canary, holds nothing
-    of a vault that `caller` does not read: not its word, and not its name."""
+    """`text`, the JSON of an answer, holds nothing of a vault that `caller` does not
+    read: not its word, and not its name. `readable` adds what the question itself named."""
     readable = fixture.readable(caller) if readable is None else readable
     folded, problems = text.lower(), []
     for vault, (word, _) in fixture.VAULTS.items():
@@ -62,8 +62,10 @@ def words_problems(label, caller, text, readable=None):
             continue
         if word in folded:
             problems.append("%s: %s was given the word of %s" % (label, caller, vault))
-        # `org` is a common part of words. Its canary has to do.
-        if vault != "org" and re.search(re.escape(vault) + r"(?![a-z0-9-])", folded):
+        # `org` is a part of many words, so it counts where a string of the JSON starts
+        # with it: alone, or before a note's path.
+        name = r'"org(?=[":/])' if vault == "org" else re.escape(vault) + r"(?![a-z0-9-])"
+        if re.search(name, folded):
             problems.append("%s: %s was told of %s" % (label, caller, vault))
     return problems
 
@@ -104,10 +106,8 @@ def unauthorized_problems(label, answer):
         body = answer.body
     if body != UNAUTHORIZED:
         problems.append("%s: the 401 says %s" % (label, str(body)[:200]))
-    # The clocks at both ends differ by less than this.
-    if answer.ended - answer.began < FLOOR - 0.005:
-        problems.append("%s: refused after %.0f ms, sooner than 100 ms" % (
-            label, 1000 * (answer.ended - answer.began)))
+    if answer.took < FLOOR:
+        problems.append("%s: refused after %.1f ms, sooner than 100 ms" % (label, 1000 * answer.took))
     return problems
 
 
@@ -131,7 +131,9 @@ def cutoff_problems(label, probes, before, after):
             problems.append("%s: refused %.3f s before the cutoff" % (label, before - p.ended))
         elif p.status == 200 and refused:
             problems.append("%s: served again after a refusal" % label)
-        refused = refused or p.status == 401
+        if p.status == 401:
+            refused = True
+            problems += unauthorized_problems(label, p)
     return problems
 
 
@@ -166,4 +168,6 @@ def lockout_problems(label, answers, allowed):
         wait = answer.headers.get("retry-after", "")
         if answer.status != 429 or not wait.isdigit() or not 1 <= int(wait) <= 60:
             problems.append("%s, try %d: HTTP %d, Retry-After %r" % (label, n, answer.status, wait))
+        elif answer.took < FLOOR:
+            problems.append("%s, try %d: 429 after %.1f ms" % (label, n, 1000 * answer.took))
     return problems

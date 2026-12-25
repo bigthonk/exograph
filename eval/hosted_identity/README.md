@@ -18,7 +18,7 @@ python3 eval/hosted_identity/hosted_identity_test.py    # the rules themselves, 
 It takes about 15 seconds. It prints the matrix as it was observed, the times it measured
 and `PASS` or `FAIL`, and a failure exits 1. `--out report.json` writes all of it,
 `--rounds 30` times more revocations, and `--keep DIR` leaves the roots and the servers'
-logs for you to look at. CI does not run it.
+logs for you to look at, unless a token is found in them. CI does not run it.
 
 ## The access matrix
 
@@ -50,8 +50,8 @@ Every cell is tried: a `read` of the note there and a `note_append` to the vault
 - **dana** is the stranger: `org`, her own team and herself.
 
 **Code is no part of this.** Whoever holds any working credential reads all indexed code,
-commits and diffs of the root. All eight do, Dana included. Repositories for different
-audiences need different roots.
+commits and diffs of the root. The run finds the same file, commit and diff with all eight,
+Dana's included. Repositories for different audiences need different roots.
 
 ## What is checked
 
@@ -59,34 +59,39 @@ audiences need different roots.
   and all of them cite the same line of code. `search`, `links`, `read`, `map`, `symbol`,
   `status` and the UI's activity, graph, review, trace and event routes are asked open
   questions. No answer may hold the word or the name of a vault out of reach, and those
-  that name notes must name every vault within it. Counts must fit too.
+  that name notes must name every vault within it. Counts must fit too. The text of a tool's
+  answer must be the same JSON as its `structuredContent`, so nothing hides in one of them.
 - **Asking by name tells nothing.** The answer about a restricted note must equal the answer
   about a note that does not exist, but for the names in the question. A refused write
   and a correction that points at a restricted line are held to the same. For a caller who
-  may read the note the answers must differ, or the question could not have shown a leak.
+  may read the note the answers must differ, or the question could not have shown a leak,
+  and they must hold nothing of any other vault.
 - **Authors.** Each line has the writer's whole chain, owners and `identity_trust:
   credential`, for every reader. An `author`, `agent`, `chain` or `principal` argument is refused.
 - **Credentials end.** Expiry, revocation and replacement, for the credential itself and
-  for those exchanged from it: in an open session, on an open connection, after a
-  reconnect, asking for the last answer again, opening a session, exchanging, and at `/api`.
+  for those exchanged from it, two links down as well: in an open session, on an open
+  connection, after a reconnect, asking for the last answer again, opening a session,
+  exchanging, and at `/api`.
 - **Sessions.** One outlives a dropped connection. It does not outlive `DELETE` or a restart
   of the server, and another credential cannot use it, even one for the same agent.
 - **Bad tokens** all get one answer, no sooner than 100 ms. The eleventh wrong try for an id
   within a minute gets `429`, and the right token still works beside it.
 - **Tokens stay secret.** The run looks for every token it was given, whole or its secret
-  half, in the servers' logs, the root with the unpacked history of its vaults, the list of
-  processes, the servers' environment (on Linux), every other answer and its own report.
+  half, in every answer, header and stream, the servers' logs, the root with the unpacked
+  history of its vaults, the list of processes, the servers' environment (on Linux) and its
+  own report. A new token may be in the one member that hands it over, and nowhere else.
 
 ## When a credential stops working
 
-Measured on one Linux machine, a debug build and 30 revocations of a credential in use.
-What must hold is in the last column. The times are only what this machine did.
+Measured on one Linux machine with a debug build, in two runs of 30 revocations of a
+credential in use. What must hold is in the last column. The times are only what this
+machine did.
 
 | Event | Observed | Judged |
 |---|---|---|
-| `credential revoke`, start to end | 8 to 26 ms | |
+| `credential revoke`, start to end | 8 to 38 ms | |
 | Requests after the command has ended | none served | none may be |
-| Requests while it runs | the last one served began 14 ms after the start | either answer, and never served again after a refusal |
+| Requests while it runs | the last one served began 25 ms after the start | either answer, and never served again after a refusal |
 | Requests after `expires` | none served | none may be, and none refused before |
 | Exchanged credentials | end with their parent, at once | the same |
 | Open `/api/events` stream | `denied` within 1.1 s, then closed | within 20 s, and no call after it |
@@ -122,7 +127,7 @@ Lines written before and after have the same author. The write log tells the cre
 apart by their `ref`, as `exograph credential list` prints it.
 
 A worker that reconnects without ending its sessions can use up its places: 32 for a
-credential and those exchanged from it. A new credential has places of its own.
+credential and those exchanged from it together. A new credential has places of its own.
 
 ## Check your own server
 

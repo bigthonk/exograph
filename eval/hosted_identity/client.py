@@ -6,7 +6,7 @@ Python standard library only. Two things set it apart from a client that is used
   begun and its answer was read. Expiry and revocation are judged by those times, so a
   slow machine makes an answer say less and never makes it wrong.
 - A token lives in a `Token`, which prints as its label. Nothing here puts one anywhere
-  but in the `Authorization` header.
+  but in the `Authorization` header, and every answer is searched for all of them.
 """
 
 import http.client
@@ -23,12 +23,34 @@ IDLE = 5       # seconds. The server closes a connection that is idle for 10.
 
 
 TOKEN = re.compile(r"(exg_[0-9a-f]{12}_)[0-9a-f]{8,}")
-EXCHANGE = "/credential/exchange"   # the one answer that holds a token
-leaked = []                         # requests whose answer held a token all the same
+EXCHANGE = "/credential/exchange"   # the one route that answers with a token
+known = []                          # every Token made
+leaked = []                         # what answered with a token, or half of one, all the same
 
 
 def redact(text):
     return TOKEN.sub(r"\1<redacted>", text)
+
+
+def has_token(text):
+    """Whether `text` holds a token, or the secret half of one that was issued."""
+    return bool(TOKEN.search(text)) or any(token.secret in text for token in known)
+
+
+def look(what, text, headers=()):
+    """Notes `what` when the answer it gave holds a token."""
+    if has_token(text) or any(has_token(name + value) for name, value in headers):
+        leaked.append(what)
+
+
+def look_beside(what, text, headers=()):
+    """The same for an answer that has to hold one new token, as the member `token`."""
+    body = json.loads(text)
+    secret = body.pop("token").rsplit("_", 1)[1]
+    rest = json.dumps(body)
+    if secret in rest or text.count(secret) != 1 or any(secret in value for _, value in headers):
+        leaked.append(what)
+    look(what, rest, headers)
 
 
 class Token:
@@ -36,6 +58,8 @@ class Token:
 
     def __init__(self, text, label):
         self.text, self.label = text, label
+        self.secret = text.rsplit("_", 1)[1]
+        known.append(self)
 
     def __repr__(self):
         return "<token of %s>" % self.label
@@ -44,11 +68,12 @@ class Token:
 
 
 class Answer:
-    """One HTTP answer. `began` and `ended` are Unix times around the whole exchange."""
+    """One HTTP answer. `began` and `ended` are Unix times around the whole exchange,
+    and `took` its seconds by a clock that nobody sets."""
 
-    def __init__(self, status, headers, body, began, ended):
+    def __init__(self, status, headers, body, began, ended, took):
         self.status, self.headers, self.body = status, headers, body
-        self.began, self.ended = began, ended
+        self.began, self.ended, self.took = began, ended, took
 
     def json(self):
         return json.loads(self.body)
@@ -77,16 +102,16 @@ def send_on(connection, method, path, token, body=None, headers=None):
     if body is not None:
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         send.setdefault("Content-Type", "application/json")
-    began = time.time()
+    began, clock = time.time(), time.monotonic()
     connection.request(method, path, data, send)
     response = connection.getresponse()
     # A stream that is served may have no end. That it is served is the answer.
     endless = response.status == 200 and method == "GET" and path == "/mcp" and "Last-Event-ID" not in send
     text = "" if endless else response.read().decode("utf-8")
-    if path != EXCHANGE and TOKEN.search(text + str(response.getheaders())):
-        leaked.append("%s %s" % (method, path.split("?")[0]))
-    return Answer(response.status, {k.lower(): v for k, v in response.getheaders()},
-                  text, began, time.time())
+    ended, took = time.time(), time.monotonic() - clock
+    search = look_beside if path == EXCHANGE and response.status == 200 else look
+    search("%s %s" % (method, path.split("?")[0]), text, response.getheaders())
+    return Answer(response.status, {k.lower(): v for k, v in response.getheaders()}, text, began, ended, took)
 
 
 def request(address, method, path, token, body=None, headers=None):
@@ -174,8 +199,18 @@ class Session:
                 if frame.get("id") == number and "result" in frame:
                     self.last_event = ident
                     result = frame["result"]
-                    return not result.get("isError", False), result["structuredContent"]
+                    return not result.get("isError", False), self.told(result)
         raise Refused(answer)
+
+    @staticmethod
+    def told(result):
+        """What a client is given: `structuredContent`, and the same JSON as text. A
+        result with anything beside them could say what nobody looks at."""
+        body, content = result.get("structuredContent"), result.get("content")
+        if set(result) - {"content", "structuredContent", "isError"} or len(content or []) != 1 \
+                or set(content[0]) != {"type", "text"} or json.loads(content[0]["text"]) != body:
+            raise ValueError("a tool result whose parts do not say the same")
+        return body
 
     def resume(self, token=None):
         """`GET /mcp` with `Last-Event-ID`: asks for the last answer again, as a client
@@ -208,6 +243,7 @@ class Stream:
         self.socket = self.connection.sock
         self.response = self.connection.getresponse()
         self.status = self.response.status
+        look("GET %s" % path.split("?")[0], "", self.response.getheaders())
         self.events, self.ended = [], None
         self.changed = threading.Condition()
         self.thread = threading.Thread(target=self.read, daemon=True)
@@ -220,8 +256,7 @@ class Stream:
                 line = self.response.readline().decode("utf-8")
                 if not line:
                     break
-                if TOKEN.search(line):
-                    leaked.append("a stream")
+                look("a stream", line)
                 line = line.rstrip("\r\n")
                 if line.startswith("event:"):
                     event = line[6:].strip()
@@ -286,12 +321,11 @@ class HeldCall:
         self.connection.send(self.body[:1])
 
     def finish(self):
-        began = time.time()
+        began, clock = time.time(), time.monotonic()
         self.connection.send(self.body[1:])
         response = self.connection.getresponse()
         text = response.read().decode("utf-8")
+        ended, took = time.time(), time.monotonic() - clock
         self.connection.close()
-        if TOKEN.search(text):
-            leaked.append("a held call")
-        return Answer(response.status, {k.lower(): v for k, v in response.getheaders()},
-                      text, began, time.time())
+        look("a held call", text, response.getheaders())
+        return Answer(response.status, {k.lower(): v for k, v in response.getheaders()}, text, began, ended, took)

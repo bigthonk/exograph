@@ -81,14 +81,15 @@ class Host:
         prints a token."""
         words = args[:2] if args[0] == "credential" else args[:1]
         argv = [self.binary, *words, "--root", self.root, *args[len(words):]]
-        if client.TOKEN.search("\0".join(argv)):
+        if client.has_token("\0".join(argv)):
             raise AssertionError("a token among the arguments of a command")
         done = subprocess.run(argv, capture_output=True, text=True, env=self.env, timeout=120)
         if done.returncode != 0:
             raise RuntimeError("exograph %s: exit %d: %s" % (
                 " ".join(words), done.returncode, client.redact(done.stderr.strip())[:300]))
-        if words[-1] != "issue" and client.TOKEN.search(done.stdout + done.stderr):
-            client.leaked.append("exograph " + " ".join(words))
+        search = client.look_beside if words[-1] == "issue" else client.look
+        search("exograph " + " ".join(words), done.stdout)
+        client.look("exograph %s, standard error" % " ".join(words), done.stderr)
         return done.stdout
 
     def keep(self, credential):

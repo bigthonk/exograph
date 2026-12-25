@@ -24,10 +24,10 @@ SECRET = "0123456789abcdef" * 4
 TOKEN = client.Token("exg_0a1b2c3d4e5f_" + SECRET, "someone")
 
 
-def answer(status, began, ended, body=judge.UNAUTHORIZED, headers=None):
+def answer(status, began, ended, body=judge.UNAUTHORIZED, headers=None, took=0.1):
     if headers is None:
         headers = {"www-authenticate": "Bearer"} if status == 401 else {}
-    return client.Answer(status, headers, json.dumps(body), began, ended)
+    return client.Answer(status, headers, json.dumps(body), began, ended, took)
 
 
 def good_cells():
@@ -83,6 +83,12 @@ class Surfacing(unittest.TestCase):
         self.assertEqual(judge.words_problems("x", "builder", "team/reviewers team/platform cobaltheron"), [])
         self.assertEqual(len(judge.words_problems("x", "relay for alice", "amberfinch")), 1)
 
+    def test_org_is_a_name_where_a_string_starts_with_it(self):
+        for text in ('{"vault": "org"}', '{"vaults": ["team/platform", "org"]}', '{"key": "org:a.md"}', '"org/a.md"'):
+            self.assertEqual(len(judge.words_problems("x", "relay for alice", text)), 1, text)
+        for text in ('{"organisation": "example"}', '"memory.example.org"', '"the org chart"'):
+            self.assertEqual(judge.words_problems("x", "relay for alice", text), [], text)
+
     def test_a_reach_that_shrank_is_what_counts(self):
         left = fixture.readable("reviewer") - {"team/review"}
         self.assertEqual(len(judge.words_problems("x", "reviewer", "crimsonibis", left)), 1)
@@ -120,7 +126,7 @@ class Endings(unittest.TestCase):
         self.assertEqual(judge.unauthorized_problems("x", answer(401, 0, 0.1)), [])
         told = {"error": {"code": "refused", "message": "expired"}}
         for wrong in (answer(200, 0, 1), answer(429, 0, 1), answer(401, 0, 1, headers={}),
-                      answer(401, 0, 1, told), answer(401, 0, 0.05)):
+                      answer(401, 0, 1, told), answer(401, 0, 1, took=0.0999)):
             self.assertEqual(len(judge.unauthorized_problems("x", wrong)), 1, wrong)
 
     def test_a_cutoff(self):
@@ -131,7 +137,8 @@ class Endings(unittest.TestCase):
         self.assertEqual(check(served, answer(200, 4, 6), answer(401, 6, 7), refused), [])
         for probes in ((refused,), (served,), (served, answer(200, 10, 11), refused),
                        (served, answer(401, 3, 4), refused), (served, answer(429, 6, 7), refused),
-                       (served, answer(401, 6, 7), answer(200, 7, 8), refused)):
+                       (served, answer(401, 6, 7), answer(200, 7, 8), refused),
+                       (served, answer(401, 11, 12, took=0.01)), (served, answer(401, 11, 12, headers={}))):
             self.assertEqual(len(check(*probes)), 1, probes)
 
     def test_a_stream_that_is_denied(self):
@@ -148,7 +155,8 @@ class Endings(unittest.TestCase):
         self.assertEqual(check(no, no, wait), [])
         for answers in ((no, no), (no, wait, wait), (no, no, no), (no, no, answer(429, 0, 0.1, headers={})),
                         (no, no, answer(429, 0, 0.1, headers={"retry-after": "0"})),
-                        (no, no, answer(429, 0, 0.1, headers={"retry-after": "61"}))):
+                        (no, no, answer(429, 0, 0.1, headers={"retry-after": "61"})),
+                        (no, no, answer(429, 0, 0.1, headers={"retry-after": "9"}, took=0.01))):
             self.assertEqual(len(check(*answers)), 1, answers)
 
 
@@ -171,7 +179,7 @@ class Tokens(unittest.TestCase):
     def test_a_token_prints_as_its_label(self):
         for text in (str(TOKEN), repr(TOKEN), "%s" % TOKEN, "%r" % [TOKEN]):
             self.assertNotIn(SECRET, text)
-        made = client.Answer(200, {}, '{"token": "%s"}' % TOKEN.text, 0, 1)
+        made = client.Answer(200, {}, '{"token": "%s"}' % TOKEN.text, 0, 1, 1)
         for text in (repr(made), str(client.Refused(made)), client.redact("a %s b" % TOKEN.text)):
             self.assertNotIn(SECRET, text)
             self.assertIn("exg_0a1b2c3d4e5f_<redacted>", text)
@@ -201,6 +209,47 @@ class Tokens(unittest.TestCase):
             self.assertNotIn(["someone"], [secrets_scan.found_in(d, [TOKEN]) for _, d in secrets_scan.files(top)])
             self.assertEqual([secrets_scan.found_in(d, [TOKEN]) for _, d in secrets_scan.git_objects(top, env)],
                              [["someone"]])
+
+
+    def look(self, search, *args):
+        client.leaked.clear()
+        search("x", *args)
+        found, client.leaked[:] = list(client.leaked), []
+        return found
+
+    def test_an_answer_with_half_a_token_is_noticed_wherever_it_is(self):
+        self.assertEqual(self.look(client.look, '{"id": "0a1b2c3d4e5f"}', [("date", "today")]), [])
+        for args in ((SECRET,), (TOKEN.text,), ("", [("x-debug", SECRET)])):
+            self.assertEqual(self.look(client.look, *args), ["x"])
+
+    def test_a_new_token_may_be_in_its_member_alone(self):
+        new = "exg_aaaaaaaaaaaa_" + "ab" * 32
+        self.assertEqual(self.look(client.look_beside, json.dumps({"id": "aaaaaaaaaaaa", "token": new})), [])
+        for args in ((json.dumps({"id": new, "token": new}),), (json.dumps({"id": "ab" * 32, "token": new}),),
+                     (json.dumps({"id": SECRET, "token": new}),),
+                     (json.dumps({"token": new}), [("x-debug", "ab" * 32)])):
+            self.assertTrue(self.look(client.look_beside, *args), args)
+
+    def test_nothing_with_a_token_is_kept(self):
+        with tempfile.TemporaryDirectory() as top:
+            path = os.path.join(top, "server.log")
+            for text, fit in (("serving", True), ("Bearer " + TOKEN.text, False), (SECRET, False)):
+                with open(path, "w") as f:
+                    f.write(text)
+                self.assertIs(evaluation.fit_to_keep(top), fit, text[:8])
+
+
+class Results(unittest.TestCase):
+    def test_a_result_says_one_thing(self):
+        body = {"hits": []}
+        text = [{"type": "text", "text": json.dumps(body)}]
+        good = {"content": text, "structuredContent": body, "isError": False}
+        self.assertEqual(client.Session.told(good), body)
+        for wrong in (dict(good, content=[{"type": "text", "text": '{"hits": ["crimsonibis"]}'}]),
+                      dict(good, content=text * 2), dict(good, content=[]), dict(good, _meta={"note": 1}),
+                      dict(good, content=[dict(text[0], annotations={})])):
+            with self.assertRaises(ValueError):
+                client.Session.told(wrong)
 
 
 class Frames(unittest.TestCase):

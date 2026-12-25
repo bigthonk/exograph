@@ -12,7 +12,7 @@ from client import TOKEN
 def found_in(data, tokens):
     """The labels of the tokens in `data` (bytes): the whole token or its secret half
     alone. A token of nobody known is a finding too."""
-    labels = {t.label for t in tokens if t.text.rsplit("_", 1)[1].encode() in data}
+    labels = {t.label for t in tokens if t.secret.encode() in data}
     known = {t.text for t in tokens}
     for match in TOKEN.finditer(data.decode("latin-1")):
         if match.group(0) not in known:

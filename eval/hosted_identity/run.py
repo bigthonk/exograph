@@ -16,7 +16,10 @@ import argparse
 import json
 import os
 import re
+import resource
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -35,7 +38,7 @@ from host import Host  # noqa: E402
 
 PATIENCE = 60          # seconds for the index to follow a write
 LIFETIME = 8           # seconds the credential lives that is left to expire
-DENIED_WITHIN = 20     # seconds: a silent stream is checked every 15 (contract 7.8, row 100)
+DENIED_WITHIN = 20     # seconds. The contract has a silent stream checked every 15 (7.8, row 100).
 HOLD = 2               # seconds a request's body is held back after the revocation
 WRONG_TRIES = 10       # wrong tokens for one id before 429 (contract 7.4)
 SESSIONS = 32          # open sessions of one line of credentials (contract 7.4)
@@ -176,10 +179,11 @@ def reported(run):
                    (api["caller"]["chain"], api["caller"]["identity_trust"],
                     set(api["vaults"]["read"]), set(api["vaults"]["write"])),
                    (chain, "credential", reads, writes))
-        run.check("identity", judge.set_problems(caller + ": vaults", reads | writes, fixture.readable(caller)))
+        run.check("identity", judge.set_problems(caller + ": vaults read", reads, fixture.readable(caller)))
+        run.check("identity", judge.set_problems(caller + ": vaults written", writes, fixture.writable(caller)))
         for vault in VAULTS:
             run.cells[caller, vault] = {
-                "reported": "rw" if vault in writes else "r" if vault in reads else "-"}
+                "reported": ("r" if vault in reads else "") + ("w" if vault in writes else "") or "-"}
 
 
 # ---- 2. nothing of a restricted note in answers to open questions ----
@@ -213,26 +217,38 @@ def surfaces(run, caller, readable, session=None):
                    lambda b: [e["to"] for e in b["edges"] if e["kind"] == "evidence"],
                    {"org", "team/review", "agent/assistant"} & readable)
 
-    def api(path, vaults=None, want=readable):
-        answer = run.get(credential, path)
+    def api(path, vaults=None, want=readable, body=None):
+        answer = client.request(run.host.address, "POST" if body else "GET", path, credential.token, body)
         if answer.status != 200:
             raise RuntimeError("%s for %s: %r" % (path, caller, answer))
         return path, answer.body, vaults and vaults(answer.json()), want
 
+    yield api("/api/search", lambda b: vaults_of(h["loc"] for h in b["hits"]), body=everything)
     yield api("/api/activity?limit=200", lambda b: {w["vault"] for w in b["writes"]},
               {v for v in readable if fixture.is_ai(VAULTS[v][1])})
     yield api("/api/graph", lambda b: {v["id"] for v in b["vaults"]})
     for vault in sorted(readable):
         yield api("/api/graph?vault=" + vault, lambda b: {v["id"] for v in b["vaults"]}, {vault})
     yield api("/api/review?limit=200")
+    yield api("/api/session", lambda b: set(b["vaults"]["read"]))
 
 
 def activity(run, caller, readable):
-    """The live activity, paged back and streamed: the same calls, cut the same way."""
+    """The live activity, with and without the caller's own calls through the UI."""
+    whole = live(run, caller, readable, "own=1&")
+    ours = [e for e in whole if e.get("via") == "ui" and e["chain"] == CALLERS[caller]]
+    run.expect("surface", "%s made calls through the UI" % caller, len(ours) > 0, True)
+    run.expect("surface", "%s: activity without them" % caller, live(run, caller, readable, ""),
+               [e for e in whole if e not in ours])
+    return whole
+
+
+def live(run, caller, readable, own):
+    """Paged back and streamed: the same calls, cut the same way. Newest first."""
     credential = run.credentials[caller]
-    trace = run.get(credential, "/api/trace?own=1&limit=1000")
+    trace = run.get(credential, "/api/trace?%slimit=1000" % own)
     events = trace.json()["events"]
-    stream = client.Stream(run.host.address, "/api/events?own=1&from=oldest", credential.token)
+    stream = client.Stream(run.host.address, "/api/events?%sfrom=oldest" % own, credential.token)
     try:
         newest = events[0]["seq"]
         stream.wait(lambda event, data: event == "call" and json.loads(data)["seq"] == newest, PATIENCE)
@@ -288,14 +304,17 @@ def owned(run, events):
 
 
 def indexed_code(run):
-    """Not a boundary: whoever has a working credential reads all indexed code."""
+    """Not a boundary: whoever has a working credential reads all indexed code, commits
+    and diffs."""
     readers = []
     for caller in CALLERS:
         session = run.sessions[caller]
         hits = [must(session, "search", {"query": word, "scope": [scope]})["hits"]
-                for word, scope in ((fixture.CODE_WORD, "code"), (fixture.COMMIT_WORD, "commits"))]
+                for word, scope in ((fixture.CODE_WORD, "code"), (fixture.COMMIT_WORD, "commits"),
+                                    (fixture.CODE_WORD, "diffs"))]
         text = must(session, "read", {"repo": fixture.REPO, "path": fixture.CODE})["text"]
-        if all(hits) and text == fixture.SOURCE:
+        diff = must(session, "read", {"repo": fixture.REPO, "commit": run.host.commit})["text"]
+        if all(hits) and text == fixture.SOURCE and "+def greet(name):" in diff:
             readers.append(caller)
     run.expect("indexed code", "callers who read all of it", readers, list(CALLERS))
     run.seen["callers who read all indexed code"] = "%d of %d" % (len(readers), len(CALLERS))
@@ -381,7 +400,12 @@ def by_name(run):
             nowhere, hidden = fixture.absent_vault(vault), fixture.cell(caller, vault) == "-"
             if nowhere not in about_nothing:
                 about_nothing[nowhere] = list(questions(run, caller, ABSENT_WORD, nowhere))
+                for label, answer in about_nothing[nowhere]:
+                    run.check("by name", judge.words_problems(label + " about nothing", caller, json.dumps(answer)))
             for (label, real), (_, absent) in zip(questions(run, caller, word, vault), about_nothing[nowhere]):
+                # Whatever the answer is, it is about this vault alone.
+                run.check("by name", judge.words_problems(
+                    "%s about %s" % (label, vault), caller, json.dumps(real), fixture.readable(caller) | {vault}))
                 told = judge.tells_apart(real, absent, word, vault, nowhere)
                 # A caller who may read it must get another answer, or the question
                 # could not have shown a leak.
@@ -414,6 +438,8 @@ def writes(run):
         for vault in VAULTS:
             ok, body = write(vault)
             run.cells[caller, vault]["write"] = ok
+            run.check("write", judge.words_problems("a write to " + vault, caller, json.dumps(body),
+                                                    fixture.readable(caller) | {vault}))
             if ok:
                 landed.append((caller, vault))
                 run.check("author", judge.author_problems("a write to " + vault, caller, body["author"]))
@@ -436,23 +462,30 @@ def writes(run):
             if fixture.cell(reader, vault) != "-":
                 body = must(run.sessions[reader], "read", {
                     "vault": vault, "note": probe % caller.replace(" ", "-"), "verbosity": "detailed"})
+                run.check("write", judge.words_problems("a probe in " + vault, reader, json.dumps(body)))
                 run.check("author", judge.author_problems(
                     "%s in %s as %s reads it" % (caller, vault, reader), caller, body["lines"][0]["author"]))
     run.check("matrix", judge.matrix_problems(run.cells))
 
 
 def pointers(run):
-    """A line that corrects a restricted line by its id. The answer may say where such a
-    line is, but only to someone who may read it there."""
-    word = VAULTS["team/review"][0]
-    for caller, want in (("builder", None), ("assistant", ["team/review"])):
-        body = must(run.sessions[caller], "note_append", {
-            "vault": "org", "note": "correction-%s.md" % caller, "title": "Correction by " + caller,
-            "observations": [line("Replaces [[%s#^%s]]" % (fixture.title_of(word), run.line_ids["team/review"]),
-                                  "supersedes")]})
-        entry, = body["unresolved"]
+    """A line that corrects a restricted line by its id, and one that corrects a line
+    that does not exist. Only someone who may read the first may be told of it."""
+    word, vault = VAULTS["team/review"][0], "team/review"
+    for caller, want in (("builder", None), ("assistant", [vault])):
+        entries = []
+        for target, line_id in ((word, run.line_ids[vault]), (ABSENT_WORD, "0" * 12)):
+            body = must(run.sessions[caller], "note_append", {
+                "vault": "org", "note": "correction-%s-%s.md" % (caller, target),
+                "title": "Correction by %s, %s" % (caller, target),
+                "observations": [line("Replaces [[%s#^%s]]" % (fixture.title_of(target), line_id), "supersedes")]})
+            entry, = body["unresolved"]
+            entries.append((sorted(body), json.loads(json.dumps(entry).replace(line_id, "<line>"))))
+        real, absent = entries
         run.expect("pointer", "%s is told of the line in" % caller,
-                   [e["vault"] for e in entry["elsewhere"]] if "elsewhere" in entry else None, want)
+                   [e["vault"] for e in real[1]["elsewhere"]] if "elsewhere" in real[1] else None, want)
+        run.expect("pointer", "%s can tell the line from none" % caller,
+                   judge.tells_apart(real, absent, word, vault, "team/" + fixture.ABSENT_NAME), want is not None)
 
 
 # ---- 6. a credential's life ----
@@ -522,12 +555,18 @@ def refused_everywhere(run, name, label, credential, session):
         run.check(name, judge.unauthorized_problems("%s, %s" % (label, way), attempt()))
 
 
-def works(run, name, label, session, want=True):
-    try:
-        works = session.call("status", {})[0]
-    except client.Refused as e:
-        works = "HTTP %d" % e.answer.status
-    run.expect(name, label, works, want)
+def works(run, name, label, session):
+    answer = session.raw("status", {})
+    run.expect(name, label, answer.status == 200 and session.result(answer)[0], True)
+
+
+def refused(run, name, label, session):
+    run.check(name, judge.unauthorized_problems(label, session.raw("status", {})))
+
+
+def ended(run, name, label, session):
+    """The server does not know the session, which says nothing against the token."""
+    run.expect(name, label, session.raw("status", {}).status, 404)
 
 
 def revocation(run):
@@ -538,6 +577,9 @@ def revocation(run):
         session = run.open(credential)
         stream = client.Stream(host.address, "/api/events?own=1", credential.token)
         standing = client.Stream(host.address, "/mcp", credential.token, session.headers())
+        run.expect("revocation", "the streams are served", (stream.status, standing.status), (200, 200))
+        run.expect("revocation", "the session's stream says it is open",
+                   standing.wait(lambda event, data: not data, PATIENCE) is not None, True)
         watch = Watch(session)
         until("answers before the revocation", lambda: len(watch.answers) >= 5 or watch.error)
         before = time.time()
@@ -556,13 +598,13 @@ def revocation(run):
             "command": after - before,
             "last request served, from the command's start": served[-1] - before,
             "live stream denied, from the command's end": denied[0] - after if denied else None})
-        run.expect("revocation", "standing stream says", [d for _, _, d in standing.events if d], [])
         if n == 0:
             run.seen["the open MCP event stream of a session, 1 s after the revocation"] = (
                 "closed" if standing.closed_within(1) else "open, nothing sent")
             refused_everywhere(run, "revocation", "revoked", credential, session)
             again = host.revoke(credential)
             run.expect("revocation", "the time of the first revocation is kept", again["revoked"], gone["revoked"])
+        run.expect("revocation", "the session's stream said", [d for _, _, d in standing.events if d], [])
         standing.close()
         stream.close()
         session.reconnect()
@@ -587,7 +629,7 @@ def held(run):
     after = time.time()
     time.sleep(HOLD)
     answer = call.finish()
-    run.check("revocation", judge.unauthorized_problems("a new request beside it", session.raw("status", {})))
+    refused(run, "revocation", "a new request beside it", session)
     landed = os.path.exists(host.note_file("team/platform", "held.md"))
     if answer.status == 200:
         ok, body = session.result(answer, call.number)
@@ -653,7 +695,7 @@ def replacement(run):
     after = must(second, "note_append", dict(note, expected_checksum=must(second, "read", note)["loc"]["checksum"],
                                              observations=[line("Written with the new one")]))
     host.revoke(old)
-    run.check("replacement", judge.unauthorized_problems("the old one once revoked", first.raw("status", {})))
+    refused(run, "replacement", "the old one once revoked", first)
     works(run, "replacement", "the new one once the old one is revoked", second)
     run.expect("replacement", "the author's id", after["author"]["id"], before["author"]["id"])
     lines = must(second, "read", dict(note, verbosity="detailed"))["lines"]
@@ -681,11 +723,19 @@ def descendants(run):
     _, grandchild = host.exchange("grandchild", child, "relay")
     sessions = {c.label: run.open(c) for c in (parent, child, sibling, grandchild)}
     host.revoke(child)
-    for label, want in (("child", "HTTP 401"), ("grandchild", "HTTP 401"), ("sibling", True), ("parent", True)):
-        works(run, "descendants", "%s once the child is revoked" % label, sessions[label], want)
+    for label, check in (("child", refused), ("grandchild", refused), ("sibling", works), ("parent", works)):
+        check(run, "descendants", "%s once the child is revoked" % label, sessions[label])
     host.revoke(parent)
     for label in ("sibling", "parent"):
-        works(run, "descendants", "%s once the parent is revoked" % label, sessions[label], "HTTP 401")
+        refused(run, "descendants", "%s once the parent is revoked" % label, sessions[label])
+    # Again with every link between the revoked one and the last still good by itself.
+    root = host.issue("root", CALLERS["alice"])
+    _, middle = host.exchange("middle", root, "assistant")
+    _, last = host.exchange("last", middle, "relay")
+    below = {c.label: run.open(c) for c in (middle, last)}
+    host.revoke(root)
+    for label, session in below.items():
+        refused(run, "descendants", "%s once the root is revoked" % label, session)
     works(run, "descendants", "another credential of the same person", run.sessions["alice"])
     for agent in ("assistant", "builder"):
         answer, _ = host.exchange("not to be", run.credentials["dana"], agent)
@@ -700,8 +750,8 @@ def person_leaves(run):
     try:
         for caller, chain in CALLERS.items():
             # The assistant itself passes to the first team it is in (contract 7.1).
-            works(run, "membership", "%s once alice left" % caller, run.sessions[caller],
-                  "HTTP 401" if "person:alice" in chain else True)
+            check = refused if "person:alice" in chain else works
+            check(run, "membership", "%s once alice left" % caller, run.sessions[caller])
     finally:
         host.configure()
     for caller in CALLERS:
@@ -720,7 +770,7 @@ def reconnects(run):
                [d for _, _, d in client.frames(again.body) if d], [d for _, _, d in client.frames(first.body) if d])
     works(run, "reconnect", "the session on a new connection", session)
     run.expect("reconnect", "ending the session", session.end().status, 202)
-    works(run, "reconnect", "the ended session", session, "HTTP 404")
+    ended(run, "reconnect", "the ended session", session)
     gone = host.issue("revoked before a restart", CALLERS["builder"])
     kept, lost = run.open(credential), run.open(gone)
     host.revoke(gone)
@@ -729,9 +779,9 @@ def reconnects(run):
     for one in (kept, lost):
         one.address = host.address
         one.connection = client.http.client.HTTPConnection(host.address, timeout=client.DEADLINE)
-    works(run, "reconnect", "a session of before the restart", kept, "HTTP 404")
+    ended(run, "reconnect", "a session of before the restart", kept)
     works(run, "reconnect", "a new session with the same token", run.open(credential))
-    works(run, "reconnect", "a credential revoked before the restart", lost, "HTTP 401")
+    refused(run, "reconnect", "a credential revoked before the restart", lost)
 
 
 # ---- 7. tokens that never worked ----
@@ -786,24 +836,30 @@ def retries(run):
 
 
 def sessions_left_open(run):
-    """A worker that reconnects without ending its sessions uses up its places. A new
-    credential has places of its own."""
+    """A worker that reconnects without ending its sessions uses up its places, which it
+    shares with what was exchanged from its credential. A new one has places of its own."""
     host = run.host
-    credential, opened = host.issue("leaving sessions open", CALLERS["builder"]), []
+    parent = host.issue("leaving sessions open", CALLERS["builder"])
+    _, child = host.exchange("sharing its places", parent, "relay")
+    opened = [run.open(child)]
     try:
         while len(opened) <= SESSIONS:
-            opened.append(run.open(credential))
-        refusal = None
-    except client.Refused as e:
-        refusal = e.answer
-    run.expect("sessions", "sessions at once", 1 <= len(opened) <= SESSIONS, True)
-    run.expect("sessions", "one more", refusal and (refusal.status, refusal.json()["error"]["code"]), (429, "refused"))
-    run.seen["sessions one credential may leave open"] = len(opened)
+            opened.append(run.open(parent))
+    except client.Refused:
+        pass
+    run.expect("sessions", "sessions at once", len(opened), SESSIONS)
+    for credential in (parent, child):
+        try:
+            run.open(credential)
+            refusal = None
+        except client.Refused as e:
+            refusal = (e.answer.status, e.answer.json()["error"]["code"])
+        run.expect("sessions", "one more, " + credential.label, refusal, (429, "refused"))
     works(run, "sessions", "the first of them", opened[0])
     works(run, "sessions", "a new credential beside them",
           run.open(host.issue("with places of its own", CALLERS["builder"])))
     run.expect("sessions", "ending one", opened[0].end().status, 202)
-    works(run, "sessions", "the place it left", run.open(credential))
+    works(run, "sessions", "the place it left", run.open(parent))
     for session in opened[1:]:
         session.end()
 
@@ -835,13 +891,30 @@ def look_at_files(run, work):
     if run.cells:
         run.expect("secrets", "the scan sees a note in its vault's history",
                    VAULTS["org"][0].encode() in history, True)
-    for name in os.listdir(os.path.join(host.root, "credentials")):
+    for name in os.listdir(os.path.join(host.root, "credentials")) if host.tokens else ():
         mode = os.stat(os.path.join(host.root, "credentials", name)).st_mode & 0o777
         run.expect("secrets", "mode of a credential's file", oct(mode), oct(0o600))
     run.seen["tokens looked for"], run.seen["files looked through"] = len(host.tokens), seen
 
 
+def fit_to_keep(work):
+    """Whether what a run leaves in `work` may stay there: no token is in any file, nor
+    in the history of any repository. A look that fails is a no."""
+    env = {"PATH": os.environ["PATH"], "HOME": work, "GIT_CONFIG_NOSYSTEM": "1"}
+    try:
+        found = [data for _, data in secrets_scan.files(work) if secrets_scan.found_in(data, client.known)]
+        found += [data for _, data in secrets_scan.git_objects(work, env)
+                  if secrets_scan.found_in(data, client.known)]
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return False
+    return not found
+
+
 # ---- the run ----
+
+def serve(run):
+    run.host.start()
+
 
 # Each group has a service of its own, so they run side by side, and each starts with no
 # refused tokens on its count.
@@ -855,21 +928,21 @@ GROUPS = {
 
 def play(binary, work, scenes, rounds):
     """The scenes in order, on a service made for them. One that breaks down is a
-    problem and the next still runs, but nothing can without `connect` and `seed`."""
+    problem and the next still runs, but nothing can without the first of them."""
     os.mkdir(work)
     run = Run(Host(binary, work), rounds)
-    run.host.start()
     try:
-        for scene in (connect,) + scenes:
+        for scene in (serve, connect) + scenes:
             try:
                 scene(run)
             except Exception as e:
                 at = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == os.path.abspath(__file__)]
                 run.problems.append("%s broke down at line %d: %s: %s" % (
                     scene.__name__, at[-1].lineno, type(e).__name__, e))
-                if scene in (connect, seed):
+                if scene in (serve, connect, seed):
                     break
-        look_at_processes(run)
+        else:
+            look_at_processes(run)
     finally:
         run.expect("server", "exit", run.host.stop(), 0)
     look_at_files(run, work)
@@ -923,6 +996,12 @@ def main():
     binary = os.path.abspath(args.binary)
     if args.keep:
         os.mkdir(args.keep, 0o700)
+    # A server with few file descriptors allows fewer sessions than the contract says.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft != resource.RLIM_INFINITY and soft < 1024:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (1024 if hard == resource.RLIM_INFINITY else min(1024, hard), hard))
+    # Ended like this, it still stops its servers.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     work = os.path.abspath(args.keep) if args.keep else tempfile.mkdtemp(prefix="exograph-identity-")
     out = {}
     try:
@@ -934,7 +1013,7 @@ def main():
         out["result"] = "FAIL" if run.problems else "PASS"
         # The last word on the output itself: nothing with a token in it is shown.
         shown = text + json.dumps(out)
-        if secrets_scan.found_in(shown.encode(), [t for r in runs for t in r.host.tokens]):
+        if secrets_scan.found_in(shown.encode(), client.known):
             print("FAIL: the report held a token, so it is not shown")
             return 1
         print(text)
@@ -945,6 +1024,9 @@ def main():
         print(out["result"])
         return 1 if run.problems else 0
     finally:
+        if args.keep and not fit_to_keep(work):
+            print("a token was found in %s, or it could not be searched: nothing is kept" % args.keep)
+            args.keep = None
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)
 
