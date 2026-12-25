@@ -571,6 +571,44 @@ test.describe('looking further back from the briefing', () => {
     });
   });
 
+  test('shows at once that a part is opening, however long its code takes', async ({ page }) => {
+    await withFerry('briefing-opening', async (_root, alice) => {
+      await ferryDay(page);
+      await open(page, alice, '/briefing?vault=team%2Ftern');
+      const opening = lookBack(page).getByRole('status').filter({ hasText: 'Opening' });
+      for (const [button, code, shown] of [
+        [discoverButton(page), /\/DailyDiscovery-[^/]*\.js$/, olderCard(page)],
+        [
+          reviewButton(page),
+          /\/PrivateReview-[^/]*\.js$/,
+          lookBack(page).getByRole('heading', { name: 'Weekly recap' }),
+        ],
+      ] as const) {
+        // Its code comes only when the test lets it.
+        let arrive = () => {};
+        const arrived = new Promise<void>((resolve) => {
+          arrive = resolve;
+        });
+        await page.route(code, async (route) => {
+          await arrived;
+          await route.continue();
+        });
+        const asked = page.waitForRequest(code);
+        await button.click();
+        await asked;
+        await expect(button).toHaveAttribute('aria-expanded', 'true');
+        await expect(button).toBeFocused();
+        await expect(opening).toBeVisible();
+        await expect(shown).toHaveCount(0);
+        await expectAccessible(page, '/briefing while a part is opening');
+        arrive();
+        await expect(shown).toBeVisible();
+        await expect(opening).toHaveCount(0);
+        await expect(button).toHaveAttribute('aria-expanded', 'true');
+      }
+    });
+  });
+
   test('takes both parts away when the vault is taken away, also under an open preview', async ({
     page,
   }) => {

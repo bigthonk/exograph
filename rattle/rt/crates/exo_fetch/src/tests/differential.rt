@@ -395,6 +395,62 @@ fn write_refs_leaves_the_same_files_as_the_twin() {
     }
 }
 
+/// The same temporary names are leftovers for the twin: every string of up to four
+/// pieces after `tmp_`, and some that start otherwise.
+#[unconfined]
+#[partial]
+#[test]
+fn write_leftovers_have_the_same_names_as_the_twins() {
+    let pieces = ["_1", "_23", "_", "7", "HEAD", "config", "pack-", ".pack", ".idx", "x"];
+    let (mut found, mut packs) = (0, 0);
+    for rest in every_string(&pieces, 4) {
+        for start in ["tmp_", "tmp", ""] {
+            let name = format!("{start}{rest}");
+            let ours = is_write_leftover(name.as_bytes());
+            assert_eq!(ours, exo_fetch::is_write_leftover(&name), "{name}");
+            if ours {
+                found += 1;
+                if name.contains("pack-") {
+                    packs += 1;
+                }
+            }
+        }
+    }
+    assert!(found > 20 && packs == 8, "{found} {packs}");
+}
+
+/// A lock that nothing writes under goes, and both crates leave the same files; and both
+/// give up on it with the same message when the wait ends first.
+#[unconfined]
+#[partial]
+#[test]
+fn a_refs_lock_is_cleared_as_by_the_twin() {
+    use std::time::Duration;
+    let tmp = TempDir::new("diff-lock");
+    let a = tmp.0.join("a");
+    let b = tmp.0.join("b");
+    for (quiet, most) in [(50, 60_000), (60_000, 50)] {
+        for dir in [&a, &b] {
+            let _ = std::fs::remove_dir_all(dir);
+            init_bare(dir).unwrap();
+            std::fs::write(dir.join("packed-refs.lock"), "").unwrap();
+            std::fs::write(dir.join("packed-refs.new"), "# pack").unwrap();
+        }
+        let (quiet, most) = (Duration::from_millis(quiet), Duration::from_millis(most));
+        let theirs = theirs_unit(exo_fetch::clear_refs_lock(&a, &exo_fetch::LockWait { quiet, most }, None));
+        let ours = ours_unit(clear_refs_lock(&b, &LockWait { quiet, most }));
+        assert_eq!(
+            ours.replace(&b.display().to_string(), "MIRROR"),
+            theirs.replace(&a.display().to_string(), "MIRROR")
+        );
+        for dir in [&a, &b] {
+            for name in ["packed-refs.lock", "packed-refs.new"] {
+                assert_eq!(dir.join(name).exists(), quiet > most, "{name}: {ours}");
+            }
+        }
+    }
+}
+
 /// The files of a mirror that a clone or a fetch writes: `packed-refs`, `HEAD`,
 /// `config`, every file under `refs/`, and the names of the packs.
 #[unconfined]

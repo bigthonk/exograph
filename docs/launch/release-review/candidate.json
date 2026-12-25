@@ -1,0 +1,65 @@
+{
+ "name": "v0.1.0-dev.d4fd6344209d",
+ "revision": "d4fd6344209d15e647f315f976723db19cc7b81f",
+ "release_run": 51800171041,
+ "ci_run": 51800166853,
+ "web_run": 51800166854,
+ "installed": [
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin"
+ ],
+ "holds": [
+  {
+   "id": "VERSION",
+   "holds": "distribution",
+   "targets": "all",
+   "owner": "Release owner",
+   "why": "The archives call themselves 0.1.0, which is already public and is another program. The README inside them still says 0.1.0 is the current release.",
+   "next": "Step 1 of [To a release](#to-a-release), then a new candidate."
+  },
+  {
+   "id": "NOTES",
+   "holds": "distribution",
+   "targets": "all",
+   "owner": "Release owner",
+   "why": "The draft notes were written for `57d5d5685`. This build also opens a Briefing page with recaps, a timelapse, an ambient display and optional sounds, which they don't mention. [#809](https://github.com/bigthonk/exograph/issues/809) is open and not among the known limits: a memory started with `--repo` never shows how to save a first note.",
+   "next": "Add the Briefing to the notes, and #809 to their known limits unless it is fixed first. Pin the new candidate in `compare.py` and run it again."
+  },
+  {
+   "id": "UPGRADE",
+   "holds": "distribution",
+   "targets": [
+    "x86_64-apple-darwin"
+   ],
+   "owner": "Release owner",
+   "why": "On macOS Intel, `upgrade` passed in [one run](https://github.com/bigthonk/exograph/actions/runs/51800950148) and failed in [the next](https://github.com/bigthonk/exograph/actions/runs/51808693282), on the same archive. The log was not kept, so the cause is not known. A fault of the program on Intel is not ruled out.",
+   "next": "Run the checks there again. `review.py` now prints the end of a failed log. If it says \"no try was killed before the index was whole\", the drill needs more tries, not the program."
+  },
+  {
+   "id": "#571",
+   "holds": "retirement",
+   "targets": "all",
+   "owner": "Benchmark maintainer",
+   "why": "No matched agent trial of the rewrite and the original has been run. The [423 replayed tool calls](../../../eval/compare/retirement/README.md) gave equal answers, on an earlier build.",
+   "next": "The owner decides on the paid trials. None was started here."
+  },
+  {
+   "id": "#350",
+   "holds": "retirement",
+   "targets": "all",
+   "owner": "UI maintainer",
+   "why": "UI parity has to pass on the published archive of each platform, and there is none yet.",
+   "next": "After publishing, `npm run parity` on each platform ([guide](../../ui/PARITY.md))."
+  },
+  {
+   "id": "#352",
+   "holds": "retirement",
+   "targets": "all",
+   "owner": "Release owner",
+   "why": "Moving the source changes every build path, and its list of files tied to the original is open.",
+   "next": "After the release. Then build a new candidate and repeat every check."
+  }
+ ]
+}

@@ -340,6 +340,7 @@ HEAD = """#!/bin/sh
 real=%s
 ferry="$HOME/exograph/vaults/person/alice/projects/ferry.md"
 new="$HOME/exograph/index/rattle-v1"
+lock="$HOME/exograph/mirrors/example.test/harbour/timetable.git/packed-refs.lock"
 """
 # {what the candidate does wrong: (its code, the phases that run, words of the failure)}
 FAULTS = {
@@ -357,6 +358,9 @@ FAULTS = {
     "does not get over an index that was stopped":
         ('case "$1" in serve | sync) if [ -d "$new" ] && [ ! -e "$new/vault/stamp" ]; then exit 1; fi ;; esac',
          ["stopped_index"], "the server closed its output"),
+    "stops at the lock that a killed sync left":
+        ('if [ "$1" = sync ] && [ -e "$lock" ]; then echo "$lock: File exists" >&2; exit 1; fi',
+         ["stopped_refs"], "timetable.git/packed-refs.lock: File exists"),
     "acts as another agent":
         ('if [ "$1" = serve ]; then exec "$real" serve --root "$3" --as agent:cursor --for person:alice; fi',
          [], 'answer.author.actor is "agent:cursor"'),
