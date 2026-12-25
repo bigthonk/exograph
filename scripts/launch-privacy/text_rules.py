@@ -9,6 +9,10 @@ import re
 import unicodedata
 import urllib.parse
 
+# Where a value may start and end. Not \b: an underscore of Markdown or a letter of another
+# script can stand right beside it.
+START, END = r"(?<![A-Za-z0-9])", r"(?![A-Za-z0-9])"
+
 
 class Policy:
     """What the manifest allows, and the operator's own list of private words."""
@@ -28,13 +32,14 @@ def fold(text):
 # --- reading through escapes ------------------------------------------------------------
 
 ESCAPES = 5
-JS_ESCAPE = re.compile(r"\\(?:u\{([0-9A-Fa-f]{1,6})\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|(/))")
+JS_ESCAPE = re.compile(r"\\(?:u\{([0-9A-Fa-f]{1,6})\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|([/\\\"'nrtbfv]))")
+JS_CONTROL = dict.fromkeys("nrtbfv", "\n")  # Each ends a word, which is all that matters here.
 
 
 def unescape_js(text):
     def one(match):
         if match[4]:
-            return "/"
+            return JS_CONTROL.get(match[4], match[4])
         code = int(match[1] or match[2] or match[3], 16)
         return chr(code) if code < 0x110000 and not 0xD800 <= code < 0xE000 else "\ufffd"
 
@@ -71,15 +76,15 @@ EXAMPLE_HOST = re.compile(r"(?:.+\.)?(?:example\.(?:com|net|org)|example|test|in
 PRIVATE_SUFFIX = (r"(?:local|lan|internal|intranet|corp|localdomain|localhost|home\.arpa|ts\.net|"
                   r"amazonaws\.com|ngrok(?:-free)?\.(?:io|app|dev)|trycloudflare\.com)")
 PRIVATE_HOST = re.compile(
-    rf"(?i)(?<![\w.-])(?:[a-z0-9_-]{{1,63}}\.){{1,9}}{PRIVATE_SUFFIX}(?![\w-])"
-    r"|\bip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b"
-    r"|\blocalhost:\d")
+    rf"(?i){START}(?:[a-z0-9_-]{{1,63}}\.){{1,9}}{PRIVATE_SUFFIX}{END}(?!-[a-z0-9])"
+    rf"|{START}ip-\d{{1,3}}-\d{{1,3}}-\d{{1,3}}-\d{{1,3}}{END}|{START}localhost:\d")
 PUBLIC_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}")
-BARE_HOST = re.compile(r"(?i)(?<![\w@/.-])((?:[a-z0-9-]{1,63}\.){1,9}(?:com|org|net|io|ai|dev|cloud|app|co|uk|de|fr|eu|nl|ch|jp|info|xyz|tech))"
-    r"(?![\w-])(/[^\s\"'<>?]*)?")
+BARE_HOST = re.compile(r"(?i)(?:(?<![a-z0-9@/.-])|(?<=\.\.\.))((?:[a-z0-9-]{1,63}\.){1,9}(?:com|org|net|io|ai|dev|cloud|app|co|uk|de|fr|eu|nl|ch|jp|info|xyz|tech))"
+    r"(?![a-z0-9]|-[a-z0-9])(/[^\s\"'<>?]*)?")
 SHELL_PROMPT = re.compile(r"[\w-]@[\w.-]{1,80}(?::[~/]| ~ )|\[[\w-]+@[\w.-]+ [^\]]+\][$#%]")
-IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?!\w|\.\d)")
-IPV6 = re.compile(r"(?<![\w:.])([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})(?![\w:])")
+IPV4 = re.compile(rf"{START}(?<!\d\.)(\d{{1,3}}(?:\.\d{{1,3}}){{3}}){END}(?!\.\d)")
+COLONS = re.compile(r"[0-9A-Za-z:]{3,60}")
+HARDWARE = re.compile(rf"(?i){START}(?:[0-9a-f]{{2}}[:-]){{5}}[0-9a-f]{{2}}{END}")
 
 
 def public_host(entry):
@@ -98,7 +103,7 @@ def host_allowed(host, path, policy):
         name, _, folder = entry.partition("/")
         rest = path.lstrip("/")
         if host == name and (not folder or not rest or ".." not in rest and re.match(
-                rf"{re.escape(folder)}(?![\w.-])", rest)):
+                rf"{re.escape(folder)}(?![\w-]|\.\w)", rest)):
             return True
     try:
         address = ipaddress.ip_address(host)
@@ -114,20 +119,30 @@ def private_address(text):
             address = ipaddress.ip_address(".".join(map(str, numbers)))
             if not any(address in net for net in DOCUMENTATION if net.version == 4):
                 return True
-    for match in IPV6.finditer(text):
-        try:
-            address = ipaddress.ip_address(match[1])
-        except ValueError:
-            continue
-        if not address.is_unspecified and address not in DOCUMENTATION[3]:
-            return True
+    for word in COLONS.findall(text):
+        # In a word such as `address:fd12::7` the address is what is left after the first colons.
+        for start in [0] + [i + 1 for i, char in enumerate(word) if char == ":"]:
+            rest = word[start:] if word.endswith("::") else word[start:].rstrip(":")
+            if rest.count(":") < 2:
+                break
+            try:
+                address = ipaddress.ip_address(rest)
+            except ValueError:
+                continue
+            if not address.is_unspecified and address not in DOCUMENTATION[3]:
+                return True
+            break
+    if HARDWARE.search(text):
+        return True
     return False
 
 
 # --- addresses --------------------------------------------------------------------------
 
-URL = re.compile(r"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*)://([^\s\"'<>`\\)\]}]*)")
-NO_SCHEME = re.compile(r"(?i)(?<![:/\w])//((?:[a-z0-9-]{1,63}\.){1,9}[a-z]{2,63})(/[^\s\"'<>?]*)?(?=[:\"'\s)?#]|$)")
+URL = re.compile(r"(?i)([a-z][a-z0-9+.-]{0,30})://([^\s\"'<>`\\)\]}]*)")
+# Before a name without a dot, a quote or a bracket tells an address from a comment.
+NO_SCHEME = re.compile(r"(?i)(?<![:/a-z0-9])//((?:[a-z0-9-]{1,63}\.){1,9}[a-z]{2,63}(?![a-z0-9-])|(?<=[\"'`=(]//)[\w.-]+)"
+                       r"(?::\d+)?(/[^\s\"'<>?]*)?")
 NAMESPACES = {"http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/1999/xhtml"}
 TOKEN_PARAMETER = re.compile(
     r"(?i)[?&#;]([\w.-]*(?:token|key|secret|sig|signature|passw(?:or)?d|auth|credential|session|"
@@ -167,18 +182,19 @@ def address_rules(text, policy):
 # --- secrets ----------------------------------------------------------------------------
 
 SECRET = re.compile(
-    r"\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bgithub_pat_\w{16,}|\bglpat-[\w-]{16,}"
-    r"|\bx(?:ox[a-z]|app)-[\w-]{10,}|\bA[KS]IA[A-Z0-9]{16}\b|\bAIza[\w-]{30,}|\bya29\.[\w-]{10,}"
-    r"|\bnpm_\w{20,}|\bhf_\w{20,}|\b[sr]k_(?:live|test)_\w{10,}|\bexg(?:ui)?_[A-Za-z0-9]{8,}"
-    r"|\beyJ[\w-]{8,}\.[\w-]{8,}|-----BEGIN[ A-Z0-9]*PRIVATE KEY|\bSG\.[\w-]{10,}\.[\w-]{8,}|\b(?:dop_v1|shpat|shpss)_\w{10,}"
-    r"|\bAGE-SECRET-KEY-|\barn:aws[\w-]*:")
+    START + r"(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_\w{16,}|glpat-[\w-]{16,}"
+    r"|x(?:ox[a-z]|app)-[\w-]{10,}|A[KS]IA[A-Z0-9]{16}(?![A-Z0-9])|AIza[\w-]{30,}|ya29\.[\w-]{10,}"
+    r"|npm_\w{20,}|hf_\w{20,}|[sr]k_(?:live|test)_\w{10,}|exg(?:ui)?_[A-Za-z0-9]{8,}"
+    r"|eyJ[\w-]{8,}\.[\w-]{8,}|SG\.[\w-]{10,}\.[\w-]{8,}|(?:dop_v1|shpat|shpss)_\w{10,}"
+    r"|AGE-SECRET-KEY-|arn:aws[\w-]*:)|-----BEGIN[ A-Z0-9]*PRIVATE KEY")
 SECRET_NAME = (r"(?:password|passwd|passphrase|secret|token|api[_-]?key|(?:access|account|private)[_-]?key|"
                r"credentials?|authorization|cookie|session[_-]?id)")
 ASSIGNED = re.compile(
     "(?i)" + SECRET_NAME + r"[\"']?\s*[:=]\s*[\"'][^\"']{4,}[\"']"
-    "|" + SECRET_NAME + r"=[^\s\"'<>,;&(.$]{6,}(?![\w(.])"
+    "|" + SECRET_NAME + r"=[^\s\"'<>,;&(.$]{6,}(?!\.?[\w(])"
     "|" + SECRET_NAME + r"[\"']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?(?=[^\s\"'<>,;(]*\d)[^\s\"'<>,;(]{6,}")
-BEARER = re.compile(r"(?i)\b(?:bearer|basic)\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}")
+BEARER = re.compile(r"(?i)authorization[\"']?\s*[:=]\s*[\"']?(?:bearer|basic|digest|token)\s+[\w.~+/=-]{4,}|"
+                    + START + r"(?:bearer|basic)\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}")
 # Words of a base62 token, of a token for addresses, and of plain base64, which has slashes.
 RUNS = [re.compile(form) for form in (r"[A-Za-z0-9]{20,}", r"[A-Za-z0-9_-]{24,}", r"[A-Za-z0-9+/]{40,}={0,2}")]
 UUID = re.compile(r"(?i)(?<![0-9a-f])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-f])")
@@ -211,18 +227,18 @@ def random_token(text, policy):
 # --- paths, people ----------------------------------------------------------------------
 
 LOCAL_PATH = re.compile(
-    r"(?<![\w.])/(?:home|Users|root|var|tmp|private|etc|opt|mnt|Volumes|srv|usr|proc|run|workspaces?)"
+    r"(?:(?<![A-Za-z0-9.])|(?<=\.\.\.))/(?:home|Users|root|var|tmp|private|etc|opt|mnt|Volumes|srv|usr|proc|run|workspaces?)"
     r"/[^\s\"'<>]"
-    r"|(?<![\w/~])~(?:[A-Za-z_][\w.-]*)?/[\w.]"
-    r"|/(?:nix/store|github/workspace)\b|(?i:\bfile:/)"
+    r"|(?<![A-Za-z0-9/~])~(?:[A-Za-z_][\w.-]*)?/[\w.]"
+    r"|/(?:nix/store|github/workspace)\b|(?i:(?<![a-z0-9])file:/)"
     r"|\$\{?HOME\b|%(?:USERPROFILE|HOMEPATH|APPDATA|LOCALAPPDATA)%"
     r"|(?<![A-Za-z0-9])[A-Za-z]:(?:\\{1,2}|/(?!/))[\w.]"
     r"|(?<![\w\\])\\{2,4}[\w.-]+\\{1,2}[\w$.-]")
-EMAIL = re.compile(r"[\w+-]@((?:[\w-]{1,63}\.){1,9}[A-Za-z]{2,63})(?![\w-])")
+EMAIL = re.compile(r"[\w+-]@((?:[\w-]{1,63}\.){1,9}[A-Za-z]{2,63})" + END)
 KINDS = ("person", "agent", "team")
-IDENTITY = re.compile(r"(?i)(?<![\w-])(person|agent|team)[:/]([a-z0-9][a-z0-9_-]*)")
-HANDLE = re.compile(r"(?<![\w@/.])@([A-Za-z][\w-]+)")
-INLINE_DATA = re.compile(r"(?i)\bdata:(?:[\w.+-]+/[\w.+-]+)?[;,]")
+IDENTITY = re.compile(r"(?i)(?<![a-z0-9])(person|agent|team)[:/]([a-z0-9][a-z0-9_-]*)")
+HANDLE = re.compile(r"(?<![A-Za-z0-9@/.])@([A-Za-z][\w-]+)")
+INLINE_DATA = re.compile(r"(?i)(?<![a-z0-9])data:(?:[\w.+-]+/[\w.+-]+)?[;,]")
 # The commands of a drawing are digits and a few letters. Taken out, they look like no address.
 DRAWING = re.compile(r"\b(?:d|points)=\"[MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]*\"")
 

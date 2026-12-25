@@ -111,7 +111,7 @@ class Manifest:
              "it holds something that an asset may not hold. Keep private words out of it")
         assets = data.get("assets")
         need(isinstance(assets, dict) and assets, "`assets` lists the files")
-        self.assets, self.recordings, self.captions, thumbnails = assets, {}, set(), set()
+        self.assets, self.recordings, thumbnails = assets, {}, set()
         for name, about in assets.items():
             parts = name.split("/")
             need(name.isprintable() and all(part not in ("", ".", "..") for part in parts) and "\\" not in name,
@@ -245,8 +245,9 @@ def asset_problems(name, data, manifest):
         problems += data_problems(parse(text), manifest.assets[name]["fields"], policy)
     elif kind == ".vtt":
         problems += readers.vtt(text, policy.names)
-    elif kind == ".css" and readers.loads(text):
-        problems.append(("the style sheet", "loads from or sends to another host"))
+    elif kind == ".css":
+        problems += [(f"line {number}", "loads from or sends to another host")
+                     for number, line in enumerate(text.split("\n"), 1) if readers.loads(line)]
     elif kind in (".html", ".svg"):
         more, shown = readers.page(text) if kind == ".html" else readers.svg(data)
         problems += more
@@ -322,7 +323,7 @@ def read_reviews(path, manifest):
         data = parse(load(path, "review record"))
     except Unreadable as error:
         raise CannotRun(f"the review record is not valid: {error}") from None
-    if (not isinstance(data, dict) or set(data) != {"version", "reviews"} or data["version"] != 1
+    if (not isinstance(data, dict) or set(data) != {"version", "reviews"} or data["version"] != 1 or data["version"] is True
             or not isinstance(data["reviews"], dict)
             or not all(isinstance(entry, dict) and set(entry) == {"files", "reviewer", "date", "checks"}
                        for entry in data["reviews"].values())):

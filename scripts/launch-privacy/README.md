@@ -77,11 +77,11 @@ A JSON asset has `fields`: the path of every field it may hold, and what may be 
 |---|---|
 | All | Each file is in the manifest and each entry is in the folder. No links to other files and no unknown kinds of file |
 | Text in HTML, CSS, JavaScript, JSON, Markdown, plain text, SVG and WebVTT | Secrets, random-looking values, local paths, addresses with a token or a password, hosts that aren't listed, private host names, network addresses, email addresses, ids of people, agents and teams that aren't listed, invisible characters, inline data. HTML, URL and JavaScript escapes are undone first |
-| HTML and CSS | No unlisted `<meta>` tag, and nothing in the markup or styles loads from or sends to another host |
+| HTML and CSS | No unlisted `<meta>` tag. Nothing in the markup loads from or sends to another host, and a style names no other host, not even in a comment |
 | SVG | Only drawing elements. No comment, script, embedded picture, editor metadata or outside reference |
 | PNG | No text, Exif, time, colour profile or unknown chunk, nothing after or behind the picture, no transparent pixels |
 | MP4 | One H.264 picture track. No recording time, tags, sound or other track, no unknown box, no data outside the frames, no notes inside them, no frames that an edit hides |
-| WebVTT | Captions only: no notes or styles, and only listed speakers |
+| WebVTT | Captions only: no notes or styles, and only listed speakers. Tags other than speaker, bold, italic and underline fail |
 
 GIF, JPEG, WebP and WebM files fail. Save a picture as PNG and a recording as MP4 instead.
 FFmpeg drops most metadata and the sound with this command:

@@ -88,6 +88,8 @@ def png(data):
         raise Unreadable("the PNG picture is cut off")
     if len(raw) > size or not inflate.eof or inflate.unused_data:
         problems.append(("in the picture data", "data that no viewer shows"))
+    if any(raw[start] > 4 for start in range(0, size, row + 1)):
+        raise Unreadable("a PNG row this check does not read")
     if color in (4, 6) and not opaque(raw, row, step // 8, depth // 8):
         problems.append(("pixels", "transparent pixels can hide a picture; flatten it"))
     return problems
@@ -98,8 +100,6 @@ def opaque(raw, row, step, alpha):
     above = bytearray(row)
     for start in range(0, len(raw) // (row + 1) * (row + 1), row + 1):
         kind, line = raw[start], bytearray(raw[start + 1:start + 1 + row])
-        if kind > 4:
-            raise Unreadable("a PNG row this check does not read")
         # Each byte is predicted from the same sample of its neighbours, so the bytes of the
         # alpha sample can be worked out without the colours.
         for offset in range(step - alpha, step):
@@ -212,7 +212,9 @@ class Page(html.parser.HTMLParser):
             self.shown.append("\n")
         attributes = [(name, value or "") for name, value in attributes]
         given = dict(attributes)
-        if tag == "meta" and "charset" not in given:
+        if len(given) != len(attributes):
+            self.wrong("a tag that has an attribute twice")
+        if tag == "meta" and set(given) != {"charset"}:
             name = given.get("name") or given.get("property") or given.get("http-equiv") or ""
             if name.lower() not in META and not name.lower().startswith(META_PREFIXES):
                 self.wrong("a meta tag that is not on the list")
@@ -220,7 +222,7 @@ class Page(html.parser.HTMLParser):
         followed = tag in ("a", "area") or tag == "link" and given.get("rel", "").lower() == "canonical"
         for name, value in attributes:
             if (name in LINKS and not (followed and name == "href") and ELSEWHERE.search(value)
-                    or name == "style" and loads(value)):
+                    or (name == "style" or "url(" in value.lower()) and loads(value)):
                 self.wrong("loads from or sends to another host")
 
     def handle_endtag(self, tag):
@@ -248,12 +250,9 @@ def page(text):
     return read.problems, "".join(read.shown)
 
 
-STYLE_ELSEWHERE = re.compile(r"(?i)(?:url\(\s*|@import\s+|image-set\(\s*)[\"']?(?:[a-z][a-z0-9+.-]*:)?//")
-
-
 def loads(style):
-    """Whether a style sheet loads something from another host."""
-    return bool(STYLE_ELSEWHERE.search(re.sub(r"(?s)/\*.*?\*/", "", style)))
+    """Whether a style names an address on another host, which it has no other use for."""
+    return bool(re.search(r"(?i)(?:\b[a-z][a-z0-9+.-]*:)?//[\w\[]", style))
 
 
 # --- WebVTT -----------------------------------------------------------------------------
@@ -264,7 +263,7 @@ TIMING = re.compile(r"((?:\d\d+:)?[0-5]\d:[0-5]\d\.\d{3}) --> ((?:\d\d+:)?[0-5]\
 
 def vtt(text, names):
     """Captions with nothing in them that a viewer is not shown."""
-    lines = text.removeprefix("\ufeff").replace("\r\n", "\n").split("\n")
+    lines = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if lines[0] != "WEBVTT" or len(lines) < 2 or lines[1]:
         raise Unreadable("not a WebVTT file with a bare WEBVTT header")
     problems, cues, number = [], 0, 1
@@ -283,7 +282,7 @@ def vtt(text, names):
         number += 1
         while number < len(lines) and lines[number]:
             for tag in re.findall(r"<([^>]*)(?:>|$)", lines[number]):
-                voice = re.fullmatch(r"v(?:\.[\w.-]+)? (.+)", tag)
+                voice = re.fullmatch(r"v (.+)", tag)
                 if voice and voice[1].strip() not in names:
                     problems.append((f"line {number + 1}", "identity that the manifest does not list"))
                 elif not voice and not re.fullmatch(r"/?[biu]|/v", tag):
@@ -311,8 +310,8 @@ MP4_BOXES = {
     "ilst": "\xa9too!",
     "avc1": "avcC! pasp colr btrt",
 }
-MP4_SIZES = {"mvhd": (100, 112), "tkhd": (84, 96), "mdhd": (24, 36), "vmhd": (12,), "pasp": (8,),
-             "btrt": (12,)}
+# The length of a box; for the first three, by its version.
+MP4_SIZES = {"mvhd": (100, 112), "tkhd": (84, 96), "mdhd": (24, 36), "vmhd": (12,), "pasp": (8,), "btrt": (12,)}
 BRANDS = {b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"avc1", b"mp41", b"mp42"}
 HANDLERS = {b"", b"VideoHandler", b"Core Media Video"}
 ENCODER = re.compile(rb"(?:Lavc\d+(?:\.\d+)* )?(?:libx264)?")
@@ -387,7 +386,7 @@ class Mp4:
     def plain_boxes(self):
         parts = self.parts
         brands = parts["ftyp"]
-        if len(brands) % 4 or {brands[i:i + 4] for i in range(0, len(brands), 4) if i != 4} - BRANDS:
+        if len(brands) < 8 or len(brands) % 4 or {brands[i:i + 4] for i in range(0, len(brands), 4) if i != 4} - BRANDS:
             raise Unreadable("an MP4 brand this check does not read")
         for kind in ("free", "skip"):
             if parts.get(kind, b"").strip(b"\0"):
@@ -400,7 +399,8 @@ class Mp4:
             raise Unreadable("the MP4 file is cut off")
         self.read("avc1", first + 94, last)
         for kind, sizes in MP4_SIZES.items():
-            if kind in parts and len(parts[kind]) not in sizes:
+            if kind in parts and (len(parts[kind]) not in sizes
+                                  or len(sizes) > 1 and parts[kind][0] != sizes.index(len(parts[kind]))):
                 raise Unreadable("a part of the MP4 file has the wrong length")
         for kind in ("mvhd", "tkhd", "mdhd"):
             if any(parts[kind][4:20 if parts[kind][0] else 12]):

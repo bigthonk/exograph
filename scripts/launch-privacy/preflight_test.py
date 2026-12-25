@@ -213,6 +213,8 @@ PLANTED = [
     ("secret", "api_key: " + "tangerine7"),
     ("secret", "Authorization: Bearer " + "abc123def456"),
     ("secret", "bearer " + "tangerine7"),
+    ("secret", "Authorization: Basic " + "dXNlcjpwYXNz"),
+    ("secret", "Authorization: Bearer " + "a_plain_word"),
     ("secret", "passphrase: 'correct horse battery'"),
     ("random-looking value", "Zq7/Rk2Vn+9Xw4Tb/6Yc1Hd8/Mf3Zq7+Rk2Vn/9Xw4T"),
     ("random-looking value", LETTERS),
@@ -233,6 +235,9 @@ PLANTED = [
     ("host that the manifest does not list", "https://zorblax.com/a"),
     ("host that the manifest does not list", "http://zorblax/a"),
     ("host that the manifest does not list", "'//zorblax.com/a'"),
+    ("host that the manifest does not list", "'//localhost/api'"),
+    ("host that the manifest does not list", "//zorblax.com./a"),
+    ("host that the manifest does not list", "//zorblax.com:81"),
     ("host that the manifest does not list", "http://10.0.0.7/zorblax"),
     ("host that the manifest does not list", "https://github.com/zorblax/plans"),
     ("host that the manifest does not list", "https://github.com/bigthonk/exograph-zorblax"),
@@ -250,6 +255,8 @@ PLANTED = [
     ("private host name", "localhost:4747"),
     ("network address", "10.11.12.13"),
     ("network address", "fd12:3456:789a::7"),
+    ("network address", "address:fd12:3456:789a::7"),
+    ("network address", "3c:22:fb:10:9a:7e"),
     ("email address", "zorblax@gmail.com"),
     ("identity that the manifest does not list", "person:zorblax"),
     ("identity that the manifest does not list", "agent/zorblax"),
@@ -258,7 +265,7 @@ PLANTED = [
 ]
 FINE = [
     "https://exograph.ai/demo/", "https://github.com/bigthonk/exograph/pull/757#issuecomment", "mina@example.com",
-    "http://192.0.2.7/", "2001:db8::7 and ::", "999.1.1.1", "on github.com",
+    "http://192.0.2.7/", "2001:db8::7 and ::", "999.1.1.1", "on github.com", "See github.com/bigthonk/exograph.", "Mix::Up and a::before",
     "code://github.com/bigthonk/exograph@v1.0.0/README.md#start", "https://exograph.ai./", "Ratio 3/4 at ~5/10, version 1.2.3, 12:30:45", "person:mina and team/kestrel",
     "a password is never asked for", "The token: a small coin", "projects/launch.md", "and/or, person/agent/team",
     "getElementByIdentifierForNodes toHaveBeenLastCalledWith", "2026-11-26-launch-notes-for-kestrel", "caf\u00e9 \u201cFriday\u201d",
@@ -282,6 +289,18 @@ class Text(Bundle):
         yield "teaser.vtt", CAPTIONS.replace("Scout <i>", f"{text} Scout <i>")
         yield "transcript.txt", f"Mina: {value}"
         yield "notes.md", f"See {value} here"
+
+    def test_a_value_after_an_escaped_line_break_is_found(self):
+        for what, value in PLANTED:
+            if "\\" in value or value == "invisible character":
+                continue  # A backslash is written twice in these files. The next test has one.
+            for number, name in enumerate(("atlas.json", "atlas.js", "atlas.json")):
+                escape = ("\\n", "\\t", "\\u000a")[number]
+                before, after = {"atlas.json": ('"Mina moves', "Mina moves"), "atlas.js": ("'atlas", "atlas")}[name]
+                planted = value.replace('"', "'") if name == "atlas.json" else value.replace("'", '"')
+                content = self.read(name).replace(before, f"{before[0]}Notes:{escape}{planted}\\n{after}")
+                with self.subTest(value=value, escape=escape), self.changed(name, content):
+                    self.refused(name, what, value, "zorblax")
 
     def rounds(self, value):
         """The value in all these assets at once, in as many rounds as it takes to try every place."""
@@ -308,6 +327,9 @@ class Text(Bundle):
         for value in FINE:
             for contents in self.rounds(value):
                 with self.subTest(value=value):
+                    if "//" in value:
+                        del contents["style.css"]  # A style has no use for an address.
+                        self.write("style.css", sample("style.css"))
                     for name, content in contents.items():
                         self.write(name, content)
                     self.assertEqual(self.run_it(), preflight.NEEDS_REVIEW, self.everything)
@@ -322,6 +344,8 @@ class Text(Bundle):
             ("card.svg", "Friday</text>", "/ho<tspan>me/zorblax</tspan></text>"),
             ("card.svg", "Friday</text>", "/h&#111;me/zorblax</text>"),
             ("atlas.json", "projects/launch.md", "\\u002fhome\\/zorblax"),
+            ("atlas.json", "projects/launch.md", "Notes:\\nC:\\\\Users\\\\zorblax"),
+            ("atlas.json", "projects/launch.md", "Notes:\\r\\n\\\\\\\\zorblax\\\\plans"),
             ("atlas.js", "atlas.json", "\\x2fhome\\u{2f}zorblax"),
             ("index.html", "Mina,", "\uff0fhome\uff0fzorblax"),
             ("index.html", "Mina,", "/ho\u00adme/zorblax"),
@@ -339,6 +363,17 @@ class Text(Bundle):
         page = self.read("card.svg").replace('d="M80 80h160"', 'd="M80 80\nh160"')
         self.write("card.svg", page.replace("Friday</text>", "/home/zorblax/x</text>"))
         self.refused("card.svg", "line 6: local path")
+
+    def test_a_value_is_found_whatever_stands_beside_it(self):
+        policy = text_rules.Policy({"person:mina": ["Mina"]}, ["exograph.ai", "github.com/bigthonk/exograph"])
+        for what, value in PLANTED:
+            sides = [(before, "") for before in "\"'([{<>,;:=|`*_#&!\u8a73\u00e9\u2026"]
+            sides += [("", after) for after in "\"')]}<>,;:|`*_!?\u8a73\u00e9\u2026"] + [("", ". Then"), ("", "...")]
+            for before, after in sides:
+                if (before, value[:2]) == (":", "//"):
+                    continue  # An address without a name before the colon is no address.
+                with self.subTest(value=value, before=before, after=after):
+                    self.assertIn((1, what), text_rules.check(f"a {before}{value}{after}", policy))
 
     def test_random_tokens_of_the_usual_forms_are_found(self):
         chance, letters = random.Random(757), string.ascii_letters + string.digits
@@ -392,6 +427,10 @@ class Pages(Bundle):
             ('<link rel="preconnect" href="https://github.com">', "another host"),
             ('<form action="https://github.com/"></form>', "another host"),
             ('<a href="a" ping="https://github.com/">a</a>', "another host"),
+            ('<meta charset="utf-8" name="author" content="Mina">', "a meta tag that is not on the list"),
+            ('<meta name="author" name="description" content="Mina">', "an attribute twice"),
+            ("<a href=//zorblax.com>a</a>", "host that the manifest does not list"),
+            ('<svg><path fill="url(https://github.com/a.svg#g)"/></svg>', "another host"),
             ('<p style="background: url(https://github.com/a)">', "another host"),
             ("<style>@import '//github.com/a';</style>", "another host"),
             ("<?note a?>", "a declaration that is not on the list"),
@@ -399,8 +438,10 @@ class Pages(Bundle):
             page = self.read("index.html").replace("</head>", f"{tag}</head>")
             with self.subTest(tag=tag), self.changed("index.html", page):
                 self.refused("index.html", what)
-        self.write("style.css", "a { background: url( 'https://github.com/a.png' ) }")
-        self.refused("style.css", "another host")
+        for style in ("url( 'https://github.com/a.png' )", 'image-set("a.png" 1x, "https://github.com/a.png" 2x)',
+                      "'/*' url(//github.com/a.png) '*/'"):
+            self.write("style.css", f"a {{\nbackground: {style} }}")
+            self.refused("style.css", "line 2: loads from or sends to another host")
 
     def test_what_a_page_may_hold(self):
         for tag in ('<link rel="canonical" href="https://exograph.ai/atlas/">', '<meta name="description" content="a">',
@@ -409,7 +450,7 @@ class Pages(Bundle):
                     '<svg><path d="M1.5.5.5 10.11.12.13"/></svg>'):
             with self.subTest(tag=tag), self.changed("index.html", sample("index.html").replace("</head>", f"{tag}</head>")):
                 self.assertEqual(self.run_it(), preflight.NEEDS_REVIEW, self.output)
-        self.write("style.css", "/* url(https://exograph.ai/a.png) */ a { background: url(a.png) }")
+        self.write("style.css", "/* from the design */ a { background: url(a.png) }")
         self.assertEqual(self.run_it(), preflight.NEEDS_REVIEW, self.output)
 
     def test_what_a_drawing_holds(self):
@@ -521,6 +562,7 @@ class Media(Bundle):
             (png(color=6, rows=[opaque, clear, opaque]), "flatten"),
             (png(color=6, rows=[opaque, opaque, b"\4" + bytes(15) + b"\1"]), "flatten"),
             (png(rows=[b"\0" * 13] * 2), "cut off"),
+            (png(rows=[b"\x09" + b"\0" * 12] * 3), "a PNG row this check does not read"),
             (png(header=struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 1)), "interlaced"),
             (png(header=struct.pack(">IIBBBBB", 2**31, 2**31, 8, 2, 0, 0, 0)), "cannot be checked"),
             (png().replace(b"IDAT", b"IDAt"), "damaged"),
@@ -628,6 +670,8 @@ class Media(Bundle):
             (("1\n00", "STYLE\n::cue(Zorblax) {}\n\n1\n00"), "line 3: not a caption"),
             (("1\n00", "Zorblax\n00"), "line 3: not a caption"),
             (("<v Mina>", "<v Zorblax>"), "line 5: identity that the manifest does not list"),
+            (("<v Mina>", "<v.Zorblax Mina>"), "line 5: a caption tag that is not on the list"),
+            (("Friday.\n", "Friday.\r\rNOTE Zorblax said so\r\r"), "line 7: not a caption"),
             (("<v Mina>", "<c.Zorblax>"), "line 5: a caption tag that is not on the list"),
             ((" line:90%", " Zorblax:1"), "not a caption"),
         ):
@@ -802,7 +846,7 @@ class Review(Bundle):
         record = json.loads(good)
         del record["reviews"]["card.svg"]
         self.assertEqual(self.reviewed(record), preflight.NEEDS_REVIEW)
-        for change in (lambda r: r.update(version=2), lambda r: r["reviews"].update(zorblax=r["reviews"]["card.svg"]),
+        for change in (lambda r: r.update(version=2), lambda r: r.update(version=True), lambda r: r["reviews"].update(zorblax=r["reviews"]["card.svg"]),
                        lambda r: r["reviews"]["card.svg"].update(note="Zorblax"), lambda r: r.pop("reviews")):
             record = json.loads(good)
             change(record)
