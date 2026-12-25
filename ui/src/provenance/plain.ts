@@ -157,7 +157,7 @@ interface Known {
  * unless it is, or with the text unread may be, the line's own end (contract 4.2). It is
  * `latest` when another replacement, whose start is not known, may have come sooner.
  */
-function replacementStart(
+export function replacementStart(
   line: Pick<ObsLine, 'valid' | 'superseded_by'>,
   { raw, startOf }: Known,
 ): { day: string; latest: boolean } | undefined {

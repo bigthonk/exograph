@@ -1697,6 +1697,25 @@ it('gives the focus back to the side a source was opened from after a change of 
   expect(other).not.toHaveFocus();
 });
 
+it('shows a line corrected on its first day as current only that day and since replaced', async () => {
+  const user = userEvent.setup();
+  const same = withFirst(() => ({
+    date: '2026-02-16',
+    written: '2026-02-16',
+    valid: { from: '2026-02-16', to: '2026-02-16' },
+  }));
+  renderApp(harborClient(same), `/atlas?${NOTE}&compare=open`);
+  const before = await side(/^Before/);
+  expect(before.getByText(/on 2026-02-16 only: a newer line replaces it that day/)).toBeVisible();
+  expect(before.getByText('Replaced on 2026-02-16, the day it started.')).toBeVisible();
+  expect(before.getByText('2026-02-16, the day its range starts')).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: /2026-02-16 start of the earlier line/ }));
+  expect(await before.findByText('On 2026-02-16')).toBeVisible();
+  expect(before.getByText('Replaced on 2026-02-16, the day it started.')).toBeVisible();
+  expect((await side(/^After/)).getByText('Applies on 2026-02-16')).toBeVisible();
+});
+
 it('claims no start for a line that never applied', async () => {
   // The earlier line would have started in March; its replacement applies from 16 February.
   const never = withFirst(() => ({

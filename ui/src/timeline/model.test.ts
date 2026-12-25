@@ -272,13 +272,13 @@ describe('a line’s stamp, against the start of its range', () => {
   });
 
   it('holds a stamp against no start when the line never applied', () => {
-    // Replaced from a day before its own start, and replaced on its first day.
+    // An end before the start, or equal dates with no replacement on record.
     for (const valid of [
       { from: '2026-03-01', to: '2026-02-16' },
       { from: '2026-03-01', to: '2026-03-01' },
     ]) {
       const line = { written: '2026-03-10', valid };
-      expect(neverApplied(valid)).toBe(true);
+      expect(neverApplied(line)).toBe(true);
       expect(recording(line)).toEqual({ kind: 'stamped', written: '2026-03-10' });
       expect(recordingText('earlier line', line)).toBe(
         `The earlier line never applied: it would start on 2026-03-01, and its range ends on ${valid.to}. It is stamped 2026-03-10.`,
@@ -292,25 +292,40 @@ describe('a line’s stamp, against the start of its range', () => {
       expect(effectText(line, '2026-03-05', '2026-12-23')).toBe(
         'Never applied: its range holds no day',
       );
-      expect(rangeText(valid)).toBe(
+      expect(rangeText(line)).toBe(
         `never: it would start on 2026-03-01, and its range ends on ${valid.to}`,
       );
     }
-    expect(neverApplied({ from: '2026-03-01', to: '2026-03-02' })).toBe(false);
-    expect(neverApplied({ from: '2026-03-01' })).toBe(false);
-    expect(neverApplied(undefined)).toBe(false);
+    expect(neverApplied({ valid: { from: '2026-03-01', to: '2026-03-02' } })).toBe(false);
+    expect(neverApplied({ valid: { from: '2026-03-01' } })).toBe(false);
+    expect(neverApplied({})).toBe(false);
+  });
+
+  it('keeps the start of a same-day correction without counting both lines in as_of', () => {
+    const valid = { from: '2026-02-16', to: '2026-02-16' };
+    const line = { ...late, valid, superseded_by: [unstamped.loc] };
+    expect(neverApplied(line)).toBe(false);
+    expect(effectOn(line, '2026-02-15')).toBe('not-yet');
+    expect(effectOn(line, '2026-02-16')).toBe('ended');
+    expect(effectOn(line, '2026-02-17')).toBe('ended');
+    expect(recordingText('replacement', line)).toBe(
+      'The replacement applies on 2026-02-16 only and is stamped 2026-03-10, 22 days later.',
+    );
+    // An explicit end says nothing about when a replacement started.
+    const raw = '- [fact] @effective[2026-02-16,2026-02-16) Limit is 80 #stated';
+    expect(neverApplied({ ...line, raw })).toBe(true);
   });
 
   it('gives the range the server gave, which is the one the day is held against', () => {
     // An explicit end later than the replacement's start stands: the line still applies.
-    const explicit = { valid: { from: '2026-02-02', to: '2026-04-01' } };
-    expect(rangeText(explicit.valid, true)).toBe('2026-02-02 until 2026-04-01');
+    const explicit = { ...first, valid: { from: '2026-02-02', to: '2026-04-01' } };
+    expect(rangeText(explicit)).toBe('2026-02-02 until 2026-04-01');
     expect(effectOn(explicit, '2026-02-20')).toBe('applies');
-    expect(rangeText({ from: '2026-02-16' })).toBe('from 2026-02-16, with no end');
-    expect(rangeText({ from: '2026-02-16' }, true)).toBe(
+    expect(rangeText({ valid: { from: '2026-02-16' } })).toBe('from 2026-02-16, with no end');
+    expect(rangeText({ ...first, valid: { from: '2026-02-16' } })).toBe(
       'from 2026-02-16, with no end on record, though a line replaces it',
     );
-    expect(rangeText(undefined)).toBeNull();
+    expect(rangeText({})).toBeNull();
   });
 });
 

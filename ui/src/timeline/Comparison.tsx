@@ -57,6 +57,7 @@ import {
   changedWords,
   changesOf,
   compareValue,
+  datesOf,
   dayCount,
   effectText,
   hindsight,
@@ -590,7 +591,7 @@ function Unknown({ children }: { children: ReactNode }) {
 }
 
 function StampFact({ side }: { side: Side }) {
-  const fact = recording(side.line);
+  const fact = recording(datesOf(side));
   switch (fact.kind) {
     case 'unknown':
       return <Unknown>None: when the line was written down is unknown</Unknown>;
@@ -661,7 +662,7 @@ function SideCard({
   const effective = raw === undefined ? undefined : parseLine(raw).effective;
   const nothing =
     line.sources.length === 0 && line.anchors.length === 0 && line.unsourced === undefined;
-  const replaced = (line.superseded_by?.length ?? 0) > 0;
+  const dates = datesOf(side);
   return (
     <article
       aria-labelledby={heading}
@@ -688,7 +689,7 @@ function SideCard({
         <Fact term="Applies">
           {line.valid ? (
             <span className="tabular-nums">
-              {rangeText(line.valid, replaced)}
+              {rangeText(dates)}
               {raw === undefined || effective
                 ? ''
                 : ' (counted from the observation date: it names no effective date)'}
@@ -709,7 +710,7 @@ function SideCard({
         </Fact>
         <Fact term={day === null ? 'Now' : `On ${day}`}>
           <span className="flex flex-col">
-            <span>{effectText(line, day, today)}</span>
+            <span>{effectText(dates, day, today)}</span>
             {day === null ? null : <span>{stampText(line, day)}</span>}
           </span>
         </Fact>
@@ -804,7 +805,7 @@ function SideCard({
  */
 function jumps(before: Side, after: Side | undefined, today: string) {
   const start = (side: Side | undefined) =>
-    side && !neverApplied(side.line.valid) ? side.line.valid?.from : undefined;
+    side && !neverApplied(datesOf(side)) ? side.line.valid?.from : undefined;
   const named: Array<[string | undefined, string]> = [
     [start(before), 'start of the earlier line'],
     [start(after), 'start of the replacement'],
@@ -1090,7 +1091,7 @@ function OpenComparison({
     body = (
       <>
         <div className="flex flex-col gap-2 text-md text-fg">
-          {after ? <p>{recordingText('replacement', after.line)}</p> : null}
+          {after ? <p>{recordingText('replacement', datesOf(after))}</p> : null}
           {notice ? (
             <p className="rounded-md border border-warning bg-warning-soft px-3 py-2">{notice}</p>
           ) : null}
