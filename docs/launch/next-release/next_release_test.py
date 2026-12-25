@@ -13,6 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 
 import compare
 import post_publish
@@ -105,6 +106,13 @@ class Drafts(unittest.TestCase):
         opening = NOTES[RC].replace(RC, STABLE).split("\n\n")
         self.assertTrue(opening.pop(1).startswith("**This is a prerelease of 0.2.0"))
         self.assertEqual(opening[:2], NOTES[STABLE].split("\n\n")[:2])
+
+    def test_the_installers_are_those_of_the_right_version(self):
+        def versions(tag):
+            return re.findall(r"releases/([^/]+/[^/]+)/(?:install\.sh|SHA256SUMS)", NOTES[tag])
+        self.assertEqual(versions(RC), ["download/" + RC])
+        # The install command, the two files to check by hand, and the way back.
+        self.assertEqual(versions(STABLE), ["download/" + STABLE] * 3 + ["download/v0.1.0"])
 
     def test_the_prerelease_does_not_send_anyone_to_the_usual_install(self):
         self.assertIn("still give you 0.1.0", NOTES[RC])
@@ -221,7 +229,11 @@ mkdir -p "${EXOGRAPH_INSTALL_DIR:-$HOME/.local/bin}"
 cat > "${EXOGRAPH_INSTALL_DIR:-$HOME/.local/bin}/exograph" <<'PROGRAM'
 #!/bin/sh
 [ "$2" = --root ] || exit 2
-[ "$1" != init ] || { [ "$4" = --no-clients ] && exec mkdir -p "$3/vaults"; exit 2; }
+case "$#: $1 $4" in
+"4: init --no-clients") exec mkdir -p "$3/vaults" ;;
+"4: ui --open") ;;
+*) exit 2 ;;
+esac
 cat "$3/vaults/note.md" 2>/dev/null
 echo changed | tee "$3/exograph.toml" "$3/vaults/note.md" > /dev/null
 PROGRAM
@@ -289,6 +301,13 @@ INSTALLER
         self.assertEqual((trial / "memory/exograph.toml").read_text(), "changed\n")
 
 
+def formula(tag, files):
+    """The lines of packaging/homebrew/formula.sh's text that name a version or a download."""
+    return '  version "%s"\n' % tag[1:] + "".join(
+        '      url "https://github.com/bigthonk/exograph/releases/download/%s/%s"\n      sha256 "%s"\n'
+        % (tag, n, post_publish.sha256(d)) for n, d in files.items() if n.endswith(".tar.gz"))
+
+
 class Published:
     """A made-up release as the public addresses give it, in `pages`."""
 
@@ -304,14 +323,15 @@ class Published:
                         "body": NOTES[tag].replace("\n", "\r\n"), "assets": [{"name": n} for n in self.files]}
         self.commit = {"sha": self.REVISION}
         old = b'#!/bin/sh\nSCRIPT_VERSION="v0.1.0"\n'
-        self.public = {"name": "v0.1.0", "files": {
-            "install.sh": post_publish.sha256(old),
-            **{"exograph-v0.1.0-%s.tar.gz" % t: post_publish.sha256(t.encode()) for t in post_publish.TARGETS}}}
+        self.old_files = {"exograph-v0.1.0-%s.tar.gz" % t: t.encode() for t in post_publish.TARGETS}
+        self.old_files["install.sh"] = old
+        self.public = {"name": "v0.1.0",
+                       "files": {n: post_publish.sha256(d) for n, d in self.old_files.items()}}
+        self.old_files["SHA256SUMS"] = "".join("%s  %s\n" % (d, n) for n, d in self.public["files"].items()).encode()
         self.latest = {"tag_name": tag if stable else "v0.1.0"}
         self.latest_script = self.files["install.sh"] if stable else old
         self.readme = patched_readme().encode() if stable else b"# Exograph\n"
-        self.formula = 'version "%s"\n%s' % (tag[1:] if stable else "0.1.0",
-                                             self.sums.decode() if stable else "\n".join(self.public["files"].values()))
+        self.formula = formula(*((tag, self.files) if stable else ("v0.1.0", self.old_files)))
         self.crate = {"crate": {"max_version": "0.1.0"}}
 
     def get(self, url):
@@ -325,7 +345,10 @@ class Published:
             post_publish.DOWNLOAD + "latest/download/install.sh": self.latest_script,
         }
         pages.update({post_publish.DOWNLOAD + "download/%s/%s" % (self.tag, n): d for n, d in self.files.items()})
+        pages.update({post_publish.DOWNLOAD + "download/v0.1.0/" + n: d for n, d in self.old_files.items()})
         page = pages[url]
+        if page is None:
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
         return page if isinstance(page, bytes) else json.dumps(page).encode()
 
     def failures(self):
@@ -356,9 +379,11 @@ class PostPublish(unittest.TestCase):
         self.damaged(["the tag's README has the patch"], readme=(patched_readme() + old + "\n").encode())
         self.damaged(["it is the latest release"], latest={"tag_name": "v0.1.0"})
         self.damaged(["the README's command gets this installer"], latest_script=b"another")
-        self.damaged(["the Homebrew tap has it"], formula='version "0.1.0"')
-        self.damaged(["the Homebrew tap has it"], formula='version "0.2.0"')
-        self.damaged(["the Homebrew tap has it"], formula=Published().sums.decode())
+        good = Published()
+        a, b = (post_publish.sha256(good.files["exograph-v0.2.0-%s.tar.gz" % t]) for t in post_publish.TARGETS[:2])
+        for text in ("", formula("v0.1.0", good.old_files), good.formula.replace('"0.2.0"', '"0.1.0"'),
+                     good.formula.replace(a, "@").replace(b, a).replace("@", b)):
+            self.damaged(["the Homebrew tap has it"], formula=text)
         self.damaged(["crates.io has 0.1.0, as the notes say"], crate={"crate": {"max_version": "0.2.0"}})
 
     def test_a_prerelease_must_not_reach_everyone(self):
@@ -370,11 +395,14 @@ class PostPublish(unittest.TestCase):
         for script in (good.files["install.sh"], good.latest_script + b"exit 1\n"):
             self.damaged(["the README's command still gets the installer of v0.1.0"], tag, latest_script=script)
         self.damaged(["the notes are the reviewed ones"], tag, release={"body": NOTES[STABLE]})
-        # Beside a good formula, the prerelease's version or one of its archives is enough.
-        digest = good.public["files"]["exograph-v0.1.0-%s.tar.gz" % post_publish.TARGETS[0]]
-        for formula in ("", good.formula.replace("0.1.0", "0.0.9"), good.formula.replace(digest, ""),
-                        good.formula + 'version "%s"' % tag[1:], good.formula + good.sums.decode().split()[0]):
-            self.damaged(["the Homebrew tap still has v0.1.0"], tag, formula=formula)
+        for name in good.old_files:
+            for page in (None, b"another"):
+                self.damaged(["every file of v0.1.0 is as it was"], tag, old_files={name: page})
+        a, b = (good.public["files"]["exograph-v0.1.0-%s.tar.gz" % t] for t in post_publish.TARGETS[:2])
+        for text in ("", good.formula.replace('"0.1.0"', '"0.0.9"'), good.formula.replace(a, "00"),
+                     good.formula.replace(a, "@").replace(b, a).replace("@", b),
+                     good.formula + formula(tag, good.files), formula(tag, good.files)):
+            self.damaged(["the Homebrew tap still has v0.1.0"], tag, formula=text)
 
     def test_other_files_are_seen(self):
         target = post_publish.TARGETS[0]

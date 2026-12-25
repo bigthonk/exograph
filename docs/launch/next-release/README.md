@@ -75,8 +75,9 @@ local and hosted, on 25 December 2026. All 51 runs in their five files passed, i
 
 From 0.1.0, which has no web UI, to the candidate, `reachable.py` finds three folders of UI
 code that no page opens: `ui/src/test`, `ui/src/atlas/perf` and `ui/src/briefing/fixture`. They
-are for tests, measurements and a prototype. It looks at whole folders, not at single files.
-Run it again when the candidate changes. A part that no page opens does not belong in the notes.
+are for tests, measurements and a prototype. It follows imports and looks at whole folders, so
+it shows what can't be opened. The journeys above show what can. Run it again when the candidate
+changes. A part that no page opens does not belong in the notes.
 
 ### Platforms
 
@@ -172,7 +173,7 @@ python3 docs/launch/next-release/post_publish.py v0.2.0 \
 script reads the release, its six files, the tag's README, the tap and crates.io. It needs
 no account and changes nothing. For the prerelease, put `v0.2.0-rc.1` in both places. The
 script then wants the prerelease notes, and 0.1.0 still as the latest release, in the tap and
-behind the usual command, with the files recorded in `evidence.json`.
+behind the usual command, with every file as `evidence.json` recorded it.
 
 As a control, against v0.1.0 it passes 11 checks and fails the three that 0.1.0 cannot pass:
 it has no commit stamp, these notes or this README patch.

@@ -6,7 +6,9 @@
 For a whole build, give v0.1.0 first: it has no web UI, so all of the later one counts as new.
 
 Follows the imports of both commits from ui/src/main.tsx and reads nothing but Git. An import
-whose path is put together when the program runs would be missed; ui/src has none.
+whose path is put together when the program runs would be missed; ui/src has none. An import of
+types alone counts too. So a folder listed here is not opened, but one that is not listed still
+has to be seen in the app: README.md names the browser journeys for that.
 """
 
 import posixpath

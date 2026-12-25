@@ -1,6 +1,6 @@
 --- a/README.md
 +++ b/README.md
-@@ -148,10 +148,16 @@
+@@ -148,10 +148,15 @@
  You need macOS or Linux on a 64-bit Intel, AMD or Arm machine, `curl` and `git`. `init`
  makes your memory, in `~/exograph` by default, connects it to whichever of Claude Code,
  Claude Desktop, Cursor and Codex you have, and prints the result for each. One that
@@ -13,11 +13,10 @@
 +your `PATH`, add it as shown there. Homebrew is covered in the [guide](docs/GUIDE.md#install).
 +`cargo install exograph` still builds 0.1.0.
 +
-+**Coming from 0.1.0?** Quit the assistants that use Exograph and copy your memory to a new
-+folder (`cp -RLp ~/exograph ~/exograph-before-0.2.0`). Run the `curl` line above, or with Homebrew
-+`brew update && brew upgrade bigthonk/tap/exograph`, then start the assistants again. The
-+[release notes](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) say what changed and
-+how to go back.
++**Coming from 0.1.0?** Quit the assistants that use Exograph and copy your memory as the
++[release notes](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) show. Run the `curl`
++line above, or with Homebrew `brew update && brew upgrade bigthonk/tap/exograph`, then start
++the assistants again. The notes also say what changed and how to go back.
  
  ### Your first prompt
  

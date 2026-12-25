@@ -17,6 +17,7 @@ import pathlib
 import re
 import sys
 import tarfile
+import urllib.error
 import urllib.request
 import zlib
 
@@ -73,6 +74,18 @@ def changed(patch, sign):
             if line.startswith(sign) and not line.startswith(sign * 3) and line[1:].strip()]
 
 
+def downloads(formula):
+    """The address and checksum of each archive in a formula, and its version."""
+    return (re.findall(r'^ *version "(.*)"$', formula, re.M),
+            sorted(re.findall(r'^ *url "(.*)"\n *sha256 "(.*)"$', formula, re.M)))
+
+
+def expected(tag, digests):
+    """What `downloads` finds in the formula of a release with these files."""
+    return ([tag[1:]], sorted((DOWNLOAD + "download/%s/%s" % (tag, n), d)
+                              for n, d in digests.items() if n.endswith(".tar.gz")))
+
+
 def checks(tag, revision, sums, notes, patch, crate, get, public=PUBLIC):
     """Yields (what, whether it holds, what to look at) for each check."""
     stable = "-" not in tag
@@ -102,10 +115,6 @@ def checks(tag, revision, sums, notes, patch, crate, get, public=PUBLIC):
 
     latest = json.loads(get(API + "/releases/latest"))["tag_name"]
     formula = get(FORMULA).decode()
-    # What a formula of this release holds: its version, and the checksum of each archive.
-    held = ['version "%s"' % tag[1:] in formula]
-    digests = [reviewed.get(a + ".tar.gz") for a in archives.values()]
-    held += [d is not None and d in formula for d in digests]
     if stable:
         readme = set(get(RAW + "%s/%s/README.md" % (REPO, tag)).decode().splitlines())
         lacks = [line for line in changed(patch, "+") if line not in readme]
@@ -115,15 +124,24 @@ def checks(tag, revision, sums, notes, patch, crate, get, public=PUBLIC):
         yield "it is the latest release", latest == tag, "latest is " + latest
         yield ("the README's command gets this installer",
                get(DOWNLOAD + "latest/download/install.sh") == script, "it gets another")
-        yield "the Homebrew tap has it", all(held), "the formula is another version's"
+        yield "the Homebrew tap has it", downloads(formula) == expected(tag, reviewed), "the formula is another version's"
     else:
         name, files = public["name"], public["files"]
         yield "latest is still " + name, latest == name, "latest is " + latest
         yield ("the README's command still gets the installer of " + name,
                sha256(get(DOWNLOAD + "latest/download/install.sh")) == files["install.sh"], "it gets another")
-        kept = ['version "%s"' % name[1:]] + [d for n, d in files.items() if n.endswith(".tar.gz")]
+        # Its SHA256SUMS lists the other files, in this order.
+        manifest = "".join("%s  %s\n" % (d, n) for n, d in files.items()).encode()
+        lost = []
+        for file, digest in {**files, "SHA256SUMS": sha256(manifest)}.items():
+            try:
+                same = sha256(get(DOWNLOAD + "download/%s/%s" % (name, file))) == digest
+            except urllib.error.HTTPError:
+                same = False
+            lost += [] if same else [file]
+        yield "every file of %s is as it was" % name, not lost, "not %s" % lost
         yield ("the Homebrew tap still has " + name,
-               all(k in formula for k in kept) and not any(held), "the formula is another version's")
+               downloads(formula) == expected(name, files), "the formula is another version's")
     newest = json.loads(get(CRATE))["crate"]["max_version"]
     yield "crates.io has %s, as the notes say" % crate, newest == crate, "it has " + newest
 
