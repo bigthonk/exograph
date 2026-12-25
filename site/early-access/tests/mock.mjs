@@ -1,10 +1,17 @@
 // A stand-in for the owner's private endpoint, and a copy of site/ whose form is open and sends
 // to it. Both listen on this machine only. Requests are kept in memory and never printed.
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { unnamed } from '../gate.js';
+import { days, unnamed } from './page/gate.js';
+
+// Where the page is until the site takes it in. Only these four lines, and the import above, know.
+export const folder = new URL('./page/', import.meta.url);
+export { understood } from './page/answers.js';
+export { problems, unnamed } from './page/gate.js';
+export { settings as committed } from './page/settings.js';
 
 const site = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -24,8 +31,25 @@ const html = text => text.replace(/[&<>"]/g, sign => `&#${sign.codePointAt()};`)
  *  after the form closed and without JavaScript. */
 export const kept = settings => `<p id="kept">${unnamed(settings).length
   ? 'Before it opens, this page will name who receives your answers, how long they are kept and whom to ask for deletion.'
-  : `If you sent us your answers while it was open, ${html(settings.operator)} keeps them for ${settings.keepDays} ${settings.keepDays === 1 ? 'day' : 'days'} at most. `
+  : `If you sent us your answers while it was open, ${html(settings.operator)} keeps them for ${days(settings)} at most. `
     + `To have them deleted sooner, write to <a href="mailto:${settings.deletionContact}">${settings.deletionContact}</a>.`}</p>`;
+
+/** What a visitor of the open page agrees to, as the page puts it in `agreedTo`. */
+export function agreement(settings) {
+  const page = readFileSync(new URL('index.html', folder), 'utf8');
+  const terms = {
+    operator: settings.operator,
+    host: new URL(settings.endpoint).hostname,
+    keep: days(settings),
+    contact: settings.deletionContact,
+  };
+  const [, told] = page.match(/<div [^>]*id="terms"[^>]*>([^]*?)<\/div>/);
+  const [, agreed] = page.match(/<span id="agreement">([^]*?)<\/span>/);
+  return `${told.trim()} ${agreed}`
+    .split(/<\w+ data-term="(\w+)">/)
+    .map((part, i) => (i % 2 ? terms[part] : part.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ')))
+    .join('');
+}
 
 async function listen(handler, port = 0) {
   const server = createServer((request, reply) => {
@@ -58,9 +82,8 @@ export const faults = {
 };
 
 /** The endpoint of README.md. `saved` holds the requests, `seen` what each call looked like.
- *  `flaw` makes it one that the form must not open for: "forgetful", "racy", "telling" or
- *  "foreign". */
-export async function startEndpoint(flaw) {
+ *  With `agreedTo` it refuses a request that agrees to anything else. */
+export async function startEndpoint(agreedTo) {
   const saved = [];
   const seen = [];
   const lost = new Set();
@@ -68,7 +91,7 @@ export async function startEndpoint(flaw) {
     let body = '';
     for await (const part of request) body += part;
     seen.push({ method: request.method, url: request.url, headers: request.headers, body });
-    raw.setHeader('Access-Control-Allow-Origin', flaw === 'foreign' ? 'https://example.test' : request.headers.origin ?? 'null');
+    raw.setHeader('Access-Control-Allow-Origin', request.headers.origin ?? 'null');
     raw.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     const reply = (code, status) =>
       raw.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status }));
@@ -77,21 +100,32 @@ export async function startEndpoint(flaw) {
     const sent = JSON.parse(body);
     const name = sent.email.split('@')[0];
     if (Object.hasOwn(faults, name)) return faults[name](reply, raw);
+    if (agreedTo !== undefined && sent.agreedTo !== agreedTo) return reply(422, 'invalid');
     // The names "conflict" and "stored" get the other status that README.md allows with a word.
-    if (flaw !== 'forgetful' && saved.some(({ id }) => id === sent.id)) {
+    if (saved.some(({ id }) => id === sent.id)) {
       return reply(name === 'conflict' ? 409 : 200, 'duplicate');
     }
-    if (flaw === 'racy') await new Promise(resolve => setTimeout(resolve, 50));
-    const known = saved.some(({ email }) => email === sent.email);
     saved.push(sent);
     // Saved, but a proxy in between gives up before the first answer gets back.
     if (['lost', 'conflict'].includes(name) && !lost.has(sent.id)) {
       lost.add(sent.id);
       return raw.writeHead(504, { 'Content-Type': 'text/html' }).end('<h1>Gateway timeout</h1>');
     }
-    return reply(name === 'stored' || (flaw === 'telling' && known) ? 200 : 201, 'received');
+    return reply(name === 'stored' ? 200 : 201, 'received');
   });
   return { ...server, endpoint: `${server.origin}/interest`, saved, seen };
+}
+
+/** An endpoint that gives its answers to `OPTIONS` and to the first, second, third and fourth
+ *  `POST` from a list, whatever is asked. */
+export async function startScript(answers) {
+  let posts = 0;
+  const server = await listen(async (request, raw) => {
+    request.resume();
+    const { code, body, headers } = answers[request.method === 'OPTIONS' ? 0 : ++posts];
+    raw.writeHead(code, headers).end(body);
+  });
+  return { ...server, endpoint: `${server.origin}/interest` };
 }
 
 const types = {
@@ -105,9 +139,10 @@ export async function startSite(settings, policy, port) {
   return listen(async (request, reply) => {
     let path = normalize(decodeURIComponent(new URL(request.url, 'http://site').pathname));
     if (path.endsWith('/')) path += 'index.html';
+    const [, own] = path.match(/^\/early-access\/([^/]*)$/) ?? [];
     let file;
     try {
-      file = await readFile(join(site, path));
+      file = await readFile(own ? new URL(own, folder) : join(site, path));
     } catch {
       return reply.writeHead(404).end();
     }

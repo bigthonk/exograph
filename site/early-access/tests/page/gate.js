@@ -15,6 +15,9 @@ function day(value) {
   return time <= Date.now() + 14 * 3_600_000 && new Date(time).toISOString().startsWith(value);
 }
 
+/** How long a request is kept, in words. */
+export const days = ({ keepDays }) => (keepDays === 1 ? '1 day' : `${keepDays} days`);
+
 /** The endpoint as a URL, or undefined when a visitor's answers must not go there. */
 function destination(endpoint, page) {
   // A name, a password or a key in the address would be public, and end up in logs.

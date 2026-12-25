@@ -3,8 +3,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { after, before, describe, test } from 'node:test';
-import { settings as committed } from './settings.js';
-import { example, faults, startEndpoint, startSite } from './tests/mock.mjs';
+import { agreement, committed, example, faults, startEndpoint, startSite } from './tests/mock.mjs';
 
 const require = createRequire(new URL('../../ui/package.json', import.meta.url));
 const { chromium } = require('@playwright/test');
@@ -18,7 +17,7 @@ after(() => browser.close());
 
 /** The page with these settings. At the end, it must have asked for its own files and the
  *  endpoint only, and have left nothing typed in an address, the console or storage. */
-async function visit(t, { settings, options = {}, policy, block, noisy = false } = {}) {
+async function visit(t, { settings, options = {}, policy, block, noisy = false, agreedTo } = {}) {
   const opened = [];
   let check = () => {};
   // One hook, so that nothing stays open when a check fails.
@@ -29,7 +28,7 @@ async function visit(t, { settings, options = {}, policy, block, noisy = false }
       for (const each of opened.reverse()) await each.close();
     }
   });
-  const endpoint = await startEndpoint();
+  const endpoint = await startEndpoint(agreedTo);
   opened.push(endpoint);
   const site = await startSite(settings ?? { ...example, endpoint: endpoint.endpoint }, policy);
   opened.push(site);
@@ -214,6 +213,15 @@ describe('the early-access page', { concurrency: 8 }, () => {
     await page.keyboard.press('Enter');
     await outcome(page, 'We have your request.');
     assert.deepEqual(Object.keys(posts(endpoint)[0]), ['id', 'email', 'agreedTo']);
+  });
+
+  test('the page sends the same words of consent as the check of an endpoint', async t => {
+    const agreedTo = agreement({ ...example, endpoint: 'http://127.0.0.1/' });
+    const { page, endpoint } = await visit(t, { agreedTo });
+    await answer(page);
+    await page.locator('#send').click();
+    await outcome(page, 'We have your request.');
+    assert.equal(endpoint.saved[0].agreedTo, agreedTo);
   });
 
   test('without an amount to ask about, the page names none', async t => {

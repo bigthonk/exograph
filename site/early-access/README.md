@@ -1,28 +1,28 @@
 # Early access: is managed hosting worth building?
 
-`/early-access/` says what visitors can use free today, says that managed hosting is only an
-idea, and holds a form for people who would want it. The form asks for an email address and, if
-the visitor likes, what they would use it for and whether they would pay.
+The page in [`tests/page/`](tests/page/) says what visitors can use free today, says that managed
+hosting is only an idea, and holds a form for people who would want it. The form asks for an email
+address and, if the visitor likes, what they would use it for and whether they would pay.
 
-**The form is closed.** [`settings.js`](settings.js) names no endpoint, so every field is
-disabled, the page says that the form isn't open, and its policy (`connect-src 'none'`) lets it
+**The page is not on the website.** Publishing leaves out folders named `tests`, and a test here
+checks that. [Put it on the website](#put-it-on-the-website) says how it gets there.
+
+**The form is closed.** [`settings.js`](tests/page/settings.js) names no endpoint, so every field
+is disabled, the page says that the form isn't open, and its policy (`connect-src 'none'`) lets it
 connect to nothing. It stays closed when a setting is missing or wrong, when a script does not
 load and when JavaScript is off.
-
-A merge to `main` publishes this folder, closed or open. The page asks search engines to leave
-it out, and nothing links to it yet. When the site does link to it, remove its `robots` line and
-run `node scripts/discovery/discovery.mjs write`.
 
 ## Try it
 
 ```sh
+node site/early-access/tests/preview.mjs --closed
 node site/early-access/tests/preview.mjs
 ```
 
-This serves the site with the form open, for an invented operator, and a mock endpoint. Both
-listen on your machine only, and the mock keeps requests in memory until you stop it. It prints
-the address of the page and the email addresses that cause a duplicate or a fault. Use invented
-data. To see the closed page, serve `site/` as [the site's README](../README.md#preview) says.
+The first shows the page as it is. The second opens the form for an invented operator, with a mock
+endpoint that keeps requests in memory until you stop it, and prints the email addresses that
+cause a duplicate or a fault. Use invented data. Both listen on your machine only, at
+<http://127.0.0.1:8758/early-access/>.
 
 With the [browser test setup](../../ui/e2e/README.md) of `ui/`, run the tests from the repository
 root:
@@ -30,6 +30,18 @@ root:
 ```sh
 node --test site/early-access/*.test.mjs
 ```
+
+## Put it on the website
+
+For [#767](https://github.com/bigthonk/exograph/issues/767), which owns the site's routes. A merge
+to `main` publishes the page once these steps are done, closed or open.
+
+1. `git mv site/early-access/tests/page/* site/early-access/`. The page's links already fit there.
+2. In [`tests/mock.mjs`](tests/mock.mjs), replace each `./page/` with `../`, and in this file
+   `tests/page/` with nothing. Remove the test in `gate.test.mjs` that keeps the page out of the
+   export.
+3. Remove the `robots` line of `index.html` when the site links to the page, and run
+   `node scripts/discovery/discovery.mjs write`.
 
 ## Before it opens
 
@@ -42,19 +54,21 @@ The owner decides these things, and records them under [`docs/decisions/`](../..
   amount is promised to anyone;
 - that the page's words about purpose and consent are right for the places visitors live in.
 
-Then run the **retry and deletion test** on the real endpoint, with invented data.
+Then run the **retry and deletion test** on the real endpoint, with invented data. Copy
+`settings.js` to a file `settings.mjs` outside the repository and fill it in. Today stands in for
+`deletionTested`.
 
 ```sh
-node site/early-access/tests/check-endpoint.mjs https://interest.example.org/v1/requests
+node site/early-access/tests/check-endpoint.mjs /path/to/settings.mjs
 ```
 
-This sends invented requests as the page would, some twice and two at the same time. It fails
-when a retry could be saved twice, when an answer gives away that an address is known, or when
-the page could not read an answer. Look in the store as it says at the end.
+This sends invented requests with the page's own words of consent, some twice and two at the same
+time. It fails when the endpoint takes a retry for a new request, when an answer gives away that
+an address is known, or when the page could not read or understand an answer. Look in the store as
+it says.
 
-For the rest, use a mailbox you control. Copy `settings.js` to a file `settings.mjs` outside the
-repository, fill it in (today stands in for `deletionTested`), and give it to the preview. During
-the test, the endpoint has to accept the origin `http://127.0.0.1:8758` as well.
+For the rest, use a mailbox you control, and give the same file to the preview. During the test,
+the endpoint has to accept the origin `http://127.0.0.1:8758` as well.
 
 ```sh
 node site/early-access/tests/preview.mjs /path/to/settings.mjs
@@ -78,7 +92,7 @@ place of storage changes.
 
 One pull request, which the owner approves, does all of these:
 
-- fill in [`settings.js`](settings.js), with the day the retry and deletion test passed;
+- fill in [`settings.js`](tests/page/settings.js), with the day the retry and deletion test passed;
 - in `index.html`, replace `connect-src 'none'` with `connect-src` and the endpoint's origin,
   such as `connect-src https://interest.example.org`;
 - in `index.html`, replace the paragraph `<p id="kept">` with the one that the failing test
@@ -97,8 +111,9 @@ nothing. Leave `operator`, `deletionContact`, `keepDays` and the paragraph `kept
 until the last request has been deleted, so that people still find out how long their answers are
 kept and where to ask for deletion.
 
-A change of the settings holds for new requests. Each earlier one keeps the terms in its
-`agreedTo`.
+**After the first request, do not change `keepDays`, `operator` or `deletionContact`** until every
+request has been deleted. The page can state only one set of terms, so people who agreed to the
+earlier ones would read something else than what they agreed to.
 
 ## The endpoint
 

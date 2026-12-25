@@ -2,13 +2,14 @@
 //   node site/early-access/tests/preview.mjs
 // or with the settings and the endpoint of a file, for the retry and deletion test of ../README.md:
 //   node site/early-access/tests/preview.mjs /path/to/settings.mjs
+// or as it is in the repository:
+//   node site/early-access/tests/preview.mjs --closed
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { problems } from '../gate.js';
-import { example, faults, startEndpoint, startSite } from './mock.mjs';
+import { committed, example, faults, problems, startEndpoint, startSite } from './mock.mjs';
 
 const [file] = process.argv.slice(2);
-const settings = file
+const settings = file === '--closed' ? committed : file
   ? (await import(pathToFileURL(resolve(file)).href)).settings
   : { ...example, endpoint: (await startEndpoint()).endpoint };
 // One origin each time, so that an endpoint can be told to accept it.

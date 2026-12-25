@@ -1,6 +1,7 @@
 // Opens the early-access form when settings.js is complete, and sends a request to the owner's
 // private endpoint. Nothing here stores, logs or puts into an address what a visitor types.
-import { problems } from './gate.js';
+import { understood } from './answers.js';
+import { days, problems } from './gate.js';
 import { settings } from './settings.js';
 
 const WAIT = 15_000;
@@ -8,11 +9,7 @@ const find = id => document.getElementById(id);
 const form = find('interest');
 const [questions, send, outcome, email, agree] = ['questions', 'send', 'outcome', 'email', 'agree'].map(find);
 
-// The endpoint's answer counts only when its word and its HTTP status agree. A sign-in page or
-// a proxy's error is no answer.
-const answers = { received: [200, 201], duplicate: [200, 409], invalid: [400, 422], unavailable: [429, 503] };
-
-const keep = settings.keepDays === 1 ? '1 day' : `${settings.keepDays} days`;
+const keep = days(settings);
 const later = `We keep it for ${keep} at most. To have it deleted sooner, write to ${settings.deletionContact}.`;
 const said = {
   sending: ['Sending your request…'],
@@ -74,10 +71,9 @@ async function deliver(body) {
       cache: 'no-store',
       signal: AbortSignal.timeout(WAIT),
     });
-    const { status } = await reply.json();
-    return typeof status === 'string' && Object.hasOwn(answers, status) && answers[status].includes(reply.status) ? status : 'unknown';
+    return understood(reply.status, await reply.text());
   } catch {
-    // Offline, refused, too slow or not JSON. The error itself is not shown or logged.
+    // Offline, refused or too slow. The error itself is not shown or logged.
     return 'unknown';
   }
 }
