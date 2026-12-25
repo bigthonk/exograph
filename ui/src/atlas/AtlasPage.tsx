@@ -26,7 +26,8 @@ import { ServerError } from '../components/RetryLater';
 import { LoadingState } from '../components/states';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
-import { holdsOn, rawLine, replacedCount } from '../provenance';
+import { useLocalDay } from '../briefing/rediscovery/day';
+import { currentDay, holdsOn, rawLine, replacedCount } from '../provenance';
 import { OpenView, SavedViews } from '../saved-views/SavedViews';
 import type { Restored } from '../saved-views/reference';
 import type { SearchState } from '../search/grammar';
@@ -1013,16 +1014,19 @@ function LiveAtlas({
     }
     return (loc: NoteLoc) => starts.get(`${loc.vault}\n${loc.note}\n${loc.line_id ?? ''}`);
   }, [readData]);
+  // The day the lines are ordered for. Now, it moves on at midnight while the map is open.
+  useLocalDay();
+  const orderDay = lineDay ?? currentDay((readData?.lines ?? []).map((line) => line.written));
   const shownLines = useMemo(
     () =>
       readData
         ? currentFirst(
             (readLines ?? []).map((line) => ({ line, raw: rawLine(readData, line) })),
-            lineDay,
+            orderDay,
             startOf,
           )
         : [],
-    [readData, readLines, lineDay, startOf],
+    [readData, readLines, orderDay, startOf],
   );
   // The line the address names, once the note's lines show it is one of them.
   const decision = shownLines.find(({ line }) => line.loc.line_id === loc.line);

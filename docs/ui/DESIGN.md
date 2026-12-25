@@ -733,9 +733,10 @@ With two or more vaults that hold notes the map is one of islands, as above.
 Its lines come before its counts, relations and marks, each with its words
 above its chips. The lines that hold come first, then those that start on a
 later day, then those replaced or ended, in the order of the file within
-each. So the current sentence of a short note is in sight with nothing
-scrolled, on a laptop and on a phone. The Inspector keeps the order of the
-file.
+each. A line whose replacement starts on a later day holds until then, and the
+order moves on at midnight. So the current sentence of a short note is in
+sight with nothing scrolled, on a laptop and on a phone. The Inspector keeps
+the order of the file.
 
 **Sources (N)**, a button above the map, opens a panel of the vault's
 sources, most cited first, each with the count of notes that cite it.

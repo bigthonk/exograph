@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { NoteLoc, ObsLine } from '../api/generated';
 import { currentFirst } from './lineOrder';
 
-const NOW = new Date(2026, 11, 25, 12);
+const TODAY = '2026-12-25';
 
 interface Given {
   from?: string;
@@ -31,10 +31,10 @@ function shown(id: string, { from, to, written, by, effective }: Given = {}) {
 /** The ids in the order listed; `starts` tells when a line of the note starts to hold. */
 function order(
   lines: Array<ReturnType<typeof shown>>,
-  day: string | null = null,
+  day = TODAY,
   starts: Record<string, string> = {},
 ) {
-  return currentFirst(lines, day, (at) => starts[at.line_id ?? ''], NOW).map(
+  return currentFirst(lines, day, (at) => starts[at.line_id ?? '']).map(
     ({ line }) => line.loc.line_id,
   );
 }
@@ -64,15 +64,6 @@ it('puts a line that starts later after those that hold, and one that has ended 
   ).toEqual(['last-day', 'today', 'later', 'ended']);
 });
 
-it('takes the day of a server that is ahead of the reader', () => {
-  expect(
-    order([
-      shown('before', { from: '2026-12-01', to: '2026-12-26' }),
-      shown('saved', { from: '2026-12-26', written: '2026-12-26' }),
-    ]),
-  ).toEqual(['saved', 'before']);
-});
-
 it('goes by the replacements of the day shown', () => {
   const lines = [
     shown('old', { from: '2026-11-01', by: 'new' }),
@@ -81,4 +72,16 @@ it('goes by the replacements of the day shown', () => {
   const starts = { new: '2026-11-28' };
   expect(order(lines, '2026-11-25', starts)).toEqual(['old', 'other']);
   expect(order(lines, '2026-11-28', starts)).toEqual(['other', 'old']);
+});
+
+it('keeps a line first until the day a correction of it starts', () => {
+  for (const own of ['', '@effective[2026-12-01,2026-12-26)']) {
+    const lines = [
+      shown('now', { from: '2026-12-01', to: '2026-12-26', by: 'next', effective: own }),
+      shown('next', { from: '2026-12-26' }),
+    ];
+    const starts = { next: '2026-12-26' };
+    expect(order(lines, '2026-12-25', starts)).toEqual(['now', 'next']);
+    expect(order(lines, '2026-12-26', starts)).toEqual(['next', 'now']);
+  }
 });

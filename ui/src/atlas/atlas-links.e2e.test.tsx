@@ -4,7 +4,7 @@
 
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type {
@@ -479,13 +479,16 @@ describe('a selected note beside the atlas', () => {
     expect(options.every((o) => o.getAttribute('aria-selected') === 'false')).toBe(true);
     // Those that hold come first, as the file has them, and the one replaced last.
     // Each starts with its words.
-    for (const [i, words] of [
-      /^Refunds go through/,
-      /^The window becomes 45 days/,
-      /^Customers asked about it/,
-      /^The refund window is 30 days.*superseded/,
-    ].entries())
-      expect(options[i]).toHaveTextContent(words);
+    const inOrder = () => {
+      for (const [i, words] of [
+        /^Refunds go through/,
+        /^The window becomes 45 days/,
+        /^Customers asked about it/,
+        /^The refund window is 30 days.*superseded/,
+      ].entries())
+        expect(options[i]).toHaveTextContent(words);
+    };
+    inOrder();
 
     // Supersedes from links, both ways; a depends_on is not a replacement.
     const replaced = await screen.findByRole('button', {
@@ -508,6 +511,8 @@ describe('a selected note beside the atlas', () => {
     await user.click(options.at(-1) as HTMLElement);
     expect(search()['line']).toBe(FIRST_LINE);
     expect(options.at(-1)).toHaveAttribute('aria-selected', 'true');
+    // The shorter rows beside a selected line too.
+    inOrder();
     expect(await screen.findByRole('heading', { name: 'Had read 1 note' })).toBeVisible();
     expect(client.toolCalls).toContainEqual([
       'links',
@@ -617,6 +622,42 @@ describe('a selected note beside the atlas', () => {
     await waitFor(() => {
       expect(new URLSearchParams(router.state.location.search).get('line')).toBe(SECOND_LINE);
     });
+  });
+});
+
+describe('a map left open overnight', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('puts the line that holds from midnight first, with nothing read again', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 25, 23, 50) });
+    const [old, , next] = (READ.lines ?? []).map((line) => ({ ...line }));
+    const client = withTools(graphClient({ world }), {
+      read: {
+        ...READ,
+        lines: [
+          { ...must(old), valid: { from: '2026-12-01', to: '2026-12-26' } },
+          { ...must(next), valid: { from: '2026-12-26' } },
+        ],
+      },
+    });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
+    const list = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
+    const words = () =>
+      within(list)
+        .getAllByRole('option')
+        .map((o) => /30 days|45 days/.exec(o.textContent)?.[0]);
+    // The correction starts tomorrow, so today's line is still the one to read.
+    expect(words()).toEqual(['30 days', '45 days']);
+    const reads = () => client.toolCalls.filter(([tool]) => tool === 'read').length;
+    const before = reads();
+    act(() => {
+      vi.setSystemTime(new Date(2026, 11, 26, 0, 10));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(words()).toEqual(['45 days', '30 days']);
+    expect(reads()).toBe(before);
   });
 });
 

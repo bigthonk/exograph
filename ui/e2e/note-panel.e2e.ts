@@ -67,6 +67,12 @@ const inSight = (words: Locator) =>
     );
   });
 
+/** Whether the panel and everything in it is at its top. */
+const unscrolled = (page: Page) =>
+  beside(page).evaluate((panel) =>
+    [panel, ...panel.querySelectorAll('*')].every((node) => node.scrollTop === 0),
+  );
+
 test.describe('the panel of a note on the Atlas', () => {
   test('its current sentence is in sight in windows of many sizes, with nothing scrolled', async ({
     page,
@@ -113,6 +119,8 @@ test.describe('the panel of a note on the Atlas', () => {
       await expect(options(page)).toHaveCount(2, SHOWN);
       await expect(options(page).first()).toContainText(FRIDAY, SHOWN);
       await expect(options(page).last()).toContainText('superseded');
+      await expect.poll(() => inSight(options(page).getByText(FRIDAY))).toBe(true);
+      expect(await unscrolled(page)).toBe(true);
 
       for (const [width, height] of WINDOWS) {
         await test.step(`${String(width)}x${String(height)}`, async () => {
@@ -120,11 +128,7 @@ test.describe('the panel of a note on the Atlas', () => {
           if (ui) await open(page, ui, '/atlas?vault=person%2Falice&folder=%2F&note=kestrel.md');
           await expect(options(page)).toHaveCount(2, SHOWN);
           await expect.poll(() => inSight(options(page).getByText(FRIDAY))).toBe(true);
-          expect(
-            await beside(page).evaluate((panel) =>
-              [panel, ...panel.querySelectorAll('*')].every((node) => node.scrollTop === 0),
-            ),
-          ).toBe(true);
+          expect(await unscrolled(page)).toBe(true);
           // What it holds is counted below its lines.
           const counts = beside(page).locator('dl');
           await expect(counts).toContainText('2 stated');
