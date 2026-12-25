@@ -22,12 +22,16 @@ on:
         description: "Anything: the drill gets the candidate behind a wrapper that removes a packed-refs.lock left by a killed sync (#822)"
         required: false
 
+      stress:
+        description: "A JSON list of drill commits: only stop_at of each, again and again"
+        required: false
+
 permissions:
   contents: read
 
 jobs:
   native:
-    if: inputs.drill == ''
+    if: inputs.drill == '' && inputs.stress == ''
     strategy:
       fail-fast: false
       matrix:
@@ -135,4 +139,70 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: drill-macos-15-intel-${{ matrix.machine }}${{ inputs.control && '-control' || '' }}
+          path: logs
+
+  stress:
+    if: inputs.stress != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        drill: ${{ fromJSON(inputs.stress || '[]') }}
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.drill }}
+          path: source
+      - name: Files
+        run: |
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n exograph-release -D dist
+          gh release download v0.1.0 -R "$GITHUB_REPOSITORY" -D original
+      - name: The script
+        run: |
+          cat > stress.py <<'END'
+          """stress.py EVALDIR DIST ORIGINAL NAME SECONDS: stop_at again and again, four at a time. Shows a stack and the process when a try hangs."""
+          import sys, pathlib, argparse, tempfile, threading, faulthandler, os, time, subprocess, collections
+          from concurrent.futures import ProcessPoolExecutor
+          evals, dist, original, name, seconds = sys.argv[1:]
+          sys.path.insert(0, evals + "/launch_upgrade")
+          import run
+          def work(n, base):
+              base = pathlib.Path(base) / str(n); base.mkdir()
+              old, new = run.releases(base, argparse.Namespace(original=pathlib.Path(original), release=pathlib.Path(dist), name=name))
+              d = run.Drill(base / "0", old, new); d.before(); d.upgrade(); d.log.clear() if hasattr(d, "log") else None
+              c, end, k = collections.Counter(), time.monotonic() + float(seconds), 0
+              while time.monotonic() < end:
+                  k += 1; goal = [("facts", 300), ("state", 0), ("vault", 0), ("lock", 0)][k % 4]
+                  d.home.load("installed"); p = d.start_indexing(server=(k // 4) % 2)
+                  def hung():
+                      f = open("logs/hang-%d.txt" % n, "w")
+                      for look in range(3):
+                          f.write("try %d %s %s\n" % (k, goal, d.words()) + subprocess.run(["ps", "-o", "pid,ppid,stat,time,command", "-p", str(p.pid)], capture_output=True, text=True).stdout); time.sleep(1)
+                      f.flush(); faulthandler.dump_traceback(f); f.close()
+                      os._exit(3)
+                  t = threading.Timer(60, hung); t.start()
+                  try: c[str(d.stop_at(goal, p))] += 1
+                  except AssertionError as e: c[str(e)[:200]] += 1
+                  p.kill(); p.wait(); p.stdin.close(); t.cancel()
+              return dict(c), d.log
+          if __name__ == "__main__":
+              with tempfile.TemporaryDirectory() as t, ProcessPoolExecutor(4) as pool:
+                  for f in [pool.submit(work, n, str(pathlib.Path(t).resolve())) for n in range(4)]:
+                      try: print(*f.result(), sep="\n")
+                      except Exception as e: print("worker:", type(e).__name__)
+          END
+      - name: Stress
+        run: |
+          mkdir logs
+          name=$(basename dist/exograph-*-x86_64-apple-darwin.tar.gz -x86_64-apple-darwin.tar.gz)
+          python3 stress.py source/eval dist original "${name#exograph-}" 420 2>&1 | tee logs/stress.txt
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: stress-${{ matrix.drill }}
           path: logs
