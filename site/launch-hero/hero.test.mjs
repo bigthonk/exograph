@@ -62,6 +62,13 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
     assert.ok(await poster.evaluate(img => img.naturalWidth > 0));
     assert.ok((await poster.boundingBox()).y < height);
     await checkLayout(page);
+    // Tab can scroll a link into view. Check the two actions before moving focus.
+    const actions = page.locator('.launch-hero .actions a');
+    assert.equal(await actions.count(), 2);
+    for (const action of await actions.all()) {
+      const box = await action.boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= height, await action.innerText());
+    }
 
     for (const [name, target] of [
       ['Explore the demo', '../../demo/index.html'],
@@ -84,15 +91,17 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
     assert.match(await page.locator(':focus').innerText(), /locally.*self-hosted preview.*Managed hosting is proposed.*sign-ups/s);
   });
 
-  test(`${width} · dark mode, accessible names and long text`, async t => {
-    const page = await open(t, viewport, { colorScheme: 'dark' });
-    const { violations } = await new AxeBuilder({ page }).analyze();
-    assert.deepEqual(violations.map(v => v.id), []);
-    await page.locator('h1, h2, p, a, figcaption').evaluateAll(elements => {
-      for (const el of elements) el.append(' ' + 'a-very-long-name'.repeat(3));
+  for (const colorScheme of ['light', 'dark']) {
+    test(`${width} · ${colorScheme} mode, accessible names and long text`, async t => {
+      const page = await open(t, viewport, { colorScheme });
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      assert.deepEqual(violations.map(v => v.id), []);
+      await page.locator('h1, h2, p, a, figcaption').evaluateAll(elements => {
+        for (const el of elements) el.append(' ' + 'a-very-long-name'.repeat(3));
+      });
+      await checkLayout(page);
     });
-    await checkLayout(page);
-  });
+  }
 }
 
 test('the keyboard reaches the replay and the local install instructions', async t => {

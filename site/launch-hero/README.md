@@ -27,6 +27,10 @@ links for that page (`demo/index.html`, `#install`, `#file`). The
 `[data-poster]` slot takes a still image with dimensions and alt text.
 Keep any heavier media behind an explicit play action.
 
+Carry the preview header’s pre-alpha label into the homepage and link it
+to `#limits`. List the public stylesheet’s shared steps in the
+[design inventory](../design/README.md#who-uses-what).
+
 When integrating, retain the existing `.example` elsewhere or update
 `copy.js`, which expects it. Revisit the homepage layout and story checks
 with that change. The current homepage stays intact.
