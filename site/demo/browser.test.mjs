@@ -11,7 +11,7 @@ const demo = new URL('index.html', import.meta.url);
 const home = new URL('../index.html', demo);
 const assets = new Set([
   'index.html', 'demo.css', 'demo.js', 'replay.js',
-  '../index.html', '../style.css', '../favicon.svg', '../copy.js',
+  '../index.html', '../style.css', '../favicon.svg', '../copy.js', '../launch-hero/atlas.svg',
 ].map(file => new URL(file, demo).href));
 
 async function identity(page) {

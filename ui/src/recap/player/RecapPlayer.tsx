@@ -118,8 +118,10 @@ function Playback({ plan, summary }: { plan: RecapPlan; summary: RecapSummary })
     scrub(to);
   };
 
+  // The margin is for a page that scrolls to it before it plays: on a narrow screen the
+  // caption goes from one line to two or three once it names a burst.
   return (
-    <>
+    <div data-recap-playback className="scroll-mb-10">
       <RecapMap
         plan={plan}
         ms={still ? shown : ms}
@@ -199,7 +201,7 @@ function Playback({ plan, summary }: { plan: RecapPlan; summary: RecapSummary })
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }
 

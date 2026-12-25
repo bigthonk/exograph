@@ -10,7 +10,7 @@ import { Button } from '../../components/Button';
 import { topicDepth } from './depth';
 import { EvidenceList } from './EvidenceList';
 import { isNew, updateMemory, useMilestoneMemory, viewerKey, withShown } from './memory';
-import { milestonesOf, SIZES } from './milestones';
+import { milestonesOf, SIZES } from './compute';
 import { TopicDepthList } from './TopicDepthList';
 import { KINDS, type History, type Milestone, type Topic } from './types';
 

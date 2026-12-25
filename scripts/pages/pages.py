@@ -29,8 +29,12 @@ BASE = "https://exograph.ai/"
 OLD_HOST = "bigthonk.github.io"
 
 # Files that must be in every export: the routes and the pictures other sites link to.
+LAUNCH_PAGES = ("index.html", "atlas/index.html", "start/index.html", "early-access/index.html")
 REQUIRED = (
-    "index.html",
+    *LAUNCH_PAGES,
+    "launch-hero/atlas.svg",
+    "robots.txt",
+    "sitemap.xml",
     "demo/index.html",
     "scenarios/index.html",
     "favicon.svg",
@@ -180,7 +184,7 @@ def inspect(folder):
         for what, url in head.pictures:
             if url not in pictures:
                 problems.append(f"{name}: {what} is {url!r}, which the export does not hold")
-        if name == "index.html":
+        if name in LAUNCH_PAGES:
             given = {what for what, _ in head.own + head.pictures}
             for what in ("canonical", "og:url", "og:image"):
                 if what not in given:

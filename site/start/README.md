@@ -1,11 +1,7 @@
 # A first handoff
 
 Serve [the site](../README.md#preview) and open `/start/`, or open
-[index.html](index.html) directly. No JavaScript or build is needed. The route
-uses [noindex](../../scripts/discovery/README.md#add-a-page) until homepage
-integration. When linking it, add it to [Routes](../README.md#routes),
-remove that tag, regenerate the sitemap and
-list the CSS steps used here in the [design table](../design/README.md#who-uses-what).
+[index.html](index.html) directly. No JavaScript or build is needed.
 
 ## Reproduce the checks
 

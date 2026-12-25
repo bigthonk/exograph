@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(new URL('../../ui/package.json', import.meta.url));
 const { chromium, expect } = require('@playwright/test');
 const { default: AxeBuilder } = require('@axe-core/playwright');
-const atlas = new URL('tests/index.html', import.meta.url);
+const atlas = new URL('index.html', import.meta.url);
 const canonical = new URL('../../demo/atlas-sample/graph.json', import.meta.url);
 const sample = JSON.parse(readFileSync(canonical));
 const nodes = Object.fromEntries(sample.nodes.map(n => [n.id, n]));
@@ -28,9 +28,9 @@ async function open(t, options) {
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const errors = [];
-  const allowed = new Set(['index.html', 'atlas.css', 'atlas.js', 'kestrel.js', '../../style.css',
-    '../../favicon.svg', '../../index.html', '../../copy.js', '../../demo/index.html',
-    '../../demo/demo.js', '../../demo/replay.js', '../../demo/demo.css']
+  const allowed = new Set(['index.html', 'atlas.css', 'atlas.js', 'kestrel.js', '../style.css',
+    '../favicon.svg', '../index.html', '../copy.js', '../launch-hero/atlas.svg', '../demo/index.html',
+    '../demo/demo.js', '../demo/replay.js', '../demo/demo.css']
     .map(name => new URL(name, atlas).href));
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
@@ -282,7 +282,7 @@ test('step through growth and correction, pause and replay without motion', asyn
 
 async function checkInstall(page) {
   // The original demo also has an #install, on the link itself.
-  await expect(page).toHaveURL(new URL('../../index.html#install', atlas).href);
+  await expect(page).toHaveURL(new URL('../index.html#install', atlas).href);
   await expect(page.locator('section#install')).toBeInViewport();
 }
 
@@ -299,6 +299,8 @@ test('the correction and links remain readable without scripts', async t => {
 test('follow both routes to installation from the offline explorer', async t => {
   const page = await open(t);
   await page.keyboard.press('Tab');
+  await expect(page.locator('header a')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Zoom out' })).toBeFocused();
   await page.getByRole('link', { name: 'Install Exograph' }).press('Enter');
   await checkInstall(page);
@@ -306,7 +308,7 @@ test('follow both routes to installation from the offline explorer', async t => 
   const demo = page.getByRole('link', { name: 'Try the original demo' });
   await expect(demo).toHaveCSS('text-decoration-line', 'underline');
   await demo.tap();
-  await expect(page).toHaveURL(new URL('../../demo/index.html', atlas).href);
+  await expect(page).toHaveURL(new URL('../demo/index.html', atlas).href);
   await page.locator('#next').click();
   await page.locator('#fresh').click();
   await page.locator('#install').click();

@@ -14,7 +14,7 @@ import {
   typed,
   VAULT,
 } from './fixture';
-import { milestonesOf } from './milestones';
+import { milestonesOf } from './compute';
 import type { History, Kind, NoteRecord, Options } from './types';
 
 const PRIVATE = 'person/bob';

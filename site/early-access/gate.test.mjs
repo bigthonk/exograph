@@ -42,15 +42,15 @@ test('the words for people who sent answers show any name as it is', () => {
   assert.match(kept({ ...complete, operator: 'Example <Europe> & Co' }), /open, Example &#60;Europe&#62; &#38; Co keeps them for 90 days/);
 });
 
-// Remove this test when the site takes the page in (README.md).
-test('publishing the site leaves all of this folder out', t => {
+test('Pages includes only the early-access page and its assets', t => {
   const out = mkdtempSync(join(tmpdir(), 'exograph-export-'));
   t.after(() => rmSync(out, { recursive: true }));
   const { status, stderr } = spawnSync('python3', ['scripts/pages/pages.py', 'export', 'HEAD', out],
     { cwd: fileURLToPath(new URL('../../', import.meta.url)), encoding: 'utf8' });
   assert.equal(status, 0, stderr);
   assert.ok(existsSync(join(out, 'style.css')));
-  assert.ok(!existsSync(join(out, 'early-access')));
+  assert.deepEqual(readdirSync(join(out, 'early-access')).sort(),
+    ['answers.js', 'early-access.css', 'gate.js', 'index.html', 'interest.js', 'settings.js']);
 });
 
 test('an answer counts when its word and its HTTP status belong together', () => {
