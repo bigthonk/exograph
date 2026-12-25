@@ -1,0 +1,49 @@
+// Whether the early-access form may open.
+const names = ['endpoint', 'operator', 'deletionContact', 'keepDays', 'deletionTested', 'priceToAskAbout'];
+const local = ['127.0.0.1', 'localhost'];
+
+const phrase = value => typeof value === 'string' && value === value.trim() && value.length > 0 && value.length <= 80;
+
+function day(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value)) return false;
+  const time = Date.parse(value);
+  // Date.parse reads 2027-02-30 as a day in March.
+  return time <= Date.now() && new Date(time).toISOString().startsWith(value);
+}
+
+/** The endpoint as a URL, or undefined when a visitor's answers must not go there. */
+function destination(endpoint, page) {
+  // A name, a password or a key in the address would be public, and end up in logs.
+  if (typeof endpoint !== 'string' || /[?#@\s]/.test(endpoint) || !URL.canParse(endpoint)) return undefined;
+  const url = new URL(endpoint);
+  // A preview on this machine may use a mock on this machine. Nothing else goes unencrypted.
+  const preview = [url.hostname, new URL(page).hostname].every(host => local.includes(host));
+  return url.protocol === 'https:' || (url.protocol === 'http:' && preview) ? url : undefined;
+}
+
+/** What keeps the form closed, as sentences for the owner. An empty list opens it.
+ *  `policy` is the Content-Security-Policy of the page, and `page` its address. */
+export function problems(settings, policy, page = 'https://exograph.ai/early-access/') {
+  if (settings.endpoint === null) return ['endpoint is null'];
+  const wrong = [];
+  const extra = Object.keys(settings).filter(name => !names.includes(name));
+  if (extra.length) wrong.push(`there is no setting named ${extra.join(' or ')}`);
+  const url = destination(settings.endpoint, page);
+  if (!url) wrong.push('endpoint is not an https address without a query, a fragment or a sign-in');
+  const allowed = policy.split(';').map(rule => rule.trim()).filter(rule => rule.startsWith('connect-src'));
+  if (url && allowed.join() !== `connect-src ${url.origin}`) {
+    wrong.push(`the policy in index.html does not say "connect-src ${url.origin}"`);
+  }
+  if (!phrase(settings.operator)) wrong.push('operator does not name anyone');
+  if (!phrase(settings.deletionContact) || !/^[^\s@<>?&]+@[^\s@<>?&]+\.[^\s@<>?&]+$/.test(settings.deletionContact)) {
+    wrong.push('deletionContact is not an email address');
+  }
+  if (!Number.isInteger(settings.keepDays) || settings.keepDays < 1 || settings.keepDays > 365) {
+    wrong.push('keepDays is not a number of days from 1 to 365');
+  }
+  if (!day(settings.deletionTested)) wrong.push('deletionTested is not a past day such as 2027-01-31');
+  if (settings.priceToAskAbout !== null && !phrase(settings.priceToAskAbout)) {
+    wrong.push('priceToAskAbout is neither null nor a short text');
+  }
+  return wrong;
+}

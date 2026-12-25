@@ -1,0 +1,121 @@
+# Early access: is managed hosting worth building?
+
+`/early-access/` says what visitors can use free today, says that managed hosting is only an
+idea, and holds a form for people who would want it. The form asks for an email address and, if
+the visitor likes, what they would use it for and whether they would pay.
+
+**The form is closed.** [`settings.js`](settings.js) names no endpoint, so every field is
+disabled, the page says that the form isn't open, and its policy (`connect-src 'none'`) lets it
+connect to nothing. It stays closed when a setting is missing or wrong, when a script does not
+load and when JavaScript is off.
+
+A merge to `main` publishes this folder, closed or open. The page asks search engines to leave
+it out, and nothing links to it yet. When the site does link to it, remove its `robots` line and
+run `node scripts/discovery/discovery.mjs write`.
+
+## Try it
+
+```sh
+node site/early-access/tests/preview.mjs
+```
+
+This serves the site with the form open, for an invented operator, and a mock endpoint. Both
+listen on your machine only, and the mock keeps requests in memory until you stop it. It prints
+the address of the page and the email addresses that cause a duplicate or a fault. Use invented
+data. To see the closed page, serve `site/` as [the site's README](../README.md#preview) says.
+
+With the [browser test setup](../../ui/e2e/README.md) of `ui/`, run the tests from the repository
+root:
+
+```sh
+node --test site/early-access/*.test.mjs
+```
+
+## Before it opens
+
+The owner decides these things, and records them under [`docs/decisions/`](../../docs/decisions/):
+
+- who receives the requests, who else can read them, and which provider stores them where;
+- how many days they are kept, and what deletes them on time;
+- who reads the deletion mailbox, and how soon they act;
+- whether to ask about an amount. It is research, not a price: the page calls it that, and no
+  amount is promised to anyone;
+- that the page's words about purpose and consent are right for the places visitors live in.
+
+Then run the **deletion test** on the real endpoint, with an invented visitor in a mailbox you
+control. Copy `settings.js` to a file `settings.mjs` outside the repository, fill it in (today
+stands in for `deletionTested`), and give it to the preview:
+
+```sh
+node site/early-access/tests/preview.mjs /path/to/settings.mjs
+```
+
+For the test only, the endpoint has to accept the origin `http://127.0.0.1:8758`.
+
+1. Send a request with an answer to every question. Find every copy: the store, notification
+   mails, spreadsheets and exports, the logs of the endpoint and its proxy, and backups.
+   No log may hold the address or an answer.
+2. Send a second request with the same address and other answers. Both must be found under it.
+3. Ask for deletion through the published contact, from that mailbox, as a visitor would.
+4. Look in every place of step 1 again. Nothing may be left. For backups, write down the day
+   they expire. It has to fall within the days the page promises.
+5. Let one request reach the end of its days, with the clock or the limit moved for the test, and
+   check that it goes without anyone's help.
+6. Delete what is left of the test, and stop accepting the preview's origin.
+
+If a step fails, the form stays closed. Run the test again when the endpoint, the provider or the
+place of storage changes.
+
+## Open it, and close it
+
+One pull request, which the owner approves, does both of these:
+
+- fill in [`settings.js`](settings.js), with the day the deletion test passed;
+- in `index.html`, replace `connect-src 'none'` with `connect-src` and the endpoint's origin,
+  such as `connect-src https://interest.example.org`.
+
+The tests fail unless the two fit. `settings.js` says what each setting is. **All of it is
+public.** A form service's key, or a webhook address that lets anyone post, is a secret: keep it
+in the endpoint and give the page an address that needs none. The page refuses an address with a
+query, a fragment or a sign-in, and settings it does not know. It cannot recognise a secret in a
+path.
+
+To close the form, set `endpoint` to `null` and `connect-src` to `'none'`. Pages that visitors
+have open can still send, so make the endpoint answer `unavailable` as well. Closing deletes
+nothing: the days and the deletion contact still hold for what was sent.
+
+## The endpoint
+
+The page sends a `POST` with this JSON as its body, no cookies and no `Referer`, and does not
+follow redirects. What the visitor left out is not in it.
+
+| Field | What it is |
+|---|---|
+| `id` | A random UUID. A second try with the same answers has the same one |
+| `email` | The visitor's address, at most 254 characters |
+| `workflow` | Optional, at most 1,000 characters |
+| `wouldPay` | Optional: `yes`, `maybe` or `no` |
+| `askedAbout` | With `wouldPay`: the amount that the page named, or `null` |
+| `agreedTo` | The terms and the consent, in the words the visitor saw |
+
+It answers with JSON, `{"status": "<word>"}`. Only these pairs count:
+
+| Word | HTTP status | When |
+|---|---|---|
+| `received` | 200 or 201 | The request is stored |
+| `duplicate` | 200 or 409 | This `id` was stored before. It is not stored again |
+| `invalid` | 400 or 422 | Refused, and not stored |
+| `unavailable` | 429 or 503 | Too many requests, or closed. Not stored |
+
+On anything else, and after 15 seconds, the page says that it can't tell whether the request
+arrived, keeps the answers and offers to send them again. That is safe only if the endpoint
+recognises the `id`.
+
+The endpoint also has to
+
+- answer the browser's `OPTIONS` request, and allow the origin `https://exograph.ai` and the
+  header `Content-Type`;
+- say `received` when a new `id` brings an address it already has, and keep both under that
+  address. "Duplicate" would tell anyone who types an address whether that person is on the list;
+- check the sizes and values itself and limit the rate, because anyone can call it;
+- keep bodies and addresses out of its logs and its error reports.

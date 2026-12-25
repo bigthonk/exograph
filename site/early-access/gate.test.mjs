@@ -1,0 +1,85 @@
+// Does the form stay closed until every setting is there, and do the settings in the
+// repository fit the page beside them?
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { problems } from './gate.js';
+import { settings } from './settings.js';
+import { example } from './tests/mock.mjs';
+
+const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
+const policyOf = html => html.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/)[1];
+const endpoint = 'https://interest.example.test/v1/requests';
+const policy = "default-src 'none'; connect-src https://interest.example.test; form-action 'none'";
+const complete = { ...example, endpoint };
+const day = offset => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+
+test('the settings in the repository fit the page', () => {
+  const committed = policyOf(read('index.html'));
+  if (settings.endpoint === null) assert.match(committed, /; connect-src 'none';/);
+  else assert.deepEqual(problems(settings, committed), []);
+  assert.match(committed, /; form-action 'none'$/);
+  assert.deepEqual(Object.keys(settings), Object.keys(example));
+});
+
+test('complete settings open the form, with an amount to ask about or without', () => {
+  assert.deepEqual(problems(complete, policy), []);
+  assert.deepEqual(problems({ ...complete, priceToAskAbout: null }, policy), []);
+  assert.deepEqual(problems({ ...complete, deletionTested: day(0), keepDays: 1 }, policy), []);
+});
+
+test('without an endpoint the form is closed, whatever else is set', () => {
+  assert.equal(problems({ ...complete, endpoint: null }, policy).length, 1);
+});
+
+const bad = {
+  endpoint: [undefined, '', 7, 'interest', 'http://interest.example.test/v1/requests', 'http://127.0.0.1/interest',
+    'https://user:secret@interest.example.test/', 'https://interest.example.test/?key=secret',
+    'https://interest.example.test/#secret', 'https://interest.example.test/?', ' https://interest.example.test/',
+    'mailto:a@example.test', 'javascript:alert(1)'],
+  operator: [null, undefined, '', '  ', ' Someone', 'x'.repeat(81), 3],
+  deletionContact: [null, undefined, '', 'someone', 'https://github.com/bigthonk/exograph/issues', 'a@b',
+    'a@example.test?subject=x', 'a b@example.test'],
+  keepDays: [null, undefined, 0, -1, 1.5, 366, '90', NaN, Infinity],
+  deletionTested: [null, undefined, '', 'yes', true, '2026-2-1', '2026-02-30', '2026-13-01', day(2)],
+  priceToAskAbout: [undefined, '', ' ', 10, {}, 'x'.repeat(81)],
+};
+for (const [name, values] of Object.entries(bad)) {
+  test(`one wrong setting keeps the form closed: ${name}`, () => {
+    for (const value of values) {
+      const wrong = problems({ ...complete, [name]: value }, policy);
+      assert.equal(wrong.length, 1, `${String(value)}: ${wrong}`);
+      assert.ok(wrong[0].startsWith(name), wrong[0]);
+    }
+  });
+}
+
+test('a setting that the page does not know, such as a key, keeps the form closed', () => {
+  assert.match(problems({ ...complete, apiKey: 'secret' }, policy).join(), /no setting named apiKey/);
+});
+
+test('the policy has to name the origin of the endpoint, and nothing more', () => {
+  for (const sources of ["'none'", '*', 'https:', 'https://other.example.test', 'https://interest.example.test:8443',
+    'https://interest.example.test https://other.example.test']) {
+    const wrong = problems(complete, policy.replace(/connect-src [^;]*/, `connect-src ${sources}`));
+    assert.equal(wrong.length, 1, sources);
+  }
+  assert.equal(problems(complete, "default-src 'none'").length, 1);
+});
+
+test('an unencrypted endpoint works on this machine only, for a page on this machine', () => {
+  const mock = { ...complete, endpoint: 'http://127.0.0.1:9/interest' };
+  const allows = policy.replace(/connect-src [^;]*/, 'connect-src http://127.0.0.1:9');
+  assert.deepEqual(problems(mock, allows, 'http://127.0.0.1:8/early-access/'), []);
+  assert.equal(problems(mock, allows, 'https://exograph.ai/early-access/').length, 1);
+  assert.equal(problems({ ...complete, endpoint: 'http://192.0.2.1/interest' },
+    policy.replace(/connect-src [^;]*/, 'connect-src http://192.0.2.1'), 'http://127.0.0.1:8/').length, 1);
+});
+
+test('the published scripts have nothing that stores, logs or adds to an address', () => {
+  const scripts = readdirSync(new URL('.', import.meta.url)).filter(name => name.endsWith('.js'));
+  assert.deepEqual(scripts.sort(), ['gate.js', 'interest.js', 'settings.js']);
+  for (const script of scripts) {
+    assert.doesNotMatch(read(script), /console|storage|cookie|indexedDB|history|sendBeacon|searchParams|innerHTML|location\.(?!href\))/i, script);
+  }
+});
