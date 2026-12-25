@@ -21,8 +21,8 @@ platform. Never infer the other three results from one pass.
 Use Python 3.9 or newer with the standard library, Git, `file`, `sh`, `tar`,
 `curl` (for local file URLs) and `sha256sum` or `shasum`. Use a trusted
 release build and its matching checkout. Set `target` to the matrix target
-and `name` to the exact archive version, `vX.Y.Z` or `vX.Y.Z-rc.N`. A run of the
-release workflow by hand adds `-dev.<12 hex digits>` to either. The installed
+and `name` to the exact archive version, `vX.Y.Z` or `vX.Y.Z-rc.N`. A build that
+is not from a tag has `-dev.<12 hex digits>` after either. The installed
 executable must report the version without that: `X.Y.Z` or `X.Y.Z-rc.N`. The
 runner takes the following paths.
 
