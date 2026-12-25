@@ -362,7 +362,9 @@ export class HostedMemory {
       const row = tree(atlas.page)
         .getByRole('treeitem', { name: `${vault}, ` })
         .first();
-      await row.click();
+      // By keyboard: the page may still be settling, and a row that moves between the press and
+      // the release of a mouse button is focused and not opened.
+      await row.press('ArrowRight');
       await expect(row).toHaveAttribute('aria-expanded', 'true');
       // Its first folder or note is listed right under it.
       await expect(row.locator('xpath=following-sibling::*[1]')).toHaveAttribute('aria-level', '2');
