@@ -1,6 +1,7 @@
 // The command palette (Cmd+K, design spec section 5): a modal dialog with a combobox
 // and its list of commands, operated entirely from the keyboard. Up and Down move and
-// wrap, Home and End jump, Enter runs, Escape closes and gives focus back.
+// wrap, Home and End jump, Page Up and Page Down scroll, Enter runs, Escape closes and gives
+// focus back.
 // Empty query lists recent notes first. A typed query adds live note hits after
 // "Search for …", and one error row if search fails.
 
@@ -30,6 +31,7 @@ import { WHOLE_MATCH, rankScored } from './match';
 import { inspectNoteHref, recentNotes, rememberNote, subscribeRecent } from './recent';
 import type { Command, CommandContext } from './types';
 import { usePaletteHits } from './usePaletteHits';
+import { hitWords, type HitWords } from './words';
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -95,7 +97,12 @@ function seconds(total: number): string {
     : `${unit(minutes, 'minute')} ${unit(rest, 'second')}`;
 }
 
-function noteCommand(hit: Hit, asOf: string, index: number): Command | null {
+function noteCommand(
+  hit: Hit,
+  { words, whole }: HitWords,
+  asOf: string,
+  index: number,
+): Command | null {
   if (!isNoteLoc(hit.loc)) return null;
   const href = inspectHref(hit, asOf);
   if (!href) return null;
@@ -105,18 +112,24 @@ function noteCommand(hit: Hit, asOf: string, index: number): Command | null {
   const title = hitTitle(hit);
   const provenance = hit.line ? (hit.line.provenance ?? 'no provenance tag') : undefined;
   const kind = hit.line?.author.kind ?? hit.by?.kind;
-  const snippet = hit.text?.[0];
-  const bits = [hitPlace(hit), kind === 'ai' ? 'AI' : kind, provenance, snippet].filter(Boolean);
+  // What the line says tells one hit from the next; a hit on the note itself has only its name.
+  const about = [
+    words ? title : undefined,
+    hitPlace(hit),
+    kind === 'ai' ? 'AI' : kind,
+    provenance,
+  ].filter(Boolean);
   return {
     id: `note:${vault}:${note}:${lineId ?? `${title}:${String(index)}`}`,
-    title,
+    title: words || title,
     group: 'Notes',
-    subtitle: bits.join(' · '),
+    subtitle: about.join(' · '),
+    wrap: whole ? 'whole' : 'short',
     superseded:
       replacedCount(
         { valid: hit.line?.valid, superseded_by: hitReplacements(hit) },
         asOfDay(asOf) ?? undefined,
-        { raw: snippet },
+        { raw: hit.text?.[0] },
       ) > 0,
     icon: SearchIcon,
     run: ({ navigate }) => {
@@ -124,6 +137,23 @@ function noteCommand(hit: Hit, asOf: string, index: number): Command | null {
       navigate(href);
     },
   };
+}
+
+/** A row that wraps: its title, a note hit's own words, then the rest on a line of its own. */
+function WrappedRow({ command, active }: { command: Command; active: boolean }) {
+  return (
+    <>
+      <span className={command.wrap === 'short' ? 'line-clamp-3 sm:line-clamp-2' : 'block'}>
+        {command.title}
+      </span>
+      <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+        {command.superseded ? <SupersededMark /> : null}
+        <span className={`min-w-0 wrap-anywhere ${active ? '' : 'text-fg-muted'}`}>
+          {command.subtitle}
+        </span>
+      </span>
+    </>
+  );
 }
 
 function PaletteDialog({
@@ -159,8 +189,11 @@ function PaletteDialog({
     }
     const ranked = rankScored(commands, query);
     const asOf = parseTypedQuery(query).as_of;
+    const words = hitWords(live.hits);
     const hits = live.hits
-      .map((hit, index) => noteCommand(hit, asOf, index))
+      .map((hit, index) =>
+        noteCommand(hit, words[index] ?? { words: '', whole: false }, asOf, index),
+      )
       .filter((command): command is Command => command !== null);
     // One row for a failed search: the server's message, and its code. While the
     // server's Retry-After runs, the row says search is paused, in words that do not
@@ -187,7 +220,7 @@ function PaletteDialog({
             run: live.retry,
             stayOpen: true,
             disabled: paused || !retryable,
-            wrap: true,
+            wrap: 'whole',
           },
         ]
       : [];
@@ -232,6 +265,15 @@ function PaletteDialog({
       case 'End':
         event.preventDefault();
         setActiveId(results[count - 1]?.id ?? null);
+        break;
+      case 'PageDown':
+      case 'PageUp':
+        // A row may be taller than the list: this reads the rest of it.
+        event.preventDefault();
+        if (list.current) {
+          const page = list.current.clientHeight * 0.8;
+          list.current.scrollTop += event.key === 'PageDown' ? page : -page;
+        }
         break;
       case 'Enter':
         event.preventDefault();
@@ -322,17 +364,26 @@ function PaletteDialog({
                   <span className="w-[18px]" />
                 )}
                 <span className={`min-w-0 flex-1 ${command.wrap ? 'break-words' : 'truncate'}`}>
-                  {command.title}
-                  {command.subtitle ? (
-                    <span
-                      className={`text-sm ${command.wrap ? 'block' : 'ml-2'} ${isActive ? '' : 'text-fg-muted'}`}
-                    >
-                      {command.subtitle}
-                    </span>
-                  ) : null}
+                  {command.wrap ? (
+                    <WrappedRow command={command} active={isActive} />
+                  ) : (
+                    <>
+                      {command.title}
+                      {command.subtitle ? (
+                        <span className={`ml-2 text-sm ${isActive ? '' : 'text-fg-muted'}`}>
+                          {command.subtitle}
+                        </span>
+                      ) : null}
+                    </>
+                  )}
                 </span>
-                {command.superseded ? <SupersededMark /> : null}
-                {isActive ? <ArrowRightIcon size={16} /> : null}
+                {/* A row that wraps keeps the arrow's room, so moving to it moves no other row. */}
+                {isActive || command.wrap ? (
+                  <ArrowRightIcon
+                    size={16}
+                    className={isActive ? 'shrink-0' : 'invisible shrink-0'}
+                  />
+                ) : null}
               </div>
             </li>
           );

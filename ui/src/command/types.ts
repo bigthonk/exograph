@@ -20,7 +20,7 @@ export interface Command {
   /** The heading it is listed under: Go to, Search, Actions, Theme, ... */
   group: string;
   subtitle?: string;
-  /** Keep the mark outside the truncated note title and snippet. */
+  /** A note hit that was replaced: the mark stands before its subtitle. */
   superseded?: boolean;
   /** Other words it is found by. */
   keywords?: readonly string[];
@@ -31,7 +31,8 @@ export interface Command {
   /** When true, the row is listed but does nothing (marked aria-disabled), as the search
    * error row while the server's wait runs or when a retry cannot help. */
   disabled?: boolean;
-  /** When true, the row wraps, with its subtitle on a line of its own, instead of being
-   * cut off: for text that must be read whole, such as the search error row. */
-  wrap?: boolean;
+  /** The row wraps, with its subtitle on a line of its own, instead of being cut off at one
+   * line. `whole` is for text that must be read whole, such as the search error row or a note
+   * hit that starts like another; `short` stops after a few lines, as a note hit may be long. */
+  wrap?: 'whole' | 'short';
 }
