@@ -455,9 +455,13 @@ test.describe('exploring a repository on the Atlas', () => {
             seen.add(height());
             await new Promise(requestAnimationFrame);
           }
-          const whole = svg.closest('section')?.offsetHeight ?? 0;
+          const bars = [
+            ...(svg.closest('section')?.querySelectorAll<HTMLElement>('.ink-bar') ?? []),
+          ]
+            .map((bar) => bar.offsetHeight)
+            .reduce((sum, bar) => sum + bar, 0);
           const panel = svg.closest('[data-code-panel]')?.clientHeight ?? window.innerHeight;
-          return { heights: [...seen], off: whole - Math.max(panel, 340 + whole - height()) };
+          return { heights: [...seen], off: height() + bars - Math.max(panel, 340 + bars) };
         });
       const settles = async (what: string) => {
         await expect(async () => {
@@ -496,6 +500,7 @@ test.describe('exploring a repository on the Atlas', () => {
       };
       await page.setViewportSize({ width: 1280, height: 900 });
       await open(page, alice, place({ repo: TIDEPOOL }));
+      await expect(map.getByRole('button', { name: '1 mentions' })).toBeVisible();
       await settles('1280×900');
       await map.getByRole('button', { name: 'Expand map' }).click();
       await settles('expanded');
