@@ -31,7 +31,7 @@ warning: they hold sign-in tokens ([`../README.md`](../README.md)).
 | Journey                                                      | Shows                                                                                                                                                                                                                                                           |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | reaches Activity and the open Atlas … as a new linked note   | Activity names the agent and whom it writes for, as the vault's author record does. The map lists the note and its link, names the writer as it grows, and paints the note's name after its animation is over                                                   |
-| reaches them as a line too …                                 | A line joins a note that was there. The map counts it, and the pulse is round that note                                                                                                                                                                         |
+| reaches them as a line too …                                 | A line joins a note that was there. The map counts it, and the pulse is round that note, not the one selected                                                                                                                                                   |
 | a missing animation and missing data are told apart          | With the graph withheld, the pulse is painted and the note is not there: `data missing`. With Live firing off, the line is there and nothing moves: `animation missing`                                                                                         |
 | made while the connection was lost …                         | The relay is cut, the agent writes, and the views catch up when it is mended. The server then sends the same event again, on the stream and in the history that Try again loads: one step, one row, no second pulse. The next write arrives over the new stream |
 | is replayed from the trace …                                 | Replay paints the write again. The page calls nothing, no call is recorded, and the vault files, the write log and Activity stay as they were                                                                                                                   |
@@ -70,6 +70,7 @@ seconds, not when a write is slow.
 - **The first pulse of a new note is round its vault**, not the note, which the map does not
   hold yet when the event comes.
 
-Every `/api` route that the two views call is served in hosted mode. The first journey lists
-them in its report (`routes`) and fails when one is not. It allows `POST /api/links` to say
-first that a new line is not indexed yet, and waits for its answer.
+Every `/api` route that the open views call is served in hosted mode. Each journey lists what
+they were answered in its report (`routes`), also when it fails, and none passes when a route
+is `unsupported`. `POST /api/links` may say first that a new line is not indexed yet; the first
+journey waits for its answer.

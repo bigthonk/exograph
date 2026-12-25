@@ -33,6 +33,8 @@ export interface Circle {
 }
 
 interface Recording {
+  /** When the page was given an event stream. */
+  streams: number[];
   frames: Frame[];
   pulses: Circle[];
   /** Rings round the note that has the focus in the map's list. */
@@ -50,6 +52,7 @@ interface RecordedWindow {
 /** Runs in the page. */
 function record() {
   const recording: Recording = {
+    streams: [],
     frames: [],
     pulses: [],
     rings: [],
@@ -87,6 +90,7 @@ function record() {
     const url = input instanceof Request ? input.url : String(input);
     if (new URL(url, location.href).pathname !== '/api/events') return response;
     if (!response.ok || !response.body) return response;
+    recording.streams.push(Date.now());
     const decoder = new TextDecoder();
     let rest = '';
     const tap = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
@@ -125,10 +129,17 @@ function record() {
       Reflect.apply(target, context, args);
     },
   });
-  let centre = { x: NaN, y: NaN };
+  // The circle in each canvas's current path, if the last thing added to it was one.
+  const circles = new WeakMap<CanvasRenderingContext2D, { x: number; y: number }>();
+  canvas.beginPath = new Proxy(canvas.beginPath, {
+    apply(target, context: CanvasRenderingContext2D, args: []) {
+      circles.delete(context);
+      Reflect.apply(target, context, args);
+    },
+  });
   canvas.arc = new Proxy(canvas.arc, {
     apply(target, context: CanvasRenderingContext2D, args: [number, number, number]) {
-      centre = { x: args[0], y: args[1] };
+      circles.set(context, { x: args[0], y: args[1] });
       Reflect.apply(target, context, args);
     },
   });
@@ -137,11 +148,13 @@ function record() {
   canvas.stroke = new Proxy(canvas.stroke, {
     apply(target, context: CanvasRenderingContext2D, args: [Path2D?]) {
       firing ||= getComputedStyle(document.documentElement).getPropertyValue('--firing').trim();
-      // A stroke of a path of its own is an outline, not the circle drawn last.
-      if (args.length === 0 && context.strokeStyle === firing)
-        recording.pulses.push({ at: Date.now(), ...centre });
-      if (args.length === 0 && context.strokeStyle === FOCUS)
-        recording.rings.push({ at: Date.now(), ...centre });
+      // A stroke of a path of its own is an outline; one that is all but clear shows nothing.
+      const circle = circles.get(context);
+      if (args.length === 0 && circle && context.globalAlpha > 0.1) {
+        const painted = { at: Date.now(), ...circle };
+        if (context.strokeStyle === firing) recording.pulses.push(painted);
+        if (context.strokeStyle === FOCUS) recording.rings.push(painted);
+      }
       Reflect.apply(target, context, args);
     },
   });
@@ -168,7 +181,8 @@ export class Recorder {
       const all = (window as RecordedWindow).__hosted;
       if (!all) throw new Error('this page is not recorded');
       return {
-        frames: all.frames.filter((frame) => frame.at >= from),
+        streams: all.streams.filter((at) => at >= from),
+        frames: all.frames.filter(({ at }) => at >= from),
         pulses: all.pulses.filter(({ at }) => at >= from),
         rings: all.rings.filter(({ at }) => at >= from),
         growth: all.growth.filter(({ at }) => at >= from),

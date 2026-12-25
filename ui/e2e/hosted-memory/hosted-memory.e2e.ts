@@ -3,7 +3,10 @@
 // line and link, without a reload. README.md says what each journey shows and how to run them.
 
 import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from '../support/disk.ts';
+import { answered } from '../support/exograph.ts';
 import { expect, newContext, open, recordApi, test } from '../support/test.ts';
+import type { Locator } from '@playwright/test';
+
 import { ATLAS_NOTES } from '../support/vaults.ts';
 import { type Sighting, timing, verdict } from './delivery.ts';
 import {
@@ -50,6 +53,11 @@ const LINE = {
   unsourced: 'planning call',
 };
 const LINE_ROW = `${EXISTING.title}, 2 lines, ${VAULT}`;
+
+/** The different places of some circles on the map. */
+function places(circles: Circle[]): string[] {
+  return [...new Set(circles.map(({ x, y }) => `${x} ${y}`))];
+}
 
 /** What the two views are to show of a write: its text, and its row on the map. */
 interface Expected {
@@ -114,16 +122,24 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       const linked = { text: LINKED_TEXT, row: LINKED_ROW };
       await watchFor(views, linked);
       // The map asks for the new line's evidence by itself, until the index has it.
-      const evidence = views.atlas.page.waitForResponse(
-        async (response) =>
-          new URL(response.url()).pathname === '/api/links' &&
-          response.ok() &&
-          (response.request().postData() ?? '').includes(LINKED.note) &&
-          (await response.text()).includes('sources/vendor-call.md'),
-        SHOWN,
-      );
-      const [first] = await Promise.all([memory.append(LINKED), evidence]);
+      let evidence = false;
+      views.atlas.page.on('response', (response) => {
+        const asked = response.request().postData() ?? '';
+        if (!response.url().endsWith('/api/links') || !asked.includes(LINKED.note)) return;
+        if (!response.ok()) return;
+        void response.text().then((body) => {
+          evidence ||= body.includes('sources/vendor-call.md');
+        });
+      });
+      const first = await memory.append(LINKED);
       expect(verdict(await arrived(views, first, linked))).toBe('arrived');
+      const refused = async () =>
+        (await memory.answers()).filter(
+          (route) => !/ (200|404 not_indexed|404 not_found)$/.test(route),
+        );
+      await expect
+        .poll(async () => [evidence, await refused()], { ...SHOWN, message: 'evidence, refusals' })
+        .toEqual([true, []]);
 
       // Activity: who wrote it, for whom, where, and the line. The rows that were there stay.
       await expect(writes(views.activity.page)).toHaveCount(3);
@@ -171,13 +187,10 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         .toContain(LINKED.title);
 
       views.stayed();
-      // Every route the two views called is served. Only the lookup of evidence, answered
-      // above, may have been told first that the line is not indexed yet.
-      const routes = await views.routes();
-      test.info().annotations.push({ type: 'routes', description: routes.join('; ') });
-      const refused = routes.filter((route) => !route.endsWith(' 200'));
-      const INDEXING = ['POST /api/links 404 not_indexed', 'POST /api/links 404 not_found'];
-      expect(refused.filter((route) => !INDEXING.includes(route))).toEqual([]);
+      // Only the lookup of evidence may have been told that something is not there yet.
+      const answers = await memory.answers();
+      const missing = answers.filter((route) => !route.endsWith(' 200'));
+      expect(missing.filter((route) => !route.startsWith('POST /api/links 404 '))).toEqual([]);
     });
   });
 
@@ -188,8 +201,21 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       const map = tree(atlas.page);
       const note = map.getByRole('treeitem', { name: `${EXISTING.title}, ` });
       await expect(note).toHaveAccessibleName(`${EXISTING.title}, 1 line, ${VAULT}`);
-      await note.click();
-      await expect(note).toHaveAttribute('aria-selected', 'true');
+      // Where each of two notes is on the map: the one the line will join, and then another,
+      // which stays selected, so that a pulse cannot be right by following the selection.
+      const place = async (row: Locator) => {
+        await atRest(memory, atlas);
+        const since = Date.now();
+        await row.click();
+        await expect(row).toHaveAttribute('aria-selected', 'true');
+        await expect.poll(async () => (await atlas.read(since)).rings.length).toBeGreaterThan(0);
+        await atRest(memory, atlas);
+        return places((await atlas.read()).rings.slice(-1));
+      };
+      const target = await place(note);
+      const other = map.getByRole('treeitem', { name: 'Vendor shortlist, ' });
+      const elsewhere = await place(other);
+      expect(elsewhere).not.toEqual(target);
       const expected_checksum = await memory.checksum(EXISTING.note);
       // No write came before this one, so no reading is due but for its own.
       expect((await memory.calls()).map(({ tool }) => tool)).not.toContain('note_append');
@@ -209,15 +235,14 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       });
       await expect(row).toContainText('for alice');
       await expect(row).toContainText(LINE.text);
-      // The pulse is round the note the line joined, where the focused note has its ring.
+      // The pulse is round the note the line joined, and the other one is still selected.
       const { pulses, rings, growth } = await atlas.read(written.sentAt);
-      const places = (circles: Circle[]) => [...new Set(circles.map(({ x, y }) => `${x} ${y}`))];
-      expect(places(rings)).toHaveLength(1);
-      expect(places(pulses)).toEqual(places(rings));
+      expect(places(pulses)).toEqual(target);
+      expect(places(rings)).toEqual(elsewhere);
+      await expect(other).toHaveAttribute('aria-selected', 'true');
       // No note and no link came with it, and the map does not say that one did.
       expect(growth).toEqual([]);
       await expect(map.getByRole('treeitem', { name: `${VAULT}, 2 notes` })).toBeVisible();
-      await expect(note).toHaveAttribute('aria-selected', 'true');
       views.stayed();
     });
   });
@@ -519,39 +544,58 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         await expect(map.getByRole('treeitem', { name: 'org, 4 notes' })).toBeVisible();
 
         // Nothing of the first write is anywhere he can see it: the page, what the canvas
-        // painted, what the server answered, the live events or the activity route.
-        for (const { page } of [bob.activity, bob.atlas]) {
-          await expect(page.locator('body')).not.toContainText(/larkfeather|Renewal|renewals/);
-          await expect(page.locator('body')).not.toContainText(VAULT);
-        }
-        const { words, frames, pulses } = await bob.atlas.read();
+        // painted, what the server answered, or a link to the note.
+        const secrets = [LINKED.title, 'larkfeather', hidden.write, ...hidden.lines];
+        const nowhere = (text: string, where: string, words = [...secrets, VAULT, 'renewals']) => {
+          for (const word of words) expect(text, `${where} holds ${word}`).not.toContain(word);
+        };
+        const linkedPage = await bobs.newPage();
+        const byLink = recordApi(linkedPage);
+        const query = new URLSearchParams({ vault: VAULT, note: LINKED.note });
+        await open(linkedPage, memory.bob, `/atlas?${query.toString()}`);
+        await expect(tree(linkedPage).getByRole('treeitem', { name: /^org, / })).toBeVisible();
+        // This page may repeat the address he gave it, and nothing else.
+        nowhere(await linkedPage.locator('body').innerText(), 'the page of a link', secrets);
+        for (const { url, body } of await byLink.answers()) nowhere(body, url, secrets);
+        for (const { page } of [bob.activity, bob.atlas])
+          nowhere(await page.locator('body').innerText(), page.url());
+        const { words, pulses } = await bob.atlas.read();
         expect(Object.keys(words)).toContain('org');
-        expect(Object.keys(words).join('\n')).not.toMatch(/Renewal|person\/alice/);
+        nowhere(Object.keys(words).join('\n'), 'the canvas');
         const received = (await Promise.all(answers.map((each) => each.answers()))).flat();
         expect(received.map(({ body }) => body).join('\n')).toContain(text);
-        for (const { url, body } of received) {
-          expect(body, url).not.toMatch(/larkfeather|renewals|person\/alice/i);
-        }
-        // Alice's assistant is not his: its calls are no live events of his, wherever it writes.
-        expect([frames, (await bob.activity.read()).frames, pulses]).toEqual([[], [], []]);
-        expect((await memory.activity(memory.bob)).map(({ note }) => note)).not.toContain(
-          LINKED.note,
-        );
-        // Nor are they in the history his trace loads. Alice's has both.
-        expect((await memory.calls()).filter(({ tool }) => tool === 'note_append')).toHaveLength(2);
-        expect(JSON.stringify(await memory.calls(memory.bob))).not.toMatch(
-          /note_append|alice-assistant|renewals/,
-        );
+        for (const { url, body } of received) nowhere(body, url);
+        const listed = await memory.activity(memory.bob);
+        expect(listed.map(({ write_id }) => write_id)).not.toContain(hidden.write);
         for (const route of ['activity', 'graph']) {
           const { status } = await memory.bob.get(route, { vault: VAULT });
           expect(status, route).toBe(404);
         }
-        // A link to the note leads him to nothing.
-        const linkedPage = await bobs.newPage();
-        const query = new URLSearchParams({ vault: VAULT, note: LINKED.note });
-        await open(linkedPage, memory.bob, `/atlas?${query.toString()}`);
-        await expect(tree(linkedPage).getByRole('treeitem', { name: /^org, / })).toBeVisible();
-        await expect(linkedPage.locator('body')).not.toContainText(LINKED.title);
+
+        // Alice's assistant is not his, so neither write is a live event of his. His streams
+        // were open all the while: the next thing they carry is his own assistant's call.
+        expect(pulses).toEqual([]);
+        const search = { query: 'ledgerword', scope: ['notes'] };
+        expect(answered(await (await memory.bobsAgent()).call('search', search))).toBe(true);
+        for (const view of [bob.activity, bob.atlas]) {
+          await expect.poll(async () => (await view.read()).frames.length, SHOWN).toBe(1);
+          const [frame] = (await view.read()).frames;
+          expect(JSON.parse(frame?.data ?? '')).toMatchObject({
+            tool: 'search',
+            chain: ['agent:bob-assistant'],
+          });
+        }
+        // Nor is either in the history his trace loads, with his own calls or without. Alice's
+        // has both.
+        const appends = (calls: Array<{ tool: string }>) =>
+          calls.filter(({ tool }) => tool === 'note_append').length;
+        expect(appends(await memory.calls())).toBe(2);
+        for (const own of [true, false]) {
+          const calls = await memory.calls(memory.bob, own);
+          expect(appends(calls)).toBe(0);
+          expect(JSON.stringify(calls)).toContain('agent:bob-assistant');
+          expect(JSON.stringify(calls)).not.toContain('alice-assistant');
+        }
         alice.stayed();
         bob.stayed();
       } finally {

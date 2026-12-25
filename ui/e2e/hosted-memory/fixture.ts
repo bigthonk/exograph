@@ -17,7 +17,7 @@ import {
   removeRoot,
   startHosted,
 } from '../support/exograph.ts';
-import { open } from '../support/test.ts';
+import { open, test } from '../support/test.ts';
 import { Recorder } from './recorder.ts';
 import { Wire } from './wire.ts';
 
@@ -33,6 +33,8 @@ export const SOURCE = 'Vendor call 2026-12-04';
 export const SHOWN = { timeout: 30_000 };
 /** Between two askings of the index. */
 const ASK_MS = 10;
+/** What stands for the error code of a route the server does not have. */
+const UNSUPPORTED = 'unsupported';
 
 /** The page reads again for this long after a write's event (ui/src/live/changes.ts). */
 const READINGS_MS = 15_000;
@@ -63,8 +65,6 @@ export interface Views {
   atlas: Recorder;
   /** Fails when a view was loaded again since it was opened. */
   stayed: () => void;
-  /** Every `/api` answer the two views received: `<method> <route> <status> <error code>`. */
-  routes: () => Promise<string[]>;
 }
 
 function result(message: unknown): Record<string, unknown> {
@@ -83,6 +83,7 @@ export class HostedMemory {
   wire!: Wire;
   /** The writes the index had listed before the next one. */
   private known = new Set<string>();
+  private readonly routes: Array<Promise<string>> = [];
 
   private constructor(root: string) {
     this.root = root;
@@ -107,7 +108,12 @@ export class HostedMemory {
       memory.wire = await Wire.to(memory.alice.origin);
       memory.known = new Set((await memory.activity()).map((write) => write.write_id));
       await journey(memory);
+      const unsupported = (await memory.answers()).filter((route) => route.endsWith(UNSUPPORTED));
+      expect(unsupported, 'routes a hosted server does not have').toEqual([]);
     } finally {
+      // Said on a failure too, when it matters which route answered what.
+      const answers = (await memory?.answers()) ?? [];
+      test.info().annotations.push({ type: 'routes', description: answers.join('; ') });
       await memory?.stop();
       removeRoot(root);
     }
@@ -140,6 +146,13 @@ export class HostedMemory {
     const startedAt = Date.now();
     await this.serve();
     return startedAt;
+  }
+
+  /** Bob's own assistant, in an HTTP session of its own. */
+  async bobsAgent(): Promise<HttpAgent> {
+    const agent = new HttpAgent(this.bob.origin, issue(this.root, 'agent:bob-assistant'));
+    await agent.initialize();
+    return agent;
   }
 
   /** Alice's assistant calls `tool` in its own HTTP session; the answer has to be good. */
@@ -202,9 +215,17 @@ export class HostedMemory {
     return (body as { writes: ActivityWrite[] }).writes;
   }
 
-  /** Every call the server recorded that `person` may see, their own included, newest first. */
-  async calls(person = this.alice): Promise<Array<{ seq: number; tool: string }>> {
-    const { status, body } = await person.get('trace', { own: '1', limit: '1000' });
+  /** Every kind of `/api` answer the open views received: method, route, status, error code. */
+  async answers(): Promise<string[]> {
+    return [...new Set(await Promise.all(this.routes))].sort();
+  }
+
+  /** Every call the server recorded that `person` may see, newest first; with `own`, theirs too. */
+  async calls(person = this.alice, own = true): Promise<Array<{ seq: number; tool: string }>> {
+    const { status, body } = await person.get('trace', {
+      ...(own && { own: '1' }),
+      limit: '1000',
+    });
     expect(status, JSON.stringify(body)).toBe(200);
     return (body as { events: Array<{ seq: number; tool: string }> }).events;
   }
@@ -224,18 +245,21 @@ export class HostedMemory {
     { live = true, expand = [VAULT] }: { live?: boolean; expand?: string[] } = {},
   ): Promise<Views> {
     let loads = 0;
-    const routes: Array<Promise<string>> = [];
     const view = async (path: string) => {
       const page = await context.newPage();
       page.on('response', (response) => {
         const { pathname } = new URL(response.url());
         if (!pathname.startsWith('/api/')) return;
         const route = `${response.request().method()} ${pathname} ${response.status()}`;
-        routes.push(
+        this.routes.push(
           response.ok()
             ? Promise.resolve(route)
             : response.json().then(
-                (body: { error?: { code?: string } }) => `${route} ${body.error?.code ?? '?'}`,
+                ({ error }: { error?: { code?: string; message?: string } }) =>
+                  // A tool that finds nothing says `not_found` as well.
+                  response.status() === 405 || error?.message?.startsWith('no API route')
+                    ? `${route} ${UNSUPPORTED}`
+                    : `${route} ${error?.code ?? '?'}`,
                 () => `${route} ?`,
               ),
         );
@@ -255,8 +279,13 @@ export class HostedMemory {
       // Its first folder or note is listed right under it.
       await expect(row.locator('xpath=following-sibling::*[1]')).toHaveAttribute('aria-level', '2');
     }
-    for (const { page } of [activity, atlas]) {
+    for (const recorder of [activity, atlas]) {
+      const { page } = recorder;
       await expect(page.locator('[data-trace-drawer]')).not.toContainText('Connecting');
+      // The drawer is ready once the history is there; the stream itself comes after it.
+      await expect
+        .poll(async () => (await recorder.read()).streams.length, SHOWN)
+        .toBeGreaterThan(0);
       page.on('load', () => {
         loads += 1;
       });
@@ -267,7 +296,6 @@ export class HostedMemory {
       stayed: () => {
         expect(loads, 'a view was loaded again').toBe(0);
       },
-      routes: async () => [...new Set(await Promise.all(routes))].sort(),
     };
   }
 }
