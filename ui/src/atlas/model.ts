@@ -219,6 +219,7 @@ export function hitNote(
   y: number,
   minRadius: number,
   visible: (note: PlacedNote) => boolean = () => true,
+  capRadius = false,
 ): PlacedNote | null {
   let best: PlacedNote | null = null;
   let bestDistance = Infinity;
@@ -229,7 +230,11 @@ export function hitNote(
     for (let gy = cy - reach; gy <= cy + reach; gy++) {
       for (const note of scene.grid.get(`${gx},${gy}`) ?? []) {
         const d = Math.hypot(note.x - x, note.y - y);
-        if (d <= Math.max(note.r, minRadius) && d < bestDistance && visible(note)) {
+        if (
+          d <= (capRadius ? minRadius : Math.max(note.r, minRadius)) &&
+          d < bestDistance &&
+          visible(note)
+        ) {
           best = note;
           bestDistance = d;
         }

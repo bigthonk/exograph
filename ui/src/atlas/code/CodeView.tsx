@@ -29,6 +29,7 @@ import {
 } from './place';
 import { RepositoryId } from './RepositoryId';
 import { Restarted } from './Restarted';
+import { Structure } from './Structure';
 import { Tiles, type More, type Tile } from './Tiles';
 
 /** What `map` may answer with at first, in tokens (four bytes each), and at most. */
@@ -312,25 +313,40 @@ function DirectoryLevel({
               : 'This directory holds no indexed files.'}
           </EmptyState>
         ) : (
-          <Tiles
-            tiles={tiles}
-            label={`In ${container.path ?? repository}`}
-            selected={null}
-            notesCut={links.data?.more === true}
-            focusOn={from === null ? null : tileOf(tiles, from)}
-            onOpen={(path) => {
-              onOpen({ ...container, path });
-            }}
-            more={more}
-            after={
-              cut ? (
-                <p className="text-sm text-fg-muted">
-                  The server lists no more of this directory at once. Find code opens the other
-                  files that have text by path.
-                </p>
-              ) : null
-            }
-          />
+          <div className="flex flex-col">
+            {/* Keep the roving file list first in the keyboard order. */}
+            <div id="directory-list">
+              <Tiles
+                tiles={tiles}
+                label={`In ${container.path ?? repository}`}
+                selected={null}
+                notesCut={links.data?.more === true}
+                focusOn={from === null ? null : tileOf(tiles, from)}
+                onOpen={(path) => {
+                  onOpen({ ...container, path });
+                }}
+                more={more}
+                after={
+                  cut ? (
+                    <p className="text-sm text-fg-muted">
+                      The server lists no more of this directory at once. Find code opens the other
+                      files that have text by path.
+                    </p>
+                  ) : null
+                }
+              />
+            </div>
+            <div id="code-graph" className="order-first">
+              <Structure
+                key={container.path ?? container.repo}
+                items={items}
+                repo={container.repo}
+                anchors={anchors}
+                partial={links.data?.more === true}
+                open={(path) => onOpen({ ...container, path })}
+              />
+            </div>
+          </div>
         )
       }
       details={
@@ -527,7 +543,7 @@ function Frame({
     had.current = noticed;
   }, [noticed]);
   return (
-    <div className="relative flex min-h-0 flex-1 max-[1100px]:flex-col max-[1100px]:overflow-y-auto">
+    <div className="relative flex min-h-0 flex-1 min-[1101px]:has-[[data-expanded=true]]:[&>aside]:hidden max-[1100px]:flex-col max-[1100px]:overflow-y-auto">
       <div
         ref={listing}
         tabIndex={-1}

@@ -95,6 +95,7 @@ export interface FramePlan {
   folders: Array<{ region: FolderRegion; label: Label | null }>;
   discs: PlacedNote[];
   edges: SceneEdge[];
+  outside?: { sources: number; links: number; title: string | null };
   edgeLabels: Array<Label & { leader?: { x: number; y: number } }>;
   titles: Array<{ note: PlacedNote; label: Label }>;
   /** Notes that carry citation and code glyphs. */
@@ -108,7 +109,7 @@ export interface FramePlan {
 /** Rough text widths, so the plan does not need a canvas to measure. */
 const CHAR = { vault: 8.4, folder: 7.6, title: 6.9 };
 /** The least radius a repository is drawn at, in screen pixels. */
-export const REEF_MIN = 9;
+export const REEF_MIN = 15;
 const MAX_TITLES = 320;
 
 function overlaps(a: Label, b: Label): boolean {
@@ -382,9 +383,20 @@ export function planFrame(
     }
   }
 
+  // Keep the ink small on screen while the distances between notes expand.
+  if (state.repoName && plan.groups.length) {
+    plan.discs = plan.discs.map((n) => ({
+      ...n,
+      r: Math.min(6.4, 1.2 + Math.sqrt(n.r) * Math.min(1.25, camera.zoom * 0.75)) / camera.zoom,
+    }));
+  }
   const shown = new Set(plan.discs.map((n) => n.key));
-  const selected = state.selected ? (scene.notes.get(state.selected) ?? null) : null;
-  const hovered = state.hovered ? (scene.notes.get(state.hovered) ?? null) : null;
+  const selected = state.selected
+    ? (plan.discs.find((n) => n.key === state.selected) ?? scene.notes.get(state.selected) ?? null)
+    : null;
+  const hovered = state.hovered
+    ? (plan.discs.find((n) => n.key === state.hovered) ?? scene.notes.get(state.hovered) ?? null)
+    : null;
 
   // Edges: the selection's and the hovered note's always; from 0.35 those within the
   // selection's neighbourhood (or the focused one, with f); the focused vault's
@@ -443,6 +455,34 @@ export function planFrame(
   // An edge never ends in the middle of a group whose discs are not drawn.
   plan.edges = [...edges].filter((e) => discDrawn(e.from) && (!e.toNote || discDrawn(e.toNote)));
 
+  // A source on a distant shelf should not send a line across every note.
+  // Keep its count. On-screen endpoints remain individually inspectable.
+  if (state.repoName && plan.groups.length && lod >= 2) {
+    const here = (p: { x: number; y: number }) =>
+      p.x >= view.minX && p.x <= view.maxX && p.y >= view.minY && p.y <= view.maxY;
+    const pivot = state.hovered ?? state.selected;
+    let title: string | null = null;
+    const sources = new Set<string>(),
+      links = new Set<string>();
+    plan.edges = plan.edges.filter((edge) => {
+      const dest = edgeEnd(edge);
+      if (!dest || (here(edge.from) && here(dest))) return true;
+      if (pivot && (edge.from.key === pivot || edge.toNote?.key === pivot)) {
+        if (edge.toShelf) {
+          title = edge.toShelf.title;
+          sources.add(JSON.stringify([edge.toShelf.vault, edge.toShelf.path]));
+        } else
+          links.add(
+            edge.from.key === pivot
+              ? (edge.toNote?.key ?? edge.toReef?.repo ?? edge.kind)
+              : edge.from.key,
+          );
+      }
+      return false;
+    });
+    if (sources.size || links.size)
+      plan.outside = { sources: sources.size, links: links.size, title };
+  }
   // Titles: the selection always; at 0.35 small folders; from 0.7 every disc with room,
   // which means clear of other names and of other discs.
   const titleTaken = [...taken];
@@ -451,7 +491,8 @@ export function planFrame(
   for (const note of plan.discs) {
     const at = worldToScreen(camera, viewport, note.x, note.y);
     // A name may cross a disc's edge (it has a halo), never its core.
-    const r = note.r * camera.zoom * 0.55;
+    const r =
+      state.repoName && plan.groups.length ? note.r * camera.zoom + 3 : note.r * camera.zoom * 0.55;
     const cell = `${Math.floor(at.x / DISC_CELL)},${Math.floor(at.y / DISC_CELL)}`;
     const list = discGrid.get(cell);
     const disc = { key: note.key, x: at.x, y: at.y, r };
@@ -487,7 +528,12 @@ export function planFrame(
   const titled = new Set<string>();
   const addTitle = (note: PlacedNote, force: boolean, endpoint = false) => {
     if (titled.has(note.key)) return;
-    const at = worldToScreen(camera, viewport, note.x, note.y + note.r);
+    const at = worldToScreen(
+      camera,
+      viewport,
+      note.x,
+      note.y + (plan.discs.find((d) => d.key === note.key)?.r ?? note.r),
+    );
     const label: Label = {
       text: note.note.title,
       x: at.x,
@@ -495,6 +541,40 @@ export function planFrame(
       width: Math.min(220, note.note.title.length * CHAR.title) + 6,
       height: 16,
     };
+    if (state.repoName && plan.groups.length) {
+      const center = worldToScreen(camera, viewport, note.x, note.y);
+      const offset = (plan.discs.find((d) => d.key === note.key)?.r ?? note.r) * camera.zoom + 12;
+      const dx = label.width / 2 + offset;
+      const choices: [number, number][] = [
+        [0, offset],
+        [0, -offset],
+        [dx, 0],
+        [-dx, 0],
+        [dx, offset],
+        [-dx, -offset],
+      ];
+      for (const [x, y] of choices) {
+        const alt = { ...label, x: center.x + x, y: center.y + y };
+        if (alt.x + alt.width / 2 > viewport.width - 160 && alt.y > viewport.height - 56) continue;
+        if (plan.outside && alt.y < 46 && alt.x - alt.width / 2 < 280) continue;
+        if (
+          alt.x - alt.width / 2 < 3 ||
+          alt.x + alt.width / 2 > viewport.width - 3 ||
+          alt.y < 11 ||
+          alt.y > viewport.height - 11 ||
+          !free(alt, titleTaken) ||
+          !clearOfDiscs(alt, note.key)
+        )
+          continue;
+        titled.add(note.key);
+        titleTaken.push(alt);
+        plan.titles.push({ note, label: alt });
+        return;
+      }
+      if (!force) return;
+      label.x = keptInside(center.x, label.width, viewport.width);
+      label.y = Math.max(11, Math.min(viewport.height - 12, label.y));
+    }
     if (endpoint && !free(label, titleTaken)) label.y -= 2 * (note.r * camera.zoom + 10);
     if (force || (free(label, titleTaken) && (endpoint || clearOfDiscs(label, note.key)))) {
       titled.add(note.key);
@@ -528,7 +608,11 @@ export function planFrame(
     for (const edge of plan.edges) {
       if (plan.titles.length >= MAX_TITLES) break;
       const other =
-        edge.from === selected ? edge.toNote : edge.toNote === selected ? edge.from : null;
+        edge.from.key === selected.key
+          ? edge.toNote
+          : edge.toNote?.key === selected.key
+            ? edge.from
+            : null;
       if (other && shown.has(other.key)) addTitle(other, false, true);
     }
   }
@@ -539,6 +623,12 @@ export function planFrame(
     if (
       !to ||
       ![state.selected, state.hovered].some((k) => k === e.from.key || k === e.toNote?.key)
+    )
+      continue;
+    if (
+      state.repoName &&
+      plan.groups.length &&
+      (e.kind === 'citation' || plan.edgeLabels.length >= 3)
     )
       continue;
     const text =
@@ -603,6 +693,16 @@ export function planFrame(
       .filter((n) => n !== selected && n !== hovered)
       .sort((a, b) => b.note.lines - a.note.lines || (a.key < b.key ? -1 : 1));
     for (const note of byWeight) {
+      if (state.repoName && plan.groups.length) {
+        const capacity = Math.max(
+          state.openGroup != null ? 16 : 4,
+          Math.floor((viewport.width * viewport.height * Math.min(3, camera.zoom)) / 56000),
+        );
+        if (plan.titles.length >= capacity) break;
+        const at = worldToScreen(camera, viewport, note.x, note.y);
+        if (at.x < 54 || at.x > viewport.width - 54 || at.y < 10 || at.y > viewport.height - 28)
+          continue;
+      }
       if (plan.titles.length >= MAX_TITLES) break;
       addTitle(note, false);
     }

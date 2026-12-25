@@ -66,6 +66,10 @@ export interface EngineInputs {
   onSelectNote: (key: string | null) => void;
   onFocusVault: (id: string) => void;
   /** A repository was pressed: its code opens. */
+  onPreviewRepo?: (id: string) => void;
+  traceOnly?: boolean;
+  projectMatches?: import('./code/mentions').ProjectMatches | null | undefined;
+  previewItems?: readonly import('../api/generated').MapChild[] | undefined;
   onOpenRepo?: (id: string) => void;
   /** What the map calls a repository, by its id. */
   repoName?: (id: string) => string;
@@ -135,6 +139,8 @@ export class AtlasEngine {
    */
   private untouched = true;
   private hovered: string | null = null;
+  private traceStarted = -Infinity;
+  private inkGroup: string | null = null;
   private hoveredRepo: string | null = null;
   /** The discs of the last frame, when some notes have none (groups): only those are hit. */
   private drawn: ReadonlySet<string> | null = null;
@@ -247,6 +253,20 @@ export class AtlasEngine {
     return this.untouched && this.inputs.selected === null;
   }
 
+  private remembered: Camera | null = null;
+  rememberView() {
+    this.flight = null;
+    this.hovered = null;
+    this.hoveredRepo = null;
+    this.remembered = { ...this.camera };
+  }
+  project({ x, y }: { x: number; y: number }) {
+    return worldToScreen(this.remembered ?? this.camera, this.viewport, x, y);
+  }
+  restoreView() {
+    if (this.remembered) this.setCamera(this.remembered);
+    this.remembered = null;
+  }
   get zoom(): number {
     return this.camera.zoom;
   }
@@ -439,7 +459,8 @@ export class AtlasEngine {
     if (this.viewport.width === 0 || this.viewport.height === 0) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    let again = false;
+    const inkProgress = Math.min(1, Math.max(0, (now - this.traceStarted) / 380));
+    let again = inkProgress < 1;
     const fl = this.flight;
     if (fl) {
       const t = Math.min(1, (now - fl.start) / fl.duration);
@@ -521,6 +542,13 @@ export class AtlasEngine {
         selected: p.selected,
         hovered: this.hovered,
         hoveredRepo: this.hoveredRepo,
+        inkGroup: this.inkGroup,
+        inkProgress,
+        traceOnly: p.traceOnly ?? false,
+        inkFilters: p.filters,
+        inkScene: p.scene,
+        projectMatches: p.projectMatches,
+        previewItems: p.previewItems,
         treeFocus: p.treeFocus,
         neighbourhood: p.neighbourhood,
         asOf: p.asOf,
@@ -723,6 +751,7 @@ export class AtlasEngine {
         world.y,
         12 / this.camera.zoom,
         (n) => passes(p.filters, n, p.focusedVault) && (drawn === null || drawn.has(n.key)),
+        Boolean(p.scene.world.groups),
       );
     };
 
@@ -765,9 +794,15 @@ export class AtlasEngine {
         const key = noteAt(at.x, at.y)?.key ?? null;
         const repo = key ? null : (reefAt(at.x, at.y)?.repo ?? null);
         canvas.style.cursor = key || repo || groupAt(at.x, at.y) ? 'pointer' : 'grab';
-        if (key !== this.hovered || repo !== this.hoveredRepo) {
+        const group = groupAt(at.x, at.y)?.path ?? null;
+        if (key !== this.hovered || repo !== this.hoveredRepo || group !== this.inkGroup) {
+          this.inkGroup = group;
+          if (key !== this.hovered)
+            this.traceStarted =
+              key && readDuration('--duration-fast') > 0 ? performance.now() : -Infinity;
           this.hovered = key;
           this.hoveredRepo = repo;
+          if (repo) this.inputs.onPreviewRepo?.(repo);
           this.schedule();
         }
         return;
@@ -829,7 +864,8 @@ export class AtlasEngine {
       down = null;
     };
     const onLeave = () => {
-      if (this.hovered !== null || this.hoveredRepo !== null) {
+      if (this.hovered !== null || this.hoveredRepo !== null || this.inkGroup !== null) {
+        this.inkGroup = null;
         this.hovered = null;
         this.hoveredRepo = null;
         this.schedule();
@@ -848,6 +884,11 @@ export class AtlasEngine {
       const scale = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1;
       // A trackpad pinch arrives as a wheel with Ctrl held, in finer steps.
       const factor = Math.exp(-event.deltaY * scale * (event.ctrlKey ? 0.01 : 0.0016));
+      const over = reefAt(at.x, at.y);
+      if (over && factor > 1 && this.camera.zoom * factor >= 3.3 && this.inputs.onOpenRepo) {
+        this.inputs.onOpenRepo(over.repo);
+        return;
+      }
       this.setCamera(zoomAt(this.camera, this.viewport, factor, at));
     };
     const listeners: Array<[string, EventListener, AddEventListenerOptions?]> = [

@@ -3,14 +3,16 @@
 // every keyboard path, and this canvas draws the tree's focus as a ring. The engine
 // (engine.ts) owns the camera and the frame loop; this component only mounts it.
 
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
+import { useState, useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
 
+import { SelectionGraph } from './SelectionGraph';
 import { AtlasEngine, type EngineInputs } from './engine';
 import type { ShelfCell } from './layout';
 
 export type { ViewInfo } from './engine';
 
 export interface AtlasCanvasHandle {
+  dismissGraph?: (done: () => void) => boolean;
   fit: () => void;
   zoomBy: (factor: number) => void;
   pan: (dx: number, dy: number) => void;
@@ -27,15 +29,45 @@ export interface AtlasCanvasHandle {
 }
 
 export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<AtlasCanvasHandle> }) {
+  const [traceOnly, setTraceOnly] = useState(false);
+  const [legend, setLegend] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const engine = useRef<AtlasEngine | null>(null);
   const latest = useRef(inputs);
+  const [previousSelection, setPreviousSelection] = useState(inputs.selected);
+  const [detail, setDetail] = useState<string | null>(null);
+  const dismiss = useRef<((done: () => void) => void) | null>(null);
+  const [origins, setOrigins] = useState<Map<string, { x: number; y: number }> | null>(null);
+  const choose = (key: string | null) => {
+    if (key && !detail) {
+      setOrigins(null);
+      engine.current?.rememberView();
+    }
+    setDetail(key);
+    inputs.onSelectNote(key);
+  };
+  const selected = detail && inputs.selected ? inputs.scene.notes.get(inputs.selected) : null;
+  if (previousSelection !== inputs.selected) {
+    setPreviousSelection(inputs.selected);
+    if (detail && detail !== inputs.selected) setDetail(null);
+  }
+  useLayoutEffect(() => {
+    if (!detail) engine.current?.restoreView();
+  }, [detail]);
+  const close = () => {
+    inputs.onSelectNote(null);
+  };
 
   // A resize callback must see the new selection when the panel takes its width.
   useLayoutEffect(() => {
-    latest.current = inputs;
-    engine.current?.update(inputs);
+    latest.current = {
+      ...inputs,
+      ...(selected ? { selected: null, treeFocus: null, neighbourhood: null, extraEdges: [] } : {}),
+      traceOnly,
+      onSelectNote: choose,
+    };
+    engine.current?.update(latest.current);
   });
 
   useEffect(() => {
@@ -53,10 +85,17 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
   useImperativeHandle(
     ref,
     () => ({
+      dismissGraph: (done) => {
+        if (!dismiss.current) return false;
+        dismiss.current(done);
+        return true;
+      },
       fit: () => engine.current?.fit(),
       zoomBy: (factor) => engine.current?.zoomBy(factor),
       pan: (dx, dy) => engine.current?.pan(dx, dy),
-      revealNote: (key) => engine.current?.revealNote(key),
+      revealNote: (key) => {
+        if (!dismiss.current) engine.current?.revealNote(key);
+      },
       revealVault: (id) => engine.current?.revealVault(id),
       frameNotes: (keys) => engine.current?.frameNotes(keys),
       showNotes: (keys, cell, inset) => engine.current?.showNotes(keys, cell, inset),
@@ -74,6 +113,59 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
         data-testid="atlas-canvas"
         className="block cursor-grab touch-none select-none"
       />
+      <div
+        hidden={!!selected}
+        className="absolute right-3 bottom-3 flex items-center gap-1 rounded-full border border-neutral-200 bg-white px-2 py-1 text-xs text-neutral-800"
+      >
+        <button
+          type="button"
+          className="rounded-full px-2 py-1 hover:bg-neutral-100"
+          aria-pressed={traceOnly}
+          onClick={() => setTraceOnly((v) => !v)}
+          title="Switch between the network and only the links you focus on"
+        >
+          {traceOnly ? 'Focus only' : 'Network'} ⇄
+        </button>
+        <button
+          type="button"
+          className="rounded-full px-2 py-1 hover:bg-neutral-100"
+          aria-expanded={legend}
+          onClick={() => setLegend((v) => !v)}
+        >
+          Key
+        </button>
+        {inputs.selected && !selected && (
+          <button type="button" className="px-2" onClick={() => choose(inputs.selected)}>
+            Subgraph
+          </button>
+        )}
+        {legend && (
+          <div className="absolute right-0 bottom-10 w-60 rounded-lg border border-neutral-200 bg-white p-4 text-left leading-6 shadow-sm">
+            <p>● &nbsp; Note with observations</p>
+            <p>○ &nbsp; No observations shown</p>
+            <p>◎ &nbsp; Selected or hovered note</p>
+            <p>··· &nbsp; Project name match</p>
+            <p className="mt-2 border-t border-neutral-200 pt-2 leading-5">
+              Hover a note to trace its links. Select it to read the evidence.
+            </p>
+          </div>
+        )}
+      </div>
+      {selected && (
+        <SelectionGraph
+          key={selected.key}
+          center={selected}
+          input={inputs}
+          close={close}
+          dismissRef={dismiss}
+          project={(note) => engine.current?.project(note)}
+          origins={origins}
+          choose={(id, points) => {
+            setOrigins(points);
+            choose(id);
+          }}
+        />
+      )}
     </div>
   );
 }

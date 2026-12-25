@@ -2,6 +2,7 @@
 // (spec section 3), so the canvas follows the theme. Shapes are batched by style, so a
 // frame of 1,000 notes is a few dozen draw calls.
 
+import { edgeValidOn, passes, type Scene } from './model';
 import type { Camera, Viewport } from './camera';
 import type { Group, Island, PlacedNote, VaultKind } from './layout';
 import { edgeEnd, REEF_MIN, type FramePlan, type Label } from './lod';
@@ -58,23 +59,32 @@ export function readPalette(element: Element = document.documentElement): Palett
   ) as Record<keyof typeof TOKENS, string>;
   return {
     ...base,
+    sea: '#fff',
+    land: '#fff',
+    surface: '#fff',
+    coast: '#262626',
+    fg: '#141414',
+    fgMuted: '#515151',
+    fgSubtle: '#666',
+    focus: '#111',
+    accent: '#222',
     vault: {
-      org: get('--vault-org'),
-      team: get('--vault-team'),
-      person: get('--vault-person'),
-      agent: get('--vault-agent'),
+      org: '#222',
+      team: '#222',
+      person: '#222',
+      agent: '#222',
     },
     edge: {
-      relation: get('--edge-relation'),
-      citation: get('--edge-citation'),
-      anchor: get('--edge-anchor'),
-      evidence: get('--edge-evidence'),
-      supersedes: get('--edge-supersedes'),
+      relation: '#222',
+      citation: '#222',
+      anchor: '#222',
+      evidence: '#222',
+      supersedes: '#222',
     },
     prov: {
-      stated: get('--prov-stated'),
-      inferred: get('--prov-inferred'),
-      hunch: get('--prov-hunch'),
+      stated: '#222',
+      inferred: '#222',
+      hunch: '#222',
     },
     font: getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif',
   };
@@ -118,6 +128,13 @@ export interface DrawInput {
   selected: string | null;
   hovered: string | null;
   /** The repository under the pointer. */
+  inkGroup?: string | null;
+  inkFilters?: import('./model').Filters;
+  inkScene?: Scene;
+  inkProgress?: number;
+  traceOnly?: boolean;
+  projectMatches?: import('./code/mentions').ProjectMatches | null | undefined;
+  previewItems?: readonly import('../api/generated').MapChild[] | undefined;
   hoveredRepo?: string | null;
   /** The focused item of the lists beside the map, ringed while they have keyboard focus. */
   treeFocus: MapFocus | null;
@@ -207,7 +224,7 @@ function drawLabel(
   halo: string,
 ) {
   ctx.font = font;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 5;
   ctx.strokeStyle = halo;
   ctx.fillStyle = color;
   ctx.strokeText(label.text, label.x, label.y, label.width);
@@ -310,49 +327,194 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // Islands: a contour line offshore, the land, the coast.
-  for (const { island, muted } of plan.groups.length ? [] : plan.islands) {
-    const path = coastPath(island);
-    ctx.globalAlpha = muted ? 0.35 : 1;
+  // Separate access scopes only on the multi-vault map.
+  if (!plan.groups.length && input.kinds.size > 1) {
     ctx.save();
-    ctx.translate(island.cx, island.cy);
-    ctx.scale(1.06, 1.06);
-    ctx.translate(-island.cx, -island.cy);
-    ctx.setLineDash([6 / zoom, 6 / zoom]);
-    ctx.lineWidth = 1 / zoom;
-    ctx.strokeStyle = p.coast;
-    ctx.globalAlpha = (muted ? 0.35 : 1) * 0.35;
-    ctx.stroke(path);
+    ctx.fillStyle = '#f8f8f8';
+    ctx.strokeStyle = '#c7c7c7';
+    ctx.lineWidth = 0.85 / zoom;
+    for (const { island, muted } of plan.islands) {
+      ctx.globalAlpha = muted ? 0.35 : 1;
+      const path = coastPath(island);
+      ctx.fill(path);
+      ctx.stroke(path);
+    }
     ctx.restore();
-    ctx.setLineDash([]);
-    ctx.globalAlpha = muted ? 0.35 : 1;
-    ctx.fillStyle = p.land;
-    ctx.fill(path);
-    ctx.lineWidth = 1.5 / zoom;
-    ctx.strokeStyle = p.coast;
-    ctx.stroke(path);
   }
-  // The folders of the one vault, in place of its island.
-  for (const { group, muted } of plan.groups) {
-    const path = coastPath(group);
-    ctx.globalAlpha = muted ? 0.35 : 1;
-    ctx.fillStyle = p.land;
-    ctx.fill(path);
-    ctx.lineWidth = 1.5 / zoom;
-    ctx.strokeStyle = p.coast;
-    ctx.stroke(path);
-  }
-  ctx.globalAlpha = 1;
 
-  // Reefs: the code repositories of the index.
+  // At low magnification show the actual membership and known cross-links
+  // without changing the positions of the notes when their labels appear.
+  const groupsByPath = new Map(
+    (input.inkScene?.world.groups ?? [])
+      .filter((g) => input.inkFilters?.folder == null || input.inkFilters.folder === g.path)
+      .map((g) => [g.path, g]),
+  );
+  const scene = input.inkScene;
+  const pivot = input.hovered ?? input.selected;
+  const nearby = new Set<string>();
+  if (pivot) {
+    nearby.add(pivot);
+    for (const e of plan.edges)
+      if (e.from.key === pivot || e.toNote?.key === pivot) {
+        nearby.add(e.from.key);
+        if (e.toNote) nearby.add(e.toNote.key);
+      }
+  }
+  const detail = plan.lod >= 2 && groupsByPath.size > 0;
+  const local = (n: { x: number; y: number }) =>
+    Math.abs(n.x - camera.x) * zoom <= viewport.width / 2 &&
+    Math.abs(n.y - camera.y) * zoom <= viewport.height / 2;
+  const seenPairs = new Set<string>();
+  if (scene && input.inkFilters && groupsByPath.size) {
+    const branches = new Path2D(),
+      dots = new Path2D(),
+      connections = new Path2D(),
+      activePaths = new Path2D();
+    const visible = new Set<string>();
+    for (const note of scene.notes.values()) {
+      const group = groupsByPath.get(note.folder);
+      if (!group || !passes(input.inkFilters, note, group.vault)) continue;
+      visible.add(note.key);
+      arc(branches, { x: group.cx, y: group.cy }, note);
+      if (plan.groups.some((g) => g.open && g.group.path === note.folder)) continue;
+      const r = 1.65 / zoom;
+      dots.moveTo(note.x + r, note.y);
+      dots.arc(note.x, note.y, r, 0, Math.PI * 2);
+    }
+    for (const e of scene.edges) {
+      const target = e.toReef ?? e.toNote;
+      if (
+        target &&
+        visible.has(e.from.key) &&
+        (!e.toNote || visible.has(e.toNote.key)) &&
+        edgeValidOn(e, input.asOf)
+      ) {
+        const g = groupsByPath.get(e.from.folder);
+        const dest = e.toNote ? groupsByPath.get(e.toNote.folder) : null;
+        const hot =
+          (plan.lod < 2 && (input.inkGroup === g?.path || input.inkGroup === dest?.path)) ||
+          (input.hoveredRepo != null && e.toReef?.repo === input.hoveredRepo);
+        const pair = [e.from.key, e.toNote?.key ?? e.toReef?.repo].sort().join('\n');
+        if (seenPairs.has(pair)) continue;
+        seenPairs.add(pair);
+        if (input.traceOnly && !hot) continue;
+        if (detail) {
+          if (!local(e.from) || !local(target)) continue;
+          if (pivot) continue;
+          if (g !== dest && !hot && zoom > 1.15) continue;
+        }
+        const path = hot ? activePaths : connections;
+        if (g && dest !== g) {
+          const dx = (dest?.cx ?? target.x) - g.cx,
+            dy = (dest?.cy ?? target.y) - g.cy;
+          const bend = dx < 0 ? -0.18 : 0.18;
+          path.moveTo(e.from.x, e.from.y);
+          path.bezierCurveTo(
+            g.cx + dx * 0.26 - dy * bend,
+            g.cy + dy * 0.26 + dx * bend,
+            g.cx + dx * 0.74 - dy * bend,
+            g.cy + dy * 0.74 + dx * bend,
+            target.x,
+            target.y,
+          );
+        } else arc(path, e.from, target);
+      }
+    }
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 0.55 / zoom;
+    ctx.globalAlpha = Math.max(0.05, Math.min(0.36, 0.42 / zoom - 0.14));
+    if (!input.traceOnly && !pivot && plan.lod < 2) ctx.stroke(branches);
+    ctx.globalAlpha =
+      (plan.lod < 2 && input.inkGroup != null) ||
+      input.hoveredRepo ||
+      input.selected ||
+      input.hovered
+        ? 0.055
+        : detail
+          ? Math.min(0.53, 0.22 + zoom * 0.1)
+          : 0.22;
+    ctx.lineWidth = (detail ? 0.75 : 0.55) / zoom;
+    ctx.stroke(connections);
+    ctx.globalAlpha = 0.77;
+    ctx.lineWidth = 0.81 / zoom;
+    ctx.stroke(activePaths);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#181818';
+    ctx.fill(dots);
+    const match = input.projectMatches;
+    const repo = match && scene.world.reefByRepo.get(match.repo);
+    if (
+      match &&
+      repo &&
+      (!detail || local(repo)) &&
+      (!input.traceOnly || pivot || input.hoveredRepo)
+    ) {
+      ctx.save();
+      ctx.setLineDash([1.3 / zoom, 3 / zoom]);
+      ctx.lineWidth = 0.9 / zoom;
+      for (const key of match.keys) {
+        const note = scene.notes.get(key);
+        if (
+          !note ||
+          !visible.has(key) ||
+          scene.edgesByNote.get(key)?.some((e) => e.toReef === repo)
+        )
+          continue;
+        ctx.globalAlpha =
+          input.hoveredRepo === repo.repo || key === input.hovered || key === input.selected
+            ? 0.9
+            : 0.43;
+        const path = new Path2D();
+        arc(path, note, repo);
+        ctx.stroke(path);
+      }
+      ctx.restore();
+    }
+  }
   for (const { reef } of plan.reefs) {
-    const path = new Path2D();
-    polygon(path, reef.x, reef.y, Math.max(reef.r, REEF_MIN / zoom), 6, Math.PI / 6);
-    ctx.fillStyle = p.surface;
-    ctx.fill(path);
-    ctx.lineWidth = (reef.repo === input.hoveredRepo ? 3 : 1.5) / zoom;
-    ctx.strokeStyle = p.edge.anchor;
-    ctx.stroke(path);
+    ctx.save();
+    ctx.translate(reef.x, reef.y);
+    ctx.scale(1 / zoom, 1 / zoom);
+    const r = Math.max(reef.r * zoom, REEF_MIN);
+    const items = (input.previewItems ?? [])
+      .filter((i) => i.node.startsWith(reef.repo + '/'))
+      .slice(0, 75);
+    const dots = new Path2D(),
+      lines = new Path2D();
+    for (const [i, item] of items.entries()) {
+      const angle = i * 2.39996,
+        dist = r * (0.48 + (0.48 * ((i * 13) % 23)) / 22);
+      const x = Math.cos(angle) * dist,
+        y = Math.sin(angle) * dist;
+      lines.moveTo(0, 0);
+      lines.quadraticCurveTo(x * 0.5 - y * 0.24, y * 0.5 + x * 0.24, x, y);
+      const size = item.kind === 'dir' ? 2.55 : 1.2;
+      dots.moveTo(x + size, y);
+      dots.arc(x, y, size, 0, 2 * Math.PI);
+      if (r > 105 && i < 16 && item.kind === 'dir') {
+        ctx.textAlign = 'center';
+        ctx.font = '11px monospace';
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 3;
+        const label = item.node.slice(reef.repo.length + 1);
+        ctx.strokeText(label, x, y - 7);
+        ctx.fillStyle = '#111';
+        ctx.fillText(label, x, y - 7);
+      }
+    }
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 0.75;
+    ctx.stroke(lines);
+    ctx.fillStyle = '#111';
+    ctx.fill(dots);
+    ctx.beginPath();
+    ctx.arc(0, 0, input.hoveredRepo === reef.repo ? 10 : 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, 0, 2, 0, Math.PI * 2);
+    ctx.fillStyle = 'white';
+    ctx.fill();
+    ctx.restore();
   }
 
   if (plan.lod >= 1) {
@@ -400,7 +562,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   // Edges, batched by kind.
   if (plan.edges.length) {
     const emphasised = new Set<string>();
-    if (input.selected) emphasised.add(input.selected);
+    if (input.selected && !input.hovered) emphasised.add(input.selected);
     if (input.hovered) emphasised.add(input.hovered);
     const kinds = ['relation', 'citation', 'anchor', 'evidence', 'supersedes'] as const;
     const paths = () =>
@@ -415,7 +577,29 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       const isStrong =
         emphasised.has(edge.from.key) ||
         (edge.toNote !== undefined && emphasised.has(edge.toNote.key));
-      arc((isStrong ? strong : batches)[edge.kind], edge.from, to);
+      if (!isStrong && (input.traceOnly || pivot) && detail) continue;
+      if (!isStrong && groupsByPath.size && (edge.kind === 'relation' || edge.kind === 'anchor'))
+        continue;
+      if (detail && isStrong && input.hovered && (input.inkProgress ?? 1) < 1) {
+        // Trace the same quadratic from the hovered end. Reduced motion skips this.
+        const reverse = edge.from.key !== input.hovered;
+        const a = reverse ? to : edge.from,
+          b = reverse ? edge.from : to;
+        const dx = b.x - a.x,
+          dy = b.y - a.y,
+          bend = reverse ? -0.12 : 0.12;
+        const cx = dx / 2 - bend * dy,
+          cy = dy / 2 + bend * dx;
+        const t = 1 - (1 - (input.inkProgress ?? 1)) ** 3;
+        const path = strong[edge.kind];
+        path.moveTo(a.x, a.y);
+        path.quadraticCurveTo(
+          a.x + t * cx,
+          a.y + t * cy,
+          a.x + 2 * t * (1 - t) * cx + t * t * dx,
+          a.y + 2 * t * (1 - t) * cy + t * t * dy,
+        );
+      } else arc((isStrong ? strong : batches)[edge.kind], edge.from, to);
       if (edge.kind === 'supersedes') arrowAtStart(heads, edge.from, to, edge.from.r, zoom);
     }
     const style = (kind: SceneEdgeKind, alpha: number) => {
@@ -453,7 +637,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       style(kind, plan.lod >= 2 ? 0.22 : 0.45);
       ctx.stroke(batches[kind]);
       style(kind, 1);
-      ctx.lineWidth *= 1.4;
+      ctx.lineWidth *= detail ? 0.8 : 1.4;
       ctx.stroke(strong[kind]);
     }
     ctx.globalAlpha = 1;
@@ -472,7 +656,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       { solid: Path2D; hollow: Path2D; faint: boolean; color: string }
     >();
     for (const note of plan.discs) {
-      const faint = dimmed !== null && !dimmed.has(note.key);
+      const faint =
+        (detail && !!pivot && !nearby.has(note.key)) || (dimmed !== null && !dimmed.has(note.key));
       const kind = input.kinds.get(note.note.vault) ?? 'org';
       const id = `${kind}${faint ? ':f' : ''}`;
       let group = groups.get(id);
@@ -483,7 +668,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       const shown = input.asOf === null ? note.note.lines : note.note.valid_lines;
       const target = shown > 0 ? group.solid : group.hollow;
       // A group shows its discs at any zoom, so there they keep a size that can be seen.
-      const r = plan.groups.length ? Math.max(note.r, 3.5 / zoom) : note.r;
+      const r = note.r;
       target.moveTo(note.x + r, note.y);
       target.arc(note.x, note.y, r, 0, Math.PI * 2);
     }
@@ -513,6 +698,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     for (const note of plan.glyphs) {
       const sx = (note.x - camera.x) * zoom + viewport.width / 2;
       const sy = (note.y - camera.y) * zoom + viewport.height / 2;
+      if (plan.groups.length && note.key !== input.selected && note.key !== input.hovered) continue;
       const off = note.r * zoom * 0.8 + 6;
       if (note.note.cites) {
         ctx.fillStyle = p.edge.citation;
@@ -532,7 +718,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * tx, dpr * ty);
   }
 
-  if (plan.lineMarks && input.lineMarks?.length) {
+  if (plan.lineMarks && input.lineMarks?.length && (!detail || input.lineMarks.length <= 8)) {
     drawLineMarks(ctx, plan.lineMarks, input.lineMarks, p, zoom);
   }
 
@@ -644,7 +830,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   ctx.globalAlpha = 1;
   for (const { name, count, muted } of plan.groups) {
     ctx.globalAlpha = muted ? 0.5 : 1;
-    if (name) drawLabel(ctx, name, `600 15px ${sans}`, p.fg, p.land);
+    if (name) drawLabel(ctx, name, `italic 18px Georgia, serif`, p.fg, p.land);
     if (count) drawLabel(ctx, count, `500 12px ${sans}`, p.fgMuted, p.land);
   }
   ctx.globalAlpha = 1;
@@ -659,9 +845,20 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
   }
   const dim = input.neighbourhood;
   for (const { note, label } of plan.titles) {
-    ctx.globalAlpha = dim && !dim.has(note.key) ? 0.3 : 1;
+    ctx.globalAlpha =
+      (detail && pivot && !nearby.has(note.key)) || (dim && !dim.has(note.key)) ? 0.32 : 1;
     const strong = note.key === input.selected || note.key === input.hovered;
-    drawLabel(ctx, label, `${strong ? 600 : 500} 12px ${sans}`, p.fg, p.land);
+    if (plan.groups.length && !strong) {
+      const mx = label.width / 2 + 3;
+      if (
+        label.x < mx ||
+        label.x > viewport.width - mx ||
+        label.y < 10 ||
+        label.y > viewport.height - 10
+      )
+        continue;
+    }
+    drawLabel(ctx, label, `${strong ? 600 : 500} 12px ${sans}`, strong ? p.fg : p.fgMuted, p.land);
   }
   ctx.globalAlpha = 1;
   for (const label of plan.edgeLabels) {
@@ -674,4 +871,32 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     ctx.stroke();
   }
   for (const label of plan.edgeLabels) drawLabel(ctx, label, `500 12px ${sans}`, p.fg, p.land);
+  if (plan.outside && pivot) {
+    const { sources, links, title } = plan.outside;
+    const message =
+      [
+        sources ? String(sources) + ' source' + (sources === 1 ? '' : 's') : '',
+        links ? String(links) + ' connection' + (links === 1 ? '' : 's') : '',
+      ]
+        .filter(Boolean)
+        .join(' · ') + ' outside view';
+    ctx.font = '12px ' + sans;
+    const citation =
+      sources === 1 && !links && title && ctx.measureText(title).width < viewport.width - 65
+        ? title
+        : null;
+    const w = ctx.measureText(citation ?? message).width + (citation ? 40 : 22);
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#ddd';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(10, 10, w, 27, 13);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#222';
+    if (citation) {
+      ctx.fillText('↗', 24, 24);
+      ctx.fillText(citation, 19 + w / 2, 24);
+    } else ctx.fillText(message, 10 + w / 2, 24);
+  }
 }

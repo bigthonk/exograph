@@ -163,7 +163,7 @@ function coastOf(id: string, cx: number, cy: number, r: number): Array<readonly 
 }
 
 /** A reef's radius, and the sea each has along the ring and between two rings. */
-const REEF_RADIUS = 26;
+const REEF_RADIUS = 56;
 const REEF_GAP = 96;
 /** The least sea between a reef and a coast or another reef. */
 const REEF_SEA = 16;
@@ -501,8 +501,18 @@ function groupRegion(group: Group, folder: GraphFolder): FolderRegion {
   const ground = group.r - GROUP_RIM;
   const spacing = Math.min(NOTE_SPACING, (ground - 8) / Math.sqrt(folder.notes.length));
   const notes = [...folder.notes].sort(byPath).map((note, n): PlacedNote => {
-    const angle = START + n * GOLDEN;
-    const radius = spacing * Math.sqrt(n + 0.5);
+    // Small groups have enough room to reserve an open centre and space labels
+    // around two staggered rings. Use the same positions at every zoom.
+    const count = folder.notes.length;
+    const compact = count >= 6 && count <= 16;
+    const inner = Math.max(1, Math.floor(count * 0.3));
+    const inside = n < inner;
+    const angle = compact
+      ? START + (inside ? (n + 0.36) / inner : (n - inner + 0.25) / (count - inner)) * TAU
+      : START + n * GOLDEN;
+    const radius = compact
+      ? ground * (inside ? (inner === 1 ? 0 : 0.34) : 0.91)
+      : spacing * Math.sqrt(n + 0.5);
     return {
       key: noteKey(note.vault, note.path),
       note,

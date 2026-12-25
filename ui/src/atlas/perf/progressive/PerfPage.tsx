@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 
 import type { ApiClient } from '../../../api/client';
-import { Profile } from './Profile';
+import { Profile } from './Profile.tsx';
 import { Prototype } from './Prototype';
 
 /** How often the prototype looks for changes unless `?poll=` says otherwise, in seconds. */

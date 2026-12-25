@@ -29,6 +29,7 @@ import { AtlasFilters, FilterSummary } from './AtlasFilters';
 import { AtlasToolbar } from './AtlasToolbar';
 import { AtlasTree } from './AtlasTree';
 import { ZOOM_STEP, type Camera } from './camera';
+import { Mentions, useMentions } from './code/mentions';
 import { CodeView } from './code/CodeView';
 import { FindCode } from './code/FindCode';
 import { NO_CODE, parentOf, placeOf, type CodePlace } from './code/place';
@@ -483,6 +484,33 @@ function LiveAtlas({
   const [arrived, setArrived] = useState(arrivedAtCode && !resumed);
   if (arrived && code === null) setArrived(false);
   const [focusedRepo, setFocusedRepo] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewRepo =
+    focusedRepo ?? (previewId && reefs.includes(previewId) ? previewId : reefs[0]);
+  const preview = useToolQuery(
+    'map',
+    previewRepo && repositories.list.some((r) => r.id === previewRepo && r.indexed)
+      ? { node: previewRepo, budget_tokens: 8000 }
+      : null,
+  );
+  const mentionRepo =
+    asOf === null && !loc.q && !activeFilterCount(filters)
+      ? code
+        ? code.path === null
+          ? code.repo
+          : undefined
+        : (previewId ?? undefined)
+      : undefined;
+  const projectMatches = useMentions(mentionRepo);
+  const bridges = useMemo(() => {
+    if (projectMatches || !previewRepo || asOf !== null) return projectMatches;
+    const name = previewRepo.split('/').pop()?.toLowerCase() ?? '';
+    if (name.length < 3) return null;
+    const keys = new Set<string>();
+    for (const n of scene.notes.values())
+      if (n.note.title.toLowerCase().includes(name)) keys.add(n.key);
+    return { repo: previewRepo, keys, notes: [], partial: true };
+  }, [projectMatches, scene, previewRepo, asOf]);
   const openCode = useCallback(
     (place: CodePlace) => {
       setPanelOpen(false);
@@ -698,9 +726,12 @@ function LiveAtlas({
   // Clearing the selection keeps neighbourhood focus on the neighbourhood last shown.
   const deselect = useCallback(
     (how: 'push' | 'replace' = 'push') => {
-      if (focus !== null && hood !== null && selectedKey !== null)
-        setFocus({ key: selectedKey, set: hood });
-      update({ note: null, line: null }, how);
+      const finish = () => {
+        if (focus !== null && hood !== null && selectedKey !== null)
+          setFocus({ key: selectedKey, set: hood });
+        update({ note: null, line: null }, how);
+      };
+      if (!canvas.current?.dismissGraph?.(finish)) finish();
     },
     [focus, hood, selectedKey, update],
   );
@@ -1552,7 +1583,7 @@ function LiveAtlas({
             />
           </div>
         ) : null}
-        <div className="relative flex min-h-0 flex-1">
+        <div className="atlas-stage relative flex min-h-0 flex-1">
           {sidePanel}
           <div className="relative flex min-w-0 flex-1 flex-col">
             <div
@@ -1618,6 +1649,9 @@ function LiveAtlas({
                   counts={counts}
                   onSelectNote={select}
                   onOpenRepo={openRepository}
+                  onPreviewRepo={setPreviewId}
+                  projectMatches={bridges}
+                  previewItems={preview.data?.children}
                   repoName={names.of}
                   onFocusVault={(id) => {
                     setFocusId(vaultRowId(id));
@@ -1681,13 +1715,15 @@ function LiveAtlas({
               </div>
             </div>
             {code !== null ? (
-              <CodeView
-                place={code}
-                arrived={arrived}
-                pastDate={asOf !== null}
-                onOpen={openCode}
-                onClose={closeCode}
-              />
+              <Mentions.Provider value={projectMatches}>
+                <CodeView
+                  place={code}
+                  arrived={arrived}
+                  pastDate={asOf !== null}
+                  onOpen={openCode}
+                  onClose={closeCode}
+                />
+              </Mentions.Provider>
             ) : null}
           </div>
           {selected && code === null ? (
