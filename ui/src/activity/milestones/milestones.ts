@@ -10,6 +10,7 @@ import type { Link, NoteLoc } from '../../api/generated';
 import { addDays, isDay } from '../../briefing/time';
 import { inScope } from '../../briefing/scope';
 import { identityName } from '../../provenance';
+import { isNamed } from '../../provenance/plain';
 import {
   byDay,
   disputes,
@@ -107,19 +108,30 @@ function handoffFirst(index: Index, history: History, handoff: Handoff, now: Dat
   const destination = index.lines.get(refKey(handoff.destination));
   if (!source || !destination || source.key === destination.key) return [];
   if (!inScope(history.scope, destination.ref.vault, destination.ref.note)) return [];
-  // The names shown are the lines' own authors; one actor under two names is no handoff.
-  const from = source.record.author.actor;
-  const to = destination.record.author.actor;
-  if (from === to || handoff.from === handoff.to) return [];
+  // What the detector says must be what the lines say of themselves.
+  const { from, to } = handoff;
+  if (from === to || source.record.author.actor !== from) return [];
+  if (destination.record.author.actor !== to) return [];
+  if (!isNamed(source.record.author) || !isNamed(destination.record.author)) return [];
   const day = utcDay(new Date(at));
-  // Written after it was used: not evidence. The stamp's day may be one ahead of UTC.
-  if (source.day === undefined || source.day > addDays(day, 1)) return [];
+  // Neither line may be younger than the use, and a citation is made by writing the line.
+  // A stamp is a day in the server's zone, which can be one off the UTC day.
+  const [least, most] = [addDays(day, -1), addDays(day, 1)];
+  if (source.day === undefined || source.day > most) return [];
+  if (destination.day === undefined || destination.day > most) return [];
+  if (handoff.evidence === 'citation' && destination.day < least) return [];
   const how =
     handoff.evidence === 'citation' ? 'cited it in a line of their own' : 'acted on it by name';
   return [
     {
       day,
-      key: JSON.stringify([source.key, destination.key, handoff.evidence]),
+      // By the instant first: several can fall on one day.
+      key: JSON.stringify([
+        new Date(at).toISOString(),
+        source.key,
+        destination.key,
+        handoff.evidence,
+      ]),
       explanation: `${identityName(from)} wrote a line, and ${identityName(to)} ${how}.`,
       evidence: [evidence(source, 'Written first'), evidence(destination, 'Built on it')],
     },
@@ -220,10 +232,10 @@ function size(
       level,
       day: reached.day,
       title: `${plural(level, 'note')} kept`,
-      explanation: `Counting the notes still here by the day each got its first line, number ${String(level)} came on ${reached.day}. Notes that hold only older material brought in later are left out, and so are notes with no server record.`,
+      explanation: `Counting the notes still here by the day each got its first new line, number ${String(level)} came on ${reached.day}. A line about something a month or more older than its writing is material brought in, not a new line. Lines with no server record are not counted.`,
       bounds,
       complete: index.complete,
-      evidence: [evidence(reached, `First line of note ${String(level)}`)],
+      evidence: [evidence(reached, `First new line of note ${String(level)}`)],
     },
   ];
 }

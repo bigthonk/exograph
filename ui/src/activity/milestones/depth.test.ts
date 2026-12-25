@@ -55,7 +55,13 @@ describe('breadth', () => {
     const lines = names.map((name, i) =>
       line(`l${String(i)}`, '2026-01-01', { sources: [cite(name)] }),
     );
-    expect(depthOf([note('n.md', lines)], { sources })?.breadth.value).toBe(1);
+    const known = depthOf([note('n.md', lines)], { sources })?.breadth;
+    expect(known).toMatchObject({ value: 1 });
+    expect(known?.explanation).toContain('A source counts once');
+    // Without the list of sources nobody can tell, and that is said.
+    expect(depthOf([note('n.md', lines)])?.breadth.explanation).toContain(
+      'one cited by two names counts twice',
+    );
   });
 
   it('counts a code file once, and none that is gone or not here', () => {
@@ -138,7 +144,11 @@ describe('open questions', () => {
     expect(depthOf(notes)?.questions.summary).toBe('None on record');
     const part = depthOf(notes, { notes: { records: notes, complete: false } });
     expect(part?.questions.summary).toBe('None in what was read');
-    expect(part?.continuity.summary).toBe('At least 1 month with new lines');
+    expect(part?.continuity.summary).toBe('1 month with new lines in what was read');
+    // More reading can settle an objection too, so there is no "at least".
+    const open = [note('n.md', [line('c', '2026-01-05'), objection()])];
+    const some = depthOf(open, { notes: { records: open, complete: false } });
+    expect(some?.questions.summary).toBe('1 open question in what was read');
   });
 });
 
@@ -153,6 +163,13 @@ describe('topics', () => {
     expect(folderTopics(notes).map((t) => [t.vault, t.label, t.notes])).toEqual([
       ['org', 'a', ['a/z.md']],
       [VAULT, 'a', ['a/x.md', 'a/b/y.md']],
+    ]);
+  });
+
+  it('keep to the scope, whatever other notes were given', () => {
+    const scope = { vault: VAULT, folder: 'decisions' };
+    expect(topicDepth(TOPICS, { ...HARBOR, scope }, OPTIONS).map((t) => t.id)).toEqual([
+      'decisions',
     ]);
   });
 

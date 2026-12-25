@@ -1,7 +1,7 @@
 // What this browser remembers of the milestones: which were shown, by viewer and scope, and
 // the viewer's two choices. One key of `localStorage`, `exograph.milestones`. It holds the
-// viewer's identity, vault and folder names, the kinds shown and their level: no note text,
-// no path, no date and no line id. Nothing of it is sent anywhere.
+// viewer's identity, the vault and the folder's path, the kinds shown and their level: no
+// note text, no note's path, no date and no line id. Nothing of it is sent anywhere.
 //
 // A milestone is remembered by its kind and level, not by its date or evidence. So one whose
 // date moves (a backfill, a source out of reach, a server in another time zone) is not shown

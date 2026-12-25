@@ -85,15 +85,55 @@ describe('first verified handoff', () => {
 
   it('leaves out self-use, the future, and a use before the line was written', () => {
     expect(one({ from: 'agent:juno' })).toBeUndefined();
-    expect(one({}, '2026-12-25T09:00:01Z')).toBeUndefined();
+    const act = { evidence: 'action' };
+    expect(one(act, '2026-12-25T09:00:00Z')).toBeDefined();
+    expect(one(act, '2026-12-25T09:00:01Z')).toBeUndefined();
+    const older = note('b.md', [line('b', '2026-04-01', { by: 'juno' })]);
+    const before = handoff(['a.md', 'a'], ['b.md', 'b'], '2026-04-15T10:00:00Z', {
+      evidence: 'action',
+    });
+    const source = note('a.md', [line('a', '2026-05-01', { by: 'scout' })]);
+    expect(of('handoff', history([source, older], { handoffs: all(before) }))).toBeUndefined();
     expect(one({}, '2026-04-29T23:59:59Z')).toBeUndefined();
     expect(one({}, 'yesterday')).toBeUndefined();
     const same = notes.map((n) => ({
       ...n,
       lines: n.lines.map((l) => ({ ...l, author: { ...l.author, actor: 'agent:juno' } })),
     }));
-    const record = handoff(['a.md', 'a'], ['b.md', 'b'], '2026-06-01T10:00:00Z');
+    const record = handoff(['a.md', 'a'], ['b.md', 'b'], '2026-06-01T10:00:00Z', {
+      from: 'agent:juno',
+    });
     expect(of('handoff', history(same, { handoffs: all(record) }))).toBeUndefined();
+  });
+
+  it('must fit what its lines say: who wrote them, and when', () => {
+    expect(one({ from: 'agent:robin', to: 'agent:finch' })).toBeUndefined();
+    expect(one({ from: 'agent:robin' })).toBeUndefined();
+    expect(one({ to: 'agent:finch' })).toBeUndefined();
+    // A citation is made by writing the line; a later act can name an older one.
+    expect(one({}, '2026-05-30T10:00:00Z')).toBeUndefined();
+    expect(one({}, '2026-05-31T10:00:00Z')).toBeDefined();
+    expect(one({}, '2026-06-02T10:00:00Z')).toBeDefined();
+    expect(one({}, '2026-06-03T10:00:00Z')).toBeUndefined();
+    expect(one({ evidence: 'action' }, '2026-06-03T10:00:00Z')).toBeDefined();
+    expect(one({ evidence: 'action' }, '2026-05-30T10:00:00Z')).toBeUndefined();
+    const [source] = notes;
+    const unnamed = note('b.md', [line('b', '2026-06-01', { by: 'unknown' })]);
+    const record = handoff(['a.md', 'a'], ['b.md', 'b'], '2026-06-01T10:00:00Z', {
+      to: 'agent:unknown',
+    });
+    const from = history(source ? [source, unnamed] : [], { handoffs: all(record) });
+    expect(of('handoff', from)).toBeUndefined();
+  });
+
+  it('takes the first of one day by the hour, not by the name of its note', () => {
+    const morning = note('z.md', [line('z', '2026-05-01', { by: 'scout' })]);
+    const records = all(
+      handoff(['a.md', 'a'], ['b.md', 'b'], '2026-06-01T17:00:00Z'),
+      handoff(['z.md', 'z'], ['b.md', 'b'], '2026-06-01T08:00:00Z'),
+    );
+    const from = history([...notes, morning], { handoffs: records });
+    expect(of('handoff', from)?.evidence[0]?.note).toBe('z.md');
   });
 
   it('takes the earliest of several, by the instant and not by its text', () => {
@@ -228,13 +268,38 @@ describe('first resolved conflict', () => {
     }
   });
 
-  it('claims nothing when the name of the objection’s line fits two notes', () => {
-    const lines = [objection(by('s')), end()];
-    const twin = (folder: string) => note(`${folder}/n.md`, [claim(by('s'))]);
-    const here = note('n.md', lines);
-    const one = history([here, twin('a')]);
-    expect(of('conflict', one)?.evidence[0]?.note).toBe('a/n.md');
-    expect(of('conflict', history([here, twin('a'), twin('b')]))).toBeUndefined();
+  it('is not ended by a line that was replaced before it started, but by what replaced it', () => {
+    const never = (extra: object) =>
+      end({ valid: { from: '2026-06-01', to: '2026-04-01' }, ...by('t'), ...extra });
+    const later = (extra: object) => line('t', '2026-04-01', { category: 'supersedes', ...extra });
+    const sides = [claim(by('s')), objection(by('s'))];
+    expect(conflict(...sides, never({}), later({ provenance: 'inferred' }))).toBeUndefined();
+    expect(conflict(...sides, never({}), later({}))).toMatchObject({
+      day: '2026-04-01',
+      evidence: [{}, {}, { line: 't' }],
+    });
+    // One that held and ended since did settle it.
+    const held = end({ valid: { from: '2026-03-05', to: '2026-04-01' }, ...by('t') });
+    expect(conflict(...sides, held, later({ provenance: 'inferred' }))?.day).toBe('2026-03-05');
+  });
+
+  it('finds the line objected to as the server does: the first note of that name holding it', () => {
+    const settled = replacedBy('h.md', 's');
+    const here = note('h.md', [objection(settled), end()]);
+    const twin = (folder: string, id = 'c') =>
+      note(`${folder}/n.md`, [line(id, '2026-01-05', settled)]);
+    const from = (...notes: NoteRecord[]) =>
+      of('conflict', history([here, ...notes]))?.evidence[0]?.note;
+    expect(from(twin('c'), twin('b'))).toBe('b/n.md');
+    expect(from(twin('b'), twin('a', 'other'))).toBe('b/n.md');
+    const byPath = objection({
+      ...settled,
+      pointers: [pointer('contradicts', 'c/n.md', 'c')],
+    });
+    const exact = history([note('h.md', [byPath, end()]), twin('b'), twin('c')]);
+    expect(of('conflict', exact)?.evidence[0]?.note).toBe('c/n.md');
+    // A path comes before a title: this one holds no such line, and the search ends there.
+    expect(from(twin('b'), note('n.md', []))).toBeUndefined();
   });
 
   it('names no day when no server record does', () => {
@@ -290,6 +355,14 @@ describe('size landmarks', () => {
     expect(of('size', history(brought), { sizes: [3, 4, 5] })?.level).toBe(3);
     const fresh = note('f.md', [line('f', '2026-12-01', { date: '2026-11-02' })]);
     expect(of('size', history([...brought, fresh]), { sizes: [3, 4, 5] })?.level).toBe(4);
+    const mixed = note('g.md', [
+      line('old', '2026-01-01', { date: '2019-01-01' }),
+      line('new', '2026-06-01'),
+    ]);
+    expect(of('size', history([mixed]), { sizes: [1] })).toMatchObject({
+      day: '2026-06-01',
+      evidence: [{ line: 'new', role: 'First new line of note 1' }],
+    });
   });
 });
 
@@ -331,6 +404,14 @@ describe('what was not read', () => {
     ]);
     const cut = history([note('n.md', [line('a', '2024-01-01', { cut: true })])]);
     expect(of('years', cut)?.complete).toBe(false);
+    // A line outside the folder does not make the folder's own history less whole.
+    const outside = note('research/Other.md', [line('q', '2026-01-01', { cut: true })]);
+    const near = {
+      ...HARBOR,
+      scope: { vault: VAULT, folder: 'decisions' },
+      notes: all(...HARBOR.notes.records, outside),
+    };
+    expect(of('years', near)?.complete).toBe(true);
   });
 });
 
@@ -368,11 +449,13 @@ describe('time and scope', () => {
     expect([before?.level, after?.level]).toEqual([3, 6]);
     const early = handoff(
       ['research/Tides.md', 't1'],
-      ['decisions/Refunds.md', 'r2'],
+      ['ops/Desk.md', 'd'],
       '2026-05-25T00:00:00Z',
     );
     const handoffs = all(...(HARBOR.handoffs?.records ?? []), early);
-    expect(of('handoff', { ...HARBOR, handoffs })).toMatchObject({
+    const desk = note('ops/Desk.md', [line('d', '2026-05-25', { by: 'juno' })]);
+    const notes = all(...HARBOR.notes.records, desk);
+    expect(of('handoff', { ...HARBOR, notes, handoffs })).toMatchObject({
       id: 'handoff',
       day: '2026-05-25',
     });

@@ -48,17 +48,19 @@ facts as plain data, without React.
 | `connection` | A line links to a line in another note, written down at least 180 days before it. A link to a whole note takes the last line written there before the link.    | The later line's                                    |
 | `conflict`   | A `[contradiction]` and the line it objects to were both replaced by one stated line, as `examples/context-export` settles a dispute. A guess settles nothing. | When that line was written, or took effect if later |
 | `years:<n>`  | The oldest line still here is `n` whole years old. Quiet years take nothing away.                                                                              | The anniversary                                     |
-| `size:<n>`   | `n` notes are here. Only for a viewer who ticked the box.                                                                                                      | When note `n` got its first line                    |
+| `size:<n>`   | `n` notes hold a line that was new when written. Only for a viewer who ticked the box.                                                                         | When note `n` got its first such line               |
 
 **On record, never first ever.** Each milestone says how far it reaches. When a feed was not read
 to its end, a first is titled "Earliest ... found so far" and is not shown as a card. `since` says
 where a record itself begins, such as an event log started in spring.
 
 **Imports are not history.** Only a line with a `write_id` has a day, the day of its stamp: the
-server wrote that stamp and logged the write. Observation and effective dates are never used, so an
-archive of 2019 imported today is a day old. A stamp typed by hand, or copied in with a file, dates
-nothing, and the view says how many lines that leaves out. A size landmark also leaves out notes
-that hold only lines about something 30 days or more before they were written down.
+server wrote that stamp and logged the write. An observation date or an effective date never makes a
+line older, so an archive of 2019 imported today counts from today. A stamp typed by hand, or copied
+in with a file, dates nothing, and the view says how many lines that leaves out. Those two dates are
+used in two places only. A line about something 30 days or more before it was written down is taken
+for material brought in, and does not count towards a size. A replacement settles a conflict on the
+day it takes effect, if that is after it was written, and never if it was itself replaced before then.
 
 ## What a topic shows
 
@@ -75,10 +77,12 @@ A visit shows at most one card. A milestone counts as shown when its card is on 
 does not come back by itself, dismissed or not. The list keeps all of them and shows any again. **Stop
 showing milestones** ends the cards for that viewer in every scope.
 
-The browser remembers this under `exograph.milestones`: the viewer's identity, the vault and folder,
-the kinds shown with their level, and the two choices. It keeps no path, line, date or text. A
-milestone is remembered by kind and level, so a backfill or a lost source that moves its date does not
-show it again. Two pages open side by side can each show the same card, if both chose it at once.
+The browser remembers this under `exograph.milestones`: the viewer's identity, the vault and the
+folder's path, the kinds shown with their level, and the two choices. It keeps no note's path, line,
+date or text. A milestone is remembered by kind and level, so a backfill or a lost source that moves its
+date does not show it again. Two pages open side by side can each show the same card, if both chose it
+at once. A card nobody asked for leaves the page when the history is no longer whole or its evidence is
+out of reach, so give the view a new `history` only once it has been read to its end.
 
 There is no streak, target, ranking or score, and nothing here is offered to agents. A size landmark
 is off until the viewer asks, and is shown to that viewer alone.
@@ -90,8 +94,8 @@ is off until the viewer asks, and is shown to that viewer alone.
   differ by one day. The viewer's own time zone changes nothing.
 - A line under `## Relations` has no stamp, so a link from one cannot be placed in time.
 - An import that gives its lines no older observation date looks like new work.
-- `[contradiction]` pointers name a note by title, path or file name. If two notes fit and both hold
-  the line, no conflict is claimed.
-- Whether a use was observed is the detector's to say. Here a handoff is only checked for two
-  different authors, two readable lines and an order in time that fits.
+- Two things on one day are told apart by the hour only for handoffs. Stamps are days.
+- Whether a use was observed is the detector's to say. A handoff is only checked against its two lines:
+  both are readable, their authors are the two named and differ, and their days fit the time given.
+- Without `sources`, one source cited by its title and by its path counts twice. The view says so.
 - Two sources that copy each other count as two.

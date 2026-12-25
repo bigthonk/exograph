@@ -123,6 +123,21 @@ describe('a milestone nobody asked for', () => {
     expect(container).not.toHaveTextContent(/Tides|scout|juno/);
   });
 
+  it('leaves for good when the history is no longer whole, or was out of reach', () => {
+    const part = { ...HARBOR, notes: { ...HARBOR.notes, complete: false } };
+    const none = { ...SESSION, vaults: { read: [], write: [] } };
+    for (const change of [{ history: part }, { session: none }]) {
+      window.localStorage.clear();
+      const { rerender, unmount } = visit();
+      expect(card()).toHaveTextContent(HANDOFF);
+      rerender(view(change));
+      expect(card()).toBeNull();
+      rerender(view());
+      expect(card()).toBeNull();
+      unmount();
+    }
+  });
+
   it('is not shown again when its date moves or its level falls', () => {
     for (let i = 0; i < 4; i += 1) visit().unmount();
     const late = note('z.md', [line('z', '2023-01-02')]);

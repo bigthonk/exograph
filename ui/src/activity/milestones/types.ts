@@ -41,9 +41,10 @@ export interface LineRef {
  * `action`: a later act of the receiver names it as its evidence.
  */
 export interface Handoff {
+  /** Both as the lines' own authors name them (`Author.actor`). */
   from: string;
   to: string;
-  /** When the receiver used it, RFC 3339. */
+  /** When the receiver used it, RFC 3339: for a citation, when they wrote the line. */
   at: string;
   evidence: 'read' | 'citation' | 'action';
   source: LineRef;
@@ -62,7 +63,7 @@ export interface History {
   /** Edges of `links`, kind `relation`. */
   links?: Feed<Link>;
   handoffs?: Feed<Handoff>;
-  /** The vaults' source notes (`GET /api/graph`), so a title and a path count once. */
+  /** The vaults' source notes (`GET /api/graph`), so that a title and a path count once. */
   sources?: ReadonlyArray<{ vault: string; path: string; title: string }>;
 }
 

@@ -85,9 +85,13 @@ export function Milestones({ session, history, topics = NO_TOPICS, now }: Milest
     const due = dueOf(report.milestones, (m) => isNew(memory, scope, m));
     if (due) visit = { ...visit, card: due.id, greeted: true };
   }
+  // Looked up each time. A card leaves for good when its evidence is out of reach, and one
+  // nobody asked for also when the history is no longer whole.
+  const card = report.milestones.find(
+    (m) => m.id === visit.card && (m.complete || visit.asked > 0),
+  );
+  if (visit.card !== null && !card) visit = { ...visit, card: null };
   if (visit !== stored) setVisit(visit);
-  // Looked up each time: evidence that went out of reach takes its card along.
-  const card = report.milestones.find((m) => m.id === visit.card);
 
   useEffect(() => {
     if (card?.complete) updateMemory(viewer, (m) => withShown(m, scope, card));

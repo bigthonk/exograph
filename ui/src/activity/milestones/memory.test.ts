@@ -49,7 +49,7 @@ describe('what was shown', () => {
     }
   });
 
-  it('is stored with no path, line id or day', () => {
+  it('is stored with no path of a note, line id or day', () => {
     for (const m of milestonesOf(HARBOR, OPTIONS).milestones) {
       updateMemory(ALICE, (memory) => withShown(memory, scope, m));
     }
