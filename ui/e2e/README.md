@@ -26,6 +26,7 @@ the UI in the mode of the project that runs. The journeys that connect a local r
 Setup page run in `local` alone: hosted, that page only says whom to ask. The journey of a
 shared Atlas reference, which two people open at one address, runs in `hosted` alone, and so do
 those of an agent's write that reaches views already open ([`hosted-memory/`](hosted-memory/README.md)).
+The published quickstart ([`first-five-minutes/`](first-five-minutes/README.md)) runs in `local` alone.
 
 To check an installed binary for a release, use `npm run parity` (`docs/ui/PARITY.md`): it
 also checks which commit the binary is built from, and reports what is missing. A new
@@ -69,6 +70,7 @@ annotations or a summary of a run, never its traces, report or raw failure outpu
 | `support/disk.ts`     | Reading a write from the vault files: its line, its author record, its write log entry      |
 | `*.e2e.ts`            | The journeys, one file per area                                                             |
 | `hosted-memory/`      | An agent's write over HTTP reaching views already open, with its own guide                  |
+| `first-five-minutes/` | The published quickstart in a clean profile, and the first note on the Atlas, timed         |
 | `mode.setup.ts`       | Before the journeys of a mode: the binary serves the UI in it, every file as built          |
 | `parity.json`         | Every journey, the areas it covers, and what each target is known to lack                   |
 

@@ -24,6 +24,11 @@ export interface Repositories {
   total: number;
   /** The notes the caller may read, sources among them; undefined until it is known. */
   notes: number | undefined;
+  /**
+   * The server counted nothing at all: no note, no source, no file it could not read, no
+   * repository. False until that is known.
+   */
+  bare: boolean;
   /** False until the server may be asked. */
   asked: boolean;
   /** It was asked, and there is no answer yet. */
@@ -60,8 +65,13 @@ export function useRepositories(ready: boolean): Repositories {
     ready ? { verbosity: 'detailed' } : null,
   );
   const list = useMemo(() => (data ? repositoriesOf(data) : NONE), [data]);
+  const { unreadable, oversize } = data?.vault.skipped ?? { unreadable: 0, oversize: 0 };
   return {
     list,
+    bare:
+      data !== undefined &&
+      data.vault.notes + unreadable + oversize === 0 &&
+      Math.max(data.totals.repos, list.length) === 0,
     total: Math.max(data?.totals.repos ?? 0, list.length),
     notes: data?.vault.notes,
     asked: ready,

@@ -75,11 +75,15 @@ export function stageOf({
   /** The vaults the session reads. */
   readable: readonly string[];
   snapshot: AtlasSnapshot;
-  /** The filters hide every note on the map (`hidesEveryNote`). */
+  /** The filters hide every note on the map (`hidesEveryNote`), or are on over an empty one. */
   filteredOut: boolean;
   write: FirstWrite | null;
 }): Stage {
-  if (readable.length === 0) return { kind: 'denied', error: null };
+  if (readable.length === 0) {
+    // A server that did not answer has refused nothing.
+    const failure = failureOf(snapshot);
+    return failure ? stageOfFailure(failure) : { kind: 'denied', error: null };
+  }
   // A failure to read again leaves the last good map, and the page's own banner tells of it.
   if (hasNotes(snapshot)) {
     return filteredOut ? { kind: 'filtered', by: 'filters' } : { kind: 'shown' };
@@ -92,6 +96,8 @@ export function stageOf({
   }
   if (asOf !== null) return { kind: 'filtered', by: 'date' };
   if (write) return { kind: 'first-write', write };
+  // With filters on, the way back comes first: an empty map is told of without them.
+  if (filteredOut) return { kind: 'filtered', by: 'filters' };
   return { kind: 'empty', cut: overview.cut };
 }
 

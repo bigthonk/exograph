@@ -513,10 +513,10 @@ describe('the atlas', () => {
     await user.click(within(filters).getByRole('checkbox', { name: 'eng' }));
     await user.click(within(filters).getByRole('checkbox', { name: 'shared' }));
     expect(
-      await screen.findByRole('heading', { name: 'No notes match these filters.' }),
+      await screen.findByRole('heading', { name: 'No notes match these filters' }),
     ).toBeVisible();
     await user.click(screen.getAllByRole('button', { name: 'Clear filters' })[0] as HTMLElement);
-    expect(screen.queryByRole('heading', { name: 'No notes match these filters.' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'No notes match these filters' })).toBeNull();
   });
 
   it('lets the live firing overlay paint on it while it is open', async () => {

@@ -142,7 +142,7 @@ it('keeps a refused date visible after falling back to an empty Atlas at Now', a
   });
   const router = renderApp(client, '/atlas?as_of=main');
   await waitFor(() => expect(router.state.location.search).toBe(''));
-  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(await screen.findByText('No notes on the map yet')).toBeVisible();
   expect(screen.getByRole('alert')).toHaveTextContent('as_of must be a day');
   expect(client.calls.some((call) => ownQuestion(call.tool, call.args))).toBe(false);
 });
@@ -170,7 +170,7 @@ it('checks status afresh when returning from a filtered Atlas', async () => {
 it('leaves a deep link alone even with no derived notes', async () => {
   const client = graphClient({ answer: () => empty, tools: { status: fresh } });
   renderApp(client, '/atlas?as_of=2026-01-01');
-  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(await screen.findByText('No notes on the map at this date')).toBeVisible();
   expect(client.calls.some((call) => ownQuestion(call.tool, call.args))).toBe(false);
   expect(screen.queryByText('Try the sample')).toBeNull();
 });
@@ -249,7 +249,7 @@ it('keeps focus on Live firing when toggling it on a repository-only Atlas', asy
 it('keeps local filters when switching Live firing off clears the URL', async () => {
   const client = graphClient({ answer: () => empty, tools: { status: fresh } });
   const router = renderApp(client, '/atlas?live=1');
-  await screen.findByText('No notes you can read yet.');
+  await screen.findByText('No notes on the map yet');
   const filters = screen.getByRole('region', { name: 'Atlas filters' });
   const drifted = within(filters).getByRole('checkbox', { name: 'Drifted code anchors' });
   await userEvent.click(drifted);
@@ -276,7 +276,7 @@ it('waits for an open vault to refresh after returning from a past date', async 
   await waitFor(() =>
     expect(client.graphCalls).toContainEqual({ vault: 'eng', as_of: '2026-01-01' }),
   );
-  await screen.findByText('No notes you can read yet.');
+  await screen.findByText('No notes on the map at this date');
   await act(() => router.navigate('/atlas'));
   await waitFor(() => expect(fail).toBeDefined());
   expect(client.calls.some((call) => ownQuestion(call.tool, call.args))).toBe(false);
@@ -301,7 +301,7 @@ it('recovers an interrupted vault refresh when the server rejects the next date'
   await waitFor(() =>
     expect(client.graphCalls).toContainEqual({ vault: 'eng', as_of: '2026-01-01' }),
   );
-  await screen.findByText('No notes you can read yet.');
+  await screen.findByText('No notes on the map at this date');
   await act(() => router.navigate('/atlas'));
   await waitFor(() => expect(listings).toHaveLength(1));
   await act(() => router.navigate('/atlas?as_of=main'));
@@ -336,10 +336,10 @@ it('keeps an explicit status retry pending while a filtered Atlas lists a vault'
   const vault = await screen.findByRole('treeitem', { name: /^eng, / });
   await waitFor(() => expect(vault).not.toHaveAttribute('aria-busy'));
   expect(signal?.aborted).toBe(false);
-  expect(screen.queryByText('No notes you can read yet.')).toBeNull();
+  expect(screen.queryByText('No notes on the map yet')).toBeNull();
   expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
   finish?.();
-  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(await screen.findByText('No notes on the map yet')).toBeVisible();
   expect(screen.queryByText('Try the sample')).toBeNull();
   expect(ownCalls(call)).toHaveLength(2);
 });
@@ -423,7 +423,7 @@ it('checks again when the person retries a refused status request', async () => 
   const toggle = screen.getByRole('button', { name: 'Live firing' });
   await userEvent.click(toggle);
   await userEvent.click(retry);
-  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(await screen.findByText('No notes on the map yet')).toBeVisible();
   expect(screen.queryByText('Try the sample')).toBeNull();
   expect(ownCalls(call)).toHaveLength(2);
   await userEvent.click(toggle);

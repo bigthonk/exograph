@@ -170,12 +170,21 @@ export class Server {
   }
 }
 
+/** Where a process runs, when it is not this worker's own environment and folder. */
+export interface Place {
+  env?: Record<string, string>;
+  cwd?: string;
+}
+
 /** Starts `exograph <args>` and waits for a line of its standard error to match. */
 function start(
   args: string[],
   ready: RegExp,
+  place: Place = {},
 ): Promise<{ child: ChildProcess; match: RegExpExecArray; log: string[] }> {
-  const child = track(spawn(binary(), args, { stdio: ['ignore', 'ignore', 'pipe'] }));
+  const child = track(
+    spawn(resolve(binary()), args, { ...place, stdio: ['ignore', 'ignore', 'pipe'] }),
+  );
   const log: string[] = [];
   return new Promise((resolvePromise, reject) => {
     const timer = setTimeout(() => {
@@ -305,10 +314,16 @@ export async function startUis(root: string, people: string[], port = '0'): Prom
 }
 
 /** `exograph ui --as <person>`, signed in through the link it prints. */
-async function startLocal(root: string, person: string, port: string): Promise<UiServer> {
+export async function startLocal(
+  root: string,
+  person: string,
+  port = '0',
+  place?: Place,
+): Promise<UiServer> {
   const { child, match, log } = await start(
     ['ui', '--root', root, '--as', person, '--port', port],
     /open this link to use the UI: (http:\/\/127\.0\.0\.1:\d+)\/#token=(\S+)/,
+    place,
   );
   const server = new UiServer(child, match[1] ?? '', match[2] ?? '', person);
   server.log.push(...log);
@@ -441,12 +456,13 @@ export class StdioAgent {
     });
   }
 
-  static async start(root: string, as: string, forChain: string): Promise<StdioAgent> {
-    const child = track(
-      spawn(binary(), ['serve', '--root', root, '--as', as, '--for', forChain], {
-        stdio: ['pipe', 'pipe', 'ignore'],
-      }),
-    );
+  static start(root: string, as: string, forChain: string): Promise<StdioAgent> {
+    return StdioAgent.launch(binary(), ['serve', '--root', root, '--as', as, '--for', forChain]);
+  }
+
+  /** Starts a server as a client's registration has it, from `place` when given. */
+  static async launch(command: string, args: string[], place: Place = {}): Promise<StdioAgent> {
+    const child = track(spawn(command, args, { ...place, stdio: ['pipe', 'pipe', 'ignore'] }));
     const agent = new StdioAgent(child);
     try {
       await agent.request('initialize', {

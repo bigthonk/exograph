@@ -3,7 +3,16 @@
 // and the selected note beside the map. State that is part of the view (vault, note,
 // as_of) lives in the address, so Back restores it.
 
-import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { Link, NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router';
 
@@ -14,7 +23,7 @@ import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Page } from '../components/Page';
 import { ServerError } from '../components/RetryLater';
-import { EmptyState, LoadingState } from '../components/states';
+import { LoadingState } from '../components/states';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { holdsOn, rawLine, replacedCount } from '../provenance';
@@ -79,6 +88,9 @@ import { liveBackendServed } from '../live/source';
 import { COMPARE_OPEN } from '../timeline';
 import { isTraceStepState } from './live/pulse';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
+import { Onboarding, type FirstMemory } from './onboarding';
+import { hasNotes } from './onboarding/stage';
+import { useFirstWrite } from './onboarding/useFirstWrite';
 import { AsOfBanner, Scrubber } from './Scrubber';
 import { MapBar, SourcesPanel } from './SourcesPanel';
 import { folderRowId, noteRowId, pathTo, treeRows, vaultRowId, type TreeRow } from './tree';
@@ -143,10 +155,30 @@ function waitOf(error: ApiError | null): number {
   return error && (error.status === 429 || error.status === 503) ? 1 + (error.retryAfter ?? 0) : 0;
 }
 
+/** The longer wait of the two, else the first: what Try again must not get ahead of. */
+function longestWait(a: ApiError | null, b: ApiError | null): ApiError | null {
+  return a === null || waitOf(b) > waitOf(a) ? b : a;
+}
+
+/** The view's heading, for the focus when what held it goes; as the skip link finds it. */
+const HEADING: RefObject<HTMLElement | null> = {
+  get current() {
+    return document.querySelector<HTMLElement>('#main h1');
+  },
+};
+
 /**
- * Said when the map has no note to draw: the caller can read none, or only sources, which
- * are drawn where a note cites them. It leaves the map in sight and in reach, for the
- * repositories around the vaults.
+ * How long the server may count something the map does not have, before it is taken for a
+ * source or a repository and not for the first note on its way.
+ */
+const COUNT_AHEAD_MS = 3000;
+
+/**
+ * Said when the map has no note to draw, and the memory is not known to be new: the
+ * caller can read only sources, which are drawn where a note cites them, or there are
+ * repositories, or files that cannot be read, or the server has not counted. It leaves the
+ * map in sight and in reach, for the repositories around the vaults. A memory with nothing
+ * in it has the first steps instead (onboarding/).
  */
 function NoNotes({
   sources,
@@ -1198,6 +1230,57 @@ function LiveAtlas({
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
   );
+  // The first steps (onboarding/) are for a memory the server has counted nothing in.
+  const [begun, setBegun] = useState(false);
+  // Whether this memory is new is being asked, or could not be.
+  const asking = firstRun.loading || (firstRun.check && firstRun.error !== undefined);
+  if (!begun && readyEmpty && asOf === null && !overview.cut && !asking && repositories.bare)
+    setBegun(true);
+  // A count can be ahead of the map, so the first note is not taken for a source at once,
+  // nor at all when its write was seen. What stays off the map is one, or a repository.
+  // Watched from here, so that the panel knows of a write from before it was shown.
+  const seenWrite = useFirstWrite(readable);
+  // The welcome page waits for the first note as well, which may be on the map before the
+  // steps are ever opened.
+  const [welcomed, setWelcomed] = useState(false);
+  // Only a memory that was seen with nothing in it has a first note. In any other, a write is
+  // like all the writes before it, also while a filter has the panel over the map.
+  const isNew = begun || welcomed;
+  const onMap = hasNotes(snapshot);
+  const [hadNotes, setHadNotes] = useState(false);
+  if (onMap && !hadNotes) setHadNotes(true);
+  // Notes were there, and are gone: that write is not on its way any more.
+  const firstWrite = !isNew || (hadNotes && !onMap) ? null : seenWrite.write;
+  // Where the person was when it was seen, to tell whether they went on from there.
+  const [cameFrom, setCameFrom] = useState<{ vault: string | null; folder: string | null } | null>(
+    null,
+  );
+  if (firstWrite && !cameFrom) setCameFrom({ vault: loc.vault, folder: loc.folder });
+  // Each reading leaves this as it is, so that asking again never starts the wait over.
+  const outgrown =
+    isNew &&
+    !onMap &&
+    asOf === null &&
+    firstWrite === null &&
+    repositories.notes !== undefined &&
+    !repositories.bare;
+  useEffect(() => {
+    if (!outgrown) return;
+    const timer = window.setTimeout(() => {
+      setBegun(false);
+      setWelcomed(false);
+    }, COUNT_AHEAD_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [outgrown]);
+  if (firstRun.show && !onMap && !welcomed) setWelcomed(true);
+  // When a refused count may be asked for again: the error itself only says how long the wait
+  // was, counted from when it came.
+  const countHeld = useRef(0);
+  useEffect(() => {
+    countHeld.current = Date.now() + Math.max(0, waitOf(repositories.error ?? null) - 1) * 1000;
+  }, [repositories.error]);
   // First asked for after the vaults, or without them when the graph failed, and not while
   // the first run asks the same question: a server that wants time, or cannot answer, is
   // told of once and asked once.
@@ -1208,12 +1291,63 @@ function LiveAtlas({
     firstRun.settled;
   if (mayAsk && !codeReady) setCodeReady(true);
   const { ref: frameRef, height } = useFillHeight(firstRun.show, only);
-  if (firstRun.show) return <Welcome onOpenAtlas={firstRun.openAtlas} />;
+  // The first note, once it is drawn: selected, unless the person went on to something else
+  // from where they were, or their filters hide it, or the window is a phone's, where its
+  // panel would cover the disc that was promised.
+  const awaited = useRef<string | null>(null);
+  const selectAwaited = useCallback(() => {
+    const key = awaited.current;
+    if (key === null) return;
+    const elsewhere =
+      loc.note !== null ||
+      loc.repo !== null ||
+      loc.asOf !== null ||
+      loc.vault !== cameFrom?.vault ||
+      loc.folder !== cameFrom.folder;
+    const drawn = scene.notes.get(key);
+    if (!elsewhere && !drawn) return;
+    awaited.current = null;
+    if (elsewhere || !drawn || window.innerWidth < 768) return;
+    if (passes(filters, drawn, focusedVault)) select(key, 'replace');
+  }, [scene, loc, cameFrom, filters, focusedVault, select]);
+  useEffect(selectAwaited, [selectAwaited]);
+  if (firstRun.show) {
+    return (
+      <Welcome
+        onOpenAtlas={() => {
+          setBegun(true);
+          firstRun.openAtlas();
+        }}
+      />
+    );
+  }
   // A refusal that asks for time is shown before any other failure, the longest wait
   // first: Try again on it is never offered while the store would still hold back.
-  const vaultError = vaultErrors
-    .map(([, v]) => v.error)
-    .reduce<ApiError | null>((shown, e) => (waitOf(e) > waitOf(shown) ? e : (shown ?? e)), null);
+  const vaultError = vaultErrors.map(([, v]) => v.error).reduce(longestWait, null);
+  // With no note on the map, the panel over it tells of a failure, and no banner repeats it.
+  // An index that cannot answer yet keeps its banner, which has the server's own words, and
+  // so does a failure while code is open in the map's place, panel and all.
+  const unread = onMap ? null : longestWait(snapshot.error, vaultError);
+  const notReady = unread?.code === 'not_indexed';
+  const failure = notReady || code !== null ? null : unread;
+  // The steps, and the way back from a past date, are for a memory with nothing in it. Any
+  // other keeps its box on a past date too, with its sources and repositories.
+  const notNew =
+    empty &&
+    filterCount === 0 &&
+    unread === null &&
+    readable.length > 0 &&
+    (asOf === null ? !begun : !repositories.bare);
+  const onboarding =
+    failure !== null || (overview !== null && unread === null && !asking && !notNew);
+  const onFirstMemory = ({ vault, note }: FirstMemory) => {
+    setWelcomed(false);
+    if (note === undefined) return;
+    awaited.current = noteKey(vault, note);
+    store.ensureVault(vault, keep);
+    // A listing that is ahead of the overview has drawn it already.
+    selectAwaited();
+  };
   const notices = [...snapshot.vaults.entries()].filter(
     ([, v]) => v.notice !== null || v.partial || v.cut,
   );
@@ -1562,7 +1696,7 @@ function LiveAtlas({
             <ServerError error={firstRun.error} onRetry={firstRun.reload} />
           </div>
         ) : null}
-        {snapshot.error && !firstRun.preparing ? (
+        {snapshot.error && failure === null && !firstRun.preparing ? (
           <div className="border-b border-line p-3">
             <ServerError
               error={snapshot.error}
@@ -1572,7 +1706,7 @@ function LiveAtlas({
             />
           </div>
         ) : null}
-        {vaultErrors.length > 0 ? (
+        {vaultErrors.length > 0 && failure === null ? (
           <div className="border-b border-line p-3">
             <ServerError
               error={vaultError ?? new Error('A vault could not be loaded.')}
@@ -1673,7 +1807,7 @@ function LiveAtlas({
                   onCamera={onCamera}
                   live={live}
                 />
-                {(snapshot.status === 'loading' && !overview) ||
+                {(snapshot.status === 'loading' && !overview && failure === null) ||
                 (groups === null && focusedState?.status === 'loading' && only !== null) ||
                 firstRun.loading ? (
                   <div className="absolute inset-0 grid place-items-center bg-map">
@@ -1683,7 +1817,7 @@ function LiveAtlas({
                     </div>
                   </div>
                 ) : null}
-                {readyEmpty && !(firstRun.check && firstRun.error) && !firstRun.loading ? (
+                {readyEmpty && notNew && !asking ? (
                   <NoNotes
                     // The map counts every note but the sources, and has none: what the
                     // server counts are sources, unless it left some of the map out.
@@ -1694,23 +1828,37 @@ function LiveAtlas({
                     onNew={() => void navigate('/inspect?compose=new')}
                   />
                 ) : null}
-                {!empty && filterCount > 0 && snapshot.held > 0 && shown === 0 && !listing ? (
-                  <div className="pointer-events-none absolute inset-x-0 top-6 grid place-items-center">
-                    <div className="pointer-events-auto rounded-lg border border-line bg-surface shadow-md">
-                      <EmptyState
-                        title="No notes match these filters."
-                        action={
-                          <Button
-                            onClick={() => {
-                              onFilters(NO_FILTERS);
-                            }}
-                          >
-                            Clear filters
-                          </Button>
-                        }
-                      />
-                    </div>
-                  </div>
+                {onboarding ? (
+                  <Onboarding
+                    session={session}
+                    snapshot={failure ? { ...snapshot, error: failure } : snapshot}
+                    // Not while a vault with notes is being listed: they may match.
+                    filteredOut={
+                      filterCount > 0 &&
+                      (!onMap || (scene.notes.size > 0 && shown === 0 && !listing))
+                    }
+                    waited={isNew}
+                    firstWrite={{ write: firstWrite, late: seenWrite.late }}
+                    onCheck={() => {
+                      if (failure) store.retry();
+                      else void store.load();
+                      // The map leaves out sources; only the count tells of them.
+                      // One that failed is asked for anew, once any wait it asked for is over.
+                      if (!repositories.error) repositories.refresh();
+                      else if (Date.now() >= countHeld.current) repositories.reload();
+                    }}
+                    onClearFilters={() => {
+                      onFilters(NO_FILTERS);
+                    }}
+                    onNow={() => {
+                      // Now may be the welcome page, or a question to the server first.
+                      HEADING.current?.focus({ preventScroll: true });
+                      update({ asOf: null });
+                    }}
+                    onAdd={() => void navigate('/inspect?compose=new')}
+                    onFirstMemory={onFirstMemory}
+                    returnFocus={HEADING}
+                  />
                 ) : null}
               </div>
             </div>

@@ -43,7 +43,18 @@ export interface OnboardingProps {
   onAdd?: () => void;
   /** The empty map has its first note. Called once. */
   onFirstMemory?: (memory: FirstMemory) => void;
-  /** Takes the focus when the panel goes while it has it. */
+  /**
+   * The first write and whether it is late, from a page that watches for it (`useFirstWrite`)
+   * before this is mounted. Without it, writes are seen from the mount on.
+   */
+  firstWrite?: ReturnType<typeof useFirstWrite>;
+  /**
+   * Whether the page waits for a first note: also from before this was mounted, as on the
+   * welcome page, and not in a memory that has other things in it. Without it, an empty map
+   * shown here is what tells.
+   */
+  waited?: boolean;
+  /** Takes the focus when the panel goes while it has it, or when all of this does. */
   returnFocus: RefObject<HTMLElement | null>;
 }
 
@@ -380,7 +391,8 @@ function keyOf(stage: Stage): string {
 export function Onboarding(props: OnboardingProps) {
   const { session, snapshot, filteredOut, onFirstMemory, returnFocus } = props;
   const readable = session.vaults.read;
-  const { write, late } = useFirstWrite(readable);
+  const seen = useFirstWrite(readable);
+  const { write, late } = props.firstWrite ?? seen;
   // An empty map at Now was shown; then notes came, and that is said once.
   const [waited, setWaited] = useState(false);
   const [arrival, setArrival] = useState<{ first: FirstMemory | null; told: boolean } | null>(null);
@@ -391,7 +403,8 @@ export function Onboarding(props: OnboardingProps) {
 
   if (onMap && arrival === null) {
     setArrival({
-      first: waited && snapshot.asOf === null ? firstMemoryOf(snapshot, write) : null,
+      first:
+        (props.waited ?? waited) && snapshot.asOf === null ? firstMemoryOf(snapshot, write) : null,
       told: false,
     });
   } else if (!waited && (stage.kind === 'first-write' || (stage.kind === 'empty' && !stage.cut))) {
@@ -417,6 +430,15 @@ export function Onboarding(props: OnboardingProps) {
     held.current = false;
     (panel.current ?? returnFocus.current)?.focus({ preventScroll: true });
   }, [key, returnFocus]);
+  // All of this goes, as when the page has other words for the memory. A child's nodes are
+  // still there when its parent's effects end.
+  useLayoutEffect(
+    () => () => {
+      const node = document.activeElement;
+      if (panel.current?.contains(node)) returnFocus.current?.focus({ preventScroll: true });
+    },
+    [returnFocus],
+  );
 
   let said = '';
   if (stage.kind === 'first-write') said = `Saved in ${stage.write.vault}. Waiting for the map.`;
