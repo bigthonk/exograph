@@ -590,6 +590,11 @@ passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
    `When does Kestrel launch?` the reference looks for `launch?`, which no line holds.
    `Plan::note_pattern` has the words for notes and `Plan::pattern` the query as written,
    for code, commits and diffs.
+19. **`note_append` says which corrections point at no line** (issue #663, contract row
+   109, `docs/decisions/2026-12-25-corrections-that-point-at-no-line.md`). After a write
+   with a `supersedes`, `endorsed` or `contradiction` line it reads the notes again, as
+   the session's next call would, and lists under `unresolved` the pointers that `read`
+   gives as `resolved: false` and the lines without one. The reference says nothing.
 
 ## The differential harness
 

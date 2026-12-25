@@ -1232,6 +1232,11 @@ state, `remote.rs`).
   (`#[unconfined]`) and `#[partial]`: `read_dir`, `vaults_on_disk` and `LocalClock`,
   which they call, are not total. The request, the errors and the answer's JSON
   (`result_json`, `author_json`, `read_set_json`, `logs_id`) are total.
+  After a write with a `supersedes`, `endorsed` or `contradiction` line, `unresolved`
+  reads the notes again and lists the pointers that find no line (issue #663, contract
+  row 109), with the notes that hold it from `Gate::holders_of`, whose contract is in
+  exo_notes_gate_rt. It is IO as `run` is; what makes the entries (`entries`,
+  `places_of`) is total, and both are compared with the twin.
   `exo_write_rt::append` can refuse a note after its log line is written (its first
   directory turns out to be `sources` on a file system that folds names), and the number
   is then given again; so does the twin.
@@ -1369,9 +1374,12 @@ The tools themselves are compared end to end, through the native seam
   note is made unreadable, which is found before the log is written, so the number is
   freed (the next write is 7), though a stray file lies among the log's months. The
   third is the same failure with a line for write 8 put in the session's log in `org`,
-  so the number is kept (the next write is 9). A refusal comes between the last two. The
-  last two writes are by a person's agent under a client that names itself, one naming
-  its model, so the author has owners, a harness, a model and the trust of each. An
+  so the number is kept (the next write is 9). A refusal comes between the last two. Two
+  writes are by a person's agent under a client that names itself, one naming
+  its model, so the author has owners, a harness, a model and the trust of each. Then
+  come corrections that point at no line: written without the vault of the line they
+  replace, with a wrong id, a wrong note, a cut id or no pointer, beside ones that find
+  their line, and one at a line that only another person's vault holds. An
   error is compared whole, with each side's root and the log's random name masked. Any
   other answer is compared whole with only the session's id masked: line ids and
   checksums are digests of text both sides share. At the end every file under the two

@@ -855,6 +855,23 @@ export type AppendResult = {
     /** The server shortened this object to the byte cap (contract 3.2). */
     cut?: true;
   }>;
+  /** The written supersedes, endorsed and contradiction lines that point at no line, one entry for each pointer (contract 4.4). Left out when there is none. */
+  unresolved?: Array<{
+    line: number;
+    type: 'endorses' | 'supersedes' | 'contradicts';
+    /** With line_id: the pointer as written. Both are absent when the line has no pointer at a line. */
+    target?: string;
+    line_id?: string;
+    /** At most 5 notes, in vaults the caller may read, that hold a line with this id. */
+    elsewhere?: Array<{
+      vault: VaultId;
+      note: string;
+      /** The server shortened this object to the byte cap (contract 3.2). */
+      cut?: true;
+    }>;
+    /** The server shortened this object to the byte cap (contract 3.2). */
+    cut?: true;
+  }>;
   text?: Array<string>;
   served?: ReadSet;
   /** The server shortened this object to the byte cap (contract 3.2). */

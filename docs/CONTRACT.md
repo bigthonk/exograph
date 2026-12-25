@@ -295,7 +295,10 @@ which hold as written here:
 - **`note_append`.** A line that replaces another has category `supersedes`; its text
   points at the line it replaces with `[[Note Title#^<line id>]]`, and `endorsed` and
   `contradiction` point at the line they review the same way. `superseded` is taken as
-  `supersedes`. The lines go to a derived note. `model` is ignored when the config
+  `supersedes`. A pointer finds only a line of the note's own vault, so such a line is
+  written with the `vault` of the line it points at. One that finds no line is written
+  all the same, replaces nothing, and is listed under `unresolved` in the answer. The
+  lines go to a derived note. `model` is ignored when the config
   pins a model for the agent (5.1).
 
 ### 3.2 Response shapes
@@ -458,9 +461,14 @@ type Link = { kind: "package" | "schema" | "route" | "anchor" | "relation" | "ev
 type AppendResult = { note: string; checksum: string;       // checksum after the write
   write_id: string; author: Author;
   written: { line: number; line_id: string }[];
+  unresolved?: Unresolved[];                     // the written lines that should point at a line and point at none (4.4)
   // detailed
   text?: string[];                               // the lines exactly as written
   served?: ReadSet };                            // the read-set, as logged (section 5.2)
+type Unresolved = { line: number;                // as in `written`
+  type: "endorses" | "supersedes" | "contradicts";
+  target?: string; line_id?: string;             // the pointer as written; both left out when the line has none
+  elsewhere?: { vault: string; note: string }[] };  // at most 5 notes that hold a line with that id
 
 // ---- status ----
 type StatusResult = {
@@ -662,6 +670,18 @@ whatever the superseding line's own date; `valid.to` says from when it stops hol
 
 If the line pointed at is later edited, its id changes and the pointer stops resolving.
 `read` reports that on the pointing line (`resolved: false`).
+
+A line can point at none from the start: its note is in another vault than the line it
+names, the id is mistyped, or it has no `[[Note Title#^<line id>]]`. Then the old line
+stays current. The answer to the `note_append` that wrote the line says so under
+`unresolved`, at either verbosity: one entry for each pointer of a `supersedes`,
+`endorsed` or `contradiction` line that `read` would give as `resolved: false`, and one
+without `target` and `line_id` for such a line without a pointer. `elsewhere` names the
+notes, in the vaults the caller may read, that hold a line with that id: at most 5, by
+vault and then path. A place there is not counted as served. The member is left out when
+every such line finds its line, and also when the server could not read the written lines
+back; one that somebody else changed or moved by then has no entry. The write has landed
+all the same.
 
 ## 5. Authorship
 
@@ -1364,6 +1384,7 @@ separate repository, so what is written there never enters a shared vault's hist
 | 106 | `status` says why a repository fails (`docs/decisions/2026-12-23-status-says-why-a-repository-fails.md`): every `RepoStatus` entry of a repository whose last clone, fetch, remote check or index pass failed has `sync_error`, at either verbosity. `message` is the latest failure on one line of at most 500 characters, with `<root>` where it named the root's directory (the record is written without that place, and the place the root has when `status` answers is taken out again); `since` is when the first failure of that run of failures was seen. The member is left out once a sync fetched and ended without an error or the remote answers a check, and for a repository with no failure on record. It is the repository's and says nothing of one ref: `lag_seconds` keeps its values and its meaning, so `null` is still a ref whose freshness is not known, with the member or without. An answer that the members fill past the cap is cut as any other (3.2): the `repos` list loses entries from its end. `RepoStatus` of `docs/contract/api-v1.json` has the same member. The frozen original (`docs/decisions/2026-12-23-freeze-the-original.md`) does not give it. No tool's arguments or errors change | 3.2 |
 | 107 | The names a note's file can have (`docs/decisions/2026-12-23-names-a-note-can-have.md`): a vault path has no `\`. Outside dot-directories, a `.md` file or a folder with one in its name is not indexed and not served by any tool or `/api` route, and is counted under `vault.skipped.unreadable`, a folder once, whatever it holds; `not_found` for such a name says so. Outside dot-directories, count a non-UTF-8 name on a folder or a regular `.md` file the same way, and each symbolic link once without following it (`docs/decisions/2026-12-24-vault-skipped-counts.md`). Any other UTF-8 name of a regular `.md` file outside dot-directories is a note's, white space and control characters included. `read` and `links` look for a note's name as it is given, and without the white space around it only when that means no note, by path or by title, so a path that an answer gives means that file. The frozen original (`docs/decisions/2026-12-23-freeze-the-original.md`) does neither. No tool's arguments change | 0, 3.2, 7.6 |
 | 108 | The words of a question (`docs/decisions/2026-12-24-words-of-a-question.md`): in mode `words`, notes are searched for each word without backticks or quotation marks (`" ' “ ” „ ‘ ’ ‚ « » ‹ ›`) around it, sentence punctuation (`. , ; : ? ! … – —`, `。，、；：？！`, `؟ ، ؛`) or a closing bracket that nothing in the word opens at its end, `¿`, `¡` or an opening bracket that nothing in it closes at its start, and a pair of brackets around all of it (`( )`, `[ ]`, `{ }`, `（ ）`, `「 」`). The dot of `.env` and the brackets of `f()` stay. Punctuation alone is no word unless the query has nothing else. `words` and `matched` (row 74) count the words searched for. Code, commit messages, diffs and the other modes take the query as written | 3.1, 3.2 |
+| 109 | `note_append` says which corrections point at no line (`docs/decisions/2026-12-25-corrections-that-point-at-no-line.md`): `AppendResult` gains `unresolved`, at either verbosity, with an entry for each pointer of a written `supersedes`, `endorsed` or `contradiction` line that finds no line in the note's vault, and one for such a line without a pointer. `elsewhere` in it names at most 5 notes, in vaults the caller may read, that hold a line with that id. The line is written as before, and the member is left out when there is nothing to say. `AppendResult` of `docs/contract/api-v1.json` has the same member. The frozen original (`docs/decisions/2026-12-23-freeze-the-original.md`) does not give it. No tool's arguments or errors change | 3.1, 3.2, 4.4 |
 
 Still open, by the owner's choice: flagging lines written under a credential later
 revoked, whether `mixed` stays a kind or becomes a chain, roles inside a vault, and what

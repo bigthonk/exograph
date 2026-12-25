@@ -12,13 +12,20 @@
 //! from `TZ` and the system's TZif file), as the reference stamps it.
 //!
 //! This process is a reader of the index: nothing is indexed after a write. The
-//! session's notes are read again on the next call, because the vault files changed.
+//! session's notes are read again on the next call, because the vault files changed. A
+//! call that wrote a line which reviews another (`supersedes`, `endorsed`,
+//! `contradiction`) reads them again itself, and says which of those lines point at no
+//! line ([`unresolved`]).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use exo_json::{Map, ObjectBuilder, Value};
 use exo_mcp::ToolError;
+use exo_notes::gate::Gate;
+use exo_notes::out::{ObsLine, PointerType};
 use exo_vault::model::Provenance;
+use exo_vault::parse::REVIEW_CATEGORIES;
 use exo_write::store::Root;
 use exo_write::{
     AppendRequest, AppendResult, Author, Clock, NewObservation, NewRelation, NewSource, ReadSet,
@@ -30,13 +37,20 @@ use crate::call::Call;
 use crate::err::{Result, invalid, not_found};
 
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
+    let request = read_request(call.args)?;
+    let result = write(ctx, call, &request)?;
+    // The write is done, and no longer holds up another.
+    let unresolved = unresolved(ctx, &request, &result);
+    Ok(result_json(&result, unresolved))
+}
+
+fn write(ctx: &mut Ctx<'_>, call: &Call<'_>, request: &AppendRequest) -> Result<AppendResult> {
     // Hosted writes run one at a time, and none while a commit looks at the vault.
     let _writing = match ctx.pending {
         Some(pending) => Some(pending.writing()),
         None => None,
     };
     let clock = crate::localtime::LocalClock;
-    let request = read_request(call.args)?;
     let write_config = ctx.config.write_config();
     let root = match Root::open(ctx.root_dir, &write_config, ctx.root_state) {
         Ok(root) => root,
@@ -57,7 +71,7 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
     let outcome = exo_write::append(
         &root,
         &writer,
-        &request,
+        request,
         &ctx.reads.read_set,
         call.detailed(),
         &mut git,
@@ -74,7 +88,7 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
                     pending.mark_text(&note.vault);
                 }
             }
-            Ok(result_json(&result))
+            Ok(result)
         }
         Err(error) => {
             // Every error with a contract code is raised before anything is written.
@@ -82,9 +96,143 @@ pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value> {
             if error.code() == "internal" && !number_is_free(&root, ctx.session, seq) {
                 *ctx.writes = seq;
             }
-            Err(for_the_caller(&error, &request))
+            Err(for_the_caller(&error, request))
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Lines that point at no line
+// ---------------------------------------------------------------------------
+
+/// The most notes named for one pointer as holding the line it names.
+const MAX_ELSEWHERE: usize = 5;
+
+/// The relation of a line of `category` to the line it points at, when the category is
+/// one that reviews another line (contract 4.4).
+fn review_type(category: &str) -> Option<PointerType> {
+    for (name, type_) in REVIEW_CATEGORIES {
+        if name == category {
+            return PointerType::parse(type_);
+        }
+    }
+    None
+}
+
+fn points_nowhere(written: &exo_write::WrittenLine, type_: PointerType) -> ObjectBuilder {
+    ObjectBuilder::new()
+        .field("line", written.line)
+        .field("type", type_.as_str())
+}
+
+/// The lines of the write that should point at another line and do not: one entry for
+/// each pointer of such a line that finds no line, as `read` says it (`resolved:
+/// false`), and one for a line with no pointer at a line at all. Empty as well when the
+/// notes cannot be read back: the write has landed, and is not failed for that.
+fn unresolved(ctx: &mut Ctx<'_>, request: &AppendRequest, result: &AppendResult) -> Vec<Value> {
+    let mut wanted: Vec<(PointerType, &exo_write::WrittenLine)> = Vec::new();
+    // The observations come first in `written`, in the order of the request.
+    for (i, observation) in request.observations.iter().enumerate() {
+        if let (Some(type_), Some(line)) =
+            (review_type(&observation.category), result.written.get(i))
+        {
+            wanted.push((type_, line));
+        }
+    }
+    if wanted.is_empty() || ctx.notes.refresh(ctx.root_dir, ctx.config).is_err() {
+        return Vec::new();
+    }
+    let documents = ctx.notes.documents();
+    let snapshot = match ctx.notes.snapshot(&documents, &ctx.repo_ids()) {
+        Ok(snapshot) => snapshot,
+        Err(_) => return Vec::new(),
+    };
+    let reach = ctx.reach();
+    let gate = Gate::new(&snapshot, &reach);
+    // Only the lines of this write: a note can hold very many others.
+    let (mut first, mut last) = (u32::MAX, 0);
+    for (_, line) in &wanted {
+        first = first.min(line.line);
+        last = last.max(line.line);
+    }
+    let read = exo_notes::read::read(
+        &gate,
+        Some(&result.vault),
+        &result.note,
+        Some([first, last]),
+        u32::MAX,
+        true,
+    );
+    match read {
+        Ok(read) => match read.lines {
+            Some(lines) => entries(&gate, &lines, &wanted),
+            None => Vec::new(),
+        },
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The entries of the lines `wanted`, as `lines` of the note now have them.
+fn entries(
+    gate: &Gate<'_>,
+    lines: &[ObsLine],
+    wanted: &[(PointerType, &exo_write::WrittenLine)],
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    // What was found for each line id: a call can name one many times.
+    let mut found: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for (type_, written) in wanted {
+        // By its id: somebody else can have changed the note since.
+        let mut line = None;
+        for one in lines {
+            if one.loc.line_id() == Some(written.line_id.as_str()) {
+                line = Some(one);
+                break;
+            }
+        }
+        let line = match line {
+            Some(line) => line,
+            None => continue,
+        };
+        if line.pointers.is_empty() {
+            out.push(points_nowhere(written, *type_).build());
+        }
+        for pointer in &line.pointers {
+            if pointer.resolved {
+                continue;
+            }
+            let elsewhere = match found.get(&pointer.line_id) {
+                Some(places) => places.clone(),
+                None => {
+                    let places = places_of(gate, &pointer.line_id);
+                    found.insert(pointer.line_id.clone(), places.clone());
+                    places
+                }
+            };
+            let mut one = points_nowhere(written, *type_)
+                .field("target", pointer.target.as_str())
+                .field("line_id", pointer.line_id.as_str());
+            if !elsewhere.is_empty() {
+                one = one.field("elsewhere", Value::Array(elsewhere));
+            }
+            out.push(one.build());
+        }
+    }
+    out
+}
+
+/// The notes that hold a line with this id, the first [`MAX_ELSEWHERE`] the caller reads.
+fn places_of(gate: &Gate<'_>, line_id: &str) -> Vec<Value> {
+    let mut places = Vec::new();
+    for loc in gate.holders_of(line_id, MAX_ELSEWHERE) {
+        places.push(
+            ObjectBuilder::new()
+                .field("vault", loc.vault())
+                .field("note", loc.note())
+                .build(),
+        );
+    }
+    places
 }
 
 // ---------------------------------------------------------------------------
@@ -356,7 +504,8 @@ pub fn read_set_json(read_set: &ReadSet) -> Value {
         .build()
 }
 
-pub fn result_json(result: &AppendResult) -> Value {
+/// The answer. `unresolved` is left out when it is empty.
+pub fn result_json(result: &AppendResult, unresolved: Vec<Value>) -> Value {
     let mut written = Vec::with_capacity(result.written.len());
     for line in &result.written {
         written.push(
@@ -373,6 +522,9 @@ pub fn result_json(result: &AppendResult) -> Value {
         .field("write_id", result.write_id.as_str())
         .field("author", author_json(&result.author))
         .field("written", Value::Array(written));
+    if !unresolved.is_empty() {
+        out = out.field("unresolved", Value::Array(unresolved));
+    }
     if let Some(text) = &result.text {
         out = out.field("text", strings(text));
     }
