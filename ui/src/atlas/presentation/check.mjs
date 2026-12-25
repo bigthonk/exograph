@@ -20,10 +20,10 @@ try {
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
-  let streams = 0;
+  const streams = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname === '/api/events') streams++;
+    if (new URL(request.url()).pathname === '/api/events') streams.push(request);
   });
   await page.addInitScript(() => {
     window.voices = 0;
@@ -157,9 +157,15 @@ try {
       Object.defineProperty(document, 'hidden', { configurable: true, value });
       document.dispatchEvent(new Event('visibilitychange'));
     }, hidden);
+  assert.equal(streams.length, 1);
+  const released = page.waitForEvent('requestfailed', (request) => request === streams[0]);
   await hide(true);
+  await released;
   await expectStill('Simulated hidden tab');
+  assert.equal(streams.length, 1);
   await hide(false);
+  await expect.poll(() => streams.length).toBe(2);
+  assert(streams[1].headers()['last-event-id']);
   await expect(page.getByText('Illustration, not your graph')).toBeVisible();
   await page.keyboard.press('Escape');
   await settings.click();
@@ -179,7 +185,8 @@ try {
   const after = await listeners();
   console.log('Listeners before/after 15 cycles', before, after);
   assert(after <= before);
-  assert.equal(streams, 1);
+  // Opening and closing the display never adds a stream of its own.
+  assert.equal(streams.length, 2);
   assert.deepEqual(errors, []);
   await expect(idle).toHaveCount(0);
   await measure('After exit');

@@ -4,6 +4,7 @@
 
 import { readToken } from '../api/token';
 import { createSseParser, deniedMessage, parseLiveEvent } from './parse';
+import { type Listen, streamSlot } from './streamSlot';
 import type { LiveSource, StreamHandlers } from './types';
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15000] as const;
@@ -73,19 +74,15 @@ async function readStream(
   token: string | null,
 ): Promise<'ended' | 'denied'> {
   const body = response.body;
-  if (!body) {
-    handlers.onLost();
-    return 'ended';
-  }
+  if (!body) return 'ended';
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const parser = createSseParser();
   handlers.onOpen();
   try {
     for (;;) {
-      if (signal.aborted) return 'ended';
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done || signal.aborted) break;
       const frames = parser.push(decoder.decode(value, { stream: true }));
       for (const frame of frames) {
         if (frame.id) lastId.current = frame.id;
@@ -100,7 +97,6 @@ async function readStream(
           handlers.onDenied(deniedMessage(frame.data), token);
           return 'denied';
         } else if (frame.event === 'error') {
-          handlers.onLost();
           return 'ended';
         }
       }
@@ -122,76 +118,56 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
       const lastId = { current: null as string | null };
       let attempt = 0;
 
-      const run = async () => {
-        while (!signal.aborted) {
-          const token = getToken();
-          const headers: Record<string, string> = { Accept: 'text/event-stream' };
-          if (token) headers['Authorization'] = `Bearer ${token}`;
-          if (lastId.current) headers['Last-Event-ID'] = lastId.current;
-          const params = new URLSearchParams();
-          if (!lastId.current) {
-            if (options.from) params.set('from', options.from);
-            else if (fromOldest) params.set('from', 'oldest');
-          }
-          if (options.own) params.set('own', '1');
-          const query = params.toString();
-          const url = `${baseUrl}/api/events${query ? `?${query}` : ''}`;
-          let response: Response;
-          try {
-            // EventSource cannot set Authorization; DESIGN 8.6 requires fetch.
-            response = await fetchImpl(url, {
-              method: 'GET',
-              headers,
-              credentials: 'omit',
-              cache: 'no-store',
-              signal,
-            });
-          } catch (cause) {
-            if (cause instanceof DOMException && cause.name === 'AbortError') return;
-            handlers.onLost();
-            try {
-              await sleep(backoff(attempt), signal);
-            } catch {
-              return;
-            }
-            attempt += 1;
-            continue;
-          }
+      const listen: Listen = async (connection, opened) => {
+        connection.throwIfAborted();
+        const token = getToken();
+        const headers: Record<string, string> = { Accept: 'text/event-stream' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        if (lastId.current) headers['Last-Event-ID'] = lastId.current;
+        const params = new URLSearchParams();
+        if (!lastId.current) {
+          if (options.from) params.set('from', options.from);
+          else if (fromOldest) params.set('from', 'oldest');
+        }
+        if (options.own) params.set('own', '1');
+        const query = params.toString();
+        const url = `${baseUrl}/api/events${query ? `?${query}` : ''}`;
+        const before = lastId.current;
+        try {
+          const response = await fetchImpl(url, {
+            method: 'GET',
+            headers,
+            credentials: 'omit',
+            cache: 'no-store',
+            signal: connection,
+          });
+          connection.throwIfAborted();
           if (response.status === 401) {
             handlers.onDenied('unauthorized', token);
-            return;
+            return 'stop';
           }
           if (response.status === 403) {
             handlers.onLost(await refusalMessage(response));
-            return;
+            return 'stop';
           }
-          if (!response.ok) {
-            handlers.onLost();
-            try {
-              await sleep(backoff(attempt), signal);
-            } catch {
-              return;
-            }
-            attempt += 1;
-            continue;
+          if (response.ok) {
+            opened();
+            const result = await readStream(response, handlers, lastId, connection, token);
+            if (result === 'denied') return 'stop';
           }
-          const before = lastId.current;
-          let result: 'ended' | 'denied';
-          try {
-            result = await readStream(response, handlers, lastId, signal, token);
-          } catch (cause) {
-            if (cause instanceof DOMException && cause.name === 'AbortError') return;
-            handlers.onLost();
-            try {
-              await sleep(backoff(attempt), signal);
-            } catch {
-              return;
-            }
-            attempt += 1;
-            continue;
-          }
-          if (result === 'denied') return;
-          if (lastId.current !== before) attempt = 0;
+        } catch {
+          // Network failures and a dropped body both retry below.
+        }
+        if (lastId.current !== before) attempt = 0;
+        return connection.aborted ? 'yield' : 'retry';
+      };
+
+      const cancelled = () => signal.aborted;
+      const run = async () => {
+        while (!cancelled()) {
+          const result = await streamSlot(signal, listen);
+          if (signal.aborted || result === 'stop') return;
+          if (result === 'yield') continue;
           handlers.onLost();
           try {
             await sleep(backoff(attempt), signal);

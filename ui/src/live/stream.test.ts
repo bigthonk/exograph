@@ -13,7 +13,92 @@ function sseBody(chunks: string[]): ReadableStream<Uint8Array> {
   });
 }
 
+/** A stream that stays open until the fetch is aborted. */
+function ongoingFetch() {
+  return vi.fn<typeof globalThis.fetch>((_, init) =>
+    Promise.resolve(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('id: ab-3\nevent: gap\ndata: {}\n\n'));
+            init?.signal?.addEventListener('abort', () => {
+              controller.close();
+            });
+          },
+        }),
+      ),
+    ),
+  );
+}
+
 describe('the events stream', () => {
+  it('releases a hidden tab’s connection and resumes only while mounted and visible', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    function show(state: DocumentVisibilityState) {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    const fetch = ongoingFetch();
+    const source = createEventStream({ fetch, from: 'ab-2', own: true });
+    const controller = new AbortController();
+    const onLost = vi.fn();
+    const onGap = vi.fn();
+    try {
+      source.start(
+        { onEvent: vi.fn(), onReset: vi.fn(), onGap, onOpen: vi.fn(), onLost, onDenied: vi.fn() },
+        controller.signal,
+      );
+      expect(fetch).not.toHaveBeenCalled();
+      show('visible');
+      await vi.waitFor(() => expect(onGap).toHaveBeenCalledOnce());
+      expect(fetch.mock.calls[0]?.[0]).toBe('/api/events?from=ab-2&own=1');
+      show('hidden');
+      expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      show('visible');
+      await vi.waitFor(() => expect(onGap).toHaveBeenCalledTimes(2));
+      expect(fetch.mock.calls[1]?.[0]).toBe('/api/events?own=1');
+      expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('Last-Event-ID')).toBe('ab-3');
+      show('hidden');
+      controller.abort();
+      show('visible');
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(onLost).not.toHaveBeenCalled();
+    } finally {
+      controller.abort();
+      visibility.mockRestore();
+    }
+  });
+
+  it('yields periodically without Web Locks, without reporting a lost stream', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('navigator', {});
+    const fetch = ongoingFetch();
+    const controller = new AbortController();
+    const onLost = vi.fn();
+    try {
+      createEventStream({ fetch }).start(
+        {
+          onEvent: vi.fn(),
+          onReset: vi.fn(),
+          onGap: vi.fn(),
+          onOpen: vi.fn(),
+          onLost,
+          onDenied: vi.fn(),
+        },
+        controller.signal,
+      );
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+      expect(new Headers(fetch.mock.calls[1]?.[1]?.headers).get('Last-Event-ID')).toBe('ab-3');
+      expect(onLost).not.toHaveBeenCalled();
+    } finally {
+      controller.abort();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it('reads GET /api/events with fetch and Authorization, not EventSource', async () => {
     const event = {
       seq: 1,

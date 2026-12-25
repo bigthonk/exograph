@@ -1,10 +1,47 @@
 // Cmd+K to the Inspector, faceted Search, and line-level provenance (design spec 5,
 // 8.2 and 8.3), against the real server's search, read and links.
 
+import { answered, StdioAgent } from './support/exograph.ts';
 import { expect, open, test } from './support/test.ts';
 import { AI_LINES, DEFECT, HANDBOOK } from './support/vaults.ts';
 
 test.describe('Cmd+K, Search and the Inspector', () => {
+  test('the first and last of seven open tabs both answer a search', async ({
+    page,
+    context,
+    world,
+  }) => {
+    // One browser and origin share the HTTP/1.1 connection pool. Keep all the
+    // tabs open, including their live traces, until both searches have answered.
+    await open(page, world.alice, '/search');
+    const tabs = [page];
+    let last = page;
+    for (let i = 1; i < 7; i++) {
+      last = await context.newPage();
+      await open(last, world.alice, '/search');
+      tabs.push(last);
+    }
+    for (const tab of [page, last]) {
+      await tab.bringToFront();
+      const main = tab.getByRole('main');
+      await main.getByLabel('Search notes, code and history').fill('Thursday afternoons');
+      await expect(main.getByText(HANDBOOK.line).first()).toBeVisible();
+    }
+
+    // The extra tabs must still receive new calls, even when all stay visible
+    // (as in headless Chromium and side-by-side windows).
+    const agent = await StdioAgent.start(world.root, 'agent:alice-assistant', 'person:alice');
+    try {
+      const marker = `seventabs${Date.now()}`;
+      expect(answered(await agent.call('search', { query: marker, scope: ['notes'] }))).toBe(true);
+      await Promise.all(
+        tabs.map((tab) => expect(tab.locator('[data-trace-drawer]')).toContainText(marker)),
+      );
+    } finally {
+      await agent.stop();
+    }
+  });
+
   test('Cmd+K finds a note line as it is typed, and Enter opens it in the Inspector', async ({
     page,
     world,

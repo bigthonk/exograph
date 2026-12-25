@@ -1498,9 +1498,18 @@ redraws recorded events.
 
 stdio and HTTP agents both appear, because the server records both.
 
+**Several tabs.** A hidden tab gives up its stream and resumes from its
+cursor when shown. Several windows can be visible at once. To keep a
+connection free for searches and other requests on HTTP/1.1, the tabs
+use Web Locks on the UI origin. Four visible tabs can listen continuously.
+Further visible tabs take two-second turns on a fifth connection, so their
+trace can lag by the time they wait for a turn. Without Web Locks each
+visible tab releases its connection every six seconds and reconnects.
+Each tab sends its own token and cursor. No events pass between tabs.
+
 **A page left open.** An assistant in another window writes while the
 page is open, so no view goes on showing what it read before the write.
-The frame's stream is open on every view, whether Live is on or not, and
+The frame listens on every view, whether Live is on or not, and
 it tells the views to read again:
 
 - after each successful write it delivers once the stream is open,
