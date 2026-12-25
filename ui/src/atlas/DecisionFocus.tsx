@@ -257,11 +257,12 @@ export function DecisionFocus({
   const started = on.filter((by) => by.started).length;
   const replaced = replacedCount(selection.line, lineDay, { raw: selection.raw, startOf });
   const laterOf = (loc: NoteLoc) => on.find((by) => by.loc === loc && !by.started);
-  // What holds now is shown first, else what starts soonest.
+  // What holds now is shown first, else what starts soonest, and last what gives no day: a
+  // word sorts after every date.
   const [index, setIndex] = useState<number | null>(null);
   const starts = (loc: NoteLoc) => {
     const later = laterOf(loc);
-    return later ? (later.from ?? '9999') : '';
+    return later ? (later.from ?? 'unknown') : '';
   };
   const [soonest] = [...choices].sort((a, b) => starts(a).localeCompare(starts(b)));
   const next = (index === null ? soonest : choices[index]) ?? choices[0];

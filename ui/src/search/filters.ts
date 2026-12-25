@@ -48,7 +48,7 @@ export function hitReplaced(
   day: string | undefined,
 ): { superseded: boolean; later: string | undefined } {
   const line = { valid: hit.line?.valid, superseded_by: hitReplacements(hit) };
-  const known = { raw: hit.text?.[0] };
+  const known = { raw: hit.text?.[0] || undefined };
   return {
     superseded: replacedCount(line, day, known) > 0,
     later: day === undefined ? undefined : replacedLater(line, day, known),

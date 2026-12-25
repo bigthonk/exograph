@@ -160,7 +160,7 @@
     },
     {
       "file": "coming-replacement.e2e.ts",
-      "title": "a decision that still holds is not called superseded in any view, and its last day is given",
+      "title": "a decision that still holds is not called superseded in any view, and the day it is replaced is given",
       "areas": ["graph", "search"]
     },
     {

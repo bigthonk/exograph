@@ -20,7 +20,7 @@ function dayIn(days: number): string {
   return `${String(at.getFullYear())}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
 }
 
-test('a decision that still holds is not called superseded in any view, and its last day is given', async ({
+test('a decision that still holds is not called superseded in any view, and the day it is replaced is given', async ({
   page,
 }) => {
   const root = tempRoot('coming-replacement');
