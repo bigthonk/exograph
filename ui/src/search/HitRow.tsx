@@ -4,7 +4,7 @@ import type { Hit } from '../api/generated';
 import { markParts } from './highlight';
 import type { RepositoryNames } from '../atlas/code/names';
 import { hitPlace, hitTitle, inspectHref, isReadableHit } from './loc';
-import { isDefect, isDrifted, isSuperseded } from './filters';
+import { hitReplaced, isDefect, isDrifted } from './filters';
 import type { Mode } from './grammar';
 
 export function HitRow({
@@ -12,6 +12,7 @@ export function HitRow({
   query,
   mode,
   asOf,
+  day,
   active,
   id,
   names,
@@ -22,6 +23,8 @@ export function HitRow({
   query: string;
   mode: Mode;
   asOf: string;
+  /** The day the hits are marked for (`hitsDay`). */
+  day: string | undefined;
   active: boolean;
   id: string;
   names: RepositoryNames;
@@ -35,7 +38,7 @@ export function HitRow({
   const provenance = line ? (line.provenance ?? 'no provenance tag') : null;
   const drifted = isDrifted(hit);
   const defect = isDefect(hit);
-  const superseded = isSuperseded(hit);
+  const { superseded, later } = hitReplaced(hit, day);
   const body = (
     <>
       <div className="flex flex-wrap items-baseline gap-2">
@@ -77,6 +80,7 @@ export function HitRow({
         {drifted ? <span className="text-warning">drift {driftLabel(hit)}</span> : null}
         {defect ? <span className="text-warning">defect</span> : null}
         {superseded ? <span>superseded</span> : null}
+        {later && !asOf ? <span>{`Will be replaced from ${later}`}</span> : null}
       </div>
     </>
   );

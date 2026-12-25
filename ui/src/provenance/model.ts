@@ -151,39 +151,89 @@ export function holdsOn(line: { valid?: { from: string; to?: string } | undefine
   return line.valid.from <= day && (line.valid.to === undefined || day < line.valid.to);
 }
 
+/** The fields of a line that say when it was replaced, or will be. */
+export interface ReplacedFields {
+  superseded_by?: readonly NoteLoc[] | undefined;
+  valid?: { from: string; to?: string } | undefined;
+}
+
+/** What is known of a line besides its record: its text, and when lines that replace it start. */
+export interface KnownOfLine {
+  raw?: string | undefined;
+  startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
+}
+
+/** One line that replaces another, as of a day. */
+export interface ReplacementOn {
+  loc: NoteLoc;
+  /** False while it starts on a later day: until then the line it replaces still holds. */
+  started: boolean;
+  /** The day it starts, when that is known of this replacement and not only of the first. */
+  from: string | undefined;
+}
+
 /**
- * How many lines had replaced `line` by `date` (a day or an RFC 3339 time), or by now
- * when `date` is undefined. A line replaced only after the day a view shows still held
- * then (spec 8.1), so that replacement is not counted. A replacement counts from the
- * day its line starts to hold: `startOf` gives it when the caller knows that line (a
- * line of the same note, say). Otherwise the line's own `valid.to` tells, but only when
- * the line has no `@effective` end of its own (its `raw` text says), because then the
- * server ends it where its first replacement starts. With neither, it is counted.
+ * The lines that replace `line`, and whether each had started by `date` (a day or an RFC
+ * 3339 time). `superseded_by` names a replacement whatever its date (contract 4.4), so a
+ * line replaced only after the day a view shows still held then (spec 8.1). A view that
+ * shows now gives today (`currentDay`). Without a date, as when `as_of` names a commit,
+ * every replacement counts as started.
+ *
+ * A replacement counts from the day its line starts to hold: `startOf` gives it when the
+ * caller knows that line (a line of the same note, say). Otherwise the end of `line`
+ * tells, unless that end may be its own (`firstReplacementStart`). With neither, it
+ * counts as started.
+ */
+export function replacementsOn(
+  line: ReplacedFields,
+  date: string | undefined,
+  known: KnownOfLine = {},
+): ReplacementOn[] {
+  const by = line.superseded_by ?? [];
+  const first = firstReplacementStart(line, known.raw);
+  return by.map((loc) => {
+    const own = known.startOf?.(loc);
+    return {
+      loc,
+      started: startedBy(own ?? first, date),
+      from: own ?? (by.length === 1 ? first : undefined),
+    };
+  });
+}
+
+/**
+ * The end of `line` where the server set it because its first replacement starts then, and
+ * not one of the line's own (contract 4.2). The text tells which it is; without the text, an
+ * end that leaves the line no day cannot be its own.
+ */
+export function firstReplacementStart(
+  { valid, superseded_by }: ReplacedFields,
+  raw: string | undefined,
+): string | undefined {
+  if (!superseded_by?.length || valid?.to === undefined) return undefined;
+  const own =
+    raw === undefined ? valid.to > valid.from : parseLine(raw).effective?.to !== undefined;
+  return own ? undefined : valid.to;
+}
+
+/** What is not known to come later has started. */
+function startedBy(start: string | undefined, date: string | undefined): boolean {
+  return date === undefined || start === undefined || start.slice(0, 10) <= date.slice(0, 10);
+}
+
+/**
+ * How many lines had replaced `line` by `date`, by the rule of `replacementsOn`. At least
+ * one when the first replacement has started, though the byte cap may have left it out of
+ * `superseded_by`.
  */
 export function replacedCount(
-  line: {
-    superseded_by?: readonly NoteLoc[] | undefined;
-    valid?: { from: string; to?: string } | undefined;
-  },
+  line: ReplacedFields,
   date?: string,
-  known: {
-    raw?: string | undefined;
-    startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
-  } = {},
+  known: KnownOfLine = {},
 ): number {
-  const by = line.superseded_by ?? [];
-  if (by.length === 0 || date === undefined) return by.length;
-  const day = date.slice(0, 10);
-  const firstStart =
-    line.valid?.to !== undefined &&
-    known.raw !== undefined &&
-    parseLine(known.raw).effective?.to === undefined
-      ? line.valid.to
-      : undefined;
-  return by.filter((loc) => {
-    const start = known.startOf?.(loc) ?? firstStart;
-    return start === undefined || start.slice(0, 10) <= day;
-  }).length;
+  const started = replacementsOn(line, date, known).filter((by) => by.started).length;
+  const first = firstReplacementStart(line, known.raw);
+  return started === 0 && first !== undefined && startedBy(first, date) ? 1 : started;
 }
 
 /** The first file line of a line's span, if the server gave one. */

@@ -5,6 +5,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { Link } from 'react-router';
 
+import type { NoteLoc } from '../../api/generated';
+import { useLocalDay } from '../../briefing/rediscovery/day';
 import { Button } from '../../components/Button';
 import {
   AuthorChip,
@@ -14,10 +16,14 @@ import {
   ProvenanceChip,
   SupersededMark,
   codeReaderHref,
+  currentDay,
   describeAnchor,
   inspectHref,
   inspectLineHref,
   lineBody,
+  replacedCount,
+  replacedLater,
+  replacementsOn,
   textParts,
 } from '../../provenance';
 import type { SearchState } from '../../search/grammar';
@@ -39,6 +45,8 @@ export interface FocusListProps {
   answer: FocusAnswer;
   state: SearchState;
   asOf: string | null;
+  /** The day of `asOf`; null for now. */
+  day: string | null;
   selected: string | null;
   growing: boolean;
   /** Back from a note: the row it was opened from takes the focus. */
@@ -59,6 +67,9 @@ const SECTIONS: ReadonlyArray<{ kind: NodeKind; title: string }> = [
 
 export function FocusList(props: FocusListProps) {
   const { answer, selected, start, onPlace, returning } = props;
+  // Now, the day the lines are marked for moves on at midnight with the results open.
+  useLocalDay();
+  const markDay = props.day ?? currentDay(answer.written);
   const box = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLButtonElement>(null);
   // Where the list was, before the row is looked for: it is then usually in view already.
@@ -142,6 +153,7 @@ export function FocusList(props: FocusListProps) {
                   }}
                   node={node}
                   names={names}
+                  markDay={markDay}
                   button={node.key === selected ? row : undefined}
                 />
               ))}
@@ -169,6 +181,7 @@ export function FocusList(props: FocusListProps) {
 function Row({
   node,
   names,
+  markDay,
   button,
   answer,
   state,
@@ -181,6 +194,8 @@ function Row({
 }: FocusListProps & {
   node: FocusNode;
   names: RepositoryNames;
+  /** The day the lines are marked for: `day`, or today for now. */
+  markDay: string;
   button: RefObject<HTMLButtonElement | null> | undefined;
   onFollow: (key: string) => void;
 }) {
@@ -238,7 +253,7 @@ function Row({
             <ul aria-label="Matching lines" className="flex flex-col gap-3">
               {node.lines.map((line, i) => (
                 <li key={line.id ?? i}>
-                  <Excerpt line={line} state={state} />
+                  <Excerpt line={line} state={state} day={markDay} />
                 </li>
               ))}
             </ul>
@@ -337,10 +352,22 @@ function Mark({ kind }: { kind: NodeKind }) {
   );
 }
 
-function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
+function Excerpt({ line, state, day }: { line: MatchLine; state: SearchState; day: string }) {
   // The words, without the tokens the chips below repeat.
   const text = line.line ? lineBody(line.raw) || line.raw : line.raw;
-  const replacement = linkedReplacement(line);
+  const record = { valid: line.line?.valid, superseded_by: line.replacements };
+  const known = {
+    // Empty when the server sent no text, which is not a line without an end of its own.
+    raw: line.raw || undefined,
+    startOf: (loc: NoteLoc) => line.starts[line.replacements.indexOf(loc)],
+  };
+  const count = replacedCount(record, day, known);
+  // The map of a past day names no replacement that came after it.
+  const later = state.as_of ? undefined : replacedLater(record, day, known);
+  const replacements = replacementsOn(record, day, known).flatMap((by) =>
+    by.started ? by.loc : [],
+  );
+  const replacement = linkedReplacement({ ...line, replacements });
   return (
     <>
       <p className="font-mono text-mono break-words text-fg">
@@ -369,15 +396,9 @@ function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
           );
         })}
       </p>
-      {line.line || line.replacements.length > 0 ? (
+      {line.line || count > 0 || later ? (
         <span className="mt-1 flex flex-wrap items-center gap-2">
-          {line.replacements.length > 0 ? (
-            line.cut ? (
-              <SupersededMark />
-            ) : (
-              <SupersededMark count={line.replacements.length} />
-            )
-          ) : null}
+          {count > 0 ? line.cut ? <SupersededMark /> : <SupersededMark count={count} /> : null}
           {line.line ? (
             <>
               <ProvenanceChip provenance={line.line.provenance} />
@@ -386,6 +407,9 @@ function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
                 <span className="text-sm text-fg-muted">{line.line.date}</span>
               ) : null}
             </>
+          ) : null}
+          {later ? (
+            <span className="text-sm text-fg-muted">{`Will be replaced from ${later}`}</span>
           ) : null}
           {replacement ? (
             <Link

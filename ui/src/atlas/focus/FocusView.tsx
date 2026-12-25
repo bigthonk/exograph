@@ -383,6 +383,7 @@ function Results({
             answer={answer}
             state={state}
             asOf={loc.asOf}
+            day={day}
             selected={selected}
             growing={search.growing}
             returning={returning}

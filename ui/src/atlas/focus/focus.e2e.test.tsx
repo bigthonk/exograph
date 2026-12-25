@@ -4,10 +4,10 @@
 
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
-import type { Session, SymbolInfo } from '../../api/generated';
+import type { ReadResult, Session, SymbolInfo } from '../../api/generated';
 import { publishMemoryChange } from '../../live/changes';
 import { SESSION } from '../../test/fixtures';
 import { answerFromWorld, makeFixtureWorld } from '../fixture';
@@ -177,6 +177,119 @@ describe('replaced lines on the map', () => {
     });
     await screen.findByRole('alert', {}, PATIENT);
     expect(screen.queryByRole('link', { name: /Open replacement/ })).toBeNull();
+  });
+
+  it('leaves a match unmarked until its replacement starts, and gives the day', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout'],
+      now: new Date(2027, 0, 13, 23, 58),
+      shouldAdvanceTime: true,
+    });
+    try {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      const { memory } = open('/atlas?q=Monday', [
+        {
+          ...orchid,
+          lines: [
+            // Its own end is not the day it is replaced: the note, read whole, has that day.
+            {
+              text: '@effective[2026-10-01,2027-03-01) Orchid opens on Monday.',
+              from: '2026-10-01',
+              to: '2027-03-01',
+              replacedBy: [{ index: 1 }],
+            },
+            { text: 'Orchid opens on Tuesday.', from: '2027-01-14' },
+          ],
+        },
+      ]);
+      await section(/^Matching notes/);
+      await user.click(row(/^Orchid/));
+      const lines = screen.getByRole('list', { name: 'Matching lines' });
+      expect(lines).not.toHaveTextContent('superseded');
+      expect(within(lines).getByText('Will be replaced from 2027-01-14')).toBeVisible();
+      expect(within(lines).queryByRole('link')).toBeNull();
+      const calls = memory.calls.length;
+      act(() => {
+        vi.advanceTimersByTime(3 * 60_000);
+      });
+      expect(within(lines).getByText('superseded')).toBeVisible();
+      expect(within(lines).getByRole('link', { name: /^Open replacement/ })).toBeVisible();
+      expect(lines).not.toHaveTextContent('Will be replaced');
+      expect(memory.calls).toHaveLength(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives the day also for a match the server sent no record of', async () => {
+    const { memory, user } = open('/atlas', [
+      { ...orchid, lines: [{ text: 'Monday' }, { text: 'Tuesday', from: '2999-01-14' }] },
+    ]);
+    const loc = (index: number) => ({
+      vault: 'org',
+      note: 'orchid.md',
+      checksum: 'x',
+      line_id: `orchid.md:${String(index)}`,
+    });
+    memory.extra = {
+      hits: [{ loc: loc(0), scope: 'notes', score: 1, text: ['Monday'], superseded_by: [loc(1)] }],
+    };
+    await user.type(await field(), 'Monday{Enter}');
+    await section(/^Matching notes/);
+    await user.click(row(/^Orchid/));
+    const lines = within(screen.getByRole('list', { name: 'Matching lines' }));
+    expect(lines.getByText('Will be replaced from 2999-01-14')).toBeVisible();
+    expect(lines.queryByText('superseded')).toBeNull();
+  });
+
+  it('takes the end of a line for no replacement when its text was not sent', async () => {
+    const { memory, user } = open('/atlas', [{ ...orchid, lines: [{ text: 'Monday' }] }]);
+    const loc = { vault: 'org', note: 'orchid.md', checksum: 'x', line_id: 'orchid.md:0' };
+    const line = memory.answer('read', { vault: 'org', note: 'orchid.md' }) as ReadResult;
+    memory.extra = {
+      hits: [
+        {
+          loc,
+          scope: 'notes',
+          score: 1,
+          line: { ...line.lines?.[0], valid: { from: '2026-10-01', to: '2999-03-01' } },
+          superseded_by: [{ ...loc, note: 'dates.md', line_id: 'dates.md:0' }],
+        },
+      ],
+    };
+    await user.type(await field(), 'Monday{Enter}');
+    await section(/^Matching notes/);
+    await user.click(row(/^Orchid/));
+    const lines = within(screen.getByRole('list', { name: 'Matching lines' }));
+    expect(lines.getByText('superseded')).toBeVisible();
+    expect(lines.queryByText(/Will be replaced/)).toBeNull();
+  });
+
+  it('counts and links the replacement that holds, and not one still to come', async () => {
+    const { user } = open('/atlas?q=Monday', [
+      {
+        ...orchid,
+        lines: [
+          {
+            text: 'Orchid opens on Monday.',
+            from: '2026-10-01',
+            to: '2026-10-20',
+            replacedBy: [{ index: 2 }, { index: 1 }],
+          },
+          { text: 'Orchid opens on Tuesday.', from: '2026-10-20' },
+          { text: 'Orchid opens on Sunday.', from: '2999-01-14' },
+        ],
+      },
+    ]);
+    await section(/^Matching notes/);
+    await user.click(row(/^Orchid/));
+    const lines = within(screen.getByRole('list', { name: 'Matching lines' }));
+    expect(lines.getByText('superseded')).toBeVisible();
+    expect(lines.getByRole('link', { name: /^Open replacement/ })).toHaveAttribute(
+      'href',
+      '/inspect?vault=org&note=orchid.md&line=orchid.md%3A1',
+    );
+    expect(lines.queryByText(/Will be replaced/)).toBeNull();
   });
 
   it('keeps the line current before its replacement starts', async () => {

@@ -11,7 +11,7 @@ import { ApiError, type ApiClient } from '../../api/client';
 import type { NoteLoc, ObsLine, ReadArgs, ReadResult } from '../../api/generated';
 import { noteKey } from '../../atlas/layout';
 import { inTurn } from '../../briefing/load';
-import { rawLine, replacedCount } from '../../provenance';
+import { rawLine, replacementsOn } from '../../provenance';
 import { replacementStart } from '../../provenance/plain';
 
 /** Calls of `read` for one recap, and how many of them run at once. */
@@ -195,9 +195,7 @@ export async function readReplaced(
   const startOf = (loc: NoteLoc) => records.get(keyOf(loc))?.line.valid?.from;
   /** The lines that had replaced `record` by `day`, by the rule every view goes by. */
   const started = ({ line, raw }: LineRecord, day: string) =>
-    (line.superseded_by ?? []).filter(
-      (loc) => replacedCount({ ...line, superseded_by: [loc] }, day, { raw, startOf }) > 0,
-    );
+    replacementsOn(line, day, { raw, startOf }).flatMap((by) => (by.started ? by.loc : []));
   const successor = (loc: NoteLoc): Successor => ({ loc, record: records.get(keyOf(loc)) });
 
   /** Where the replacements in `direct` lead by `day`. */
