@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -157,6 +157,62 @@ describe('the Search view', () => {
     expect(router.state.location.pathname).toBe('/inspect');
     expect(router.state.location.search).toContain('note=refund.md');
     expect(router.state.location.search).toContain('vault=eng');
+  });
+
+  it('marks a line as superseded from the day its replacement starts, also past midnight', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'clearTimeout'],
+      now: new Date(2027, 0, 13, 23, 58),
+      shouldAdvanceTime: true,
+    });
+    try {
+      const old: Hit = {
+        ...NOTE,
+        line: {
+          ...(NOTE.line as NonNullable<Hit['line']>),
+          valid: { from: '2026-12-25', to: '2027-01-14' },
+        },
+        superseded_by: [{ ...(NOTE.loc as NoteLoc), line_id: 'bbbbbbbbbbbb' }],
+      };
+      const client = fakeClient({ search: result([old]) });
+      // The filter goes by what is recorded, so it lists the line before that day too.
+      renderApp(client, '/search?q=refund&superseded=1');
+      const list = await screen.findByRole('list', { name: 'Search results' });
+      expect(within(list).queryByText('superseded')).toBeNull();
+      expect(within(list).getByText('Will be replaced from 2027-01-14')).toBeInTheDocument();
+      const searches = client.calls.filter((c) => c.tool === 'search').length;
+      act(() => {
+        vi.advanceTimersByTime(3 * 60_000);
+      });
+      expect(within(list).getByText('superseded')).toBeInTheDocument();
+      expect(within(list).queryByText(/Will be replaced/)).toBeNull();
+      expect(client.calls.filter((c) => c.tool === 'search')).toHaveLength(searches);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('marks a line for the day searched, and for no day when that is a commit', async () => {
+    const old: Hit = {
+      ...NOTE,
+      line: {
+        ...(NOTE.line as NonNullable<Hit['line']>),
+        valid: { from: '2026-10-01', to: '2026-10-20' },
+      },
+      superseded_by: [{ ...(NOTE.loc as NoteLoc), line_id: 'bbbbbbbbbbbb' }],
+    };
+    for (const [asOf, marked] of [
+      ['2026-10-19', false],
+      ['2026-10-20', true],
+      ['3c9d0e1f2a', true],
+    ] as const) {
+      renderApp(fakeClient({ search: result([old]) }), `/search?q=refund&as_of=${asOf}`);
+      const list = await screen.findByRole('list', { name: 'Search results' });
+      expect(within(list).queryAllByText('superseded')).toHaveLength(marked ? 1 : 0);
+      // What came after the day searched is not told there.
+      expect(within(list).queryByText(/Will be replaced/)).toBeNull();
+      cleanup();
+    }
   });
 
   it('asks to wait calmly on a 429, and searches again once Retry-After has passed', async () => {

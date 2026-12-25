@@ -18,13 +18,12 @@ import {
 import { useLocation, useSearchParams } from 'react-router';
 
 import type { Hit } from '../api/generated';
-import { asOfDay } from '../atlas/day';
+import { useLocalDay } from '../briefing/rediscovery/day';
 import { Dialog } from '../components/Dialog';
 import { ArrowRightIcon, SearchIcon } from '../components/icons';
 import { Kbd } from '../components/Kbd';
 import { SupersededMark } from '../provenance/chips';
-import { replacedCount } from '../provenance/model';
-import { hitReplacements } from '../search/filters';
+import { hitReplaced, hitsDay } from '../search/filters';
 import { parseTypedQuery } from '../search/grammar';
 import { hitPlace, hitTitle, inspectHref, isNoteLoc } from '../search/loc';
 import { WHOLE_MATCH, rankScored } from './match';
@@ -101,6 +100,7 @@ function noteCommand(
   hit: Hit,
   { words, whole }: HitWords,
   asOf: string,
+  day: string | undefined,
   index: number,
 ): Command | null {
   if (!isNoteLoc(hit.loc)) return null;
@@ -112,8 +112,10 @@ function noteCommand(
   const title = hitTitle(hit);
   const provenance = hit.line ? (hit.line.provenance ?? 'no provenance tag') : undefined;
   const kind = hit.line?.author.kind ?? hit.by?.kind;
+  const { superseded, later } = hitReplaced(hit, day);
   // What the line says tells one hit from the next; a hit on the note itself has only its name.
   const about = [
+    later && !asOf ? `Will be replaced from ${later}` : undefined,
     words ? title : undefined,
     hitPlace(hit),
     kind === 'ai' ? 'AI' : kind,
@@ -125,12 +127,7 @@ function noteCommand(
     group: 'Notes',
     subtitle: about.join(' · '),
     wrap: whole ? 'whole' : 'short',
-    superseded:
-      replacedCount(
-        { valid: hit.line?.valid, superseded_by: hitReplacements(hit) },
-        asOfDay(asOf) ?? undefined,
-        { raw: hit.text?.[0] },
-      ) > 0,
+    superseded,
     icon: SearchIcon,
     run: ({ navigate }) => {
       rememberNote({ vault, note, title });
@@ -171,6 +168,10 @@ function PaletteDialog({
   const recent = useRecent();
   const live = usePaletteHits(query, query.trim().length > 0);
   const paused = live.wait > 0;
+  // Which lines still hold changes at midnight, with the palette open.
+  useLocalDay();
+  const asOf = parseTypedQuery(query).as_of;
+  const day = hitsDay(live.hits, asOf);
 
   const results = useMemo(() => {
     const typed = query.trim();
@@ -188,11 +189,10 @@ function PaletteDialog({
       return [...recents, ...commands];
     }
     const ranked = rankScored(commands, query);
-    const asOf = parseTypedQuery(query).as_of;
     const words = hitWords(live.hits);
     const hits = live.hits
       .map((hit, index) =>
-        noteCommand(hit, words[index] ?? { words: '', whole: false }, asOf, index),
+        noteCommand(hit, words[index] ?? { words: '', whole: false }, asOf, day, index),
       )
       .filter((command): command is Command => command !== null);
     // One row for a failed search: the server's message, and its code. While the
@@ -231,7 +231,19 @@ function PaletteDialog({
       ...errorRow,
       ...ranked.filter((r) => r.score < WHOLE_MATCH).map((r) => r.command),
     ];
-  }, [commands, commandsFor, live.error, live.hits, live.retry, live.total, paused, query, recent]);
+  }, [
+    asOf,
+    commands,
+    commandsFor,
+    day,
+    live.error,
+    live.hits,
+    live.retry,
+    live.total,
+    paused,
+    query,
+    recent,
+  ]);
   const found = results.findIndex((row) => row.id === activeId);
   const selected = found >= 0 ? found : 0;
 

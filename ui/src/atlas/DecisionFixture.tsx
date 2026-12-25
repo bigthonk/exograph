@@ -46,6 +46,8 @@ function observation(
   };
 }
 const anchor = 'code://example.test/product/launch.ts#schedule@' + 'a'.repeat(40);
+/** After the correction of the story: it does not follow the reader's clock. */
+const STORY_DAY = '2026-12-16';
 const lines = [
   observation('- [decision] The launch is Thursday. #stated src:[[Launch plan]]', {
     loc: old,
@@ -299,6 +301,7 @@ export default function DecisionFixture({ entry }: { entry: 'map' | 'list' }) {
               lines={lines}
               relations={scene.edges}
               asOf={null}
+              lineDay={STORY_DAY}
               sample={{ sources, source, onSource: (path) => choose(selection, path) }}
               onOverview={close}
             />
