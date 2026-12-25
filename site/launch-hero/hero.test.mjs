@@ -138,7 +138,7 @@ for (const javaScriptEnabled of [true, false]) {
     await follow('Exograph');
     await follow('Install Exograph');
     await expect(page.locator('#install h2')).toBeInViewport();
-    await expect(page.locator('#install h2 + .lead')).toContainText('For Atlas, build the candidate');
+    await expect(page.locator('#install h2 + .lead')).toContainText('Release 0.2.0 needs');
     await follow('Early access');
     await expect(page.locator('#closed')).toBeVisible();
     await expect(page.locator('#email')).toBeDisabled();
