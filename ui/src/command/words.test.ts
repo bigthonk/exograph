@@ -52,6 +52,17 @@ it('gives the words of a line without its tokens, and an anchor in it by its fil
   ]);
 });
 
+it('keeps what only looks like a token until its spaces are drawn as one', () => {
+  expect(
+    words(
+      '- [fact] Keep (by:alice  2026) visible #stated',
+      '- [fact] Keep (by:bob  2026) visible #stated',
+      // As the parser reads it: with one space it is a stamp.
+      '- [fact] Keep (by:bob 2026) visible #stated',
+    ),
+  ).toEqual(['Keep (by:alice 2026) visible', 'Keep (by:bob 2026) visible', 'Keep visible']);
+});
+
 it('gives other text of a note as written but for its anchors, and none for a hit on the note itself', () => {
   const text = (...texts: string[]) => hitWords([{ ...NONE, text: texts }])[0]?.words;
   expect(text('# Orchid #stated')).toBe('# Orchid #stated');
@@ -67,6 +78,14 @@ it('keeps an anchor as written where another hit would read the same without it'
   // A page draws two spaces as one.
   const spaced = ['retry%20policy.rs', 'retry%20%20policy.rs'].map((f) => `Use ${REPO}/${f}${AT}`);
   expect(words(...spaced)).toEqual(spaced);
+  // Nor does it draw one at either end.
+  for (const [plain, odd] of [
+    ['retry.rs', 'retry.rs%20'],
+    ['retry.rs', '%20retry.rs'],
+  ]) {
+    const ends = [plain, odd].map((f) => `${REPO}/${f ?? ''}${AT}`);
+    expect(words(...ends)).toEqual(ends);
+  }
   const all = lines(
     ...[client, server, later, server].map((line) => `- [fact] ${line} #stated`),
     `- [fact] See ${REPO}/server/index.ts#start${AT} #stated`,
@@ -90,15 +109,14 @@ it('asks for a whole row where hits start alike for long, and only there', () =>
     true,
   ]);
   // One that ends where the other goes on, at the limit.
-  expect(whole('Orchids open on Monday', 'Orchids open on Mondays')).toEqual([true, true]);
-  expect(whole('Orchids open on Mond', 'Orchids open on Monday')).toEqual([true, true]);
-  expect(whole('Orchids open on Mon', 'Orchids open on Monday')).toEqual([false, false]);
+  expect(whole('Orchids op', 'Orchids open')).toEqual([true, true]);
+  expect(whole('Orchids o', 'Orchids open')).toEqual([false, false]);
   expect(whole(start, `${start} Monday.`)).toEqual([true, true]);
   // The same throughout, alone, or different early on.
   expect(whole(start, start)).toEqual([false, false]);
   expect(whole(start)).toEqual([false]);
   expect(
-    whole('Orchid fact number 1 about the rota.', 'Orchid fact number 2 about the rota.'),
+    whole('Orchid 1 is about the greenhouse rota.', 'Orchid 2 is about the greenhouse rota.'),
   ).toEqual([false, false]);
   // Eight lines that each differ from the rest in another place.
   const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];

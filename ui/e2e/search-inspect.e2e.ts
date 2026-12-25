@@ -12,16 +12,16 @@ import {
   tempRoot,
   type UiServer,
 } from './support/exograph.ts';
-import { expect, expectAccessible, open, test } from './support/test.ts';
+import { expect, expectAccessible, newContext, open, test } from './support/test.ts';
 import { AI_LINES, DEFECT, HANDBOOK } from './support/vaults.ts';
 
-/** Whether `word` of a row is in sight: drawn, with nothing that cuts it off or lies over it. */
+/** Whether the last `word` of a row is in sight: drawn, with nothing that cuts it off or lies over it. */
 const wordInSight = (row: Locator, word: string) =>
   row.evaluate((node, wanted) => {
     const texts = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
     while (texts.nextNode()) {
       const text = texts.currentNode;
-      const start = text.textContent?.indexOf(wanted) ?? -1;
+      const start = text.textContent?.lastIndexOf(wanted) ?? -1;
       if (start < 0) continue;
       const drawn = { opacityProperty: true, visibilityProperty: true };
       if (!text.parentElement?.checkVisibility(drawn)) return false;
@@ -65,6 +65,7 @@ test.describe('Cmd+K, Search and the Inspector', () => {
 
   test('Cmd+K shows on phones and wide windows the words that tell the lines of a note apart', async ({
     page,
+    playwright,
   }) => {
     const root = tempRoot('palette-words');
     let ui: UiServer | undefined;
@@ -187,6 +188,44 @@ test.describe('Cmd+K, Search and the Inspector', () => {
           await page.keyboard.press('PageDown');
         expect(await wordInSight(row, side), side).toBe(true);
         await expect(row).toHaveAttribute('aria-selected', 'true');
+      }
+
+      // Enlarged text, in words that each take a line: they differ on the fourth.
+      const wide = ['WWWWWWWWWWWW', 'MWWWWWWWWWWW'];
+      await write({
+        note: 'wide.md',
+        title: 'Signs',
+        observations: wide.map((last) => ({
+          ...stated,
+          category: 'fact',
+          text: `WW WWWWWWWWWWWW WW ${last}`,
+        })),
+      });
+      const enlarged = await playwright.chromium.launch({
+        args: ['--blink-settings=minimumFontSize=18'],
+      });
+      try {
+        const context = await newContext(enlarged, { viewport: { width: 360, height: 640 } });
+        const large = await context.newPage();
+        const signs = large
+          .getByRole('listbox', { name: 'Commands' })
+          .getByRole('option')
+          .filter({ hasText: 'WW WWWWWWWWWWWW WW' });
+        await expect(async () => {
+          await open(large, ui as UiServer, '/atlas');
+          await large.keyboard.press('ControlOrMeta+k');
+          await large.keyboard.type('WWWWWWWWWWWW');
+          await expect(signs).toHaveCount(2, { timeout: 3_000 });
+        }).toPass({ timeout: 30_000 });
+        for (const last of wide) {
+          const row = signs.filter(
+            last.startsWith('M') ? { hasText: last } : { hasNotText: 'MWWW' },
+          );
+          await row.scrollIntoViewIfNeeded();
+          expect(await wordInSight(row, last), last).toBe(true);
+        }
+      } finally {
+        await enlarged.close();
       }
     } finally {
       await agent?.stop();

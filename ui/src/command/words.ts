@@ -11,9 +11,10 @@ export interface HitWords {
   whole: boolean;
 }
 
-/** A phone's row has room for this many of the widest characters and a word after them within
- * its three lines, however they wrap: hits that differ sooner do so in sight. */
-const ALIKE = 20;
+/** Hits that differ sooner do so by the second line of a row, however their words wrap, as long
+ * as a line has room for this many characters: of the widest ones too, on a phone with its text
+ * enlarged. */
+const ALIKE = 10;
 
 /**
  * The words of each hit, so that rows whose words differ do not look the same: a line
@@ -33,21 +34,24 @@ export function hitWords(hits: readonly Hit[]): HitWords[] {
 }
 
 function plainWords(hit: Hit): string {
-  // Spaces as a page draws them.
-  const raw = (hit.text?.[0] ?? '').replace(/\s+/g, ' ').trim();
-  return hit.line ? lineBody(raw) || raw : raw;
+  const raw = hit.text?.[0] ?? '';
+  // Read as written: two spaces keep `(by:alice  2026)` from being a stamp.
+  return asDrawn((hit.line && lineBody(raw)) || raw);
+}
+
+/** With its white space as a page draws it, so that texts that look the same are the same. */
+function asDrawn(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 function shortAnchors(text: string): string {
-  return textParts(text)
-    .map((part) => {
-      const at = part.kind === 'anchor' ? describeAnchor(part.text) : undefined;
-      if (!at) return part.text;
-      const file = at.place.split('/').pop() ?? at.place;
-      return at.fragment ? `${file}#${at.fragment}` : file;
-    })
-    .join('')
-    .replace(/\s+/g, ' ');
+  const parts = textParts(text).map((part) => {
+    const at = part.kind === 'anchor' ? describeAnchor(part.text) : undefined;
+    if (!at) return part.text;
+    const file = at.place.split('/').pop() ?? at.place;
+    return at.fragment ? `${file}#${at.fragment}` : file;
+  });
+  return asDrawn(parts.join(''));
 }
 
 /** Whether two different texts have their first `ALIKE` characters in common. */

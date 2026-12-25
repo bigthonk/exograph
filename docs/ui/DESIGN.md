@@ -542,7 +542,7 @@ Typed query:
   (as written if it holds nothing else), and a `code://` anchor by its file and
   symbol or lines, unless two hits would then read alike. They take at most
   three lines (two from 640px up), but a hit that starts like a different one for
-  20 characters is shown whole, so that they can be told apart. Below the words
+  10 characters is shown whole, so that they can be told apart. Below the words
   stand the superseded mark if the line was replaced, the title, the vault and,
   when the hit is a line, author kind and provenance. A hit on the note itself
   shows its title, then the vault.
