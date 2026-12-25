@@ -6,6 +6,8 @@ import '../activity/ActivityPage';
 import '../atlas/AtlasPage';
 import '../atlas/DecisionFixture';
 import '../briefing/BriefingPage';
+import '../briefing/DailyDiscovery';
+import '../briefing/private-review/PrivateReview';
 import '../compose/QuickCapture';
 import '../inspector/InspectorPage';
 import '../review/ReviewPage';

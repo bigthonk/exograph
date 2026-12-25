@@ -24,5 +24,5 @@ answers were captured from a real server (`fixture/capture.py` beside the root).
 Before: on `c2983713e` the briefing lists the new sailing and not the line on low water. The
 first test of `example/Example.test.tsx` pins that. After: the second test finds that line in
 the panel, with the 644 days between the two and the survey they share. `connection.test.ts`
-and `DiscoverPanel.test.tsx` cover the second question, `followups.test.ts` the third. No page
-mounts the panel yet; that is #702.
+and `DiscoverPanel.test.tsx` cover the second question, `followups.test.ts` the third. The
+briefing mounts the panel (briefing-6 in `briefing/README.md`).

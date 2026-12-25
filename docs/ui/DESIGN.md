@@ -94,7 +94,8 @@ Query strings are part of the view and are restored by Back:
 - `/activity?session=<id>&event=<seq>`
 - `/review?kind=defect|drift|inference`
 - `/setup?os=<platform>&client=<client>` restores the picker. Check the registration again before testing.
-- `/briefing?vault=<id>&folder=<path>&since=<YYYY-MM-DD>`. With no `vault` it opens the project it showed last.
+- `/briefing?vault=<id>&folder=<path>&since=<YYYY-MM-DD>&show=discover|review`. With no `vault` it opens the project it showed last.
+  `show` is the optional part that is open (section 8.9).
 
 The Atlas replaces an incoming `/atlas#bookmark=<id>` or hosted
 `/atlas#view=1&…` fragment with the resolved Atlas address (section 8.1).
@@ -1641,8 +1642,26 @@ though made before it, is listed as late and not counted.
   watching, leaving in the middle and a reload do not. An incomplete reading
   cannot be marked as seen.
 
-Under it is a place for an optional discovery card (`DiscoveryCard`), empty
-until one is mounted.
+**Look further back.** Under the recap, once a project is chosen, two buttons
+open one optional part each, over that project. Neither opens by itself, and the
+replay stays the page's one primary button. The open part is in the address
+(`show`), so Back from the Atlas or the Inspector finds it open. To open or
+close one is no step of Back.
+
+- "Rediscover something older" shows at most one older line a day, with the
+  reason it may matter now, and the follow-ups, themes and gaps behind a button
+  of their own. On a day without such a line there is one sentence and no card.
+- "Review a week or a year" is the private recap of a period: decisions, and
+  lines that replaced another, each with every line behind it. Decisions and
+  replacements are taken from `#stated` lines on the day they were written down.
+  An open objection stays with the claim it speaks against. A public picture is
+  made only when asked, holds none of the recap's words, and is seen before it can be saved.
+
+Both have the page's viewer, project and day, which is the reader's day and moves
+on at midnight. What the person leaves out of the older lines (a note, a folder,
+a topic) is left out of the review and of the picture too. The review says that
+not all is covered then. Neither writes to a vault. When the vault is no longer
+readable, both leave the page with the project.
 
 **The project.** What needs attention in one project since the person's last
 visit. A project is a vault or one folder of it.
@@ -1707,8 +1726,15 @@ the day of the last visit and the last item opened are kept in the browser's
 paths, line ids and days. No note text and no token is stored. The last recap
 marked as seen is an entry of its own, `exograph.recap:` and the viewer: its
 time, the readable vaults, and the note paths, links and recent write ids that
-the next one is compared with. The page says what it keeps and has a button that
-removes it.
+the next one is compared with.
+
+The optional parts keep entries of their own, for each person too:
+`exograph.briefing.rediscovery:…` (which older lines were offered, on which day,
+and what was snoozed, dismissed or left out, as references),
+`exograph.briefing.themes` (topics and gaps that were left out or dismissed: a
+topic is one or two words of the notes, the only words that are stored) and
+`exograph.milestones` (the highest milestone of each kind that was shown). The
+page says what it keeps and has a button that removes it all.
 
 The visit day moves on once Changes was read whole. After a reading that was
 short of changes, or that failed, the start of its window is kept, and no later

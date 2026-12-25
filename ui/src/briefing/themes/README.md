@@ -2,7 +2,7 @@
 
 What does a project keep coming back to, and where is its evidence thin for what it asks?
 `ThemesPanel` shows both over one reading of a project. It calls no server and writes to no
-vault. It is not mounted yet: a separate task adds it to the briefing (#699).
+vault. The briefing shows it in the [discovery panel](../discover/README.md).
 
 ## Use it
 

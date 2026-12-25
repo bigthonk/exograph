@@ -6,7 +6,8 @@ matters today, when it is from and what it cites. On a day without a good one it
 nothing.
 
 It only reads (`read` and `links` of single lines, `graph` for titles), after the briefing
-has read the project. The card is not mounted by any page yet: #699 and #702 do that.
+has read the project. The briefing shows the card in the
+[discovery panel](../discover/README.md).
 
 ## Use it
 

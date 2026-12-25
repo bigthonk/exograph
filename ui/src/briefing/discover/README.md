@@ -7,7 +7,8 @@ line (`../followups`), and themes and gaps (`../themes`). It shows at most one o
 day. The rest stands behind a button and is worked out when a person opens it.
 
 It only reads: `session`, `graph`, `links` and `read`, as the person who is signed in. Nothing it
-suggests is saved in a vault. No page mounts it yet: #702 does that.
+suggests is saved in a vault. The briefing
+mounts it behind a button (`../DailyDiscovery.tsx`).
 
 ## Use it
 

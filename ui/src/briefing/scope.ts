@@ -1,10 +1,11 @@
 // The briefing's part of the address, and what it means by a project:
-// /briefing?vault=<id>&folder=<path>&since=<day>
+// /briefing?vault=<id>&folder=<path>&since=<day>&show=<part>
 //
 // A project is a vault, or one folder of it: the two things `GET /api/graph` can list
 // and the Atlas can open. No tool or route knows a project by another name, so the
 // briefing claims none. `since` is the first day of the window it reports on; absent, the
-// day of the last visit this browser remembers, else yesterday (memory.ts).
+// day of the last visit this browser remembers, else yesterday (memory.ts). `show` is the
+// optional part that is open (LookBack.tsx), so that Back from the map opens it again.
 
 /** What the briefing reports on. `folder` null means the whole vault. */
 export interface Scope {
@@ -12,11 +13,17 @@ export interface Scope {
   folder: string | null;
 }
 
+/** The optional parts under the recap, by their name in the address. */
+const PARTS = ['discover', 'review'] as const;
+export type Part = (typeof PARTS)[number];
+
 export interface BriefingLocation {
   vault: string | null;
   folder: string | null;
   /** As written in the address: it may be no day at all. */
   since: string | null;
+  /** The optional part that is open; null when none is. */
+  show: Part | null;
 }
 
 export function readBriefingLocation(params: URLSearchParams): BriefingLocation {
@@ -26,7 +33,13 @@ export function readBriefingLocation(params: URLSearchParams): BriefingLocation 
   };
   // A folder is a clean relative path, as the server asks: no slash at either end.
   const folder = get('folder')?.replace(/^\/+|\/+$/g, '') ?? null;
-  return { vault: get('vault'), folder: folder === '' ? null : folder, since: get('since') };
+  const show = get('show');
+  return {
+    vault: get('vault'),
+    folder: folder === '' ? null : folder,
+    since: get('since'),
+    show: PARTS.find((part) => part === show) ?? null,
+  };
 }
 
 /** The query string of a location, in the order above, without empty parameters. */
@@ -35,13 +48,18 @@ export function briefingSearch(location: BriefingLocation): string {
   if (location.vault !== null) params.set('vault', location.vault);
   if (location.vault !== null && location.folder !== null) params.set('folder', location.folder);
   if (location.since !== null) params.set('since', location.since);
+  if (location.show !== null) params.set('show', location.show);
   const text = params.toString();
   return text ? `?${text}` : '';
 }
 
 /** The briefing's address for a project. */
-export function briefingHref(scope: Scope, since: string | null = null): string {
-  return `/briefing${briefingSearch({ ...scope, since })}`;
+export function briefingHref(
+  { vault, folder }: Scope,
+  since: string | null = null,
+  show: Part | null = null,
+): string {
+  return `/briefing${briefingSearch({ vault, folder, since, show })}`;
 }
 
 /** Whether a note of the scope's vault is in the scope: at or below its folder. */

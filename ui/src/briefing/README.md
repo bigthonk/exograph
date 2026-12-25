@@ -27,11 +27,43 @@ item is done where the item leads, in the Inspector or the Review inbox.
 showed last, or asks which. `home.test.tsx` runs the whole app with it, and
 `baseline.test.tsx` opens the Atlas by its own address.
 
-`BriefingPage` takes an optional `discovery` card, shown under the recap once a project is
-chosen (`DiscoveryCard` in `../recap/morning/slot.ts`). Nothing is mounted there yet (#702).
+A link to a briefing is `briefingHref(scope, since, show)` from `scope.ts`:
+`/briefing?vault=<id>&folder=<path>&since=<YYYY-MM-DD>&show=<part>`.
 
-A link to a briefing is `briefingHref(scope, since)` from `scope.ts`:
-`/briefing?vault=<id>&folder=<path>&since=<YYYY-MM-DD>`.
+## Look further back
+
+Under the recap, once a project is chosen, `LookBack.tsx` has a button for each of two
+optional parts (#702). One is open at a time, and `show` in the address says which.
+
+- `show=discover`: `DailyDiscovery.tsx` puts the [discovery panel](discover/README.md) on the
+  page. `<BriefingPage discovery={Card} />` puts another card there, which gets
+  `DiscoveryProps` of `../recap/morning/slot.ts`.
+- `show=review`: `private-review/PrivateReview.tsx` puts the
+  [private recap](../recap/review/README.md) on the page. `private-review/input.ts` works its
+  input out from the reading the page already has.
+
+Both get the page's session, project and reading, and take the day from `useLocalDay`, so
+midnight moves them together. The review is held to what the person left out of the older
+lines: notes and folders, and each excluded topic. A topic also counts as its word here, because
+the milestones and the public picture know no topics. That leaves out every line that holds its
+letters, which is more than the cards do.
+
+What the review is told, and what it is not:
+
+- A **decision** is a `#stated` `[decision]` line that holds today or starts later. A
+  **changed view** is a `#stated` line in force that replaced another line, with both as its
+  sources. A line that answers a question has changed no view. Each stands on the day it was
+  written down. One that is about a time 30 days or more before that counts as an import.
+- The review shows one highlight of each kind. First come lines that others endorse, then
+  lines that cite something, then the newest.
+- Open objections go with a claim. A claim is not shown when a line behind it, or against it,
+  was not read or was left out.
+  For a folder, an objection in another folder is not among what was read, as in the groups
+  below.
+- Coverage is complete only when the project was read whole, nothing was left out or links
+  to what was, and every line that could be a claim has a day.
+- Connections and collaboration are not told: the page's reading holds no links between notes
+  and no record of which agent wrote. The milestones say of these that they were not looked at.
 
 ## Two times, kept apart
 
