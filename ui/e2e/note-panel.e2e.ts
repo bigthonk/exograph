@@ -1,6 +1,7 @@
 // The panel of the selected note says first what the note says (issue 827): its current
 // sentence is in sight with nothing scrolled, also when the panel opens by itself on the
 // note an assistant has just saved, and what was replaced comes after what replaced it.
+// Choosing a line brings the start of its evidence into sight as well (issue 834).
 
 import type { Locator, Page } from '@playwright/test';
 
@@ -22,10 +23,12 @@ const FRIDAY = 'Kestrel launches on Friday 2027-06-04.';
 /** The index looks at the files every few seconds, and the page reads for 15 after a write. */
 const SHOWN = { timeout: 30_000 };
 
-/** The windows of issue 827. */
+/** The windows of issues 827 and 834. */
 const WINDOWS = [
   [1920, 1080],
+  [1600, 900],
   [1440, 900],
+  [1536, 864],
   [1366, 768],
   [1280, 720],
   [390, 844],
@@ -43,9 +46,11 @@ async function calls<T>(agent: StdioAgent, tool: string, args: object): Promise<
   return (message as { result: { structuredContent: T } }).result.structuredContent;
 }
 
-const beside = (page: Page) => page.getByRole('complementary', { name: 'Kestrel' });
-const options = (page: Page) =>
-  beside(page).getByRole('listbox', { name: 'Lines of Kestrel' }).getByRole('option');
+const beside = (page: Page, title = 'Kestrel') => page.getByRole('complementary', { name: title });
+const options = (page: Page, title = 'Kestrel') =>
+  beside(page, title)
+    .getByRole('listbox', { name: `Lines of ${title}` })
+    .getByRole('option');
 
 /** Whether all of the words are in sight: in the window, with nothing over them or cutting them. */
 const inSight = (words: Locator) =>
@@ -140,6 +145,78 @@ test.describe('the panel of a note on the Atlas', () => {
           await expect(counts).toBeInViewport();
         });
       }
+    } finally {
+      await agent?.stop();
+      await ui?.stop();
+      removeRoot(root);
+    }
+  });
+
+  test('choosing a line brings into sight from when it holds and when it was written', async ({
+    page,
+  }) => {
+    const root = tempRoot('note-line');
+    let ui: UiServer | undefined;
+    let agent: StdioAgent | undefined;
+    try {
+      run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+      agent = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+      const facts = Array.from({ length: 12 }, (_, i) => ({
+        ...STATED,
+        category: 'fact',
+        text: `Part ${String(i + 1)} of the cargo is on board.`,
+      }));
+      // A short note, and one whose list is longer than its box.
+      const notes = [
+        ['Kestrel', 'kestrel.md', []],
+        ['Osprey', 'osprey.md', facts],
+      ] as const;
+      for (const [title, note, more] of notes)
+        await calls(agent, 'note_append', {
+          vault: AT.vault,
+          note,
+          title,
+          observations: [
+            { ...STATED, category: 'decision', text: THURSDAY },
+            ...more,
+            { ...STATED, category: 'decision', text: FRIDAY },
+          ],
+        });
+      ui = await startUi(root, 'person:alice');
+
+      for (const [width, height] of WINDOWS)
+        for (const [title, note, more] of notes)
+          await test.step(`${note} at ${String(width)}x${String(height)}`, async () => {
+            await page.setViewportSize({ width, height });
+            if (ui) await open(page, ui, `/atlas?vault=person%2Falice&folder=%2F&note=${note}`);
+            await expect(options(page, title)).toHaveCount(more.length + 2, SHOWN);
+            const hint = beside(page, title).getByText('Select a line to see its evidence');
+            await expect(hint).toBeVisible();
+            const card = beside(page, title).getByRole('region', { name: 'Decision focus' });
+            const row = (words: string) => options(page, title).filter({ hasText: words });
+            const startsInSight = async (words: string) => {
+              await expect(row(words)).toHaveAttribute('aria-selected', 'true');
+              await expect(hint).toHaveCount(0);
+              await expect(card).toContainText(words);
+              for (const when of [/^From \d{4}-/, /^Written \d{4}-/])
+                await expect.poll(() => inSight(card.getByText(when))).toBe(true);
+              // The chips of the line chosen stay beside them, so it is plain whose they are.
+              const chip = row(words).getByText('stated', { exact: true });
+              await expect.poll(() => inSight(chip)).toBe(true);
+            };
+            await row(FRIDAY).click();
+            await startsInSight(FRIDAY);
+            if (more.length === 0) {
+              // The other row, now that a line is selected.
+              await row(THURSDAY).click();
+              await startsInSight(THURSDAY);
+            } else {
+              // In the long note that row was far down until the list shrank. The page also
+              // opens at it.
+              await page.reload();
+              await startsInSight(FRIDAY);
+            }
+          });
     } finally {
       await agent?.stop();
       await ui?.stop();
