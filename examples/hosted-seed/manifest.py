@@ -151,7 +151,7 @@ def check(value):
                     ("sources", "unsourced", "effective_from", "effective_to"))
             for name, member in line.items():
                 need(isinstance(member, list if name == "sources" else str), "a line's " + name)
-            for source in line.get("sources", [{"title": ""}]):
+            for source in line.get("sources", ()):
                 members(source, ("title",), ("at",))
                 need(all(isinstance(member, str) for member in source.values()), "a source")
             need("sources" not in line or 0 < len(line["sources"]) <= MAX_SOURCES, "how many sources a line has")

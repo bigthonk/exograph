@@ -632,6 +632,17 @@ class Applying(unittest.TestCase):
             self.assertIn("0 to write, 130 there already", said)
         self.assertEqual(self.truth(), before)
 
+    def test_a_note_that_fits_no_answer_is_read_in_parts(self):
+        filler = "".join("%d %s\n" % (n, "x" * 1500) for n in range(300))
+        self.shared.put("decisions/region.md", self.shared.text("decisions/region.md") + "\n## More\n\n" + filler)
+        self.assertTrue(self.shared.session().ask("read", vault=TEAM, note="decisions/region.md", max_lines=apply.PAGE)[1].get("cut"))
+        value = self.value(2, "decisions/region.md")
+        for wanted in ("2 to write, 0 there already", "0 to write, 2 there already"):
+            code, said = self.apply(value)
+            self.assertEqual(code, 0, said)
+            self.assertIn(wanted, said)
+        self.assertEqual(self.lines(value), [1, 1])
+
     def test_every_form_of_a_line_is_found_again(self):
         source = [{"title": REVIEW}, {"title": REVIEW, "at": "m12"}, {"title": REVIEW, "at": "p.4"}, {"title": REVIEW, "at": "2026-11-12"}]
         forms = [dict(effective_from="2026"), dict(effective_from="2026-01", effective_to="2026-03-04"), dict(date="2025"), dict(date="2025-07"),
@@ -697,6 +708,28 @@ class Applying(unittest.TestCase):
         self.assertEqual(code, 1, said)
         self.assertIn("is not in it as it was sent", said)
         self.assertEqual(self.shared.text(value["notes"][0]["note"]).count("Changed on its way"), 1)
+
+    def test_a_note_that_changes_while_it_is_read(self):
+        pages = []
+
+        def read(changes):
+            """`Hosted.read` of a note of two pages that changes between them so many times."""
+            hosted, left = apply.Hosted.__new__(apply.Hosted), [changes]
+            hosted.to = {"vault": TEAM}
+            text = ("one\n", "two\n")
+
+            class Client:
+                def tool(self, _, args):
+                    pages.append(args["max_lines"])
+                    second = "lines" in args
+                    left[0] -= second
+                    checksum = "sha256:other" if second and left[0] >= 0 else manifest.digest("".join(text).encode())
+                    return {"loc": {"note": "a.md", "checksum": checksum}, "text": text[second], "truncated": not second, "next": [2, 2]}
+            hosted.client = Client()
+            return hosted.read("a.md")
+        self.assertEqual(read(apply.TRIES)[0], "one\ntwo\n")
+        self.assertRaises(apply.Stopped, read, apply.TRIES + 1)
+        self.assertEqual(set(pages), {apply.PAGE})
 
     def test_what_a_title_already_names(self):
         note = {"note": "decisions/a.md", "title": "A"}
