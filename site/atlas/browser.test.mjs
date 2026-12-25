@@ -59,11 +59,15 @@ async function checkMap(page, count, links) {
     });
     return buttons.filter((button, i) => {
       const a = boxes[i];
-      return a.left < field.left || a.right > field.right ||
+      const target = button.getBoundingClientRect();
+      // Leave space for the shared three-pixel focus outline and its offset.
+      return target.left < field.left + 6 || target.right > field.right - 6 ||
+        target.top < field.top + 6 || target.bottom > field.bottom - 6 ||
+        a.left < field.left || a.right > field.right ||
         a.top < field.top || a.bottom > field.bottom ||
         boxes.slice(i + 1).some(b => b.left < a.right && a.left < b.right &&
           b.top < a.bottom && a.top < b.bottom);
-    }).map(b => b.innerText);
+    }).map(b => b.getAttribute('aria-label'));
   });
   assert.deepEqual(clippedOrOverlapping, []);
 }
@@ -214,7 +218,7 @@ test('focus and replay animate without reduced motion', async t => {
 });
 
 test('step through growth and correction, pause and replay without motion', async t => {
-  const page = await open(t, { reducedMotion: 'reduce' });
+  const page = await open(t, { viewport: { width: 320, height: 720 }, reducedMotion: 'reduce' });
   const button = name => page.getByRole('button', { name, exact: true });
   const detail = page.getByRole('status');
   await page.clock.install();
@@ -238,6 +242,7 @@ test('step through growth and correction, pause and replay without motion', asyn
     for (const id of event.nodeIds) visible.add(id);
     const links = sample.edges.filter(e => visible.has(e.source) && visible.has(e.target));
     await checkMap(page, visible.size, links.length);
+    await expect(page.locator('.current span')).toBeVisible();
     await expect(detail).toContainText(event.summary);
     await expect(page.locator('#steps [aria-current="step"]')).toHaveText(
       ['Plan', 'Maps', 'Access', 'Reports', 'Checklist', 'Screen', 'Correction', 'Handoff', 'Growth'][i]);

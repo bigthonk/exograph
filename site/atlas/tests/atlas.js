@@ -21,13 +21,13 @@ const overview = {
   'note-launch-week': [47, 39], 'note-release-checklist': [65, 41],
   'code-build-pack': [88, 44], 'note-first-screen': [18, 52],
   'note-trail-reports': [44, 54], 'note-offline-maps': [68, 54],
-  'line-pack-before-walk': [89, 58], 'line-one-question': [9, 66],
+  'line-pack-before-walk': [89, 58], 'line-one-question': [10, 66],
   'note-path-list': [27, 67], 'line-newest-report': [47, 69],
   'person-theo': [67, 69], 'line-pack-size': [87, 72],
-  'person-nadia': [9, 80], 'line-name-every-path': [26, 81],
+  'person-nadia': [10, 80], 'line-name-every-path': [26, 81],
   'source-pilot-feedback': [44, 82], 'code-latest-report': [62, 82],
-  'source-field-test': [82, 87], 'source-screen-reader-test': [13, 94],
-  'code-path-list': [32, 94],
+  'source-field-test': [82, 87], 'source-screen-reader-test': [13, 93],
+  'code-path-list': [32, 93],
 };
 const landmarks = {
   'person-alice': 'Alice', 'line-launch-thursday': 'Thursday',
@@ -179,8 +179,10 @@ function render() {
     point.inert = !!selected && id !== selected && !neighbours.includes(id);
     point.setAttribute('aria-hidden', String(point.inert));
     point.setAttribute('aria-pressed', String(id === selected));
-    point.classList.toggle('current', !selected && id === events[step].nodeIds[0]);
-    point.firstChild.textContent = selected || !step ? labels[id] : landmarks[id] ?? '';
+    const current = !selected && id === events[step].nodeIds[0];
+    point.classList.toggle('current', current);
+    const short = landmarks[id] ?? (current ? steps[step].textContent : '');
+    point.firstChild.textContent = selected || !step ? labels[id] : short;
   }
   points['line-launch-thursday'].classList.toggle('old', visible.has('line-launch-friday'));
   world.classList.toggle('compact', !selected && step !== 0);

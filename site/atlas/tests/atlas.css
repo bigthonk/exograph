@@ -395,7 +395,6 @@ main nav a:not(.button) {
 
   #steps {
     padding: 0;
-    order: 1;
     flex-basis: 100%;
   }
 
