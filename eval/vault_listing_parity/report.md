@@ -8,7 +8,7 @@ Written by `run.py`. [README.md](README.md) says how to read it.
 
 |  |  |
 | --- | --- |
-| Source revision | `7ff7484cf4771969339c27f8b7e8dbcb52a6cd62` |
+| Source revision | `7911ed7b918ebacc5227109ed580603fcc60f290` |
 | `rattle/rust` tree | `fe0ec062a838cdea034f5626d8d10cbff905e4ff` |
 | Built with | `cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph`, rustc 1.100.1 (20ddd0171 2026-11-25). Compiler and profile settings in the environment were left out; those of a Cargo config file outside the repository would not show here |
 | Binary | SHA-256 `2708106c760205eb603d53045481e81b72a26037da9f08eb5dd37605a3d05d54`, `--version` says `exograph 0.1.0` |
@@ -24,8 +24,8 @@ Written by `run.py`. [README.md](README.md) says how to read it.
 | Clause of `Gate::notes` | Proved (native) | Public operation (Cargo) | Seen (finite examples) | Gap |
 | --- | --- | --- | --- | --- |
 | unnamed: `HasAt … notes id r` | Every returned id is a row of the snapshot's note table | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 1546 hits in 11 searches | The fixture's files stand for the rows. That the table holds what the files say is outside the proof |
-| unnamed: `r.vault ≡ v` | That row belongs to the vault asked for | `GET /api/graph?vault=V`, every page | held for 1546 notes in 25 listings, and 11 empty listings | None on these examples: a title names its vault, so another vault's note at the same path shows |
-| unnamed: `Visible g v` | The read list admits that vault | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 1546 hits in 11 searches | Only `search` can show it, and it adds matching and ranking of its own. `GET /api/graph` refuses the vault's name with `404` before it asks the gate. In the Cargo code the gate decides when it gives the handle, not again in `notes` |
+| unnamed: `r.vault ≡ v` | That row belongs to the vault asked for | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 1546 hits in 11 searches | `search` names no vault, so it shows only a row of a vault that is not the caller's, and not whether this clause or the next let it out |
+| unnamed: `Visible g v` | The read list admits the vault asked for | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 1546 hits in 11 searches | Only `search` can show it, and it adds matching and ranking of its own. `GET /api/graph` refuses the vault's name with `404` before it asks the gate. In the Cargo code the gate decides when it gives the handle, not again in `notes` |
 | `complete`: which rows | For an admitted vault, the result is exactly the rows of that vault, each once | `GET /api/graph?vault=V`, every page; the counts of `GET /api/graph`; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 11 overviews; 1546 hits in 11 searches | The route splits, groups and pages the list. No clause covers that code |
 | `complete`: their order | The rows are in table order | `GET /api/graph?vault=V`, every page | held for 1546 notes in 25 listings, and 11 empty listings | Seen among the sources, inside a folder of a page, and from page to page. Not seen between two folders of a page, or between a source and a derived note. That table order is path order comes from sealing, not from this clause |
 | `member` | Every row of an admitted vault is somewhere in the result | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | held for 1546 notes in 25 listings, and 11 empty listings; 1546 hits in 11 searches | Follows from `complete`; the same examples show both |
@@ -50,7 +50,7 @@ What the proof takes as given:
 | paged | listings of several pages, cut by count and by size, beside a private one | 2 | 6 | 0 | 5 | 1448 (1448) | 6 | 1448 (1448) | 9 | 0 |
 | bare | a config and no vault on disk | 2 | 5 | 5 | 0 | 0 (0) | 5 | 0 (0) | 2 | 0 |
 
-Some problems fail the run and contradict no clause above, because contract 7.3 or the route's own documentation is what they break: a vault that is wrongly refused, answered or named, a refusal that does not read like that of a vault that never existed, and a page that is cut or over its limits.
+Some problems fail the run and contradict no clause above, because contract 7.3 or the route's own documentation is what they break: a vault that is wrongly refused, answered or named, a refusal that does not read like that of a vault that never existed, a page that is cut or over its limits, and counts in a listing that differ from its notes.
 
 ## Does the checker notice?
 
@@ -72,7 +72,7 @@ Some problems fail the run and contradict no clause above, because contract 7.3 
 | listing | two notes of a page swapped | order | order |
 | listing | two notes of different pages swapped | order | order |
 | listing | a vault the caller may not read, answered with nothing in it | served | served |
-| listing | a vault the caller may not read, listed | hidden, served | hidden, served |
+| listing | a vault the caller may not read, listed | hidden, served, unadmitted | hidden, served, unadmitted |
 | listing | a readable vault refused | missing, refused | missing, refused |
 | search | nothing changed | nothing | nothing |
 | search | an allowed hit dropped | missing | missing |
