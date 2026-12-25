@@ -21,6 +21,7 @@ describe('what evidence is held against', () => {
       gaps: [],
       covered: [],
       unchecked: [],
+      excluded: 0,
       partial: false,
     });
   });
@@ -48,6 +49,13 @@ describe('what evidence is held against', () => {
 
   it('a question copied to another note once', () => {
     expect(verdicts(reading({ A: [ASK], B: [ASK] }))).toHaveLength(1);
+  });
+
+  it('a question that is replaced only after the day shown', () => {
+    const later = '[supersedes] @effective:2026-03-10 It is pump B #stated (by:noor 2026-03-02)';
+    const loaded = reading({ Pumps: [[ASK, { replacedBy: ['Pumps:2'] }], later] });
+    expect(verdicts(loaded, { day: '2026-03-04' })).toEqual([[QUESTION, 'missing']]);
+    expect(verdicts(loaded)).toEqual([]);
   });
 
   it('nothing that has no word to look for', () => {
@@ -145,6 +153,34 @@ describe('missing, stale and thin evidence are told apart', () => {
     ).toContainEqual([QUESTION, 'missing']);
   });
 
+  it('covered: by one line that cites a source and code, of which one part changed', () => {
+    const [name] = ['code://example.test/a/b/c.rs@4f2a9c0d1e5b'];
+    expect(verdicts(ask(answer(1, `${name} src:[[Test 1]]`)))).toEqual([]);
+    const loaded = ask(answer(1, `${name} code://example.test/a/b/d.rs@4f2a9c0d1e5b`));
+    loaded.notes[0]?.lines[1]?.anchors.splice(1, 1, {
+      anchor: 'code://example.test/a/b/d.rs@4f2a9c0d1e5b',
+      line: 2,
+      drift: 'changed',
+      basis: 'blob',
+    });
+    expect(gapsOf(loaded).gaps[0]).toMatchObject({
+      verdict: 'thin',
+      sources: [{ kind: 'code', title: 'example.test/a/b/c.rs' }],
+    });
+  });
+
+  it('lines that point at a copy of the question, or at one with no word to look for', () => {
+    const points = (note: string, n: number, shown = '') =>
+      `[fact] Model B did [[${note}#^${idOf(note, 1)}${shown}]] #stated (by:scout 2026-03-04) src:[[Test ${String(n)}]]`;
+    expect(verdicts(reading({ A: [ASK], B: [ASK, points('B', 1), points('B', 2)] }))).toEqual([]);
+    const who = '[question] Is it Noor? #stated (by:noor 2026-03-01)';
+    expect(verdicts(reading({ A: [who, points('A', 1, '|the question')] }))).toEqual([
+      ['Is it Noor?', 'thin'],
+    ]);
+    const { covered } = gapsOf(reading({ A: [who, points('A', 1), points('A', 2)] }));
+    expect(covered).toHaveLength(1);
+  });
+
   it('a line that points at the question is about it, whatever its words', () => {
     const line = `[fact] Model B did [[Pumps#^${idOf('Pumps', 1)}]] #stated (by:scout 2026-03-04) src:[[Test 4]]`;
     expect(verdicts(ask(line))).toEqual([[QUESTION, 'thin']]);
@@ -179,7 +215,7 @@ describe('an incomplete vault', () => {
 
 describe('what a person and the view leave out', () => {
   it('an expectation that holds an excluded topic', () => {
-    expect(verdicts(ask(), { excluded: ['salty water'] })).toEqual([]);
+    expect(gapsOf(ask(), { excluded: ['salty water'] })).toMatchObject({ gaps: [], excluded: 1 });
   });
 
   it('the words of a line that holds one, and still counts the line', () => {

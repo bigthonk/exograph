@@ -27,7 +27,7 @@ export const MAX_KEPT = 200;
 export interface Choices {
   /** Topics never to offer, each as the notes wrote it when it was excluded. */
   excluded: ReadonlyArray<readonly [key: string, label: string]>;
-  /** Dismissed themes, each with the last day it was on. */
+  /** Dismissed themes, each with the day of its newest line then. */
   themes: ReadonlyArray<readonly [key: string, last: string]>;
   /** Dismissed gaps, each with the verdict it had. */
   gaps: ReadonlyArray<readonly [key: string, verdict: Verdict]>;
@@ -55,8 +55,8 @@ export function includeTopic(choices: Choices, key: string): Choices {
   return { ...choices, excluded: without(choices.excluded, key) };
 }
 
-export function dismissTheme(choices: Choices, theme: Pick<Theme, 'key' | 'last'>): Choices {
-  return { ...choices, themes: withPair(choices.themes, theme.key, theme.last) };
+export function dismissTheme(choices: Choices, theme: Pick<Theme, 'key' | 'latest'>): Choices {
+  return { ...choices, themes: withPair(choices.themes, theme.key, theme.latest) };
 }
 
 /** Offers a theme again, whichever of its names it was dismissed under. */
@@ -84,7 +84,7 @@ export function restoreGap(choices: Choices, key: string): Choices {
  */
 export function isThemeDismissed(choices: Choices, theme: Theme): boolean {
   const keys = keysOf(theme);
-  return choices.themes.some(([key, last]) => keys.has(key) && theme.last <= last);
+  return choices.themes.some(([key, last]) => keys.has(key) && theme.latest <= last);
 }
 
 export function isGapDismissed(choices: Choices, gap: EvidenceGap): boolean {
@@ -158,7 +158,10 @@ function textOf(stored: Stored): string {
   return JSON.stringify({ v: 1, callers });
 }
 
-/** What storage refused to keep: it holds for as long as the page. */
+/**
+ * What storage refused to keep: it holds for as long as the page, or until another tab
+ * writes. What is stored then is newer, and may be that a person asked to forget.
+ */
 let refused: string | undefined;
 let read: { text: string | null; stored: Stored } = { text: null, stored: new Map() };
 const listeners = new Set<() => void>();
@@ -188,11 +191,16 @@ function write(stored: Stored): void {
 }
 
 function subscribe(listener: () => void): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== STORAGE_KEY) return;
+    refused = undefined;
+    listener();
+  };
   listeners.add(listener);
-  window.addEventListener('storage', listener);
+  window.addEventListener('storage', onStorage);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener('storage', listener);
+    window.removeEventListener('storage', onStorage);
   };
 }
 

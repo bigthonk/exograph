@@ -65,6 +65,8 @@ export interface Theme {
   days: number;
   first: string;
   last: string;
+  /** The day of its newest line, which can be from a source it was on before. */
+  latest: string;
   /** Newest first. Each is a separate source, so their number is the number of sources. */
   occasions: Occasion[];
   /** Lines counted, and lines that only repeat one of those. */
@@ -145,10 +147,7 @@ function clustersOf(entries: readonly Entry[]): Cluster[] {
   );
   const order = [...entries].sort(
     (a, b) =>
-      Number(a.day === undefined) - Number(b.day === undefined) ||
-      (rank.get(a) ?? 0) - (rank.get(b) ?? 0) ||
-      compare(a.day ?? '', b.day ?? '') ||
-      byPlace(a, b),
+      (rank.get(a) ?? 0) - (rank.get(b) ?? 0) || compare(a.day ?? '', b.day ?? '') || byPlace(a, b),
   );
   // Two lines alike share one of their rarest words, so only lines found under those are
   // compared: `rarest` keeps as many as two sets this alike cannot both leave out.
@@ -244,7 +243,9 @@ interface Candidate {
 export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions): Themes {
   const all = entriesOf(loaded, day).filter((entry) => entry.words.length > 0);
   const entries = all.filter((entry) => !holds(entry, excluded));
-  const clusters = clustersOf(entries);
+  // A line without a day is on no day, and has no say in what is common either.
+  const dated = entries.filter((entry) => entry.day !== undefined);
+  const clusters = clustersOf(dated);
 
   const people = peopleIn(all, loaded.scope);
   const project = projectWords(loaded.scope);
@@ -283,23 +284,22 @@ export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions)
       compare(a.key, b.key),
   );
 
-  // From the top, a topic whose lines are mostly told already is not another topic: it is
-  // named with the one that holds most of them.
+  // From the top, a topic with most of its lines in one theme already is not another
+  // topic: it is named with that one.
   const taken: Array<{ candidate: Candidate; also: Candidate[] }> = [];
   // Each line told, with the themes that tell it.
   const told = new Map<Cluster, Array<(typeof taken)[number]>>();
   for (const candidate of candidates) {
-    const shared = candidate.clusters.filter((cluster) => told.has(cluster));
-    if (shared.length * 2 > candidate.clusters.length) {
-      const counts = new Map<(typeof taken)[number], number>();
-      for (const theme of shared.flatMap((cluster) => told.get(cluster) ?? [])) {
-        counts.set(theme, (counts.get(theme) ?? 0) + 1);
-      }
-      // Of as many, the one listed first.
-      const [closest] = [...counts].sort(
-        ([a, x], [b, y]) => y - x || taken.indexOf(a) - taken.indexOf(b),
-      );
-      closest?.[0].also.push(candidate);
+    const counts = new Map<(typeof taken)[number], number>();
+    for (const theme of candidate.clusters.flatMap((cluster) => told.get(cluster) ?? [])) {
+      counts.set(theme, (counts.get(theme) ?? 0) + 1);
+    }
+    // Of as many, the one listed first.
+    const [closest] = [...counts].sort(
+      ([a, x], [b, y]) => y - x || taken.indexOf(a) - taken.indexOf(b),
+    );
+    if (closest && closest[1] * 2 > candidate.clusters.length) {
+      closest[0].also.push(candidate);
       continue;
     }
     const theme = { candidate, also: [] };
@@ -309,7 +309,6 @@ export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions)
     }
   }
 
-  const dated = entries.flatMap((entry) => entry.day ?? []);
   return {
     themes: taken.map(({ candidate, also }) => {
       const { key, clusters: held, days } = candidate;
@@ -322,6 +321,7 @@ export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions)
         days,
         first: occasions[occasions.length - 1]?.day ?? '',
         last: occasions[0]?.day ?? '',
+        latest: held[held.length - 1]?.entry.day ?? '',
         occasions,
         lines: held.length,
         repeats: held.reduce((sum, cluster) => sum + cluster.members.length - 1, 0),
@@ -342,7 +342,7 @@ export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions)
     common: common.sort(compare),
     lines: entries.length,
     undated: entries.length - dated.length,
-    days: new Set(dated).size,
+    days: new Set(dated.map((entry) => entry.day)).size,
     excluded: all.length - entries.length,
   };
 }

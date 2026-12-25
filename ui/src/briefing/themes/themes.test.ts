@@ -99,6 +99,38 @@ describe('what does not make a theme', () => {
     expect(keys(reading({ Pump: person }))).toEqual(['pump']);
   });
 
+  it('an agent that gives a person’s word for it, always from the same place', () => {
+    const lines = [
+      'The pump runs hot at night',
+      'Pump filter looks clogged',
+      'Somebody oiled the pump',
+    ];
+    const fiat = (where: (i: number) => string) =>
+      reading({
+        Pump: lines.map(
+          (text, i) =>
+            `[fact] ${text} #stated (by:scout 2026-03-0${String(i + 1)}) (unsourced - owner fiat, ${where(i)})`,
+        ),
+      });
+    expect(keys(fiat(() => 'a call'))).toEqual([]);
+    expect(keys(fiat((i) => `call ${String(i)}`))).toEqual(['pump']);
+  });
+
+  it('lines that name no writer: they are one source, and are not called an agent’s', () => {
+    const lines = ['The pump runs hot', 'Pump filter looks clogged', 'Somebody oiled the pump'].map(
+      (text, i) => `[fact] ${text} #stated (2026-03-0${String(i + 1)})`,
+    );
+    expect(keys(reading({ Pump: lines }))).toEqual([]);
+    const [theme] = themesOf(
+      reading({ Pump: [...lines, said('Pump seal', 4), said('Pump house', 5)] }),
+    ).themes;
+    expect(theme?.occasions.map(({ origin }) => origin.kind)).toEqual([
+      'source',
+      'source',
+      'unnamed',
+    ]);
+  });
+
   it('one source cited for a week, in several notes', () => {
     const lines = [
       'Pump is loud',
@@ -178,6 +210,25 @@ describe('what does not make a theme', () => {
     expect(found.themes).toEqual([]);
     expect(found.undated).toBe(2);
   });
+
+  it('and such a line does not make a word common either', () => {
+    const vowels = 'aeiou';
+    const odd = (i: number) => `gr${vowels[i % 5] ?? ''}b${vowels[Math.floor(i / 5)] ?? ''}k`;
+    const found = themesOf(
+      reading({
+        A: [
+          said('Frost took the plums', 1),
+          said('Heaters stand ready against frost', 2),
+          said('Nobody saw the frost coming', 3),
+          ...Array.from(
+            { length: 24 },
+            (_, i) => `[fact] ${odd(i)} ${i % 2 ? 'frost' : 'rain'} #stated`,
+          ),
+        ],
+      }),
+    );
+    expect(found).toMatchObject({ common: [], undated: 24, themes: [{ key: 'frost', lines: 3 }] });
+  });
 });
 
 describe('a sparse project', () => {
@@ -238,6 +289,24 @@ describe('grouping', () => {
         }),
       ).sort(),
     ).toEqual(['frost', 'pump']);
+  });
+
+  it('keeps a theme apart that shares one line with each of two others', () => {
+    const found = themesOf(
+      reading({
+        A: [
+          said('Frost damages water pipes', 1),
+          said('Protect seedlings from frost', 2),
+          said('Overnight frost forecast', 3),
+          said('Pump moves water', 4),
+          said('Replace pump seal', 5),
+          said('Pump motor overheats', 6),
+          said('Water rates increased', 7),
+        ],
+      }),
+    ).themes;
+    expect(found.map((theme) => theme.key).sort()).toEqual(['frost', 'pump', 'water']);
+    expect(found.flatMap((theme) => theme.also)).toEqual([]);
   });
 
   it('counts an agent’s echo as the meeting it repeats, though it came first', () => {

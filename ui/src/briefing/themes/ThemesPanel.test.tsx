@@ -173,6 +173,15 @@ describe('the controls, by keyboard', () => {
     expect(card('frost')).toBeVisible();
   });
 
+  it('says that an item is left out by an excluded topic, not that nothing was asked', async () => {
+    const user = userEvent.setup();
+    const checklists = [{ name: 'Season', items: [{ id: '1', text: 'Frost protection' }] }];
+    show({ loaded: reading(SESSIONS), checklists });
+    await user.click(screen.getByRole('button', { name: 'Exclude this topic: frost' }));
+    expect(screen.getByText(/1 goal, question or item left out/)).toBeVisible();
+    expect(screen.queryByText(/no checklist was given/)).toBeNull();
+  });
+
   it('dismisses one gap and leaves the other', async () => {
     const user = userEvent.setup();
     show();

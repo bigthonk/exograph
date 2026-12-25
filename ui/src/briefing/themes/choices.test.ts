@@ -1,3 +1,4 @@
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -15,6 +16,7 @@ import {
   parseChoices,
   restoreTheme,
   updateChoices,
+  useChoices,
 } from './choices';
 import { findGaps } from './gaps';
 import { DAY, SESSIONS, VAULT, reading } from './testing';
@@ -37,8 +39,18 @@ describe('dismissing', () => {
   it('hides a theme until a line from a later day has it', () => {
     const choices = dismissTheme(NO_CHOICES, frost);
     expect(isThemeDismissed(choices, frost)).toBe(true);
-    expect(isThemeDismissed(choices, { ...frost, last: '2026-03-06' })).toBe(false);
+    expect(isThemeDismissed(choices, { ...frost, latest: '2026-03-06' })).toBe(false);
     expect(isThemeDismissed(restoreTheme(choices, frost), frost)).toBe(false);
+  });
+
+  it('brings a theme back for a new line of a source it was on before', () => {
+    const more = {
+      ...SESSIONS,
+      Later: ['[idea] Frost candles #stated (by:scout 2026-03-09) src:[[Session 2026-02-02]]'],
+    };
+    const [again] = findThemes(reading(more), { day: DAY }).themes as [Theme];
+    expect(again).toMatchObject({ last: frost.last, latest: '2026-03-09' });
+    expect(isThemeDismissed(dismissTheme(NO_CHOICES, frost), again)).toBe(false);
   });
 
   it('holds when the theme goes by another name since', () => {
@@ -58,7 +70,7 @@ describe('dismissing', () => {
   it('keeps the newest dismissals, and every exclusion', () => {
     let choices = NO_CHOICES;
     for (let i = 0; i <= MAX_KEPT; i += 1) {
-      choices = dismissTheme(choices, { key: `k${String(i)}`, last: DAY });
+      choices = dismissTheme(choices, { key: `k${String(i)}`, latest: DAY });
       choices = excludeTopic(choices, { key: `k${String(i)}`, label: 'K' });
     }
     expect(choices.themes).toHaveLength(MAX_KEPT);
@@ -116,6 +128,24 @@ describe('the store', () => {
     expect(choicesOf(ACTOR, VAULT).excluded).toHaveLength(1);
     updateChoices(ACTOR, VAULT, (c) => includeTopic(c, 'frost'));
     expect(choicesOf(ACTOR, VAULT).excluded).toEqual([]);
+  });
+
+  it('gives way to what another tab stored, so what was forgotten there stays so', () => {
+    const hook = renderHook(() => useChoices(ACTOR, VAULT));
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    act(() => {
+      hook.result.current.update((c) => excludeTopic(c, frost));
+    });
+    expect(hook.result.current.choices.excluded).toHaveLength(1);
+    refuse.mockRestore();
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }));
+    });
+    expect(hook.result.current.choices).toBe(NO_CHOICES);
+    updateChoices(OTHER, VAULT, (c) => excludeTopic(c, { key: 'pump', label: 'pump' }));
+    expect(window.localStorage.getItem(STORAGE_KEY)).not.toContain('frost');
   });
 
   it.each([

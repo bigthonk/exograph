@@ -9,7 +9,7 @@
 // "unknown", never "missing"; what the reader may not read is not known here and is
 // never hinted at. Pure functions.
 
-import { isDefect, isSuperseded, pointerText, worstDrift } from '../../provenance';
+import { isDefect, textParts, worstDrift } from '../../provenance';
 import type { Loaded } from '../load';
 import {
   byPlace,
@@ -96,8 +96,10 @@ export interface Gaps {
   gaps: EvidenceGap[];
   /** Expectations with lines from enough separate sources. */
   covered: Expectation[];
-  /** Expectations with no word to look for. */
+  /** Expectations with no word to look for, and no line that points at them. */
   unchecked: Expectation[];
+  /** How many hold a topic the person excluded, and are left out. */
+  excluded: number;
   /** Not every note of the project was read to its end: more may be there. */
   partial: boolean;
 }
@@ -137,17 +139,16 @@ function judge(entry: Entry): { worth: Worth; why: string; from: Origin[] } {
   if (entry.standing === 'ended') return no('stale', 'it no longer applies');
   if (entry.standing === 'later') return no('later', 'it applies from a later day');
   if (record.provenance === 'hunch') return no('weak', 'it is a hunch');
-  const sources = sourcesOf(record);
-  if (sources.length > 0) return { worth: 'counts', why: '', from: sources };
+  // Each source that was found and each piece of code that still holds counts by itself.
+  const code = record.anchors.flatMap<Origin>(({ anchor, drift }) => {
+    if (drift !== 'none') return [];
+    const title = anchor.replace(/^code:\/\//, '').replace(/(?:#.*)?@[0-9a-f]+$/, '');
+    return [{ key: `code\n${title}`, kind: 'code', title }];
+  });
+  const from = [...sourcesOf(record), ...code];
+  if (from.length > 0) return { worth: 'counts', why: '', from };
   const drift = worstDrift(record.anchors);
-  if (drift === 'none') {
-    const from = record.anchors.map<Origin>(({ anchor }) => {
-      const title = anchor.replace(/^code:\/\//, '').replace(/(?:#.*)?@[0-9a-f]+$/, '');
-      return { key: `code\n${title}`, kind: 'code', title };
-    });
-    return { worth: 'counts', why: '', from };
-  }
-  if (drift !== undefined) return no('stale', DRIFTED[drift]);
+  if (drift !== undefined && drift !== 'none') return no('stale', DRIFTED[drift]);
   if (record.sources.length > 0) return no('stale', 'the source it cites was not found');
   if (isDefect(record)) return no('weak', 'it cites nothing');
   // What is left has the marker that stands for a source: a person's own word for it.
@@ -157,42 +158,60 @@ function judge(entry: Entry): { worth: Worth; why: string; from: Origin[] } {
     : no('weak', 'it cites nothing, and is not a person’s own statement');
 }
 
+/** An expectation, and what a wiki link to its line, or to a copy of it, names. */
+interface Asked {
+  expectation: Expectation;
+  pointers: readonly string[];
+}
+
 /** What the project and the checklists ask for, each once. */
 function expectationsOf(
   entries: readonly Entry[],
   checklists: readonly Checklist[],
   leave: ReadonlySet<string>,
-): Expectation[] {
-  const asked: Array<Omit<Expectation, 'words' | 'enough'>> = [];
+): Asked[] {
+  const asked: Array<{
+    expectation: Omit<Expectation, 'words' | 'enough'>;
+    pointers: string[];
+  }> = [];
   for (const kind of ['goal', 'question'] as const) {
-    const met = new Set<string>();
+    const met = new Map<string, string[]>();
     for (const entry of [...entries].sort(byPlace)) {
       const { vault, note, line, title, body: text } = entry;
       if (entry.record.category !== kind) continue;
       // Settled or withdrawn, or not asked yet.
-      if (isSuperseded(entry.record)) continue;
-      if (entry.standing === 'ended' || entry.standing === 'later') continue;
-      // The same question copied to another note is asked once.
-      if (met.has(text.toLowerCase())) continue;
-      met.add(text.toLowerCase());
+      if (['replaced', 'ended', 'later'].includes(entry.standing)) continue;
+      // The same question copied to another note is asked once, and pointed at in both.
+      const pointer = `${title}#^${line}`;
+      const copy = met.get(text.toLowerCase());
+      if (copy) {
+        copy.push(pointer);
+        continue;
+      }
+      const pointers = [pointer];
+      met.set(text.toLowerCase(), pointers);
       const key = JSON.stringify([kind, note, line]);
-      asked.push({ key, kind, text, from: { vault, note, line, title }, needs: NEEDED });
+      const from = { vault, note, line, title };
+      asked.push({ expectation: { key, kind, text, from, needs: NEEDED }, pointers });
     }
   }
   for (const { name, items } of checklists) {
     for (const { id, text, sources } of items) {
       const needs = Math.max(1, Math.ceil(sources ?? NEEDED));
       const key = JSON.stringify(['checklist', name, id]);
-      asked.push({ key, kind: 'checklist', text, from: { checklist: name }, needs });
+      asked.push({
+        expectation: { key, kind: 'checklist', text, from: { checklist: name }, needs },
+        pointers: [],
+      });
     }
   }
-  return asked.map((one) => {
+  return asked.map(({ expectation: one, pointers }) => {
     const terms = new Map(
       wordsOf(one.text).flatMap(({ term, shown }) => (leave.has(term) ? [] : [[term, shown]])),
     );
     // One or two words are all needed; of more, half, and never fewer than two.
     const enough = terms.size <= 2 ? terms.size : Math.max(2, Math.ceil(terms.size / 2));
-    return { ...one, words: [...terms.values()], enough };
+    return { expectation: { ...one, words: [...terms.values()], enough }, pointers };
   });
 }
 
@@ -214,15 +233,23 @@ export function findGaps(
       else holders.set(term, [entry]);
     }
   }
-  const pointing = lines.filter((entry) => entry.body.includes('#^'));
+  const pointing = new Map<string, Entry[]>();
+  for (const entry of lines) {
+    if (!entry.body.includes('#^')) continue;
+    for (const part of textParts(entry.body)) {
+      if (part.kind !== 'link') continue;
+      // `[[Title#^id|shown]]` points at the same line as `[[Title#^id]]`.
+      const target = (part.target.split('|')[0] ?? '').trim();
+      pointing.set(target, [...(pointing.get(target) ?? []), entry]);
+    }
+  }
 
-  const result: Gaps = { gaps: [], covered: [], unchecked: [], partial };
-  for (const expectation of expectationsOf(entries, checklists, leave)) {
-    const { from, enough, needs } = expectation;
+  const result: Gaps = { gaps: [], covered: [], unchecked: [], excluded: 0, partial };
+  for (const { expectation, pointers } of expectationsOf(entries, checklists, leave)) {
+    const { enough, needs } = expectation;
     const asked = wordsOf(expectation.text);
-    if (holds({ topics: topicsOf(asked) }, excluded)) continue;
-    if (enough === 0) {
-      result.unchecked.push(expectation);
+    if (holds({ topics: topicsOf(asked) }, excluded)) {
+      result.excluded += 1;
       continue;
     }
     const terms = new Set(asked.map((word) => word.term).filter((term) => !leave.has(term)));
@@ -231,9 +258,12 @@ export function findGaps(
       shared.set(entry, (shared.get(entry) ?? 0) + 1);
     }
     const found = new Set([...shared].flatMap(([entry, n]) => (n >= enough ? [entry] : [])));
-    if ('line' in from) {
-      const pointer = pointerText(from.title, from.line);
-      for (const entry of pointing) if (entry.body.includes(pointer)) found.add(entry);
+    for (const entry of pointers.flatMap((pointer) => pointing.get(pointer) ?? [])) {
+      found.add(entry);
+    }
+    if (enough === 0 && found.size === 0) {
+      result.unchecked.push(expectation);
+      continue;
     }
     const about = [...found].map((entry) => ({ entry, ...judge(entry) }));
     const sources = new Map(about.flatMap((a) => a.from).map((origin) => [origin.key, origin]));

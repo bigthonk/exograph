@@ -55,8 +55,10 @@ name. It is a theme when it is on **three separate days, each with a source of i
 - Lines that share two thirds of all their words count once, by their best sourced and then
   earliest line. All numbers are one word for this. So copies and templated logs count once.
 - A cited source counts once, on the day of its first line about the topic.
-- A person's line without a source counts for its day.
-- Everything one agent wrote without a source counts once, whatever the day or session: a
+- A person's line without a source counts for its day. What an agent wrote down as a
+  person's own words (`#stated`, with `(unsourced - owner fiat, <where>)`) counts once for
+  each `<where>`.
+- Everything else one agent wrote without a source counts once, whatever the day or session: a
   loop opens a new session for every run, so a session proves nothing.
 
 The day is the one the line gives for itself, else the day it was written down. A line that
@@ -78,15 +80,17 @@ pointer to its line.
 | Cannot tell yet  | No line is about it, and not every note was read to its end                 |
 
 A line counts when it is in effect and cites a source that was found or code that has not
-changed, or is a person's own statement. A hunch does not.
+changed, or is a person's own statement. A hunch does not. A line that cites a source and
+code counts for both.
 
 ## What the browser keeps
 
 Under `exograph.briefing.themes` in `localStorage`, per identity and vault: excluded topics,
-dismissed themes with their last day, and dismissed gaps with their finding. **Excluded and
+dismissed themes with the day of their newest line, and dismissed gaps with their finding. **Excluded and
 dismissed topics are words from the notes**, unlike the rest of the briefing's memory, which
 is references only. Excluding takes every line with the topic out of the themes and never
-quotes it. Dismissing holds until a line from a later day has the topic, or until the finding
+quotes it. Dismissing holds until a line from a later day has the topic (a repeat of an older
+line does not count), or until the finding
 of the gap changes.
 
 ## Limits

@@ -186,6 +186,7 @@ function verdictText({ verdict, expectation, sources, lines, unshown }: Evidence
 }
 
 function lookedFor({ words, enough }: Expectation): string {
+  if (enough === 0) return 'It has no word to look for: these lines point at it.';
   return words.length === enough
     ? `Looked for lines with ${words.length === 1 ? 'the word' : 'all of the words'} ${words.join(', ')}.`
     : `Looked for lines with at least ${String(enough)} of the words ${words.join(', ')}.`;
@@ -296,7 +297,7 @@ function Method() {
         <li>
           Lines that share two thirds of their words count once, whatever their numbers and dates.
           So does a source, however many lines cite it, and everything one agent wrote without a
-          source.
+          source or a word on where a person said it.
         </li>
         <li>
           Evidence is held only against a goal or an open question written in the project, or a
@@ -386,7 +387,7 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
       })),
   ];
   const partial = isPartial(loaded);
-  const asked = held.gaps.length + held.covered.length + held.unchecked.length;
+  const asked = held.gaps.length + held.covered.length + held.unchecked.length + held.excluded;
 
   return (
     <section aria-labelledby={`${id}-title`} className="min-w-0">
@@ -524,6 +525,12 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
           </div>
         );
       })}
+      {held.excluded > 0 ? (
+        <p className="mb-2 text-sm text-fg-muted">
+          {count(held.excluded, 'goal, question or item', 'goals, questions or items')} left out: a
+          topic you excluded is in {held.excluded === 1 ? 'it' : 'them'}.
+        </p>
+      ) : null}
       {held.gaps.length > 0 && gaps.length === 0 ? (
         <p className="text-md text-fg-muted">You dismissed every gap found.</p>
       ) : null}
@@ -534,7 +541,7 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
       />
       <Expectations
         title={`${count(held.unchecked.length, 'goal, question or item', 'goals, questions or items')} not checked`}
-        about="They have no word to look for."
+        about="They have no word to look for, and no line points at them."
         items={held.unchecked}
       />
 

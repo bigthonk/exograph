@@ -46,7 +46,7 @@ export interface Entry extends LineAt {
 export type Origin =
   /** A note under `sources/` that the line cites and that the server found. */
   | { key: string; kind: 'source'; title: string }
-  /** What a person wrote on one day without citing a source. */
+  /** What a person wrote on one day without a source, or said in one place an agent names. */
   | { key: string; kind: 'person' }
   /** Everything one agent wrote without citing a source, on any day and in any session. */
   | { key: string; kind: 'agent' }
@@ -152,18 +152,19 @@ export function sourcesOf(record: ObsLine): Origin[] {
 /**
  * Who a line without a source has its words from. A person's line counts for its day:
  * they said it again when they wrote it again. An agent's lines are one origin however
- * many days or sessions they span, because a loop opens a session for every run. The
- * exception is a line an agent wrote down as a person's own words: `#stated`, with the
- * marker that says where the person said it.
+ * many days or sessions they span, because a loop opens a session for every run. What an
+ * agent wrote down as a person's own words (`#stated`, with the marker that says where the
+ * person said it) counts once for each place the marker names, not for each day: a loop
+ * that always gives the same place is still one origin.
  */
 export function writerOf(entry: Entry): Origin {
   const { author, provenance, unsourced } = entry.record;
   const day = entry.day ?? '';
-  if (isPerson(author.actor) && isNamed(author))
-    return { key: `person\n${author.actor}\n${day}`, kind: 'person' };
+  if (!isNamed(author)) return { key: 'unnamed', kind: 'unnamed' };
+  if (isPerson(author.actor)) return { key: `person\n${author.actor}\n${day}`, kind: 'person' };
   const principal = principalOf(author);
   if (provenance === 'stated' && unsourced !== undefined && principal && isPerson(principal)) {
-    return { key: `person\n${principal}\n${day}`, kind: 'person' };
+    return { key: `person\n${principal}\nat ${unsourced.toLowerCase()}`, kind: 'person' };
   }
   return { key: `agent\n${author.actor}`, kind: 'agent' };
 }
