@@ -252,6 +252,10 @@ class PostPublish(unittest.TestCase):
         name = "exograph-v0.2.0-%s.tar.gz" % target
         self.damaged(["every file has its reviewed checksum", "each executable is stamped with the commit"],
                      files={name: archive("v0.2.0", target, "cd" * 20)})
+        whole = archive("v0.2.0", target, Published.REVISION)
+        for other in (b"", b"not an archive", whole[:60], archive("v0.1.0", target, Published.REVISION)):
+            self.damaged(["every file has its reviewed checksum", "each executable is stamped with the commit"],
+                         files={name: other})
         self.damaged(["SHA256SUMS is the reviewed one"], files={"SHA256SUMS": b"0  install.sh\n"})
         self.damaged(["every file has its reviewed checksum", "install.sh installs this release",
                       "the README's command gets this installer"], files={"install.sh": b"another"})

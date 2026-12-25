@@ -9,7 +9,7 @@ install.sh. Homes and roots are temporary, every server listens on 127.0.0.1 and
 downloaded. Needs git, curl and, for one question, Codex: `codex mcp` edits a settings file
 in the temporary home and calls no model.
 
-Python standard library only, 3.9 or later.
+Python standard library only, 3.11 or later.
 """
 
 import argparse
@@ -164,8 +164,10 @@ def views(build):
         return "unknown command"
     m.web_ui()                          # the pages, their files and the API of this executable
     binary = m.bin.read_bytes()
-    return " ".join(v for v in VIEWS if b'path:"/%s"' % v.encode() in binary
-                    or b"path:`/%s`" % v.encode() in binary)
+    found = [v for v in VIEWS if b'path:"/%s"' % v.encode() in binary or b"path:`/%s`" % v.encode() in binary]
+    if not found:
+        raise RuntimeError("the pages are served, but their routes cannot be read from the program")
+    return " ".join(found)
 
 
 def repo_add(build):

@@ -18,6 +18,7 @@ import re
 import sys
 import tarfile
 import urllib.request
+import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = "bigthonk/exograph"
@@ -48,9 +49,12 @@ def lines(text):
 
 
 def stamp(archive, stem):
-    """The commit that the executable in an archive says it was built from."""
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as t:
-        binary = t.extractfile(stem + "/exograph").read()
+    """The commits that the executable in an archive says it was built from. One is right."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as t:
+            binary = t.extractfile(stem + "/exograph").read()
+    except (OSError, EOFError, KeyError, AttributeError, tarfile.TarError, zlib.error):
+        return set()                    # damaged, or without the program
     return {s.decode() for s in re.findall(rb"exograph-revision=([0-9a-f]{40});", binary)}
 
 
@@ -90,7 +94,8 @@ def checks(tag, revision, sums, notes, patch, crate, get):
     formula = get(FORMULA).decode()
     # What a formula of this release holds: its version, and the checksum of each archive.
     held = ['version "%s"' % tag[1:] in formula]
-    held += [reviewed.get(a + ".tar.gz", "none") in formula for a in archives.values()]
+    digests = [reviewed.get(a + ".tar.gz") for a in archives.values()]
+    held += [d is not None and d in formula for d in digests]
     if stable:
         readme = set(get(RAW + "%s/%s/README.md" % (REPO, tag)).decode().splitlines())
         missing = [line for line in added(patch) if line not in readme]

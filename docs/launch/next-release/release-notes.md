@@ -26,7 +26,7 @@ To check a download by hand, put it in one folder with `SHA256SUMS` and run `sha
 
 1. Quit every assistant that uses Exograph, and any server you started yourself.
 2. Copy your memory: `cp -Rp ~/exograph ~/exograph-before-0.2.0`. Use your own folder if it is elsewhere. A Git remote is no substitute, because Exograph does not commit local notes.
-3. Install the same way as before. With Homebrew, run `brew update && brew upgrade bigthonk/tap/exograph`.
+3. Run the install command above. If you used Homebrew, run `brew update && brew upgrade bigthonk/tap/exograph` instead.
 4. Check that `exograph --version` says 0.2.0, then start your assistants again. You don't need to run `init` again.
 
 Your notes and settings are used as they are. Notes can be searched at once, and code once a server has indexed it again.

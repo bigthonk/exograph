@@ -1,6 +1,6 @@
 --- a/README.md
 +++ b/README.md
-@@ -148,10 +148,15 @@
+@@ -148,10 +148,16 @@
  You need macOS or Linux on a 64-bit Intel, AMD or Arm machine, `curl` and `git`. `init`
  makes your memory, in `~/exograph` by default, connects it to whichever of Claude Code,
  Claude Desktop, Cursor and Codex you have, and prints the result for each. One that
@@ -14,13 +14,14 @@
 +`cargo install exograph` still builds 0.1.0.
 +
 +**Coming from 0.1.0?** Quit the assistants that use Exograph and copy your memory
-+(`cp -Rp ~/exograph ~/exograph-before-0.2.0`). Install the same way as before, then start
-+the assistants again. The [release notes](https://github.com/bigthonk/exograph/releases/tag/v0.2.0)
-+say what changed and how to go back.
++(`cp -Rp ~/exograph ~/exograph-before-0.2.0`). Run the install command above, or with Homebrew
++`brew update && brew upgrade bigthonk/tap/exograph`, then start the assistants again. The
++[release notes](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) say what changed and
++how to go back.
  
  ### Your first prompt
  
-@@ -166,18 +171,28 @@
+@@ -166,18 +172,28 @@
    Exograph.*
  - **Several:** restart another registered one, and ask it the same thing.
  
@@ -52,7 +53,7 @@
  
  ## The handoff
  
-@@ -275,13 +290,14 @@
+@@ -275,13 +291,14 @@
    by import and name, not by a compiler.
  - **Not built yet:** embeddings, pull requests and issues, symbol history across renames,
    roles inside a vault, erasing a line from history, and Windows support.
@@ -73,7 +74,7 @@
    code, to the owner's brief ([KICKOFF.md](KICKOFF.md)).
  
  ## Does it work?
-@@ -292,7 +308,7 @@
+@@ -292,7 +309,7 @@
  
  Exograph's row is a December 18, 2026 source build of the original Rust implementation
  (`6bc1419`), with shorter tool descriptions than release 0.1.0. We didn't measure

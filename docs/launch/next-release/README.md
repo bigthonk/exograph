@@ -106,14 +106,25 @@ must hold these commits:
 **For a prerelease** such as `v0.2.0-rc.1`, leave the README alone, because
 `releases/latest` and Homebrew stay at 0.1.0. The handoff check does not take such a version
 yet ([ledger](../candidate/README.md#owner-release-and-recovery)), and has to first. In the
-notes:
+notes, write `v0.2.0-rc.1` in the links, and put this in place of "Install" and "Upgrade from
+0.1.0":
 
-- Write `v0.2.0-rc.1` in the links and the install command, and `0.2.0-rc.1` in the name of
-  the copy and in what `exograph --version` says.
-- Under Install, take out "Or `brew install` … `exograph init`."
-- In step 3 of the upgrade, take out the sentence about Homebrew.
-- Under "To go back", take out everything from "The Homebrew tap only".
-- Say near the top that it is a prerelease, and that the README's command still installs 0.1.0.
+````markdown
+## Try this prerelease
+
+The usual install command and Homebrew still give you 0.1.0. Quit your assistants, then run
+these lines. They try the prerelease on a copy of your memory, in a folder of its own, and
+your assistants stay on 0.1.0. Skip the `exograph init` that the installer suggests.
+
+```sh
+mkdir ~/exograph-rc
+curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.2.0-rc.1/install.sh | EXOGRAPH_INSTALL_DIR="$HOME/exograph-rc/bin" sh
+cp -Rp ~/exograph ~/exograph-rc/memory
+~/exograph-rc/bin/exograph ui --root ~/exograph-rc/memory --open
+```
+
+Delete `~/exograph-rc` when you are done. What you write there is not in your own memory.
+````
 
 ## After publishing
 
@@ -153,7 +164,7 @@ again, revert the tap's last commit, and fix it in a new version.
 
 ## Run it again
 
-You need Git, Python 3.9 or later, GitHub CLI signed in (for the candidate's files) and, for
+You need Git, Python 3.11 or later, GitHub CLI signed in (for the candidate's files) and, for
 one question, Codex. `compare.py` takes about 20 seconds.
 
 ```sh
