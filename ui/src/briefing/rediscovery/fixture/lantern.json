@@ -1,0 +1,1321 @@
+{
+  "about": "Answers of a real server for the root beside this file, as person:alice. Written by capture.py: do not edit.",
+  "session": {
+    "api": 1,
+    "caller": {
+      "actor": "person:alice",
+      "chain": ["person:alice"],
+      "identity_trust": "local"
+    },
+    "mode": "local",
+    "server": {
+      "name": "exograph",
+      "version": "0.1.0"
+    },
+    "tools": ["search", "read", "symbol", "map", "history", "links", "note_append", "status"],
+    "vaults": {
+      "read": ["org", "person/alice", "team/lantern"],
+      "write": ["person/alice", "org", "team/lantern"]
+    }
+  },
+  "graph": [
+    {
+      "edges": [
+        {
+          "from": {
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "kind": "citation",
+          "to": {
+            "note": "sources/meetings/lantern-meeting-2025-12-10.md",
+            "vault": "team/lantern"
+          }
+        },
+        {
+          "from": {
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "kind": "citation",
+          "to": {
+            "note": "sources/meetings/lantern-meeting-2026-06-03.md",
+            "vault": "team/lantern"
+          }
+        },
+        {
+          "from": {
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "kind": "citation",
+          "to": {
+            "note": "sources/meetings/lantern-meeting-2024-02-29.md",
+            "vault": "team/lantern"
+          }
+        },
+        {
+          "from": {
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "kind": "citation",
+          "to": {
+            "note": "sources/meetings/lantern-meeting-2026-01-14.md",
+            "vault": "team/lantern"
+          }
+        },
+        {
+          "from": {
+            "note": "people/volunteers.md",
+            "vault": "team/lantern"
+          },
+          "kind": "citation",
+          "to": {
+            "note": "sources/people/volunteer-talk-2025-12-10.md",
+            "vault": "team/lantern"
+          }
+        },
+        {
+          "from": {
+            "note": "programme/winter-evenings.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "mentions",
+          "to": {
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          }
+        },
+        {
+          "from": {
+            "note": "programme/winter-evenings.md",
+            "vault": "team/lantern"
+          },
+          "kind": "citation",
+          "to": {
+            "note": "sources/meetings/lantern-meeting-2026-12-04.md",
+            "vault": "team/lantern"
+          }
+        }
+      ],
+      "more": false,
+      "reefs": [],
+      "ticks": [
+        "2024-02-29",
+        "2025-12-10",
+        "2026-01-14",
+        "2026-02-01",
+        "2026-06-03",
+        "2026-12-04",
+        "2026-12-18"
+      ],
+      "vaults": [
+        {
+          "folder_index": [
+            {
+              "notes": 2,
+              "path": "decisions"
+            },
+            {
+              "notes": 1,
+              "path": "people"
+            },
+            {
+              "notes": 1,
+              "path": "programme"
+            }
+          ],
+          "folders": [
+            {
+              "notes": [
+                {
+                  "anchored": false,
+                  "categories": ["decision", "supersedes"],
+                  "cites": true,
+                  "drifted": 0,
+                  "kinds": {
+                    "ai": 0,
+                    "human": 0
+                  },
+                  "lines": 3,
+                  "path": "decisions/lantern-lending.md",
+                  "prov": {
+                    "hunch": 0,
+                    "inferred": 0,
+                    "none": 0,
+                    "stated": 3
+                  },
+                  "superseded": 1,
+                  "title": "Lantern lending",
+                  "valid_lines": 2,
+                  "vault": "team/lantern"
+                },
+                {
+                  "anchored": false,
+                  "categories": ["decision", "fact"],
+                  "cites": true,
+                  "drifted": 0,
+                  "kinds": {
+                    "ai": 0,
+                    "human": 0
+                  },
+                  "lines": 3,
+                  "path": "decisions/lantern-rooms.md",
+                  "prov": {
+                    "hunch": 0,
+                    "inferred": 0,
+                    "none": 0,
+                    "stated": 3
+                  },
+                  "superseded": 0,
+                  "title": "Lantern rooms",
+                  "valid_lines": 2,
+                  "vault": "team/lantern"
+                }
+              ],
+              "path": "decisions"
+            },
+            {
+              "notes": [
+                {
+                  "anchored": false,
+                  "categories": ["decision"],
+                  "cites": true,
+                  "drifted": 0,
+                  "kinds": {
+                    "ai": 0,
+                    "human": 0
+                  },
+                  "lines": 1,
+                  "path": "people/volunteers.md",
+                  "prov": {
+                    "hunch": 0,
+                    "inferred": 0,
+                    "none": 0,
+                    "stated": 1
+                  },
+                  "superseded": 0,
+                  "title": "Volunteers",
+                  "valid_lines": 1,
+                  "vault": "team/lantern"
+                }
+              ],
+              "path": "people"
+            },
+            {
+              "notes": [
+                {
+                  "anchored": false,
+                  "categories": ["plan"],
+                  "cites": true,
+                  "drifted": 0,
+                  "kinds": {
+                    "ai": 0,
+                    "human": 0
+                  },
+                  "lines": 1,
+                  "path": "programme/winter-evenings.md",
+                  "prov": {
+                    "hunch": 0,
+                    "inferred": 0,
+                    "none": 0,
+                    "stated": 1
+                  },
+                  "superseded": 0,
+                  "title": "Winter evenings",
+                  "valid_lines": 1,
+                  "vault": "team/lantern"
+                }
+              ],
+              "path": "programme"
+            }
+          ],
+          "id": "team/lantern",
+          "notes": 4,
+          "sources": [
+            {
+              "path": "sources/meetings/lantern-meeting-2024-02-29.md",
+              "title": "Lantern meeting 2024-02-29"
+            },
+            {
+              "path": "sources/meetings/lantern-meeting-2025-12-10.md",
+              "title": "Lantern meeting 2025-12-10"
+            },
+            {
+              "path": "sources/meetings/lantern-meeting-2026-01-14.md",
+              "title": "Lantern meeting 2026-01-14"
+            },
+            {
+              "path": "sources/meetings/lantern-meeting-2026-06-03.md",
+              "title": "Lantern meeting 2026-06-03"
+            },
+            {
+              "path": "sources/meetings/lantern-meeting-2026-12-04.md",
+              "title": "Lantern meeting 2026-12-04"
+            },
+            {
+              "path": "sources/people/volunteer-talk-2025-12-10.md",
+              "title": "Volunteer talk 2025-12-10"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "review": {
+    "inference": [
+      {
+        "items": [],
+        "more": false,
+        "total": 0
+      }
+    ],
+    "drift": [
+      {
+        "items": [],
+        "more": false,
+        "total": 0
+      }
+    ]
+  },
+  "reads": {
+    "decisions/lantern-lending.md": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2025-12-10",
+          "loc": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "c24872c5a902",
+            "lines": [13, 13],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Lantern meeting 2025-12-10"
+            }
+          ],
+          "valid": {
+            "from": "2025-12-10"
+          },
+          "written": "2025-12-10"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2025-12-10",
+          "loc": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "e14a613b1bb7",
+            "lines": [14, 14],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Lantern meeting 2025-12-10"
+            }
+          ],
+          "superseded_by": [
+            {
+              "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+              "line_id": "47924f2cb8d4",
+              "lines": [15, 15],
+              "note": "decisions/lantern-lending.md",
+              "vault": "team/lantern"
+            }
+          ],
+          "valid": {
+            "from": "2025-12-10",
+            "to": "2026-06-03"
+          },
+          "written": "2025-12-10"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "supersedes",
+          "date": "2026-06-03",
+          "loc": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "47924f2cb8d4",
+            "lines": [15, 15],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [
+            {
+              "line_id": "e14a613b1bb7",
+              "resolved": true,
+              "target": "Lantern lending",
+              "type": "supersedes"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Lantern meeting 2026-06-03"
+            }
+          ],
+          "valid": {
+            "from": "2026-06-03"
+          },
+          "written": "2026-06-03"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+        "note": "decisions/lantern-lending.md",
+        "vault": "team/lantern"
+      },
+      "superseded": [
+        {
+          "by": [
+            {
+              "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+              "line_id": "47924f2cb8d4",
+              "lines": [15, 15],
+              "note": "decisions/lantern-lending.md",
+              "vault": "team/lantern"
+            }
+          ],
+          "line": 14
+        }
+      ],
+      "text": "---\ntitle: Lantern lending\ntype: decision\nderived: true\nauthor: alice\ncreated: 2025-12-10\n---\n\n# Lantern lending\n\n## Observations\n\n- [decision] Loans run for 21 days, with one renewal #stated (by:alice 2025-12-10) src:[[Lantern meeting 2025-12-10]] @m1 (2025-12-10)\n- [decision] A lost book costs 15 euros #stated (by:alice 2025-12-10) src:[[Lantern meeting 2025-12-10]] @m2 (2025-12-10)\n- [supersedes] A lost book costs its price in the shop; replaces [[Lantern lending#^e14a613b1bb7]] #stated (by:alice 2026-06-03) src:[[Lantern meeting 2026-06-03]] @m1 (2026-06-03)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    },
+    "decisions/lantern-rooms.md": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2024-02-29",
+          "loc": {
+            "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+            "line_id": "c7258749e760",
+            "lines": [13, 13],
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Lantern meeting 2024-02-29"
+            }
+          ],
+          "valid": {
+            "from": "2024-02-29"
+          },
+          "written": "2024-02-29"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-01-14",
+          "loc": {
+            "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+            "line_id": "d95cab3972f5",
+            "lines": [14, 14],
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Lantern meeting 2026-01-14"
+            }
+          ],
+          "valid": {
+            "from": "2026-02-01",
+            "to": "2026-12-18"
+          },
+          "written": "2026-01-14"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "fact",
+          "date": "2026-01-14",
+          "loc": {
+            "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+            "line_id": "d4fbcebe6640",
+            "lines": [15, 15],
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Lantern meeting 2026-01-14"
+            }
+          ],
+          "valid": {
+            "from": "2026-01-14"
+          },
+          "written": "2026-01-14"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+        "note": "decisions/lantern-rooms.md",
+        "vault": "team/lantern"
+      },
+      "text": "---\ntitle: Lantern rooms\ntype: decision\nderived: true\nauthor: alice\ncreated: 2024-02-29\n---\n\n# Lantern rooms\n\n## Observations\n\n- [decision] Whoever joins on a leap day pays no fee #stated (by:alice 2024-02-29) src:[[Lantern meeting 2024-02-29]] @m1 (2024-02-29)\n- [decision] @effective[2026-02-01,2026-12-18) The reading room closes at 20:00 #stated (by:alice 2026-01-14) src:[[Lantern meeting 2026-01-14]] @m1 (2026-01-14)\n- [fact] The cellar holds 400 boxes #stated (by:alice 2026-01-14) src:[[Lantern meeting 2026-01-14]] @m2 (2026-01-14)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    },
+    "people/volunteers.md": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2025-12-10",
+          "loc": {
+            "checksum": "sha256:c56bf5f6937d1091c625e1e2e329bcb60a7dd9659163b4c753e054eed1bb2ef8",
+            "line_id": "824512c925e9",
+            "lines": [13, 13],
+            "note": "people/volunteers.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Volunteer talk 2025-12-10"
+            }
+          ],
+          "valid": {
+            "from": "2025-12-10"
+          },
+          "written": "2025-12-10"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:c56bf5f6937d1091c625e1e2e329bcb60a7dd9659163b4c753e054eed1bb2ef8",
+        "note": "people/volunteers.md",
+        "vault": "team/lantern"
+      },
+      "text": "---\ntitle: Volunteers\ntype: decision\nderived: true\nauthor: alice\ncreated: 2025-12-10\n---\n\n# Volunteers\n\n## Observations\n\n- [decision] The evening volunteers get a stipend of 40 euros #stated (by:alice 2025-12-10) src:[[Volunteer talk 2025-12-10]] @m1 (2025-12-10)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    },
+    "programme/winter-evenings.md": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "plan",
+          "date": "2026-12-04",
+          "loc": {
+            "checksum": "sha256:0dbab5c7cc50a15c96f5fc2559808c53a44bcdc4842d8e8ee51df5a5c042c0bd",
+            "line_id": "578428997ba4",
+            "lines": [13, 13],
+            "note": "programme/winter-evenings.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Lantern meeting 2026-12-04"
+            }
+          ],
+          "valid": {
+            "from": "2026-12-04"
+          },
+          "written": "2026-12-05"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:0dbab5c7cc50a15c96f5fc2559808c53a44bcdc4842d8e8ee51df5a5c042c0bd",
+        "note": "programme/winter-evenings.md",
+        "vault": "team/lantern"
+      },
+      "text": "---\ntitle: Winter evenings\ntype: plan\nderived: true\nauthor: alice\ncreated: 2026-12-05\n---\n\n# Winter evenings\n\n## Observations\n\n- [plan] The first evening explains the loan period in [[Lantern lending]] #stated (by:alice 2026-12-05) src:[[Lantern meeting 2026-12-04]] @m1 (2026-12-04)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    }
+  },
+  "lines": {
+    "decisions/lantern-lending.md\nc24872c5a902": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2025-12-10",
+          "loc": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "c24872c5a902",
+            "lines": [13, 13],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Lantern meeting 2025-12-10"
+            }
+          ],
+          "valid": {
+            "from": "2025-12-10"
+          },
+          "written": "2025-12-10"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+        "lines": [13, 13],
+        "note": "decisions/lantern-lending.md",
+        "vault": "team/lantern"
+      },
+      "text": "- [decision] Loans run for 21 days, with one renewal #stated (by:alice 2025-12-10) src:[[Lantern meeting 2025-12-10]] @m1 (2025-12-10)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    },
+    "decisions/lantern-lending.md\ne14a613b1bb7": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2025-12-10",
+          "loc": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "e14a613b1bb7",
+            "lines": [14, 14],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Lantern meeting 2025-12-10"
+            }
+          ],
+          "superseded_by": [
+            {
+              "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+              "line_id": "47924f2cb8d4",
+              "lines": [15, 15],
+              "note": "decisions/lantern-lending.md",
+              "vault": "team/lantern"
+            }
+          ],
+          "valid": {
+            "from": "2025-12-10",
+            "to": "2026-06-03"
+          },
+          "written": "2025-12-10"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+        "lines": [14, 14],
+        "note": "decisions/lantern-lending.md",
+        "vault": "team/lantern"
+      },
+      "superseded": [
+        {
+          "by": [
+            {
+              "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+              "line_id": "47924f2cb8d4",
+              "lines": [15, 15],
+              "note": "decisions/lantern-lending.md",
+              "vault": "team/lantern"
+            }
+          ],
+          "line": 14
+        }
+      ],
+      "text": "- [decision] A lost book costs 15 euros #stated (by:alice 2025-12-10) src:[[Lantern meeting 2025-12-10]] @m2 (2025-12-10)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    },
+    "decisions/lantern-lending.md\n47924f2cb8d4": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "supersedes",
+          "date": "2026-06-03",
+          "loc": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "47924f2cb8d4",
+            "lines": [15, 15],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [
+            {
+              "line_id": "e14a613b1bb7",
+              "resolved": true,
+              "target": "Lantern lending",
+              "type": "supersedes"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Lantern meeting 2026-06-03"
+            }
+          ],
+          "valid": {
+            "from": "2026-06-03"
+          },
+          "written": "2026-06-03"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+        "lines": [15, 15],
+        "note": "decisions/lantern-lending.md",
+        "vault": "team/lantern"
+      },
+      "text": "- [supersedes] A lost book costs its price in the shop; replaces [[Lantern lending#^e14a613b1bb7]] #stated (by:alice 2026-06-03) src:[[Lantern meeting 2026-06-03]] @m1 (2026-06-03)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    },
+    "decisions/lantern-rooms.md\nc7258749e760": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2024-02-29",
+          "loc": {
+            "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+            "line_id": "c7258749e760",
+            "lines": [13, 13],
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Lantern meeting 2024-02-29"
+            }
+          ],
+          "valid": {
+            "from": "2024-02-29"
+          },
+          "written": "2024-02-29"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+        "lines": [13, 13],
+        "note": "decisions/lantern-rooms.md",
+        "vault": "team/lantern"
+      },
+      "text": "- [decision] Whoever joins on a leap day pays no fee #stated (by:alice 2024-02-29) src:[[Lantern meeting 2024-02-29]] @m1 (2024-02-29)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    },
+    "decisions/lantern-rooms.md\nd95cab3972f5": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-01-14",
+          "loc": {
+            "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+            "line_id": "d95cab3972f5",
+            "lines": [14, 14],
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Lantern meeting 2026-01-14"
+            }
+          ],
+          "valid": {
+            "from": "2026-02-01",
+            "to": "2026-12-18"
+          },
+          "written": "2026-01-14"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+        "lines": [14, 14],
+        "note": "decisions/lantern-rooms.md",
+        "vault": "team/lantern"
+      },
+      "text": "- [decision] @effective[2026-02-01,2026-12-18) The reading room closes at 20:00 #stated (by:alice 2026-01-14) src:[[Lantern meeting 2026-01-14]] @m1 (2026-01-14)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    },
+    "decisions/lantern-rooms.md\nd4fbcebe6640": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "fact",
+          "date": "2026-01-14",
+          "loc": {
+            "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+            "line_id": "d4fbcebe6640",
+            "lines": [15, 15],
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Lantern meeting 2026-01-14"
+            }
+          ],
+          "valid": {
+            "from": "2026-01-14"
+          },
+          "written": "2026-01-14"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+        "lines": [15, 15],
+        "note": "decisions/lantern-rooms.md",
+        "vault": "team/lantern"
+      },
+      "text": "- [fact] The cellar holds 400 boxes #stated (by:alice 2026-01-14) src:[[Lantern meeting 2026-01-14]] @m2 (2026-01-14)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    },
+    "people/volunteers.md\n824512c925e9": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2025-12-10",
+          "loc": {
+            "checksum": "sha256:c56bf5f6937d1091c625e1e2e329bcb60a7dd9659163b4c753e054eed1bb2ef8",
+            "line_id": "824512c925e9",
+            "lines": [13, 13],
+            "note": "people/volunteers.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Volunteer talk 2025-12-10"
+            }
+          ],
+          "valid": {
+            "from": "2025-12-10"
+          },
+          "written": "2025-12-10"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:c56bf5f6937d1091c625e1e2e329bcb60a7dd9659163b4c753e054eed1bb2ef8",
+        "lines": [13, 13],
+        "note": "people/volunteers.md",
+        "vault": "team/lantern"
+      },
+      "text": "- [decision] The evening volunteers get a stipend of 40 euros #stated (by:alice 2025-12-10) src:[[Volunteer talk 2025-12-10]] @m1 (2025-12-10)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    },
+    "programme/winter-evenings.md\n578428997ba4": {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:alice",
+            "chain": ["person:alice"],
+            "id": "f646ea7e",
+            "identity_trust": "local",
+            "kind": "unknown",
+            "origin": "implicit",
+            "owners": {}
+          },
+          "category": "plan",
+          "date": "2026-12-04",
+          "loc": {
+            "checksum": "sha256:0dbab5c7cc50a15c96f5fc2559808c53a44bcdc4842d8e8ee51df5a5c042c0bd",
+            "line_id": "578428997ba4",
+            "lines": [13, 13],
+            "note": "programme/winter-evenings.md",
+            "vault": "team/lantern"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Lantern meeting 2026-12-04"
+            }
+          ],
+          "valid": {
+            "from": "2026-12-04"
+          },
+          "written": "2026-12-05"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:0dbab5c7cc50a15c96f5fc2559808c53a44bcdc4842d8e8ee51df5a5c042c0bd",
+        "lines": [13, 13],
+        "note": "programme/winter-evenings.md",
+        "vault": "team/lantern"
+      },
+      "text": "- [plan] The first evening explains the loan period in [[Lantern lending]] #stated (by:alice 2026-12-05) src:[[Lantern meeting 2026-12-04]] @m1 (2026-12-04)\n",
+      "truncated": false,
+      "vaults": ["team/lantern"]
+    }
+  },
+  "links": {
+    "decisions/lantern-lending.md\nc24872c5a902": {
+      "edges": [
+        {
+          "by": {
+            "actor": "person:alice",
+            "kind": "unknown"
+          },
+          "depth": 1,
+          "from": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "c24872c5a902",
+            "lines": [13, 13],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "src",
+          "to": {
+            "checksum": "sha256:0c7c3c458535e1b4eebad915d808226fff3ab6a5a07681481f8f48075db6f91d",
+            "note": "sources/meetings/lantern-meeting-2025-12-10.md",
+            "vault": "team/lantern"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["org", "person/alice", "team/lantern"]
+    },
+    "decisions/lantern-lending.md\ne14a613b1bb7": {
+      "edges": [
+        {
+          "by": {
+            "actor": "person:alice",
+            "kind": "unknown"
+          },
+          "depth": 1,
+          "from": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "e14a613b1bb7",
+            "lines": [14, 14],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "src",
+          "to": {
+            "checksum": "sha256:0c7c3c458535e1b4eebad915d808226fff3ab6a5a07681481f8f48075db6f91d",
+            "note": "sources/meetings/lantern-meeting-2025-12-10.md",
+            "vault": "team/lantern"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["org", "person/alice", "team/lantern"]
+    },
+    "decisions/lantern-lending.md\n47924f2cb8d4": {
+      "edges": [
+        {
+          "by": {
+            "actor": "person:alice",
+            "kind": "unknown"
+          },
+          "depth": 1,
+          "from": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "47924f2cb8d4",
+            "lines": [15, 15],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "supersedes",
+          "to": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "e14a613b1bb7",
+            "lines": [14, 14],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          }
+        },
+        {
+          "by": {
+            "actor": "person:alice",
+            "kind": "unknown"
+          },
+          "depth": 1,
+          "from": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "line_id": "47924f2cb8d4",
+            "lines": [15, 15],
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "src",
+          "to": {
+            "checksum": "sha256:203ac2dbfe4fcfa7e6effb5884fe13a8b1d4599c2d5322a3de823f38b43a69f2",
+            "note": "sources/meetings/lantern-meeting-2026-06-03.md",
+            "vault": "team/lantern"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["org", "person/alice", "team/lantern"]
+    },
+    "decisions/lantern-rooms.md\nc7258749e760": {
+      "edges": [
+        {
+          "by": {
+            "actor": "person:alice",
+            "kind": "unknown"
+          },
+          "depth": 1,
+          "from": {
+            "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+            "line_id": "c7258749e760",
+            "lines": [13, 13],
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "src",
+          "to": {
+            "checksum": "sha256:5546662c4524516ea13fb84d2a27778fba12d063ee800b8844bb28d655b02d90",
+            "note": "sources/meetings/lantern-meeting-2024-02-29.md",
+            "vault": "team/lantern"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["org", "person/alice", "team/lantern"]
+    },
+    "decisions/lantern-rooms.md\nd95cab3972f5": {
+      "edges": [
+        {
+          "by": {
+            "actor": "person:alice",
+            "kind": "unknown"
+          },
+          "depth": 1,
+          "from": {
+            "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+            "line_id": "d95cab3972f5",
+            "lines": [14, 14],
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "src",
+          "to": {
+            "checksum": "sha256:3e4d29eebacd5c3fbc171acad0b3fba31ca970b78d934ec58c88b0793627c1fc",
+            "note": "sources/meetings/lantern-meeting-2026-01-14.md",
+            "vault": "team/lantern"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["org", "person/alice", "team/lantern"]
+    },
+    "decisions/lantern-rooms.md\nd4fbcebe6640": {
+      "edges": [
+        {
+          "by": {
+            "actor": "person:alice",
+            "kind": "unknown"
+          },
+          "depth": 1,
+          "from": {
+            "checksum": "sha256:cc6427a44e97de654b9ca0d1bcde0534cc7af98e05444aba90e789c554aeff17",
+            "line_id": "d4fbcebe6640",
+            "lines": [15, 15],
+            "note": "decisions/lantern-rooms.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "src",
+          "to": {
+            "checksum": "sha256:3e4d29eebacd5c3fbc171acad0b3fba31ca970b78d934ec58c88b0793627c1fc",
+            "note": "sources/meetings/lantern-meeting-2026-01-14.md",
+            "vault": "team/lantern"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["org", "person/alice", "team/lantern"]
+    },
+    "people/volunteers.md\n824512c925e9": {
+      "edges": [
+        {
+          "by": {
+            "actor": "person:alice",
+            "kind": "unknown"
+          },
+          "depth": 1,
+          "from": {
+            "checksum": "sha256:c56bf5f6937d1091c625e1e2e329bcb60a7dd9659163b4c753e054eed1bb2ef8",
+            "line_id": "824512c925e9",
+            "lines": [13, 13],
+            "note": "people/volunteers.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "src",
+          "to": {
+            "checksum": "sha256:0a5ca193449f28be6f9756c8d926de599b394d35b9c91c09b885f4f14733990c",
+            "note": "sources/people/volunteer-talk-2025-12-10.md",
+            "vault": "team/lantern"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["org", "person/alice", "team/lantern"]
+    },
+    "programme/winter-evenings.md\n578428997ba4": {
+      "edges": [
+        {
+          "by": {
+            "actor": "person:alice",
+            "kind": "unknown"
+          },
+          "depth": 1,
+          "from": {
+            "checksum": "sha256:0dbab5c7cc50a15c96f5fc2559808c53a44bcdc4842d8e8ee51df5a5c042c0bd",
+            "line_id": "578428997ba4",
+            "lines": [13, 13],
+            "note": "programme/winter-evenings.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "mentions",
+          "to": {
+            "checksum": "sha256:7ed111beed433a3780ada3044859667161100a671143cfede8b6f98659b3702e",
+            "note": "decisions/lantern-lending.md",
+            "vault": "team/lantern"
+          }
+        },
+        {
+          "by": {
+            "actor": "person:alice",
+            "kind": "unknown"
+          },
+          "depth": 1,
+          "from": {
+            "checksum": "sha256:0dbab5c7cc50a15c96f5fc2559808c53a44bcdc4842d8e8ee51df5a5c042c0bd",
+            "line_id": "578428997ba4",
+            "lines": [13, 13],
+            "note": "programme/winter-evenings.md",
+            "vault": "team/lantern"
+          },
+          "kind": "relation",
+          "name": "src",
+          "to": {
+            "checksum": "sha256:f20afb44153a3df42178e2b5c2d846da14392b48a7d6491bcfd696755f710bdb",
+            "note": "sources/meetings/lantern-meeting-2026-12-04.md",
+            "vault": "team/lantern"
+          }
+        }
+      ],
+      "more": false,
+      "vaults": ["org", "person/alice", "team/lantern"]
+    }
+  }
+}

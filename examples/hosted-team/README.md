@@ -1,0 +1,193 @@
+# One shared vault for a team of agents
+
+A person, two builders and a reviewer keep their engineering decisions in one vault of a
+hosted Exograph. Each has a credential of its own, so every line says who wrote it. This
+folder has the config, a script that makes the root, and an example that plays the team
+against a real server and fails if anyone is shown another person's private note.
+
+It adds to the [self-hosted quickstart](../../docs/GUIDE.md#self-hosted-quickstart), which has
+the parts left out here: the TLS proxy and connecting a real client. Hosted mode is a
+preview.
+
+## See it work
+
+From the root of a checkout, with Rust, Git and Python 3.11 or later:
+
+```sh
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+python3 examples/hosted-team/run.py
+```
+
+The run takes a few seconds, on a temporary root and a loopback port. It needs no account and
+no model, and prints no token. `--keep <new folder>` leaves the root for you to look at.
+
+```text
+1. The root
+  made from the sample; then a person was added by hand, and a second bootstrap kept that
+
+2. Who may read and write what, by the hosted status
+  caller                           reads (+ and writes)
+  person:dana                      agent/builder-one, agent/builder-two, agent/reviewer, +org, +person/dana, +team/engineering
+  agent:builder-one                +agent/builder-one, +org, +team/engineering
+  agent:builder-two                +agent/builder-two, +org, +team/engineering
+  agent:reviewer                   +agent/reviewer, +org, +team/engineering
+  person:dana > agent:reviewer     +org, +team/engineering
+  person:omar                      +org, +person/omar
+
+3. What each writes
+  dana's own     person:dana                   no vault     -> person/dana
+  omar's own     person:omar                   no vault     -> person/omar
+  the design     agent:builder-one             vault given  -> team/engineering
+  the change     agent:builder-two             vault given  -> team/engineering
+  the review     person:dana > agent:reviewer  vault given  -> team/engineering
+  one's scratch  agent:builder-one             no vault     -> agent/builder-one
+  the notice     agent:builder-two             vault given  -> org
+  refused        agent:builder-one             vault given  -> person/dana
+  refused        agent:builder-one             vault given  -> agent/builder-two
+  refused        person:dana > agent:reviewer  vault given  -> person/dana
+  refused        person:dana > agent:reviewer  no vault     -> nowhere
+  refused        person:dana                   vault given  -> agent/builder-one
+  refused        person:omar                   vault given  -> team/engineering
+
+4. What each reads
+  person:dana                   dana's own, the design, the change, the review, one's scratch, the notice
+  agent:builder-one             the design, the change, the review, one's scratch, the notice
+  agent:builder-two             the design, the change, the review, the notice
+  agent:reviewer                the design, the change, the review, the notice
+  person:dana > agent:reviewer  the design, the change, the review, the notice
+  person:omar                   omar's own, the notice
+
+5. Who wrote the team's note, as builder-two reads it
+  author              its owner         working for  line
+  agent:builder-one   team:engineering  nobody       The release queue keeps one worker per region
+  agent:builder-two   team:engineering  nobody       The release queue retries a job three times
+  agent:reviewer      team:engineering  person:dana  Release the queue once the retry test passes
+
+6. The same root again
+  config, notes and credentials unchanged; after a restart the same credential reads the same
+
+PASS
+```
+
+Omar is not in the sample. The run adds them by hand, as a person who has a credential and
+is not in the team, to show where the team ends.
+
+## Make your own root
+
+Copy [exograph.toml](exograph.toml), put your names in it, and give it to the script. Run it on
+the server, as the account that will run Exograph:
+
+```sh
+python3 examples/hosted-team/bootstrap.py --root shared --config my-team.toml
+```
+
+Without `--config` it uses the sample, and prints:
+
+```text
+made shared/exograph.toml
+  caller                           reads (+ and writes)
+  person:dana                      agent/builder-one, agent/builder-two, agent/reviewer, +org, +person/dana, +team/engineering
+  agent:builder-one                +agent/builder-one, +org, +team/engineering
+  agent:builder-two                +agent/builder-two, +org, +team/engineering
+  agent:reviewer                   +agent/reviewer, +org, +team/engineering
+  person:dana > agent:builder-one  +org, +team/engineering
+  person:dana > agent:builder-two  +org, +team/engineering
+  person:dana > agent:reviewer     +org, +team/engineering
+repositories: none
+```
+
+- **A missing or empty folder** becomes a root: the folder with mode 700, and in it the config
+  with mode 600. The binary has to accept the config first.
+- **In a root that exists nothing is written.** The script checks it and prints the same
+  table, from the config that is there. To change a root, edit its `exograph.toml`.
+- **It refuses,** with status 1, a folder that other accounts can open, one that belongs to
+  another account, a link, a folder of other files, a config the binary does not accept, and a
+  root with a damaged credential file. It does not check the notes.
+
+Then issue one credential for each client, in a private terminal. Each command prints its token
+once. Give it to that client alone, through a secret manager.
+
+```sh
+exograph credential issue --root shared --as person:dana --expires 30d
+exograph credential issue --root shared --as agent:builder-one --expires 30d
+exograph credential issue --root shared --as agent:builder-two --expires 30d
+exograph credential issue --root shared --as agent:reviewer --expires 30d
+exograph credential issue --root shared --as agent:reviewer --for person:dana --expires 30d
+```
+
+`exograph` is the binary built above, `rattle/rust/target/release/exograph`. The last command is
+for a reviewer that Dana starts; the one before it is for a reviewer that works by itself.
+Go on with [step 3 of the quickstart](../../docs/GUIDE.md#self-hosted-quickstart). In each
+client, call `status` first: `server.chain` says who the server takes it for, and
+`server.write_vaults` where it may write.
+
+## Author, owner, and whom the work is for
+
+| | Says | Comes from |
+|---|---|---|
+| Author | Who wrote the line: `agent:reviewer` | the last name in the credential's chain |
+| Owner | Who answers for that agent: `team:engineering` | `owner` in `exograph.toml`, as it was at the time of writing |
+| Working for | Who asked for the work: `person:dana`, or nobody | the first name in the chain, when the chain has more than one |
+
+- **The team owns the agents, so they stay when a person leaves.** A team never writes.
+- **Give no two clients one credential.** The server would take them for one author.
+- **Owning is not belonging.** An agent working by itself reaches the vaults in its `teams`. The
+  sample gives both.
+- **Read the whole chain, not the stamp alone.** The stamp in the text, `(by:reviewer@...)`, has
+  only the author's name. A builder may exchange its token for one in which the reviewer works
+  for it. A line written with that says `reviewer` in the stamp, and
+  `agent:builder-one > agent:reviewer` in the chain that a detailed `read` gives.
+
+## Who can read and write what
+
+The table that `bootstrap.py` prints is the whole of it. What is easily missed:
+
+- **A line goes to the team only if the write says `"vault": "team/engineering"`.** Without a
+  `vault` it goes to the caller's own: the person's, or the agent's when it works by itself. A
+  reviewer working for Dana has none here, and is refused.
+- **`org` is open to every person and agent in the config,** to read and to write, for people
+  outside the team too. There is no setting that makes it read-only. Only an agent working for
+  somebody can be kept out of it, by its `ceiling`.
+- **An agent's own vault is not private from the team.** Every person in the team that owns the
+  agent reads it. They cannot write to it, and the other agents do not see it.
+- **An agent working for a person would see that person's private notes** without the `ceiling` in
+  the sample. Keep that line in every agent you add.
+- **There are no roles inside a vault.** Whoever reads the team's vault may add to it, the
+  reviewer included. Nobody can change or delete a line through the server.
+- **Whoever can open the files on the server reads everything,** private notes included, and what
+  was searched for, which `index/` keeps for a while.
+
+### Code has no such limits
+
+The sample mirrors no repository. **Every credential of a root reads all the code, commits and
+diffs that the root has indexed**, whatever its team. So list only public repositories, each by
+name:
+
+```toml
+[[repo]]
+url = "https://github.com/BurntSushi/memchr.git"
+```
+
+Exograph does not check that a repository is public. Run the server under an account that has no
+Git credentials, so that a private one added by mistake cannot be cloned. `bootstrap.py` names
+every repository in the config, and `exograph repo remove` takes one out; its mirror stays on
+disk under `mirrors/` until you delete it. For code with another audience, use another root.
+
+## How it is checked
+
+What each caller may read and write is written by hand in [run.py](run.py), from sections 7.1
+and 7.3 of the [contract](../../docs/CONTRACT.md), and compared with the hosted `status`, with
+what each search and read gives, and with which writes are refused. What a caller may not reach
+must answer as if it did not exist.
+
+```sh
+python3 examples/hosted-team/test_hosted_team.py
+```
+
+The tests break one thing at a time, such as an agent without its ceiling or two agents with one
+credential, and expect the run to name it. They also check the output above, that a root which
+exists is left alone, and what this page says of code, `org` and exchanged tokens. CI does not
+run them.
+
+Not covered: the TLS proxy, a real client, expiry and revocation, writers that race, and moving
+notes in from elsewhere.

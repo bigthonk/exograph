@@ -1,8 +1,8 @@
 .local-graph {
   position: absolute;
   inset: 0;
-  background: white;
-  color: #151515;
+  background: var(--map);
+  color: var(--map-ink);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -29,11 +29,11 @@
   margin-right: auto;
 }
 .local-graph header button[aria-pressed='true'] {
-  background: #171717;
-  color: white;
+  background: var(--map-ink);
+  color: var(--map);
 }
 .local-graph header button:hover {
-  box-shadow: 0 0 0 1px #888;
+  box-shadow: 0 0 0 1px var(--map-ink-muted);
 }
 .local-field {
   position: relative;
@@ -70,7 +70,7 @@
   width: max-content;
   max-width: min(176px, 28cqw);
   text-align: center;
-  background: #fffffff0;
+  background: color-mix(in srgb, var(--map) 94%, transparent);
   padding: 2px;
 }
 .local-field {
@@ -81,19 +81,19 @@
   flex: none;
   width: 10px;
   height: 10px;
-  border: 1px solid #111;
+  border: 1px solid var(--map-ink);
   border-radius: 100%;
-  background: #141414;
+  background: var(--map-ink);
 }
 .local-field .local-center i {
   width: 17px;
   height: 17px;
-  outline: 1px solid #111;
+  outline: 1px solid var(--map-ink);
   outline-offset: 4px;
-  box-shadow: 0 0 0 4px white;
+  box-shadow: 0 0 0 4px var(--map);
 }
 .local-field i.empty {
-  background: white;
+  background: var(--map);
 }
 .local-field i.code {
   border-radius: 0;
@@ -107,7 +107,7 @@
   font-size: 12px;
 }
 .local-point:is(:focus-visible, :hover) i {
-  outline: 1px solid #111;
+  outline: 1px solid var(--map-ink);
   outline-offset: 3px;
 }
 .local-point span,
@@ -128,7 +128,7 @@
 }
 .local-graph footer {
   font-size: 12px;
-  color: #555;
+  color: var(--map-ink-muted);
   min-height: 42px;
   padding: 9px 14px;
   text-align: center;
@@ -141,7 +141,7 @@
   bottom: 8%;
   width: 100%;
   text-align: center;
-  color: #666;
+  color: var(--map-ink-muted);
 }
 
 .local-field svg {
@@ -152,7 +152,7 @@
   opacity: var(--labels);
 }
 .local-point span {
-  background: #ffffffdd;
+  background: color-mix(in srgb, var(--map) 87%, transparent);
 }
 .local-field i {
   scale: var(--dot);
@@ -160,7 +160,7 @@
 .local-graph header,
 .local-graph footer {
   opacity: var(--fade);
-  background: #ffffffa6;
+  background: color-mix(in srgb, var(--map) 65%, transparent);
 }
 .atlas-stage:has(.local-graph) {
   overflow: hidden;

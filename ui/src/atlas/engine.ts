@@ -617,6 +617,7 @@ export class AtlasEngine {
           this.camera,
           this.viewport,
           dpr,
+          pal,
           now,
           document.documentElement.dataset['motion'] === 'reduce',
         );
