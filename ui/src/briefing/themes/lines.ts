@@ -85,16 +85,36 @@ function readEntries(loaded: Loaded, day: string): Entry[] {
     (note) => inScope(loaded.scope, note.vault, note.path) && !isSource(note.path),
   );
   const starts = new Map<string, string>();
+  const unknown = new Set<string>();
   const at = (note: string, line: string) => `${note}\n${line}`;
   for (const note of notes) {
-    for (const { loc, valid } of note.lines) {
-      if (loc.line_id !== undefined && valid) starts.set(at(note.path, loc.line_id), valid.from);
+    for (const { loc, valid, written, date } of note.lines) {
+      if (loc.line_id === undefined) continue;
+      if (valid) starts.set(at(note.path, loc.line_id), valid.from);
+      if (after(written, day) || after(date, day)) unknown.add(at(note.path, loc.line_id));
     }
   }
   const startOf = (loc: { vault: string; note: string; line_id?: string }) =>
     loc.vault === loaded.scope.vault && loc.line_id !== undefined
       ? starts.get(at(loc.note, loc.line_id))
       : undefined;
+
+  /**
+   * A line without the replacements nobody had written by `day`. The server ends a line
+   * where its replacement starts, so that end goes too, unless the line gives its own.
+   */
+  const asKnown = (record: ObsLine, ownEnd: boolean): ObsLine => {
+    const by = (record.superseded_by ?? []).filter(
+      (loc) => loc.vault !== loaded.scope.vault || !unknown.has(at(loc.note, loc.line_id ?? '')),
+    );
+    if (by.length === (record.superseded_by?.length ?? 0)) return record;
+    const { valid, ...rest } = record;
+    return {
+      ...rest,
+      superseded_by: by,
+      ...(valid ? { valid: ownEnd ? valid : { from: valid.from } } : {}),
+    };
+  };
 
   const entries: Entry[] = [];
   for (const note of notes) {
@@ -109,7 +129,7 @@ function readEntries(loaded: Loaded, day: string): Entry[] {
       }
       if (after(record.written, day) || after(record.date, day)) continue;
       met.add(line);
-      const { body } = parseLine(raw);
+      const { body, effective } = parseLine(raw);
       const words = wordsOf(body);
       entries.push({
         vault: note.vault,
@@ -122,7 +142,8 @@ function readEntries(loaded: Loaded, day: string): Entry[] {
         words,
         topics: topicsOf(words),
         day: isDay(record.date) ? record.date : isDay(record.written) ? record.written : undefined,
-        standing: standing(record, day, { raw, startOf }).state,
+        standing: standing(asKnown(record, effective?.to !== undefined), day, { raw, startOf })
+          .state,
       });
     }
   }
@@ -150,7 +171,8 @@ function cited(record: ObsLine, resolved: boolean): Origin[] {
       .toLowerCase()
       .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
       .trim();
-    const key = `${kind}\n${name || source.target}`;
+    // Found from one place and not from another, it is still one source.
+    const key = `source\n${name || source.target}`;
     if (!found.has(key)) found.set(key, { key, kind, title });
   }
   return [...found.values()];
@@ -203,7 +225,7 @@ export function peopleIn(entries: readonly Entry[], scope: Scope): Set<string> {
   for (const { record } of entries) {
     const { actor, chain, owners } = record.author;
     for (const identity of [actor, ...chain, ...Object.values(owners)]) {
-      if (!isPerson(identity)) continue;
+      if (!isPerson(identity) || !isNamed({ actor: identity })) continue;
       for (const part of identityName(identity).split('-')) names.add(termOf(part));
     }
   }

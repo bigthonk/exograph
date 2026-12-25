@@ -1,11 +1,11 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { inspectHref } from '../../provenance';
 import type { Gap } from '../load';
-import { forgetChoices } from './choices';
+import { excludeTopic, forgetChoices, updateChoices } from './choices';
 // As another folder imports it (README.md, "Use it").
 import { ThemesPanel, type Checklist, type ThemesPanelProps } from './index';
 import { DAY, LOOP, SESSIONS, VAULT, VIEWER, idOf, reading, type Line } from './testing';
@@ -191,6 +191,24 @@ describe('the controls, by keyboard', () => {
     await user.click(screen.getByRole('button', { name: 'Exclude this topic: frost' }));
     expect(screen.getByText(/1 goal, question or item left out/)).toBeVisible();
     expect(screen.queryByText(/no checklist was given/)).toBeNull();
+  });
+
+  it('keeps the focus on the panel when another tab takes the focused card away', () => {
+    show();
+    screen.getByRole('button', { name: 'Dismiss frost' }).focus();
+    act(() => {
+      updateChoices(VIEWER.actor, VAULT, (c) => excludeTopic(c, { key: 'frost', label: 'frost' }));
+    });
+    expect(screen.queryByRole('article', { name: 'frost' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Themes and gaps' })).toHaveFocus();
+  });
+
+  it('takes no focus that was not on the panel', () => {
+    show();
+    act(() => {
+      updateChoices(VIEWER.actor, VAULT, (c) => excludeTopic(c, { key: 'frost', label: 'frost' }));
+    });
+    expect(document.body).toHaveFocus();
   });
 
   it('dismisses one gap and leaves the other', async () => {

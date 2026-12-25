@@ -150,6 +150,7 @@ function judge(entry: Entry): { worth: Worth; why: string; from: Origin[] } {
   const drift = worstDrift(record.anchors);
   if (drift !== undefined && drift !== 'none') return no('stale', DRIFTED[drift]);
   if (record.sources.length > 0) return no('stale', 'the source it cites was not found');
+  if (record.provenance === null) return no('weak', 'it does not say how it is known');
   if (isDefect(record)) return no('weak', 'it cites nothing and does not say where it was said');
   // What is left has the marker that stands for a source: a person's own word for it.
   const writer = writerOf(entry);

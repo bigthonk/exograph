@@ -193,6 +193,15 @@ describe('what does not make a theme', () => {
     expect(theme?.occasions.map(({ origin }) => origin.kind)).toEqual(['lost', 'lost', 'lost']);
   });
 
+  it('a source that one line finds and another does not: it is one source', () => {
+    const lines = [
+      said('Pump runs hot at night', 1, 'Lost test'),
+      said('Replace the pump filter', 2, 'sources/lost-test.md'),
+      said('Neighbours heard the pump', 3),
+    ];
+    expect(keys(reading({ A: lines }))).toEqual([]);
+  });
+
   it('a person’s name, or the name of the project', () => {
     const about = (word: string) =>
       reading({

@@ -4,7 +4,15 @@
 // with the lines behind it and the rule it was made by. A person can dismiss a theme or
 // a gap, and exclude a topic; choices.ts keeps that in this browser.
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Link } from 'react-router';
 
 import { Button } from '../../components/Button';
@@ -357,11 +365,17 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
     [loaded, day, excluded, checklists],
   );
 
-  // A button that hides its own card would drop the focus: it goes to Undo, and from Undo
-  // to the panel's heading.
   const [notice, setNotice] = useState<{ text: string; undo: (choices: Choices) => Choices }>();
   const undo = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  // A control can go with its card: by its own press, in another tab, or when the project
+  // is read again. The focus it had goes to the heading, and after a press to Undo.
+  const focused = useRef<Element>(null);
+  useLayoutEffect(() => {
+    if (focused.current?.isConnected !== false) return;
+    focused.current = null;
+    if (document.activeElement === document.body) heading.current?.focus();
+  });
   useEffect(() => {
     if (notice) undo.current?.focus();
   }, [notice]);
@@ -376,7 +390,6 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
   const show = (change: (choices: Choices) => Choices) => {
     update(change);
     setNotice(undefined);
-    heading.current?.focus();
   };
 
   const themes = found.themes.filter((theme) => !isThemeDismissed(choices, theme));
@@ -406,13 +419,22 @@ function Panel({ loaded, viewer, day, checklists }: ThemesPanelProps) {
   const asked = held.gaps.length + held.covered.length + held.unchecked.length + held.excluded;
 
   return (
-    <section aria-labelledby={`${id}-title`} className="min-w-0">
+    <section
+      aria-labelledby={`${id}-title`}
+      className="min-w-0"
+      onFocus={(event) => {
+        focused.current = event.target;
+      }}
+      onBlur={() => {
+        focused.current = null;
+      }}
+    >
       <h2 id={`${id}-title`} ref={heading} tabIndex={-1} className="text-lg text-fg">
         Themes and gaps
       </h2>
       <p className="mt-1 text-md text-fg-muted">
         What {scopeName(loaded.scope)} keeps coming back to, and where its evidence is thin for what
-        it asks. From {count(found.lines, 'line')} of {count(loaded.notes.length, 'note')}.
+        it asks. From {count(found.read, 'line')} of {count(loaded.notes.length, 'note')}.
       </p>
       {partial ? (
         <p className="mt-3 rounded-md border border-warning bg-warning-soft px-3 py-2 text-md text-fg">

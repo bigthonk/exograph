@@ -58,6 +58,31 @@ describe('what evidence is held against', () => {
     expect(verdicts(loaded)).toEqual([]);
   });
 
+  it.each([
+    ['without a date of effect', '[supersedes] Choose B #stated (by:noor 2026-03-10)'],
+    [
+      'and applies from before that day',
+      '[supersedes] @effective:2026-03-02 Choose B #stated (by:noor 2026-03-10)',
+    ],
+  ])('a question whose replacement was written after the day shown, %s', (_, later) => {
+    const loaded = reading({ Pumps: [[ASK, { replacedBy: ['Pumps:2'] }], later] });
+    const [old, by] = loaded.notes[0]?.lines ?? [];
+    // As the server answers: the replacement's start ends the line it replaces.
+    if (old?.valid && by?.valid) old.valid.to = by.valid.from;
+    expect(verdicts(loaded, { day: '2026-03-04' })).toEqual([[QUESTION, 'missing']]);
+    expect(verdicts(loaded)).toEqual([]);
+  });
+
+  it('a word such as unknown is a word, though a line names no writer', () => {
+    const lines = [
+      '[question] Unknown risks? #stated (by:noor 2026-03-01)',
+      '[fact] Budget risks increased #stated (by:noor 2026-03-02) src:[[Test 1]]',
+      '[fact] Schedule risks went up #stated (by:noor 2026-03-03) src:[[Test 2]]',
+      '[fact] Rain overnight #stated',
+    ];
+    expect(verdicts(reading({ A: lines }))).toEqual([['Unknown risks?', 'missing']]);
+  });
+
   it('nothing that has no word to look for', () => {
     const { gaps, unchecked } = gapsOf(
       reading({ A: ['[question] Is it Noor? #stated (by:noor 2026-03-01)'] }),
@@ -94,6 +119,12 @@ describe('missing, stale and thin evidence are told apart', () => {
 
   it.each<[string, Line, string, string]>([
     ['one source of two', answer(1), 'counts', ''],
+    [
+      'no provenance tag',
+      answer(1, '(unsourced - owner fiat, chat)').replace(' #stated', ''),
+      'weak',
+      'it does not say how it is known',
+    ],
     ['a hunch', answer(1).replace('#stated', '#hunch'), 'weak', 'it is a hunch'],
     ['cites nothing', answer(1, ''), 'weak', 'it cites nothing and does not say where it was said'],
     [

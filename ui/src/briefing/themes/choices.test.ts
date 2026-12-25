@@ -53,6 +53,18 @@ describe('dismissing', () => {
     expect(isThemeDismissed(dismissTheme(NO_CHOICES, frost), again)).toBe(false);
   });
 
+  it('stays through a repeat of an older line, though it cites a new source', () => {
+    const more = {
+      ...SESSIONS,
+      Later: [
+        '[idea] Try straw between the rows when frost is forecast #stated (by:scout 2026-03-09) src:[[Session 9]] (2026-03-09)',
+      ],
+    };
+    const [again] = findThemes(reading(more), { day: DAY }).themes as [Theme];
+    expect(again.repeats).toBe(1);
+    expect(isThemeDismissed(dismissTheme(NO_CHOICES, frost), again)).toBe(true);
+  });
+
   it('holds when the theme goes by another name since', () => {
     const renamed = { ...frost, key: 'late frost', also: ['frost'] };
     const choices = dismissTheme(NO_CHOICES, frost);

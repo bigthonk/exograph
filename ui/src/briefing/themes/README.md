@@ -92,8 +92,7 @@ Under `exograph.briefing.themes` in `localStorage`, per identity and vault: excl
 dismissed themes with the day of their newest line, and dismissed gaps with their finding. **Excluded and
 dismissed topics are words from the notes**, unlike the rest of the briefing's memory, which
 is references only. Excluding takes every line with the topic out of the themes and never
-quotes it. Dismissing holds until a line from a later day has the topic (a repeat of an older
-line does not count), or until the finding
+quotes it. Dismissing holds until a line from a later day has the topic (a repeat of an older line is not a later line), or until the finding
 of the gap changes.
 
 ## Limits
@@ -110,7 +109,7 @@ of the gap changes.
 - A title and a path name one source when the file name reads like the title. Two sources of
   one name count once.
 - "Enough sources" does not say that a question is answered or that the sources agree.
-- `day` leaves out later lines. It does not bring back what a note said before an edit: for
+- `day` leaves out later lines, and what they replace holds again. It does not bring back what a note said before an edit: for
   an earlier day, read the notes `as_of` it.
 - Everything is worked out in the browser when the reading arrives. 1,500 lines take about
   0.1 seconds, 6,000 about half a second (Node 24, on a server).

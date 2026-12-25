@@ -65,7 +65,10 @@ export interface Theme {
   days: number;
   first: string;
   last: string;
-  /** The day of its newest line, which can be from a source it was on before. */
+  /**
+   * The day of the newest thing said about it, on its first day: a later repeat of it is
+   * not new. It can be from a source that had the topic before.
+   */
   latest: string;
   /** Newest first. Each is a separate source, so their number is the number of sources. */
   occasions: Occasion[];
@@ -89,7 +92,9 @@ export interface Themes {
   repeats: Repeat[];
   /** Words left out because most lines have them, as the lines write them. */
   common: string[];
-  /** Lines looked at, and those among them that name no day. */
+  /** Every line of the project that was read. */
+  read: number;
+  /** Lines with a word that can name a topic, and those among them that name no day. */
   lines: number;
   undated: number;
   /** The separate days those lines name. */
@@ -189,6 +194,11 @@ function clustersOf(entries: readonly Entry[]): Cluster[] {
 
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** The first day any of the lines alike was said on. */
+function firstSaid({ members }: Cluster): string {
+  return members.flatMap((member) => member.day ?? []).sort()[0] ?? '';
 }
 
 /** The first day of each separate source of these lines, which are in order of day. */
@@ -322,7 +332,7 @@ export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions)
         days,
         first: occasions[occasions.length - 1]?.day ?? '',
         last: occasions[0]?.day ?? '',
-        latest: held[held.length - 1]?.entry.day ?? '',
+        latest: held.map(firstSaid).sort().pop() ?? '',
         occasions,
         lines: held.length,
         repeats: held.reduce((sum, cluster) => sum + cluster.members.length - 1, 0),
@@ -341,6 +351,7 @@ export function findThemes(loaded: Loaded, { day, excluded = [] }: ThemeOptions)
         };
       }),
     common: common.sort(compare),
+    read: read.length,
     lines: entries.length,
     undated: entries.length - dated.length,
     days: new Set(dated.map((entry) => entry.day)).size,
