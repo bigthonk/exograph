@@ -317,7 +317,7 @@ it('takes the badge of a repository away with the repository', async () => {
   expect(badges()).toHaveLength(0);
   send(call(READER, 'map', { subject: code, touched: [code] }));
   await frames();
-  expect(badges()).toHaveLength(0);
+  expect(button()).toHaveTextContent('Live: no recent agent');
 });
 
 it('takes a burst: the newest are listed, and the map stays within its limits', async () => {
