@@ -161,6 +161,11 @@
     },
     {
       "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "the first steps in windows of many sizes › the prompt and its button are in sight, and it is plain that more follows",
+      "areas": ["graph", "keyboard"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
       "title": "the Atlas of a new memory on a desktop › by keyboard alone, the first note takes the place of the steps, with no reload",
       "areas": ["graph", "live activity", "keyboard", "accessibility"]
     },
@@ -194,6 +199,25 @@
       "file": "first-memory.e2e.ts",
       "title": "quick capture: Cancel writes nothing, and a stale edit keeps the draft beside what changed",
       "areas": ["editing"]
+    },
+    {
+      "file": "graph-growth.e2e.ts",
+      "title": "graph growth › idle at 1,200 notes, mute and reconnect on the second display",
+      "areas": ["graph", "live activity", "keyboard"]
+    },
+    {
+      "file": "graph-growth.e2e.ts",
+      "title": "graph growth › one night from Live to a private correction, replay, reuse, history, discovery and a public picture",
+      "areas": [
+        "graph",
+        "live activity",
+        "review",
+        "editing",
+        "attribution",
+        "access",
+        "keyboard",
+        "accessibility"
+      ]
     },
     {
       "file": "hosted-memory/hosted-memory.e2e.ts",

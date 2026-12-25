@@ -71,6 +71,7 @@ annotations or a summary of a run, never its traces, report or raw failure outpu
 | `*.e2e.ts`            | The journeys, one file per area                                                             |
 | `hosted-memory/`      | An agent's write over HTTP reaching views already open, with its own guide                  |
 | `first-five-minutes/` | The published quickstart in a clean profile, and the first note on the Atlas, timed         |
+| `graph-growth/`       | Public captures for the [overnight release check](../../docs/ui/graph-growth.md)            |
 | `mode.setup.ts`       | Before the journeys of a mode: the binary serves the UI in it, every file as built          |
 | `parity.json`         | Every journey, the areas it covers, and what each target is known to lack                   |
 

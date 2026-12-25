@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -13,6 +13,12 @@ import { subscribeActivity } from './stream';
 import { codeServer, REPO } from '../code/test-server';
 import { fakePage } from '../display/testing';
 import { graphClient, quietCanvas, renderApp } from '../test-helpers';
+import { AmbientCanvas, IDLE_MS } from '../ambient';
+import { ambientScene, restingInputs } from '../ambient/fixture';
+import { TrailOverlay } from '../trails';
+import { FROST, linkedOnMap, projectOnMap } from '../trails/example/session';
+import { TIMING } from '../trails/painter';
+import { evidenceOf, handClock } from '../trails/testing';
 
 const world = makeFixtureWorld(['team/orchard'], 60);
 const hit = {
@@ -122,6 +128,42 @@ it('returns to the same Atlas view after a quiet keyboard presentation', async (
   fireEvent.click(opener);
   await user.click(screen.getByLabelText('Idle motion'));
   expect(screen.queryByTestId('atlas-ambient')).toBeNull();
+});
+
+it('waits for a delayed evidence trail to fade before starting idle motion', async () => {
+  vi.useFakeTimers();
+  try {
+    const view = vi.fn(() => null);
+    const { clock, pass } = handClock();
+    render(
+      <div>
+        <AmbientCanvas
+          {...restingInputs(ambientScene(['org'], 60))}
+          enabled
+          replaying={false}
+          view={view}
+        />
+        <TrailOverlay
+          steps={[evidenceOf([FROST], clock.now())]}
+          project={projectOnMap()}
+          linked={linkedOnMap}
+          still={false}
+          clock={clock}
+        />
+      </div>,
+    );
+    vi.advanceTimersByTime(IDLE_MS - 100);
+    act(() => pass(100));
+    await Promise.resolve(); // Let the idle layer observe the new marks.
+    vi.advanceTimersByTime(TIMING.evidence.last - 100);
+    expect(view).not.toHaveBeenCalled();
+    act(() => pass(TIMING.evidence.last));
+    await Promise.resolve();
+    vi.advanceTimersByTime(IDLE_MS);
+    expect(view).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('offers a static public band only for a confirmed current selection', async () => {
@@ -356,7 +398,12 @@ it('keeps the palette closed while display makes the frame inert', async () => {
   await waitFor(() => expect(opener).toHaveFocus());
 });
 
-it.each(['map', 'display'])('keeps late calls silent after the %s reconnects', async (where) => {
+it.each([
+  ['map', 'before'],
+  ['display', 'before'],
+  ['map', 'after'],
+  ['display', 'after'],
+])('keeps the %s backlog silent with one call %s sound starts', async (where, when) => {
   const play = vi.fn();
   vi.spyOn(palette, 'createGraphSound').mockReturnValue({
     play,
@@ -366,6 +413,11 @@ it.each(['map', 'display'])('keeps late calls silent after the %s reconnects', a
     stop: vi.fn(),
   });
   const { user } = await open();
+  // The agent's clock is two minutes behind the browser.
+  const now = Date.now() - 120_000;
+  const call = (seq: number, offset: number) =>
+    feed.onEvent({ ...hit, seq, t: new Date(now + offset).toISOString() });
+  if (when === 'before') act(() => call(1, 0));
   if (where === 'display') {
     await user.click(button('Open display'));
     await user.click(button('Show my graph'));
@@ -374,19 +426,18 @@ it.each(['map', 'display'])('keeps late calls silent after the %s reconnects', a
   } else {
     await user.click(button('Atlas sound'));
   }
-  // The agent's clock is two minutes behind the browser.
-  const now = Date.now() - 120_000;
-  const call = (seq: number, offset: number) =>
-    feed.onEvent({ ...hit, seq, t: new Date(now + offset).toISOString() });
-  act(() => call(1, 0));
-  await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+  if (when === 'after') {
+    act(() => call(1, 0));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+  } else expect(play).not.toHaveBeenCalled();
   act(() => {
     feed.onLost();
     const wall = vi.spyOn(Date, 'now').mockReturnValue(now + 120_000 + 600_000);
     feed.onOpen();
     call(2, 60_000);
-    call(3, 600_000);
+    call(3, 300_000);
+    call(4, 600_000);
     wall.mockRestore();
   });
-  await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(play).toHaveBeenCalledTimes(when === 'before' ? 1 : 2));
 });

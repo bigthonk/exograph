@@ -2,8 +2,8 @@
 // doing anything. The map's canvas, camera, hit tests and listeners are left alone.
 //
 // It is in one of three states, and holds at most one timer or one frame at a time:
-//   off      nothing scheduled: hidden tab, reduced motion, printing, a selection, a date
-//            in the past, a pressed pointer, or nothing on the map that could breathe
+//   off      nothing scheduled: hidden tab, reduced motion, printing, a selection, a live
+//            trail, a date in the past, a pressed pointer, or nothing that could breathe
 //   waiting  one timer, for the moment the person has been still for IDLE_MS
 //   on       a frame, then a timer for the next one, in turn
 // Any activity takes the picture off the canvas inside the event that brought it.
@@ -117,6 +117,7 @@ export class AmbientLayer {
   private last = performance.now();
   private on: { ctx: CanvasRenderingContext2D; breath: Breath; start: number | null } | null = null;
   private printing = false;
+  private trails = false;
   private disposed = false;
   private readonly pressed = new Set<number>();
   /**
@@ -164,6 +165,7 @@ export class AmbientLayer {
       !this.disposed &&
       document.visibilityState === 'visible' &&
       !this.printing &&
+      !this.trails &&
       this.pressed.size === 0 &&
       this.keys.size === 0 &&
       this.highlighting.size === 0 &&
@@ -299,6 +301,21 @@ export class AmbientLayer {
       attributes: true,
       attributeFilter: ['data-theme', 'data-motion'],
     });
+    // Evidence may arrive seconds after the write. Wait for TrailOverlay's
+    // actual marks to leave the map, without observing each frame's animation.
+    const map = this.canvas.parentElement;
+    if (map) {
+      const check = () => {
+        const showing = !!map.querySelector('svg g[data-kind][data-shape]');
+        if (showing === this.trails) return;
+        this.trails = showing;
+        this.poke();
+      };
+      const marks = new MutationObserver(check);
+      marks.observe(map, { childList: true, subtree: true });
+      this.cleanups.push(() => marks.disconnect());
+      check();
+    }
     // The map can get another size, and with it another view, while the window keeps its own.
     if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
       const box = new ResizeObserver(poke);

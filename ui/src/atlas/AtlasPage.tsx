@@ -1293,7 +1293,37 @@ function LiveAtlas({
     !firstRun.show &&
     firstRun.settled;
   if (mayAsk && !codeReady) setCodeReady(true);
-  const { ref: frameRef, height } = useFillHeight(firstRun.show, only);
+  // In a memory still waiting for its first note there is nothing to move, search or go back
+  // to. The room of the bars for that goes to the first steps, also while a failure is told in
+  // their place. The bars are back with the note, or a filter, and stay while Live is on, which
+  // is turned off there. One the person has been in is not taken from them, unless the welcome
+  // page did.
+  const [barsUsed, setBarsUsed] = useState(resumed);
+  if (firstRun.show && barsUsed) setBarsUsed(false);
+  const barsAway =
+    begun &&
+    !onMap &&
+    !hadNotes &&
+    overview !== null &&
+    !overview.cut &&
+    snapshot.asOfError === null &&
+    asOf === null &&
+    loc.note === null &&
+    code === null &&
+    filterCount === 0 &&
+    !live &&
+    !sourcesOpen &&
+    !barsUsed;
+  const bar = {
+    hidden: barsAway,
+    onFocus: () => {
+      setBarsUsed(true);
+    },
+  };
+  const { ref: frameRef, height } = useFillHeight(
+    firstRun.show,
+    `${only ?? ''} ${barsAway ? 'away' : ''}`,
+  );
   // The first note, once it is drawn: selected, unless the person went on to something else
   // from where they were, or their filters hide it, or the window is a phone's, where its
   // panel would cover the disc that was promised.
@@ -1594,9 +1624,11 @@ function LiveAtlas({
       title="Atlas"
       wide
       description={
-        only === null
-          ? 'Every vault you can read, as islands: notes, their relations, citations and code. Around them, every indexed repository, to explore its code.'
-          : `The notes of ${only} by folder. Choose a group to see its notes and how they connect, or a repository to explore its code.`
+        barsAway
+          ? null
+          : only === null
+            ? 'Every vault you can read, as islands: notes, their relations, citations and code. Around them, every indexed repository, to explore its code.'
+            : `The notes of ${only} by folder. Choose a group to see its notes and how they connect, or a repository to explore its code.`
       }
       actions={
         <div className="flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2">
@@ -1630,6 +1662,7 @@ function LiveAtlas({
           </button>
           {/* It moves the map, so it is out of reach while code covers that. */}
           <div
+            {...bar}
             inert={code !== null}
             className={code !== null ? 'hidden md:invisible md:block' : ''}
           >
@@ -1673,13 +1706,15 @@ function LiveAtlas({
         data-atlas-held={snapshot.held}
         className="flex min-h-[420px] flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-sm"
       >
-        <SearchBar
-          state={facets.state}
-          field={field}
-          hidden={facets.hidden}
-          onSearch={onSearch}
-          onClear={null}
-        />
+        <div {...bar}>
+          <SearchBar
+            state={facets.state}
+            field={field}
+            hidden={facets.hidden}
+            onSearch={onSearch}
+            onClear={null}
+          />
+        </div>
         <AsOfBanner asOf={asOf} resolved={resolved} />
         <div role="status" aria-label="Linked note">
           {missing && code === null && announceAt === loc ? (
@@ -1744,26 +1779,28 @@ function LiveAtlas({
               className="flex min-h-0 min-w-0 flex-1 flex-col"
               data-sources=""
             >
-              <MapBar
-                place={place}
-                onAll={
-                  openGroup === null
-                    ? null
-                    : () => {
-                        if (filters.folder !== null) onFilters({ ...filters, folder: null });
-                        update({ folder: null, note: null, line: null, source: null });
-                        sourcesButton.current?.focus();
-                      }
-                }
-                sources={scene.vaults.size > 0 ? sources.length : null}
-                open={sourcesOpen}
-                controls="atlas-sources"
-                toggle={sourcesButton}
-                onToggle={() => {
-                  if (sourcesOpen && sourceKey !== null) update({ source: null });
-                  setSourcesOpen(!sourcesOpen);
-                }}
-              />
+              <div {...bar}>
+                <MapBar
+                  place={place}
+                  onAll={
+                    openGroup === null
+                      ? null
+                      : () => {
+                          if (filters.folder !== null) onFilters({ ...filters, folder: null });
+                          update({ folder: null, note: null, line: null, source: null });
+                          sourcesButton.current?.focus();
+                        }
+                  }
+                  sources={scene.vaults.size > 0 ? sources.length : null}
+                  open={sourcesOpen}
+                  controls="atlas-sources"
+                  toggle={sourcesButton}
+                  onToggle={() => {
+                    if (sourcesOpen && sourceKey !== null) update({ source: null });
+                    setSourcesOpen(!sourcesOpen);
+                  }}
+                />
+              </div>
               <div className="relative min-h-0 flex-1">
                 {sourcesOpen ? (
                   <SourcesPanel
@@ -2011,6 +2048,7 @@ function LiveAtlas({
           ) : null}
         </div>
         <Scrubber
+          bar={bar}
           ticks={overview?.ticks ?? []}
           asOf={asOf}
           resolved={resolved}
