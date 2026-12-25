@@ -109,6 +109,21 @@
       "areas": ["access"]
     },
     {
+      "file": "briefing.e2e.ts",
+      "title": "looking further back from the briefing › goes from the sidebar through a discovery into the map and back, and leaves no card on another vault",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "briefing.e2e.ts",
+      "title": "looking further back from the briefing › shows the private recap, previews a public picture and cancels it by keyboard, and saves nothing",
+      "areas": ["keyboard", "accessibility"]
+    },
+    {
+      "file": "briefing.e2e.ts",
+      "title": "looking further back from the briefing › takes both parts away when the vault is taken away, also under an open preview",
+      "areas": ["access"]
+    },
+    {
       "file": "budgets.e2e.ts",
       "title": "performance budgets (spec 12) › palette open: the chord to the focused input within 50 ms",
       "areas": ["performance"]

@@ -2,8 +2,8 @@
 
 `RecapReview` puts the [period review](../periods/README.md) and the
 [milestones](../../activity/milestones/README.md) on one page for the signed-in viewer, with one
-way out: a [public picture](../../sharing/export/README.md) that holds neither. No page mounts it
-yet. The Briefing does in #702.
+way out: a [public picture](../../sharing/export/README.md) that holds neither. The Briefing
+mounts it (`../../briefing/private-review`).
 
 ```tsx
 import { RecapReview, shareReader } from '../recap/review';

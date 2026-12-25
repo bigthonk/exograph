@@ -2,8 +2,12 @@
 // whole memory above the project. An evening's recap is marked as seen, two agents write
 // through the real server, and the browser comes back ten hours later: only its clock is
 // moved. eval/briefing/README.md asks the question (briefing-5).
+//
+// Below it, the two optional parts under the recap (issue 702; briefing-6 and briefing-7):
+// something older worth a look, and the private review with its public picture. They run over
+// the invented Tern ferry of ../src/briefing/discover/fixture/root, on the day of its story.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Page } from '@playwright/test';
@@ -13,8 +17,11 @@ import {
   StdioAgent,
   answered,
   makeFixtureRoot,
+  REPO,
   removeRoot,
   startUis,
+  sync,
+  tempRoot,
 } from './support/exograph.ts';
 import { expect, expectAccessible, newContext, open, recordApi, test } from './support/test.ts';
 
@@ -303,6 +310,244 @@ test.describe('the briefing after a night of agent work', () => {
       await expect(recap(page)).toContainText('the last recap you marked as seen');
       await expect(page.getByRole('main')).not.toContainText('team/platform');
       expect(await counts(page)).toEqual(['Unknown', '4', 'Unknown', '2']);
+    });
+  });
+});
+
+const FERRY = join(REPO, 'ui/src/briefing/discover/fixture/root');
+const OLDER = 'No boat waits at the east quay in the two hours around low water';
+const SAILING = 'The last winter sailing leaves the east quay at 18:30';
+
+/** Every file of the vaults with its text: what a write would change. */
+function vaultFiles(root: string): Record<string, string> {
+  const vaults = join(root, 'vaults');
+  return Object.fromEntries(
+    readdirSync(vaults, { recursive: true, encoding: 'utf8' })
+      .filter((path) => path.endsWith('.md'))
+      .sort()
+      .map((path) => [path, readFileSync(join(vaults, path), 'utf8')]),
+  );
+}
+
+/** The ferry's vault beside an empty `org`, with notes enough for a public picture. */
+async function withFerry(name: string, run: (root: string, alice: UiServer) => Promise<void>) {
+  const root = tempRoot(name);
+  const servers: UiServer[] = [];
+  try {
+    cpSync(FERRY, root, { recursive: true });
+    mkdirSync(join(root, 'vaults/org'), { recursive: true });
+    const stores = join(root, 'vaults/team/tern/stores');
+    mkdirSync(stores);
+    for (const thing of ['Ropes', 'Flares', 'Paint', 'Blankets']) {
+      writeFileSync(
+        join(stores, `${thing.toLowerCase()}.md`),
+        `---\ntitle: ${thing}\ntype: note\n---\n# ${thing}\n\n## Observations\n\n- [fact] ${thing} are counted in May #stated (by:alice 2025-05-05) (unsourced - owner fiat, stores 2025-05-05) (2025-05-05)\n`,
+      );
+    }
+    sync(root);
+    servers.push(...(await startUis(root, ['person:alice'])));
+    const [alice] = servers;
+    if (!alice) throw new Error('a server for alice');
+    const before = vaultFiles(root);
+    await run(root, alice);
+    expect(vaultFiles(root), 'no note was written').toEqual(before);
+  } finally {
+    await Promise.all(servers.map((server) => server.stop()));
+    removeRoot(root);
+  }
+}
+
+/** What the page sends that is no plain reading, and every file it hands to the browser. */
+function watchOut(page: Page) {
+  const sent: string[] = [];
+  const origins = new Set<string>();
+  page.on('request', (request) => {
+    const { origin, pathname } = new URL(request.url());
+    if (/^https?:/.test(origin)) origins.add(origin);
+    if (request.method() !== 'GET' && !/^\/api\/(read|links|search|status)$/.test(pathname))
+      sent.push(`${request.method()} ${pathname}`);
+  });
+  page.on('download', (download) => sent.push(`file ${download.suggestedFilename()}`));
+  return { sent, origins };
+}
+
+const lookBack = (page: Page) => page.getByRole('region', { name: 'Look further back' });
+const discoverButton = (page: Page) =>
+  lookBack(page).getByRole('button', { name: 'Rediscover something older' });
+const reviewButton = (page: Page) =>
+  lookBack(page).getByRole('button', { name: 'Review a week or a year' });
+const olderCard = (page: Page) =>
+  page.getByRole('region', { name: 'An older line that may matter now' });
+const ferryDay = (page: Page) => page.clock.setSystemTime(new Date('2026-12-10T12:00:00Z'));
+
+test.describe('looking further back from the briefing', () => {
+  test('goes from the sidebar through a discovery into the map and back, and leaves no card on another vault', async ({
+    page,
+  }) => {
+    await withFerry('briefing-discover', async (_root, alice) => {
+      const out = watchOut(page);
+      await ferryDay(page);
+      await open(page, alice, '/');
+      await expect(page).toHaveURL(/\/atlas/);
+      await page
+        .getByRole('navigation', { name: 'Views' })
+        .getByRole('link', { name: 'Briefing' })
+        .click();
+      await page.getByRole('link', { name: 'team/tern' }).click();
+      // Nothing opens by itself, and the overnight summary stays the first thing to do.
+      await expect(page.getByRole('heading', { level: 2 }).first()).toHaveText(
+        'While you were away',
+      );
+      await expect(discoverButton(page)).toHaveAttribute('aria-expanded', 'false');
+      await expect(olderCard(page)).toHaveCount(0);
+
+      await discoverButton(page).click();
+      await expect(olderCard(page)).toContainText(OLDER);
+      await expect(olderCard(page)).toContainText(SAILING);
+      // Its own map, step by step, and out of it again.
+      await olderCard(page).getByRole('button', { name: 'Explore the connection' }).click();
+      await expect(page.locator('[data-discover-journey]')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('[data-discover-journey]')).toHaveCount(0);
+      await expect(
+        olderCard(page).getByRole('button', { name: 'Explore the connection' }),
+      ).toBeFocused();
+      // The source, and back to the open card.
+      await olderCard(page).getByRole('link', { name: 'Inspect “East quay”' }).click();
+      await expect(page).toHaveURL(/\/inspect\?vault=team%2Ftern&note=quays%2Feast-quay\.md&line=/);
+      await expect(page.getByRole('heading', { level: 1, name: 'Inspector' })).toBeVisible();
+      await expect(page.getByRole('option', { selected: true })).toContainText(OLDER);
+      await page.goBack();
+      await expect(olderCard(page)).toContainText(OLDER);
+
+      // One folder has no far note to join: its older line leads to the Atlas, and back.
+      await page.getByLabel('Folder').selectOption('quays');
+      const memory = page.getByRole('region', { name: 'A memory for today' });
+      await expect(memory).toBeVisible();
+      await expect(olderCard(page)).toHaveCount(0);
+      const older = await memory.getByRole('heading', { level: 3 }).innerText();
+      await memory.getByRole('button', { name: 'Show on map' }).click();
+      await memory.getByRole('link', { name: 'Open on the Atlas' }).click();
+      await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
+      await expect(page).toHaveURL(/\/atlas\?vault=team%2Ftern&.*note=quays%2F/);
+      await page.goBack();
+      await expect(memory.getByRole('heading', { level: 3 })).toHaveText(older);
+
+      // Another vault, with nothing in it: one quiet sentence, and no line of the ferry.
+      await page.getByLabel('Vault').selectOption('org');
+      await expect(memory).toHaveCount(0);
+      await expect(lookBack(page)).toContainText('On a day without one, none is shown.');
+      await expect(lookBack(page)).not.toContainText('Reading the project first');
+      await expect(olderCard(page)).toHaveCount(0);
+      // The heading of the two buttons is the only one.
+      await expect(lookBack(page).getByRole('heading')).toHaveCount(1);
+      await expect(lookBack(page)).not.toContainText(/quay|sailing/i);
+      expect(out.sent).toEqual([]);
+      expect([...out.origins]).toEqual([alice.origin]);
+    });
+  });
+
+  test('shows the private recap, previews a public picture and cancels it by keyboard, and saves nothing', async ({
+    browser,
+  }) => {
+    await withFerry('briefing-review', async (_root, alice) => {
+      const context = await newContext(browser, { reducedMotion: 'reduce' });
+      const page = await context.newPage();
+      const out = watchOut(page);
+      await ferryDay(page);
+      await open(page, alice, '/briefing?vault=team%2Ftern');
+      await expect(discoverButton(page)).toBeVisible();
+      // From one button to the next, as the page has them.
+      await discoverButton(page).focus();
+      await page.keyboard.press('Tab');
+      await expect(reviewButton(page)).toBeFocused();
+      await page.keyboard.press('Enter');
+      const part = lookBack(page);
+      await expect(part.getByRole('heading', { name: 'Weekly recap' })).toBeVisible();
+      await expect(part).toContainText(SAILING);
+      await expect(reviewButton(page)).toBeFocused();
+      const running = () =>
+        page.evaluate(
+          () => document.getAnimations().filter((one) => one.playState === 'running').length,
+        );
+      expect(await running(), 'nothing moves').toBe(0);
+      for (const [theme, width] of [
+        ['light', 1440],
+        ['dark', 390],
+      ] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+        await page.setViewportSize({ width, height: 844 });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        expect(await spills(page), `nothing spills at ${String(width)}`).toBe(false);
+        await expectAccessible(page, `/briefing with the private recap (${theme})`);
+      }
+
+      const make = part.getByRole('button', { name: /public picture/ });
+      await make.focus();
+      await page.keyboard.press('Enter');
+      await expect(part.getByRole('heading', { name: 'Make a public picture' })).toBeFocused();
+      // Nothing is chosen, and the recap is off the page.
+      const vault = part.getByRole('checkbox', { name: /^team\/tern/ });
+      await expect(vault).not.toBeChecked();
+      await expect(part).not.toContainText(SAILING);
+      await expect(part.getByRole('checkbox', { name: /^org/ })).toHaveCount(0);
+      // One picture of today: the size is that of the vault now.
+      await vault.focus();
+      await page.keyboard.press('Space');
+      const approve = part.getByRole('button', { name: /^Approve these notes/ });
+      await expect(approve).toBeEnabled();
+      await approve.focus();
+      await page.keyboard.press('Enter');
+      const preview = part.getByRole('region', { name: 'This is all that others will see' });
+      await expect(preview).toBeVisible();
+      await expect(part.getByRole('button', { name: 'Save to this device' })).toBeEnabled();
+      // What becomes public names nothing of the vault.
+      expect(await preview.innerText()).not.toMatch(/tern|quay|sailing|alice|2026/i);
+      await expectAccessible(page, '/briefing with the preview of a public picture');
+      await part.getByRole('button', { name: 'Discard the preview' }).focus();
+      await page.keyboard.press('Enter');
+      await expect(preview).toHaveCount(0);
+      await part.getByRole('button', { name: 'Back to the recap' }).focus();
+      await page.keyboard.press('Enter');
+      await expect(make).toBeFocused();
+      await expect(part).toContainText(SAILING);
+      await reviewButton(page).focus();
+      await page.keyboard.press('Space');
+      await expect(part.getByRole('heading', { name: 'Weekly recap' })).toHaveCount(0);
+      expect(out.sent).toEqual([]);
+      expect([...out.origins]).toEqual([alice.origin]);
+      await context.close();
+    });
+  });
+
+  test('takes both parts away when the vault is taken away, also under an open preview', async ({
+    page,
+  }) => {
+    await withFerry('briefing-ends', async (root, alice) => {
+      await ferryDay(page);
+      await open(page, alice, '/briefing?vault=team%2Ftern&show=discover');
+      await expect(olderCard(page)).toContainText(OLDER);
+      const other = await page.context().newPage();
+      await ferryDay(other);
+      await open(other, alice, '/briefing?vault=team%2Ftern&show=review');
+      const part = lookBack(other);
+      await expect(part).toContainText(SAILING);
+      await part.getByRole('button', { name: /public picture/ }).click();
+      await part.getByRole('checkbox', { name: /^team\/tern/ }).check();
+      await part.getByRole('button', { name: /^Approve these notes/ }).click();
+      await expect(part.getByRole('button', { name: 'Save to this device' })).toBeEnabled();
+
+      const config = join(root, 'exograph.toml');
+      writeFileSync(config, readFileSync(config, 'utf8').replace('teams = ["tern"]', 'teams = []'));
+      await expect
+        .poll(async () => JSON.stringify((await alice.get('session')).body), { timeout: 30_000 })
+        .not.toContain('team/tern');
+      for (const open of [page, other]) {
+        await open.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await expect(lookBack(open)).toHaveCount(0);
+        await expect(open.getByRole('main')).not.toContainText(/quay|sailing/i);
+      }
+      await expect(other.getByRole('button', { name: 'Save to this device' })).toHaveCount(0);
     });
   });
 });

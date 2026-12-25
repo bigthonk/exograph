@@ -995,7 +995,7 @@ describe('with the recap above the project', () => {
     expect(screen.queryByRole('link', { name: VAULT })).not.toBeInTheDocument();
   });
 
-  it('has a place for a discovery card, told of the viewer, the project and the window', async () => {
+  it('tells the discovery card of the viewer, the project and the window, once it is asked for', async () => {
     const told: DiscoveryProps[] = [];
     function Card(props: DiscoveryProps) {
       useEffect(() => {
@@ -1007,6 +1007,8 @@ describe('with the recap above the project', () => {
     open(HERE, { page: <BriefingPage discovery={Card} /> });
     await group('Changes');
     await screen.findByRole('button', { name: 'Mark as seen' });
+    expect(told).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Rediscover something older' }));
     const card = screen.getByText('A discovery in decisions');
     const recap = screen.getByRole('region', { name: 'While you were away' });
     expect(recap.compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -1017,10 +1019,11 @@ describe('with the recap above the project', () => {
     expect(last?.window?.until).toBe(new Date(2026, 2, 11, 9, 0).getTime());
   });
 
-  it('shows no empty place without one, and none before a project is chosen', async () => {
+  it('offers nothing older before a project is chosen', async () => {
     const Card = () => <p>A discovery</p>;
-    open('/briefing', { page: <BriefingPage discovery={Card} /> });
+    open('/briefing?show=discover', { page: <BriefingPage discovery={Card} /> });
     await screen.findByRole('heading', { name: 'Choose a project' });
     expect(screen.queryByText('A discovery')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Look further back' })).not.toBeInTheDocument();
   });
 });

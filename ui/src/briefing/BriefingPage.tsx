@@ -1,15 +1,18 @@
 // The briefing: what changed in the whole memory while a person was away (the recap,
 // ../recap/morning), then what needs their attention in one project since their last visit.
+// Between the two, behind a button each, something older of the project and the private
+// review of a week or a year (LookBack.tsx).
 // The project's part is a read-only digest of four groups (changes, unreviewed inferences,
 // open questions, stale evidence), the lines they pinned, and a way on from each item to its
 // evidence and to the Atlas. It always says what it covers (Coverage.tsx), and it keeps a
 // line's write time apart from the days it applies on (time.ts). It writes nothing to a vault.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { NO_CODE } from '../atlas/code/place';
 import { atlasSearch } from '../atlas/url';
+import { forgetMilestones, viewerKey } from '../activity/milestones/memory';
 import { Button } from '../components/Button';
 import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
@@ -24,9 +27,11 @@ import {
 } from '../recap/morning';
 import { Coverage } from './Coverage';
 import { buildDigest, isPinned, isSeen, markOf, type Digest, type Item } from './digest';
+import { forgetDiscoveries } from './discover/forget';
 import { BriefingIcon } from './icon';
 import { ItemCard } from './ItemCard';
 import { atlasHref, evidenceHref } from './links';
+import { LookBack } from './LookBack';
 import {
   GROUPS,
   rememberOpened,
@@ -42,6 +47,8 @@ import {
   type Group,
   type Memory,
 } from './memory';
+import { useLocalDay } from './rediscovery/day';
+import { notesToRead, useRediscoveryState } from './rediscovery/state';
 import {
   briefingHref,
   inFolder,
@@ -49,10 +56,15 @@ import {
   readBriefingLocation,
   scopeKey,
   scopeName,
+  type Part,
   type Scope,
 } from './scope';
 import { isDay } from './time';
 import { useProject } from './useProject';
+
+// Most visits open neither part, and together they outweigh the rest of the page.
+const DailyDiscovery = lazy(() => import('./DailyDiscovery'));
+const PrivateReview = lazy(() => import('./private-review/PrivateReview'));
 
 const GROUP_TITLE: Record<Group, string> = {
   change: 'Changes',
@@ -253,9 +265,9 @@ function GroupSection({
 }
 
 export default function BriefingPage({
-  discovery: Discovery,
+  discovery: Discovery = DailyDiscovery,
 }: {
-  /** An optional card of the project, shown under the recap (#702). */
+  /** The card of the project behind “Rediscover something older”. */
   discovery?: DiscoveryCard;
 } = {}) {
   const morning = useMorning();
@@ -285,9 +297,17 @@ export default function BriefingPage({
           : null;
   const key = scope ? scopeKey(scope) : null;
 
-  // Read before any other note; useProject takes them as they are when a reading starts.
-  const pinnedNotes = scope ? vaultMemory(memory, scope.vault).pins.map((pin) => pin.note) : [];
-  const project = useProject(scope, pinnedNotes);
+  // Read before any other note; useProject takes them as they are when a reading starts:
+  // those with a pin, and that of the older line this day already has.
+  const localDay = useLocalDay();
+  const { state: offered } = useRediscoveryState(actor);
+  const first = scope
+    ? [
+        ...vaultMemory(memory, scope.vault).pins.map((pin) => pin.note),
+        ...notesToRead(offered, scope, localDay),
+      ]
+    : [];
+  const project = useProject(scope, first);
   const { loaded } = project;
 
   // Today is the reader's day, or the server's when a line it stamped says it is ahead.
@@ -374,8 +394,10 @@ export default function BriefingPage({
   const recap = <MorningRecap morning={morning} />;
   if (!scope) return <Chooser vaults={readable} refused={refused} recap={recap} />;
 
-  const go = (next: Scope, day: string | null, replace = false) => {
-    void navigate(briefingHref(next, day), { replace });
+  const { show } = location;
+  /** The part that is open stays open, on the new project or window. */
+  const go = (next: Scope, day: string | null, replace = false, part: Part | null = show) => {
+    void navigate(briefingHref(next, day, part), { replace });
   };
   const onPin = (item: Item) => {
     update((m) => togglePin(m, item.vault, item));
@@ -423,15 +445,30 @@ export default function BriefingPage({
       }
     >
       {recap}
-      {Discovery ? (
-        <Discovery
-          session={session}
-          scope={scope}
-          loaded={loaded}
-          error={project.error}
-          window={morning.reading?.window ?? null}
-        />
-      ) : null}
+      <LookBack
+        show={show}
+        onShow={(part) => {
+          // What it shows was read a while ago. An access that ended since takes the project
+          // off the page with the answer.
+          if (part) void morning.checkAccess();
+          // To open a part is not a step of Back. Back from where it leads finds it open.
+          go(scope, asked, true, part);
+        }}
+      >
+        <Suspense fallback={<LoadingState label="Opening" lines={3} />}>
+          {show === 'discover' ? (
+            <Discovery
+              session={session}
+              scope={scope}
+              loaded={loaded}
+              error={project.error}
+              window={morning.reading?.window ?? null}
+            />
+          ) : show === 'review' ? (
+            <PrivateReview session={session} loaded={loaded} error={project.error} />
+          ) : null}
+        </Suspense>
+      </LookBack>
       <div ref={body}>
         <form
           aria-label="Project and window"
@@ -543,9 +580,11 @@ export default function BriefingPage({
                   {pinCount === 1 ? 'pin' : 'pins'} and {String(seenCount)} seen{' '}
                   {seenCount === 1 ? 'mark' : 'marks'} for this vault, and the item you last opened:
                   as vault, note path and line id, for {actor}. Beside them, what the last recap you
-                  marked as seen is compared with. No note text and no token. The server keeps none
-                  of it, and another browser starts from yesterday. It stays here after you sign
-                  out, until you forget it.
+                  marked as seen is compared with, which older lines you were offered, snoozed,
+                  dismissed or left out, and which milestones you were shown. No line of a note and
+                  no token: only a topic you excluded or dismissed is kept as its word or two. The
+                  server keeps none of it, and another browser starts from yesterday. It stays here
+                  after you sign out, until you forget it.
                   {kept
                     ? ''
                     : ' This browser refused to store it, so it lasts only as long as this page.'}
@@ -556,9 +595,12 @@ export default function BriefingPage({
                       setForgotten(true);
                       forget();
                       forgetSeen(viewerOf(session));
+                      forgetDiscoveries(actor);
+                      forgetMilestones(viewerKey(session));
                       // The project stays on the page: its address says which, now that
-                      // nothing remembers it.
-                      go(scope, asked, true);
+                      // nothing remembers it. An open part closes, for it would start to
+                      // remember again.
+                      go(scope, asked, true, null);
                     }}
                   >
                     Forget what this browser keeps
@@ -646,7 +688,10 @@ export default function BriefingPage({
                     {String(digest.pinsElsewhere)} more{' '}
                     {digest.pinsElsewhere === 1 ? 'pin is' : 'pins are'} in other folders of this
                     vault.{' '}
-                    <Link className={LINK} to={briefingHref({ vault: scope.vault, folder: null })}>
+                    <Link
+                      className={LINK}
+                      to={briefingHref({ vault: scope.vault, folder: null }, null, show)}
+                    >
                       Brief the whole vault
                     </Link>
                   </p>

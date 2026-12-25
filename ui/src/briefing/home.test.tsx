@@ -8,7 +8,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { quietCanvas, renderApp } from '../atlas/test-helpers';
+import { TODAY, refused, ternClient, wholePage } from './discover/testing';
 import { STORAGE_KEY, resetMemory } from './memory';
+import { resetRediscovery } from './rediscovery/state';
 import { scopeKey } from './scope';
 import { LAST_VISIT, PROJECT, harborClient } from './testing';
 
@@ -131,5 +133,60 @@ describe('the briefing in the app', () => {
       expect(router.state.location.pathname).toBe('/briefing');
     });
     expect(await screen.findByRole('list', { name: 'Changes' })).toBeInTheDocument();
+  });
+
+  it('briefing-6: goes from the sidebar to an older line, to the Atlas, and back to the line', async () => {
+    vi.setSystemTime(new Date(`${TODAY}T08:00:00Z`));
+    resetRediscovery();
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        v: 1,
+        callers: {
+          'person:alice': { last: { vault: 'team/tern', folder: null }, visits: {}, vaults: {} },
+        },
+      }),
+    );
+    resetMemory();
+    const user = userEvent.setup();
+    // No earlier day to compare with: the day has a memory instead of a connection.
+    const api = ternClient(
+      wholePage(({ route, args }) =>
+        route === 'graph' && args['as_of'] !== undefined
+          ? refused()
+          : route === 'review' && args['kind'] === undefined
+            ? { total: 0, items: [], more: false }
+            : undefined,
+      ),
+    );
+    const router = renderApp(api, '/');
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    const [nav] = screen.getAllByRole('navigation', { name: 'Views' });
+    if (!nav) throw new Error('no navigation');
+    await user.click(within(nav).getByRole('link', { name: 'Briefing' }));
+    await user.click(await screen.findByRole('button', { name: 'Rediscover something older' }));
+    const memory = await screen.findByRole('region', { name: 'A memory for today' });
+    const { textContent: older } = within(memory).getByRole('heading', { level: 3 });
+    expect(older).not.toBe('');
+    await user.click(within(memory).getByRole('button', { name: 'Show on map' }));
+    await user.click(within(memory).getByRole('link', { name: 'Open on the Atlas' }));
+    expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeInTheDocument();
+    expect(router.state.location.search).toMatch(/^\?vault=team%2Ftern&.*note=.+&line=/);
+    await router.navigate(-1);
+    const again = await screen.findByRole('region', { name: 'A memory for today' });
+    expect(within(again).getByRole('heading', { level: 3 })).toHaveTextContent(older);
+    // The sidebar opens the briefing as the day starts: with both parts closed.
+    await user.click(
+      within(screen.getAllByRole('navigation', { name: 'Views' })[0] ?? nav).getByRole('link', {
+        name: 'Briefing',
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: 'A memory for today' })).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: 'Rediscover something older' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
   });
 });

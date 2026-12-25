@@ -9,7 +9,7 @@
 // April have a later line that names them, and one of those lines is disputed.
 
 import { ApiError, type ApiClient, type CallOptions } from '../../api/client';
-import type { ReadResult, Session } from '../../api/generated';
+import type { Graph, ReadResult, Session } from '../../api/generated';
 import { loadProject, type Loaded } from '../load';
 import tern from './fixture/tern.json';
 
@@ -110,6 +110,43 @@ export function ternClient(override: Override = () => undefined): ApiClient & { 
       answer(route, query ?? {}, call?.signal),
   } as unknown as ApiClient & { calls: Call[] };
 }
+
+/** Alice as the whole page meets her: with one more vault, which has no note yet. */
+export const PAGE_SESSION: Session = {
+  ...TERN.session,
+  vaults: { read: ['org', VAULT], write: ['org', VAULT] },
+};
+export const NO_NOTES: Graph = {
+  vaults: [{ id: 'org', notes: 0 }],
+  edges: [],
+  reefs: [],
+  ticks: [],
+  more: false,
+};
+
+/** What the capture lacks and the page around the panel asks for; `more` answers first. */
+export const wholePage =
+  (more: Override = () => undefined): Override =>
+  (call) => {
+    const other = more(call);
+    if (other !== undefined) return other;
+    const { route, args } = call;
+    if (route === 'session') return PAGE_SESSION;
+    if (route === 'activity') return { more: false, writes: [] };
+    // The export reads the text of a note alone.
+    if (route === 'read' && args['verbosity'] === undefined)
+      return captured('read', { ...args, verbosity: 'detailed' });
+    if (route !== 'graph') return undefined;
+    const { vault, as_of: day } = args;
+    if (vault === undefined)
+      return { ...NO_NOTES, vaults: [...NO_NOTES.vaults, { id: VAULT, notes: 9 }] };
+    if (vault === 'org') return NO_NOTES;
+    // Of the days a comparison asks for, only today and the day before the decision.
+    return captured('graph', {
+      vault,
+      ...(day === undefined ? {} : { as_of: day === TODAY ? TODAY : BEFORE }),
+    });
+  };
 
 /** The reading of the project the briefing hands to the panel. */
 export function ternProject(client: ApiClient = ternClient()): Promise<Loaded> {

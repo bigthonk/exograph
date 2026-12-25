@@ -1,5 +1,5 @@
-import { forgetRediscovery } from '../rediscovery';
-import { forgetChoices } from '../themes';
+import { forgetRediscovery } from '../rediscovery/state';
+import { forgetChoices } from '../themes/choices';
 
 /** Removes all that the parts of the panel keep in the browser for an identity. */
 export function forgetDiscoveries(viewer: string): void {

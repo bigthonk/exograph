@@ -18,5 +18,5 @@ the answers were captured from a real server (`fixture/capture.py` beside the ro
 Before: on `57d5d5685` the briefing of that day lists no change and names no older line. The
 first test of `example/Example.test.tsx` pins that. After: the second test finds the loan
 period on the card, with the reason, the date and the link to the meeting.
-`RediscoveryCard.test.tsx` covers the second question. No page mounts the card yet; that is
-#699 and #702.
+`RediscoveryCard.test.tsx` covers the second question. The briefing shows the card in the
+discovery panel (briefing-6 in `briefing/README.md`).
