@@ -177,7 +177,12 @@ class Session(mcp.Server):
         self.proc = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL)
         self.next_id, self.calls, self.check_shapes, self.violations = 1, 0, True, []
-        self.within(self.handshake)
+        try:
+            self.within(self.handshake)
+        except BaseException:
+            self.kill()
+            self.end()
+            raise
 
     def within(self, act, *args):
         timer = threading.Timer(DEADLINE, self.proc.kill)

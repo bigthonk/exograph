@@ -55,7 +55,7 @@ an index, and settings the person changed in three of the four clients.
 | Clients | Each starts by its own entry and acts as itself. The lines they write are there once. A client of 0.1.0 that was left open does no harm |
 | Web UI | The same answers, and the map has the notes and links |
 | `init` | Again, for one client, over the person's own entries, over a file with comments, and after an `init` that was killed: no entry changes |
-| Interrupted | The installer; the first index, killed at 12 points; 12 writes, killed around their answer; a sync that fails once. The next start mends it, with no line lost or doubled |
+| Interrupted | The installer; the first index, killed at 12 points; 12 writes, killed around their answer; a repository that cannot be read for a while. The next start mends it, with no line lost or doubled |
 | Back (steps 4 and 5) | 0.1.0 reads what the candidate wrote. The backup gives the first day's answers, and the later lines are in the folder set aside |
 | The recipe itself | Steps typed twice, too early, offline or with a wrong name stop, say why and change nothing. All five work on a memory behind a link |
 

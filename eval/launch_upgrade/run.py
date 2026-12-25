@@ -459,26 +459,37 @@ class Drill:
         self.report["stopped installer"] = "0.1.0 still worked; the second run upgraded"
 
     def failed_sync(self):
-        """The first look at the repository fails once. `status` says why, and the open client
-        gets there by itself. `settle` names it in the report."""
+        """The repository cannot be read for a while. The recipe's command says why, and the open
+        client gets there by itself once it can be."""
         self.home.load("installed")
         config = self.root / "exograph.toml"
         text = config.read_text(encoding="utf-8")
         require(text.count("poll_seconds = 30\n") == 1, "poll_seconds of home.py")
         config.write_text(text.replace("poll_seconds = 30\n", "poll_seconds = 2\n"), encoding="utf-8")
-        git, once = self.home.stubs / "git", self.home.base / "git-failed"
-        git.write_text('#!/bin/sh\ncase "$*" in *ls-remote*) if [ ! -e "%s" ]; then : > "%s"; exit 128; fi ;; esac\nexec "%s" "$@"\n'
-                       % (once, once, shutil.which("git", path=self.home.env["PATH"])), encoding="utf-8")
+        recipe = RECIPE.read_text(encoding="utf-8")
+        command = 'exograph call --as "person:$ME" status'
+        require("`%s` gives the reason" % command in recipe, "the recipe has another command")
+        git, broken = self.home.stubs / "git", self.home.base / "git-is-broken"
+        git.write_text('#!/bin/sh\ncase "$*" in *ls-remote*) if [ -e "%s" ]; then exit 128; fi ;; esac\nexec "%s" "$@"\n'
+                       % (broken, shutil.which("git", path=self.home.env["PATH"])), encoding="utf-8")
         git.chmod(0o755)
+        broken.touch()
         try:
-            before = len(RETRIED)
             with self.home.client("codex") as codex:
-                same("after a sync that failed once", settle(codex, self.asked), self.answers)
+                until = time.monotonic() + DEADLINE
+                while not codex.get("status", verbosity="detailed")["repos"][0].get("sync_error"):
+                    require(time.monotonic() < until, "status does not say that the sync failed")
+                    time.sleep(0.05)
+                said = json.loads(self.home.run("sh", "-c", blocks(recipe)["settings"] + command))["repos"][0]
+                require("ls-remote" in said["sync_error"]["message"] and "indexed" not in said, "the recipe's status:", said)
+                _, code = codex.ask("symbol", **self.asked["code: definition"][1])
+                require(code.get("error", {}).get("code") == "not_indexed", "code without an index:", code)
+                broken.unlink()
+                same("after a sync that failed", settle(codex, self.asked), self.answers)
         finally:
             git.unlink()
-        require(once.exists() and len(RETRIED) == before + 1, "status did not say that the sync failed")
-        require("ls-remote" in RETRIED.pop(), "status gives another reason")
-        self.report["a sync that failed once"] = "status said why; the open client tried again"
+            RETRIED.clear()             # planted, so no news for the report
+        self.report["a sync that failed"] = "the recipe's command said why; the open client tried again"
 
     def stage(self):
         """How far the first index is, from the files on disk."""
@@ -645,7 +656,6 @@ class Drill:
         self.runs("old")
         self.unchanged(start, SIDECARS)
         require("still the old program" in follow(self.home, 3, ok=False), "step 3 does not see the old program")
-        start = tree(self.home.home)
         follow(self.home, 1, ok=False)
         self.unchanged(start, SIDECARS)
         follow(self.home, 5)
@@ -655,8 +665,10 @@ class Drill:
         self.report["recipe out of order"] = "stopped, and nothing changed"
 
     def linked_memory(self):
-        """The whole recipe on a memory that is kept elsewhere, behind a link."""
+        """The whole recipe on a memory that is kept elsewhere, behind a link, and named with a
+        slash at its end."""
         self.home.load("old")
+        self.home.env["EXOGRAPH_ROOT"] = str(self.root) + "/"
         kept = self.home.home / "elsewhere/memory"
         kept.parent.mkdir()
         self.root.rename(kept)
@@ -671,6 +683,7 @@ class Drill:
         follow(self.home, 5)
         require(self.notes() == self.written, "step 5 behind a link")
         require(clients.changed_notes(self.written, clients.notes(kept), late) == [], "what was set aside is not whole")
+        del self.home.env["EXOGRAPH_ROOT"]
         self.report["memory behind a link"] = "all five steps"
 
     def put_back(self):

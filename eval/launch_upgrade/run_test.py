@@ -82,14 +82,12 @@ class Home(unittest.TestCase):
     def register(self, command="/x/exograph"):
         for args in (["claude", "mcp", "add", "--scope", "user", "exograph", "--", command, "serve"],
                      ["codex", "mcp", "add", "exograph", "--", command, "serve"]):
-            self.assertEqual(self.run_(*args).returncode, 0 if args[0] == "codex" or not self.had else 1)
+            self.assertEqual(self.run_(*args).returncode, 0)
         paths = clients.files(self.home.home)
         for client in ("claude-desktop", "cursor"):
             doc = json.loads(paths[client].read_text())
             doc["mcpServers"]["exograph"] = {"command": command, "args": ["serve"]}
             paths[client].write_text(json.dumps(doc))
-
-    had = False
 
     def test_stubs(self):
         """The manners of the real programs that `init` depends on."""

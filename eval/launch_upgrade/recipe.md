@@ -11,6 +11,7 @@ Start each new terminal with these lines. `ME` is your name under `[people.…]`
 ```sh settings
 ME=alice
 ROOT="${EXOGRAPH_ROOT:-$HOME/exograph}"
+ROOT="${ROOT%/}"
 BACKUP="$HOME/exograph-backup"
 ```
 
@@ -122,7 +123,7 @@ as well, do step 4 before this one.
 (
   set -eu
   if [ ! -d "$BACKUP/root/vaults" ]; then echo "There is no backup in $BACKUP" >&2; exit 1; fi
-  if [ -e "$ROOT.set-aside" ]; then echo "Move $ROOT.set-aside away first" >&2; exit 1; fi
+  if [ -e "$ROOT.set-aside" ] || [ -L "$ROOT.set-aside" ]; then echo "Move $ROOT.set-aside away first" >&2; exit 1; fi
   mv "$ROOT" "$ROOT.set-aside"
   mkdir "$ROOT"
   cp -a "$BACKUP/root/." "$ROOT/"
