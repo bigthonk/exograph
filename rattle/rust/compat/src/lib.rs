@@ -5,6 +5,7 @@
 // `exo_cli` and `exograph`.
 //
 // Only cargo builds this crate, as it does every integration test: it starts programs.
+// The reference tests use include! on this file, which rules out inner doc comments.
 
 mod normal;
 pub mod play;
