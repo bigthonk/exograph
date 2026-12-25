@@ -16,19 +16,21 @@ hold that piece. The article can go ahead independently.
 Each block quote is copy. Keep the production notes and optional follow-up
 questions separate. Use a follow-up only in a later discussion, one at a time.
 Ask for invented examples, never transcripts, sign-in links or contact details.
+Have the founder confirm the personal account in Instagram and Show HN
+against [the opening of the essay](../../WHY.md) and approve the wording.
 
 ## Source checks before use
 
-- **Instagram.** Confirm the first-person account against [the founder’s essay](../../WHY.md)
-  and the map against [Atlas M2](../../ui/ACCEPTANCE.md). Fill the placeholder
+- **Instagram.** Check the map against [Atlas M2](../../ui/ACCEPTANCE.md). Fill the placeholder
   from the [film manifest (#765)](https://github.com/bigthonk/exograph/issues/765)
   only after owner and [privacy review (#757)](https://github.com/bigthonk/exograph/issues/757).
   Match the revision, hash and fictional Kestrel labels to the approved cut.
   Check the captions with sound off on a phone and rewrite the alt text for
   the final frame. Keep the preview label visible. No real workspace captures.
 - **LinkedIn.** Walk through [the browser sample](../../../site/demo/README.md)
-  using [the replay events](../../../demo/memory/replay-v1.json). Switch readers
-  and open **Inspect evidence**. The checklist supports only the pending review.
+  using [the replay events](../../../demo/memory/replay-v1.json). Choose **Move
+  launch to Friday**, then **Switch reader** and open **Inspect evidence**.
+  Switching first leaves Relay on Thursday. The checklist supports only the pending review.
   This replay is separate from the Kestrel film. Use an optional still only
   after the same owner and privacy checks as the reel.
 - **X.** Compare [the public excerpts](../../../site/experience/record.json)

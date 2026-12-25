@@ -6,13 +6,13 @@
 
 *Vertical reel · Atlas preview · hold for approved media*
 
-> I kept starting a new chat by typing out what I’d just told another assistant.
-> I wanted to be able to point to one note instead.
+> I used several AI assistants on one project. I spent a lot of time
+> telling each one what the others had done.
 >
-> This is Atlas, the map of notes I’m building in Exograph. The project on
+> Here’s a preview of Atlas, the map of notes I’m building in Exograph. The project on
 > screen is made up. The first plan said Thursday. The new one says Friday.
 >
-> Where did Thursday go? Follow the Friday note back to the old plan.
+> Where did Thursday go? Follow the Friday line back to the old plan.
 
 **[Approved asset pending · Kestrel vertical cut and poster]** Keep
 “Atlas preview · fictional project” on screen. Suggested silent captions
@@ -53,11 +53,13 @@ the earlier plan.
 > She didn’t. The checklist belongs with Scout’s guess. I want that distinction
 > to survive the handoff just as much as the new date.
 >
-> Try the switch from Scout to Relay in this fictional replay. Both assistants
-> are simulated. https://exograph.ai/demo/
+> Try the handoff in this fictional replay. Choose “Move launch to Friday”,
+> then “Switch reader” to go from Scout to Relay. Both assistants are
+> simulated. https://exograph.ai/demo/
 
-**[Approved asset pending · optional replay still]** Use the browser replay
-with Relay selected and evidence expanded. Text alone works.
+**[Approved asset pending · optional replay still]** Choose “Move launch to Friday”,
+then “Switch reader”. Capture Relay showing Friday with **Inspect evidence**
+expanded. Text alone works.
 
 **Caption** — Alice changed the date. Scout suggested a reason.
 
@@ -70,9 +72,9 @@ the accessibility review is pending. Scout’s explanation is unconfirmed.
 
 *Two text posts in order · public engineering record · no release required*
 
-> 1/ Two coding agents used Exograph to help me build Exograph. One summarized a review. The other thought it found a contradiction. No round was clean, yet 13 in a row had no blockers. That misreading made it into my draft essay. How can both claims be true?
+> 1/ Two agents used Exograph to help me build Exograph. One summarized a code review. No round was clean, yet 13 in a row had no blockers. The other agent saw a contradiction and my draft essay repeated the mistake. How can both claims be true?
 
-> 2/ Round 47 had six findings and zero blockers. One fix made the client check whether a note had actually changed before retrying a refused read. We corrected the essay before merging. See the review behind the summary https://exograph.ai/experience/#source
+> 2/ Round 47 had six findings and zero blockers. One fix made the client check whether a note had changed before retrying a refused read. We corrected the draft before merging the essay. See the review behind the summary https://exograph.ai/experience/#source
 
 **Follow-up** — What distinction does your review summary tend to lose?
 
@@ -85,7 +87,7 @@ the rest as the founder’s first comment. Text only.
 
 > https://github.com/bigthonk/exograph
 
-> I built Exograph because I kept carrying decisions from one chat to the next.
+> I built Exograph because I kept telling each assistant what the others had done.
 > It gives assistants a common place to look things up over MCP. A correction
 > points to an earlier line in a Markdown note, so you can still inspect the
 > old answer and who wrote it.
@@ -109,8 +111,9 @@ the rest as the founder’s first comment. Text only.
 > files are accessible to programs that can read them. Anything an assistant
 > sends to its model may leave your machine.
 >
-> We wrote 199 questions about a fictional organization and eight public
-> repositories. The original Rust implementation (6bc1419) got 199/199 exact.
+> We wrote 199 questions for the problems we designed Exograph to solve,
+> using a fictional organization and eight public repositories. We ran the
+> systems separately. The original Rust implementation (6bc1419) got 199/199 exact.
 > A plain agent with file tools and read-only Git got 180/199 and used far
 > fewer input tokens. Exograph took 2.93 times as many per exact answer.
 > Correct refusals count. The plain agent lacked a record of what writers
