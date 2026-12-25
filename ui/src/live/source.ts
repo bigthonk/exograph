@@ -1,5 +1,6 @@
 // Chooses the live source. Tests pass a source of their own. The signed-in app loads
 // GET /api/trace through the typed client, then continues with GET /api/events?from=<newest>.
+// When no stream is available the tab keeps polling GET /api/trace.
 // Until GET /api/trace is in the contract, LiveHost renders nothing.
 
 import { ROUTES } from '../api/generated';
@@ -45,6 +46,8 @@ export function liveBackendServed(routes: object = ROUTES): boolean {
 }
 
 export interface LiveSourceOptions {
+  /** The signed-in frame shares its origin's connections with other tabs. */
+  coordinateTabs?: boolean;
   own?: boolean;
   fetch?: typeof globalThis.fetch;
   getToken?: () => string | null;
@@ -115,6 +118,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
           handlers.onOpen();
           const from = result.page.newest;
           const streamOptions: Parameters<typeof createEventStream>[0] = {
+            coordinateTabs: options.coordinateTabs ?? false,
             own,
             fromOldest: from === undefined,
           };
@@ -136,5 +140,5 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
 export function resolveLiveSource(injected?: LiveSource, own = false): LiveSource {
   if (injected) return injected;
   if (!liveBackendServed()) return emptySource();
-  return createLiveSource({ own });
+  return createLiveSource({ own, coordinateTabs: true });
 }

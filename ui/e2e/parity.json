@@ -651,6 +651,11 @@
     },
     {
       "file": "search-inspect.e2e.ts",
+      "title": "Cmd+K, Search and the Inspector › the first and last of seven open tabs both answer a search",
+      "areas": ["search", "live activity"]
+    },
+    {
+      "file": "search-inspect.e2e.ts",
       "title": "Cmd+K, Search and the Inspector › Cmd+K finds a note line as it is typed, and Enter opens it in the Inspector",
       "areas": ["search", "keyboard"]
     },
