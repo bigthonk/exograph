@@ -42,7 +42,7 @@
     <p class="small">Aim for five minutes, including <a href="#atlas">Atlas</a> with a prepared candidate.
       Allow extra time to download or build. No assistant handy?
       <a href="../demo/index.html">Try the simulated replay</a>.</p>
-    <div class="dates" aria-label="Kestrel launch in June 2027" role="group">
+    <div class="dates" aria-label="Kestrel launch moved from Thursday 3 to Friday 4 June 2027" role="group">
       <span>Thu 03</span><span aria-hidden="true">→</span><strong>Fri 04</strong>
     </div>
   </div>
@@ -52,7 +52,8 @@
     <p>Start on a clean Mac or Linux machine with Git, curl and a working Claude Code CLI.
       Use a Bash or Zsh terminal in an empty workspace. Keep this shell open for every command.</p>
     <p><strong>Public release · 0.1.0</strong> supports the handoff through step 4.
-      This downloads and runs the <a href="https://github.com/bigthonk/exograph/releases/download/v0.1.0/install.sh">release installer</a>.</p>
+      This downloads and runs the <a href="https://github.com/bigthonk/exograph/releases/download/v0.1.0/install.sh">release installer</a>.
+      Skip the installer if <code>$HOME/.local/bin/exograph</code> already exists. It would replace that file.</p>
     <pre><code>curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.1.0/install.sh | sh</code></pre>
     <pre><code>exo="$HOME/.local/bin/exograph"</code></pre>
     <details>
@@ -62,7 +63,7 @@
       <pre><code>git clone https://github.com/bigthonk/exograph.git &amp;&amp; (cd exograph &amp;&amp; packaging/build-ui.sh --release)</code></pre>
       <pre><code>exo="$PWD/exograph/rattle/rust/target/release/exograph"</code></pre>
       <p>Keep the checkout in place. The source build can report the same version as the release.
-        Check that <code>"$exo" --help</code> lists <code>exograph ui</code>.</p>
+        Use the path above for the binary with Atlas.</p>
       <p>Before starting Claude, change to a separate empty folder in this shell.
         The checkout’s README contains the answer.</p>
     </details>
@@ -112,7 +113,7 @@
     <p>Exit Claude Code and run <code>claude</code> again without resuming.
       Give it only this question, with neither date.</p>
     <blockquote>When does Kestrel launch, who said so, and did it change? Check Exograph.
-      Search the notes for Kestrel, read the note in detail and cite both lines.</blockquote>
+      Search the notes for Kestrel, read the note in detail and cite the lines you rely on.</blockquote>
     <p class="answer"><strong>Friday, June 4, 2027.</strong> Alice moved the launch from
       Thursday, June 3. Claude Code recorded both statements for Alice.
       See <code>person/alice/kestrel.md</code>, lines 12–13 in a new two-entry note.</p>
@@ -192,7 +193,8 @@
       <code>claude mcp remove --scope user exograph</code> and, if you connected Codex,
       <code>codex mcp remove exograph</code>. Restart those clients.</p>
     <p>Inspect the folder printed in step 2. If it holds only this exercise, move that
-      folder to the trash. Leave your usual memory alone. Check the assistant’s own
+      folder to the trash. This leaves the installed program or source checkout in place.
+      Leave your usual memory alone. Check the assistant’s own
       history and memory separately if you want to remove its copies.</p>
     <p><a href="#main">Back to the start</a></p>
   </section>

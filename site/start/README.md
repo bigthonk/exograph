@@ -13,7 +13,7 @@ use the UI’s locked browser dependencies and the portable rewrite.
 
 ```sh
 (cd ui && npm ci && npx playwright install chromium-headless-shell && npm run build)
-cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --bin exograph --features ui
+CARGO_PROFILE_DEV_OPT_LEVEL=1 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --bin exograph --features ui
 export EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph"
 node --test site/start/browser.test.mjs site/start/tests/handoff.test.mjs
 ```
