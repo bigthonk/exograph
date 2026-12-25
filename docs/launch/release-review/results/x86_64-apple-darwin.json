@@ -1,0 +1,46 @@
+{
+ "target": "x86_64-apple-darwin",
+ "name": "v0.1.0-dev.d4fd6344209d",
+ "revision": "d4fd6344209d15e647f315f976723db19cc7b81f",
+ "archive_sha256": "e64739c03aea0de65666be067f9337f0738631a478eaf8f95d18c8df72f0e0b5",
+ "binary_sha256": "1eab830a95983196b0d8b78d4d6b996872e42704aae5c9f87be566802ed2ddd5",
+ "system": "macOS 15.8.3",
+ "checks": {
+  "install": {
+   "result": "PASS",
+   "seconds": 5
+  },
+  "handoff": {
+   "result": "PASS",
+   "seconds": 6
+  },
+  "upgrade": {
+   "result": "PASS",
+   "seconds": 147
+  },
+  "first_atlas": {
+   "result": "PASS",
+   "seconds": 13
+  },
+  "first_minutes": {
+   "result": "PASS",
+   "seconds": 61
+  },
+  "access": {
+   "result": "PASS",
+   "seconds": 100
+  },
+  "atlas_704": {
+   "result": "PASS",
+   "seconds": 72
+  },
+  "atlas_705": {
+   "result": "PASS",
+   "seconds": 72
+  },
+  "atlas_706": {
+   "result": "PASS",
+   "seconds": 72
+  }
+ }
+}
