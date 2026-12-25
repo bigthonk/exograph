@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Sends an approved manifest to a hosted vault. Without --approve it only looks.
+
+    python3 examples/hosted-seed/apply.py manifest.json --url https://memory.example.org/mcp --token env:SEED_TOKEN
+    python3 examples/hosted-seed/apply.py manifest.json --url ... --token ... --approve sha256:<digest>
+
+It never opens the memory the lines came from: all it has is the manifest. The lines are written
+by `note_append`, so the credential's identity stands on each of them as its author, and who
+wrote it first is said in its text. Lines that are there already are left alone, so running it
+again after a failure finishes the rest.
+
+Exits 0 when all is written (or, without --approve, could be), 1 when it stopped, 2 when the
+input could not be used. Python 3.11 or later, standard library only.
+"""
+import os
+import re
+import sys
+
+import manifest
+from manifest import Refused
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(os.path.dirname(HERE), name) for name in ("hosted-smoke", "context-export")]
+import smoke  # noqa: E402
+from context_export import visible  # noqa: E402
+from mcp_http import Client, Endpoint, Failure, ToolError, dig  # noqa: E402
+
+BATCH = 50          # lines of one write, the most the server takes. Each write lands whole or not at all
+TRIES = 5           # for one write, while others write to the same note
+WRITE = 40          # seconds, at least: a write may wait 30 for the root's lock
+PAGE = 2000         # lines of one read, the most the server gives
+
+
+class Stopped(Exception):
+    """The hosted vault is not as the manifest needs it. What was written before stays."""
+
+
+def endpoint(url, ca_file):
+    """An https address, or plain http on this machine only: the token goes over it."""
+    local = re.fullmatch(r"http://(127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})(/[!-~]*)?", url)
+    if local and ca_file is None and not re.search(r"[?#]", url):
+        return Endpoint(local[1].strip("[]"), int(local[2]), local[3] or "/mcp", None)
+    return smoke.endpoint(url, ca_file)
+
+
+class Hosted:
+    """The vault the manifest names, as one credential reaches it."""
+
+    def __init__(self, client, to):
+        self.client, self.to = client, to
+        client.initialize()
+        server = client.tool("status", {}).get("server")
+        self.chain = dig(server, "chain")
+        if dig(server, "identity_trust") != "credential" or not isinstance(self.chain, list) or not self.chain:
+            raise Stopped("the service does not take the caller from the credential")
+        if dig(server, "principal") != to["organisation"]:
+            raise Stopped("this service belongs to another organisation than %s" % to["organisation"])
+        if to["vault"] not in (dig(server, "write_vaults") or ()):
+            raise Stopped("this credential cannot write to %s" % to["vault"])
+
+    def read(self, note):
+        """The text of a note and its checksum, or (None, None) when there is no such note."""
+        page = PAGE
+        while True:
+            args = {"vault": self.to["vault"], "note": note, "max_lines": page}
+            text, checksum, body = "", None, {"truncated": True}
+            while body["truncated"]:
+                try:
+                    body = self.client.tool("read", args)
+                except ToolError as error:
+                    if error.reason == "tool_not_found" and not text:
+                        return None, None
+                    raise
+                loc = body["loc"]
+                if loc["note"] != note:         # a title that is spelled like the path
+                    return None, None
+                if body.get("cut") or checksum not in (None, loc["checksum"]):
+                    break
+                text, checksum = text + body["text"], loc["checksum"]
+                args["lines"] = body.get("next")
+            else:
+                if manifest.digest(text.encode()) == checksum:
+                    return text, checksum
+            if page == 1:
+                raise Stopped("%s cannot be read whole, or keeps changing" % note)
+            page = max(1, page // 4)            # what does not fit one answer is read in smaller parts
+
+    def missing(self, note):
+        """The lines of the manifest's note that are not in the hosted one, and its checksum."""
+        text, checksum = self.read(note["note"])
+        if text is None:
+            return note["lines"], None
+        there, absent = [found.rstrip("\r") for found in text.split("\n")], []
+        for line in note["lines"]:
+            marked = [found for found in there if manifest.mark(line) in found]
+            if not marked:
+                absent.append(line)
+            elif not all(manifest.is_there(line, found) for found in marked):
+                raise Stopped("%s has a line marked `imported %s` that says something else; look at it first"
+                              % (note["note"], line["key"]))
+        return absent, checksum
+
+    def sources(self, value):
+        """A citation must lead somewhere: the server refuses one that does not."""
+        for title in sorted({s["title"] for note in value["notes"] for line in note["lines"] for s in line.get("sources", ())}):
+            if self.read(title)[0] is None:
+                raise Stopped("%s holds no %s, which the manifest cites; whoever runs the server puts it there, "
+                              "or plan again without it" % (self.to["vault"], title))
+
+    def new(self, note):
+        """The server makes no second note of a name, so that `[[a title]]` stays one note."""
+        try:
+            holder = self.client.tool("read", {"vault": self.to["vault"], "note": note["title"], "max_lines": 1})["loc"]["note"]
+        except ToolError as error:
+            if error.reason == "tool_not_found":
+                return
+            holder = "more than one note"
+        raise Stopped("the title of %s, \"%s\", already names %s; plan again with another title, or with that note as `to`"
+                      % (note["note"], note["title"], holder))
+
+    def append(self, note, say):
+        """Writes what is missing. The checksum of what was read goes with each write, so that of
+        two runs at once one writes and the other sees it."""
+        failed, written = 0, set()
+        while True:
+            absent, checksum = self.missing(note)
+            if written & {line["key"] for line in absent}:      # never write a line a second time
+                raise Stopped("a line written to %s is not in it as it was sent; look at the note" % note["note"])
+            if not absent:
+                return
+            batch = absent[:BATCH]
+            args = {"vault": self.to["vault"], "note": note["note"], "observations": [manifest.arguments(line) for line in batch]}
+            args.update({"expected_checksum": checksum} if checksum else {"title": note["title"]})
+            try:
+                body = self.client.tool("note_append", args, max(WRITE, self.client.seconds))
+            except ToolError as error:
+                # Somebody else wrote, made or removed the note since it was read.
+                moved = error.reason == "tool_stale_checksum" or error.reason == (
+                    "tool_not_found" if checksum else "tool_invalid_argument")
+                failed += 1
+                if not moved or failed == TRIES:
+                    raise
+                continue
+            if dig(body, "author", "chain") != self.chain:
+                raise Stopped("the server wrote %s under another identity than its status gave" % note["note"])
+            written |= {line["key"] for line in batch}
+            say("  wrote %d line%s to %s (write %s)" % (len(batch), "" if len(batch) == 1 else "s", note["note"], body["write_id"]))
+
+
+def main(argv=None):
+    parser = smoke.Parser(description=__doc__.splitlines()[0])
+    parser.add_argument("manifest", help="the file that plan.py wrote")
+    parser.add_argument("--url", required=True, help="the service: https, or http on this machine")
+    parser.add_argument("--token", required=True, metavar="REFERENCE", help="env:NAME or file:PATH, never the token")
+    parser.add_argument("--approve", metavar="DIGEST", help="write; the digest names the manifest you looked at")
+    parser.add_argument("--ca-file", help="a PEM file of the authorities to trust instead of the system's")
+    parser.add_argument("--timeout", type=int, choices=range(1, 601), default=30, metavar="SECONDS", help="for one request")
+
+    def say(*lines):
+        for line in lines:
+            print(visible(line)[0], flush=True)
+
+    writing, client = False, None
+    try:
+        args = parser.parse_args(argv)
+        with open(args.manifest, "rb") as f:
+            data = f.read()
+        value, found = manifest.load(data), manifest.digest(data)
+        if args.approve is not None and args.approve != found:
+            raise Refused("this manifest is not the one that was approved. Its digest is %s" % found)
+        client = Client("Seed", endpoint(args.url, args.ca_file), smoke.token(args.token, "--token"), args.timeout)
+        hosted = Hosted(client, value["to"])
+        say("To %s of %s. Every new line will say it was written by %s."
+            % (value["to"]["vault"], value["to"]["organisation"], " > ".join(hosted.chain)))
+        # Everything is looked at before the first write.
+        hosted.sources(value)
+        for note in value["notes"]:
+            absent, checksum = hosted.missing(note)
+            if checksum is None:
+                hosted.new(note)
+            say("  %s: %d to write, %d there already, %s" % (note["note"], len(absent), len(note["lines"]) - len(absent),
+                                                            "in the note that is there" if checksum else "in a new note"))
+        if args.approve is None:
+            say("Nothing was written. Look at the manifest; to send it, add --approve %s" % found)
+            return 0
+        writing = True
+        for note in value["notes"]:
+            hosted.append(note, say)
+        for note in value["notes"]:
+            if hosted.missing(note)[0]:
+                raise Stopped("%s lost lines while this ran" % note["note"])
+        say("Done: every line of the manifest is in %s." % value["to"]["vault"])
+        return 0
+    except (Refused, OSError) as why:
+        print("apply: %s" % visible(str(why))[0], file=sys.stderr)
+        return 2
+    except (Failure, Stopped, KeyError, TypeError, KeyboardInterrupt) as why:
+        if getattr(why, "kind", None) == "configuration":
+            print("apply: %s" % why, file=sys.stderr)
+            return 2
+        said = (str(why) if isinstance(why, Stopped) else "%s (%s)" % (why, why.reason) if isinstance(why, Failure)
+                else "interrupted" if isinstance(why, KeyboardInterrupt) else "the answer is not one that Exograph gives")
+        print("apply: %s" % visible(said)[0], file=sys.stderr)
+        print("apply: %s" % ("Stopped part way. What is listed above was written, and perhaps the write that failed. Run the "
+                             "same command again: it writes only what is missing." if writing else "Nothing was written."),
+              file=sys.stderr)
+        return 1
+    finally:
+        if client and client.session:
+            try:
+                client.close()
+            except Failure:
+                pass            # the server ends a session that nobody uses
+
+
+if __name__ == "__main__":
+    sys.exit(main())
