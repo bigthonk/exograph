@@ -24,6 +24,7 @@ import sys
 import tempfile
 
 import oracle
+import tool_server
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIENT = os.path.join(HERE, "..", "..", "examples", "current-answer", "current_answer.py")
@@ -47,9 +48,13 @@ def read_json(*path):
         return parse(f.read())
 
 
-def write_rows(path, rows, head=""):
+def rows_of(rows):
+    return "[\n" + ",\n".join(json.dumps(row, sort_keys=True) for row in rows) + "\n]"
+
+
+def write(path, text):
     with open(path, "w", encoding="utf-8") as f:
-        f.write(head + "[\n" + ",\n".join(json.dumps(row, sort_keys=True) for row in rows) + "\n]" + ("}" if head else "") + "\n")
+        f.write(text + "\n")
 
 
 def printable(text):
@@ -108,9 +113,9 @@ def ask_live(cases, binary, record):
                 problems.append("%s: no whole session to %s" % (case["id"], "record" if record else "compare"))
             elif record:
                 os.makedirs(RECORDED, exist_ok=True)
-                write_rows(recorded(case), rows, '{"as": %s, "paging": %s, "responses": ' % (
-                    json.dumps(case["as"]), json.dumps(case.get("paging"))))
-            elif rows != read_json(recorded(case))["responses"]:
+                write(recorded(case), '{"as": %s, "paging": %s, "responses": %s, "uncut": %s}' % (
+                    json.dumps(case["as"]), json.dumps(case.get("paging")), *map(rows_of, (rows["responses"], rows["uncut"]))))
+            elif not tool_server.same(rows, {k: read_json(recorded(case)).get(k) for k in ("responses", "uncut")}):
                 problems.append("%s: the server's responses are not the recorded ones" % case["id"])
     return answers, problems
 
@@ -181,7 +186,7 @@ def main():
             answers = read_json(args.answers)
         except (OSError, ValueError, RecursionError) as error:
             sys.exit(printable("run: cannot read the answers: %s" % error))
-        if not isinstance(answers, list) or not all(isinstance(x, dict) and {"case", "response"} <= set(x) for x in answers):
+        if not isinstance(answers, list) or not all(isinstance(x, dict) and {"case", "response"} <= set(x) and isinstance(x["case"], str) for x in answers):
             sys.exit("run: --answers takes a list of objects with a case and a response")
         stray = [one["case"] for one in answers if one["case"] not in judge.cases]
         if stray:
@@ -195,7 +200,7 @@ def main():
             answers = ask_all(cases, recorded)
         known = read_json(HERE, "discrepancies.json")
         if args.save:
-            write_rows(args.save, answers)
+            write(args.save, rows_of(answers))
     new, gone = report(judge, answers, known)
     problems += ["%s: %s: a mismatch that is not in discrepancies.json" % row[:2] for row in new] if not args.answers else []
     problems += ["%s: %s: listed in discrepancies.json, and gone" % row[:2] for row in gone]

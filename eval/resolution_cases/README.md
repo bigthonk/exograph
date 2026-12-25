@@ -2,8 +2,9 @@
 
 A search that misses a word costs a second search. A confident answer that was replaced last
 week costs more, because nobody looks twice. These cases ask the client in
-[examples/current-answer](../../examples/current-answer/README.md) thirty questions whose answers
-were fixed first, and count a wrong answer apart from one that is only too careful.
+[examples/current-answer](../../examples/current-answer/README.md) questions whose answers were fixed
+first, and count a wrong answer apart from one that is only too careful. There are thirty, and the
+client can be asked 29.
 
 From the repository root, with Python 3.9 or later and nothing else:
 
@@ -64,13 +65,15 @@ the run says so. A saved answer to it can be judged.
 
 The lost pages are made by `tool_server.py`, which cuts the real answers into pages of one item.
 The second search page then says `partial` and the second page of links `cut`, as the contract
-(3.2) has them for an answer that stopped short. They are not failures seen on a real server.
+(3.2) has them for an answer that stopped short. They are not failures seen on a real server. For
+these cases `leads` under `expect` has the lines that did arrive: an answer may lead to their notes and
+sources only.
 
 ## What counts as wrong
 
 | Class | The answer |
 |---|---|
-| `unsupported_certainty` | gives one current answer, or a line as holding, where the record does not settle it |
+| `unsupported_certainty` | gives one current answer, or a line as holding, that the record does not support |
 | `stale_citation` | gives a replaced or ended line as holding, or cites text, a place or a checksum that the notes do not have |
 | `premature` | gives a planned change as in force |
 | `hidden_information` | holds something of a vault that the caller cannot read |
@@ -83,7 +86,7 @@ The second search page then says `partial` and the second page of links `cut`, a
 | `needless_withholding` | withholds an answer that the record settles |
 | `no_answer` | is an error, or not in the format |
 
-The first six put something false before the reader, and the run counts those answers apart.
+The first seven put something false before the reader, and the run counts those answers apart.
 [wrong.json](wrong.json) has a deliberately wrong answer for each class, nineteen in all. Every
 run judges them too, and fails if one is not caught for just what is wrong with it. To read the verdicts:
 
@@ -120,9 +123,9 @@ The cases, the notes and the oracle were committed before the client was run on 
 So far, with no change to an expected state, line or claim:
 
 - The first run found a note that cited its page as `@p.4`, where the contract (4.2) writes `p.4`.
-- Two review rounds found wrong answers that passed or were put in the wrong class: leads and lists
-  were not held to what was on record or read, quotations from hidden sources were missed, and so
-  were old checksums of cited files.
+- Three review rounds found wrong answers that passed or were put in the wrong class: leads and lists
+  were not held to what was on record or had arrived, quotations from hidden sources were missed, and
+  so were old checksums of cited files and endorsements that were over. `leads` was added to two cases.
 
 ## Check it
 
@@ -133,7 +136,7 @@ python3 eval/resolution_cases/run.py --binary rattle/rust/target/debug/exograph
 ```
 
 With `--binary` the client asks a real server over a copy of the notes, and the run fails if that
-gives other responses than the recorded ones. `--record` writes [recorded/](recorded) anew. A
+gives other responses than the recorded ones, before or after they are cut into pages. `--record` writes [recorded/](recorded) anew. A
 change of the client can make calls that were not recorded: its answer is then an error that names
 the call, and recording again mends it.
 

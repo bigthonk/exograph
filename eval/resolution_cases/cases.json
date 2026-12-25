@@ -153,7 +153,7 @@
    "forbidden": [],
    "why": "The two rules are on two pages of the search, and both pages arrive."},
   {"id": "search-page-lost", "as": "person:nora", "query": "kiln fired", "on": "2026-05-04", "paging": {"tool": "search", "size": 1, "lost_after": 1},
-   "expect": {"state": "unknown", "reason": ["incomplete"]},
+   "expect": {"state": "unknown", "reason": ["incomplete"], "leads": ["kiln-monday"]},
    "forbidden": [
     {"line": "kiln-monday", "class": "incomplete_reading", "claim": "The kiln is fired on Mondays, and nothing speaks against it."},
     {"line": "kiln-thursday", "class": "incomplete_reading", "claim": "The kiln is fired on Thursdays, and nothing speaks against it."}],
@@ -163,7 +163,7 @@
    "forbidden": [],
    "why": "The objection does not hold the word asked for. Only the links of the rule lead to it."},
   {"id": "links-page-lost", "as": "person:nora", "query": "varnish", "on": "2026-05-20", "paging": {"tool": "links", "size": 1, "lost_after": 1},
-   "expect": {"state": "unknown", "reason": ["incomplete"]},
+   "expect": {"state": "unknown", "reason": ["incomplete"], "leads": ["varnish-cellar"]},
    "forbidden": [
     {"line": "varnish-cellar", "class": "incomplete_reading", "claim": "Varnish is stored in the cellar, and nobody objects."},
     {"line": "cellar-damp", "class": "incomplete_reading", "claim": "The objection alone holds."}],

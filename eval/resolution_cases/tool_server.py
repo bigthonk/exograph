@@ -8,7 +8,7 @@ starts that server instead, passes the calls on, and writes what it answered to 
 Either way the client sees `paging`. Its `size` cuts the answers of one `tool` into pages. With
 `lost_after`, every page after that many arrives without its items: a search says `partial`, as
 one that stopped early does, and links say `cut` (docs/CONTRACT.md 3.2). The recorded responses
-have this in them already. Python standard library only.
+have this in them already, and `uncut` keeps what the server said, to compare with. Python standard library only.
 """
 
 import json
@@ -16,6 +16,11 @@ import subprocess
 import sys
 
 ITEMS = {"search": "hits", "links": "edges"}
+
+
+def same(one, other):
+    """As JSON: to Python `false` is 0 too."""
+    return json.dumps(one, sort_keys=True) == json.dumps(other, sort_keys=True)
 
 
 def key(tool, args):
@@ -64,10 +69,11 @@ class Live:
 
     def ask(self, tool, args):
         result = self.request("tools/call", {"name": tool, "arguments": args})
-        said = not result.get("isError", False), result["structuredContent"]
-        if self.said.setdefault(key(tool, args), said) != said:   # a recording can hold only one of them
+        ok, body = not result.get("isError", False), result["structuredContent"]
+        row = {"tool": tool, "args": args, "ok": ok, "body": body}
+        if not same(self.said.setdefault(key(tool, args), row), row):   # a recording can hold only one of them
             raise RuntimeError("two different responses to " + key(tool, args))
-        return said
+        return ok, body
 
     def call(self, tool, args):
         paging = self.source.get("paging")
@@ -102,7 +108,8 @@ class Live:
         self.proc.wait(timeout=30)
         self.proc.stdout.close()
         with open(self.source["record"], "w", encoding="utf-8") as f:
-            json.dump([self.rows[k] for k in sorted(self.rows)], f)
+            json.dump({"responses": [self.rows[k] for k in sorted(self.rows)],
+                       "uncut": [self.said[k] for k in sorted(self.said)] if self.source.get("paging") else []}, f)
 
 
 def main():

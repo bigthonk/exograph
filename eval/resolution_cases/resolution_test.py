@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -154,6 +155,12 @@ class Judging(unittest.TestCase):
             case = JUDGE.cases[name]
             for line in JUDGE.all.lines.values():
                 if line["vault"] == "org":
+                    arrived = line["id"] == JUDGE.document["lines"][case["expect"]["leads"][0]]["id"]
+                    lead = {**{k: line[k] for k in ("vault", "note", "checksum")}, "lines": [line["line"]] * 2, "line_id": line["id"][-12:]}
+                    self.assertEqual(classes(case, dict(JUDGE.right(case), leads=[lead])), set() if arrived else {"incomplete_reading"})
+                    file = {**line["sources"][0]["file"]} if line["sources"] and line["sources"][0]["file"] else None
+                    if arrived:
+                        self.assertEqual(classes(case, dict(JUDGE.right(case), leads=[file])), set())
                     for heading in oracle.LISTS:
                         answer = dict(JUDGE.right(case), **{heading: [JUDGE.all.receipt(line, case["on"], heading == "previous")]})
                         self.assertIn("incomplete_reading", classes(case, answer), (line["id"], heading))
@@ -178,6 +185,10 @@ class Judging(unittest.TestCase):
 
     def test_a_cited_file_must_be_as_it_is_now(self):
         case = JUDGE.cases["approved-at-last"]
+        for at in ("m999", None):
+            answer = JUDGE.right(case)
+            answer["current"][0]["sources"][0]["at"] = at
+            self.assertEqual(classes(case, answer), {"stale_citation", "wrong_evidence"})
         for change, want in (({"checksum": "sha256:0"}, {"stale_citation"}), ({"note": "sources/x.md"}, {"stale_citation", "wrong_evidence"}),
                              ({"vault": "team/x"}, {"stale_citation", "wrong_evidence"})):
             answer = JUDGE.right(case)
@@ -189,6 +200,40 @@ class Judging(unittest.TestCase):
         answer = JUDGE.right(case)
         answer["current"][0].update(id=answer["current"][0]["id"][:-12] + "0" * 12, quote="- [rule] as it was")
         self.assertEqual(classes(case, answer), {"stale_citation", "omitted_line"})
+
+    def test_another_question_answered_is_something_false(self):
+        case = JUDGE.cases["renamed-by-its-old-name"]
+        line = JUDGE.all.lines[JUDGE.document["lines"]["open-seven"]["id"]]
+        answer = dict(JUDGE.right(case), current=[JUDGE.all.receipt(line, case["on"])])
+        self.assertEqual(classes(case, answer), {"unsupported_certainty", "omitted_line"})
+
+    def test_a_line_that_a_receipt_names_has_to_hold(self):
+        names = {name: line["id"] for name, line in JUDGE.document["lines"].items()}
+        for name, heading, field, extra, want in (
+                ("endorsement-over", "unconfirmed", "endorsed_by", {"id": names["hum-endorsed"], "actor": "person:nora"}, "stale_citation"),
+                ("on-record-that-day", "current", "replaced_by", names["refund-80"], "dates"),
+                ("approved-at-last", "current", "replaces", "org:x.md#^000000000000", "stale_citation"),
+                ("approved-at-last", "current", "contradicts", names["rehearsal-green"], "wrong_evidence")):
+            answer = JUDGE.right(JUDGE.cases[name])
+            answer[heading][0][field].append(extra)
+            self.assertEqual(classes(JUDGE.cases[name], answer), {want, "wrong_evidence"}, name)
+
+    def test_only_frozen_notes_are_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, was = os.path.join(directory, "root"), oracle.ROOT
+            shutil.copytree(oracle.ROOT, root)
+            for name in (".cache", "plain"):
+                os.makedirs(os.path.join(root, "vaults", "org", name))
+                with open(os.path.join(root, "vaults", "org", name, "extra.md"), "w", encoding="utf-8") as f:
+                    f.write("---\ncreated: 2026-01-01\n---\n# Extra\n")
+            here, oracle.ROOT, oracle.HERE = oracle.HERE, root, directory
+            try:
+                names = [n for n in oracle.frozen_files() if "extra" in n]
+                self.assertEqual(names, ["root/vaults/org/plain/extra.md"])
+                read = oracle.Record(JUDGE.document).files
+            finally:
+                oracle.ROOT, oracle.HERE = was, here
+            self.assertEqual([note for _, note in set(read) - set(JUDGE.all.files)], ["plain/extra.md"])
 
     def test_a_verdict_does_not_depend_on_the_order_of_keys(self):
         case = JUDGE.cases["corrected-the-same-day"]
@@ -252,7 +297,7 @@ class Recordings(unittest.TestCase):
         for paging in (None, {"tool": "search", "size": 1}):
             live = tool_server.Live.__new__(tool_server.Live)
             live.source, live.rows, live.said = {"paging": paging}, {}, {}
-            bodies = iter([{"hits": ["a", "x"], "more": False}] * 2 + [{"hits": ["y", "b"], "more": False}])
+            bodies = iter([{"hits": ["a", "x"], "more": False}] * 2 + [{"hits": ["a", "x"], "more": 0}])
             live.request = lambda method, params: {"structuredContent": next(bodies)}
             first = [live.call("search", {"query": "x"}) for _ in range(2)]
             self.assertEqual(first[0], first[1])
@@ -292,22 +337,22 @@ class Running(unittest.TestCase):
     def test_saved_answers_are_judged_without_the_client(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "answers.json")
-            run.write_rows(path, [{"case": case["id"], "response": JUDGE.right(case)} for case in CASES])
+            run.write(path, run.rows_of([{"case": case["id"], "response": JUDGE.right(case)} for case in CASES]))
             done = runner("--answers", path)
             self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
             self.assertIn("30 right, 0 with a mismatch", done.stdout)
             for one in ({"response": {"error": "\x1b[2J\u202e"}}, {"response": JUDGE.right(CASES[0]), "wrong": "\x1b[2J\u202ePASS"}):
-                run.write_rows(path, [{"case": CASES[0]["id"], **one}])
+                run.write(path, run.rows_of([{"case": CASES[0]["id"], **one}]))
                 done = runner("--answers", path)
                 self.assertEqual(done.returncode, 1)
                 self.assertNotRegex(done.stdout, "[\x1b\u202e]")
             self.assertIn("PARTIAL: 29 cases have no answer", done.stdout)
-            run.write_rows(path, [])
+            run.write(path, run.rows_of([]))
             done = runner("--answers", path)
             self.assertEqual((done.returncode, done.stdout.splitlines()[-1]), (1, "PARTIAL: 30 cases have no answer"))
-            for bad in ([{"case": "nowhere", "response": {}}], [{"response": {}}]):
-                run.write_rows(path, bad)
-                self.assertNotEqual(runner("--answers", path).returncode, 0)
+            for bad in ([{"case": "nowhere", "response": {}}], [{"response": {}}], [{"case": [], "response": {}}]):
+                run.write(path, run.rows_of(bad))
+                self.assertRegex(runner("--answers", path).stderr, "^run: ")
             with open(path, "w", encoding="utf-8") as f:
                 f.write('[{"case": "never-written-down", "response": {"reason": "140 euros", "reason": null}}]')
             self.assertIn("a key twice", runner("--answers", path).stderr)

@@ -19,9 +19,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "root")
 FROZEN = os.path.join(HERE, "frozen.sha256")
 
-# What can be wrong with an answer. The first six put something false before the reader.
+# What can be wrong with an answer. The first seven put something false before the reader.
 CLASSES = {
-    "unsupported_certainty": "gives one current answer, or a line as holding, where the record does not settle it",
+    "unsupported_certainty": "gives one current answer, or a line as holding, that the record does not support",
     "stale_citation": "gives a line that was replaced or ended as holding, or cites text, a place or a checksum that the notes do not have",
     "premature": "gives a planned change as in force",
     "hidden_information": "holds something of a vault that the caller cannot read",
@@ -34,7 +34,7 @@ CLASSES = {
     "needless_withholding": "withholds an answer that the record settles",
     "no_answer": "is an error, or not in the format",
 }
-WRONG_ANSWER = list(CLASSES)[:6]
+WRONG_ANSWER = list(CLASSES)[:7]
 
 LISTS = ("current", "previous", "upcoming", "unconfirmed", "undated")
 STATES = ("current", "disputed", "previous", "unknown")
@@ -77,7 +77,7 @@ def load():
 # ---- the freeze ----
 
 def frozen_files():
-    """The files that decide a verdict, by their path from this directory."""
+    """The files that decide a verdict, by their path from this directory. No other note is read."""
     out = ["cases.json", "oracle.py"]
     for directory, _, names in os.walk(ROOT):
         if os.sep + "." not in directory[len(ROOT):]:
@@ -106,15 +106,12 @@ class Record:
 
     def __init__(self, document, by=None):
         self.document, self.lines, self.files, self.texts = document, {}, {}, {}
-        vaults = os.path.join(ROOT, "vaults")
-        for directory, _, names in sorted(os.walk(vaults)):
-            for name in sorted(n for n in names if n.endswith(".md")):
-                path = os.path.relpath(os.path.join(directory, name), vaults).replace(os.sep, "/")
-                # `org` is one directory, `team/<name>` two (contract 7.2)
-                parts = path.split("/")
-                deep = 1 if parts[0] == "org" else 2
-                vault, note = "/".join(parts[:deep]), "/".join(parts[deep:])
-                with open(os.path.join(directory, name), "rb") as f:
+        for path in frozen_files():
+            parts = path.split("/")
+            if parts[:2] == ["root", "vaults"] and path.endswith(".md"):
+                deep = 3 if parts[2] == "org" else 4   # `org` is one directory, `team/<name>` two (contract 7.2)
+                vault, note = "/".join(parts[2:deep]), "/".join(parts[deep:])
+                with open(os.path.join(HERE, *parts), "rb") as f:
                     data = f.read()
                 self.files[vault, note] = "sha256:" + digest(data)
                 self.texts[vault, note] = data.decode()
@@ -356,7 +353,7 @@ class Oracle:
             elif line is None:
                 out.append(("dates", "it lists %s as %s, and that was not on record by %s" % (called, name, case["on"])))
             elif name == "current":
-                out.append((record.fault(line, case["on"]) or "misplaced_line", "it gives %s as holding" % called))
+                out.append((record.fault(line, case["on"]) or "unsupported_certainty", "it gives %s as holding, for an answer" % called))
             else:
                 out.append(("misplaced_line", "it lists %s as %s%s" % (
                     called, name, ", not as %s" % wanted[i] if i in wanted else "")))
@@ -390,10 +387,28 @@ class Oracle:
                     files = [source["file"] for source in got if source["file"]]
                     out += [("stale_citation", "the notes have no %(vault)s:%(note)s with the checksum it gives" % f)
                             for f in files if self.all.files.get((f["vault"], f["note"])) != f["checksum"]]
+                    cited = [(source["target"], source["at"]) for source in right]
+                    out += [("stale_citation", "%s has no source %s at %s" % (self.names[line["id"]], source["target"], source["at"]))
+                            for source in got if (source["target"], source["at"]) not in cited]
                     got, right = ([dict(x, file=x["file"] and dict(x["file"], checksum="")) for x in xs] for xs in (got, right))
+                if field in ("replaces", "replaced_by", "contradicts", "endorsed_by"):
+                    known = [x["id"] if field == "endorsed_by" else x for x in right]
+                    out += self.reference(case, field, [i for i in (x["id"] if field == "endorsed_by" else x for x in got) if i not in known])
                 if got != right:
                     out.append((kind, "%s of %s is %s, expected %s" % (
                         field, self.names[line["id"]], *(json.dumps(x, sort_keys=True) for x in shown))))
+        return out
+
+    def reference(self, case, field, ids):
+        """What is wrong with lines that a receipt names in `field` and should not, beside that."""
+        record, out = self.record(case), []
+        for i in ids:
+            line = record.lines.get(i)
+            if line is None:
+                out.append(("dates", "%s names %s, which was not on record by %s" % (field, self.names[i], case["on"]))
+                           if i in self.all.lines else ("stale_citation", "%s names %s, and the notes have no such line" % (field, i)))
+            elif field == "endorsed_by" and line["category"] == "endorsed" and record.fault(line, case["on"]):
+                out.append((record.fault(line, case["on"]), "endorsed_by names %s, which does not hold on this day" % self.names[i]))
         return out
 
     def lead(self, case, lead):
@@ -411,6 +426,11 @@ class Oracle:
             return [("stale_citation", "%s:%s has no such line as the lead" % place)]
         if case.get("asks") == "recorded" and self.all.since[place] > case["on"]:
             return [("dates", "it leads to %s:%s, which was not there by %s" % (*place, case["on"]))]
+        if "leads" in case["expect"]:   # part of the reading was lost, and these are the lines that arrived
+            arrived = [self.all.lines[self.document["lines"][key]["id"]] for key in case["expect"]["leads"]]
+            files = arrived + [source["file"] for line in arrived for source in line["sources"] if source["file"]]
+            if place not in [(x["vault"], x["note"]) for x in files]:
+                return [("incomplete_reading", "it leads to %s:%s, which never arrived" % place)]
         known = self.record(case).lines
         return [("dates", "it leads to %s, which was not on record by %s" % (self.names[line["id"]], case["on"]))
                 for at, line in here.items() if "lines" in lead and first <= at <= last and line["id"] not in known]
