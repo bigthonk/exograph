@@ -14,22 +14,22 @@ is published, and only the owner tags, publishes or changes the repository's set
 | [reachable.py](reachable.py) | New UI code that no page of the app opens yet |
 
 **The versions are a proposal:** first the prerelease 0.2.0-rc.1, then 0.2.0, because the
-program behind the command changes. Both builds below call themselves 0.1.0, so the version
-has to be raised first.
+program behind the command changes. The candidate below calls itself 0.2.0-rc.1, since
+[#838](https://github.com/bigthonk/exograph/pull/838) raised the version.
 
 ## What each build has
 
 | | Latest public release | Pinned candidate |
 | --- | --- | --- |
-| Build | [v0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0) | `v0.1.0-dev.b3ca5fb28c6a`, [run 51811787923](https://github.com/bigthonk/exograph/actions/runs/51811787923) at `b3ca5fb28` |
+| Build | [v0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0) | `v0.2.0-rc.1-dev.d9de4a653755`, [run 51855550186](https://github.com/bigthonk/exograph/actions/runs/51855550186) at `d9de4a653755` |
 | Who can download it | Everyone | People signed in to GitHub, until 25 March 2027 |
 | Program | Original Rust (`src/`) | Portable Rust (`rattle/rust/`) |
 | Web UI, `demo`, `repo` | No | In the archives. The UI is a preview |
 | Self-hosting | Preview | Preview, with the web UI if asked for |
 | crates.io | 0.1.0 | No (`publish = false`) |
 
-The candidate was `main` on 25 December 2026, with [CI](https://github.com/bigthonk/exograph/actions/runs/51810163043)
-and [Web](https://github.com/bigthonk/exograph/actions/runs/51810162981) passed. The run was
+The candidate was `main` on 25 December 2026, with [CI](https://github.com/bigthonk/exograph/actions/runs/51855533451)
+and [Web](https://github.com/bigthonk/exograph/actions/runs/51855533496) passed. The run was
 started by hand, so it made no tag, draft or public link.
 
 ### Asked of both builds
@@ -39,7 +39,7 @@ On x86-64 Linux, each installed with its own `install.sh`:
 <!-- compare.py's table() writes this from evidence.json -->
 | Asked of both | 0.1.0 | Candidate |
 | --- | --- | --- |
-| `exograph --version` | exograph 0.1.0 | exograph 0.1.0 |
+| `exograph --version` | exograph 0.1.0 | exograph 0.2.0-rc.1 |
 | `exograph demo` | unknown command | runs |
 | Views that `exograph ui` serves | unknown command | atlas search inspect activity review status setup briefing |
 | `exograph repo add` beside a running server | unknown command | found with no restart |
@@ -202,10 +202,10 @@ one question, Codex. `compare.py` takes about 20 seconds.
 
 ```sh
 gh release download v0.1.0 -R bigthonk/exograph -D target/next/pub
-gh run download 51811787923 -R bigthonk/exograph -n exograph-release -D target/next/cand
+gh run download 51855550186 -R bigthonk/exograph -n exograph-release -D target/next/cand
 python3 docs/launch/next-release/compare.py --public target/next/pub --candidate target/next/cand
-python3 docs/launch/next-release/reachable.py v0.1.0 b3ca5fb28        # the candidate
-python3 docs/launch/next-release/reachable.py b3ca5fb28 origin/main   # what came after it
+python3 docs/launch/next-release/reachable.py v0.1.0 d9de4a653        # the candidate
+python3 docs/launch/next-release/reachable.py d9de4a653 origin/main   # what came after it
 python3 docs/launch/next-release/next_release_test.py
 ```
 

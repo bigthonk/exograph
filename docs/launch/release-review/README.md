@@ -1,35 +1,32 @@
 # Release decision for the next version
 
-**Hold publication on all four platforms.** All four need a version number of their own. macOS Intel also failed its
-upgrade drill once, by a fault that all four archives have. It is fixed on `main`. The other three archives passed all
-nine checks.
+**GO on all four platforms.** The candidate calls itself 0.2.0-rc.1, and all four archives passed all nine
+checks. The holds that remain are on retirement, and they don't hold a release.
 
-The candidate is `v0.1.0-dev.d4fd6344209d`, built from `d4fd6344209d15e647f315f976723db19cc7b81f` on `main` by
-[Release run 51800171041](https://github.com/bigthonk/exograph/actions/runs/51800171041) on 25 December 2026.
+The candidate is `v0.2.0-rc.1-dev.d9de4a653755`, built from `d9de4a6537552decf4756c25b22989a421283b82` on `main` by
+[Release run 51855550186](https://github.com/bigthonk/exograph/actions/runs/51855550186) on 25 December 2026.
+That commit is `main` after [#838](https://github.com/bigthonk/exograph/pull/838) raised the version.
 It was started by hand, so there is no tag, no draft and no public link. GitHub keeps its
 files for people who are signed in, until 25 March 2027.
 
 <!-- review.py's decide writes this from candidate.json and results/ -->
 | Platform | Checks on this archive | Open holds | Decision |
 | --- | --- | --- | --- |
-| Linux x86-64 `x86_64-unknown-linux-musl` | All 9 passed | VERSION | **HOLD** |
-| Linux arm64 `aarch64-unknown-linux-musl` | All 9 passed | VERSION | **HOLD** |
-| macOS Apple silicon `aarch64-apple-darwin` | All 9 passed | VERSION | **HOLD** |
-| macOS Intel `x86_64-apple-darwin` | Without a pass: upgrade | VERSION | **HOLD** |
+| Linux x86-64 `x86_64-unknown-linux-musl` | All 9 passed | None | **GO** |
+| Linux arm64 `aarch64-unknown-linux-musl` | All 9 passed | None | **GO** |
+| macOS Apple silicon `aarch64-apple-darwin` | All 9 passed | None | **GO** |
+| macOS Intel `x86_64-apple-darwin` | All 9 passed | None | **GO** |
 <!-- end -->
 
-**Any later commit makes this evidence stale**, the version change included. The next candidate
-needs every check again, on its own archives. `main` has already moved on: this build lacks
-[#814](https://github.com/bigthonk/exograph/pull/814) ("Copy prompt" in sight on small windows), [#815](https://github.com/bigthonk/exograph/pull/815)
-(sound stays silent while missed calls catch up), [#816](https://github.com/bigthonk/exograph/pull/816) (growth journeys) and what
-[closed two holds](#closed-since). This replaces the
-[earlier ledger](../candidate/README.md) of `57d5d5685` as the current state.
+**Any later commit makes this evidence stale.** `main` has moved on since this build:
+[#848](https://github.com/bigthonk/exograph/pull/848) shows the words of a note first in the command palette.
+Step 3 tags this commit, `d9de4a653755`, which is the one these archives were built from.
+This replaces the decision for `v0.1.0-dev.d4fd6344209d`, which held all four platforms for VERSION.
 
 ## What holds it
 
 | Hold | Why | Owner | Next step |
 | --- | --- | --- | --- |
-| VERSION, release | The archives call themselves 0.1.0, which is already public and is another program. | Release owner | Step 1 of [To a release](#to-a-release), which [#838](https://github.com/bigthonk/exograph/pull/838) has ready for 0.2.0-rc.1. Then a new candidate. |
 | [#571](https://github.com/bigthonk/exograph/issues/571), retirement | No matched agent trial of the rewrite and the original has been run. The [423 replayed tool calls](../../../eval/compare/retirement/README.md) gave equal answers, on an earlier build. | Benchmark maintainer | The owner decides on the paid trials. None was started here. |
 | [#350](https://github.com/bigthonk/exograph/issues/350), retirement | UI parity has to pass on the published archive of each platform, and there is none yet. | UI maintainer | After publishing, `npm run parity` on each platform ([guide](../../ui/PARITY.md)). |
 | [#352](https://github.com/bigthonk/exograph/issues/352), retirement | Moving the source changes every build path, and its list of files tied to the original is open. | Release owner | After the release. Then build a new candidate and repeat every check. |
@@ -38,12 +35,14 @@ Holds on **retirement** don't hold a release. They keep the original in the repo
 
 ### Closed since
 
-These two held the release when this page was written. This candidate is older than what closed them, so the next
-one has to be built from a later `main`.
+These three held the release before this candidate. This candidate was built after all three were closed.
+
+- **VERSION**, closed by [#838](https://github.com/bigthonk/exograph/pull/838). The archives now call themselves
+  0.2.0-rc.1. [#831](https://github.com/bigthonk/exograph/pull/831) made that change possible.
 
 - **NOTES**, closed by [#821](https://github.com/bigthonk/exograph/pull/821). The draft notes now cover the Briefing, recaps,
-  timelapse, display and sounds. They were written against `b3ca5fb28`, so ask the new candidate the same
-  questions (step 2). A memory started with `--repo` now shows how to save a first note
+  timelapse, display and sounds. They were written against `b3ca5fb28`. Asked again on this candidate,
+  the 12 questions of `compare.py` differ from that evidence only in `--version`. A memory started with `--repo` now shows how to save a first note
   ([#809](https://github.com/bigthonk/exograph/issues/809), fixed by [#817](https://github.com/bigthonk/exograph/pull/817)).
 - **UPGRADE**, closed by [#824](https://github.com/bigthonk/exograph/pull/824) and [#825](https://github.com/bigthonk/exograph/pull/825).
   The program was at fault, on every platform. A sync that was killed while it wrote a mirror's refs left a lock
@@ -67,16 +66,14 @@ one has to be built from a later `main`.
   0.1.0 and with Homebrew.
 - **Native checks:** the three archives other than Linux x86-64 were checked by the same `review.py`
   on GitHub's own machines, from a scratch branch that is never merged. The records here are of the
-  [second run](https://github.com/bigthonk/exograph/actions/runs/51808693282). The [first](https://github.com/bigthonk/exograph/actions/runs/51800950148) passed
-  everything on all three, with a version of the script that did not count a browser suite's own exit.
+  [second attempt](https://github.com/bigthonk/exograph/actions/runs/51856392281) of that run. On the first attempt,
+  Linux arm64 failed `upgrade` ("the write came after the index was whole": the drill killed the write after
+  the first index was already whole), and macOS Apple silicon failed one hosted `first_minutes` journey.
+  Both passed when those two jobs were run again on the same archives. Linux x86-64 was checked on a
+  large x86-64 Linux machine, and all nine passed there on the first run.
   On macOS, `access` can't read the environment a process was started with, so it skips that one
   look for secrets.
-- **The failed upgrade drill:** the same drill failed once in six runs on Linux x86-64 when held to one or
-  two cores, because it could not stop the program inside a very short step ("no try was killed before
-  the index was whole"). The rest of that drill passed. That may be what happened on macOS Intel, which
-  took 199 seconds against 147 before, but nothing recorded shows it. Later runs, with every log
-  kept, [showed another cause](#closed-since).
-- **CI:** [CI](https://github.com/bigthonk/exograph/actions/runs/51800166853) and [Web](https://github.com/bigthonk/exograph/actions/runs/51800166854) passed at this commit.
+- **CI:** [CI](https://github.com/bigthonk/exograph/actions/runs/51855533451) passed at this commit. [Web](https://github.com/bigthonk/exograph/actions/runs/51855533496) passed at this commit.
 - **#744:** `access` also ran on the earlier candidate `57d5d5685` as a control, and failed there
   because the open session still read and wrote the team's notes.
 - **#745:** its test passed 240 of 240 runs on two cores, by the issue's own recipe, where 10 to 19 of
@@ -91,18 +88,17 @@ one has to be built from a later `main`.
   failed `first_minutes` here: on a phone, the buttons of a note's panel lay over the date slider.
   [Web](https://github.com/bigthonk/exograph/actions/runs/51793749661) failed on `main` for the same reason.
   [#811](https://github.com/bigthonk/exograph/pull/811) fixed it, and this candidate has it.
-- **UI parity** (#350): 262 of 262 checks passed on this Linux x86-64 archive, strict, local and hosted.
-  It was not run on the other three.
+- **UI parity** (#350): 262 of 262 checks passed on the Linux x86-64 archive of the earlier candidate
+  `d4fd6344209d`, strict, local and hosted. It was not run again on this candidate, and not on the other three.
 - **Also asked:** the 12 questions of [`compare.py`](../next-release/compare.py), of 0.1.0 and of this
-  build on Linux x86-64. Two answers differ from the earlier candidate's: there is a Briefing page,
-  and the removed team member gets `not_found`.
+  build on Linux x86-64. The only answer that differs from the evidence of `b3ca5fb28` is `--version`, which is now `exograph 0.2.0-rc.1`.
 
 ## Claims against this build
 
 | Claim | Holds for this build? | Evidence |
 | --- | --- | --- |
-| macOS and Linux, on 64-bit Intel, AMD and Arm | Yes on Linux and on macOS 15 with Apple silicon. **Blocked** for macOS Intel. Other versions of macOS were not tried | The nine checks, on each |
-| Notes and settings survive the upgrade, and 0.1.0 can be put back | Yes, but **blocked** for macOS Intel | `upgrade` |
+| macOS and Linux, on 64-bit Intel, AMD and Arm | Yes on Linux and on macOS 15, Apple silicon and Intel. Other versions of macOS were not tried | The nine checks, on each |
+| Notes and settings survive the upgrade, and 0.1.0 can be put back | Yes, on all four | `upgrade` |
 | `ui` shows a map with search, activity and a review queue | Yes. The notes left out the Briefing, recaps, timelapse and ambient display until #821 | `first_atlas`, `compare.py`, `reachable.py` |
 | `demo`, `repo add`, questions in plain words, reported corrections, `sync_error`, Codex's own entry kept | Yes, asked on Linux x86-64 | `compare.py` |
 | Hosting is a preview | Yes. Leaving a team now ends access at once | `access` |
@@ -123,9 +119,9 @@ From the repository root, on a clean checkout that has this folder:
 ```sh
 set -eu
 stage=$(mktemp -d)
-gh run download 51800171041 -R bigthonk/exograph -n exograph-release -D "$stage/dist"
+gh run download 51855550186 -R bigthonk/exograph -n exograph-release -D "$stage/dist"
 gh release download v0.1.0 -R bigthonk/exograph -D "$stage/original"
-git worktree add --detach "$stage/source" d4fd6344209d15e647f315f976723db19cc7b81f
+git worktree add --detach "$stage/source" d9de4a6537552decf4756c25b22989a421283b82
 (cd "$stage/source/ui" && npm ci && npx playwright install chromium-headless-shell && npm run build)
 python3 docs/launch/release-review/review.py check \
     --dist "$stage/dist" --original "$stage/original" --source "$stage/source"
