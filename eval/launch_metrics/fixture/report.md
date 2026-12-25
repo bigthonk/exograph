@@ -209,6 +209,7 @@ What an immature cohort answered is not in these numbers.
 | People who first wrote or installed before the launch day, left out of every table | 1 |
 | People who first wrote after day 30, left out of the tables by first contact | 0 |
 | People who first wrote more than six days after installing, left out of recall and reuse | 1 |
+| People with a recall or reuse and no confirmed install, left out of both | 0 |
 | Installs without a day, left out of recall and reuse | 1 |
 | Installs after day 30, left out of recall and reuse | 0 |
 | First recalls seven or more days after installing, counted as no | 1 |

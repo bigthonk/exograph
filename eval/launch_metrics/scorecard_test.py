@@ -258,6 +258,15 @@ class Denominators(Case):
                             ("Installs without a day", 1), ("Installs after day 30", 1)):
             self.assertEqual(left_out(text, start), want, start)
 
+    def test_recall_from_someone_who_skipped_the_install_question(self):
+        self.person("P000001")
+        self.answer("P000001", 3, "install", "no_answer")
+        self.answer("P000001", 3, "recall", "yes", 3, "said")
+        self.assertEqual(self.state("Confirmed install"), "Unknown")
+        text = self.run_on(60)
+        self.assertEqual(rows_of(text, "Seven-day reuse")[1]["**Mature cohorts**"][0], "0")
+        self.assertEqual(left_out(text, "People with a recall or reuse and no confirmed"), 1)
+
     def test_downloads_change_nothing_about_people(self):
         self.installed("P000001")
         before = self.run_on(60).split("## What people told us")[1].split("## Left out")[0]
@@ -338,6 +347,19 @@ class Unknowns(Case):
         self.assertIn("| `one` | `search` | unknown | no reading |", text)
         self.assertIn(f"| `one` | `search` | unknown | no count on {day(22)} |", text)
         self.assertIn("- `one`: 5 in the 1 complete rows. Unknown or incomplete rows: 4.", text)
+
+    def test_a_source_nobody_could_read_has_no_total(self):
+        self.count("download", 1, 8, "unknown")
+        self.assertIn("- `one`: unknown. Unknown or incomplete rows: 2.", self.run_on(8))
+
+    def test_an_unsplit_total_is_not_set_beside_a_remainder(self):
+        self.count("visitor", 1, 8, 900)
+        self.count("visitor", 1, 8, 100, channel="unknown")
+        self.count("demo_completion", 1, 8, 80, channel="unknown")
+        row = f"| `unknown` | 80 | %s | complete, read {day(8)} |"
+        self.assertIn(row % "unknown", self.run_on(9))
+        self.count("demo_completion", 1, 8, 70)
+        self.assertIn(row % "100", self.run_on(9))
 
     def test_completions_stand_beside_visitors_of_the_same_source_and_week(self):
         self.count("demo_completion", 1, 8, 5)
@@ -434,6 +456,21 @@ class Contradictions(Case):
         self.answer("P000001", 8, "recall", "no")
         self.assertIn("contradict", self.refused())
 
+    def test_use_from_before_a_denied_install_is_refused(self):
+        for question in ("recall", "reuse"):
+            for on in ("unknown", None):
+                with self.subTest(question=question, on=on):
+                    self.people, self.answers = [], []
+                    self.person("P000001")
+                    self.answer("P000001", 5, "install", "no")
+                    if on:
+                        self.answer("P000001", 8, "install", "yes", on, "said")
+                    self.answer("P000001", 8, question, "yes", 6, "said")
+                    self.run_on(60)
+                    self.answers.pop()
+                    self.answer("P000001", 8, question, "yes", 3, "said")
+                    self.assertIn("contradict", self.refused())
+
     def test_reuse_without_a_day_and_denied(self):
         self.installed("P000001")
         self.answer("P000001", 15, "reuse", "yes", "unknown", "said")
@@ -527,16 +564,14 @@ class Sheets(Case):
             "evidence for hosting": ("P000001", 5, "hosting", "yes", "-", "said"),
             "received before first contact": ("P000001", 1, "demo", "yes", "-", "-"),
             "a code nobody has": ("P000009", 5, "demo", "yes", "-", "-"),
-            "recall without an install": ("P000002", 5, "recall", "yes", 5, "said"),
         }
         for what, answer in cases.items():
             with self.subTest(what):
                 self.people, self.answers = [], []
                 self.person("P000001", 2 if what == "received before first contact" else 1)
                 self.answer("P000001", 2, "install", "yes", 2, "said")
-                self.person("P000002")
                 self.answer(*answer)
-                self.assertIn("answers.csv line 3", self.refused())
+                self.assertRegex(self.refused(), "answers.csv line(s 2,)? 3")
 
     def test_a_cell_that_does_not_fit_is_not_repeated(self):
         private = "sam@example.test"

@@ -215,6 +215,7 @@ class Person:
         self.answers = {question: [] for question in QUESTIONS}
         self.installed = False
         self.install_day = None
+        self.used = False
 
 
 def gather(people_rows, answer_rows, as_of, notes):
@@ -364,26 +365,22 @@ def strongest(rows):
 
 
 def place_install(person):
-    rows = [row for row in person.answers["install"] if row["answer"] == "yes"]
-    days = [row["day"] for row in rows if dated(row)]
-    person.installed, person.install_day = bool(rows), min(days, default=None)
-    for name in ("recall", "reuse"):
-        for row in person.answers[name]:
-            where = f"answers.csv line {row['line']}"
-            if row["answer"] == "yes" and not rows:
-                raise Refused(f"{where}: this person has no yes to install. Record one first, with "
-                              "day unknown if they did not say")
-            when = row["day"] if dated(row) else row["received"]
-            if row["answer"] == "yes" and days and when < person.install_day:
-                raise Refused(f"{where}: this is from before the person's installation")
-    undated = [row for row in rows if not dated(row) and days
-               and row["received"] < person.install_day]
-    if undated:
-        raise contradiction(undated + [row for row in rows if dated(row)])
-    yes, no = ([row for row in person.answers["recall"] if row["answer"] == answer]
-               for answer in ("yes", "no"))
-    refuse_denied(yes, no)
+    """Find the day of installation, and refuse answers that cannot all be true."""
+    def said(name, answer):
+        return [row for row in person.answers[name] if row["answer"] == answer]
+
+    installs, used = said("install", "yes"), said("recall", "yes") + said("reuse", "yes")
+    days = [row["day"] for row in installs if dated(row)]
+    person.installed, person.install_day = bool(installs), min(days, default=None)
+    person.used = bool(used)
+    refuse_denied(installs + used, said("install", "no"))   # who used it had installed it
+    refuse_denied(said("recall", "yes"), said("recall", "no"))
     if days:
+        before = [row for row in installs + used
+                  if (row["day"] if dated(row) else row["received"]) < person.install_day]
+        if before:
+            raise contradiction(before + [row for row in installs
+                                          if row["day"] == person.install_day])
         refuse_denied_reuse(person)
 
 
@@ -425,9 +422,11 @@ def make_cohorts(people, launch, as_of, notes):
     after = "People who first wrote after day 30, left out of the tables by first contact"
     late = ("People who first wrote more than six days after installing, left out of recall and "
             "reuse")
+    unplaced = "People with a recall or reuse and no confirmed install, left out of both"
     undated = "Installs without a day, left out of recall and reuse"
     outside = "Installs after day 30, left out of recall and reuse"
-    for label in (before, after, late, undated, outside, LATE_RECALL, OTHER_DAYS, EARLY_NO):
+    for label in (before, after, late, unplaced, undated, outside,
+                  LATE_RECALL, OTHER_DAYS, EARLY_NO):
         notes[label] = 0
     for person in people:
         place_install(person)
@@ -445,6 +444,7 @@ def make_cohorts(people, launch, as_of, notes):
             for name, state in states.items():
                 cohorts[name].members[week].append((person.channel, *state))
         if not person.installed:
+            told[unplaced] += person.used
             continue
         if person.install_day is None:
             told[undated] += 1
@@ -581,10 +581,17 @@ def counts_section(measure, latest, launch, as_of):
             return count, f"incomplete, read {read_on}", None
         return count, f"complete, read {read_on}", count
 
+    def split(name, source, week):
+        return {key[2] for key in latest if key[:2] == (name, source) and key[3] == week}
+
     for source, channel in series:
         for week in begun:
             count, state, whole = look(measure, source, channel, week)
             visitors = [look("visitor", source, channel, week)[2]] if demo else []
+            # `unknown` is what a source did not split, so it depends on what it did split.
+            if channel == "unknown" and split(measure, source, week) != split(
+                    "visitor", source, week):
+                visitors = [None] * len(visitors)
             rows.append([week_name(launch, week), f"`{source}`", f"`{channel}`", count]
                         + ["unknown" if one is None else one for one in visitors] + [state])
             totals.setdefault(source, []).append(whole)
@@ -594,7 +601,8 @@ def counts_section(measure, latest, launch, as_of):
         return out + ["Not added up: one person can be in several weeks, channels and sources.", ""]
     for source, counts in sorted(totals.items()):
         known = [count for count in counts if count is not None]
-        out.append(f"- `{source}`: {sum(known)} in the {len(known)} complete rows. "
+        total = f"{sum(known)} in the {len(known)} complete rows" if known else "unknown"
+        out.append(f"- `{source}`: {total}. "
                    f"Unknown or incomplete rows: {len(counts) - len(known)}.")
     return out + ["", "Sources are not added to each other: they can count the same event.", ""]
 

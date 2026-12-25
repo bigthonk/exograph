@@ -33,8 +33,9 @@ arrived, and delete the message where you can.
 >
 > We write down your answers and their dates under a code, not your name, and then delete
 > the messages on our side. A mail or chat service may keep copies for longer. [People] can
-> read the answers, and they are deleted on [date]. We publish totals only. Quote your code
-> to have your answers removed before then. Totals already published stay.
+> read the answers, and they are deleted on [date]. We publish totals only. Put your code in
+> every message to us: without it we cannot tell which answers are yours. Quote it, too, to
+> have them removed before that day. Totals already published stay.
 
 Draw each code at random, so that another person's is hard to guess, and draw again if
 `people.csv` has it already:
@@ -75,6 +76,8 @@ Ask them in these words, without explaining what a good answer would be.
 - Write `no_answer` when they skipped a question, or have not written back by the end of the
   second day after a date you gave them. If you neither asked nor gave a date, write
   nothing.
+- An answer that comes without a code is not matched by guessing. Ask for the code, and if
+  it is lost, write nothing.
 - Ask once. Do not chase.
 
 **`shown`** needs you to have seen it: on a call where they share a conversation about
@@ -96,7 +99,8 @@ consent form.
 ## Each week
 
 1. The day after a launch week ends (days 8, 15, 22, 29 and 31), read each source and add
-   its rows to `counts.csv`. Missed one? Write `unknown`.
+   its rows to `counts.csv`. Missed one? Write `unknown`. Read soon after midnight in the
+   time zone of the sheets, at the same hour each time.
 2. Add the week's answers. If the person corrects an answer, add a row with `replaces`. If
    the mistake was yours, such as a typing error the script refuses or the wrong code, edit
    or delete the row itself.
@@ -110,5 +114,6 @@ The code they quote is the proof that the answers are theirs. Look up its row in
 `people.csv`: the person's codes are that one, the one it is a duplicate of, and every other
 duplicate of the same code. Delete all rows with any of them from `people.csv` and
 `answers.csv`, in every backup too, or delete the backup. Delete the earlier reports made
-from the sheets, and run the report again. On the deletion day, delete the folder and its
-backups.
+from the sheets, and run the report again. Put its numbers in the weekly decision records,
+and take out an obstacle that only this person met. On the deletion day, delete the folder
+and its backups.

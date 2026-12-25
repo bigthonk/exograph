@@ -1,7 +1,8 @@
 # A 30-day launch scorecard that tracks nobody
 
-After a launch, do people get from the demo to using Exograph again a week later? This is
-the kit for finding out from counts that already exist and from what people choose to say.
+After a launch, how many people reach the end of the demo, install Exograph, and still use
+it a week later? This is the kit for counting each of these, from counts that already exist
+and from what people choose to say.
 
 **Status: nothing has been collected.** Nobody has been contacted, no launch day is set and
 no source is approved. The only numbers here are in [`fixture/`](fixture), and they are
@@ -103,8 +104,10 @@ says so at the top.
 | `count` | A whole number, or `unknown`. Never `0` for something that was not measured |
 
 GitHub's `download_count` is a running total. Read it at each week's end and write down the
-difference. Take the first reading just before the launch day. A missed reading makes
-**two** weeks `unknown`, the one it ends and the one it begins.
+difference. Take the first reading just before the launch day. The week's number is what was
+fetched between the two readings, so read soon after midnight. If the total went down, a
+file was replaced and the week is `unknown`. A missed reading makes **two** weeks `unknown`,
+the one it ends and the one it begins.
 
 The channels of one source must not overlap, because its rows are added up. If a source
 first gave a total under `unknown` and later splits it, also give `unknown` a new reading
@@ -139,13 +142,15 @@ source.
 
 - **Denominators.** People are always "k of n", with n the people in the mature cohorts.
   Downloads are never a denominator for people, nor people for downloads. Demo completions
-  stand beside the visitors of the same source, channel and week, or beside `unknown`.
+  stand beside the visitors of the same source, channel and week, or beside `unknown`: also
+  when a source split one of the two by channel and not the other.
 - **Unknowns.** Silence and a question nobody asked are `unknown`, never `no`. So is a yes
   to recall or reuse without a day, unless it came before the recall window had ended. An
-  install without a day is an install, but it has no cohort for recall and reuse. "At least"
-  is what was shown, and "At most" adds what was only said and every unknown. They are
-  bounds for these people if every answer is right, and if nobody who said no to installing
-  has done so since without telling.
+  install without a day is an install, but it has no cohort for recall and reuse. Someone
+  who tells of a recall and skipped the question about installing is in neither table, and
+  counted in the last one. "At least" is what was shown, and "At most" adds what was only
+  said and every unknown. They are bounds for these people if every answer is right, and if
+  nobody who said no to installing has done so since without telling.
 - **Duplicates.** A count or an answer entered twice counts once. A code entered twice stops
   the run, because two people may have drawn it. A later reading of a source's week takes
   the place of the earlier. Two codes of one person become one with `duplicate_of`: the
