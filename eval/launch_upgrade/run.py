@@ -499,16 +499,18 @@ class Drill:
             del RETRIED[known:]         # planted, so no news for the report
         self.report["a sync that failed"] = "the recipe's command said why; the open client tried again"
 
+    def facts(self):
+        return sum(len(files) for _, _, files in os.walk(self.root / "index/rattle-v1/repos" / CODE / "facts"))
+
     def stage(self):
         """How far the first index is, from the files on disk."""
         top = self.root / "index/rattle-v1"
         repo = top / "repos" / CODE
-        facts = sum(len(files) for _, _, files in os.walk(repo / "facts"))
         parts = [name for name, there in [
             ("graph", any(repo.glob("refs/*/graph-*"))), ("history", any(repo.glob("refs/*/history-*"))),
             ("text", any(repo.glob("refs/*/text-*"))), ("state", (repo / "state").exists()),
             ("notes", (top / "vault/index").exists()), ("stamp", (top / "vault/stamp").exists())] if there]
-        return facts, parts
+        return self.facts(), parts
 
     def start_indexing(self, server):
         """The first index, made by `sync` or by the server that a client starts."""
@@ -525,7 +527,7 @@ class Drill:
         top = self.root / "index/rattle-v1"
         repo = top / "repos" / CODE
         if what == "facts":
-            return self.stage()[0] >= count
+            return self.facts() >= count
         return {"refs": repo / "refs", "state": repo / "state", "vault": top / "vault", "lock": top / "sync.lock"}[what].exists()
 
     def stop_at(self, goal, process):
@@ -548,11 +550,10 @@ class Drill:
                 require(process.returncode == 0 and process.args[1:] == ["sync"] and stamp.exists(),
                         "the program ended by itself with", process.returncode, said())
                 return False
-            there = self.at(goal)
-            if there or stamp.exists():
+            if self.at(goal):           # as is every goal once the index is whole
                 process.kill()
                 process.wait()
-                return there and not stamp.exists()
+                return not stamp.exists()
             require(time.monotonic() < until, "the program is still, after", DEADLINE, "seconds,", said())
 
     def words(self):

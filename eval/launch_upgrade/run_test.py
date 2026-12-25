@@ -212,6 +212,7 @@ new="$HOME/exograph/index/rattle-v1"; repo="$new/repos/%s"
 mkdir -p "$repo/facts"; touch "$new/sync.lock"
 for n in 1 2 3 4 5 6 7 8 9; do touch "$repo/facts/$n"; %%s; done
 mkdir -p "$repo/refs/r"; %%s; touch "$repo/state"; %%s; mkdir -p "$new/vault"; %%s; touch "$new/vault/index" "$new/vault/stamp"
+[ "$1" = sync ] || [ "$1" = ends ] || exec sleep 9
 """ % run.CODE
 
 
@@ -226,10 +227,13 @@ class Stopping(unittest.TestCase):
         self.home.bin.parent.mkdir(parents=True, exist_ok=True)
         self.home.bin.write_text(INDEX % (facts, refs, state, vault))
         self.home.bin.chmod(0o755)
-        process = drill.start_indexing(server=False)
-        process.args = [process.args[0], command]
+        with unittest.mock.patch.object(clients, "launch", lambda *_: ([str(self.home.bin), command], {})):
+            process = drill.start_indexing(server=command != "sync")
+        self.pid = str(process.pid)
         try:
-            return drill.stop_at(goal, process), drill.stage()
+            stopped = drill.stop_at(goal, process)
+            self.assertIsNotNone(process.returncode, "still there")
+            return stopped, drill.stage()
         finally:
             process.kill()
             process.wait()
@@ -250,19 +254,28 @@ class Stopping(unittest.TestCase):
                 self.assertTrue(facts <= 1 if goal[0] == "lock" else facts == found[0], facts)
 
     def test_a_turn_that_goes_past(self):
-        """The whole index in one turn is another try, not a fault."""
+        """The whole index in one turn is another try, not a fault: `sync` has ended then, and a
+        server is still there."""
         sleep, stamp = run.time.sleep, self.home.root / "index/rattle-v1/vault/stamp"
 
-        def late(seconds):
+        def ended(seconds):
+            while not subprocess.run(["ps", "-o", "stat=", "-p", self.pid], capture_output=True, text=True).stdout.startswith("Z"):
+                sleep(0.01)
+
+        def whole(seconds):
             while not stamp.exists():
                 sleep(0.01)
-            sleep(0.1)
-        with unittest.mock.patch.object(run.time, "sleep", late):
-            for goal in [("facts", 3), ("facts", 9), ("refs", 0), ("state", 0), ("vault", 0), ("lock", 0)]:
-                stopped, (_, parts) = self.stop(goal)
-                self.assertEqual((stopped, "stamp" in parts), (False, True))
+        for command, turn in ("sync", ended), ("serve", whole):
+            with unittest.mock.patch.object(run.time, "sleep", turn):
+                for goal in [("facts", 3), ("facts", 9), ("refs", 0), ("state", 0), ("vault", 0), ("lock", 0)]:
+                    with self.subTest(command, goal=goal):
+                        stopped, (_, parts) = self.stop(goal, command=command)
+                        self.assertEqual((stopped, "stamp" in parts), (False, True))
+        with unittest.mock.patch.object(run.time, "sleep", ended):
             with self.assertRaisesRegex(AssertionError, "ended by itself with 0 at 9 files, state, notes, stamp, on"):
-                self.stop(("vault", 0), command="serve")        # and a server does not end
+                self.stop(("vault", 0), command="ends")         # a server that ends
+            with self.assertRaisesRegex(AssertionError, "ended by itself with 4 at 9 files, state, stamp, on"):
+                self.stop(("vault", 0), vault='touch "$new/vault/stamp"; exit 4')       # a `sync` that fails
 
     def test_a_fault_is_no_other_try(self):
         """The program that fails, ends early or stands still."""
@@ -270,7 +283,7 @@ class Stopping(unittest.TestCase):
                 (dict(refs="exit 3"), "ended by itself with 3 at 9 files, on the way to ('vault', 0)"),
                 (dict(state="exit 0"), "ended by itself with 0 at 9 files, state, on"),
                 (dict(state="kill -9 $$"), "ended by itself with -9 at 9 files, state, on"),
-                (dict(state="sleep 9"), "still, after 2 seconds, at 9 files, state, on")]:
+                (dict(state="exec sleep 9"), "still, after 2 seconds, at 9 files, state, on")]:
             with self.subTest(words), unittest.mock.patch.object(run, "DEADLINE", 2):
                 with self.assertRaises(AssertionError) as caught:
                     self.stop(("vault", 0), **damage)

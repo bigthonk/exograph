@@ -64,8 +64,8 @@ an index, and settings the person changed in three of the four clients.
 | The recipe itself | Steps typed twice, too early, offline or with a wrong name stop, say why and change nothing. All five work on a memory behind a link |
 
 To kill the first index at a chosen point, the drill lets the program run in very short turns and
-looks at the files while it stands still. On a busy computer a turn can still go past the point.
-Then it tries again, at least 20 times and for at least two minutes. A program that ends by itself
+looks at the files while it stands still. On a busy computer a turn can still go past the
+point, to the end of the index. Then it tries again, at least 20 times and for at least two minutes. A program that ends by itself
 on the way, or is not there after two minutes, is a fault and gets no other try.
 
 Two controls run each time: `init` of 0.1.0 does overwrite Codex's entry, and the check must see
