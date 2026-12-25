@@ -143,6 +143,43 @@ describe('printable graph portraits', () => {
     },
   );
 
+  it.each([300, 2048])('separates both hubs and their neighbours in a %i-node print', (size) => {
+    const keys = Array.from({ length: size }, (_, i) => String(i));
+    const pairs = keys.slice(2).flatMap((key): [string, string][] => [
+      ['0', key],
+      ['1', key],
+    ]);
+    const { svg } = renderPortrait({ snapshot: snapshot(keys, pairs) });
+    const dots = Array.from(parse(svg).querySelectorAll('circle'), (c) => ({
+      x: Number(c.getAttribute('cx')),
+      y: Number(c.getAttribute('cy')),
+      r: Number(c.getAttribute('r')) + 0.8, // include half the paper stroke
+    })).sort((a, b) => a.x - b.x);
+    expect(dots).toHaveLength(size);
+    // Check only nearby centres. The maximum diameter including the stroke is 21.6.
+    for (const [i, a] of dots.entries()) {
+      for (let j = i + 1; j < dots.length; j++) {
+        const b = dots[j];
+        if (!b || b.x - a.x > 22) break;
+        if (Math.abs(b.y - a.y) <= a.r + b.r) {
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+        }
+      }
+    }
+  });
+
+  it('keeps the same link weight when the second graph is much denser', () => {
+    const keys = Array.from({ length: 24 }, (_, i) => String(i));
+    const pairs = keys.flatMap((a, i) => keys.slice(i + 1).map((b): [string, string] => [a, b]));
+    const { svg } = renderPortrait({
+      before: snapshot(['0', '1'], [['0', '1']]),
+      after: snapshot(keys, pairs),
+    });
+    const curves = parse(svg).querySelectorAll('path[d*="Q"]');
+    expect(curves).toHaveLength(277);
+    expect(new Set(Array.from(curves, (p) => p.getAttribute('opacity'))).size).toBe(1);
+  });
+
   it('fits a complete graph between the rules with distinct positions and unclipped Béziers', () => {
     const keys = Array.from({ length: 90 }, (_, i) => String(i));
     const pairs = keys.flatMap((a, i) => keys.slice(i + 1).map((b): [string, string] => [a, b]));

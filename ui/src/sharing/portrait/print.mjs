@@ -40,6 +40,11 @@ try {
       ctx.drawImage(image, 0, 0);
       image.close();
       const pixel = Array.from(ctx.getImageData(0, 0, 1, 1).data);
+      for (let x = 0; x < canvas.width; x += 2400) {
+        const corner = ctx.getImageData(x, 0, 1, 1).data;
+        if (corner[3] !== 255 || corner[0] !== pixel[0])
+          throw Error('Inconsistent plate background');
+      }
       // Check every dot, including the offset of the right-hand plate.
       const svg = new DOMParser().parseFromString(portrait.svg, 'image/svg+xml');
       const dots = svg.querySelectorAll('circle');

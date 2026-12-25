@@ -7,7 +7,9 @@ checks the PNG pixels, dimensions and chunk types.
 
 ## Render the examples
 
-From `ui/` with Node 24.15+ and the repository lockfile, run
+From `ui/` with the repository lockfile, run the following commands. The example
+was tested on Node 24.15.0, the minimum Node 24 release accepted by the locked
+jsdom package.
 
 ```sh
 npm ci

@@ -38,7 +38,13 @@ function describe(panels: Panel[], common: number) {
 
 // Both formats consume exactly the same geometry. Only fixed lettering and
 // bounded counts are typeset. The separate summary never goes into the file.
-function plate(panel: Panel, paper: string, ink: string, ctx?: CanvasRenderingContext2D) {
+function plate(
+  panel: Panel,
+  paper: string,
+  ink: string,
+  opacity: number,
+  ctx?: CanvasRenderingContext2D,
+) {
   const parts: string[] = [];
   function stroke(d: string, width: number, alpha: number) {
     if (ctx) {
@@ -78,7 +84,6 @@ function plate(panel: Panel, paper: string, ink: string, ctx?: CanvasRenderingCo
   stroke('M64 99H736 M64 837H736', 0.8, 0.55);
   // Four registration marks frame the same field even on an empty plate.
   stroke('M400 136v12 M400 784v12 M70 466h12 M718 466h12', 1, 0.65);
-  const opacity = Math.max(0.055, Math.min(0.7, 8 / Math.sqrt(panel.curves.length || 1)));
   for (const d of panel.curves) stroke(d, 0.95, opacity);
   for (const { x, y, radius } of panel.dots) {
     if (ctx) {
@@ -114,8 +119,12 @@ export function renderPortrait(input: PortraitInput, theme: ResolvedTheme = 'lig
   const ink = theme === 'dark' ? '#fafafa' : '#181818';
   const width = WIDTH * panels.length * SCALE;
   const height = HEIGHT * SCALE;
+  // Thin out dense ink while keeping shared links at the same weight.
+  const mostLinks = Math.max(1, ...panels.map((panel) => panel.curves.length));
+  const opacity = Math.max(0.055, Math.min(0.7, 8 / Math.sqrt(mostLinks)));
   const groups = panels.map(
-    (panel, i) => `<g transform="translate(${i * WIDTH} 0)">${plate(panel, paper, ink)}</g>`,
+    (panel, i) =>
+      `<g transform="translate(${i * WIDTH} 0)">${plate(panel, paper, ink, opacity)}</g>`,
   );
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${WIDTH * panels.length} ${HEIGHT}"><rect width="100%" height="100%" fill="${paper}"/>${groups.join('')}</svg>`;
 
@@ -132,7 +141,7 @@ export function renderPortrait(input: PortraitInput, theme: ResolvedTheme = 'lig
     ctx.fillRect(0, 0, WIDTH * panels.length, HEIGHT);
     ctx.direction = 'ltr';
     for (const panel of panels) {
-      plate(panel, paper, ink, ctx);
+      plate(panel, paper, ink, opacity, ctx);
       ctx.translate(WIDTH, 0);
     }
     ctx.restore();

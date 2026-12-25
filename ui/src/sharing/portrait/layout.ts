@@ -56,14 +56,16 @@ function fixed(n: number) {
 // successive point equal area, turning by the golden angle between points.
 function place(rank: number, total: number): Point {
   const small = total <= 4;
-  const r = small ? (total === 1 ? 0 : 182) : 298 * Math.sqrt(rank / (total - 1));
+  // Start halfway through the first equal-area band. A point at radius
+  // zero would sit too close to the second hub on large plates.
+  const r = small ? (total === 1 ? 0 : 182) : 298 * Math.sqrt((rank + 0.5) / total);
   const angle = small ? (rank * 2 * Math.PI) / total - 0.38 : rank * Math.PI * (3 - Math.sqrt(5));
   return { x: fixed(400 + r * Math.cos(angle)), y: fixed(466 + r * Math.sin(angle)) };
 }
 
 function arc(a: Point, b: Point): string {
   // Bend across the chord. Even a diameter displaces the midpoint by
-  // less than 100 units and the control point stays inside the margins.
+  // less than 100 units and the control point stays on the paper.
   const x = fixed((a.x + b.x) / 2 + (a.y - b.y) * 0.33);
   const y = fixed((a.y + b.y) / 2 + (b.x - a.x) * 0.33);
   return `M${a.x} ${a.y}Q${x} ${y} ${b.x} ${b.y}`;
@@ -90,7 +92,7 @@ export function layout(input: PortraitInput) {
       const radius = Math.min(
         10,
         2.4 + 1.6 * Math.sqrt(adjacent.size),
-        178 / Math.sqrt(keys.length),
+        165 / Math.sqrt(keys.length),
       );
       dots.push({ ...point, radius: fixed(radius) });
       for (const other of [...adjacent].sort()) {
