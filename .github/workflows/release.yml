@@ -17,38 +17,43 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        mode: [local, hosted]
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "24" }
-      - run: |
-          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n exograph-release -D dist
-          tar -xzf dist/exograph-$NAME-aarch64-apple-darwin.tar.gz -C dist --strip-components=1
       - working-directory: ui
         run: npm ci && npx playwright install chromium-headless-shell && npm run build
+      - run: |
+          CARGO_PROFILE_DEV_OPT_LEVEL=1 cargo build --locked --manifest-path rattle/rust/Cargo.toml \
+              --package exograph --bin exograph --features ui --target-dir target/portable
       - working-directory: ui
         run: |
-          export EXOGRAPH_BIN="$PWD/../dist/exograph" E2E_OUT="$RUNNER_TEMP/out"
-          npx playwright test -c e2e/playwright.config.ts diagreal -g "by keyboard alone" --repeat-each=12 > "$RUNNER_TEMP/log" 2>&1 || true
-          grep -c "=== HEALTHY" "$RUNNER_TEMP/log" || true
-          grep -c "=== SKIPPED" "$RUNNER_TEMP/log" || true
-          awk '/=== SKIPPED/{p=1} p{print} /=== end/{p=0}' "$RUNNER_TEMP/log" | cut -c1-260 | head -400
-          tail -30 "$RUNNER_TEMP/log" | cut -c1-240
+          export EXOGRAPH_BIN="$PWD/../target/portable/debug/exograph" E2E_OUT="$RUNNER_TEMP/out" E2E_STRICT=1
+          status=0
+          npx playwright test -c e2e/playwright.config.ts first-five-minutes --project=${{ matrix.mode }} \
+              -g "first note|serves the UI" --repeat-each=20 > "$RUNNER_TEMP/log" 2>&1 || status=$?
+          grep -E "^ +(✘|x) |Error:|^ +[-+] +\"" "$RUNNER_TEMP/log" | cut -c1-200 | head -60 || true
+          tail -5 "$RUNNER_TEMP/log" | cut -c1-240
+          exit "$status"
   drill:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04-arm, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+        part: [1, 2]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: |
           gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n exograph-release -D dist
           gh release download v0.1.0 -R "$GITHUB_REPOSITORY" -D original
-          python3 eval/launch_upgrade/diag854.py --name "$NAME" --release dist --original original
+          for n in $(seq 10); do
+            python3 eval/launch_upgrade/run.py --name "$NAME" --release dist --original original --out out.json > log 2>&1 || { tail -60 log; exit 1; }
+            python3 -c 'import json; r = json.load(open("out.json")); print(r["result"], r["killed writes"], r["tries it took to cut them off there"])'
+          done
+          python3 eval/launch_upgrade/run_test.py --name "$NAME" --release dist --original original 2>&1 | grep -v "^ok "
