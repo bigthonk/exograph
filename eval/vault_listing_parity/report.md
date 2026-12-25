@@ -8,7 +8,7 @@ Written by `run.py`. [README.md](README.md) says how to read it.
 
 |  |  |
 | --- | --- |
-| Source revision | `c45020ec60c5e9d6a1a8f1473d6fb5769841d296` |
+| Source revision | `59e9e925be6ace735f469d7c6d61818efba6ef92` |
 | `rattle/rust` tree | `fe0ec062a838cdea034f5626d8d10cbff905e4ff` |
 | Built with | `cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph`, rustc 1.100.1 (20ddd0171 2026-11-25). Compiler and profile settings in the environment were left out; those of a Cargo config file outside the repository would not show here |
 | Binary | SHA-256 `2708106c760205eb603d53045481e81b72a26037da9f08eb5dd37605a3d05d54`, `--version` says `exograph 0.1.0` |
@@ -27,7 +27,7 @@ Written by `run.py`. [README.md](README.md) says how to read it.
 | unnamed: `r.vault ≡ v` | That row belongs to the vault asked for | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | Held for 1546 notes in 25 listings; 1546 hits in 11 searches | `search` names no vault, so it shows only a row of a vault that is not the caller's, and not whether this clause or the next let it out |
 | unnamed: `Visible g v` | If a row is returned, the read list admits the vault asked for. An empty result says nothing of the vault | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | Held for 1546 notes in 25 listings; 1546 hits in 11 searches | Only `search` can show it, and it adds matching and ranking of its own. `GET /api/graph` refuses the vault's name with `404` before it asks the gate. In `rattle/rust` the gate decides when it gives the handle, not again in `notes` |
 | `complete`: which rows | For an admitted vault, the result is exactly the rows of that vault, each once | `GET /api/graph?vault=V`, every page; the counts of `GET /api/graph`; `search` with no vault named, every page | Held for 1546 notes in 25 listings, and 11 empty listings; 11 overviews; 1546 hits in 11 searches | The route splits, groups and pages the list. No clause covers that code |
-| `complete`: their order | The rows are in table order | `GET /api/graph?vault=V`, every page | Held for 1546 notes in 25 listings | Seen among the sources, inside a folder of a page, and from page to page. Not seen between two folders of a page, or between a source and a derived note. That table order is path order comes from sealing, not from this clause |
+| `complete`: their order | For an admitted vault, the rows are in table order | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | Held for 1546 notes in 25 listings; 1546 hits in 11 searches | The clause is about one vault. That table order is path order comes from sealing. `GET /api/graph` does not show the order between two folders of a page, or between a source and a derived note. `search` shows it on this fixture only: every hit has the same score, and such hits keep the order of the scan |
 | `member` | Every row of an admitted vault is somewhere in the result | `GET /api/graph?vault=V`, every page; `search` with no vault named, every page | Held for 1546 notes in 25 listings; 1546 hits in 11 searches | Follows from `complete`; the same examples show both |
 | ids | The clauses speak of row ids | none | nothing | **Not observable.** No answer carries a row id. A note is known by vault, path and title |
 | a handle the gate does not admit | By the unnamed clause, the result is then empty | none | nothing | **Not observable.** No public operation passes a vault handle to a gate that did not make it |
@@ -96,6 +96,7 @@ A clause is held up only when no answer of its operations has a problem of any k
 | search | a hit in a private vault added | hidden | hidden |
 | search | a hit that names no note added | unknown | unknown |
 | search | a hit given twice | repeated | repeated |
+| search | two hits of a vault swapped | order | order |
 | search | a private vault named among those searched | served | served |
 
 **Faulty builds.** Each row is one edit in a copy of `rattle/rust` (`FAULTS` in `run.py`), built and judged like the binary above.
