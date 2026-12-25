@@ -182,9 +182,9 @@ function start(
   ready: RegExp,
   place: Place = {},
 ): Promise<{ child: ChildProcess; match: RegExpExecArray; log: string[] }> {
-  // A path is made whole for another folder; a bare name is looked up in PATH as before.
-  const command = place.cwd === undefined ? binary() : resolve(binary());
-  const child = track(spawn(command, args, { ...place, stdio: ['ignore', 'ignore', 'pipe'] }));
+  const child = track(
+    spawn(resolve(binary()), args, { ...place, stdio: ['ignore', 'ignore', 'pipe'] }),
+  );
   const log: string[] = [];
   return new Promise((resolvePromise, reject) => {
     const timer = setTimeout(() => {
