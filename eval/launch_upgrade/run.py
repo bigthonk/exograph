@@ -40,6 +40,7 @@ OLD_INDEX = r"exograph/index/(catalog-v1\.sqlite.*|lease\.lock|shards(/.*)?)"
 SIDECARS = r"exograph/index/.*\.sqlite-(shm|wal)"        # which 0.1.0 makes even to read
 PROGRAM = r"\.local/bin/exograph"
 KILLS = 12              # of the first index, each on its own copy
+TRIES = 20              # at least, and for DEADLINE seconds, before a point counts as out of reach
 WRITES = 12             # that are cut off while the first index is made
 TAGS = 20000            # of the repository whose refs are being written at a kill
 AIMED = 20              # tries to kill it just then
@@ -197,6 +198,10 @@ class Drill:
         self.programs = {"old": old.binary(), "new": new.binary()}
         require(self.programs["old"] != self.programs["new"], "the candidate is the original's executable")
         self.report = collections.OrderedDict()
+        self.log = []           # what was reached, for the reader of a failure
+
+    def reached(self, *said):
+        self.log.append(" ".join(str(s) for s in said))
 
     def runs(self, which):
         require(digest(self.home.bin) == self.programs[which], "the", which, "program is not the one installed")
@@ -228,6 +233,7 @@ class Drill:
         check_story(self.answers, self.old_line, self.first)
         self.registered = clients.registrations(self.home.home)
         self.written = self.notes()
+        self.home.index()       # 0.1.0 leaves git's FETCH_HEAD empty when a client closes during its first fetch
         self.home.save("old")
         self.report["old root"] = dict(notes=len(self.written), answers=len(self.answers),
                                        clients=sum(bool(r["server"]) for r in self.registered.values()))
@@ -496,16 +502,18 @@ class Drill:
             del RETRIED[known:]         # planted, so no news for the report
         self.report["a sync that failed"] = "the recipe's command said why; the open client tried again"
 
+    def facts(self):
+        return sum(len(files) for _, _, files in os.walk(self.root / "index/rattle-v1/repos" / CODE / "facts"))
+
     def stage(self):
         """How far the first index is, from the files on disk."""
         top = self.root / "index/rattle-v1"
         repo = top / "repos" / CODE
-        facts = sum(len(files) for _, _, files in os.walk(repo / "facts"))
         parts = [name for name, there in [
             ("graph", any(repo.glob("refs/*/graph-*"))), ("history", any(repo.glob("refs/*/history-*"))),
             ("text", any(repo.glob("refs/*/text-*"))), ("state", (repo / "state").exists()),
             ("notes", (top / "vault/index").exists()), ("stamp", (top / "vault/stamp").exists())] if there]
-        return facts, parts
+        return self.facts(), parts
 
     def start_indexing(self, server):
         """The first index, made by `sync` or by the server that a client starts."""
@@ -516,6 +524,60 @@ class Drill:
         return subprocess.Popen(argv, env={**self.home.env, **added}, cwd=self.home.home, stdin=subprocess.PIPE,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def at(self, goal):
+        """Whether the first index is this far, or further."""
+        what, count = goal
+        top = self.root / "index/rattle-v1"
+        repo = top / "repos" / CODE
+        if what == "facts":
+            return self.facts() >= count
+        return {"refs": repo / "refs", "state": repo / "state", "vault": top / "vault", "lock": top / "sync.lock"}[what].exists()
+
+    def hold(self, process):
+        """Stops the process, waits until it stands still or has ended, and returns its status."""
+        until = time.monotonic() + DEADLINE
+        while True:
+            os.kill(process.pid, signal.SIGSTOP)
+            again = time.monotonic() + 1
+            while True:
+                pid, status = os.waitpid(process.pid, os.WUNTRACED | os.WNOHANG)
+                if pid:
+                    return status
+                if time.monotonic() > again:
+                    break
+                time.sleep(0.0001)
+            require(time.monotonic() < until, "the program does not stand still, at", self.words())
+            self.reached("a signal was lost, and is sent again")
+            os.kill(process.pid, signal.SIGCONT)        # it may be the one that was lost
+
+    def stop_at(self, goal, process):
+        """Lets the process run in short turns, looks at the files while it stands still, and kills
+        it where it stands. False when a turn went past the goal, to the end of the index: on a slow
+        or busy computer a turn can take longer than asked for. Anything else is a fault."""
+        def said():
+            return "at %s, on the way to %s" % (self.words(), goal)
+
+        top = self.root / "index/rattle-v1"
+        state, stamp = top / "repos" / CODE / "state", top / "vault/stamp"
+        until = time.monotonic() + DEADLINE
+        while True:
+            os.kill(process.pid, signal.SIGCONT)
+            time.sleep(0.00002 if state.exists() else 0.002)        # from `vault` to `stamp` is 0.2 ms
+            status = self.hold(process)
+            if not os.WIFSTOPPED(status):
+                process.returncode = os.waitstatus_to_exitcode(status)
+                require(process.returncode == 0 and process.args[1:] == ["sync"] and stamp.exists(),
+                        "the program ended by itself with", process.returncode, said())
+                return False
+            if self.at(goal) or stamp.exists():
+                made.kill(process)
+                return not stamp.exists()
+            require(time.monotonic() < until, "the program is still, after", DEADLINE, "seconds,", said())
+
+    def words(self):
+        facts, parts = self.stage()
+        return "%d files%s" % (facts, "".join(", " + p for p in parts))
+
     def stopped_index(self):
         """The first index is killed at many points, each on a copy of the just upgraded home.
         Then a client opens, and the user types nothing."""
@@ -525,22 +587,26 @@ class Drill:
         require(total > made.BULK and len(parts) == 6, "a whole index has", total, parts)
         goals = [("facts", max(1, total * n // 8)) for n in range(1, 9)] + [("refs", 0), ("state", 0), ("vault", 0), ("lock", 0)]
         require(len(goals) == KILLS, "goals")
-        stages = []
+        stages, tries = [], []
         for n, goal in enumerate(goals):
-            for _ in range(20):
+            tries.append(0)
+            begun, stopped = time.monotonic(), False
+            while not stopped:
+                spent = time.monotonic() - begun
+                require(tries[n] < TRIES or spent < DEADLINE, "no try was killed before the index was whole:", goal,
+                        "in %d tries and %.0f s" % (tries[n], spent))
+                tries[n] += 1
                 self.home.load("installed")
                 start = tree(self.home.home)
                 process = self.start_indexing(server=n % 2)
-                reached = self.wait_for(goal, process)
-                process.kill()
-                process.wait()
-                process.stdin.close()
-                facts, parts = self.stage()
-                if reached and "stamp" not in parts:
-                    break
-            else:
-                raise AssertionError("no try was killed before the index was whole: %s" % (goal,))
-            stages.append("%d files%s" % (facts, "".join(", " + p for p in parts)))
+                try:
+                    stopped = self.stop_at(goal, process)
+                finally:
+                    made.kill(process)
+                    process.stdin.close()
+            stages.append(self.words())
+            self.reached("killed %s, for %s %d, in try %d: %s" % (
+                "the server" if n % 2 else "sync", *goal, tries[n], stages[-1]))
             self.unchanged(start, NEW_INDEX, r"exograph/index")
             same("notes on a half made index", made.ask_one(self.home, self.asked, WITHOUT_CODE), self.answers,
                  lambda name: name in WITHOUT_CODE)
@@ -558,18 +624,7 @@ class Drill:
                     same("0.1.0 after a kill", settle(codex, self.asked), self.answers)
         require(sum("state" not in s for s in stages) >= 6 and len(set(stages)) >= 6, "too few different stages:", stages)
         self.report["killed first index"] = stages
-
-    def wait_for(self, goal, process):
-        what, count = goal
-        top = self.root / "index/rattle-v1"
-        repo = top / "repos" / CODE
-        until = time.monotonic() + DEADLINE
-        while process.poll() is None and time.monotonic() < until:
-            if (what == "facts" and sum(len(f) for _, _, f in os.walk(repo / "facts")) >= count
-                    or what == "refs" and (repo / "refs").exists() or what == "state" and (repo / "state").exists()
-                    or what == "vault" and (top / "vault").exists() or what == "lock" and (top / "sync.lock").exists()):
-                return True
-        return False
+        self.report["tries it took to kill it there"] = tries
 
     def stopped_writes(self):
         """A client is killed around a write while the first index is made. The next session
@@ -591,6 +646,9 @@ class Drill:
                 session.kill()
             finally:
                 session.end()
+            left = sorted(str(p.relative_to(self.root)) for p in (self.root / "mirrors").rglob("*.lock"))
+            self.reached("write %d, killed %s: %s%s" % (n, "after its answer" if receipts else "%.1f ms after it was sent" % (n * 0.4),
+                                                        self.words(), "".join(", left " + p for p in left)))
             require("stamp" not in self.stage()[1], "the write came after the index was whole")
             with self.home.client("claude-code") as again:
                 note = again.get("read", vault=VAULT, note=FERRY)
@@ -632,8 +690,7 @@ class Drill:
                 until = time.monotonic() + DEADLINE
                 while not lock.exists() and refs.stat().st_ino == written:      # a new file: it went past
                     require(time.monotonic() < until, by, "does not write the refs")
-                process.kill()
-                process.wait()
+                made.kill(process)
                 process.stdin.close()
                 if lock.exists():
                     ends[by] = "killed with %d bytes in it, in try %d" % (lock.stat().st_size, n + 1)
@@ -641,6 +698,7 @@ class Drill:
             else:           # too quick for this computer: the file as the killed one leaves it
                 lock.touch()
                 ends[by] = "put there, after %d tries" % AIMED
+            self.reached(by, ends[by])
             if server:
                 with self.home.client("codex") as codex:
                     until = time.monotonic() + DEADLINE
@@ -768,7 +826,7 @@ class Drill:
     def ui(self):
         server = subprocess.Popen(["exograph", "ui", "--port", "0"], env=self.home.env, cwd=self.home.home, text=True,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        timer = threading.Timer(DEADLINE, server.kill)
+        timer = threading.Timer(DEADLINE, made.kill, [server])
         timer.start()
         try:
             link = None
@@ -780,8 +838,7 @@ class Drill:
             yield link[1], link[2]
         finally:
             timer.cancel()
-            server.kill()
-            server.wait()
+            made.kill(server)
 
     def pages(self):
         """The new program's web UI on the old memory: its pages, its answers and, when asked
@@ -826,7 +883,9 @@ class Drill:
     def run(self, phases):
         for phase in ["before", "upgrade", *phases]:
             start = time.monotonic()
+            self.reached(phase + ":")
             getattr(self, phase)()
+            self.reached("ok, %.1f s" % (time.monotonic() - start))
             print("ok   %-20s %5.1f s" % (phase, time.monotonic() - start), file=sys.stderr, flush=True)
         return self.report
 
@@ -847,13 +906,16 @@ def releases(base, args):
 
 
 def group(base, old, new, browser, phases):
-    """The report of these phases, or the text of what went wrong."""
+    """The report of these phases, or the text of what was reached and what then went wrong."""
+    drill = None
     try:
         RETRIED.clear()
-        found = dict(Drill(base, old, new, browser).run(phases))
+        drill = Drill(base, old, new, browser)
+        found = dict(drill.run(phases))
         return {**found, "syncs that failed and were tried again: " + ", ".join(phases): list(RETRIED)} if RETRIED else found
     except (Exception, SystemExit):         # `check` of test_install.py exits
-        return traceback.format_exc()
+        log = drill.log + ["a sync that failed and was tried again: " + x for x in RETRIED] if drill else []
+        return "Reached:\n%s\n%s" % ("\n".join("  " + x for x in log), traceback.format_exc())
 
 
 def main(argv=None):

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "eval"), str(REPO / "packaging")]
@@ -67,6 +68,18 @@ CODEX = 'model = "tide-1"\n\n# Mine.\n[mcp_servers.tides]\ncommand = "tides"\n'
 def require(ok, *said):
     if not ok:
         raise AssertionError(" ".join(str(s) for s in said))
+
+
+def kill(process):
+    """Kills the process and waits until it is gone. macOS now and then loses a signal: of those sent
+    in a row on macOS Intel, 53 of 33,500 stops and 11 of 8,500 kills. The same signal works again."""
+    until = time.monotonic() + DEADLINE
+    while True:
+        process.kill()
+        try:
+            return process.wait(1)
+        except subprocess.TimeoutExpired:
+            require(time.monotonic() < until, "the program cannot be killed")
 
 
 def digest(path):
@@ -185,7 +198,7 @@ class Session(mcp.Server):
             raise
 
     def within(self, act, *args):
-        timer = threading.Timer(DEADLINE, self.proc.kill)
+        timer = threading.Timer(DEADLINE, self.kill)
         timer.start()
         try:
             return act(*args)
@@ -212,8 +225,7 @@ class Session(mcp.Server):
         self.proc.stdin.flush()
 
     def kill(self):
-        self.proc.kill()
-        self.proc.wait()
+        kill(self.proc)
 
     def end(self):
         if self.proc.poll() is None:
@@ -277,13 +289,15 @@ def fill(home):
     write_clients(home)
     home.run("exograph", "init", "--name", "alice")
     customise(home)
-    with (home.root / "exograph.toml").open("a", encoding="utf-8") as f:
-        f.write(CONFIG % (CODE, home.home / "timetable"))
     # The first thing told to a client. Exograph makes the vault, a git repository, for it.
     with home.client("claude-code") as claude:
         claude.get("note_append", note="projects/kestrel.md", title="Kestrel",
                    observations=[{"category": "fact", "text": "Kestrel launches on Thursday 2027-06-03",
                                   "provenance": "stated", "unsourced": "Alice, in the first prompt"}])
+    # The repository comes after that session: 0.1.0 would begin to clone it, and the next `sync`
+    # would find a clone that the closing session had left half made.
+    with (home.root / "exograph.toml").open("a", encoding="utf-8") as f:
+        f.write(CONFIG % (CODE, home.home / "timetable"))
     vault = home.root / "vaults" / VAULT
     for path, text in ((PLAN, HAND), (MEETING, SOURCE)):
         (vault / path).parent.mkdir(parents=True, exist_ok=True)

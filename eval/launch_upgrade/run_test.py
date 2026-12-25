@@ -11,6 +11,7 @@ import copy
 import json
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -204,6 +205,123 @@ class Answers(unittest.TestCase):
                 run.same("other", {"q": c}, {"q": a})
         with self.assertRaises(AssertionError):
             run.same("nothing", {}, {})
+
+
+# A first index in small: the files that Drill.stage looks at, one after the other.
+INDEX = """#!/bin/sh
+new="$HOME/exograph/index/rattle-v1"; repo="$new/repos/%s"
+mkdir -p "$repo/facts"; touch "$new/sync.lock"
+for n in 1 2 3 4 5 6 7 8 9; do touch "$repo/facts/$n"; %%s; done
+mkdir -p "$repo/refs/r"; %%s; touch "$repo/state"; %%s; mkdir -p "$new/vault"; %%s; touch "$new/vault/index" "$new/vault/stamp"
+case "$1" in serve) exec sleep 9 ;; tidy) rm "$new/sync.lock"; exec sleep 9 ;; esac
+""" % run.CODE
+
+
+class Stopping(unittest.TestCase):
+    """stop_at, on a program that is a shell script."""
+    setUp = Home.setUp
+    KILL = staticmethod(run.os.kill)
+
+    def stop(self, goal, facts=":", refs=":", state=":", vault=":", command="sync"):
+        drill = self.drill = object.__new__(run.Drill)
+        drill.home, drill.root, drill.log = self.home, self.home.root, []
+        shutil.rmtree(self.home.root, ignore_errors=True)
+        self.home.bin.parent.mkdir(parents=True, exist_ok=True)
+        self.home.bin.write_text(INDEX % (facts, refs, state, vault))
+        self.home.bin.chmod(0o755)
+        with unittest.mock.patch.object(clients, "launch", lambda *_: ([str(self.home.bin), command], {})):
+            process = drill.start_indexing(server=command != "sync")
+        self.pid = str(process.pid)
+        try:
+            stopped = drill.stop_at(goal, process)
+            self.assertIsNotNone(process.returncode, "still there")
+            return stopped, drill.stage()
+        finally:
+            if process.returncode is None:
+                self.KILL(process.pid, signal.SIGKILL)
+                process.wait()
+            process.stdin.close()
+
+    def test_each_point(self):
+        """Killed there, by a program that goes no further by itself."""
+        wait = "exec sleep 9"
+        for goal, held, found in [
+                (("facts", 3), dict(facts='[ "$n" != 3 ] || ' + wait), (3, [])),
+                (("facts", 9), dict(facts='[ "$n" != 9 ] || ' + wait), (9, [])),
+                (("refs", 0), dict(refs=wait), (9, [])), (("state", 0), dict(state=wait), (9, ["state"])),
+                (("vault", 0), dict(vault=wait), (9, ["state"])), (("lock", 0), dict(facts=wait), (1, []))]:
+            with self.subTest(goal):
+                stopped, (facts, parts) = self.stop(goal, **held)
+                self.assertTrue(stopped)
+                self.assertEqual(parts, found[1])
+                self.assertTrue(facts <= 1 if goal[0] == "lock" else facts == found[0], facts)
+
+    def test_a_turn_that_goes_past(self):
+        """The whole index in one turn is another try, not a fault: `sync` has ended then, and a
+        server is still there, also one that takes its lock file away."""
+        sleep, new = run.time.sleep, self.home.root / "index/rattle-v1"
+
+        def until(there):
+            def turn(seconds):
+                for _ in range(1000):
+                    if there():
+                        return
+                    sleep(0.01)
+                self.fail("the script did not get there")
+            return turn
+        ended = until(lambda: subprocess.run(["ps", "-o", "stat=", "-p", self.pid], capture_output=True,
+                                             text=True).stdout.strip().startswith("Z"))
+        whole = until((new / "vault/stamp").exists)
+        tidy = until(lambda: whole(0) or not (new / "sync.lock").exists())
+        for command, turn in ("sync", ended), ("serve", whole), ("tidy", tidy):
+            with unittest.mock.patch.object(run.time, "sleep", turn):
+                for goal in [("facts", 3), ("facts", 9), ("refs", 0), ("state", 0), ("vault", 0), ("lock", 0)]:
+                    with self.subTest(command, goal=goal):
+                        stopped, (_, parts) = self.stop(goal, command=command)
+                        self.assertEqual((stopped, "stamp" in parts), (False, True))
+        with unittest.mock.patch.object(run.time, "sleep", ended):
+            with self.assertRaisesRegex(AssertionError, "ended by itself with 0 at 9 files, state, notes, stamp, on"):
+                self.stop(("vault", 0), command="ends")         # a server that ends
+            with self.assertRaisesRegex(AssertionError, "ended by itself with 4 at 9 files, state, stamp, on"):
+                self.stop(("vault", 0), vault='touch "$new/vault/stamp"; exit 4')       # a `sync` that fails
+
+    def deaf(self, signal_, lost):
+        """The process does not hear those of this signal whose numbers are in `lost`, from 0."""
+        kill, self.sent = run.os.kill, 0
+
+        def some(pid, what):
+            if what == signal_:
+                self.sent += 1
+                if self.sent - 1 in lost:
+                    return None
+            return kill(pid, what)
+        return unittest.mock.patch.object(run.os, "kill", some)
+
+    def test_a_signal_that_is_lost(self):
+        """It is sent again, and nothing is waited for without end."""
+        slow = '[ "$n" != 1 ] || sleep 0.1'
+        for what, lost, logged in (signal.SIGKILL, [0], 0), (signal.SIGSTOP, [0], 1), (signal.SIGCONT, [1], 1):
+            with self.subTest(what), self.deaf(what, lost):
+                self.assertTrue(self.stop(("vault", 0), facts=slow, vault="exec sleep 9")[0])
+                self.assertGreater(self.sent, 1)
+                self.assertGreaterEqual(len(self.drill.log), logged)
+        for what, words in (signal.SIGKILL, "cannot be killed"), (signal.SIGSTOP, "does not stand still, at "):
+            with self.subTest(words), self.deaf(what, range(1000)):
+                with unittest.mock.patch.object(run, "DEADLINE", 1), unittest.mock.patch.object(made, "DEADLINE", 1):
+                    with self.assertRaisesRegex(AssertionError, words):
+                        self.stop(("vault", 0), vault="exec sleep 9")
+
+    def test_a_fault_is_no_other_try(self):
+        """The program that fails, ends early or stands still."""
+        for damage, words in [
+                (dict(refs="exit 3"), "ended by itself with 3 at 9 files, on the way to ('vault', 0)"),
+                (dict(state="exit 0"), "ended by itself with 0 at 9 files, state, on"),
+                (dict(state="kill -9 $$"), "ended by itself with -9 at 9 files, state, on"),
+                (dict(state="exec sleep 9"), "still, after 2 seconds, at 9 files, state, on")]:
+            with self.subTest(words), unittest.mock.patch.object(run, "DEADLINE", 2):
+                with self.assertRaises(AssertionError) as caught:
+                    self.stop(("vault", 0), **damage)
+                self.assertIn(words, str(caught.exception))
 
 
 class Recipe(unittest.TestCase):
