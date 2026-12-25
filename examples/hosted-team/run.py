@@ -379,7 +379,8 @@ def run(binary, root, say=print):
         check("builder-one after a restart, by the same credential", found, {how + name for name in SEES[ONE] for how in WAYS})
         check("builder-one after a restart: what it must not see", wrong, set())
     finally:
-        server.stop()
+        code = server.stop()
+    check("how the restarted server ended", code, 0)
     say("  config, notes and credentials unchanged; after a restart the same credential reads the same"
         if len(problems) == good else "  NOT AS BEFORE, see below")
     return problems

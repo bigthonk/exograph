@@ -134,6 +134,7 @@ class Bootstrap(Folder):
 
     def test_a_program_that_is_not_exograph(self):
         self.refused("did not answer as exograph does", "--binary", "/bin/true")
+        self.refused("/bin/false ended with status 1", "--binary", "/bin/false")
 
     def test_a_config_the_binary_refuses(self):
         bad = self.file("bad.toml", 'schema = 2\norganisation = "acme"\n[agents.stray]\n')

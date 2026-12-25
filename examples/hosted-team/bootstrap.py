@@ -35,7 +35,7 @@ def ask(binary, *args):
     """Runs a command of exograph that only reads. Returns its JSON and its warnings."""
     done = subprocess.run([binary, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     if done.returncode:
-        raise Refused(done.stderr.strip().removeprefix("exograph: "))
+        raise Refused(done.stderr.strip().removeprefix("exograph: ") or "%s ended with status %d" % (binary, done.returncode))
     try:
         return json.loads(done.stdout), done.stderr.strip()
     except ValueError:
@@ -133,10 +133,10 @@ def show_scopes(rows, say):
 def report(binary, root, config, say):
     """`bootstrap`, then what the root is now: who may read and write what, and its repositories."""
     made = bootstrap(binary, root, config)
-    path = os.path.join(root, NAME)
+    path = os.path.join(os.path.normpath(root), NAME)
     with open(path, "rb") as f:
         same = f.read() == config
-    say("%s %s%s" % ("made" if made else "kept", path, "" if same else ", which differs from the config given"))
+    say("%s %s%s" % ("made" if made else "kept", path, "" if same else ", which differs from the sample or the --config of this run"))
     show_scopes(scopes(binary, root), say)
     repos = ask(binary, "repo", "list", "--root", root)[0]["repos"]
     say("repositories:" if repos else "repositories: none")
