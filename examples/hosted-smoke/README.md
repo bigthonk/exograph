@@ -1,0 +1,116 @@
+# Is this hosted service ready for our builds?
+
+Run this before you send builds to a [self-hosted Exograph](../../docs/GUIDE.md#self-hosted-quickstart).
+Two MCP clients, each with a credential of its own, open sessions over Streamable HTTP. A
+writes a decision, B finds and reads it, and one JSON verdict says what works. It needs
+Python 3.9 or later and nothing else. No model takes part.
+
+## Try it on a local root
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+python3 examples/hosted-smoke/smoke.py
+```
+
+This makes a root in a temporary folder, serves it on loopback, runs every phase and removes
+the folder. `--binary <exograph>` takes another build. The server needs `git`.
+
+## Check your service
+
+Issue two credentials for two different identities, on the service's host:
+
+```sh
+exograph credential issue --root <root> --as agent:<one> --for person:<one> --expires 1h
+exograph credential issue --root <root> --as agent:<two> --for person:<two> --expires 1h
+```
+
+Give the script a reference to each token, never the token: `env:NAME`, or `file:PATH` for a
+file that only its owner can read (`chmod 600`).
+
+```sh
+python3 examples/hosted-smoke/smoke.py --url https://memory.example.org/mcp \
+  --token-a env:SMOKE_A --token-b file:/run/secrets/smoke-b
+```
+
+**This only reads.** It cannot say whether one client sees what another wrote, so its verdict
+is `pass_read_only`. For that, make a team for this check alone, with both identities in it,
+and permit the write:
+
+```sh
+python3 examples/hosted-smoke/smoke.py --url https://memory.example.org/mcp \
+  --token-a env:SMOKE_A --token-b file:/run/secrets/smoke-b \
+  --allow-writes --disposable-vault team/smoke
+```
+
+A then writes one new note, `hosted-smoke/<run>.md`. The script first looks through the vault
+and writes nothing if it finds a note outside `hosted-smoke/`.
+
+| Option | |
+|---|---|
+| `--expect-a`, `--expect-b` | The identity each credential must have, such as `'person:ada > agent:one'` |
+| `--ca-file` | A PEM file of the authorities to trust instead of the system's |
+| `--timeout` | Seconds for one request, 10 by default. A write gets at least 40, since it may wait for a lock |
+| `--lag-wait` | Seconds the index may take to show the note, 30 by default |
+
+The script connects directly: it follows no redirect and ignores proxy variables such as `HTTPS_PROXY`.
+
+## The verdict
+
+Standard output has one JSON object, and standard error a line for each phase. The exit
+status is 0, or the code of the first phase that failed. Each phase has its `result` (`pass`,
+`fail`, `skipped` when it was not asked for, `not_run` when one it needs failed) and its
+`exit_code`, which is null if it did not run.
+
+| Phase | Code | What passes |
+|---|---|---|
+| `setup` | 10 | The local root is served. Nothing to do for `--url` |
+| `endpoint` | 11 | A request without a token gets Exograph's own 401. No token is sent before that |
+| `hosts` | 12 | The service's name is accepted. Another `Host` is refused, by the service (`403`) or by a proxy that keeps it away |
+| `sessions` | 13 | Two sessions open, both go on over several connections, and B's token is refused in A's |
+| `streaming` | 14 | Answers are event streams, and the standing stream gives its first event while it stays open |
+| `status` | 15 | The server takes two different identities from the credentials. With writes, A writes the vault and B reads it |
+| `tools` | 16 | The eight tools are there, only `note_append` writes, and a search answers |
+| `write` | 17 | A's note is written to the vault, with A as its author |
+| `search` | 18 | B finds that one line, in its vault, with its line id and A as its author |
+| `read` | 19 | B reads the line with the same id, author and checksum, and its text hashes to that id |
+| `cleanup` | 20 | Both sessions are closed and stay closed. The local server stops and its folder is gone |
+
+Code 1 is a fault outside the phases, 2 a wrong option or credential reference, and 130 a
+signal. A failure has a `kind`, a finer `reason` and a sentence of advice in `detail`:
+
+| Kind | Means |
+|---|---|
+| `transport` | No whole answer: the name, the connection, TLS, a timeout, a cut stream, a redirect |
+| `permission` | A token, a `Host`, an identity or a vault is refused |
+| `stale_index` | The service answers, and its index did not show the note within `--lag-wait` |
+| `unavailable` | The service, or a proxy for it, answers that it cannot serve now: `5xx`, `429` or an internal error |
+| `wrong_answer` | An answer that the [contract](../../docs/CONTRACT.md#74-credentials-and-transports) does not allow |
+| `configuration`, `interrupted`, `internal` | An option or credential, a signal, or a fault of this script |
+
+`repositories_behind` and `max_lag_seconds` in the evidence of `status` are for you to judge.
+They fail nothing.
+
+**What it does not print:** tokens, session ids, the URL, identities, vault names from the
+service, or text it sent. All it repeats is numbers, a protocol and a server version that
+look like one, the vault you named, and the path and checksum of its own note.
+
+## Cleaning up
+
+The script never removes anything on a service. A closed session writes nothing more, and
+`cleanup` in the verdict lists what is left and the steps to remove it. The removal is one
+command for one file, and it does nothing if the note changed since the run. Real notes are
+never named in it. Leaving the note is fine too: the next run accepts it. Vaults are git
+repositories, so their history keeps the text either way. If the answer to a write is lost,
+the script does not write again, and the plan says that the outcome is unknown.
+
+The service records tool calls and search words for a while, as for any client
+([contract](../../docs/CONTRACT.md), row 100).
+
+## Tests
+
+```sh
+python3 examples/hosted-smoke/test_smoke.py
+```
+
+They run the script against the same build, straight and through an HTTPS proxy on loopback
+that delays, cuts and changes answers. They also need `git`, `sha256sum` and `openssl`.

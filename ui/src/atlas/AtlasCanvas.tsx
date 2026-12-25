@@ -111,7 +111,7 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
   );
 
   return (
-    <div ref={boxRef} className="absolute inset-0 overflow-hidden bg-sea">
+    <div ref={boxRef} className="absolute inset-0 overflow-hidden bg-map">
       <canvas
         ref={canvasRef}
         aria-hidden="true"
@@ -120,11 +120,11 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
       />
       <div
         hidden={!!selected}
-        className="absolute right-3 bottom-3 flex items-center gap-1 rounded-full border border-neutral-200 bg-white px-2 py-1 text-xs text-neutral-800"
+        className="absolute right-3 bottom-3 flex items-center gap-1 rounded-full border border-map-line bg-map px-2 py-1 text-xs text-map-ink"
       >
         <button
           type="button"
-          className="rounded-full px-2 py-1 hover:bg-neutral-100"
+          className="rounded-full px-2 py-1 hover:bg-map-ink/10"
           aria-pressed={traceOnly}
           onClick={() => setTraceOnly((v) => !v)}
           title="Switch between the network and only the links you focus on"
@@ -133,7 +133,7 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
         </button>
         <button
           type="button"
-          className="rounded-full px-2 py-1 hover:bg-neutral-100"
+          className="rounded-full px-2 py-1 hover:bg-map-ink/10"
           aria-expanded={legend}
           onClick={() => setLegend((v) => !v)}
         >
@@ -145,10 +145,10 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
           </button>
         )}
         {legend && (
-          <div className="absolute right-0 bottom-10 w-60 rounded-lg border border-neutral-200 bg-white p-4 text-left leading-6 shadow-sm">
+          <div className="absolute right-0 bottom-10 w-60 rounded-lg border border-map-line bg-map p-4 text-left leading-6 shadow-sm">
             <button
               type="button"
-              className="mb-2 rounded-full bg-black px-3 text-white"
+              className="mb-2 rounded-full bg-map-ink px-3 text-map hover:bg-map-ink-muted"
               onClick={() => {
                 if (engine.current?.previewGrowth()) setLegend(false);
               }}
@@ -159,7 +159,7 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
             <p>○ &nbsp; No observations shown</p>
             <p>◎ &nbsp; Selected or hovered note</p>
             <p>··· &nbsp; Project name match</p>
-            <p className="mt-2 border-t border-neutral-200 pt-2 leading-5">
+            <p className="mt-2 border-t border-map-line pt-2 leading-5">
               Hover a note to trace its links. Select it to read the evidence.
             </p>
           </div>

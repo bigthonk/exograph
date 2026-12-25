@@ -1,0 +1,152 @@
+// Whether memory helped, value by value: each number with what it counts and out of what,
+// how much of the window the records cover, and the records themselves one step away.
+// Nothing adds the values up, and nothing here moves.
+
+import { useId, useMemo, useState } from 'react';
+
+import { Button } from '../../components/Button';
+import { ValueRecords, type WordsOf } from './ValueRecords';
+import { measureValue } from './measure';
+import type { Reason, Value, ValueInput, ValueReport } from './types';
+import { WORDS, reasonText, timeText } from './words';
+
+const STATE_WORDS = {
+  complete: 'Complete',
+  partial: 'Incomplete',
+  unavailable: 'Unavailable',
+  estimate: 'Estimate',
+} as const;
+
+function Figure({ value }: { value: Value }) {
+  if (value.state === 'unavailable') return <p className="text-lg text-fg-muted">Not known</p>;
+  if (value.state === 'estimate') {
+    const { low, high, basis } = value;
+    return (
+      <p className="text-lg text-fg tabular-nums">
+        {low === high ? `About ${String(low)}` : `About ${String(low)} to ${String(high)}`}
+        <span className="text-md text-fg-muted">
+          {basis === 'confirmed' ? ', confirmed by people' : ', from a checked comparison'}
+        </span>
+      </p>
+    );
+  }
+  const words = WORDS[value.id];
+  if (value.of === 0) {
+    return (
+      <p className="text-md text-fg">
+        {value.state === 'complete' ? 'None in this window' : 'None found so far'}
+        <span className="text-fg-muted">: no {words.of}.</span>
+      </p>
+    );
+  }
+  return (
+    <p className="text-fg">
+      <span className="text-2xl tabular-nums">{value.count}</span>{' '}
+      <span className="text-md text-fg-muted">
+        of {value.of} {words.of}
+        {value.state === 'partial' ? ', as far as the records go' : ''}
+      </span>
+    </p>
+  );
+}
+
+function Reasons({ reasons }: { reasons: readonly Reason[] }) {
+  if (reasons.length === 0) return null;
+  const texts = [...new Set(reasons.map((reason) => reasonText(reason)))];
+  return (
+    <ul className="list-disc space-y-1 pl-5 text-sm text-fg-muted">
+      {texts.map((text) => (
+        <li key={text}>{text}</li>
+      ))}
+    </ul>
+  );
+}
+
+function ValueCard({ value, wordsOf }: { value: Value; wordsOf?: WordsOf | undefined }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const words = WORDS[value.id];
+  return (
+    <article
+      aria-labelledby={`${id}-title`}
+      data-value={value.id}
+      data-state={value.state}
+      className="flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-surface p-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={`${id}-title`} className="text-lg text-fg">
+          {words.title}
+        </h3>
+        <span
+          className={`inline-flex h-6 items-center rounded-sm border px-2 text-xs ${
+            value.state === 'partial'
+              ? 'border-warning bg-warning-soft text-fg'
+              : 'border-line bg-surface-2 text-fg'
+          }`}
+        >
+          {STATE_WORDS[value.state]}
+        </span>
+      </div>
+      <Figure value={value} />
+      <p className="text-sm text-fg-muted">
+        {words.counts} {words.limit}
+      </p>
+      <Reasons reasons={value.reasons} />
+      {value.state === 'unavailable' ? null : (
+        <>
+          <div>
+            <Button
+              aria-expanded={open}
+              aria-controls={`${id}-records`}
+              aria-label={`${open ? 'Hide' : 'Show'} the records: ${words.title}`}
+              onClick={() => {
+                setOpen(!open);
+              }}
+            >
+              {open ? 'Hide the records' : 'Show the records'}
+            </Button>
+          </div>
+          <div id={`${id}-records`} hidden={!open}>
+            {open ? <ValueRecords value={value} wordsOf={wordsOf} /> : null}
+          </div>
+        </>
+      )}
+    </article>
+  );
+}
+
+/** A report already measured. */
+export function ValueView({
+  report,
+  wordsOf,
+}: {
+  report: ValueReport;
+  /** The words of a line, or the title of a note, when the caller has read them. */
+  wordsOf?: WordsOf;
+}) {
+  const id = useId();
+  const { since, until } = report.window;
+  return (
+    <section aria-labelledby={id}>
+      <h2 id={id} className="text-lg text-fg">
+        What memory was used for
+      </h2>
+      <p className="mt-1 text-md text-fg-muted">
+        After <time dateTime={since}>{timeText(since)}</time>, up to{' '}
+        <time dateTime={until}>{timeText(until)}</time>. Only vaults you can read are counted. Each
+        number has its own rule, and they do not add up to a score.
+      </p>
+      <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
+        {report.values.map((value) => (
+          <ValueCard key={value.id} value={value} wordsOf={wordsOf} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** The records of a window, measured and shown. */
+export function ActivityValue({ input, wordsOf }: { input: ValueInput; wordsOf?: WordsOf }) {
+  const report = useMemo(() => measureValue(input), [input]);
+  return <ValueView report={report} {...(wordsOf ? { wordsOf } : {})} />;
+}

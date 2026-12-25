@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Atlas sound audition</title>
+    <script type="module" src="./audition.ts"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Atlas sound audition</h1>
+      <p>Enable sound, then choose a cue. All events here are invented.</p>
+      <p>
+        <button id="enable">Enable sound</button>
+        <button id="stop">Stop</button>
+        <output id="status">Sound off</output>
+      </p>
+      <fieldset>
+        <legend>Playback</legend>
+        <label>Volume <input type="range" id="volume" value="50" /></label>
+        <label><input type="checkbox" id="mute" /> Mute</label>
+        <label><input type="checkbox" id="quiet" /> Quiet mode</label>
+        <label><input type="checkbox" id="layers" /> Layer busy bursts</label>
+      </fieldset>
+      <fieldset id="cues" disabled>
+        <legend>Single events</legend>
+      </fieldset>
+      <p><button id="burst" disabled>Send 100 events</button></p>
+      <p>Busy bursts can add a lower tone once every two seconds. Quiet mode omits it.</p>
+    </main>
+  </body>
+</html>

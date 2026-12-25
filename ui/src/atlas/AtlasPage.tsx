@@ -1496,8 +1496,7 @@ function LiveAtlas({
             <button
               type="button"
               disabled={!scene.notes.size}
-              style={{ backgroundColor: '#141414', color: '#fff' }}
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full bg-black px-4 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-50"
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full bg-map-ink px-4 text-sm font-medium text-map enabled:hover:bg-map-ink-muted disabled:bg-surface-2 disabled:text-fg-subtle"
               onClick={() => canvas.current?.previewGrowth?.()}
             >
               <span aria-hidden="true">▶</span> Preview growth
@@ -1687,7 +1686,7 @@ function LiveAtlas({
                 {(snapshot.status === 'loading' && !overview) ||
                 (groups === null && focusedState?.status === 'loading' && only !== null) ||
                 firstRun.loading ? (
-                  <div className="absolute inset-0 grid place-items-center bg-sea">
+                  <div className="absolute inset-0 grid place-items-center bg-map">
                     <div className="w-72 rounded-lg border border-line bg-surface p-4 shadow-md">
                       <p className="mb-3 text-md font-medium text-fg">Loading the atlas</p>
                       <LoadingState label="Loading the atlas" />
