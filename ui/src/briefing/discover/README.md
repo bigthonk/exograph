@@ -88,11 +88,12 @@ answer is there, what was on the screen stays, unless a choice or the access rul
 
 **Follow-ups** pairs an open question with a later line only when that line replaces the
 question or names it by its id (`[[Fog#^f9931cc35f96]]`). Neither proves an answer, so it is
-called a possible one. If an open contradiction disputes that line, both are shown as a
-conflict. A dispute that is over is history and hides nothing. Review opens the question in
-the Inspector. Resume opens the form for a line that replaces it, and the person writes and
-saves that line. In a view of an earlier day it opens the Inspector. A dismissed question
-comes back when another line speaks to it, and not when one is gone.
+called a possible one. A line that copies of a note repeat counts once. If an open
+contradiction disputes that line, both are shown as a conflict. A dispute that is over is
+history and hides nothing. Review opens the question in the Inspector. Resume opens the form
+for a line that replaces it, and the person writes and saves that line. In a view of an
+earlier day it opens the Inspector. A dismissed question comes back when another line speaks
+to it, and not when one is gone.
 
 **Themes and gaps** is the part of `../themes`. It can list the same question for another
 reason: how many separate sources speak to it.
@@ -117,6 +118,8 @@ replaced or disputed since is not offered.
 - A contradiction written since the reading is seen in the links the search for a connection
   goes through. On a day without a recent line there is no such search, and the daily memory
   knows only the disputes the briefing read.
+- The words of a line that is shown can link to a note that was left out, and name it. What a
+  line cites is held against the exclusions, not what it mentions, as in the daily memory.
 - Links are followed within one vault. In one of more than 2000 notes, or with too many links
   for `../bridges`, no connection is looked for.
 - It starts from the five notes with the newest lines, and looks again at three pairs at most.

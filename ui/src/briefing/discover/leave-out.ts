@@ -25,15 +25,33 @@ export interface LeftOut {
 export const needsPlaces = ({ rules }: LeftOut) =>
   rules.notes.size + rules.folders.length + rules.words.length > 0;
 
+type Places = NonNullable<LeftOut['places']>;
+const indexes = new WeakMap<Places, Map<string, Array<[path: string, title: string]>>>();
+
+/** What a citation can mean: every path that has this title or is written so. */
+function placesOf(places: Places, target: string): ReadonlyArray<[path: string, title: string]> {
+  let index = indexes.get(places);
+  if (!index) {
+    index = new Map();
+    for (const [path, title] of places) {
+      const names = [path, path.replace(/\.md$/, ''), title].map((name) => name.toLowerCase());
+      for (const name of new Set(names)) {
+        const known = index.get(name);
+        if (known) known.push([path, title]);
+        else index.set(name, [[path, title]]);
+      }
+    }
+    indexes.set(places, index);
+  }
+  return index.get(target.toLowerCase()) ?? [];
+}
+
 /** Whether a line cites what the rules exclude. A citation nobody can place counts as one. */
 function citesLeftOut({ record }: LineAt, leftOut: LeftOut): boolean {
   const { rules, places } = leftOut;
   if (!places || !needsPlaces(leftOut)) return false;
   return record.sources.some(({ target }) => {
-    const same = target.toLowerCase();
-    const cited = [...places].filter(([path, title]) =>
-      [path, path.replace(/\.md$/, ''), title].some((name) => name.toLowerCase() === same),
-    );
+    const cited = placesOf(places, target);
     return (
       cited.length === 0 ||
       cited.some(([path, title]) => excludesPath(rules, path) || excludesText(rules, title))

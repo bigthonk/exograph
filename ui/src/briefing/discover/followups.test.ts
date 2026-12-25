@@ -73,6 +73,10 @@ describe('questions a later line speaks to', () => {
         }),
       ),
     );
+    const [record] = replaced.notes.find(({ path }) => path === RAMP_LAMPS)?.lines ?? [];
+    for (const pointer of record?.pointers ?? []) pointer.resolved = false;
+    expect(byQuestion(replaced).has(LINE.howManyLamps)).toBe(false);
+    for (const pointer of record?.pointers ?? []) pointer.resolved = true;
     // A replacement can be a withdrawal, so it is never called a resolution.
     expect(byQuestion(replaced).get(LINE.howManyLamps)?.evidence[0]?.role).toBe('candidate');
   });
@@ -86,6 +90,21 @@ describe('questions a later line speaks to', () => {
       ),
     );
     expect(byQuestion(elsewhere).has(LINE.whoCancels)).toBe(false);
+  });
+
+  it('counts an answer and its dispute once, however many notes have a copy', () => {
+    const copies = [FOG_CALLS, RAMP_LAMPS].flatMap((from) => {
+      const note = project.notes.find(({ path }) => path === from);
+      if (!note) throw new Error('no note');
+      const path = `imported/${from}`;
+      const lines = note.lines.map((line) => ({ ...line, loc: { ...line.loc, note: path } }));
+      return [{ ...note, path, title: `${note.title} (copy)`, lines }];
+    });
+    const twice = { ...project, notes: [...copies, ...project.notes] };
+    const places = (from: Loaded) => items(from).map(({ evidence }) => evidence.map((e) => e.note));
+    expect(items(twice).map(({ evidence }) => evidence.length)).toEqual([1, 2]);
+    expect(places(twice).flat()).toHaveLength(places(project).flat().length);
+    expect(byQuestion(twice).get(LINE.howManyLamps)?.status).toBe('conflict');
   });
 
   it('does not guess between two notes of one title', () => {
@@ -153,6 +172,9 @@ describe('questions a later line speaks to', () => {
     // Where nobody can say what a title leads to, it counts as left out.
     expect(by({ folders: ['crew'] }, new Map())).toBe(0);
     expect(by({}, new Map())).toBe(2);
+    // Two sources of that title: it may be the one that was left out.
+    const two = new Map([...places, ['private/meeting.md', 'Skippers meeting']]);
+    expect(by({ folders: ['private'] }, two)).toBe(0);
   });
 
   it('leaves out a line whose source the vault does not have', async () => {
