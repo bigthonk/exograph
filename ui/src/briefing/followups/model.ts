@@ -21,7 +21,7 @@ export interface Unfinished {
 }
 
 export interface FollowupInput {
-  /** A fresh reading with this viewer's access, including all available replacements. */
+  /** A fresh reading with this viewer's access, including replacements within the project. */
   project: Pick<Loaded, 'scope' | 'notes' | 'gaps'>;
   asOf: string;
   work: readonly Unfinished[];
@@ -44,7 +44,7 @@ export interface Followup {
   original: Passage;
   kind: Unfinished['kind'];
   asOf: string;
-  status: 'open' | 'candidate' | 'resolution' | 'conflict';
+  status: 'open' | 'candidate' | 'resolution' | 'conflict' | 'review';
   evidence: Evidence[];
 }
 
@@ -73,7 +73,7 @@ function timing(line: ObsLine, day: string) {
     line.valid?.cut ||
     !written ||
     written.first !== written.last ||
-    (line.date !== undefined && (!observed || observed.last > day)) ||
+    (line.date !== undefined && !observed) ||
     (line.valid && !isDay(line.valid.from))
   ) {
     return 'unknown';
@@ -102,7 +102,8 @@ const wording = (text: string) => text.toLowerCase().replace(/[.?!\s]+$/u, '');
 function caution(line: ObsLine): string | undefined {
   if (line.sources.some((s) => !s.resolved || s.cut)) return 'A citation is unavailable.';
   if (line.anchors.some((a) => a.drift !== 'none' || a.cut)) return 'Check the cited code.';
-  if (!line.sources.length && !line.anchors.length) return 'No citation to check.';
+  if (!line.sources.length && !line.anchors.length && !line.unsourced)
+    return 'No citation to check.';
   if (line.provenance !== 'stated') return 'This is not a stated answer.';
   return undefined;
 }
@@ -177,16 +178,22 @@ export function buildFollowups({ project, asOf, work }: FollowupInput): Followup
         ...answer,
         daysLater: (Date.parse(answer.written) - Date.parse(original.written)) / 86400000,
         role: state !== 'current' ? state : resolves && !warning ? 'resolution' : 'candidate',
-        ...(warning ? { caution: warning } : {}),
+        ...(warning
+          ? { caution: warning }
+          : entry.line.unsourced
+            ? { caution: 'Owner statement without an external citation.' }
+            : {}),
       });
     }
-    // Keep the original for comparison with later answers, even if one replaced
-    // it. Never present an expired or replaced prompt as still open.
-    if (!positions.size && standing(source) !== 'current') continue;
+    // A resolution can replace the original and then be withdrawn. Keep both
+    // for review without claiming the withdrawal reopened the original.
+    const current = standing(source) === 'current';
+    if (!evidence.length && !current) continue;
     let status: Followup['status'] = 'open';
     if (positions.size > 1) status = 'conflict';
     else if (evidence.some((e) => e.role === 'resolution')) status = 'resolution';
     else if (positions.size) status = 'candidate';
+    else if (!current || evidence.some((e) => e.role === 'unchecked')) status = 'review';
     followups.push({
       original,
       kind: item.kind,

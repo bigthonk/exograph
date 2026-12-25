@@ -66,7 +66,7 @@ it('offers a cited answer for review and never acts on its own', async () => {
   );
   expect(links[1]).toHaveAttribute(
     'href',
-    `/inspect?vault=team%2Fharbor&note=decisions%2Fharbor-refunds.md&line=${ref.line}&as_of=2026-04-12`,
+    `/inspect?vault=team%2Fharbor&note=decisions%2Fharbor-refunds.md&line=${ref.line}&as_of=2026-04-01`,
   );
   await user.tab();
   await user.tab();
@@ -124,7 +124,7 @@ it('warns about missing citations and inferences even if marked as a resolution'
 });
 
 it('withholds a retracted answer only once its replacement is known and effective', async () => {
-  const { input, response, refunds } = await example();
+  const { input, prompt, response, refunds } = await example();
   const correction: ObsLine = {
     ...response,
     category: 'supersedes',
@@ -134,7 +134,8 @@ it('withholds a retracted answer only once its replacement is known and effectiv
   refunds.lines.push(correction);
   refunds.text.set(41, '- [supersedes] Withdrawn in error');
   response.superseded_by = [correction.loc];
-  response.valid = { from: '2026-04-01', to: '2026-04-01' };
+  correction.valid = { from: '2026-04-05' };
+  response.valid = { from: '2026-04-01', to: '2026-04-05' };
   // The server has already supplied an end derived from the backdated retraction.
   const before = buildFollowups(input);
   expect(before[0]?.status).toBe('resolution');
@@ -143,6 +144,20 @@ it('withholds a retracted answer only once its replacement is known and effectiv
     status: 'open',
     evidence: [{ role: 'withdrawn' }],
   });
+  prompt.superseded_by = [response.loc];
+  expect(buildFollowups({ ...input, asOf: '2026-04-15' })[0]).toMatchObject({
+    status: 'review',
+    evidence: [{ role: 'withdrawn' }],
+  });
+  render(
+    <MemoryRouter>
+      <Followups {...input} onReview={vi.fn()} onDismiss={vi.fn()} onResume={vi.fn()} />
+    </MemoryRouter>,
+  );
+  await userEvent.setup().click(screen.getByText('Revisit unfinished work'));
+  expect(screen.getByRole('link', { name: /harbor-refunds/ }).getAttribute('href')).toContain(
+    'as_of=2026-04-01',
+  );
   correction.valid = { from: '2026-05-01' };
   expect(buildFollowups({ ...input, asOf: '2026-04-15' })[0]?.status).toBe('resolution');
   correction.written = '2027';
@@ -151,9 +166,70 @@ it('withholds a retracted answer only once its replacement is known and effectiv
   ]);
   refunds.lines.pop();
   expect(buildFollowups(input)[0]).toMatchObject({
-    status: 'open',
+    status: 'review',
     evidence: [{ role: 'unchecked' }],
   });
+});
+
+it('uses an exact stamp even when the observation is dated only to a year or month', async () => {
+  const { input, prompt, response } = await example();
+  prompt.date = '2026';
+  response.date = '2026-04';
+  expect(buildFollowups(input)[0]?.status).toBe('resolution');
+  response.date = '2026-05';
+  expect(buildFollowups(input)[0]?.status).toBe('open');
+});
+
+it('shows conflicting positions, drift and an explicit owner statement without choosing a winner', async () => {
+  const { input, response, refunds } = await example();
+  response.anchors = [
+    {
+      anchor: 'code://example.test/demo/refunds@abcdef0',
+      basis: 'blob',
+      drift: 'changed',
+      line: 40,
+    },
+  ];
+  const alternative = { ...ref, line: 'f12345678901' };
+  refunds.lines.push({
+    ...response,
+    loc: { ...response.loc, line_id: alternative.line, lines: [41, 41] },
+    anchors: [],
+    sources: [],
+    unsourced: 'the April call',
+  });
+  refunds.text.set(41, '- [decision] The manager signs instead.');
+  const work = [
+    {
+      original,
+      kind: 'question' as const,
+      answers: [answer, { ref: alternative, position: 'manager', resolves: true as const }],
+    },
+  ];
+  const view = (items: FollowupInput['work']) => (
+    <MemoryRouter>
+      <Followups
+        {...input}
+        work={items}
+        project={{
+          ...input.project,
+          gaps: [{ kind: 'queue', queue: 'drift', read: 0, total: null }],
+        }}
+        onReview={vi.fn()}
+        onDismiss={vi.fn()}
+        onResume={vi.fn()}
+      />
+    </MemoryRouter>
+  );
+  const { rerender } = render(view(work));
+  await userEvent.setup().click(screen.getByText('Revisit unfinished work'));
+  expect(screen.getByText('Conflicting answers')).toBeVisible();
+  expect(screen.getByText('Check the cited code.')).toBeVisible();
+  expect(screen.getByText(/Owner statement/)).toBeVisible();
+  expect(screen.getAllByRole('link')).toHaveLength(3);
+  expect(screen.queryByText('Explicit resolution')).toBeNull();
+  rerender(view([]));
+  expect(screen.queryByText('Revisit unfinished work')).toBeNull();
 });
 
 it('excludes expired, future, same-day and imprecisely dated answers', async () => {
@@ -201,7 +277,8 @@ it('drops stale references immediately when access, scope or day changes', async
   await user.click(screen.getByRole('button', { name: 'Review' }));
   expect(JSON.stringify(onReview.mock.calls)).not.toContain(REFUNDS);
   expect(screen.getAllByRole('link')).toHaveLength(1);
-  rerender(view({ ...input, project: { ...input.project, notes: [refunds] } }));
+  rerender(view({ ...input, project: { ...project, notes: [refunds] } }));
+  expect(screen.queryByText('Revisit unfinished work')).toBeNull();
   expect(screen.queryByText(question)).toBeNull();
   expect(screen.queryByText(reply)).toBeNull();
   for (const scope of [

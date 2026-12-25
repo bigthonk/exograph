@@ -18,6 +18,7 @@ const KIND = {
 };
 
 const LABEL = {
+  review: 'Needs review',
   open: 'Still open',
   candidate: 'Candidate answer',
   resolution: 'Explicit resolution',
@@ -25,7 +26,9 @@ const LABEL = {
 };
 
 const REASON = {
-  open: 'No new answer is visible in this reading.',
+  review:
+    'The answer ended or its replacement could not be checked. Review the original and its evidence.',
+  open: 'No current answer is visible in this reading.',
   candidate: 'Later observations may answer this. Check the evidence before deciding.',
   resolution: 'A later statement explicitly resolves this item.',
   conflict: 'The later answers disagree. Review both sides before choosing.',
@@ -48,7 +51,12 @@ function Source({ line, asOf }: { line: Followup['original']; asOf: string }) {
       <span>{line.from ? `Effective from ${line.from}` : 'Effective date unknown'}</span>
       <Link
         className={`${LINK} break-all`}
-        to={inspectHref({ vault: line.vault, note: line.note, line: line.line, as_of: asOf })}
+        to={inspectHref({
+          vault: line.vault,
+          note: line.note,
+          line: line.line,
+          as_of: line.from ?? asOf,
+        })}
       >
         Inspect {line.note} #{line.line}
       </Link>
@@ -64,7 +72,7 @@ function Answer({ answer, asOf }: { answer: Evidence; asOf: string }) {
       </p>
       <LineText text={answer.words} />
       {answer.caution ? <p className="text-sm text-warning">{answer.caution}</p> : null}
-      <Source line={answer} asOf={answer.role === 'withdrawn' ? (answer.from ?? asOf) : asOf} />
+      <Source line={answer} asOf={asOf} />
     </li>
   );
 }
@@ -87,7 +95,7 @@ function Card({
       <h3 id={heading}>
         <LineText text={item.original.words} />
       </h3>
-      <Source line={item.original} asOf={item.original.from ?? item.asOf} />
+      <Source line={item.original} asOf={item.asOf} />
       <p>{REASON[item.status]}</p>
       {item.evidence.length > 0 ? (
         <ol className="flex flex-col gap-3">
@@ -110,7 +118,11 @@ function Card({
 export function Followups({ project, asOf, work, onReview, onDismiss, onResume }: FollowupsProps) {
   const [open, setOpen] = useState(false);
   const items = buildFollowups({ project, asOf, work });
-  if (!items.length && !project.gaps.length) return null;
+  if (!items.length) return null;
+  const incomplete = project.gaps.some(
+    (gap) =>
+      gap.kind !== 'queue' && (gap.kind !== 'cut' || gap.what === 'note' || gap.what === 'listing'),
+  );
   return (
     <div>
       <Button aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -121,7 +133,7 @@ export function Followups({ project, asOf, work, onReview, onDismiss, onResume }
           <p className="text-sm text-fg-muted">
             Through {asOf}. Reviewing or dismissing a suggestion leaves the original unchanged.
           </p>
-          {project.gaps.length ? (
+          {incomplete ? (
             <p className="text-sm text-fg">Incomplete reading. Other evidence may be missing.</p>
           ) : null}
           {items.map((item) => (
