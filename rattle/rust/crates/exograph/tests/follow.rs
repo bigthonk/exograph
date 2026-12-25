@@ -990,6 +990,67 @@ impl Hosted {
     }
 }
 
+#[test]
+fn an_open_session_follows_team_membership_on_the_next_call() {
+    let f = Fixture::new("membership");
+    let member = HEAD.replace("[people.alex]", "[people.alex]\nteams = [\"platform\"]");
+    f.write_config(&member);
+    let server = Hosted::start(&f);
+    let client = server.open();
+    let call = |tool: &str, args: &str| server.call(&client, tool, args).unwrap();
+    let append = r#"{"vault":"team/platform","note":"rota.md","title":"Rota",
+        "observations":[{"category":"fact","text":"Handoff is Monday",
+        "provenance":"stated","unsourced":"the test"}]}"#;
+    let read = r#"{"vault":"team/platform","note":"rota.md"}"#;
+    let search = r#"{"query":"Handoff","scope":["notes"]}"#;
+    let written = call("note_append", append);
+    assert_eq!(at(&written, "/isError"), &Value::Bool(false), "{written:?}");
+    assert!(f.root().join("vaults/team/platform/rota.md").is_file());
+    assert_eq!(
+        at(&call("search", search), "/structuredContent/hits")
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    f.write_config(HEAD);
+    assert_eq!(
+        string(&call("read", read), "/structuredContent/error/code"),
+        "not_found"
+    );
+    assert_eq!(
+        at(&call("search", search), "/structuredContent/hits"),
+        &Value::Array(vec![])
+    );
+    let other = append
+        .replace("rota.md", "other.md")
+        .replace("Rota", "Other");
+    let denied = call("note_append", &other);
+    assert_eq!(string(&denied, "/structuredContent/error/code"), "refused");
+    assert!(!f.root().join("vaults/team/platform/other.md").exists());
+    assert_eq!(
+        at(
+            &call("status", "{}"),
+            "/structuredContent/server/write_vaults"
+        ),
+        &parse(r#"["person/alex","org"]"#)
+    );
+
+    f.write_config(&member);
+    let restored = call("read", read);
+    assert_eq!(at(&restored, "/isError"), &Value::Bool(false));
+    assert!(string(&restored, "/structuredContent/text").contains("Handoff is Monday"));
+
+    // The write log still belongs to the same session. The refusal spent no number.
+    let first = string(&written, "/structuredContent/write_id");
+    let session = first.strip_suffix(".1").unwrap();
+    assert_eq!(
+        string(&call("note_append", &other), "/structuredContent/write_id"),
+        format!("{session}.2")
+    );
+}
+
 /// A session that was open before `exograph.toml` changed serves the new `[[repo]]`
 /// list, as one opened later does. While the file is bad no caller can be checked, so
 /// requests are refused.

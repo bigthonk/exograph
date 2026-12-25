@@ -404,8 +404,8 @@ mod tests {
             NoTools,
             StderrLog,
         );
-        assert!(host.org().is_err());
-        let mut tools = host.open();
+        assert!(host.config().is_err());
+        let mut tools = host.open(started_with);
         let writes = &host.api.calls.writes;
         let reply = tools.with_http_admission("note_append", &AtomicBool::new(false), |_| {
             assert_eq!(*lock(&writes.used), 1);

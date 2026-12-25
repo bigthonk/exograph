@@ -316,6 +316,23 @@ pub fn served(answer: Value) -> ToolResult
     }
 }
 
+impl<S: ToolSet> exo_mcp_rt::http::HostedTools for SessionTools<S> {
+    #[unconfined]
+    fn refresh_access(&mut self, mut config: Config) {
+        if let Ok((current, _)) = &mut self.open {
+            // Org has no Clone. Keep the checked people, agents and org together
+            // and carry over the session settings and the list managed by Follow.
+            config.principal = current.principal.clone();
+            config.max_text_bytes = current.max_text_bytes;
+            config.poll_seconds = current.poll_seconds;
+            config.commit_seconds = current.commit_seconds;
+            config.legacy = current.legacy.clone();
+            config.repos = current.repos.clone();
+            *current = Arc::new(config);
+        }
+    }
+}
+
 impl<S: ToolSet> Tools for SessionTools<S> {
     #[unconfined]
     fn catalog(&self) -> &Catalog {

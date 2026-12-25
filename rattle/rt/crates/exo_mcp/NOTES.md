@@ -4,9 +4,9 @@ Native Rattle port of `rattle/rust/crates/exo_mcp` (issue #10). The Bazel target
 crate name are `exo_mcp_rt` (`//rt/crates/exo_mcp:exo_mcp_rt`), so the differential
 tests can link the Rust-dialect twin `//rust/crates/exo_mcp` beside it.
 
-The twin depends on `//rust/crates/exo_json`, `exo_http`, `exo_regex` and
-`exo_access`. This crate depends only on their native rewrites `exo_json_rt`,
-`exo_http_rt`, `exo_regex_rt` and `exo_access_rt`. The crate root is plain and
+The twin depends on `//rust/crates/exo_json`, `exo_http`, `exo_regex`, `exo_config`
+and `exo_access`. This crate depends only on their native rewrites `exo_json_rt`,
+`exo_http_rt`, `exo_regex_rt`, `exo_config_rt` and `exo_access_rt`. The crate root is plain and
 `#![total]`: a function is total unless it says `#[partial]`, and does no IO unless it
 says `#[unconfined]`. The differential tests depend on `//rust/crates/exo_mcp`,
 `exo_json`, `exo_http` and `exo_access` (`exo_regex` comes in through `exo_mcp`). It

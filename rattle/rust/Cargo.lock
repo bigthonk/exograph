@@ -146,6 +146,7 @@ name = "exo_mcp"
 version = "0.1.0"
 dependencies = [
  "exo_access",
+ "exo_config",
  "exo_http",
  "exo_json",
  "exo_regex",

@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use exo_access::{Chain, CredentialStore, MemStore, Org, OrgBuilder, RandomSource, credential};
+use exo_access::{Chain, CredentialStore, MemStore, RandomSource, credential};
+use exo_config::Config;
 use exo_http::{Admission, Body, EventStream, Handler, Limits, Next};
 use exo_json::Value;
 
@@ -64,18 +65,18 @@ pub struct TestHost {
     pub gate: super::CallGate,
 }
 
-fn org(with_helper: bool) -> Org {
-    let mut builder = OrgBuilder::new();
-    builder.person("alex", &[]).unwrap();
-    builder
-        .agent("claude-code", Some("person:alex"), &[], None)
-        .unwrap();
+fn config(with_helper: bool) -> Config {
+    let mut text = String::from(
+        "schema = 2\norganisation = \"acme\"\n[people.alex]\n[agents.claude-code]\nowner = \"person:alex\"\n",
+    );
     if with_helper {
-        builder
-            .agent("helper", Some("person:alex"), &[], None)
-            .unwrap();
+        text.push_str("[agents.helper]\nowner = \"person:alex\"\n");
     }
-    builder.finish().unwrap()
+    Config::parse(&text).unwrap()
+}
+
+impl crate::http::HostedTools for Stub {
+    fn refresh_access(&mut self, _config: &Config) {}
 }
 
 impl Host for TestHost {
@@ -92,14 +93,14 @@ impl Host for TestHost {
     fn random(&self) -> Counter {
         Counter(self.random.clone())
     }
-    fn org(&self) -> Result<Org, String> {
+    fn config(&self) -> Result<Config, String> {
         if self.readable.load(Ordering::SeqCst) {
-            Ok(org(self.with_helper.load(Ordering::SeqCst)))
+            Ok(config(self.with_helper.load(Ordering::SeqCst)))
         } else {
             Err("exograph.toml: line 3: nonsense".to_string())
         }
     }
-    fn open(&self) -> Stub {
+    fn open(&self, _config: Config) -> Stub {
         let mut tools = stub();
         tools.gate = self.gate.clone();
         tools
@@ -119,7 +120,7 @@ fn issue(host: &TestHost, chain: &str) -> (String, String) {
     let issued = credential::issue(
         &mut host.store(),
         &mut host.random(),
-        &org(true),
+        &config(true).org,
         Chain::parse(chain).unwrap(),
         None,
         host.now(),

@@ -462,9 +462,11 @@ the tools crate", has the account): one `Follow` per server, shared by its sessi
 and, through `ToolSource::start_serving`, by the source's indexer. `SessionTools::run`
 asks it before each call and hands the set the list in force and, over stdio, why the
 file on disk is not (`SessionInfo::config_error`, which `status` shows as
-`server.config_error`). Only the list follows: a stdio session has the rest of its
-config from the start of the server, and a session of an HTTP server from the file as
-it was when the session was opened (`CliHost::open`), as in the twin.
+`server.config_error`). A stdio session keeps the rest of its starting config.
+Over HTTP, `CliHost::open` takes the config that admitted the opening request.
+At each later call, `refresh_access` takes the people, agents and organisation
+from that request's credential check (#744). It moves them together because
+`Org` has no `Clone`. The session keeps its other settings and the same tool set.
 
 What changes and what a reason says is total: `changes` (which ids a new list adds,
 changes or drops), `one_line` (the first line of a reason and what follows it, without

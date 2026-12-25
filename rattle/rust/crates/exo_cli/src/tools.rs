@@ -417,6 +417,16 @@ impl<S: ToolSet> SessionTools<S> {
     }
 }
 
+impl<S: ToolSet> exo_mcp::http::HostedTools for SessionTools<S> {
+    fn refresh_access(&mut self, config: &Config) {
+        if let Ok((current, _)) = &mut self.open {
+            current.people = config.people.clone();
+            current.agents = config.agents.clone();
+            current.org = config.org.clone();
+        }
+    }
+}
+
 impl<S: ToolSet> Tools for SessionTools<S> {
     fn with_http_admission(
         &mut self,

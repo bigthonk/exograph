@@ -12,6 +12,7 @@ exo_json.workspace = true
 exo_http.workspace = true
 exo_regex.workspace = true
 exo_access.workspace = true
+exo_config.workspace = true
 
 [lints]
 workspace = true
