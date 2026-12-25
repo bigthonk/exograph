@@ -452,7 +452,7 @@ class Film {
       },
       { url: `data:image/jpeg;base64,${shot.toString('base64')}`, ...around },
     );
-    const picture = await this.stage.screenshot(type === 'png' ? { type } : { type, quality: 95 });
+    const picture = await this.stage.screenshot(type === 'png' ? { type } : { type, quality: 100 });
     this.composed = { shot, same, type, picture };
     return picture;
   }
@@ -610,8 +610,10 @@ function encoder(ffmpeg, bundled, fps, file) {
     ? '-c:v libvpx-vp9 -deadline good -cpu-used 4 -row-mt 1 -crf 24 -b:v 0'
     : '-c:v libx264 -preset medium -crf 18 -movflags +faststart';
   // The pictures are JPEG, with their own range and matrix. Players expect those of video.
+  // Without the flags the conversion rounds white to a pale green.
   const colors =
-    '-vf scale=in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709 -pix_fmt yuv420p ' +
+    '-vf scale=in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709' +
+    ':flags=accurate_rnd+full_chroma_int+full_chroma_inp -pix_fmt yuv420p ' +
     '-color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709';
   const args =
     `-v error -y -f image2pipe -c:v mjpeg -framerate ${fps} -i pipe:0 ` +
