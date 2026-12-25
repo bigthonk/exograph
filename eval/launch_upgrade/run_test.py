@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Holds the drill's own checks against damage. No binary, no network, a second or two.
+
+    python3 eval/launch_upgrade/run_test.py
+
+With the archives, `--release`, `--name` and `--original` as for run.py also plant faults in a
+real upgrade: each phase must then fail, and for the reason given.
+"""
+import argparse
+import copy
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from concurrent.futures import ProcessPoolExecutor
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import clients  # noqa: E402
+import home as made  # noqa: E402
+import run  # noqa: E402
+
+NOTE = "---\ntitle: Ferry\n---\n# Ferry\n\n## Observations\n\n- [fact] one\n- [fact] two\n\n## Relations\n\n- needs [[Plan]]\n"
+PATH = "person/alice/ferry.md"
+WRITTEN = {"vault": "person/alice", "note": "ferry.md", "text": ["- [fact] three"]}
+
+
+class Notes(unittest.TestCase):
+    """changed_notes: lost, doubled, moved and invented lines."""
+
+    def found(self, text, receipts=()):
+        return clients.changed_notes({PATH: NOTE}, {PATH: text}, receipts)
+
+    def test_nothing(self):
+        self.assertEqual(self.found(NOTE), [])
+        self.assertEqual(self.found(NOTE.replace("two\n", "two\n- [fact] three\n"), [WRITTEN]), [])
+
+    def test_a_new_note(self):
+        new = {PATH: NOTE, "org/new.md": "# New\n\n- [fact] three\n"}
+        self.assertEqual(clients.changed_notes({PATH: NOTE}, new, [dict(WRITTEN, vault="org", note="new.md")]), [])
+        self.assertIn("a note nobody wrote", clients.changed_notes({PATH: NOTE}, new)[0])
+
+    def test_damage(self):
+        for text, receipts, words in [
+                (NOTE.replace("- [fact] two\n", ""), [], ["line lost: - [fact] two"]),
+                (NOTE.replace("two\n", "two\n- [fact] two\n"), [], ["line doubled: - [fact] two"]),
+                (NOTE.replace("two\n", "two\n- [fact] three\n"), [], ["line nobody wrote: - [fact] three"]),
+                (NOTE, [WRITTEN], ["line lost: - [fact] three"]),
+                (NOTE.replace("two\n", "two\n- [fact] three\n- [fact] three\n"), [WRITTEN], ["line doubled: - [fact] three"]),
+                (NOTE.replace("two\n", "two\n- [fact] three\n"), [WRITTEN, WRITTEN], ["line lost: - [fact] three"]),
+                (NOTE.replace("- [fact] one\n- [fact] two", "- [fact] two\n- [fact] one"), [], ["lines out of order"]),
+                (NOTE.replace("title: Ferry\n", ""), [], ["text around the lines changed"]),
+                (NOTE.replace("# Ferry\n", "# Ferry\n\nMore.\n"), [], ["text around the lines changed"]),
+                (NOTE.replace("one", "one!"), [], ["line lost: - [fact] one", "line nobody wrote: - [fact] one!"])]:
+            with self.subTest(words):
+                self.assertEqual([x.partition(": ")[2] or x for x in self.found(text, receipts)], words)
+        self.assertEqual(clients.changed_notes({PATH: NOTE}, {}), [PATH + ": note lost"])
+
+
+class Home(unittest.TestCase):
+    """A home of plain files, with the stubs, and no exograph."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="launch-upgrade-test-")
+        self.addCleanup(tmp.cleanup)
+        base = pathlib.Path(tmp.name).resolve()
+        release = made.install.Release(base / "release", "v9.9.9", "9.9.9")
+        release.files.mkdir(parents=True)
+        (release.files / "install.sh").write_text("echo local copy\n")
+        self.home = made.Home(base / "m", {"latest": release})
+        made.write_clients(self.home)
+
+    def run_(self, *args):
+        return subprocess.run(args, env=self.home.env, cwd=self.home.home, capture_output=True, text=True)
+
+    def register(self, command="/x/exograph"):
+        for args in (["claude", "mcp", "add", "--scope", "user", "exograph", "--", command, "serve"],
+                     ["codex", "mcp", "add", "exograph", "--", command, "serve"]):
+            self.assertEqual(self.run_(*args).returncode, 0 if args[0] == "codex" or not self.had else 1)
+        paths = clients.files(self.home.home)
+        for client in ("claude-desktop", "cursor"):
+            doc = json.loads(paths[client].read_text())
+            doc["mcpServers"]["exograph"] = {"command": command, "args": ["serve"]}
+            paths[client].write_text(json.dumps(doc))
+
+    had = False
+
+    def test_stubs(self):
+        """The manners of the real programs that `init` depends on."""
+        self.assertEqual(self.run_("codex", "mcp", "get", "exograph", "--json").returncode, 1)
+        self.register("/a/exograph")
+        made.customise(self.home)
+        got = json.loads(self.run_("codex", "mcp", "get", "exograph", "--json").stdout)
+        self.assertEqual((got["transport"]["command"], got["transport"]["env"], got["startup_timeout_sec"]),
+                         ("/a/exograph", {"TZ": "UTC"}, 40))
+        self.assertEqual(clients.launch(self.home.home, "codex"), (["/a/exograph", "serve"], {"TZ": "UTC"}))
+        again = self.run_("claude", "mcp", "add", "--scope", "user", "exograph", "--", "/b/exograph")
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("already exists", again.stderr)
+        self.assertEqual(clients.launch(self.home.home, "claude-code")[0][0], "/a/exograph")
+        before = clients.registrations(self.home.home)
+        self.run_("codex", "mcp", "add", "exograph", "--", "/b/exograph", "serve")
+        self.assertEqual(clients.changed_clients(before, clients.registrations(self.home.home)),
+                         ["codex: registration overwritten"])
+        self.assertNotIn("TZ", clients.files(self.home.home)["codex"].read_text())
+
+    def test_registrations(self):
+        """changed_clients: each client's entry overwritten, lost or added, and its other settings."""
+        empty = clients.registrations(self.home.home)
+        self.assertEqual([r["server"] for r in empty.values()], [None] * 4)
+        self.register()
+        full = clients.registrations(self.home.home)
+        self.assertEqual(clients.changed_clients(empty, full, may_add=clients.NAMES), [])
+        self.assertEqual(clients.changed_clients(empty, full), [c + ": registered, which it was not" for c in clients.NAMES])
+        self.assertEqual(clients.changed_clients(full, empty), [c + ": registration lost" for c in clients.NAMES])
+        for client in clients.NAMES:
+            other = copy.deepcopy(full)
+            other[client]["server"] = "another"
+            self.assertEqual(clients.changed_clients(full, other, may_add=clients.NAMES), [client + ": registration overwritten"])
+            other = copy.deepcopy(full)
+            other[client]["rest"] = "another"
+            self.assertEqual(clients.changed_clients(full, other), [client + ": other settings changed"])
+
+    def test_other_settings_in_the_files(self):
+        self.register()
+        full = clients.registrations(self.home.home)
+        for client, path in clients.files(self.home.home).items():
+            text = path.read_text()
+            path.write_text(text.replace("tides", "waves"))
+            self.assertEqual(clients.changed_clients(full, clients.registrations(self.home.home)),
+                             [client + ": other settings changed"])
+            path.unlink()
+            self.assertEqual(clients.changed_clients(full, clients.registrations(self.home.home)),
+                             [client + ": registration lost", client + ": other settings changed"])
+            path.write_text(text)
+
+    def test_a_key_written_twice_is_seen(self):
+        cursor = clients.files(self.home.home)["cursor"]
+        cursor.write_text('{"mcpServers": {"exograph": {"command": "a"}, "exograph": {"command": "b"}}}')
+        self.assertIsNone(clients.registrations(self.home.home)["cursor"]["server"])
+
+    def test_nothing_real_is_in_reach(self):
+        """No real client, exograph or network, and a home that is not this user's."""
+        self.assertTrue(str(self.home.home).startswith(str(pathlib.Path(tempfile.gettempdir()).resolve())))
+        for name in ("claude", "codex"):
+            self.assertEqual(shutil.which(name, path=self.home.env["PATH"]), str(self.home.stubs / name))
+        self.assertIsNone(shutil.which("exograph", path=self.home.env["PATH"]))
+        self.assertLessEqual(set(self.home.env), {"HOME", "PATH", "USER", "TMPDIR", "GIT_CONFIG_NOSYSTEM"})
+        refused = self.run_("curl", "-fsSL", "https://example.test/")
+        self.assertEqual(refused.returncode, 97, refused.stderr)
+        served = self.run_("curl", "-fsSL", "https://github.com/bigthonk/exograph/releases/latest/download/install.sh")
+        self.assertEqual(served.stdout, "echo local copy\n")
+
+    def test_tree(self):
+        """A changed byte, mode, link and name are each a difference."""
+        top = self.home.home / "t"
+        top.mkdir()
+        (top / "a").write_text("a")
+        (top / "l").symlink_to("a")
+        before = made.tree(top)
+        for act, undo, names in [
+                (lambda: (top / "a").write_text("b"), lambda: (top / "a").write_text("a"), ["a"]),
+                (lambda: (top / "a").chmod(0o600), lambda: (top / "a").chmod(int(before["a"][1], 8)), ["a"]),
+                (lambda: (top / "b").mkdir(), lambda: (top / "b").rmdir(), ["b"]),
+                (lambda: ((top / "l").unlink(), (top / "l").write_text("a")),
+                 lambda: ((top / "l").unlink(), (top / "l").symlink_to("a")), ["l"])]:
+            act()
+            self.assertEqual(made.differences(before, made.tree(top)), names)
+            undo()
+            self.assertEqual(made.differences(before, made.tree(top)), [])
+
+
+class Answers(unittest.TestCase):
+    def test_only_what_may_differ_is_left_out(self):
+        a = {"hits": [{"score": 1, "loc": {"lines": [1, 1]}}], "server": {"role": "reader", "chain": ["x"]}}
+        b = {"hits": [{"score": 2, "loc": {"lines": [1, 1]}}], "server": {"role": "indexer", "chain": ["x"]}}
+        self.assertEqual(run.same("equal", {"q": a}, {"q": b}), 1)
+        for change in (lambda x: x["server"].update(chain=["y"]), lambda x: x["hits"].append({}),
+                       lambda x: x["hits"][0]["loc"].update(lines=[2, 2]), lambda x: x.update(cut=True)):
+            c = copy.deepcopy(b)
+            change(c)
+            with self.assertRaises(AssertionError):
+                run.same("other", {"q": c}, {"q": a})
+        with self.assertRaises(AssertionError):
+            run.same("nothing", {}, {})
+
+
+class Recipe(unittest.TestCase):
+    text = run.RECIPE.read_text(encoding="utf-8")
+
+    def test_every_block_is_a_step(self):
+        run.blocks(self.text)
+        self.assertEqual(self.text.count("```"), 2 * 6, "a block that the drill does not run")
+        for damage in (("## 4. ", "## "), ("```sh settings", "```sh")):
+            with self.assertRaises(AssertionError):
+                run.blocks(self.text.replace(*damage))
+
+    def test_shell(self):
+        said = run.blocks(self.text)
+        for step in (1, 2, 3, 4, 5):
+            subprocess.run(["sh", "-n"], input=said["settings"] + said[step], text=True, check=True)
+
+
+# ---- whole candidates with a fault ----
+
+HEAD = """#!/bin/sh
+real=%s
+ferry="$HOME/exograph/vaults/person/alice/projects/ferry.md"
+new="$HOME/exograph/index/rattle-v1"
+"""
+# {what the candidate does wrong: (its code, the phases that run, words of the failure)}
+FAULTS = {
+    "loses a line when it first indexes":
+        ('[ "$1" != sync ] || { grep -v "ferry sails at nine" "$ferry" > "$ferry.x"; mv "$ferry.x" "$ferry"; }',
+         [], "step 3 ended with 1"),
+    "doubles a line when a client starts it":
+        ('[ "$1" != serve ] || grep -m1 "^- .fact" "$ferry" >> "$ferry"', [], "other answers"),
+    "touches a note's mode when a client starts it":
+        ('[ "$1" != serve ] || chmod 640 "$ferry"', [], "changed, and should not have: ['exograph/vaults/person/alice/projects/ferry.md'"),
+    "registers with Codex over what is there":
+        ('[ "$1" != init ] || codex mcp add exograph -- "$0" serve > /dev/null', [], "changed, and should not have: ['.codex/config.toml'"),
+    "takes the old index away":
+        ('[ "$1" != sync ] || rm -rf "$HOME/exograph/index/shards"', [], "changed, and should not have: ['exograph/index/shards"),
+    "does not get over an index that was stopped":
+        ('case "$1" in serve | sync) if [ -d "$new" ] && [ ! -e "$new/vault/stamp" ]; then exit 1; fi ;; esac',
+         ["stopped_index"], "the server closed its output"),
+    "acts as another agent":
+        ('if [ "$1" = serve ]; then exec "$real" serve --root "$3" --as agent:cursor --for person:alice; fi',
+         [], 'answer.author.actor is "agent:cursor"'),
+    "has no web UI":
+        ('if [ "$1" = ui ]; then exit 1; fi', ["pages"], "exograph ui gave no link"),
+}
+
+
+def faulty(base, good, code):
+    """The candidate's release with this program in place of its own."""
+    stem = good.archive[:-len(".tar.gz")]
+    with tarfile.open(good.files / good.archive) as t:
+        t.extractall(base)
+    real, program = base / "real", base / stem / "exograph"
+    program.rename(real)
+    program.write_text(HEAD % real + code + '\nexec "$real" "$@"\n')
+    program.chmod(0o755)
+    bad = made.install.Release(base / "release", good.name, good.version)
+    bad.files.mkdir(parents=True)
+    with tarfile.open(bad.files / bad.archive, "w:gz") as t:
+        t.add(base / stem, stem)
+    shutil.copy(good.files / "install.sh", bad.files)
+    (bad.files / "SHA256SUMS").write_text("%s  %s\n" % (made.digest(bad.files / bad.archive), bad.archive))
+    return bad
+
+
+def planted(args, base, code, phases):
+    old, good = run.releases(base, args)
+    bad = faulty(base / "bad", good, code)
+    return run.group(base / "0", old, bad, None, phases)
+
+
+def plant(args):
+    """Each fault must fail the drill for its own reason, and the same wrapper without one pass."""
+    wrong = 0
+    with tempfile.TemporaryDirectory(prefix="launch-upgrade-") as tmp, ProcessPoolExecutor(5) as pool:
+        base = pathlib.Path(tmp).resolve()
+        cases = {"(no fault)": (":", ["every_client", "pages"], None), **FAULTS}
+        running = {name: pool.submit(planted, args, base / str(n), code, phases)
+                   for n, (name, (code, phases, _)) in enumerate(cases.items())}
+        for name, (_, _, words) in cases.items():
+            got = running[name].result()
+            fine = not isinstance(got, str) if words is None else isinstance(got, str) and words in got.splitlines()[-1] + got
+            print("%-8s %s" % (("passed" if words is None else "caught") if fine else "MISSED", name))
+            if not fine:
+                wrong += 1
+                print(got)
+    return wrong
+
+
+if __name__ == "__main__":
+    done = unittest.main(argv=sys.argv[:1], exit=False).result
+    if len(sys.argv) > 1:
+        ap = argparse.ArgumentParser()
+        for name in ("--release", "--original"):
+            ap.add_argument(name, type=pathlib.Path, required=True)
+        ap.add_argument("--name", required=True)
+        sys.exit(not done.wasSuccessful() or plant(ap.parse_args()) > 0)
+    sys.exit(not done.wasSuccessful())
