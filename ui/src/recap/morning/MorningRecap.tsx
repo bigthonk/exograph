@@ -406,6 +406,7 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
           <Button
             onClick={() => {
               presses.current++;
+              setRefusedFor(null);
               setOpenedFor(null);
               watch.current?.focus();
             }}
@@ -489,7 +490,7 @@ function Failure({
   onRetry,
 }: {
   error: Error;
-  /** The server shortened what it said of the viewer: no recap can cover all their vaults. */
+  /** The server shortened what it said of the viewer. */
   cut: boolean;
   onRetry: () => void;
 }) {
@@ -503,7 +504,7 @@ function Failure({
         {error instanceof RangeError
           ? 'This browser’s clock is behind the last recap you marked as seen. Check the clock, then read again.'
           : cut
-            ? 'There are more vaults you can read than the server lists in one answer, so no recap can cover them all.'
+            ? 'The server shortened its answer on what you can read, so no recap can cover all of it.'
             : 'What you can read changed while the recap was read, so this reading was dropped.'}
       </p>
       <Button className="mt-2" onClick={onRetry}>

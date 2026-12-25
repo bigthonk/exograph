@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
+import type { Session } from '../../api/generated';
 import { SessionContext } from '../../app/session-context';
 import { MOTION_KEY } from '../../theme/initial';
 import { ThemeProvider } from '../../theme/theme';
@@ -368,12 +369,16 @@ describe('a recap that could not be read whole', () => {
     expect(screen.getAllByRole('article')).toHaveLength(3);
   });
 
-  it('says when the server shortened the list of vaults, and reads once it is whole', async () => {
+  it.each<[string, Session]>([
+    ['the list of vaults', { ...ALICE, vaults: { ...ALICE.vaults, cut: true } }],
+    ['the caller', { ...ALICE, caller: { ...ALICE.caller, cut: true } }],
+    ['the session', { ...ALICE, cut: true }],
+  ])('says when the server shortened %s, and reads once it is whole', async (_, cut) => {
     const memory = eveningMemory();
-    memory.viewer = { ...ALICE, vaults: { ...ALICE.vaults, cut: true } };
+    memory.viewer = cut;
     visit(memory);
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'more vaults you can read than the server lists in one answer',
+      'The server shortened its answer on what you can read',
     );
     memory.viewer = ALICE;
     await userEvent.click(button('Try again'));
@@ -460,6 +465,12 @@ describe('access that is taken away', () => {
     memory.session = session;
     await userEvent.click(watch);
     expect(await find('Pause')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // Skip takes the message of a refused replay away as well.
+    memory.session = () => Promise.reject(new ApiError(503, 'network', 'busy'));
+    await userEvent.click(button('Replay'));
+    expect(await screen.findByRole('alert')).toBeVisible();
+    await userEvent.click(button('Skip the replay'));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 

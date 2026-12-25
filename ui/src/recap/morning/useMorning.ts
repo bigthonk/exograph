@@ -32,8 +32,9 @@ export interface Morning {
   checkAccess: () => Promise<boolean>;
 }
 
-/** Whether the server shortened its answer: then its list of vaults is not all of them. */
-export const isCut = ({ cut, caller, vaults }: Session) => Boolean(cut ?? caller.cut ?? vaults.cut);
+/** Whether the server shortened its answer: then it does not say all the viewer may read. */
+export const isCut = ({ cut, caller, vaults }: Session) =>
+  [cut, caller.cut, vaults.cut].includes(true);
 
 const accessOf = (session: Session) =>
   JSON.stringify([viewerOf(session), session.vaults.read, isCut(session)]);
