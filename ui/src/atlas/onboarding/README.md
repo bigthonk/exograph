@@ -17,11 +17,15 @@ smaller host, with the real store and canvas.
 
 - **`Welcome` comes first** on a memory with nothing in it. **Open Atlas** leads to this panel.
   A link with a vault, Live or a date in it goes to the panel at once.
-- **The steps are for a new memory alone**: the server has counted no note, source, unreadable
-  file or repository (`bare` in `code/repositories.ts`). With any of those, or while the count
+- **The steps are for a new memory alone**: the server has counted no note, source or
+  unreadable file (`noteless` in `code/repositories.ts`). With any of those, or while the count
   is not known, the smaller box `NoNotes` stays, which leads to Search and leaves the
   repositories in reach. It also takes over when something is counted that stays off the map
   for 3 seconds, such as an imported source, unless the write of a first note was seen.
+- **With repositories** (`exograph init --repo .`, #809) there is no `Welcome`, and the panel is
+  there at once (`besideMap`). From 1,100 px on it stands beside the map, which is fitted to the
+  room that is left, so that the code can be explored from it. In a narrower window it lies at
+  the foot of the map, and the list of repositories stays in reach.
 - **The bars around the map give it their room** until the first note is on the map: the
   toolbar, the search field, the vault bar, the dates and the line under the heading, which
   have nothing to act on yet. So **Copy prompt** and the prompt are in sight without scrolling
@@ -30,9 +34,9 @@ smaller host, with the real store and canvas.
   its place. They also stay with Live firing on, which is turned off there, under a filter, on a past
   date and with a link to a note. Open code and any other memory have them as ever.
 - **Filters** have this panel on every memory, without the steps, and also when the map is
-  empty anyway. A **past date** has it on a memory with nothing in it.
-- **A live write** is a first note only in a memory that was seen with nothing in it. In any
-  other the panel never tells of one, nor is it selected.
+  empty anyway. A **past date** has it on a new memory.
+- **A live write** is a first note only in a memory that was seen as new. In any other the
+  panel never tells of one, nor is it selected.
 - **A failure** with no note on the map is told here and not in the page's banner. The banner
   stays for an index that cannot answer yet, which has the server's own words, and while code
   is open over the map, where this panel is out of sight.
