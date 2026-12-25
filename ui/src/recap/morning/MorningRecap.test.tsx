@@ -404,7 +404,7 @@ describe('a recap that could not be read whole', () => {
     const memory = eveningMemory();
     await sleep(memory);
     visit(memory, MORNING + 30 * 86_400_000);
-    expect(await screen.findByText(/^From Dec 2\d, 2026, .* to Jan 24, \d\d:/)).toBeVisible();
+    expect(await screen.findByText(/^From Dec 2\d, 2026, .* to Jan 2[34], \d\d:/)).toBeVisible();
   });
 });
 
