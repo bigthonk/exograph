@@ -1,0 +1,7 @@
+{"as": "person:nora", "paging": null, "responses": [
+{"args": {"as_of": "2026-04-01", "limit": 50, "query": "sail loft", "scope": ["notes"], "verbosity": "detailed"}, "body": {"hits": [], "more": false, "vaults": ["agent/scout", "org", "person/nora", "team/quay"]}, "ok": true, "tool": "search"},
+{"args": {"case_sensitive": true, "limit": 50, "mode": "regex", "query": "\u017f[Aa][Ii][Ll]", "scope": ["notes"], "verbosity": "detailed"}, "body": {"hits": [], "more": false, "vaults": ["agent/scout", "org", "person/nora", "team/quay"]}, "ok": true, "tool": "search"},
+{"args": {"limit": 50, "query": "sail loft", "scope": ["notes"], "verbosity": "detailed"}, "body": {"hits": [], "more": false, "vaults": ["agent/scout", "org", "person/nora", "team/quay"]}, "ok": true, "tool": "search"}
+], "uncut": [
+
+]}
