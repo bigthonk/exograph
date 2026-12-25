@@ -2,9 +2,10 @@
 
 Can a listener distinguish a resolved contradiction from a routine append, even when
 100 changes arrive together, without hearing the same change again on replay?
-This is the audio presentation of the settled case in
-[`eval/compare/orggen3.py`](../../../../eval/compare/orggen3.py) (`open-conflict`).
-The caller decides when a contradiction is resolved. A tool call alone cannot tell us.
+The related `open-conflict` question in
+[`eval/compare/orggen3.py`](../../../../eval/compare/orggen3.py) asks whether a
+claim is settled. A settled claim might never have had a contradiction.
+The caller must establish that a conflict was resolved before sending that cue.
 
 ## Try it
 

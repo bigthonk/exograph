@@ -72,6 +72,7 @@ export function createGraphSound(preferences: Partial<SoundPreferences> = {}) {
     settings.volume = clamp(settings.volume);
     if (master) master.gain.value = settings.volume * (settings.quiet ? 0.25 : 1);
     if (settings.muted || !settings.volume) stop();
+    else if (settings.quiet || !settings.layers) stopLayer?.();
   }
 
   /** Call synchronously from a button click, including keyboard activation. */

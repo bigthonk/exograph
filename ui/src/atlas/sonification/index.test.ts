@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createGraphSound, type GraphSoundKind } from './index';
 
-const click = { type: 'click', isTrusted: true, eventPhase: Event.AT_TARGET } as MouseEvent;
+function trustedClick(eventPhase: number) {
+  return { type: 'click', isTrusted: true, eventPhase } as MouseEvent;
+}
+const click = trustedClick(Event.AT_TARGET);
 
 function parameter() {
   return {
@@ -78,6 +81,7 @@ function flush() {
 it('drops events until a user activates the sound button, with no backlog', async () => {
   send();
   expect(await sound.unlock(new MouseEvent('click'))).toBe(false);
+  expect(await sound.unlock(trustedClick(Event.NONE))).toBe(false);
   expect(open).not.toHaveBeenCalled();
   expect(await sound.unlock(click)).toBe(true);
   flush();
@@ -89,6 +93,8 @@ it('drops events until a user activates the sound button, with no backlog', asyn
 
 it('gives the six cues distinct contours and fades each pluck back to silence', async () => {
   await sound.unlock(click);
+  const master = audio.lastGain;
+  expect(master.connect).toHaveBeenCalledWith(audio.destination);
   const contours = new Set<string>();
   for (const kind of [
     'note',
@@ -102,6 +108,8 @@ it('gives the six cues distinct contours and fades each pluck back to silence', 
     flush();
     const voice = audio.lastVoice;
     const envelope = audio.lastGain;
+    expect(voice.connect).toHaveBeenCalledWith(envelope);
+    expect(envelope.connect).toHaveBeenCalledWith(master);
     const start = audio.currentTime + 0.01;
     const end = envelope.gain.linearRampToValueAtTime.mock.calls[1]?.[1] ?? 0;
     expect(end - start).toBeGreaterThan(0.1);
@@ -250,6 +258,18 @@ it('does not revive after unmount during resume', async () => {
   expect(audio.createOscillator).not.toHaveBeenCalled();
 });
 
+it('stays locked when hidden during resume', async () => {
+  audio.state = 'suspended';
+  const unlocking = sound.unlock(click);
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  audio.state = 'running';
+  expect(await unlocking).toBe(false);
+  hidden.mockReturnValue(false);
+  send();
+  flush();
+  expect(audio.createOscillator).not.toHaveBeenCalled();
+});
+
 it('releases listeners, nodes and timers over repeated mounts', async () => {
   const add = vi.spyOn(document, 'addEventListener');
   const remove = vi.spyOn(document, 'removeEventListener');
@@ -319,6 +339,16 @@ it('makes a busy layer yield its slot to a resolution', async () => {
     587,
     audio.currentTime + 0.01,
   );
+});
+
+it.each([{ quiet: true }, { layers: false }])('cuts an active low layer at %o', async (change) => {
+  sound.configure({ layers: true });
+  await sound.unlock(click);
+  send('note', 4);
+  flush();
+  expect(audio.createOscillator).toHaveBeenCalledTimes(2);
+  sound.configure(change);
+  expect(audio.lastVoice.disconnect).toHaveBeenCalledOnce();
 });
 
 it('uses the replacement audio clock after a failed resume', async () => {
