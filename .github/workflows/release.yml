@@ -18,6 +18,9 @@ on:
       drill:
         description: "Only the upgrade drill, from this commit"
         required: false
+      control:
+        description: "Anything: the drill gets the candidate behind a wrapper that removes a packed-refs.lock left by a killed sync (#822)"
+        required: false
 
 permissions:
   contents: read
@@ -88,15 +91,42 @@ jobs:
         run: |
           gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n exograph-release -D dist
           gh release download v0.1.0 -R "$GITHUB_REPOSITORY" -D original
+      - name: The wrapper
+        run: |
+          cat > mend.py <<'END'
+          """mend.py EVALDIR DIST NAME OUT: the candidate behind a wrapper that removes a packed-refs.lock left by a killed sync."""
+          import pathlib, shutil, sys
+          evals, dist, name, out = map(pathlib.Path, sys.argv[1:])
+          sys.path.insert(0, str(evals / "launch_upgrade"))
+          import run_test
+          name = str(name)
+          good = run_test.made.install.Release(out / "good", name, name[1:].partition("-")[0])
+          good.files.mkdir(parents=True)
+          for f in (good.archive, "install.sh", "SHA256SUMS"):
+              shutil.copy(dist / f, good.files / f)
+          code = 'case "$1" in serve | sync) [ ! -d "$HOME/exograph/mirrors" ] || find -H "$HOME/exograph/mirrors" -name packed-refs.lock -exec rm -f {} + ;; esac'
+          print(run_test.faulty(out / "mended", good, code).files)
+          END
       - name: Drill
+        env:
+          CONTROL: ${{ inputs.control }}
+          MACHINE: ${{ matrix.machine }}
         run: |
           mkdir logs
           (sysctl -n machdep.cpu.brand_string hw.ncpu; sw_vers; shasum -a 256 dist/*x86_64-apple-darwin*) | tee logs/machine.txt
           name=$(basename dist/exograph-*-x86_64-apple-darwin.tar.gz -x86_64-apple-darwin.tar.gz)
+          name=${name#exograph-}
           bad=0
+          if [ -n "$CONTROL" ]; then
+            python3 mend.py source/eval dist "$name" "$PWD/mended"
+            [ "$MACHINE" != 1 ] || python3 source/eval/launch_upgrade/run_test.py --release dist --name "$name" --original original > logs/planted.log 2>&1 || bad=1
+            dist=mended/mended/release/download/$name
+          else
+            dist=dist
+          fi
           for n in 1 2 3 4 5; do
             start=$(date +%s)
-            python3 source/eval/launch_upgrade/run.py --release dist --name "${name#exograph-}" --original original > "logs/$n.log" 2>&1 && ended=0 || ended=$?
+            python3 source/eval/launch_upgrade/run.py --release "$dist" --name "$name" --original original > "logs/$n.log" 2>&1 && ended=0 || ended=$?
             echo "run $n: exit $ended, $(($(date +%s) - start)) s" | tee -a logs/summary.txt
             [ "$ended" = 0 ] || { bad=1; tail -5 "logs/$n.log"; }
           done
@@ -104,5 +134,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: drill-macos-15-intel-${{ matrix.machine }}
+          name: drill-macos-15-intel-${{ matrix.machine }}${{ inputs.control && '-control' || '' }}
           path: logs
