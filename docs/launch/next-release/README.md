@@ -90,8 +90,8 @@ The second column is the workflow run's. The [handoff check](../../../eval/relea
 has to pass on all four before a release, and so do the other checks of the
 [release review](../release-review/README.md), which so far has an older candidate. It also
 holds macOS Intel until [#819](https://github.com/bigthonk/exograph/issues/819) says why the
-upgrade drill failed there once. No Homebrew upgrade or downgrade was tried: those steps in the notes follow
-from the formula. There is no Windows build.
+upgrade drill failed there once. No Homebrew upgrade or downgrade was tried: those steps in the
+notes follow from the formula. There is no Windows build.
 
 ## Prerelease or release
 
@@ -102,7 +102,7 @@ from the formula. There is no Windows build.
 | Draft that the tag makes ([release.yml](../../../.github/workflows/release.yml)) | Marked as a prerelease | A full release |
 | Text for the draft | [prerelease-notes.md](prerelease-notes.md) | [release-notes.md](release-notes.md) |
 | README's install command, `releases/latest` | Still 0.1.0 | 0.2.0 |
-| How people get it ([install.sh](../../../install.sh)) | Only from the installer attached to it, which installs that version | The usual ways |
+| How people get it ([install.sh](../../../install.sh)) | Only by name: the installer attached to it installs that version | The usual ways |
 | Homebrew ([publish.yml](../../../.github/workflows/publish.yml)) | The formula is kept with the workflow run. The tap is not touched | Pushed to the tap |
 | crates.io | Nothing while `publish = false` | The same |
 
