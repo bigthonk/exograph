@@ -497,6 +497,22 @@ describe('a memory that was there before', () => {
     expect(document.body).not.toHaveTextContent(SEEDING);
   });
 
+  it('tells of a failure over open code, where the map and its panel are out of sight', async () => {
+    const memory = new LocalMemory();
+    memory.failure = new ApiError(0, 'network', 'The Exograph server could not be reached.');
+    const repo = STATUS.repos[0]?.repo ?? '';
+    open(`/atlas?repo=${encodeURIComponent(repo)}`, memory.graph, {
+      ...NOTHING,
+      totals: STATUS.totals,
+      repos: STATUS.repos,
+    });
+    const words = await screen.findByText(/The Exograph server could not be reached/);
+    const alert = words.closest<HTMLElement>('[role=alert]');
+    expect(alert).toBeVisible();
+    expect(within(alert as HTMLElement).getByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(panel()).toBeNull();
+  });
+
   it('keeps the focus when a retry finds only sources', async () => {
     const user = userEvent.setup();
     const memory = new LocalMemory();

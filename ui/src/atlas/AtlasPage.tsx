@@ -1315,10 +1315,11 @@ function LiveAtlas({
   // first: Try again on it is never offered while the store would still hold back.
   const vaultError = vaultErrors.map(([, v]) => v.error).reduce(longestWait, null);
   // With no note on the map, the panel over it tells of a failure, and no banner repeats it.
-  // An index that cannot answer yet keeps its banner, which has the server's own words.
+  // An index that cannot answer yet keeps its banner, which has the server's own words, and
+  // so does a failure while code is open in the map's place, panel and all.
   const unread = onMap ? null : longestWait(snapshot.error, vaultError);
   const notReady = unread?.code === 'not_indexed';
-  const failure = notReady ? null : unread;
+  const failure = notReady || code !== null ? null : unread;
   // The steps, and the way back from a past date, are for a memory with nothing in it. Any
   // other keeps its box on a past date too, with its sources and repositories.
   const notNew =
@@ -1327,7 +1328,8 @@ function LiveAtlas({
     unread === null &&
     readable.length > 0 &&
     (asOf === null ? !begun : !repositories.bare);
-  const onboarding = (overview !== null || failure !== null) && !notReady && !asking && !notNew;
+  const onboarding =
+    failure !== null || (overview !== null && unread === null && !asking && !notNew);
   const onFirstMemory = ({ vault, note }: FirstMemory) => {
     setWelcomed(false);
     if (note === undefined) return;
