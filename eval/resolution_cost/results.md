@@ -51,7 +51,7 @@ Bytes, measured. The final context is the sum of the three columns before it.
 
 ## What the compact projection saves
 
-Final context, in bytes. Both sides of each comparison gave the state and citations of the key.
+Final context, in bytes. Both sides of each comparison gave the state and citations of the key, but for one thing: raw, whole notes does not tell on whose behalf a line was written.
 
 | History | Against the shortest raw route | Against the current-answer JSON |
 | --- | --- | --- |
@@ -196,7 +196,7 @@ Each looks right on a settled history and gives one answer to a dispute.
 
 ## Timing
 
-Milliseconds, median (fastest to slowest) of 3 runs one after another on a shared Linux machine with 64 CPUs, Python 3.12.3. The total of a raw route runs from starting the server to its last answer. That of the other two is the whole command, with starting Python and the pipe. No model is in it, nor the 7 seconds that the client waits by default between its two passes (`--settle 0`).
+Milliseconds, median (fastest to slowest) of 3 runs one after another on a shared Linux machine with 64 CPUs, Python 3.12.3. The total of a raw route runs from starting the server to its last answer. That of the other two is the whole command, with starting Python and the pipe. Each run gave the model just what the checked run gave. The time in tool calls of these two is from another run of the client without the command. The calls of the command itself are not seen: if it had to ask again it would wait half a second first, which would show in the slowest time. No model is in any of this, nor the 7 seconds that the client waits by default between its two passes (`--settle 0`).
 
 | History | Route | Total | In tool calls |
 | --- | --- | --- | --- |

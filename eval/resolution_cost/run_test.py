@@ -360,6 +360,14 @@ class Answers(unittest.TestCase):
         key = histories.build("settled", 1)[1]
         good = answer_of(key)
         self.assertTrue(judged(key, {**good, "current": good["current"] * 2}))
+        ended = {**good["current"][0], "ended": {"how": "ended", "on": "2026-12-01"}}
+        self.assertTrue(judged(key, {**good, "previous": [ended]}))
+
+    def test_a_line_that_is_still_to_come_or_has_no_date_is_not_passed_over(self):
+        key = histories.build("settled", 1)[1]
+        other = {**answer_of(key)["current"][0], "id": "org:x.md#^000000000000"}
+        for name in ("upcoming", "undated"):
+            self.assertTrue(judged(key, {**answer_of(key), name: [other]}))
 
     def test_one_side_of_a_dispute_is_one_answer(self):
         key = histories.build("disputed", 10)[1]

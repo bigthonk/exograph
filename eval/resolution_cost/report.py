@@ -111,7 +111,8 @@ def render(result):
               [[label(c), r["route"], r["model"]["tool_calls"], *(number(b[k]) for k in (
                   "definitions", "calls", "results", "final_context"))] for c, r, b in each_route(result)]),
         "## What the compact projection saves",
-        "Final context, in bytes. Both sides of each comparison gave the state and citations of the key.",
+        "Final context, in bytes. Both sides of each comparison gave the state and citations of the key, "
+        "but for one thing: raw, whole notes does not tell on whose behalf a line was written.",
         table(["History", "Against the shortest raw route", "Against the current-answer JSON"],
               [[label(c), *("%s (%s)" % (number(saving(c, base, SHORT)), percent(
                   saving(c, base, SHORT), next(b["final_context"] for d, r, b in each_route(result)
@@ -147,8 +148,11 @@ def render(result):
         "## Timing",
         "Milliseconds, median (fastest to slowest) of %d runs one after another on a shared %s machine with %s "
         "CPUs, Python %s. The total of a raw route runs from starting the server to its last answer. That of "
-        "the other two is the whole command, with starting Python and the pipe. No model is in it, nor the "
-        "7 seconds that the client waits by default between its two passes (`--settle 0`)." % (
+        "the other two is the whole command, with starting Python and the pipe. Each run gave the "
+        "model just what the checked run gave. The time in tool calls of these two is from another run of the client "
+        "without the command. The calls of the command itself are not seen: if it had to ask again it would wait half "
+        "a second first, which would show in the slowest time. No model is in any of this, nor the 7 seconds that "
+        "the client waits by default between its two passes (`--settle 0`)." % (
             timing["samples"], timing["system"], timing["cpus"], timing["python"]),
         table(["History", "Route", "Total", "In tool calls"],
               [["%s, %d" % (t["shape"], t["revisions"]), t["route"], span(t["total"]), span(t["in_tool_calls"])]

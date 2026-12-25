@@ -255,9 +255,10 @@ def as_printed(binary, root, command):
 
 def timed(binary, root):
     """For each route: seconds to the answer, those inside tool calls, and, for the caller to check,
-    what the model was given and the digest of the calls that were timed. A raw route runs from the start of the server to its last answer. A
+    what the model was given and the digest of the calls inside which the time was taken. A raw route runs from the start of the server to its last answer. A
     local route is the whole command, with Python, its pipe and the server. Both make the same
-    tool calls, which are timed once, in this process."""
+    tool calls, which are timed once, in this process: what a command asks the server while it is
+    timed is not seen, only what it prints."""
     for route in RAW:
         start = time.perf_counter()
         with Session(binary, root, check=False) as session:

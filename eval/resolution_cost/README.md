@@ -39,7 +39,7 @@ line was written.
 
 - **The current-answer JSON is short only for a short history.** From 10 corrections on it costs
   more than reading the whole note, because it lists every line that ever held.
-- **A short form of it stays the same size** from 1 to 100 corrections. Only the leads of an
+- **A short form of it stays almost the same size** from 1 to 100 corrections. Only the leads of an
   unconfirmed history add to it.
 - **That moves work, it does not remove it.** For 100 corrections the client makes about 450 calls and the
   server returns 1.1 MB, for a result of less than 3 kB. The shortest raw route needs 7 to 9 calls. The command
@@ -135,10 +135,11 @@ turn pays for earlier results each time, so many calls cost more there than thes
 
 - [judge.py](judge.py), which sees only what the model was given, finds another day, state or reason than the key,
   takes a line that somebody only inferred for one that was stated, misses or mistakes the place, id, checksum, text,
-  dates, writer, endorsements or any source of a line, or finds that two answers do not fit together;
+  dates, writer, endorsements or any source of a line, finds one line in two lists, or finds that two answers do not fit together;
 - a step of the projection loses any of that;
 - the index is deleted and rebuilt, and the tool definitions, a call or an answer to one differs in a byte;
-- a timed run makes other calls than the checked one, or gives the model anything else;
+- a timed run gives the model anything else than the checked one, or its calls differ. Of a timed command only
+  what it prints is seen, not its calls;
 - the command prints anything else than what was counted;
 - the tool list or an answer is not what the contract says;
 - an answer names or shows anything of the private vault, or its own reader cannot find the line in it;

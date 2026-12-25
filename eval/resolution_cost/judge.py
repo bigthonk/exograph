@@ -180,11 +180,15 @@ def from_answer(text, claims_only=False):
     holds = [cite(x) for x in answer.get("current", [])]
     replaced = [cite(x) for x in answer.get("previous", []) if x["ended"]["how"] == "unconfirmed replacement"]
     unconfirmed = [cite(x) for x in answer.get("unconfirmed", [])]
+    ids = [x["id"] for name in ("current", "previous", "upcoming", "unconfirmed", "undated") for x in answer.get(name, [])]
+    problems = ["%s is listed more than once" % x for x in sorted(set(ids)) if ids.count(x) > 1]
+    # the histories have no such line, and one would leave the answer open
+    problems += ["%s is said to be %s" % (x["id"], name) for name in ("upcoming", "undated") for x in answer.get(name, [])]
     if claims_only:
         state, reason = {0: "unknown", 1: "current"}.get(len(holds), "disputed"), None
     else:
         state, reason = answer.get("state", "not given"), answer.get("reason")
-    return finding(answer.get("on"), state, reason, holds, replaced, unconfirmed)
+    return finding(answer.get("on"), state, reason, holds, replaced, unconfirmed, problems)
 
 
 def differences(key, found, without_chain=False):
@@ -201,6 +205,4 @@ def differences(key, found, without_chain=False):
         out += ["%s: %s line %d %s" % (name, x["note"], x["line"], what)
                 for what, lines in (("is missing or wrongly cited", lost), ("should not be there", extra))
                 for x in lines]
-        if not lost and not extra and len(found[name]) != len(wanted):
-            out.append("%s: a line is listed twice" % name)
     return out
