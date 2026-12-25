@@ -284,6 +284,19 @@ describe('what a line does', () => {
     expect([r.reinforced, r.complete]).toEqual([false, false]);
   });
 
+  it('says once that a line the claim cites leads nowhere', () => {
+    const r = of({
+      ...COPIED,
+      'pump.md': [{ ...CLAIM_LINE, src: ['sources/pump-log.md', 'x.md'] }],
+      'x.md': [says('f6', {})],
+    });
+    expect([r.gaps, r.complete]).toEqual([[], false]);
+    expect(r.reactions.find(({ at }) => at.note === 'x.md')).toMatchObject({
+      state: 'uncertain',
+      gaps: [{ reason: 'no-origin' }],
+    });
+  });
+
   it('lists a cited line that was taken out of its note', () => {
     const memory = {
       ...COPIED,
