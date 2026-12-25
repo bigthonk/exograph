@@ -119,7 +119,7 @@ def session(binary, run, q, model):
         raise
 
 
-def replay(binary, run):
+def replay(binary, run, responses=None):
     questions, model = dataset(2)
     events = {e["id"]: e for e in model["events"]}
     for q, old in zip(questions, archive()):
@@ -145,13 +145,75 @@ def replay(binary, run):
                     flags.append("0")
                 except ServerClosed:
                     raise
-                except RuntimeError:
+                except RuntimeError as error:
                     flags.append("1")
-                    text = ""
+                    text = str(error)
                 micros.append((time.monotonic_ns() - start) // 1000)
+                if responses is not None:
+                    responses.append(text)
         finally:
             system.close()
         yield [q["id"], "".join(flags), micros]
+
+
+def write_events(run):
+    """Each seed operation minted its own handle for the same event."""
+    rows = [line.split() for line in (run / "seed.log").read_text().splitlines() if line.startswith("x")]
+    events = {row[-1]: row[0] for row in rows}
+    require(len(events) == len(rows), "duplicate write handle")
+    return events
+
+
+def compare_response(tool, left, right, candidate, original):
+    def normalized(text, events):
+        result = json.loads(text)
+        for hit in result.get("hits", []):
+            line = hit.get("line") or {}
+            if line.get("write_id") is not None:
+                require(line["write_id"] in events, "unknown write handle")
+                line["write_id"] = events[line["write_id"]]
+        return json.dumps(result, sort_keys=True)
+
+    if tool == "search" and normalized(left, candidate) != normalized(right, original):
+        return "!"
+    if left == right:
+        return "="
+    return "w" if tool == "search" else "!"
+
+
+def compare(work, original_hash):
+    replies, events = {}, {}
+    for arm in BINS:
+        binary, run = verify(work, arm, original_hash=original_hash)
+        events[arm] = write_events(run)
+        replies[arm] = []
+        report = summarize(list(replay(binary, run, replies[arm])))
+        require(not report["differences"], f"{arm}: tool outcomes differ from archive")
+        require(len(replies[arm]) == report["calls"], f"{arm}: incomplete responses")
+    # Compare exactly the calls from the archive, excluding fresh handle lookups.
+    pairs = iter(zip(replies["candidate"], replies["original"]))
+    for row in archive():
+        marks = []
+        for call in row["calls"]:
+            tool = None if call["error"] else call["tool"]
+            marks.append(compare_response(tool, *next(pairs), events["candidate"], events["original"]))
+        yield [row["id"], "".join(marks)]
+
+
+def comparison_report(rows):
+    expected = archive()
+    require(len(rows) == len(expected), "incomplete comparison")
+    differences = []
+    for (qid, marks), row in zip(rows, expected):
+        require(qid == row["id"] and isinstance(marks, str) and len(marks) == len(row["calls"])
+                and set(marks) <= set("=w!"), "invalid comparison row")
+        for mark, call in zip(marks, row["calls"]):
+            require(mark != "w" or (call["tool"] == "search" and not call["error"]),
+                    f"{qid}: only successful searches can have normalized replies")
+        if "!" in marks:
+            differences.append(qid)
+    return dict(identical=sum(m.count("=") for _, m in rows),
+                normalized=sum(m.count("w") for _, m in rows), differences=differences)
 
 
 def summarize(rows):
@@ -171,10 +233,19 @@ def summarize(rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--replay", choices=BINS, help="write fresh measurements to stdout")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replay", choices=BINS, help="write fresh measurements to stdout")
+    mode.add_argument("--compare", action="store_true", help="compare fresh Set 2 tool responses")
     parser.add_argument("--work", type=Path, default=Path("target/571"))
     parser.add_argument("--original-sha256", default=HASHES["original"], help="local rebuild for free replay only")
     args = parser.parse_args()
+    if args.compare:
+        rows = list(compare(args.work.resolve(), args.original_sha256))
+        for row in rows:
+            print(json.dumps(row, separators=(",", ":")))
+        report = comparison_report(rows)
+        print(report, file=sys.stderr)
+        return int(bool(report["differences"]))
     if args.replay:
         work = args.work.resolve()
         binary, run = verify(work, args.replay, original_hash=args.original_sha256)
@@ -189,6 +260,9 @@ def main():
         report = summarize(rows)
         print(arm, report)
         require(not report["differences"], "tool outcomes differ from archive")
+    report = comparison_report([json.loads(line) for line in (DATA / "responses.jsonl").read_text().splitlines()])
+    print("responses", report)
+    require(not report["differences"], "tool responses differ between arms")
     return 0
 
 

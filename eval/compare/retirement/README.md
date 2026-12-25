@@ -1,7 +1,8 @@
 # Cargo retirement benchmark, 2026-12-24
 
 **Keep the original available.** The packaged build reproduced the archived
-tool success and error flags. We have no new agent answers, token totals or
+tool success and error flags. A [second replay](#response-comparison-2026-12-25)
+also compared the two binaries' responses. We have no new agent answers, token totals or
 paid cost measurements. The [199/199](../results/2026-12-18/README.md)
 belongs to the December 18 source build. [Issue #571](https://github.com/bigthonk/exograph/issues/571)
 remains open.
@@ -54,6 +55,36 @@ A startup race on refused chains sometimes broke the initialize pipe.
 Only an explicit refusal of the selected identity now becomes a status
 tool. An unrelated startup failure stops `retirement.py` and `trials.py`.
 The older `run.py` records a harness error and continues.
+
+## Response comparison, 2026-12-25
+
+The same two executables answered the 423 archived tool calls on fresh
+Set 2 stores. Both passed all 54 direct checks again. In
+[responses.jsonl](responses.jsonl) each question ID has one mark per call
+in archive order.
+
+| Mark | Calls | What matched |
+|---|---:|---|
+| `=` | 311 | Identical text returned by the adapter, including any error message |
+| `w` | 112 | Equal search JSON after mapping write IDs to seed events |
+| `!` | 0 | Responses differed |
+
+Each store gives a write its own handle. For successful searches we look up
+each `hits[].line.write_id` in that store's seed log and compare the event
+IDs, even when the handles look the same. We compare the rest of the JSON
+with object keys sorted, preserving array order. Other replies must match as
+text. We compare the full adapter output before the agent's length limit.
+The archive supplies the requests. It does not store the original tool
+output. This check cannot detect an error shared by both binaries or predict
+which tools an agent would choose today.
+
+The first Set 3 write failed on both binaries before a model was called.
+The seeder used the final roster to identify a person who had since left
+as an agent. This affected 800 of the 8,693 historical chains, including
+the plain workspace's Git trailers. The seeder now uses the full roster for
+identity kinds and still uses each day's membership for permissions.
+Move aside any partial Set 3 directories made with the old seeder, including
+their plain workspaces, before rebuilding.
 
 ## Recompute offline
 
@@ -160,6 +191,22 @@ for arm in candidate original; do
   clean_eval /usr/bin/time -f '%e' -o "$run/seed.time" python3 eval/rewrite/checked.py "$bin" "$C/seed2.py" "$run" "$W/corpus" --exograph "$bin" --v2 > "$run/seed.log"
   clean_eval python3 "$C/retirement.py" --replay "$arm" > "$W/$arm.jsonl"
 done
+clean_eval python3 "$C/retirement.py" --compare > "$W/responses.jsonl"
+```
+
+To prepare the two Set 3 stores and verify the indexed heads and session
+permissions for both sets without a key or model, run the paid runner's
+setup step on its own. This can take hours. The runner reuses complete
+stores and checks them again before the first request.
+
+```sh
+clean_eval env PYTHONPATH="$C" python3 -c '
+from pathlib import Path
+import trials
+for n in (2, 3):
+    trials.prepare(Path("target/571").resolve(), n)
+    print("Set", n, "verified", flush=True)
+'
 ```
 
 ## Paid step, pending owner approval

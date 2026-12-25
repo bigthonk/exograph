@@ -17,10 +17,51 @@ from test_system_openmemory import Adapter, Prerequisites, RealServer, Scoring, 
 from test_system_zep import ZepTest  # noqa: E402,F401
 import systems  # noqa: E402
 import retirement  # noqa: E402
+import seed2  # noqa: E402
 import trials  # noqa: E402
 
 
 class Retirement(unittest.TestCase):
+    def test_set3_historical_writers_keep_their_kind_after_departure(self):
+        _, model = retirement.dataset(3)
+        for event in model["events"]:
+            chain = event["chain"]
+            day = seed2.org_on(model, event["date"])
+            expected = [("person:" if name in day["org"]["people"] else "agent:") + name
+                        for name in chain]
+            # The plain workspace's Chain trailer and the server must agree.
+            self.assertEqual([seed2.ident(model, name) for name in chain], expected, event["id"])
+            argv = seed2.serve_argv("exo", "root", model, chain)
+            self.assertEqual(argv[7::2] + [argv[5]], expected, event["id"])
+
+    def test_compare_search_checks_evidence_and_seed_identity(self):
+        def hit(write, text="current"):
+            return json.dumps({"hits": [{"line": {"write_id": write}, "text": text}]})
+
+        a = {"one": "x001"}
+        b = {"two": "x001", "one": "x002"}
+        compare = retirement.compare_response
+        self.assertEqual(compare("search", hit("one"), hit("two"), a, b), "w")
+        self.assertEqual(compare("search", hit("one"), hit("one"), a, b), "!")
+        self.assertEqual(compare("search", hit("one"), hit("two", "stale"), a, b), "!")
+        self.assertEqual(compare("read", hit("one"), hit("two"), a, b), "!")
+        self.assertEqual(compare("read", "not_found", "refused", a, b), "!")
+        self.assertEqual(compare("read", "not_found", "not_found", a, b), "=")
+        with self.assertRaisesRegex(ValueError, "unknown write"):
+            compare("search", hit("one"), hit("other"), a, b)
+
+    def test_response_marks_cover_every_archived_call(self):
+        rows = [json.loads(line) for line in (retirement.DATA / "responses.jsonl").read_text().splitlines()]
+        report = retirement.comparison_report(rows)
+        self.assertEqual(report, {"identical": 311, "normalized": 112, "differences": []})
+        rows[0][1] = "!"
+        self.assertEqual(retirement.comparison_report(rows)["differences"], ["c1"])
+        rows[0][1] = "w"
+        with self.assertRaisesRegex(ValueError, "only successful searches"):
+            retirement.comparison_report(rows)
+        with self.assertRaisesRegex(ValueError, "incomplete comparison"):
+            retirement.comparison_report(rows[:-1])
+
     def test_replay_against_archive(self):
         for arm in retirement.BINS:
             path = retirement.DATA / (arm + ".jsonl")
