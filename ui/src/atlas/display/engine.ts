@@ -315,7 +315,7 @@ export class DisplayEngine {
   }
 
   /** Sound belongs to one private view: each starts quiet, and the illustration has none. */
-  toggleSound(event?: MouseEvent) {
+  toggleSound(event?: MouseEvent, onRefused?: () => void) {
     const { sound, session } = this;
     if (this.state.sound) {
       this.silence();
@@ -327,7 +327,9 @@ export class DisplayEngine {
     this.set({ sound: true });
     // Only this press: by the time it fails, sound may be off, or on again through another.
     const refused = () => {
-      if (this.sounding === press) this.silence();
+      if (this.sounding !== press) return;
+      this.silence();
+      onRefused?.();
     };
     try {
       void Promise.resolve(sound.start(event)).catch(refused);

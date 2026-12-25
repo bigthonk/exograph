@@ -90,7 +90,15 @@ try {
   }
   await settings.focus();
   await page.keyboard.press('Enter');
-  await page.getByLabel('Idle motion').check();
+  const motion = page.getByLabel('Idle motion');
+  await expect(motion).toBeFocused();
+  await page.keyboard.press('Control+k');
+  const commands = page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox');
+  await expect(commands).toBeFocused();
+  await commands.click({ trial: true });
+  await page.keyboard.press('Escape');
+  await expect(motion).toBeFocused();
+  await motion.check();
   await button('Done').click();
   await page.mouse.move(1, 1);
   const idle = page.getByTestId('atlas-ambient');

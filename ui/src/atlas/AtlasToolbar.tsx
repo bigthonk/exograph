@@ -77,7 +77,6 @@ const divider = <span aria-hidden="true" className="mx-1 h-5 w-px bg-line" />;
 
 function panKeys(onPan: MapMoves['onPan']) {
   return (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.contains(event.target as Node)) return;
     const pan = SHIFT_PAN[event.key];
     if (event.shiftKey && pan && !event.altKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();

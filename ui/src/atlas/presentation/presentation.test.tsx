@@ -134,10 +134,13 @@ it('rejects synthetic sound clicks on both surfaces', async () => {
   try {
     await user.click(button('Atlas sound'));
     expect(button('Atlas sound')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText(/Sound unavailable/)).toBeVisible();
     await user.click(button('Open display'));
     await user.click(button('Show my graph'));
     await user.click(button('Sound'));
     expect(button('Sound')).toHaveAttribute('aria-pressed', 'false');
+    const display = within(screen.getByRole('dialog', { name: 'Graph display' }));
+    expect(display.getByRole('status')).toHaveTextContent('Sound unavailable');
     expect(audio).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
@@ -161,6 +164,7 @@ it('uses one sound path across a burst, replay, a private view and teardown', as
   expect(play).not.toHaveBeenCalled();
   await user.click(button('Atlas sound'));
   expect(unlock).toHaveBeenCalledWith(expect.any(MouseEvent));
+  expect(button('Display and sound, Atlas sound on')).toBeVisible();
   await user.click(screen.getByLabelText('Quiet mode'));
   expect(configure).toHaveBeenCalledWith({ quiet: true });
   expect(screen.getByLabelText('Layer busy moments')).toBeDisabled();
@@ -265,4 +269,29 @@ it('drops a confirmed size ring when the project changes during a stream gap', a
   act(() => feed.onGap());
   await within(display).findByText('Illustration, not your graph', {}, { timeout: 3000 });
   expect(display).not.toHaveTextContent('50–199');
+});
+
+it('lets the command palette take focus over settings and returns to the same control', async () => {
+  const { user } = await open();
+  const settings = screen.getByRole('dialog', { name: 'Display and sound' });
+  const idle = within(settings).getByLabelText('Idle motion');
+  expect(idle).toHaveFocus();
+  await user.keyboard('{Control>}k{/Control}');
+  const palette = screen.getByRole('dialog', { name: 'Command palette' });
+  expect(within(palette).getByRole('combobox')).toHaveFocus();
+  expect(settings.closest('[inert]')).not.toBeNull();
+  expect(palette.closest('[inert]')).toBeNull();
+  await user.keyboard('{Escape}');
+  expect(settings.closest('[inert]')).toBeNull();
+  expect(idle).toHaveFocus();
+});
+
+it('explains initial loading without asking the viewer to change the date', async () => {
+  const client = graphClient({ answer: () => new Promise(() => {}) });
+  renderApp(client);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Display and sound' }));
+  expect(button('Atlas sound')).toBeDisabled();
+  expect(screen.getByText(/Wait for Atlas to load/)).toBeVisible();
+  expect(screen.queryByText(/Return to Now/)).toBeNull();
 });

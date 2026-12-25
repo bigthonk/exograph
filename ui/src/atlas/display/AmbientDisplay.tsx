@@ -31,6 +31,7 @@ const ENDED: Record<Ended, string> = {
   failed: 'Your graph could not be opened.',
 };
 const NO_FULLSCREEN = 'The browser refused full screen. The display still fills this window.';
+const NO_SOUND = 'Sound unavailable. Try again in this window.';
 const NO_WALLPAPER = 'The wallpaper could not be saved.';
 
 const plural = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`;
@@ -264,6 +265,7 @@ export function AmbientDisplay({
   const isPrivate = state.view === 'private';
   // Both, if there are both: an older refusal must not hide why the graph has gone.
   const message = [state.ended && ENDED[state.ended], problem].filter(Boolean).join(' ');
+  if (!isPrivate && problem === NO_SOUND) setProblem(null);
   return createPortal(
     <div
       ref={root}
@@ -340,7 +342,8 @@ export function AmbientDisplay({
               <Button
                 aria-pressed={state.sound}
                 onClick={(event) => {
-                  engine.toggleSound(event.nativeEvent);
+                  setProblem(null);
+                  engine.toggleSound(event.nativeEvent, () => setProblem(NO_SOUND));
                 }}
               >
                 Sound
