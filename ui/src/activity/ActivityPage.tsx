@@ -33,6 +33,7 @@ import {
   type ActivityFilters,
   type ActivityWrite,
 } from './data';
+import { Impact } from './impact/Impact';
 
 const INPUT =
   'h-9 w-full min-w-0 rounded-md border border-line-control bg-surface-2 px-3 text-md text-fg placeholder:text-fg-subtle';
@@ -310,6 +311,34 @@ function WriteRow({
 const writeKey = (write: ActivityWrite) => write.write_id;
 
 export default function ActivityPage() {
+  const [params] = useSearchParams();
+  const reuse = params.get('view') === 'reuse';
+  const next = new URLSearchParams(params);
+  if (reuse) next.delete('view');
+  else next.set('view', 'reuse');
+  return (
+    <Page
+      title="Activity"
+      description={
+        reuse
+          ? 'What one agent received from another, and where it used it. Covers all readable vaults, independent of write log filters.'
+          : 'What agents wrote into the vaults you read, newest first, over stdio and HTTP alike.'
+      }
+      actions={
+        <Link
+          className="rounded-md border border-line-control px-3 py-2 text-md text-accent hover:underline"
+          to={{ search: next.toString() }}
+        >
+          {reuse ? 'Write log' : 'Knowledge reuse'}
+        </Link>
+      }
+    >
+      {reuse ? <Impact /> : <WriteLog />}
+    </Page>
+  );
+}
+
+function WriteLog() {
   const session = useReadySession();
   const [params, setParams] = useSearchParams();
   const vaults = session.vaults.read;
@@ -364,10 +393,7 @@ export default function ActivityPage() {
   const filtered = Object.keys(filters).length > 0;
   const headings = dayHeadings(writes, now);
   return (
-    <Page
-      title="Activity"
-      description="What agents wrote into the vaults you read, newest first, over stdio and HTTP alike."
-    >
+    <>
       <Filters filters={filters} vaults={vaults} onChange={setFilter} />
 
       {list.error ? (
@@ -442,6 +468,6 @@ export default function ActivityPage() {
           </div>
         </>
       )}
-    </Page>
+    </>
   );
 }
