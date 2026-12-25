@@ -58,7 +58,8 @@ def check_files(root, vault, expected, days):
     """`expected` has (handoff, author, reference of the credential, times its line must be
     there) for all that was ever sent. Nothing else may be in the notes that were written."""
     problems, held = [], durable.files(root)
-    entries = [e for e in durable.log(held)[0] if e["vault"] == vault]
+    entries, reads = durable.log(held)
+    entries = [e for e in entries if e["vault"] == vault]
     orders = [e["order"] for e in entries]
     if orders != list(range(1, len(orders) + 1)):
         problems.append("the write order is %r" % orders)
@@ -73,6 +74,14 @@ def check_files(root, vault, expected, days):
         content = held.get("%s/%s" % (vault, note), b"").decode()
         if [x for x in content.split("\n") if x.startswith("- [")] != [x for e in chain for x in e["lines"]]:
             problems.append("%s: its lines are not those of the writes that landed, in their order" % note)
+    # What the session was served of another vault is counted here and named only there (5.2). These
+    # vaults have no other whose notes every reader of this one may read.
+    for e in [e for chain in landed.values() for e in chain]:
+        named = [n["path"] for n in e["served"]["notes"] if n.get("vault") != vault]
+        elsewhere = sum(len(r["notes"]) for of, r in reads if of != vault and (r["write"], r["vault"]) == (e["id"], vault))
+        if named or elsewhere != e["served"].get("redacted", 0):
+            problems.append("write %s names %r of other vaults, counts %d, and their logs have %d" % (
+                e["id"], named, e["served"].get("redacted", 0), elsewhere))
     where = collections.defaultdict(list)       # line -> the entries that landed with it
     for chain in landed.values():
         for e in chain:
@@ -145,9 +154,10 @@ def history(directory):
     return out
 
 
-def check_history(root, vault):
+def check_history(root, vault, given=()):
     """The history has every write once, in a commit that holds it; no commit ever held half a
-    write; and the last one is what is on disk."""
+    write, or a file that no write made; and the last one is what is on disk. `given` has the
+    paths, or their beginnings, that the evaluation itself put in the vault."""
     problems, directory = [], os.path.join(root, "vaults", vault)
     held = {p[len(vault) + 1:]: c for p, c in durable.files(root).items() if p.startswith(vault + "/")}
     held = {p: c for p, c in held.items() if not durable.TEMPORARY.match(os.path.basename(p))}
@@ -165,6 +175,9 @@ def check_history(root, vault):
         problems.append("the last commit is not what is on disk")
     problems += ["commit %s: it has the temporary file %s" % (ident[:12], p) for (ident, _, _), t in zip(commits, trees)
                  for p in t if durable.TEMPORARY.match(os.path.basename(p))]
+    allowed = tuple(given) + (".exograph/authors/", ".exograph/writes/")
+    problems += ["commit %s: it has %s, which no write made" % (ident[:12], p) for (ident, _, _), t in zip(commits, trees)
+                 for p in t if p not in notes and not p.startswith(allowed)]
     before, everything, earlier = set(), [], {}
     for (ident, people, message), files in zip(commits, kept):
         logged, _ = durable.log({"%s/%s" % (vault, p): content[b] for p, b in files.items()})
@@ -191,7 +204,9 @@ def check_history(root, vault):
         for note in notes:
             blob = files.get(note)
             try:
-                durable.landed([e for e in logged if e["note"] == note], blob and content[blob])
+                for e in durable.landed([e for e in logged if e["note"] == note], blob and content[blob]):
+                    if ".exograph/authors/%s.md" % e["author"] not in files:
+                        problems.append("%s: it has write %s and no record of its author" % (short, e["id"]))
             except ValueError:
                 problems.append("%s: it has %s as no logged write left it" % (short, note))
     if sorted(everything) != sorted(e["id"] for e in entries if e["vault"] == vault):

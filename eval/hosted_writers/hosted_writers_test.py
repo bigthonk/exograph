@@ -152,11 +152,23 @@ class Rule(unittest.TestCase):
         # A later delivery that cannot look, or not at a later version, knows no more than that.
         self.assertEqual(self.deliver(faults=["timeout"] * 10000).state, "unknown")
         # Once the note has moved on without it, it can never land, and the client may say so.
-        self.memory.lines = None
-        outcome = self.deliver(faults=[None, "held", lambda: self.memory.add(PACKING, None) and None], writes=1)
+        def other():
+            self.memory.add(PACKING, self.memory.version())
+        self.memory.lines = [(PACKING, line(PACKING))]
+        outcome = self.deliver(faults=[None, "held", other], writes=1)
         self.assertEqual((outcome.state, self.times()), ("not written", 0))
         self.memory.under_way.pop()()
         self.assertEqual(self.times(), 0)
+
+    def test_a_note_that_was_out_of_reach_at_first(self):
+        """The first look then says nothing about the version an earlier write was sent on."""
+        self.memory.lines = [(PACKING, line(PACKING))]
+        self.assertEqual(self.deliver(faults=[None, "held"], writes=1).state, "unknown")
+        real, looks = self.memory.read, [(False, {"error": {"code": "not_found"}})]
+        with mock.patch.object(self.memory, "read", lambda: looks.pop() if looks else real()):
+            self.assertEqual(self.deliver(writes=1).state, "unknown")
+        self.memory.under_way.pop()()
+        self.assertEqual(self.times(), 1)
 
     def test_the_time_is_a_bound(self):
         outcome = self.deliver(faults=["timeout"] * 10000, total=60)
@@ -203,6 +215,26 @@ class Rule(unittest.TestCase):
             raise Failure("permission", "token_refused", "", http_status=401)
         self.assertEqual(self.deliver(faults=[refused]).state, "unknown")
         self.assertEqual(self.deliver(faults=[None, "answer lost", refused]).state, "unknown")
+
+    def test_refused_without_a_note_in_sight(self):
+        no = {"error": {"code": "refused"}}
+        with mock.patch.object(self.memory, "add", lambda *_: (False, no)):
+            self.assertEqual(self.deliver().state, "unknown")
+            self.memory.lines = [(PACKING, line(PACKING))]
+            self.assertEqual(self.deliver().state, "refused")
+
+    def test_two_deliveries_at_once(self):
+        """The line is there once all the same. But one of the two cannot speak for the other."""
+        self.memory.lines = [(PACKING, line(PACKING))]
+        kept = {}
+
+        def other():        # while B's first write is under way
+            self.memory.add(PACKING, self.memory.version())
+            now = self.memory.version()
+            kept["A"] = lambda: self.memory.add(WELDING, now)
+        self.assertEqual(self.deliver(faults=[None, other], writes=1).state, "not written")
+        kept["A"]()
+        self.assertEqual((self.times(), self.deliver().state, self.times()), (1, "found", 1))
 
     def test_random_faults(self):
         """Whatever is lost, held back or written in between: never two lines, and what the client
@@ -387,6 +419,36 @@ class Judge(unittest.TestCase):
         self.finds("and credential another")
         self.put(".exograph/authors/%s.md" % by(item)["id"], "---\ntype: author\n---\n")
         self.finds("its author record is")
+
+    def test_what_was_read_elsewhere(self):
+        private = {"vault": "person/alice", "path": "notes/worry.md", "checksum": "x"}
+        self.write(run.handoff("cutting", NOTE), served={"notes": [private], "redacted": 0})
+        self.commit()
+        self.finds("names ['notes/worry.md'] of other vaults")
+
+    def test_what_was_read_elsewhere_and_not_logged_there(self):
+        self.write(run.handoff("cutting", NOTE), served={"notes": [], "redacted": 1})
+        self.commit()
+        self.finds("counts 1, and their logs have 0")
+
+    def test_a_file_no_write_made(self):
+        self.put("handoffs/unexpected.md", self.note())
+        self.commit([])
+        os.remove(os.path.join(self.vault, "handoffs/unexpected.md"))
+        self.commit([])
+        self.finds("it has handoffs/unexpected.md, which no write made")
+
+    def test_a_commit_without_the_author(self):
+        item = run.handoff("cutting", NOTE)
+        self.write(item)
+        path = os.path.join(self.vault, ".exograph/authors/%s.md" % by(item)["id"])
+        with open(path) as f:
+            record = f.read()
+        os.remove(path)
+        self.commit()
+        self.put(".exograph/authors/%s.md" % by(item)["id"], record)
+        self.commit([])
+        self.finds("and no record of its author")
 
     def test_the_order(self):
         self.write(run.handoff("cutting", NOTE), order=2)

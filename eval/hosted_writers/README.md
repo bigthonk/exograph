@@ -57,16 +57,22 @@ the note has moved on without the marker, a request still on its way can never l
 | `found` | a later read shows the line |
 | `not written` | the line is not there, and nothing that was sent can still put it there |
 | `unknown` | nothing rules out that the line is there, or that a write under way still lands |
-| `refused` | the note does not have the line, and the server will not take this call |
+| `refused` | the server will never take this call as it is |
 | `conflict` | the note says something else about this attempt, or could not be read whole |
 
-After `not written` and `unknown` it is safe to deliver again later, with the same marker. A worker
-whose credential no longer works also ends with `unknown`: it needs a new one to look. `refused`
+After `not written` and `unknown` it is safe to deliver again later, with the same marker. `refused`
 and `conflict` go to a person.
+
+A worker that may no longer look also ends with `unknown`, and needs its access back first. When its
+credential is revoked, it is told so. When its owner has left the team, it is not: `read` says
+`not_found`, as for a note that does not exist, and `note_append` says `refused`.
 
 `not written` counts earlier deliveries of the attempt too. One of them may have left a write under
 way. It was sent on the version this delivery saw first or on an older one, so only a later version
-without the line rules it out.
+without the line rules it out. **This holds for deliveries one after the other.** While two run at
+once, neither can speak for the other: the line still lands at most once, but one may say
+`not written` just before the other writes it. Let one worker at a time deliver an attempt, or take
+only `written` and `found` as final.
 
 ### How long it waits
 
@@ -100,11 +106,12 @@ judged, a new server reads every note back, and all is judged again.
 - **Slow turns.** A write waits longer than its client. A write's turn does not come in 30 s.
 - **A slow index.** 4,001 notes, and a client that waits a third of what a read takes. Then a
   stopped process that holds the indexer lease.
-- **Restarts.** Killed with seven writes waiting. Killed after four writes landed and before they were
-  committed, with a `.git/index.lock` left behind. And each of the ten states of a half-made write
+- **Restarts.** Killed with seven writes waiting. Killed after five writes landed and before they were
+  committed, one of them with its answer still on the way, with a `.git/index.lock` left behind. And each of the ten states of a half-made write
   from [`eval/interrupted_writes/`](../interrupted_writes/README.md), which a new server first
   commits as it is.
-- **What a worker cannot settle.** Its credential is revoked before it can look. Calls the server
+- **What a worker cannot settle.** Its credential is revoked before it can look, or its owner is taken
+  out of the team. Calls the server
   never takes. The marker in a line that is not its own. A service that never answers. A write that
   comes after its client gave up. More sessions than one credential may have.
 
@@ -116,8 +123,10 @@ judged, a new server reads every note back, and all is judged again.
   that nobody sent. The write log accounts for every version of the note.
 - Each line has the right author id, author record (chain, owner, `credential`) and credential.
 - The history names every write once, in the commit that adds it, by `exograph`. No commit holds a
-  note in a state that no write left, takes a line or a log entry away again, or holds a temporary
-  file. The last commit is what is on disk.
+  note in a state that no write left, takes a line or a log entry away again, lacks the author record
+  of a write it holds, or has a file that no write made. The last commit is what is on disk.
+- What a session was served from the owner's private vault is named in that vault's log only. The
+  shared entry just counts it.
 - A restart changes no file and keeps the history: the old last commit is still in it. `read` then
   gives the same text, lines, write ids and authors.
 - Each worker was told the truth, and the write id it was given is that of its line.
@@ -178,6 +187,8 @@ last row and the write cut short behind `internal`, which are in
 | The answer is lost | nothing more | read in the same session; never write again unseen |
 | The adapter gives up while its write waits | the write may land later | report `unknown`; deliver again with the same marker |
 | The credential is revoked after a lost answer | `401` | report `unknown`; another reader of the vault can look |
+| The owner leaves the team after a lost answer | `read`: `not_found`; `note_append`: `refused` | report `unknown`; do not conclude that the note is missing |
+| The queue delivers one attempt to two adapters at once | the line lands once | trust only `written` and `found` |
 | The same attempt under another worker's credential | takes it as another author's line | stop: `conflict` |
 | The note has more than 2,000 lines | `read` says `truncated: true` | conclude nothing; keep notes short |
 | The note is over 8 MiB | `read` says `not_found`, and only the message says why | do not take it for a missing note |

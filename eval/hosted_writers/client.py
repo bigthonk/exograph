@@ -83,9 +83,10 @@ class Outcome:
     - `written`: the server answered that the line is in the note.
     - `found`: no answer said so, and a later read shows the line.
     - `not written`: it is not there, and nothing sent can still put it there, by this delivery
-      or by an earlier one of the same attempt.
-    - `unknown`: nothing rules out that it is there, or that a write under way still lands.
-    - `refused`: the note does not have it, and the server will not take this call.
+      or by an earlier one of the same attempt. Another that runs at the same time is not counted.
+    - `unknown`: nothing rules out that it is there, or that a write under way still lands. So it
+      is too when the worker may not look: a vault out of reach reads as one without the note.
+    - `refused`: the server will never take this call as it is.
     - `conflict`: the note says something else about this attempt. A person decides."""
     state: str
     why: str = ""
@@ -215,7 +216,7 @@ class Delivery:
                 raise Stop("conflict", "the note is there or was, and `read` does not find it")
             there = bool(body)
             version = self.last = body["loc"]["checksum"] if body else None
-            if self.first is NOT_SEEN:
+            if self.first in (NOT_SEEN, None):      # None may only mean that the vault was out of reach
                 self.first = version
             if self.open is not NONE_OPEN and self.open != version:
                 self.open = NONE_OPEN       # the note has moved on: that write can never land
@@ -296,7 +297,9 @@ class Delivery:
                 it.update(outcome="stale", answer=body)
             elif error["code"] != "internal":
                 it.update(outcome="refused", answer=body)
-                raise Stop("refused", "%s: %s" % (error["code"], error.get("message")))
+                # Without a note in sight, `refused` can mean that the vault is out of reach.
+                blind = version is None and error["code"] == "refused"
+                raise Stop("unknown" if blind else "refused", "%s: %s" % (error["code"], error.get("message")))
             return it["outcome"], body
         except Failure as e:
             it["why"] = e.reason

@@ -192,6 +192,7 @@ class Part:
         self.host = Host(binary, self.folder, **options)
         self.name, self.expected, self.problems, self.facts = name, [], [], {}
         self.vaults = [VAULT]       # whose history is judged
+        self.given = []             # files the evaluation put in the vault itself
 
     def check(self, what, got, wanted):
         if got != wanted:
@@ -252,6 +253,10 @@ class Part:
     def versions(self, note):
         return [e["after"] for e in self.landed(note)]
 
+    def version(self, note=SHARED):
+        content = self.host.content(note)
+        return content and durable.checksum(content)
+
     def write_ids(self, items, outcomes):
         """What each worker was told of its write, against the note as the files have it."""
         for item, outcome in zip(items, outcomes):
@@ -283,7 +288,7 @@ class Part:
     def judge(self, when):
         self.problems += ["%s: %s" % (when, p) for p in
                           judge.check_files(self.host.root, VAULT, self.expected, self.host.days)
-                          + [p for v in self.vaults for p in judge.check_history(self.host.root, v)]]
+                          + [p for v in self.vaults for p in judge.check_history(self.host.root, v, self.given)]]
 
 
 # ---- the parts: workers that finish together ----
@@ -292,9 +297,11 @@ def one_note(part, creating):
     """All on one checksum, or all creating the note: one is first, and the others look again."""
     if not creating:
         part.begin_note()
+    common = part.version()
     items = [part.expect(handoff(name, SHARED)) for name in part.host.agents]
     outcomes = part.together(items, dataclasses.replace(QUICK, writes=len(items)))
     firsts = [o.tries[0] for o in outcomes]
+    part.check("the version they all wrote on", {t["expected"] for t in firsts}, {common})
     part.check("the first writes", sorted(t["outcome"] for t in firsts), ["stale"] * (len(items) - 1) + ["written"])
     codes = {t["why"] for t in firsts if t["outcome"] == "stale"}
     part.check("what the others were told", codes, {"invalid_argument" if creating else "stale_checksum"})
@@ -370,6 +377,8 @@ def fault(part, name, creating):
     ok, body = part.host.session("welding").call("note_append", item.call(first["expected"]))
     part.check("the same call once more", body.get("error", {}).get("code"),
                "invalid_argument" if creating else "stale_checksum")
+    if not creating:
+        part.check("the checksum it is told", body["error"]["checksum"], part.version())
 
 
 def no_memory(part):
@@ -388,6 +397,7 @@ def no_memory(part):
         pass
     ok, stale = blind.call("note_append", item.call(version))
     part.check("the same call again", stale.get("error", {}).get("code"), "stale_checksum")
+    part.check("the checksum it is told", stale["error"]["checksum"], part.version())
     ok, _ = blind.call("note_append", item.call(stale["error"]["checksum"]))
     part.check("the same marker on the checksum of the stale answer lands", ok, True)
     other = part.expect(dataclasses.replace(item, note="handoffs/line-2.md", title="Line 2"))
@@ -458,6 +468,7 @@ def slow_index(part, notes=4000):
     vault that takes longer than an impatient client waits, who must not take silence for `not
     there`."""
     archive = os.path.join(part.host.directory, "archive")
+    part.given.append("archive/")
     part.begin_note()
     part.host.stop()
     os.makedirs(archive)
@@ -568,10 +579,10 @@ def killed_uncommitted(part):
     outcomes = part.together(items)
     lost = part.expect(handoff("packing", SHARED))
     relay = part.host.relay()
-    relay.arm("answer lost")
+    relay.arm("answer held back")       # until the next server runs, so that the worker asks that one
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
-        job = pool.submit(part.deliver, lost, QUICK, relay)
-        relay.done.wait(10)
+        job = pool.submit(part.deliver, lost, dataclasses.replace(QUICK, call=30), relay)
+        part.check("the server answered", relay.passed.wait(30), True)
         part.host.kill()
         part.check("the history when it died", git_ids(part.host), [])
         with open(os.path.join(part.host.directory, ".git", "index.lock"), "w"):
@@ -579,8 +590,10 @@ def killed_uncommitted(part):
         time.sleep(0.05)        # the lock must be older than the next server
         part.host.configure(1)
         part.host.start()
+        relay.release.set()
         last = job.result()
     part.check("the worker whose answer was lost", (last.state, len(last.tries)), ("found", 1))
+    part.check("its session ended with the first server", "read: session_lost" in last.lost_reads, True)
     until = time.monotonic() + 10
     while len(git_ids(part.host)) < 5 and time.monotonic() < until:
         time.sleep(0.05)
@@ -592,6 +605,11 @@ def git_ids(host):
     """The write ids the vault's history names."""
     return [x[len(judge.TRAILER):] for _, _, message in judge.history(host.directory)
             for x in message.split("\n") if x.startswith(judge.TRAILER)]
+
+
+def whole_files(root):
+    """The files under the vaults, without what a server had not yet renamed into place."""
+    return {p: c for p, c in durable.files(root).items() if not durable.TEMPORARY.match(os.path.basename(p))}
 
 
 def cut_short(part):
@@ -611,6 +629,8 @@ def cut_short(part):
     ok, answer = writer.call("note_append", item.call(durable.checksum(host.content(SHARED))))
     part.check("the write that is taken apart", ok, True)
     host.stop()
+    [entry] = [e for e in durable.log(durable.files(host.root))[0] if e["id"] == answer["write_id"]]
+    part.check("notes of the owner's that its entry only counts", entry["served"].get("redacted"), 1)
     states = durable.cuts(before, durable.files(host.root), VAULT, SHARED)
     clean, facts, start = os.path.join(part.folder, "clean"), {}, part.expected
     part.vaults.append(private["vault"])        # its history has the read lines, which are no writes
@@ -630,6 +650,7 @@ def cut_short(part):
         durable.lay(host.root, changed)
         part.expected = list(start)
         part.expect(item)
+        left = whole_files(host.root)
         host.start()
         until = time.monotonic() + 10       # what the dead server left is committed as it is
         homes_now = [os.path.join(host.root, home) for home in homes]
@@ -637,18 +658,22 @@ def cut_short(part):
             time.sleep(0.05)
         part.problems += ["%s: committed as it was left: %s" % (name, p)
                           for v in part.vaults for p in judge.check_history(host.root, v)]
+        part.check("%s: what was left is still there" % name, whole_files(host.root) == left, True)
+        heads = {v: judge.head(host.root, v) for v in part.vaults}
         outcome = part.deliver(item)
         whole = name == "note"
         part.check("%s: how the client ended" % name, outcome.state, "found" if whole else "written")
         host.stop()
         named = answer["write_id"] in git_ids(host)
-        logged = name in ("log entry without its line end", "log entry", "half a read line", "read line", "note not renamed", "note")
+        logged = name in ("log entry without its line end", "log entry", "half a read line", "read line",
+                          "note not renamed", "note")
         part.check("%s: the history names the write that stopped" % name, named, logged)
         if named and not whole:
             facts[name] = "in the history, not in the note"
         host.start()
         count = len(part.problems)
         part.finish()
+        part.problems += [p for v in part.vaults for p in judge.check_kept(host.root, v, heads[v])]
         part.problems[count:] = ["%s: %s" % (name, p) for p in part.problems[count:]]
         shutil.rmtree(host.root)
     part.facts["named by a commit though it never landed"] = len(facts)
@@ -676,6 +701,29 @@ def revoked(part):
     part.check("someone else who looks finds it", bool(client.locate(body, item)), True)
 
 
+def out_of_reach(part):
+    """The answer is lost, and the owner leaves the team before the worker is started again. The
+    credential is still good. The vault now reads as if the note were not there, and the worker
+    must not believe that."""
+    part.begin_note()
+    item, relay = part.expect(handoff("welding", SHARED)), part.host.relay()
+    relay.arm("answer lost")
+    outcome = part.deliver(item, dataclasses.replace(QUICK, writes=1), relay)
+    part.check("the first delivery", outcome.state, "found")
+    config = os.path.join(part.host.root, "exograph.toml")
+    with open(config) as f:
+        was = f.read()
+    with open(config, "w") as f:
+        f.write(was.replace('[people.alice]\nteams = ["floor"]', "[people.alice]"))
+    before = durable.files(part.host.root)
+    outcome = part.deliver(item)
+    part.check("a delivery without access", (outcome.state, outcome.why.split(":")[0]), ("unknown", "refused"))
+    part.check("what it changed", durable.files(part.host.root) == before, True)
+    with open(config, "w") as f:
+        f.write(was)
+    part.check("a delivery with access again", part.deliver(item).state, "found")
+
+
 def never_taken(part):
     """Calls the server refuses for good: told at once, written nowhere, sent once."""
     base = handoff("welding", SHARED)
@@ -689,7 +737,8 @@ def never_taken(part):
     before = durable.files(part.host.root)
     for name, (item, code) in cases.items():
         outcome = part.deliver(item)
-        part.check(name, (outcome.state, code in outcome.why.split(": "), len(outcome.tries) <= 1), ("refused", True, True))
+        state = "unknown" if code == "refused" else "refused"       # the same answer as out of reach
+        part.check(name, (outcome.state, code in outcome.why.split(": "), len(outcome.tries)), (state, True, 1))
         part.facts[name] = outcome.why.split(": ")[0]
     part.check("what the refused calls changed", durable.files(part.host.root) == before, True)
 
@@ -710,6 +759,7 @@ def not_mine(part):
         part.host.content(SHARED))))
     part.check("the server takes the attempt from another worker", ok, True)
     path = os.path.join(part.host.directory, "handoffs", "long.md")
+    part.given.append("handoffs/long.md")
     with open(path, "w") as f:
         f.write("# Long\n" + "A line.\n" * client.MAX_LINES)
     part.check("a note longer than one read", part.deliver(handoff("welding", "handoffs/long.md")).state, "conflict")
@@ -784,6 +834,7 @@ PARTS = {
     "killed before the writes were committed": (killed_uncommitted, {"commit_seconds": 3600}),
     "killed in the middle of a write": (cut_short, {}),
     "revoked before the worker could look": (revoked, {}),
+    "out of the team before the worker could look": (out_of_reach, {}),
     "calls the server never takes": (never_taken, {}),
     "the marker on a line that is not mine": (not_mine, {}),
     "every wait ends": (bounded, {}),
