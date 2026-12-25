@@ -7,6 +7,12 @@ use std::path::Path;
 
 use exo_json::Value;
 
+// As in exo_cli/tests/reference.rs, keep the unpublished fixture player out of
+// the dependencies Cargo sends to crates.io.
+pub mod exo_compat {
+    include!("../../../compat/src/lib.rs");
+}
+
 fn check(group: &str) {
     let program = Path::new(env!("CARGO_BIN_EXE_exograph"));
     let build = if cfg!(feature = "ui") {

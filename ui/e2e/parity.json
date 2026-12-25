@@ -439,6 +439,11 @@
       "areas": ["graph"]
     },
     {
+      "file": "note-panel.e2e.ts",
+      "title": "the panel of a note on the Atlas › choosing a line brings into sight from when it holds and when it was written",
+      "areas": ["graph"]
+    },
+    {
       "file": "open-page.e2e.ts",
       "title": "a page left open while an assistant writes › Atlas marks a newly indexed note after an assistant write",
       "areas": ["live activity", "graph"]

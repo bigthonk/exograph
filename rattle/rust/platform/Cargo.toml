@@ -23,9 +23,9 @@ exo_smart.workspace = true
 signal-hook = { version = "0.4.6", default-features = false, features = ["iterator"] }
 
 [dev-dependencies]
-exo_config = { path = "../crates/exo_config" }
-exo_tools = { path = "../crates/exo_tools" }
-exo_write = { path = "../crates/exo_write" }
+exo_config.workspace = true
+exo_tools.workspace = true
+exo_write.workspace = true
 
 [lints]
 workspace = true

@@ -4,7 +4,7 @@ import type { Hit } from '../api/generated';
 import { markParts } from './highlight';
 import type { RepositoryNames } from '../atlas/code/names';
 import { hitPlace, hitTitle, inspectHref, isReadableHit } from './loc';
-import { isDefect, isDrifted } from './filters';
+import { isDefect, isDrifted, isSuperseded } from './filters';
 import type { Mode } from './grammar';
 
 export function HitRow({
@@ -35,7 +35,7 @@ export function HitRow({
   const provenance = line ? (line.provenance ?? 'no provenance tag') : null;
   const drifted = isDrifted(hit);
   const defect = isDefect(hit);
-  const superseded = (hit.superseded_by?.length ?? 0) > 0 || (line?.superseded_by?.length ?? 0) > 0;
+  const superseded = isSuperseded(hit);
   const body = (
     <>
       <div className="flex flex-wrap items-baseline gap-2">

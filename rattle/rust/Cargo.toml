@@ -10,7 +10,7 @@ members = ["compat", "crates/*", "platform"]
 
 # The version of Exograph, in this one place for everything cargo builds: `exograph
 # --version`, `serverInfo` and `status` (exo_cli's VERSION), the archives of
-# packaging/build.sh and every crate here but compat. The two copies that Bazel needs are
+# packaging/build.sh and every crate here but compat. The three copies that Bazel needs are
 # checked against it by crates/exo_cli/tests/version.rs, and those below by cargo.
 [workspace.package]
 version = "0.2.0-rc.1"

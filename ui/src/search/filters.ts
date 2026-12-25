@@ -1,7 +1,7 @@
 // Client filters of design spec section 8.2. The server's search has no provenance,
 // drift or defect argument; the page asks for notes at detailed and filters here.
 
-import type { Hit } from '../api/generated';
+import type { Hit, NoteLoc } from '../api/generated';
 import { hasClientFilter, type SearchState } from './grammar';
 
 function isNoteHit(hit: Hit): boolean {
@@ -19,8 +19,16 @@ function isDrifted(hit: Hit): boolean {
   return (hit.line?.anchors ?? []).some((anchor) => anchor.drift !== 'none');
 }
 
+/** The same list can occur twice on a detailed hit. A byte cap can shorten either copy. */
+export function hitReplacements(hit: Hit): NoteLoc[] {
+  const by = hit.superseded_by ?? [];
+  const onLine = hit.line?.superseded_by ?? [];
+  return by.length >= onLine.length ? by : onLine;
+}
+
+/** Search facets reflect the recorded replacements. A dated view can mark fewer of them. */
 function isSuperseded(hit: Hit): boolean {
-  return (hit.superseded_by?.length ?? 0) > 0 || (hit.line?.superseded_by?.length ?? 0) > 0;
+  return hitReplacements(hit).length > 0;
 }
 
 function isAnchored(hit: Hit): boolean {

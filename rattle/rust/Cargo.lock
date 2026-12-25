@@ -35,7 +35,6 @@ name = "exo_cli"
 version = "0.2.0-rc.1"
 dependencies = [
  "exo_access",
- "exo_compat",
  "exo_config",
  "exo_hash",
  "exo_http",
@@ -313,7 +312,7 @@ name = "exograph"
 version = "0.2.0-rc.1"
 dependencies = [
  "exo_cli",
- "exo_compat",
+ "exo_hash",
  "exo_inflate",
  "exo_json",
  "exo_platform",

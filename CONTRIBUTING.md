@@ -57,9 +57,16 @@ The proved builds with Rattle and Bazel are a [separate check](rattle/TOOLCHAIN.
 
 **Other checks**
 
-If you have cargo-deny installed, run `cargo deny check` in the root workspace to check
-licences, advisories and sources against `deny.toml`. CI also runs the audit's property
-tests with `cargo test --locked --release` in `docs/audits/harness/2026-12-p1-props`.
+If you have cargo-deny installed, check both workspaces against the same `deny.toml`
+from the repository root, as CI does.
+
+```sh
+cargo deny check
+cargo deny --manifest-path rattle/rust/Cargo.toml --all-features --config deny.toml check
+```
+
+CI also runs the audit's property tests with `cargo test --locked --release` in
+`docs/audits/harness/2026-12-p1-props`.
 That package and the fuzz package beside it each have their own `Cargo.lock`.
 If you change exograph's dependencies or their features, run `cargo update -p exograph`
 in each of those directories too, or the locked step fails.

@@ -48,9 +48,9 @@ exo_tools.workspace = true
 
 # For the files of tests/ alone, which only cargo builds.
 [dev-dependencies]
-exo_compat = { path = "../../compat" }
-exo_inflate = { path = "../exo_inflate" }
-exo_json = { path = "../exo_json" }
+exo_hash.workspace = true
+exo_inflate.workspace = true
+exo_json.workspace = true
 
 [lints]
 workspace = true

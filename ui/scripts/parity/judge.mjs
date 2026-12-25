@@ -420,7 +420,7 @@ export function assess(matrix, raw) {
     accept_omissions: raw.acceptOmissions,
     revision: only(raw.revision, commit),
     harness: only(raw.head, commit),
-    exograph: only(raw.version, /^exograph (\d{1,4}\.\d{1,4}\.\d{1,4})$/),
+    exograph: only(raw.version, /^exograph (\d{1,4}\.\d{1,4}\.\d{1,4}(?:-rc\.\d{1,4})?)$/),
     node: only(raw.node, /^v(\d{1,4}\.\d{1,4}\.\d{1,4})$/),
     playwright: only(browser?.version ?? '', /^(\d{1,4}\.\d{1,4}\.\d{1,4})$/),
   };

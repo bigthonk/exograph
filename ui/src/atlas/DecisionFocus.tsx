@@ -1,6 +1,6 @@
 // A line and its immediate successors, independent of the camera. A graph relation
 // belongs to a note. Only the line's own superseded_by identifies its replacements.
-import { useState } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import { Link } from 'react-router';
 
 import type { NoteLoc } from '../api/generated';
@@ -108,40 +108,47 @@ function Fact({
   startOf,
   asOf,
   sample,
+  start,
 }: {
   item: ShownLine;
   lineDay?: string | null | undefined;
   startOf?: FocusProps['startOf'];
   asOf: string | null;
   sample: FocusProps['sample'];
+  /** Its first words: the dates, or the sentence of a line that has none. */
+  start?: Ref<HTMLParagraphElement>;
 }) {
   const { line, raw } = item;
   const names = useRepositoryNames();
   const day = asOf ?? undefined;
   const defect = defectReason(line);
   const count = replacedCount(line, lineDay ?? day, { raw, startOf });
+  const dated = line.valid !== undefined || Boolean(line.written) || Boolean(line.date);
   return (
     <div className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
-      <p className="text-md font-medium text-fg">{decisionText(item)}</p>
+      {/* Before the sentence, which the list above the card already shows. */}
+      {dated ? (
+        <p ref={start} className="flex scroll-mb-4 flex-wrap gap-x-2 text-fg-muted">
+          {line.valid ? (
+            <span>
+              From {line.valid.from}
+              {line.valid.to && !asOf ? ` until ${line.valid.to} (exclusive)` : ''}
+            </span>
+          ) : null}
+          {line.written && <span>Written {line.written}</span>}
+          {line.date && <span>Observed {line.date}</span>}
+        </p>
+      ) : null}
+      <p ref={dated ? undefined : start} className="scroll-mb-4 text-md font-medium text-fg">
+        {decisionText(item)}
+      </p>
       <div className="flex flex-wrap items-center gap-1">
         <CategoryTag category={line.category} />
         <AuthorChip author={line.author} />
         <ProvenanceChip provenance={line.provenance} />
         {count > 0 ? <SupersededMark count={count} /> : null}
-        {line.valid ? (
-          <span className="text-sm text-fg-muted">
-            From {line.valid.from}
-            {line.valid.to && !asOf ? ` until ${line.valid.to} (exclusive)` : ''}
-          </span>
-        ) : null}
       </div>
       {defect && <p className="text-warning">Evidence defect · {defect}</p>}
-      {line.written || line.date ? (
-        <p className="flex flex-wrap gap-x-2 text-fg-muted">
-          {line.written && <span>Written {line.written}</span>}
-          {line.date && <span>Observed {line.date}</span>}
-        </p>
-      ) : null}
       {line.pointers.map((p, i) => (
         <p key={i}>
           {p.type === 'supersedes'
@@ -241,6 +248,12 @@ export function DecisionFocus({
   const [index, setIndex] = useState(0);
   const next = choices[index] ?? choices[0];
   const replacement = next && lines.find((l) => sameLine(l.line.loc, next));
+  // Each line chosen mounts its own card. In a low window its start may be past the edge of
+  // the panel. An effect, because the panel goes to its top in a layout effect.
+  const start = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    start.current?.scrollIntoView({ block: 'nearest' });
+  }, []);
   return (
     <section
       aria-label="Decision focus"
@@ -248,7 +261,14 @@ export function DecisionFocus({
     >
       <Button onClick={onOverview}>Back to overview</Button>
       <div className="rounded-lg bg-surface-2 p-2">
-        <Fact item={selection} lineDay={lineDay} startOf={startOf} asOf={asOf} sample={sample} />
+        <Fact
+          item={selection}
+          lineDay={lineDay}
+          startOf={startOf}
+          asOf={asOf}
+          sample={sample}
+          start={start}
+        />
         {replacedCount(selection.line, lineDay ?? asOf ?? undefined, {
           raw: selection.raw,
           startOf,
