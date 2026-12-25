@@ -816,6 +816,12 @@ class Check:
             "author": (self.author, ""),
             "written": (self.list_of(lambda x, q: self.obj(x, q, {
                 "line": (self.integer, ""), "line_id": (self.pattern(LINE_ID, "a line id"), "")})), ""),
+            "unresolved": (self.list_of(lambda x, q: self.obj(x, q, {
+                "line": (self.integer, ""),
+                "type": (self.enum("endorses", "supersedes", "contradicts"), ""),
+                "target": (self.string, "?"), "line_id": (self.pattern(LINE_ID, "a line id"), "?"),
+                "elsewhere": (self.list_of(lambda y, r: self.obj(y, r, {
+                    "vault": (self.vault, ""), "note": (self.string, "")})), "?")})), "?"),
             "text": (self.list_of(self.string), "d"),
             "served": (self.read_set, "d"),
         })

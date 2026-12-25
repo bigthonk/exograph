@@ -57,6 +57,14 @@ fn battery(gate: &Gate<'_>, all: &[VaultInput], with_words: bool) -> Vec<String>
     }
     names.insert("Missing".to_string());
     out.push(format!("counts {:?}", gate.counts()));
+    for id in &line_ids {
+        for limit in [0, 1, 2, 100] {
+            out.push(format!(
+                "holders {id} {limit}: {:?}",
+                gate.holders_of(id, limit)
+            ));
+        }
+    }
     for vault in &vaults {
         for name in &names {
             out.push(format!(

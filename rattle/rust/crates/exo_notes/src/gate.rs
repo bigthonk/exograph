@@ -411,6 +411,32 @@ impl<'a> Gate<'a> {
         out
     }
 
+    /// The notes that hold an observation line with this line id, among those the caller
+    /// may read, each at its first such line: the first `limit` of them, in (vault, path)
+    /// order.
+    pub fn holders_of(&self, line_id: &str, limit: usize) -> Vec<NoteLoc> {
+        let mut out: Vec<NoteLoc> = Vec::new();
+        let wanted = match self.find(line_id) {
+            Some(id) => id,
+            None => return out,
+        };
+        // The rows of a note follow one another.
+        let mut last: Option<u32> = None;
+        for obs in self.index.obs() {
+            if out.len() >= limit {
+                break;
+            }
+            if obs.line_id != wanted || last == Some(obs.note) {
+                continue;
+            }
+            if let Some(note) = self.note(obs.note) {
+                last = Some(obs.note);
+                out.push(note.line_loc(obs.line, Some(line_id)));
+            }
+        }
+        out
+    }
+
     /// The lines whose writer had been served code of a repository: every read-set
     /// row of kind `code` or `commit` whose target starts with `code://<repo>`, with
     /// each line its write wrote, for writes of vaults the caller may read. In (note,

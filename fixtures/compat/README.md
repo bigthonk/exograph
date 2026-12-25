@@ -101,8 +101,8 @@ cargo run --release -p exo_compat -- record --binary $original init     # or one
 its steps without `expect` and record its group. Nothing is written until every group
 asked for was played, and a step with a name the harness does not know is refused.
 `generate` makes the `tools-*.json` files again: the same seed gives the same calls, so
-what changes is what changed in `generate.rs`. It leaves out the marks; there are none
-in these groups so far.
+what changes is what changed in `generate.rs`. It leaves out the marks: put those of
+`tools-note_append` back with `mark --why exo_tools/19`, as below.
 
 A fixture must say the same on any later day, until 2099. Dates in the inputs are past
 or in 2099, so none is today's before then, and no scenario asks for a page (a cursor)

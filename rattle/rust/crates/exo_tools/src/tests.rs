@@ -1407,6 +1407,272 @@ fn note_append_writes_and_the_session_reads_it_back() {
     assert_eq!(refused.code, "refused");
 }
 
+/// One observation of a `note_append` call.
+fn observation(category: &str, text: &str) -> Value {
+    exo_json::ObjectBuilder::new()
+        .field("category", category)
+        .field("text", text)
+        .field("provenance", "stated")
+        .field("unsourced", "team call")
+        .build()
+}
+
+/// Creates `note` in `vault` (the caller's own when `None`) with these lines.
+fn create(
+    root: &TestRoot,
+    who: &str,
+    vault: Option<&str>,
+    note: &str,
+    title: &str,
+    lines: &[(&str, &str)],
+) -> Value {
+    let mut observations = Vec::new();
+    for (category, text) in lines {
+        observations.push(observation(category, text));
+    }
+    let args = exo_json::ObjectBuilder::new()
+        .field_opt("vault", vault)
+        .field("note", note)
+        .field("title", title)
+        .field("observations", Value::Array(observations))
+        .build();
+    ask_as(root, who, "note_append", &exo_json::to_string(&args)).unwrap()
+}
+
+/// The answer's `unresolved` as JSON, and `none` when it has none.
+fn unresolved(answer: &Value) -> String {
+    match answer.get("unresolved") {
+        Some(list) => exo_json::to_string(list),
+        None => "none".to_string(),
+    }
+}
+
+/// Issue #663: a correction whose pointer finds no line is written, and the answer says
+/// so, with where the line is when the caller may read it there.
+#[test]
+fn a_correction_that_points_at_no_line_says_so() {
+    let root = testkit::root("pointless");
+    let alex = "person:alex";
+    let first = create(
+        &root,
+        alex,
+        Some("org"),
+        "launch.md",
+        "Launch",
+        &[("decision", "Osprey launches on Thursday.")],
+    );
+    assert_eq!(unresolved(&first), "none", "an ordinary line reviews none");
+    let old = text(&first, "/written/0/line_id");
+    let correction = format!("Osprey launches on Friday. Replaces [[Launch#^{old}]]");
+
+    // Without `vault` it goes to the person's own vault, where there is no such line.
+    let lost = create(
+        &root,
+        alex,
+        None,
+        "launch.md",
+        "Launch",
+        &[("supersedes", &correction)],
+    );
+    assert_eq!(text(&lost, "/vault"), "person/alex");
+    let at = lost.pointer("/written/0/line").unwrap().as_u64().unwrap();
+    let elsewhere = r#""elsewhere":[{"note":"launch.md","vault":"org"}]"#;
+    assert_eq!(
+        unresolved(&lost),
+        format!(
+            r#"[{{{elsewhere},"line":{at},"line_id":"{old}","target":"Launch","type":"supersedes"}}]"#
+        )
+    );
+    // In the vault of the line it replaces it finds it, and the answer has no such member.
+    let found = create(
+        &root,
+        alex,
+        Some("org"),
+        "friday.md",
+        "Friday",
+        &[("supersedes", &correction)],
+    );
+    assert_eq!(unresolved(&found), "none");
+
+    // The line is in the vault, in another note than the one named.
+    let misnamed = create(
+        &root,
+        alex,
+        Some("org"),
+        "named.md",
+        "Named",
+        &[("endorsed", &format!("Checked [[Friday#^{old}]]"))],
+    );
+    assert_eq!(
+        unresolved(&misnamed),
+        format!(
+            r#"[{{{elsewhere},"line":12,"line_id":"{old}","target":"Friday","type":"endorses"}}]"#
+        )
+    );
+
+    // Each line of the call, and each of its pointers, on its own: a mistyped id beside
+    // one that finds its line, the older spelling, no id, an id cut short, and no pointer.
+    let many = create(
+        &root,
+        alex,
+        Some("org"),
+        "many.md",
+        "Many",
+        &[
+            ("fact", "Mentions [[Launch#^000000000000]]"),
+            (
+                "supersedes",
+                &format!("Both [[Launch#^{old}]] [[Launch#^000000000000]] [[Gone#^{old}]]"),
+            ),
+            ("superseded", "Old spelling [[Launch#^111111111111]]"),
+            ("contradiction", "No id [[Launch]]"),
+            ("supersedes", "Cut short [[Launch#^078d1a]]"),
+            ("endorsed", "No pointer"),
+            ("contradiction", &format!("Right [[launch.md#^{old}]]")),
+        ],
+    );
+    assert_eq!(
+        unresolved(&many),
+        format!(
+            concat!(
+                r#"[{{"line":13,"line_id":"000000000000","target":"Launch","type":"supersedes"}},"#,
+                r#"{{{elsewhere},"line":13,"line_id":"{old}","target":"Gone","type":"supersedes"}},"#,
+                r#"{{"line":14,"line_id":"111111111111","target":"Launch","type":"supersedes"}},"#,
+                r#"{{"line":15,"type":"contradicts"}},"#,
+                r#"{{"line":16,"type":"supersedes"}},"#,
+                r#"{{"line":17,"type":"endorses"}}]"#
+            ),
+            elsewhere = elsewhere,
+            old = old
+        )
+    );
+    // What it says is what `read` says of the same lines.
+    let read = ask_as(
+        &root,
+        alex,
+        "read",
+        r#"{"vault":"org","note":"many.md","verbosity":"detailed"}"#,
+    )
+    .unwrap();
+    let mut pointers = Vec::new();
+    for line in read.get("lines").unwrap().as_array().unwrap() {
+        for pointer in line.get("pointers").unwrap().as_array().unwrap() {
+            pointers.push((
+                pointer.get("line_id").unwrap().as_str().unwrap(),
+                pointer.get("resolved").unwrap().as_bool().unwrap(),
+            ));
+        }
+    }
+    assert_eq!(
+        pointers,
+        [
+            (old.as_str(), true),
+            ("000000000000", false),
+            (old.as_str(), false),
+            ("111111111111", false),
+            (old.as_str(), true)
+        ]
+    );
+}
+
+/// A line in a vault the caller cannot read is not said to be there, and a line that
+/// many notes hold is named in the first five.
+#[test]
+fn a_pointer_says_where_its_line_is_only_to_who_may_read_it() {
+    let root = testkit::root("pointless-reach");
+    let secret = create(
+        &root,
+        "person:blake",
+        None,
+        "secret.md",
+        "Secret",
+        &[("decision", "Kestrel is cancelled.")],
+    );
+    let id = text(&secret, "/written/0/line_id");
+    let guess = format!("Kestrel goes on [[Secret#^{id}]]");
+    let alex = create(
+        &root,
+        "person:alex",
+        None,
+        "guess.md",
+        "Guess",
+        &[("supersedes", &guess)],
+    );
+    assert_eq!(
+        unresolved(&alex),
+        format!(r#"[{{"line":12,"line_id":"{id}","target":"Secret","type":"supersedes"}}]"#)
+    );
+    let blake = create(
+        &root,
+        "person:blake",
+        Some("org"),
+        "guess.md",
+        "Guess",
+        &[("supersedes", &guess)],
+    );
+    assert_eq!(
+        unresolved(&blake),
+        format!(
+            r#"[{{"elsewhere":[{{"note":"secret.md","vault":"person/blake"}}],"line":12,"line_id":"{id}","target":"Secret","type":"supersedes"}}]"#
+        )
+    );
+
+    let ledger = exo_hash::line_id("[decision] The ledger is append-only. #design");
+    for name in ["a", "b", "c", "d", "e", "f"] {
+        std::fs::write(
+            root.dir
+                .join(format!("vaults/person/alex/decisions/{name}.md")),
+            testkit::NOTE,
+        )
+        .unwrap();
+    }
+    let copies = create(
+        &root,
+        "person:alex",
+        None,
+        "copies.md",
+        "Copies",
+        &[("endorsed", &format!("Which [[None#^{ledger}]]"))],
+    );
+    let mut notes = Vec::new();
+    for place in copies
+        .pointer("/unresolved/0/elsewhere")
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
+        notes.push(place.get("note").unwrap().as_str().unwrap());
+    }
+    assert_eq!(
+        notes,
+        [
+            "decisions/a.md",
+            "decisions/b.md",
+            "decisions/c.md",
+            "decisions/d.md",
+            "decisions/e.md"
+        ]
+    );
+}
+
+/// The most pointers one call can hold: the answer is cut as any other, and the write
+/// is answered for.
+#[test]
+fn an_answer_full_of_lost_pointers_is_cut_and_still_an_answer() {
+    let root = testkit::root("pointless-many");
+    let mut line = String::new();
+    while line.len() + 20 <= 2000 {
+        line.push_str("[[a#^000000000000]] ");
+    }
+    let lines = vec![("supersedes", line.as_str()); 50];
+    let answer = create(&root, "person:alex", None, "many.md", "Many", &lines);
+    assert!(exo_json::to_string(&answer).len() <= exo_cli::fit::ANSWER_MAX_BYTES);
+    assert_eq!(answer.get("cut"), Some(&Value::Bool(true)));
+    assert_eq!(answer.get("written").unwrap().as_array().unwrap().len(), 50);
+    let shown = answer.get("unresolved").unwrap().as_array().unwrap();
+    assert!(shown.len() > 1000 && shown.len() < 5000, "{}", shown.len());
+}
+
 #[test]
 fn a_state_of_other_rules_is_not_indexed_until_the_next_sync() {
     let (root, config) = synced("rules");

@@ -292,6 +292,41 @@
           {"line":13,"line_id":"{line id of person/alex/projects/n377.md:13}"}
          ]
         }
+       },
+       "differs": {
+        "why": "exo_tools/19",
+        "rewrite": {
+         "answer": {
+          "author": {
+           "actor": "agent:alex-assistant",
+           "chain": ["person:alex","agent:alex-assistant"],
+           "harness": "compat 1",
+           "harness_trust": "client-reported",
+           "id": "4d94c45d",
+           "identity_trust": "local",
+           "kind": "ai",
+           "origin": "record",
+           "owners": {"agent:alex-assistant":"person:alex"}
+          },
+          "checksum": "sha256:{hash of person/alex/projects/n377.md}",
+          "note": "projects/n377.md",
+          "unresolved": [
+           {
+            "elsewhere": [{"note":"projects/ledger.md","vault":"team/platform"}],
+            "line": 12,
+            "line_id": "3aab0d578b83",
+            "target": "Ledger",
+            "type": "supersedes"
+           }
+          ],
+          "vault": "person/alex",
+          "write_id": "{session1}.2",
+          "written": [
+           {"line":12,"line_id":"{line id of person/alex/projects/n377.md:12}"},
+           {"line":13,"line_id":"{line id of person/alex/projects/n377.md:13}"}
+          ]
+         }
+        }
        }
       },
       {
@@ -1004,6 +1039,40 @@
          "write_id": "{session2}.2",
          "written": [{"line":12,"line_id":"{line id of person/priya/projects/n140.md:12}"}]
         }
+       },
+       "differs": {
+        "why": "exo_tools/19",
+        "rewrite": {
+         "answer": {
+          "author": {
+           "actor": "person:priya",
+           "chain": ["person:priya"],
+           "harness": "compat 1",
+           "harness_trust": "client-reported",
+           "id": "782e9df9",
+           "identity_trust": "local",
+           "kind": "human",
+           "model": "anthropic/claude-fable-5-2",
+           "model_trust": "client-reported",
+           "origin": "record",
+           "owners": {}
+          },
+          "checksum": "sha256:{hash of person/priya/projects/n140.md}",
+          "note": "projects/n140.md",
+          "unresolved": [
+           {
+            "elsewhere": [{"note":"projects/ledger.md","vault":"team/platform"}],
+            "line": 12,
+            "line_id": "3aab0d578b83",
+            "target": "Ledger",
+            "type": "endorses"
+           }
+          ],
+          "vault": "person/priya",
+          "write_id": "{session2}.2",
+          "written": [{"line":12,"line_id":"{line id of person/priya/projects/n140.md:12}"}]
+         }
+        }
        }
       },
       {
@@ -1208,6 +1277,40 @@
          "vault": "person/priya",
          "write_id": "{session2}.4",
          "written": [{"line":12,"line_id":"{line id of person/priya/projects/n768.md:12}"}]
+        }
+       },
+       "differs": {
+        "why": "exo_tools/19",
+        "rewrite": {
+         "answer": {
+          "author": {
+           "actor": "person:priya",
+           "chain": ["person:priya"],
+           "harness": "compat 1",
+           "harness_trust": "client-reported",
+           "id": "782e9df9",
+           "identity_trust": "local",
+           "kind": "human",
+           "model": "anthropic/claude-fable-5-2",
+           "model_trust": "client-reported",
+           "origin": "record",
+           "owners": {}
+          },
+          "checksum": "sha256:{hash of person/priya/projects/n768.md}",
+          "note": "projects/n768.md",
+          "unresolved": [
+           {
+            "elsewhere": [{"note":"projects/ledger.md","vault":"team/platform"}],
+            "line": 12,
+            "line_id": "3aab0d578b83",
+            "target": "Ledger",
+            "type": "supersedes"
+           }
+          ],
+          "vault": "person/priya",
+          "write_id": "{session2}.4",
+          "written": [{"line":12,"line_id":"{line id of person/priya/projects/n768.md:12}"}]
+         }
         }
        }
       },

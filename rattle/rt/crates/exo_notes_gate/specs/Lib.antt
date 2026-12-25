@@ -411,6 +411,14 @@ NoteAt g id l =
 abbrev pub PlaceAt : Gate → ℕ → NoteLoc → Type 0
 PlaceAt g id l = NoteAt g id l × (l.line_id ≡ None)
 
+-- The place of a line whose id is `s`: a row of the lines table with that line id, in a
+-- note the gate shows, with that note's place and the line's number.
+abbrev pub Holds : Gate → List ℕ → NoteLoc → Type 0
+Holds g s l =
+    (o : ObsRow) × In (parts g).obs o × (string (parts g) o.line_id ≡ s) × NoteSeen g o.note
+    × NoteAt g o.note l × (admits g.read l.vault ≡ true)
+    × (l.lines ≡ Some (o.line, o.line)) × (l.line_id ≡ Some s)
+
 -- An anchor of the note `id`: the columns of one of its link rows.
 abbrev pub AnchorIn : Gate → ℕ → AnchorAt → Type 0
 AnchorIn g id a = (k : LinkRow) × In (parts g).links k × (k.note ≡ id) × AnchorCols (parts g) k a

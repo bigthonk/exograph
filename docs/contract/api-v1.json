@@ -985,6 +985,37 @@
             "additionalProperties": false
           }
         },
+        "unresolved": {
+          "description": "The written supersedes, endorsed and contradiction lines that point at no line, one entry for each pointer (contract 4.4). Left out when there is none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["line", "type"],
+            "properties": {
+              "line": {"type": "integer", "minimum": 0},
+              "type": {"enum": ["endorses", "supersedes", "contradicts"]},
+              "target": {
+                "description": "With line_id: the pointer as written. Both are absent when the line has no pointer at a line.",
+                "type": "string"
+              },
+              "line_id": {"type": "string"},
+              "elsewhere": {
+                "description": "At most 5 notes, in vaults the caller may read, that hold a line with this id.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["vault", "note"],
+                  "properties": {
+                    "vault": {"$ref": "#/$defs/VaultId"},
+                    "note": {"type": "string"}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
         "text": {"type": "array", "items": {"type": "string"}},
         "served": {"$ref": "#/$defs/ReadSet"}
       },
