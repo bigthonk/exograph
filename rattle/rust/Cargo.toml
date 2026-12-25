@@ -10,10 +10,10 @@ members = ["compat", "crates/*", "platform"]
 
 # The version of Exograph, in this one place for everything cargo builds: `exograph
 # --version`, `serverInfo` and `status` (exo_cli's VERSION), the archives of
-# packaging/build.sh and every crate here but compat. The three copies that Bazel needs are
+# packaging/build.sh and every crate here, compat too. The three copies that Bazel needs are
 # checked against it by crates/exo_cli/tests/version.rs, and those below by cargo.
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0-rc.1"
 edition = "2024"
 description = "A part of exograph, the memory server for AI assistants. It has no stable API of its own."
 license = "Apache-2.0"
@@ -27,42 +27,42 @@ publish = false
 # exact, since the crates are parts of one program, so cargo stops at any line that is
 # not the version above.
 [workspace.dependencies]
-exo_access = { path = "crates/exo_access", version = "=0.1.0" }
-exo_bignum = { path = "crates/exo_bignum", version = "=0.1.0" }
-exo_chacha = { path = "crates/exo_chacha", version = "=0.1.0" }
-exo_cli = { path = "crates/exo_cli", version = "=0.1.0", default-features = false }
-exo_code = { path = "crates/exo_code", version = "=0.1.0" }
-exo_config = { path = "crates/exo_config", version = "=0.1.0" }
-exo_der = { path = "crates/exo_der", version = "=0.1.0" }
-exo_diff = { path = "crates/exo_diff", version = "=0.1.0" }
-exo_ecdsa = { path = "crates/exo_ecdsa", version = "=0.1.0" }
-exo_fetch = { path = "crates/exo_fetch", version = "=0.1.0" }
-exo_git = { path = "crates/exo_git", version = "=0.1.0" }
-exo_graph = { path = "crates/exo_graph", version = "=0.1.0" }
-exo_hash = { path = "crates/exo_hash", version = "=0.1.0" }
-exo_history = { path = "crates/exo_history", version = "=0.1.0" }
-exo_hkdf = { path = "crates/exo_hkdf", version = "=0.1.0" }
-exo_http = { path = "crates/exo_http", version = "=0.1.0" }
-exo_inflate = { path = "crates/exo_inflate", version = "=0.1.0" }
-exo_json = { path = "crates/exo_json", version = "=0.1.0" }
-exo_mcp = { path = "crates/exo_mcp", version = "=0.1.0" }
-exo_notes = { path = "crates/exo_notes", version = "=0.1.0" }
-exo_pack = { path = "crates/exo_pack", version = "=0.1.0" }
-exo_platform = { path = "platform", version = "=0.1.0" }
-exo_regex = { path = "crates/exo_regex", version = "=0.1.0" }
-exo_rsa = { path = "crates/exo_rsa", version = "=0.1.0" }
-exo_search = { path = "crates/exo_search", version = "=0.1.0" }
-exo_sha512 = { path = "crates/exo_sha512", version = "=0.1.0" }
-exo_smart = { path = "crates/exo_smart", version = "=0.1.0" }
-exo_syntax = { path = "crates/exo_syntax", version = "=0.1.0" }
-exo_text = { path = "crates/exo_text", version = "=0.1.0" }
-exo_tls = { path = "crates/exo_tls", version = "=0.1.0" }
-exo_tools = { path = "crates/exo_tools", version = "=0.1.0" }
-exo_trust = { path = "crates/exo_trust", version = "=0.1.0" }
-exo_vault = { path = "crates/exo_vault", version = "=0.1.0" }
-exo_write = { path = "crates/exo_write", version = "=0.1.0" }
-exo_x25519 = { path = "crates/exo_x25519", version = "=0.1.0" }
-exo_x509 = { path = "crates/exo_x509", version = "=0.1.0" }
+exo_access = { path = "crates/exo_access", version = "=0.2.0-rc.1" }
+exo_bignum = { path = "crates/exo_bignum", version = "=0.2.0-rc.1" }
+exo_chacha = { path = "crates/exo_chacha", version = "=0.2.0-rc.1" }
+exo_cli = { path = "crates/exo_cli", version = "=0.2.0-rc.1", default-features = false }
+exo_code = { path = "crates/exo_code", version = "=0.2.0-rc.1" }
+exo_config = { path = "crates/exo_config", version = "=0.2.0-rc.1" }
+exo_der = { path = "crates/exo_der", version = "=0.2.0-rc.1" }
+exo_diff = { path = "crates/exo_diff", version = "=0.2.0-rc.1" }
+exo_ecdsa = { path = "crates/exo_ecdsa", version = "=0.2.0-rc.1" }
+exo_fetch = { path = "crates/exo_fetch", version = "=0.2.0-rc.1" }
+exo_git = { path = "crates/exo_git", version = "=0.2.0-rc.1" }
+exo_graph = { path = "crates/exo_graph", version = "=0.2.0-rc.1" }
+exo_hash = { path = "crates/exo_hash", version = "=0.2.0-rc.1" }
+exo_history = { path = "crates/exo_history", version = "=0.2.0-rc.1" }
+exo_hkdf = { path = "crates/exo_hkdf", version = "=0.2.0-rc.1" }
+exo_http = { path = "crates/exo_http", version = "=0.2.0-rc.1" }
+exo_inflate = { path = "crates/exo_inflate", version = "=0.2.0-rc.1" }
+exo_json = { path = "crates/exo_json", version = "=0.2.0-rc.1" }
+exo_mcp = { path = "crates/exo_mcp", version = "=0.2.0-rc.1" }
+exo_notes = { path = "crates/exo_notes", version = "=0.2.0-rc.1" }
+exo_pack = { path = "crates/exo_pack", version = "=0.2.0-rc.1" }
+exo_platform = { path = "platform", version = "=0.2.0-rc.1" }
+exo_regex = { path = "crates/exo_regex", version = "=0.2.0-rc.1" }
+exo_rsa = { path = "crates/exo_rsa", version = "=0.2.0-rc.1" }
+exo_search = { path = "crates/exo_search", version = "=0.2.0-rc.1" }
+exo_sha512 = { path = "crates/exo_sha512", version = "=0.2.0-rc.1" }
+exo_smart = { path = "crates/exo_smart", version = "=0.2.0-rc.1" }
+exo_syntax = { path = "crates/exo_syntax", version = "=0.2.0-rc.1" }
+exo_text = { path = "crates/exo_text", version = "=0.2.0-rc.1" }
+exo_tls = { path = "crates/exo_tls", version = "=0.2.0-rc.1" }
+exo_tools = { path = "crates/exo_tools", version = "=0.2.0-rc.1" }
+exo_trust = { path = "crates/exo_trust", version = "=0.2.0-rc.1" }
+exo_vault = { path = "crates/exo_vault", version = "=0.2.0-rc.1" }
+exo_write = { path = "crates/exo_write", version = "=0.2.0-rc.1" }
+exo_x25519 = { path = "crates/exo_x25519", version = "=0.2.0-rc.1" }
+exo_x509 = { path = "crates/exo_x509", version = "=0.2.0-rc.1" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

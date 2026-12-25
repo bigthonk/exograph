@@ -133,6 +133,37 @@ describe('palette note hits', () => {
     expect(dialog.getByRole('option', { name: /60 days/ })).not.toHaveTextContent('superseded');
   });
 
+  it('says what each hit says before whose it is, and names a hit on the note itself', async () => {
+    const user = userEvent.setup();
+    const next = { ...NOTE.line.loc, line_id: 'bbbbbbbbbbbb' };
+    const { vault, note, checksum } = NOTE.loc;
+    const hits: Hit[] = [
+      {
+        ...NOTE,
+        text: ['- [decision] Orchid opens on Monday. #stated (by:alice 2026-10-01)'],
+        superseded_by: [next],
+      },
+      {
+        ...NOTE,
+        loc: next,
+        line: { ...NOTE.line, loc: next, author: { ...NOTE.line.author, kind: 'ai' } },
+        text: ['- [supersedes] Orchid opens on Tuesday. #stated (by:claude@0a1b2c3d 2026-10-02)'],
+      },
+      { loc: { vault, note, checksum }, scope: 'notes', score: 1 },
+    ];
+    renderApp(fakeClient({ search: { more: false, hits } }));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}refund');
+    const dialog = within(screen.getByRole('dialog'));
+    const monday = await dialog.findByRole('option', { name: /Monday/ });
+    expect(monday.textContent).toBe(
+      'Orchid opens on Monday.supersededrefund · eng · human · stated',
+    );
+    const [, tuesday, title] = dialog.getAllByRole('option').slice(1);
+    expect(tuesday?.textContent).toBe('Orchid opens on Tuesday.refund · eng · AI · stated');
+    expect(title?.textContent).toBe('refundeng');
+  });
+
   it('leaves a palette hit unmarked before its replacement takes effect', async () => {
     const user = userEvent.setup();
     const hit = {

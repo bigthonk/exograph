@@ -656,6 +656,11 @@
     },
     {
       "file": "search-inspect.e2e.ts",
+      "title": "Cmd+K, Search and the Inspector › Cmd+K shows on phones and wide windows the words that tell the lines of a note apart",
+      "areas": ["search", "accessibility"]
+    },
+    {
+      "file": "search-inspect.e2e.ts",
       "title": "Cmd+K, Search and the Inspector › Search lists hits with provenance, filters by prov:inferred, and Enter opens the hit",
       "areas": ["search"]
     },
