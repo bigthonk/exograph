@@ -1,0 +1,160 @@
+# A 30-day launch scorecard that tracks nobody
+
+After a launch, do people get from the demo to using Exograph again a week later? This is
+the kit for finding out from counts that already exist and from what people choose to say.
+
+**Status: nothing has been collected.** Nobody has been contacted, no launch day is set and
+no source is approved. The only numbers here are in [`fixture/`](fixture), and they are
+invented.
+
+| File | For |
+|---|---|
+| [`PROTOCOL.md`](PROTOCOL.md) | Optional: how to ask people by hand, with the exact words |
+| [`DECISION.md`](DECISION.md) | The weekly template: continue, change or pause |
+| [`blank/`](blank) | Empty sheets to copy to a folder **outside** any repository |
+| [`scorecard.py`](scorecard.py) | Turns the sheets into a report |
+| [`fixture/`](fixture), [`fixture/report.md`](fixture/report.md) | Invented sheets with every awkward case, and their report on day 30 |
+| [`recall_check.py`](recall_check.py) | Plays the recall question on a real binary |
+
+## Run it
+
+From the repository root, with Python 3.9 or later and nothing else:
+
+```sh
+python3 eval/launch_metrics/scorecard.py eval/launch_metrics/fixture --as-of 2027-03-30
+python3 eval/launch_metrics/scorecard_test.py
+```
+
+The first prints `fixture/report.md`. The script reads four files, prints, and does nothing
+else. It uses no network and writes no file. `--as-of` is the last whole day to count:
+anything received or read after it stays out.
+
+For the recall check, build the portable rewrite first:
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+python3 eval/launch_metrics/recall_check.py --binary rattle/rust/target/debug/exograph
+```
+
+It saves an invented line in one server session and looks for it in a new one. Four `ok`
+lines mean that a tester can see what the recall and reuse questions ask about: the note an
+answer came from, and the day a line was saved.
+
+CI runs none of this yet.
+
+## What each measure means
+
+Each is defined on its own, and none is worked out from another.
+
+| Measure | Counts | Does not mean |
+|---|---|---|
+| **Visitor** | What an approved source calls a unique visitor in one launch week | A person: one person can be in several weeks, channels and sources, so visitors are never added up |
+| **Demo completion** (source) | Times the end of the public demo was reached ("Handoff complete" on [`/demo/`](https://exograph.ai/demo/)) | That anyone understood it, or installed anything |
+| **Download** | Times a release file was fetched | An installation or a person: upgrades, scripts, mirrors and repeats all count |
+| **Demo completion** (told) | A person says they reached that end | |
+| **Confirmed install** | A person says or shows that a client on their machine listed Exograph's tools or called one | That they saved anything |
+| **First cross-session recall** | Within seven days of installing (days 0 to 6), they got back in a **new** conversation something saved in an earlier one, and Exograph supplied it | An answer from the assistant's own memory, or the built-in demo |
+| **Seven-day reuse** | They saved or looked up something of their **own** on any day from 7 to 13 after installing | Use on day 3, use for the study, or having it still installed |
+| **Interview** | An interview was offered and took place | Approval of the product |
+| **Hosting interest** | A yes to the one hosting question in the protocol | A signup, a price accepted, or use of the local program |
+
+Stars, forks and followers are not measures here, and `counts.csv` has no name for them. A
+star says that someone pressed a button once. It says nothing about whether they came back.
+
+**Shown and said.** For install, recall and reuse the sheet keeps apart what the person
+showed and what they only said. Only `shown` is verified.
+
+## Weeks, cohorts and channels
+
+Day 1 is the launch day. Launch weeks start on days 1, 8, 15, 22 and 29, and the fifth has two
+days. Use one time zone for every date, UTC unless you have a reason.
+
+| Rows | Belong to the week of |
+|---|---|
+| Visitor, demo completion, download | the event |
+| Demo (told), install, interview, hosting | the person's **first contact** |
+| Recall, reuse | the person's **installation** |
+
+A cohort is **mature** three days after the last of its people could have finished: the end
+of the week, plus the window (6 days for recall, 13 for reuse, none for the rest), plus
+3 days to ask and answer. Until then the report gives its size and the day it matures, and leaves it out of
+every total. On day 30, recall can be read for weeks 1 to 3 and reuse for weeks 1 and 2.
+**The last reuse cohort matures on day 46**, so run the report again then.
+
+The channel is what the person says when asked how they heard of Exograph, or the source's
+own split. It is one of the words listed in `launch.json`. `unknown` is always one of them,
+and is never guessed away. Do not put a tag in a link to learn the channel.
+
+## The sheets
+
+Copy `blank/` to a private folder and fill in `launch.json`: the launch day, the channels
+and the approved sources. Set `synthetic` to `true` for invented numbers, and the report
+says so at the top.
+
+**`counts.csv`** has a row for each reading of a source.
+
+| Column | Holds |
+|---|---|
+| `measure` | `visitor`, `demo_completion` or `download` |
+| `source`, `channel` | Words from `launch.json`. Use channel `unknown` for what a source does not split |
+| `week` | 1 to 5. The count is for that week alone |
+| `read_on` | The day it was read. A count read before its week was over is shown as incomplete |
+| `count` | A whole number, or `unknown`. Never `0` for something that was not measured |
+
+GitHub's `download_count` is a running total. Read it at each week's end and write down the
+difference. If a reading was missed, that week is `unknown`.
+
+**`people.csv`** has a row for each person who wrote in.
+
+| Column | Holds |
+|---|---|
+| `code` | `P001`, `P002` and so on. Never made from a name, handle or address |
+| `channel`, `first_contact` | As above, and the day they first wrote |
+| `duplicate_of` | The earlier code, when the same person turns out to have two. Otherwise `-` |
+
+**`answers.csv`** has a row for each answer to one question.
+
+| Column | Holds |
+|---|---|
+| `id` | `A001`, `A002` and so on |
+| `code`, `received` | Who, and the day the answer came |
+| `question` | `demo`, `install`, `recall`, `reuse`, `interview` or `hosting` |
+| `answer` | `yes`, `no`, or `no_answer` for asked and silent or skipped. Not asked: no row |
+| `day` | For a yes to install, recall (the first time), reuse (a day of use) or interview: the day, or `unknown`. Otherwise `-` |
+| `evidence` | For a yes to install, recall or reuse: `shown` or `said`. Otherwise `-` |
+| `replaces` | The id of an earlier answer that was wrong. Otherwise `-` |
+
+There is no column for a name, a message, a prompt or a remark. A cell that does not fit its
+column stops the run. The message names the line and column and does not repeat the cell. The
+form cannot tell what a word means, so do not list a person's name as a channel or source.
+
+## How the awkward cases are counted
+
+- **Denominators.** People are always "k of n", with n the people in the mature cohorts.
+  Downloads are never a denominator for people, nor people for downloads. Demo completions
+  stand beside the visitors of the same source, channel and week, or beside `unknown`.
+- **Unknowns.** Silence, a question nobody asked and a yes without a day are `unknown`, never
+  `no`. "At least" is what was shown, and "At most" adds what was only said and every
+  unknown. The truth about these people lies between.
+- **Duplicates.** A row entered twice counts once. A later reading of a source's week takes
+  the place of the earlier. Two codes of one person become one with `duplicate_of`: the
+  earliest installation and the strongest evidence stand. Two codes nobody recognised as one
+  person count as two, which the script cannot see.
+- **Contradictions** stop the run until an answer with `replaces` settles them. "Not yet" and
+  a later yes do not contradict. For hosting, the latest answer stands.
+- **Asked too early.** A no or a silence about recall or reuse that came before the person's
+  window had ended settles nothing.
+- **Wrote in late.** Someone who first writes more than six days after installing is left out
+  of recall and reuse. People who stayed are more likely to write late than people who left,
+  so counting them would flatter the result.
+- **Outside the 30 days.** Someone who wrote or installed before the launch day is in no
+  table. Someone who installed after day 30 is not in recall or reuse.
+
+The report's last table says how many of each there were.
+
+## What it cannot say
+
+People who write in chose to. Their results are not a rate for everyone who installed, and
+nothing here estimates one. Channels with a few people in them cannot be compared. The
+report holds no codes, but a row of one person can still point at them: keep it in the
+private folder, and share only the "At a glance" table.

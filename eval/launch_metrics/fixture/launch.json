@@ -1,0 +1,6 @@
+{
+  "synthetic": true,
+  "launch_day": "2027-03-01",
+  "channels": ["article", "friend", "search", "social", "unknown"],
+  "sources": ["example-host", "github-releases"]
+}
