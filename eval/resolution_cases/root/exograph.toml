@@ -1,0 +1,19 @@
+# The invented organisation of the resolution cases. No repository, so nothing is fetched.
+schema       = 2
+organisation = "heron"
+
+# Two callers. Nora reads org and team/quay, Omar reads org.
+[people.nora]
+teams = ["quay"]
+
+[people.omar]
+
+[agents.scout]
+kind  = "ai"
+owner = "person:nora"
+
+# The kinds of the names in the hand-written stamps.
+[legacy]
+nora  = "human"
+omar  = "human"
+scout = "ai"
