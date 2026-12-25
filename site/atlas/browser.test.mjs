@@ -75,6 +75,9 @@ for (const [width, height, colorScheme] of [
     await expect.poll(() => button('Friday').evaluate(b => b.style.left)).toBe('50%');
     assert.deepEqual(await overflow(), []);
     await checkMap(page, 5, 10);
+    const faint = page.locator('#world path.faint');
+    await expect(faint).toHaveCount(6);
+    await expect(faint.first()).toHaveCSS('opacity', '0.12');
     await button('Thursday').press('Enter');
     await expect(detail).toContainText(plan.text);
     await expect(detail).toContainText('Replaced');
@@ -105,12 +108,15 @@ for (const [width, height, colorScheme] of [
     await expect(detail).toContainText(guess.text);
     await button('Checklist').tap();
     await expect(detail).toContainText(sample.source.text.trim().split('\n').at(-1));
+    await expect(faint).toHaveCount(9);
     await button('Back to atlas').click();
     await expect(button('Scout')).toBeFocused();
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await button('Meeting').click();
     await expect(detail).toContainText('replaced the Thursday decision');
+    const background = page.locator('.node[data-kind="Project"]');
+    assert.ok(await background.evaluate(b => parseFloat(b.style.top) < 30));
     await button('Plan').click();
     await checkMap(page, 4, 3);
     await button('Growth').click();

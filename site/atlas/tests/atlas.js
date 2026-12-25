@@ -55,6 +55,8 @@ function layout(neighbours) {
   const target = { ...stage, [selected]: [50, 45] };
   const slots = [[23, 21], [77, 68], [77, 21], [23, 68]];
   neighbours.forEach((id, i) => { target[id] = slots[i]; });
+  // Leave the centre clear of the project's faint ring and incoming paths.
+  if (selected !== 'project' && !neighbours.includes('project')) target.project = [50, 10];
   return target;
 }
 
