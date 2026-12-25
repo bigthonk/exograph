@@ -60,8 +60,9 @@ before the upgrade could be restored, without what was written later.
 
 ### Opened in a browser
 
-`compare.py` opens no page. These journeys ran on the candidate's own x86-64 Linux program,
-local and hosted, on 25 December 2026. All 51 runs in their five files passed, in Chromium.
+`compare.py` opens no page. These journeys ran, local and hosted, on 25 December 2026, on the
+x86-64 Linux program of the earlier candidate `b3ca5fb28`. They were not run again on
+`d9de4a653755`. All 51 runs in their five files passed, in Chromium.
 
 | The notes say | Journeys that open it |
 | --- | --- |
@@ -84,15 +85,15 @@ changes. A part that no page opens does not belong in the notes.
 | Archive | Built, installed, upgraded | Handoff check | Questions and pages above |
 | --- | --- | --- | --- |
 | Linux x86-64 | Ubuntu 24.04 | Passed | Asked |
-| Linux arm64 | Ubuntu 24.04 | Not run | Not asked |
-| macOS Apple silicon | macOS 15 | Not run | Not asked |
-| macOS Intel | macOS 15 | Not run | Not asked |
+| Linux arm64 | Ubuntu 24.04 | Passed | Not asked |
+| macOS Apple silicon | macOS 15 | Passed | Not asked |
+| macOS Intel | macOS 15 | Passed | Not asked |
 
 The second column is the workflow run's. The [handoff check](../../../eval/release_handoff/README.md)
-has to pass on all four before a release, and so do the other checks of the
-[release review](../release-review/README.md), which so far has an older candidate. Both
-candidates can leave a repository unindexed after a killed sync, which
-[#824](https://github.com/bigthonk/exograph/pull/824) has fixed on `main` since. No Homebrew upgrade
+has to pass on all four before a release. It passed on all four archives of this candidate, and so
+did the other checks of the [release review](../release-review/README.md). A killed sync could leave
+a repository unindexed, which [#824](https://github.com/bigthonk/exograph/pull/824) fixed on `main`
+before this candidate was built. No Homebrew upgrade
 or downgrade was tried: those steps in the notes follow from the formula. There is no Windows build.
 
 ## Prerelease or release
@@ -111,7 +112,7 @@ or downgrade was tried: those steps in the notes follow from the formula. There 
 The prerelease notes let people try it on a copy of their memory, beside 0.1.0. Both notes say
 the same about the program, and the test holds them to that: change them together.
 
-**Tried on 25 December 2026** with the candidate's commit, its version raised to 0.2.0-rc.1,
+**Tried on 25 December 2026** with the earlier candidate `b3ca5fb28`, its version raised to 0.2.0-rc.1,
 built on x86-64 Linux and never published. It installed clean and over 0.1.0, and the
 [upgrade drill](../../../eval/launch_upgrade/README.md) passed. The commands in the prerelease
 notes worked as printed, with the download served from disk, with a memory made by 0.1.0 and

@@ -84,7 +84,7 @@ These three held the release before this candidate. This candidate was built aft
 - **macOS builds were broken** on `main` when this review began: two file names differed only in case
   ([failed run](https://github.com/bigthonk/exograph/actions/runs/51791310856), fixed by [#807](https://github.com/bigthonk/exograph/pull/807)).
   CI builds on Linux alone, so only a Release run shows such a fault.
-- **Two green pull requests broke `main` together.** The candidate built before this one, `3835acdd9`,
+- **Two green pull requests broke `main` together.** An earlier candidate, `3835acdd9`,
   failed `first_minutes` here: on a phone, the buttons of a note's panel lay over the date slider.
   [Web](https://github.com/bigthonk/exograph/actions/runs/51793749661) failed on `main` for the same reason.
   [#811](https://github.com/bigthonk/exograph/pull/811) fixed it, and this candidate has it.
