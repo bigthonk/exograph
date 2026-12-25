@@ -215,10 +215,12 @@ async function visit(bin, env, dist, step, previous) {
       await page.getByRole('button', { name: 'Open Atlas' }).click();
       await page.getByRole('treeitem', { name: vault + ', 0 notes' }).waitFor();
       // The live stream includes this visitor's own writes only with this option on.
-      const drawer = page.locator('[data-trace-drawer] button').first();
-      await drawer.click();
-      await page.getByRole('checkbox', { name: 'Show my own calls' }).check();
-      await drawer.click();
+      const closedDrawer = page.locator('[data-trace-drawer="collapsed"]');
+      const openDrawer = page.locator('[data-trace-drawer="open"]');
+      await closedDrawer.getByRole('button').click();
+      await openDrawer.getByRole('checkbox', { name: 'Show my own calls' }).check();
+      await openDrawer.getByRole('button', { name: 'Close', exact: true }).click();
+      await closedDrawer.waitFor();
       // Observe the canvas itself. A changed count or a moving overlay alone
       // does not show that the map drew this particular new note.
       const drawn = await canvas.evaluateHandle((el, title) => {
@@ -260,7 +262,7 @@ async function visit(bin, env, dist, step, previous) {
 
 // Keep evidence to checked identities, fixed labels and timings. Neither browser
 // diagnostics nor server output (including the sign-in link) may reach the report.
-export async function run(args, dist = join(repo, 'ui/dist')) {
+export async function run(args, dist = join(repo, 'ui/dist'), removeHome = rmSync) {
   const start = performance.now();
   const report = { result: 'FAIL', timings_ms: {}, cleanup: false, unrun: targets };
   let at = start;
@@ -303,7 +305,7 @@ export async function run(args, dist = join(repo, 'ui/dist')) {
     step('cleanup');
     try {
       if (busy.listening) await new Promise((done) => busy.close(done));
-      if (home) rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+      if (home) removeHome(home, { recursive: true, force: true, maxRetries: 3 });
       report.cleanup = !home || !existsSync(home);
     } catch {
       report.cleanup = false;

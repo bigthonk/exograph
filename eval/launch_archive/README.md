@@ -32,9 +32,10 @@ lacks Chromium's system libraries.
 
 Run only the matching command from the repository root. Replace `dist` with
 the location of the staged files. For the focused tests, substitute `test.mjs`
-for `run.mjs` with the same arguments. They require a real pass and reject a
-missing archive, a wrong checksum and a stale embedded JavaScript file even
-when its filename and the binary revision still match.
+for `run.mjs` with the same arguments. They require a real pass. They check
+that the runner rejects a missing archive or wrong checksum before calling
+the installer, and detects a stale embedded JavaScript file even when its
+filename and the binary revision still match.
 
 ```sh
 # ubuntu-24.04

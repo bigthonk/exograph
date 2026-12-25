@@ -82,6 +82,14 @@ try {
 
   writeFileSync(manifest, '0'.repeat(64) + '  ' + basename(archive) + '\n#token=canary\n');
   assert(!check(1, 'checksum').binary_sha256);
+  // Report both failures, even if cleanup fails after the checksum rejection.
+  const both = await run({ archive, manifest, target }, undefined, (home, options) => {
+    rmSync(home, options);
+    throw new Error('canary');
+  });
+  assert.equal(both.failed, 'checksum');
+  assert.equal(both.cleanup, false);
+  assert(!forbidden.test(JSON.stringify(both)));
   copyFileSync(values.manifest, manifest);
 
   // The install and its revision still match. Simulate a newer reference build
