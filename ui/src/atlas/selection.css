@@ -1,0 +1,189 @@
+.local-graph {
+  position: absolute;
+  inset: 0;
+  background: white;
+  color: #151515;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font:
+    13px system-ui,
+    sans-serif;
+}
+.local-graph header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px;
+  flex-wrap: wrap;
+}
+.local-graph button {
+  cursor: pointer;
+}
+.local-graph header button {
+  border-radius: 20px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.local-graph header button:first-child {
+  margin-right: auto;
+}
+.local-graph header button[aria-pressed='true'] {
+  background: #171717;
+  color: white;
+}
+.local-graph header button:hover {
+  box-shadow: 0 0 0 1px #888;
+}
+.local-field {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.local-field svg {
+  position: absolute;
+  inset: 0;
+}
+.local-field button {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  line-height: 1.22;
+  overflow-wrap: anywhere;
+  transition: opacity 0.19s;
+}
+.local-field .local-center {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  justify-content: center;
+}
+.local-center span {
+  position: absolute;
+  top: 31px;
+  font:
+    italic 19px/1.12 Georgia,
+    serif;
+  width: max-content;
+  max-width: min(176px, 28cqw);
+  text-align: center;
+  background: #fffffff0;
+  padding: 2px;
+}
+.local-field {
+  container-type: inline-size;
+}
+.local-field i {
+  display: block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 1px solid #111;
+  border-radius: 100%;
+  background: #141414;
+}
+.local-field .local-center i {
+  width: 17px;
+  height: 17px;
+  outline: 1px solid #111;
+  outline-offset: 4px;
+  box-shadow: 0 0 0 4px white;
+}
+.local-field i.empty {
+  background: white;
+}
+.local-field i.code {
+  border-radius: 0;
+  transform: rotate(45deg);
+}
+.local-field i.source {
+  border-radius: 0;
+}
+.local-point {
+  min-height: 32px;
+  font-size: 12px;
+}
+.local-point:is(:focus-visible, :hover) i {
+  outline: 1px solid #111;
+  outline-offset: 3px;
+}
+.local-point span,
+.local-center span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.local-point.west {
+  transform: translate(calc(-100% + 5px), -50%);
+  flex-direction: row-reverse;
+  text-align: right;
+}
+.local-point.east {
+  transform: translate(-5px, -50%);
+  text-align: left;
+}
+.local-graph footer {
+  font-size: 12px;
+  color: #555;
+  min-height: 42px;
+  padding: 9px 14px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.local-empty {
+  position: absolute;
+  bottom: 8%;
+  width: 100%;
+  text-align: center;
+  color: #666;
+}
+
+.local-field svg {
+  overflow: visible;
+}
+.local-field span,
+.local-empty {
+  opacity: var(--labels);
+}
+.local-point span {
+  background: #ffffffdd;
+}
+.local-field i {
+  scale: var(--dot);
+}
+.local-graph header,
+.local-graph footer {
+  opacity: var(--fade);
+  background: #ffffffa6;
+}
+.atlas-stage:has(.local-graph) {
+  overflow: hidden;
+}
+.atlas-stage:has(.local-graph) > aside[aria-labelledby='atlas-note-title'] {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 20;
+  animation: panel-in 460ms ease-in-out both;
+}
+.atlas-stage:has(.local-graph[data-closing='true']) > aside[aria-labelledby='atlas-note-title'] {
+  animation: panel-out 350ms ease-in both;
+}
+@keyframes panel-in {
+  from {
+    transform: translateX(105%);
+  }
+}
+@keyframes panel-out {
+  to {
+    transform: translateX(105%);
+  }
+}
+.local-graph {
+  padding-right: 20rem;
+}
