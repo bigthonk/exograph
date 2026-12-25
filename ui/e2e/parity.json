@@ -100,6 +100,11 @@
     },
     {
       "file": "briefing.e2e.ts",
+      "title": "the briefing after a night of agent work › brings the replay into view while it plays, on a phone and on a laptop",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "briefing.e2e.ts",
       "title": "the briefing after a night of agent work › works by keyboard with motion reduced, on a phone and in both themes",
       "areas": ["keyboard", "accessibility"]
     },
