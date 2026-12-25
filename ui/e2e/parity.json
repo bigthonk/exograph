@@ -363,6 +363,11 @@
     },
     {
       "file": "repositories.e2e.ts",
+      "title": "exploring a repository on the Atlas › on a phone › swipes pan the full screen map and scroll past the inline map to files and notes",
+      "areas": ["graph"]
+    },
+    {
+      "file": "repositories.e2e.ts",
       "title": "exploring a repository on the Atlas › the code map fills its panel and keeps its height, with the files below it",
       "areas": ["graph"]
     },
