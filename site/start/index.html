@@ -51,19 +51,19 @@
     <h2><span>01</span> Choose one build</h2>
     <p>Start on a clean Mac or Linux machine with Git, curl and a working Claude Code CLI.
       Use a Bash or Zsh terminal in an empty workspace. Keep this shell open for every command.</p>
-    <p><strong>Public release · 0.1.0</strong> supports the handoff through step 4.
-      This downloads and runs the <a href="https://github.com/bigthonk/exograph/releases/download/v0.1.0/install.sh">release installer</a>.
+    <p><strong>Public release · 0.2.0</strong> supports all five steps, Atlas included.
+      This downloads and runs the <a href="https://github.com/bigthonk/exograph/releases/latest/download/install.sh">release installer</a>.
       Skip the installer if <code>$HOME/.local/bin/exograph</code> already exists. It would replace that file.</p>
-    <pre><code>curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.1.0/install.sh | sh</code></pre>
+    <pre><code>curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh</code></pre>
     <pre><code>exo="$HOME/.local/bin/exograph"</code></pre>
     <details>
-      <summary>Candidate with Atlas · build from source instead</summary>
+      <summary>Build from source instead</summary>
       <p>For all five steps, use the portable Rust build with the UI included.
         You need Rust 1.100+, a linker and Node 22.12+ with npm. From the same shell, run</p>
       <pre><code>git clone https://github.com/bigthonk/exograph.git &amp;&amp; (cd exograph &amp;&amp; packaging/build-ui.sh --release)</code></pre>
       <pre><code>exo="$PWD/exograph/rattle/rust/target/release/exograph"</code></pre>
       <p>Keep the checkout in place. The source build can report the same version as the release.
-        Use the path above for the binary with Atlas.</p>
+        Use the path above for the binary you built.</p>
       <p>Before starting Claude, change to a separate empty folder in this shell.
         The checkout’s README contains the answer.</p>
     </details>
@@ -124,8 +124,8 @@
     <details>
       <summary>Optional · try the same question in Codex</summary>
       <p>Exit Claude Code. Run <code>codex mcp get exograph</code> first.
-        Skip this if the name exists or the check is inconclusive. Release 0.1.0 can
-        overwrite a Codex entry. Only if there’s no such server, run</p>
+        Skip this if the name exists or the check is inconclusive. 0.2.0 leaves an
+        existing Codex entry alone and says how to replace it; 0.1.0 could overwrite it. Only if there’s no such server, run</p>
       <pre><code>"$exo" init --root "${sample:?}" --name alice --client codex</code></pre>
       <p>Verify the same root with <code>codex mcp get exograph</code>.
         Restart Codex, check <code>/mcp</code> and ask the question above in a new session.
@@ -135,9 +135,9 @@
 
   <section id="atlas">
     <h2><span>05</span> Find Kestrel in Atlas</h2>
-    <p><strong>Candidate only.</strong> Exit the assistant. On public 0.1.0, either
-      <a href="#cleanup">finish here</a> or expand “Candidate with Atlas” in
-      <a href="#install">step 1</a> and build it now, keeping the same <code>sample</code>.
+    <p>Exit the assistant. If your program is 0.1.0, which has no Atlas, either
+      <a href="#cleanup">finish here</a> or install 0.2.0 as in
+      <a href="#install">step 1</a>, keeping the same <code>sample</code>.
       There’s no need to register again
       just to view the note.</p>
     <pre><code>"$exo" ui --root "${sample:?}" --as person:alice</code></pre>

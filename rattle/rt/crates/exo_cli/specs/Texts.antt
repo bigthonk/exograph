@@ -48,7 +48,7 @@ abbrev pub output_failed_line : Text → Text
 output_failed_line why = log_prefix ++ bytes "could not write the output: " ++ why ++ nl
 
 abbrev pub version_line : Text
-version_line = bytes "exograph 0.2.0-rc.1" ++ nl
+version_line = bytes "exograph 0.2.0" ++ nl
 
 abbrev pub too_far : Text → Text
 too_far text = quote_debug text ++ bytes " is too far away"

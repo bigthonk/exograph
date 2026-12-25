@@ -17,7 +17,7 @@ use exo_json_rt::{Map, Value};
 /// Exograph's version, in `--version`, in `serverInfo` and in `status`. It is a copy of the
 /// one in `rust/Cargo.toml`, which nothing here can read; the twin's `tests/version.rs`
 /// fails when the two differ.
-pub const VERSION: &str = "0.2.0-rc.1";
+pub const VERSION: &str = "0.2.0";
 
 /// The reference's `store::SCHEMA_VERSION`: the version of the index schema.
 pub const INDEX_SCHEMA: u32 = 1;

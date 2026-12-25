@@ -1,9 +1,11 @@
 # Guide
 
 How to install Exograph, set it up for one person or a team, write to it, and bring notes
-in. The current release is [0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0).
-“Source build” marks features available from a checkout of the portable Rust rewrite
-that 0.1.0 lacks.
+in. The current release is [0.2.0](https://github.com/bigthonk/exograph/releases/tag/v0.2.0),
+the first full release built from the portable Rust rewrite. “Source build” marks
+features as they were before 0.2.0, when only a checkout of that rewrite had them.
+[0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0), the original Rust
+program, lacks them.
 
 - [Install](#install)
 - [Set up for one person](#set-up-for-one-person)
@@ -37,8 +39,8 @@ With Rust 1.100 or later and a C compiler, `cargo install exograph` builds 0.1.0
 and `cargo binstall exograph` fetches its prebuilt binary. crates.io has no other version
 yet.
 
-The next release will use the portable Rust rewrite in `rattle/rust/` with the
-[web UI](#browse-your-memory-source-build) included. To build that program now
+Release 0.2.0 uses the portable Rust rewrite in `rattle/rust/` with the
+[web UI](#browse-your-memory-source-build) included. To build that program
 from a checkout, you need Rust 1.100 or later, a linker (such as the one that
 comes with a C compiler) and Node 22.12 or later.
 
@@ -51,8 +53,9 @@ Node. To do without Node and the UI, run
 `cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph`
 instead.
 
-**When the next release ships**, install it over 0.1.0 using the same method and
-restart your clients. The rewrite uses the same memory and keeps its own index.
+**Coming from 0.1.0**, copy your memory first, as the
+[release notes](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) show. Then
+install 0.2.0 over 0.1.0 using the same method and restart your clients. The rewrite uses the same memory and keeps its own index.
 It finds notes at once and repositories once the server indexes them or you run
 `exograph sync`. The old index stays, so 0.1.0 still works if you go back.
 
@@ -83,7 +86,7 @@ use that instead. The line is stamped with the client's agent and with you.
 
 The first time you run `init`, give the repositories with it: `exograph init --repo .`
 inside one, or `--repo` with a clone URL. On a memory that exists, `init` refuses `--repo`.
-A source build adds one with a command instead:
+From 0.2.0, a command adds one to a memory that exists:
 
 ```sh
 cd my-project && exograph repo add .              # or a clone URL
@@ -119,7 +122,7 @@ client: one server indexes for all of them.
 url = "https://github.com/BurntSushi/memchr.git"   # or the path of a local repository
 ```
 
-When some clients run a source build and any runs 0.1.0, restart them all as well.
+When some clients run 0.2.0 and any runs 0.1.0, restart them all as well.
 
 ### Check the clients
 
@@ -127,9 +130,8 @@ When some clients run a source build and any runs 0.1.0, restart them all as wel
 is left as it is, so it may point at another memory: to connect it to this one, remove that
 server in the client and run `init` again. Codex is the exception in 0.1.0: that `init`
 replaces the entry without asking (seen with Codex 0.179.0), so run
-`codex mcp get exograph` first. The rewrite in `rattle/rust`, which later releases
-are built from, leaves Codex's entry too, and says for each client what the server that is
-there runs and how to replace it. Running `init` again only registers clients: it never
+`codex mcp get exograph` first. From 0.2.0, `init` leaves Codex's entry too, and says
+for each client what the server that is there runs and how to replace it. Running `init` again only registers clients: it never
 rewrites `exograph.toml`. `exograph init --help` lists the options.
 
 What an assistant should do with the memory when a task starts and ends is one page of
@@ -175,8 +177,8 @@ means finding its line and the lines that cite it, not reconstructing a rewritte
 **Preview in 0.1.0 and the portable Rust build.** You run the server and provide
 HTTPS. The public website serves examples only. Start with invented data and
 review the [open audit findings](../README.md#limits) before sharing real notes.
-To add the web UI with `serve --http <addr> --ui`, you need a
-[source build with the UI](#browse-your-memory-source-build).
+To add the web UI with `serve --http <addr> --ui`, you need
+[0.2.0 or a build with the UI](#browse-your-memory-source-build).
 
 **1. Create a private root.** On the server, [install Exograph](#install) and Git.
 Use a dedicated account. Follow the installer's `PATH` instructions for that
@@ -449,8 +451,10 @@ To use these tools over HTTPS, follow the
 
 ## Browse your memory: source build
 
-The Brain Inspector is a web UI for your own memory. It is a preview and is **not in
-0.1.0**: build it from a checkout, with Node 22.12 or later (`ui/README.md`):
+The Brain Inspector is a web UI for your own memory. It is a preview, and it is in
+**0.2.0**, but **not in 0.1.0**. With 0.2.0 installed, run
+`~/.local/bin/exograph ui --open`. To build it from a checkout instead, with Node 22.12
+or later (`ui/README.md`):
 
 ```sh
 packaging/build-ui.sh --release
