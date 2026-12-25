@@ -1,0 +1,94 @@
+{
+  "seconds": 27,
+  "fps": 30,
+  "sizes": {
+    "landscape": {
+      "width": 1920,
+      "height": 1080
+    },
+    "vertical": {
+      "width": 1080,
+      "height": 1920
+    }
+  },
+  "checkout": {
+    "commit": "197d181dda070d0efc7325436238e737de99a337",
+    "changed": false
+  },
+  "binary": {
+    "version": "exograph 0.1.0",
+    "sha256": "d62443bd48ebd3361b7f7520ca30a50857c6a4cce5b4e86b200809478c55d247"
+  },
+  "browser": "161.0.8219.4",
+  "files": {
+    "atlas-landscape-1-overview.png": {
+      "bytes": 133302,
+      "sha256": "eb2c8fdecbf77d32a49bb4b6d636b18729e5bcd95e0252adf02c97fa41833dc9"
+    },
+    "atlas-landscape-2-link.png": {
+      "bytes": 173725,
+      "sha256": "f61c19a155672066ce7474a8ccb6cec5a5b9f6233467b2d9f780764e80b130a0"
+    },
+    "atlas-landscape-3-focus.png": {
+      "bytes": 306995,
+      "sha256": "817144d4485b9ac7f5ef0a34061a0175be5c19c54aadf644e3ac436ab9ae9034"
+    },
+    "atlas-landscape-4-evidence.png": {
+      "bytes": 386078,
+      "sha256": "7e19dfb31dc35f79bb20adcd078521f9ecc888dced59d6e14e9c9d77f2aa58ba"
+    },
+    "atlas-landscape-5-return.png": {
+      "bytes": 135663,
+      "sha256": "369a909eea4fc7382d55379077649f1309119f4ccf2e3519a7f8bec97ab03fbf"
+    },
+    "atlas-landscape-poster.png": {
+      "bytes": 306995,
+      "sha256": "817144d4485b9ac7f5ef0a34061a0175be5c19c54aadf644e3ac436ab9ae9034"
+    },
+    "atlas-landscape.md": {
+      "bytes": 1781,
+      "sha256": "cd9d6bfcc92716f7200100cf5ca39009df72f590cc7a63978da0cd70ad17a405"
+    },
+    "atlas-landscape.mp4": {
+      "bytes": 1557469,
+      "sha256": "5e0a90483410031b6d0bbcbb968920a971854336af726ba78572824ad947703a"
+    },
+    "atlas-vertical-1-overview.png": {
+      "bytes": 166738,
+      "sha256": "39e749ad02732c22fdcfcc7c6b750c92428b3640da1a57742d42a6605e970945"
+    },
+    "atlas-vertical-2-link.png": {
+      "bytes": 197590,
+      "sha256": "3aa677a3f2fd9a44b6de376b9e38848b88031da55282edbd60a4aa821cd01e02"
+    },
+    "atlas-vertical-3-focus.png": {
+      "bytes": 158625,
+      "sha256": "2d917006f59e69cd674a7651944014f959dc6390f8b66937f1e458ff7392e57b"
+    },
+    "atlas-vertical-4-evidence.png": {
+      "bytes": 396276,
+      "sha256": "502e50c0991323d812f94a1f22838dad60a9cd8243013f9d422b4a0f18732f04"
+    },
+    "atlas-vertical-5-return.png": {
+      "bytes": 148051,
+      "sha256": "947a3d97fba3b86d155aac42eaab5c24f268ce611c5aa8011cd31a1bb25bd992"
+    },
+    "atlas-vertical-poster.png": {
+      "bytes": 158625,
+      "sha256": "2d917006f59e69cd674a7651944014f959dc6390f8b66937f1e458ff7392e57b"
+    },
+    "atlas-vertical.md": {
+      "bytes": 1776,
+      "sha256": "2b8a33da0426ac19d043e9c0265da58e5a54c4b32eaae8acebd9210cb1654110"
+    },
+    "atlas-vertical.mp4": {
+      "bytes": 4005931,
+      "sha256": "79088e04ad92baed5f8237da033abfcddfd6dad0873c1580386dbb77892f690a"
+    },
+    "atlas.vtt": {
+      "bytes": 351,
+      "sha256": "db12334b7197ce255db9380083d60ea0f21f9721c7633b47c226e27831864976"
+    }
+  },
+  "ffmpeg": "7.0.2-static"
+}

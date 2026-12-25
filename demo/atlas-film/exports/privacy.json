@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "identities": {
+    "team:kestrel": ["Kestrel"],
+    "person:alice": ["Alice"],
+    "person:theo": ["Theo"],
+    "person:nadia": ["Nadia"],
+    "agent:relay": ["Relay"],
+    "agent:scout": ["Scout"]
+  },
+  "assets": {
+    "atlas.vtt": {},
+    "atlas-landscape.mp4": {
+      "captions": ["atlas.vtt"],
+      "thumbnails": ["atlas-landscape-poster.png"]
+    },
+    "atlas-landscape.md": {},
+    "atlas-landscape-poster.png": {},
+    "atlas-landscape-1-overview.png": {},
+    "atlas-landscape-2-link.png": {},
+    "atlas-landscape-3-focus.png": {},
+    "atlas-landscape-4-evidence.png": {},
+    "atlas-landscape-5-return.png": {},
+    "atlas-vertical.mp4": {
+      "captions": ["atlas.vtt"],
+      "thumbnails": ["atlas-vertical-poster.png"]
+    },
+    "atlas-vertical.md": {},
+    "atlas-vertical-poster.png": {},
+    "atlas-vertical-1-overview.png": {},
+    "atlas-vertical-2-link.png": {},
+    "atlas-vertical-3-focus.png": {},
+    "atlas-vertical-4-evidence.png": {},
+    "atlas-vertical-5-return.png": {}
+  }
+}
