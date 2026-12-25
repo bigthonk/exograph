@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '../../api/generated';
 import { publishLiveEvent } from '../../live/bus';
-import { publishMemoryChange } from '../../live/changes';
+import { publishMemoryChange, subscribeMemoryReadings } from '../../live/changes';
 import { NO_FILTERS } from '../model';
 import { quietCanvas } from '../test-helpers';
 import { Mount } from './example/Mount';
@@ -56,6 +56,18 @@ const write = (vault: string, note = NOTE) => ({
   ...WRITTEN,
   write: { vault, note, line_ids: ['58944434dae2'] },
 });
+
+// Readings are a second apart, as long as waitFor's entire timeout. Start waiting
+// for the answer on the map once the scheduled reading has begun.
+function readAfter(change: () => void) {
+  return new Promise<void>((resolve) => {
+    const stop = subscribeMemoryReadings(() => {
+      stop();
+      resolve();
+    });
+    act(change);
+  });
+}
 
 describe('an empty map', () => {
   it('gives a prompt that names Exograph, and copies exactly what it shows', async () => {
@@ -419,7 +431,7 @@ describe('the first write', () => {
   it('says the first note once, not again when an emptied map has another', async () => {
     const { memory } = open();
     await title(EMPTY_TITLE);
-    act(() => {
+    await readAfter(() => {
       memory.save();
     });
     await waitFor(() => {
@@ -431,7 +443,7 @@ describe('the first write', () => {
     });
     await title(EMPTY_TITLE);
     empty.mockRestore();
-    act(() => {
+    await readAfter(() => {
       publishLiveEvent(write('person/alice', 'projects/other.md'));
       publishMemoryChange('look');
     });
