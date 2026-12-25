@@ -3,8 +3,9 @@
 `loadWindow` reads the signed-in viewer's Activity and the current graph of every
 readable vault. Use the session and API client of the same tab. Give each memory
 a stable local identifier, never a token. On sign-out or a change of viewer,
-abort the request and discard the result. A changed or incomplete session
-rejects the read.
+abort the request and discard the result. A changed or incomplete session,
+401 or failed final session check rejects the read without returning evidence.
+Retry from the same acknowledgment after reconnecting and checking the viewer.
 
 ```ts
 import { loadWindow, type Visit } from './window';
@@ -28,8 +29,10 @@ The reader never changes storage. A caller can keep the latest acknowledged
 `candidate` locally per memory and viewer. Use only a whole candidate from this
 reader, never a partial Atlas listing or a time alone. It contains private
 references (paths, actor and vault IDs, link and write keys) and times. Keep it
-out of URLs, logs and shared storage. A different memory, identity or set of
-readable vaults starts a fresh window.
+out of URLs, logs and shared storage. A different memory or identity starts
+a fresh window. A change in readable vaults keeps this viewer's cutoff but
+disables graph comparisons for that reading. The overlap covers only vaults
+readable on both visits.
 
 ## Interpreting a result
 
@@ -37,8 +40,10 @@ readable vaults starts a fresh window.
   Otherwise writes are in `(since, until]`, oldest first with a stable ID tie
   break. `late` separately lists previously unseen writes in the preceding day
   through the cutoff, including a newly indexed tie. It contributes nothing
-  to interval counts. Longer indexing delays can go undetected.
-- A `write` has one contributor (the agent actor) and the surviving line IDs.
+  to interval counts. Longer indexing delays can go undetected. A clock behind
+  the cutoff raises `RangeError`. Check the clock and retry when it catches up.
+- A `write` has one contributor (the agent actor), its delegation chain and the
+  surviving line IDs. Two people using the same agent count as one contributor.
   Open the Inspector with its vault, note and a line ID. `observations` counts
   those lines and `appended` counts the subset on previously present paths.
   Activity omits human-only changes, removed or edited lines and writes without
@@ -49,11 +54,27 @@ readable vaults starts a fresh window.
   boundary, never an inferred creation time. Graph has no write ID or author.
   Snapshot differences can include renames, imports or newly resolved links and
   miss additions removed between reads. Routes have no shared atomic snapshot.
-- Coverage is per route. A scan follows at most 20 Activity pages of up to 100
-  writes and 30 graph pages total. A budget, missing or repeated cursor, cut,
-  denial or failed page withholds the candidate. Retry from the same visit.
-  Treat `null` as unknown, including growth on a first visit. A partial list
-  can still offer evidence. Only a complete comparison supports an empty night.
+  A path added after the cutoff but before its graph page arrives can already
+  appear in that snapshot, so its first write can look like an append next time.
+
+## Coverage and recovery
+
+Treat `null` as unknown, including growth on a first visit. A partial list can
+offer evidence but has no candidate. Only a complete comparison supports an
+empty night. Check both Activity and graph coverage.
+
+- For `budget`, retry with a larger positive `activityPages` (default 20 pages
+  of up to 100 writes) or `graphPages` (default 30 total across all vaults).
+  Keep the acknowledgment and interval end fixed for this retry.
+- For `cursor` (missing, repeated or expired) or `unavailable`, restart the
+  read from the same acknowledgment when the server and index are stable.
+- A graph vault denial suppresses its writes and marks both results `denied`.
+  Refresh the session before retrying.
+- A shortened answer (`cut`) or inconsistent listing (`incomplete`) may
+  persist. Larger page budgets cannot restore omitted data. A complete
+  comparison needs the server to return whole answers. If the viewer chooses
+  to forget an old visit, explain that this discards earlier history and
+  starts a new rolling day. Never do this automatically.
 
 Run `cd ui && npm ci && npm test -- src/recap/window` for the synthetic scenarios.
 The interrupted read exercises [briefing-3](../../../../eval/briefing/README.md)

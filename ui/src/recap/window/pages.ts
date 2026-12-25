@@ -1,7 +1,17 @@
 import { ApiError, type ApiClient, type PlainCallOptions } from '../../api/client';
 import type { ActivityWrite, Graph, GraphEdge } from '../../api/generated';
 
-export type Coverage = 'complete' | 'budget' | 'cursor' | 'unavailable' | 'denied' | 'incomplete';
+// If several vaults fail, prioritize the gap that takes more than a retry.
+const priority = [
+  'complete',
+  'unavailable',
+  'cursor',
+  'budget',
+  'incomplete',
+  'cut',
+  'denied',
+] as const;
+export type Coverage = (typeof priority)[number];
 
 type Page = { more: boolean; cursor?: string; cut?: true };
 type Cursor = { cursor?: string };
@@ -17,7 +27,7 @@ async function walk<P extends Page>(
 ): Promise<Coverage> {
   const seen = new Set<string>();
   let position: Cursor = {};
-  let complete = true;
+  let coverage: Coverage = 'complete';
   while (remaining-- > 0) {
     options.signal?.throwIfAborted();
     let page: P;
@@ -28,11 +38,13 @@ async function walk<P extends Page>(
       if (error instanceof ApiError) {
         if (error.unauthorized) throw error;
         if (error.status === 403 || error.status === 404) return 'denied';
+        if (error.code === 'cursor_expired') return 'cursor';
       }
       return 'unavailable';
     }
-    if (!collect(page) || page.cut) complete = false;
-    if (!page.more) return complete ? 'complete' : 'incomplete';
+    if (!collect(page) && coverage === 'complete') coverage = 'incomplete';
+    if (page.cut) coverage = 'cut';
+    if (!page.more) return coverage;
     if (!page.cursor || seen.has(page.cursor)) return 'cursor';
     seen.add(page.cursor);
     position = { cursor: page.cursor };
@@ -46,6 +58,7 @@ export async function activity(
   since: number,
   now: number,
   options: PlainCallOptions,
+  budget: number,
 ) {
   const writes = new Map<string, ActivityWrite>();
   const query = {
@@ -54,7 +67,7 @@ export async function activity(
     limit: 100,
   };
   const coverage = await walk(
-    20,
+    budget,
     options,
     (position) => api.get('activity', { ...query, ...position }, options),
     (page) => {
@@ -85,12 +98,16 @@ function linkId({ kind, name, from, to }: GraphEdge) {
   return JSON.stringify(['link', from.vault, from.note, kind, name, to.vault, to.note, to.repo]);
 }
 
-export async function structure(api: Reader, readable: Set<string>, options: PlainCallOptions) {
+export async function structure(
+  api: Reader,
+  readable: Set<string>,
+  options: PlainCallOptions,
+  remaining: number,
+) {
   const notes = new Map<string, { vault: string; note: string }>();
   const links = new Map<string, GraphEdge>();
   const denied = new Set<string>();
   let coverage: Coverage = 'complete';
-  let remaining = 30;
   // Only full vault queries, never a folder or an Atlas viewport.
   for (const vault of readable) {
     const before = notes.size;
@@ -132,8 +149,8 @@ export async function structure(api: Reader, readable: Set<string>, options: Pla
       },
     );
     if (result === 'denied') denied.add(vault);
-    if (result !== 'complete') coverage = result;
-    else if (notes.size - before !== total) coverage = 'incomplete';
+    const status = result === 'complete' && notes.size - before !== total ? 'incomplete' : result;
+    if (priority.indexOf(status) > priority.indexOf(coverage)) coverage = status;
     if (result === 'budget') break;
   }
   return { notes, links, coverage, denied };

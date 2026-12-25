@@ -6,11 +6,12 @@ const DAY = 86_400_000;
 
 /** A complete reading. Keep locally only after explicit acknowledgment. */
 export interface Visit {
-  readonly scope: string;
+  readonly viewer: string;
+  readonly vaults: readonly string[];
   readonly at: number;
   readonly notes: readonly string[];
   readonly links: readonly string[];
-  readonly seen: readonly (readonly [id: string, at: number])[];
+  readonly seen: readonly (readonly [id: string, stamp: { vault: string; at: number }])[];
 }
 
 export interface WindowRequest {
@@ -20,6 +21,9 @@ export interface WindowRequest {
   /** Unix milliseconds, fixed across all pages. */
   now: number;
   acknowledged?: Visit | null;
+  /** Positive page limits. Raise explicitly when retrying a budget gap. */
+  activityPages?: number;
+  graphPages?: number;
   signal?: AbortSignal;
 }
 
@@ -34,6 +38,7 @@ export interface WriteChange extends Change {
   kind: 'write';
   writeId: string;
   contributor: string;
+  chain: string[];
   lineIds: string[];
   /** Whether the path was in the acknowledged graph. */
   on: 'existing' | 'new' | 'unknown';
@@ -67,16 +72,14 @@ export interface RecapWindow {
   candidate: Visit | null;
 }
 
-function scope(root: string, session: Session) {
+function viewerKey(root: string, session: Session) {
   if (!root || session.cut || session.caller.cut || session.vaults.cut)
     throw new Error('Recap needs a complete viewer scope.');
-  return JSON.stringify([
-    root,
-    session.mode,
-    session.caller.actor,
-    session.caller.chain,
-    [...session.vaults.read].sort(),
-  ]);
+  return JSON.stringify([root, session.mode, session.caller.actor, session.caller.chain]);
+}
+
+function sameVaults(left: readonly string[], right: ReadonlySet<string>) {
+  return left.length === right.size && left.every((v) => right.has(v));
 }
 
 function order(a: RecapChange, b: RecapChange) {
@@ -89,10 +92,12 @@ function order(a: RecapChange, b: RecapChange) {
 /** Read the current viewer's (last acknowledgment, now]. No writes or storage effects. */
 export async function loadWindow(
   api: Pick<ApiClient, 'get' | 'session'>,
-  { session, root, now, acknowledged, signal }: WindowRequest,
+  { session, root, now, acknowledged, signal, activityPages = 20, graphPages = 30 }: WindowRequest,
 ): Promise<RecapWindow> {
-  const key = scope(root, session);
-  const previous = acknowledged?.scope === key ? acknowledged : null;
+  if (![activityPages, graphPages].every((n) => Number.isSafeInteger(n) && n > 0))
+    throw new RangeError('Invalid recap page budget.');
+  const viewer = viewerKey(root, session);
+  const previous = acknowledged?.viewer === viewer ? acknowledged : null;
   const since = previous?.at ?? now - DAY;
   if (!Number.isSafeInteger(now) || !Number.isSafeInteger(since) || since > now)
     throw new RangeError('Invalid recap interval.');
@@ -100,25 +105,31 @@ export async function loadWindow(
   const scannedFrom = previous ? since - DAY : since;
   const readable = new Set(session.vaults.read);
   const options = signal ? { signal } : {};
-  const log = await activity(api, readable, scannedFrom, now, options);
-  const graph = await structure(api, readable, options);
+  const log = await activity(api, readable, scannedFrom, now, options, activityPages);
+  const graph = await structure(api, readable, options, graphPages);
   signal?.throwIfAborted();
-  if (scope(root, await api.session(options)) !== key)
+  const current = await api.session(options);
+  if (viewerKey(root, current) !== viewer || !sameVaults(current.vaults.read, readable))
     throw new Error('Recap viewer changed during the reading.');
   signal?.throwIfAborted();
 
-  const baseline = previous ? 'acknowledged' : acknowledged ? 'scope-changed' : 'first-visit';
+  // A grant or revocation changes what can be compared, not when the viewer last visited.
+  const matching = previous !== null && sameVaults(previous.vaults, readable);
+  const baseline = matching ? 'acknowledged' : acknowledged ? 'scope-changed' : 'first-visit';
   const activityCoverage = graph.denied.size ? 'denied' : log.coverage;
   const complete = activityCoverage === 'complete';
-  const comparable = previous !== null && graph.coverage === 'complete';
+  const comparable = matching && graph.coverage === 'complete';
   const known = new Map(previous?.seen);
+  const priorVaults = new Set(previous?.vaults);
   const notes = new Set(previous?.notes);
   const links = new Set(previous?.links);
   const changes: RecapChange[] = [];
   const late: WriteChange[] = [];
   // An indexed write may temporarily disappear. Remember its ID until it
   // ages out of the overlap, even if this particular read did not see it.
-  const seen = new Map(previous?.seen.filter(([, at]) => at >= now - DAY));
+  const seen = new Map(
+    previous?.seen.filter(([, { vault, at }]) => readable.has(vault) && at >= now - DAY),
+  );
   const actors = new Set<string>();
   let writes = 0,
     observations = 0,
@@ -130,8 +141,8 @@ export async function loadWindow(
   for (const [id, row] of log.writes) {
     if (graph.denied.has(row.vault)) continue;
     const at = Date.parse(row.t);
-    if (at >= now - DAY) seen.set(id, at);
-    if (at <= since && (!previous || known.has(id))) continue;
+    if (at >= now - DAY) seen.set(id, { vault: row.vault, at });
+    if (at <= since && (!priorVaults.has(row.vault) || known.has(id))) continue;
     const path = noteId(row.vault, row.note);
     const write: WriteChange = {
       kind: 'write',
@@ -140,6 +151,7 @@ export async function loadWindow(
       vault: row.vault,
       note: row.note,
       contributor: row.author.actor,
+      chain: row.author.chain,
       writeId: row.write_id,
       lineIds: row.lines.map((line) => line.line_id),
       on: 'unknown',
@@ -188,7 +200,8 @@ export async function loadWindow(
     candidate:
       complete && graph.coverage === 'complete'
         ? {
-            scope: key,
+            viewer,
+            vaults: [...readable],
             at: now,
             notes: [...graph.notes.keys()],
             links: [...graph.links.keys()],

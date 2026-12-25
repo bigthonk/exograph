@@ -121,6 +121,7 @@ describe('recap since the last acknowledgment', () => {
       vault: 'eng',
       note,
       writeId: 'b',
+      chain: ['agent:finch'],
       lineIds: ['b', 'another'],
       on: 'existing',
     });
@@ -153,6 +154,13 @@ describe('recap since the last acknowledgment', () => {
     expect(retry.counts.writes).toBe(2);
     expect(retry.candidate?.at).toBe(now);
     expect(JSON.stringify(acknowledged)).toBe(before);
+  });
+
+  it('withholds evidence if the connection is still down at the session check', async () => {
+    const offline = new ApiError(0, 'network', 'offline');
+    const api = pages([{ writes: [write('w')], more: true, cursor: 'next' }, offline], [offline]);
+    api.session = () => Promise.reject(offline);
+    await expect(loadWindow(api, options)).rejects.toBe(offline);
   });
 
   it('uses elapsed time across offsets, keeping late arrivals outside (last, now]', async () => {
@@ -253,11 +261,72 @@ describe('recap since the last acknowledgment', () => {
     expect(result.changes).toHaveLength(1);
     expect(result.counts.writes).toBeNull();
     expect(result.coverage.graph).toBe('denied');
+    expect(result.coverage.activity).toBe('denied');
     expect(result.candidate).toBeNull();
     expect(JSON.stringify(result)).not.toContain('private.md');
     const fewer = await loadWindow(pages([log]), { ...options, acknowledged: full.candidate });
     expect(fewer.coverage.baseline).toBe('scope-changed');
     expect(JSON.stringify(fewer)).not.toContain('private.md');
+  });
+
+  it('keeps the cutoff across grants and revocations but drops the structural comparison', async () => {
+    const acknowledged = await visit();
+    const then = last + 3 * 86_400_000;
+    const older = write('tuesday', last + 86_400_000);
+    const newlyVisible = { ...write('before-grant', last), vault: 'shared' };
+    const shared = { ...write('shared-write', then), vault: 'shared' };
+    const api = pages(
+      [{ writes: [shared, older, newlyVisible], more: false }],
+      [graph(), graph(['old.md'], [], 'shared')],
+      SESSION,
+    );
+    const grant = await loadWindow(api, { ...options, session: SESSION, now: then, acknowledged });
+    expect(grant.since).toBe(last);
+    expect(grant.changes).toMatchObject([{ writeId: 'tuesday' }, { writeId: 'shared-write' }]);
+    expect(grant.counts.newNotes).toBeNull();
+    expect(grant.late).toEqual([]);
+    const revoke = await loadWindow(pages([empty]), {
+      ...options,
+      now: then + 1000,
+      acknowledged: grant.candidate,
+    });
+    expect(revoke.since).toBe(then);
+    expect(revoke.coverage.baseline).toBe('scope-changed');
+    expect(JSON.stringify(revoke)).not.toContain('shared');
+  });
+
+  it('can finish a larger scan on explicit retry without skipping any pages', async () => {
+    const request = { ...options, acknowledged: await visit(), session: SESSION };
+    const data = () =>
+      pages(
+        [
+          { writes: [write('one')], more: true, cursor: 'next' },
+          { writes: [write('two')], more: false },
+        ],
+        [graph(), graph([], [], 'shared')],
+        SESSION,
+      );
+    const partial = await loadWindow(data(), { ...request, activityPages: 1, graphPages: 1 });
+    expect(partial.coverage).toMatchObject({ activity: 'budget', graph: 'budget' });
+    expect(partial.candidate).toBeNull();
+    const complete = await loadWindow(data(), { ...request, activityPages: 2, graphPages: 2 });
+    expect(complete.counts.writes).toBe(2);
+    expect(complete.candidate?.at).toBe(now);
+    await expect(loadWindow(data(), { ...request, graphPages: Infinity })).rejects.toThrow(
+      RangeError,
+    );
+  });
+
+  it('distinguishes cursor expiry from access loss and keeps a denial across later errors', async () => {
+    const expired = new ApiError(410, 'cursor_expired', 'stale');
+    const stale = await loadWindow(pages([empty], [expired]), options);
+    expect(stale.coverage.graph).toBe('cursor');
+    const denied = new ApiError(404, 'not_found', 'not found');
+    const mixed = await loadWindow(pages([empty], [denied, expired], SESSION), {
+      ...options,
+      session: SESSION,
+    });
+    expect(mixed.coverage.graph).toBe('denied');
   });
 
   it('isolates viewers and roots and refuses a changed session or canceled read', async () => {
@@ -290,7 +359,7 @@ describe('recap since the last acknowledgment', () => {
       [[{ ...empty, more: true }], 'cursor'],
       [[more, more], 'cursor'],
       [endless, 'budget'],
-      [[{ ...empty, cut: true }], 'incomplete'],
+      [[{ ...empty, cut: true }], 'cut'],
     ] as [Activity[], string][]) {
       const result = await loadWindow(pages(log), options);
       expect(result.coverage.activity).toBe(status);
