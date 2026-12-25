@@ -86,7 +86,7 @@ class Outcome:
       or by an earlier one of the same attempt. Another that runs at the same time is not counted.
     - `unknown`: nothing rules out that it is there, or that a write under way still lands. So it
       is too when the worker may not look: a vault out of reach reads as one without the note.
-    - `refused`: the server will never take this call as it is.
+    - `refused`: the call itself is wrong, and the server will never take it as it is.
     - `conflict`: the note says something else about this attempt. A person decides."""
     state: str
     why: str = ""
@@ -297,8 +297,8 @@ class Delivery:
                 it.update(outcome="stale", answer=body)
             elif error["code"] != "internal":
                 it.update(outcome="refused", answer=body)
-                # Without a note in sight, `refused` can mean that the vault is out of reach.
-                blind = version is None and error["code"] == "refused"
+                # `refused` can mean that the vault is out of reach just now, and then nobody may look.
+                blind = error["code"] == "refused"
                 raise Stop("unknown" if blind else "refused", "%s: %s" % (error["code"], error.get("message")))
             return it["outcome"], body
         except Failure as e:

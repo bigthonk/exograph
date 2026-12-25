@@ -5,6 +5,7 @@
 """
 
 import copy
+import dataclasses
 import json
 import os
 import random
@@ -14,11 +15,13 @@ import sys
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import client  # noqa: E402
 import judge  # noqa: E402
+import ledger  # noqa: E402
 import run  # noqa: E402
 from client import Delivery, Policy  # noqa: E402
 from judge import durable  # noqa: E402
@@ -27,6 +30,7 @@ from relay import FAULTS, GATEWAY, Relay  # noqa: E402
 
 NOTE = "handoffs/line-1.md"
 DAY = "2026-12-02"
+BEGUN = "---\ntitle: Line 1\ntype: log\nderived: true\nauthor: %%s\ncreated: %s\n---\n# Line 1\n\n## Observations\n\n" % DAY
 WELDING, PACKING = run.handoff("welding", NOTE), run.handoff("packing", NOTE)
 
 
@@ -216,11 +220,13 @@ class Rule(unittest.TestCase):
         self.assertEqual(self.deliver(faults=[refused]).state, "unknown")
         self.assertEqual(self.deliver(faults=[None, "answer lost", refused]).state, "unknown")
 
-    def test_refused_without_a_note_in_sight(self):
+    def test_what_is_refused_for_good_and_what_is_not(self):
         no = {"error": {"code": "refused"}}
         with mock.patch.object(self.memory, "add", lambda *_: (False, no)):
             self.assertEqual(self.deliver().state, "unknown")
             self.memory.lines = [(PACKING, line(PACKING))]
+            self.assertEqual(self.deliver().state, "unknown")       # the owner may have left just now
+            no["error"]["code"] = "invalid_line"
             self.assertEqual(self.deliver().state, "refused")
 
     def test_two_deliveries_at_once(self):
@@ -316,15 +322,17 @@ class Wires(unittest.TestCase):
             self.assertEqual(self.ask("note_append"), self.answer)
 
     def test_reads_without_an_answer(self):
-        self.relay.mute = 1
+        self.relay.arm("answer lost", then=1)
+        self.assertEqual((self.ask("read"), self.ask("note_append")), (self.answer, b""))
         with self.assertRaises(socket.timeout):
             self.ask("read", 0.5)
-        self.assertEqual((self.ask("read"), len(self.got)), (self.answer, 2))
+        self.assertEqual((self.ask("read"), len(self.got)), (self.answer, 4))
+        self.assertEqual([x[1] for x in self.relay.kept], [self.answer] * 4)
 
     def test_what_a_tool_said(self):
         said = b'data: \nid: 0/0\n\ndata: {"result": {"structuredContent": {"error": {"code": "x"}}}}\nid: 1/0\n\n'
         raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n" % (len(said), said)
-        self.assertEqual(run.told(raw), {"error": {"code": "x"}})
+        self.assertEqual(ledger.told(raw), (True, {"error": {"code": "x"}}))
 
     def test_held_back(self):
         for fault, before in (("request held back", 0), ("answer held back", 1)):
@@ -347,7 +355,7 @@ class Judge(unittest.TestCase):
         self.vault = os.path.join(self.root, "vaults", run.VAULT)
         os.makedirs(self.vault)
         judge.git(self.vault, "init", "-q")
-        self.expected, self.ids, self.fragments = [], [], set()
+        self.expected, self.ids, self.fragments, self.sessions, self.undone = [], [], set(), [], set()
         self.write(PACKING)
         self.commit()
         self.write(WELDING)
@@ -368,11 +376,15 @@ class Judge(unittest.TestCase):
 
     def write(self, item, lands=True, **changes):
         who, before = by(item), self.note()
-        after = (before or "# Line 1\n\n## Observations\n\n") + line(item) + "\n"
-        entry = {"v": 1, "id": "%012x.1" % (len(self.ids) + 1), "order": len(self.ids) + 1,
+        after = (before or BEGUN % who["actor"][6:]) + line(item) + "\n"
+        version, name = before and durable.checksum(before.encode()), "%012x" % (len(self.ids) + 1)
+        served = {"code": [], "commits": [], "notes": [{"vault": run.VAULT, "path": NOTE, "checksum": version}] if before else [],
+                  "tools": {"read": 1} if before else {}}
+        entry = {"v": 1, "id": name + ".1", "order": len(self.ids) + 1, "time": DAY + "T10:00:00Z", "session": name,
                  "author": who["id"], "credential": "ref", "vault": run.VAULT, "note": NOTE,
-                 "before": before and durable.checksum(before.encode()), "after": durable.checksum(after.encode()),
-                 "lines": [line(item)], "served": {"notes": []}, **changes}
+                 "before": version, "after": durable.checksum(after.encode()),
+                 "lines": [line(item)], "served": dict(served, **changes.pop("served", {})), **changes}
+        self.sessions.append(self.asked(item, who, before, after, entry))
         self.ids.append(entry["id"])
         self.put(".exograph/writes/2026-12/%012x.jsonl" % len(self.ids), json.dumps(entry) + "\n")
         self.put(".exograph/authors/%s.md" % who["id"],
@@ -380,6 +392,28 @@ class Judge(unittest.TestCase):
         if lands:
             self.put(NOTE, after)
             self.expected.append((item, who, "ref", 1))
+
+    def asked(self, item, who, before, after, entry):
+        """The session that made this write, and what it was told."""
+        one = SimpleNamespace(by=who, ref="ref", calls=[])
+
+        def call(tool, arguments, ok, body):
+            one.calls.append({"key": (entry["session"], len(one.calls)), "sent": len(one.calls), "tool": tool,
+                              "arguments": arguments, "ok": ok, "body": body, "answered": None})
+        rows = {x["lines"][0]: (x["id"], s.by) for s, x in getattr(self, "entries", [])}
+        look = {"vault": run.VAULT, "note": NOTE, "verbosity": "detailed"}
+        if before:
+            at = {"vault": run.VAULT, "note": NOTE, "checksum": durable.checksum(before.encode())}
+            call("read", look, True, {"text": before, "truncated": False, "loc": at, "lines": [
+                {"loc": dict(at, lines=[n, n], line_id=durable.line_id(x)), "write_id": rows[x][0], "author": rows[x][1]}
+                for n, x in enumerate(before.split("\n"), 1) if x in rows]})
+        else:
+            call("read", look, False, {"error": {"code": "not_found"}})
+        call("note_append", item.call(entry["before"]), True, {
+            "vault": run.VAULT, "note": NOTE, "checksum": entry["after"], "write_id": entry["id"], "author": who,
+            "written": [{"line": len(after.split("\n")) - 1, "line_id": durable.line_id(line(item))}]})
+        self.entries = getattr(self, "entries", []) + [(one, entry)]
+        return one
 
     def commit(self, ids=None, who="exograph"):
         ids = self.ids[-1:] if ids is None else ids
@@ -391,7 +425,8 @@ class Judge(unittest.TestCase):
     def problems(self):
         return (judge.check_files(self.root, run.VAULT, self.expected, {DAY})
                 + judge.check_history(self.root, run.VAULT, [by(x) for x in (PACKING, WELDING, run.handoff("cutting", NOTE))],
-                                      fragments=self.fragments))
+                                      fragments=self.fragments)
+                + ledger.check_calls(durable.files(self.root), self.sessions, self.undone))
 
     def finds(self, *parts):
         found = "\n".join(self.problems())
@@ -401,9 +436,13 @@ class Judge(unittest.TestCase):
     def test_all_is_well(self):
         self.assertEqual(self.problems(), [])
 
-    def test_a_write_that_stopped_is_no_problem(self):
+    def test_a_write_that_stopped(self):
+        """It is no problem when the evaluation stopped it itself, and only then."""
         self.write(run.handoff("cutting", NOTE), lands=False)
         self.commit()
+        self.finds("the log has the writes %r, which never landed" % self.ids[-1:],
+                   "a worker was given the write %s, which is not in the note" % self.ids[-1])
+        self.undone = {self.ids[-1]}
         self.assertEqual(self.problems(), [])
 
     def test_a_line_that_is_missing_or_there_twice(self):
@@ -414,6 +453,12 @@ class Judge(unittest.TestCase):
         self.expected.pop()
         self.commit()
         self.finds("landed 2 times, not 1")
+
+    def test_a_line_of_another_vault(self):
+        elsewhere = dataclasses.replace(PACKING, vault="person/alice")
+        self.expected.append((elsewhere, by(PACKING), "ref", 1))
+        self.assertEqual(self.problems(), [])
+        self.assertIn("landed 0 times, not 1", judge.check_files(self.root, "person/alice", self.expected, {DAY})[0])
 
     def test_a_line_nobody_was_to_write(self):
         self.expected.pop()
@@ -443,14 +488,126 @@ class Judge(unittest.TestCase):
         self.commit()
         self.finds("counts 1, and their logs have 0")
 
+    def test_the_place_of_what_was_read_elsewhere(self):
+        entry = {"id": "a.1", "vault": run.VAULT, "served": {
+            "code": [], "commits": [], "redacted": 2, "tools": {"read": 3},
+            "notes": [{"vault": run.VAULT, "path": "b", "checksum": "2"}]}}
+        line = {"write": "a.1", "vault": run.VAULT, "notes": [{"path": "a", "checksum": "1", "at": 0},
+                                                             {"path": "c", "checksum": "3", "at": 2}]}
+        before = [{"tool": "read", "ok": True, "body": {"loc": {"vault": v, "note": n, "checksum": c}}}
+                  for v, n, c in (("person/alice", "a", "1"), (run.VAULT, "b", "2"), ("person/alice", "c", "3"))]
+        self.assertIsNone(ledger.evidence(entry, [("person/alice", line)], before))
+        self.assertIsNone(ledger.evidence(entry, [], before, cut=True))
+        self.assertIsNotNone(ledger.evidence(entry, [], before))
+        line["notes"][1]["at"] = 1
+        self.assertIsNotNone(ledger.evidence(entry, [("person/alice", line)], before))
+
     def test_what_was_read_and_never_was_so(self):
-        old = {"vault": run.VAULT, "path": NOTE, "checksum": durable.checksum(self.note().encode())}
-        self.write(run.handoff("cutting", NOTE), served={"notes": [old]})
+        for notes in ([], [{"vault": run.VAULT, "path": NOTE, "checksum": self.entries[0][1]["after"]}],
+                      [{"vault": run.VAULT, "path": NOTE, "checksum": "x"}]):
+            self.write(run.handoff("cutting", NOTE, "finding %d" % len(self.ids)), served={"notes": notes})
+            self.commit()
+            self.finds("the write %s: it was served [(" % self.ids[-1])
+        self.write(run.handoff("cutting", NOTE, "counted"), served={"tools": {"read": 2}})
         self.commit()
+        self.finds("the write %s: it was served [(" % self.ids[-1])
+
+    def test_a_call_without_an_answer(self):
+        read, write = self.sessions[1].calls
+        answer = write["body"]
+        write.update(ok=None, body=None)
         self.assertEqual(self.problems(), [])
-        self.write(run.handoff("cutting", NOTE, "more"), served={"notes": [dict(old, checksum="x")]})
+        read.update(ok=None, body=None)         # it may have been served, or not
+        self.assertEqual(self.problems(), [])
+        write.update(ok=False, body={"error": {"code": "stale_checksum", "checksum": answer["checksum"]}})
+        self.finds("the write %s in %s is not what any call asked for" % (self.ids[1], NOTE))
+
+    def test_a_write_nobody_asked_for(self):
+        self.write(run.handoff("cutting", NOTE))
         self.commit()
-        self.finds("was served %s of %s at x, which it never was" % (NOTE, run.VAULT))
+        self.sessions.pop()
+        self.finds("the write %s in %s is not what any call asked for" % (self.ids[2], NOTE))
+
+    def test_a_write_that_is_not_what_was_asked_for(self):
+        self.sessions[1].calls[1]["arguments"]["observations"][0]["text"] = "Something else"
+        self.finds("the write %s in %s is not what any call asked for" % (self.ids[1], NOTE))
+
+    def test_the_sessions_of_the_log(self):
+        self.write(run.handoff("welding", NOTE, "more"), id="%012x.2" % 3)
+        self.commit()
+        self.finds("the session %012x numbers its writes [2]" % 3)
+        self.sessions[1].calls += self.sessions.pop().calls     # one session, logged as two
+        self.finds("the write %s is logged for another session than its call's" % self.ids[2])
+
+    def test_a_call_that_was_never_sent_or_never_done(self):
+        one = ledger.Recorded("worker", None, "token", 1)
+        one.until = 0
+        with self.assertRaises(client.Over):
+            one.call("read", {})
+        self.assertEqual(one.calls, [])
+        for status, ok in ((404, False), (504, None)):
+            with mock.patch.object(one, "request", side_effect=Failure("transport", "x", "", http_status=status)):
+                with self.assertRaises(Failure):
+                    one.call("read", {})
+            self.assertEqual(one.calls[-1]["ok"], ok)
+
+    def test_what_a_worker_was_told(self):
+        read, write = self.sessions[1].calls
+        good = copy.deepcopy((read, write))
+        first = self.sessions[0].calls[1]["body"]
+        stale = {"error": {"code": "stale_checksum", "checksum": first["checksum"]}}
+        for what, spoil in (
+                ("was answered", lambda: write["body"].update(checksum="x")),
+                ("was answered", lambda: write["body"].update(vault="team/office")),
+                ("was answered", lambda: write["body"]["author"].update(kind="human")),
+                ("was answered", lambda: write["body"]["written"][0].update(line=1)),
+                ("two calls were given the write", lambda: write.update(body=copy.deepcopy(first))),
+                ("which is not in the note", lambda: write["body"].update(write_id="%012x.1" % 9)),
+                ("none the note had", lambda: write.update(ok=False, body={"error": dict(stale["error"], checksum="x")})),
+                ("older than one that was known", lambda: write.update(ok=False, body=stale)),
+                ("older than one that was known", lambda: self.sessions[1].calls.append(copy.deepcopy(read))),
+                ("does not find", lambda: self.sessions[1].calls.append(dict(read, ok=False, body={"error": {"code": "not_found"}}))),
+                ("which is no version it had", lambda: self.sessions[1].calls.append({
+                    "tool": "search", "arguments": {}, "ok": True, "body": {"loc": dict(read["body"]["loc"], checksum="x")}})),
+                ("does not give that version", lambda: read["body"].update(text="x")),
+                ("does not give that version", lambda: read["body"]["lines"].pop()),
+                ("does not give that version", lambda: read["body"]["lines"][0].update(write_id="x"))):
+            with self.subTest(what):
+                spoil()
+                self.finds(what)
+            self.sessions[1].calls[:] = read, write = copy.deepcopy(good)
+        write["body"].pop("vault")
+        self.assertEqual(self.problems(), [])
+
+    def test_a_read_after_an_answer_to_someone_else(self):
+        self.sessions[1].calls[1]["answered"] = 5
+        late = copy.deepcopy(self.sessions[1])
+        late.calls = [dict(late.calls[0], sent=4)]
+        self.sessions.append(late)
+        self.assertEqual(self.problems(), [])
+        late.calls[0]["sent"] = 6
+        self.finds("older than one that was known")
+
+    def test_a_write_that_does_more_than_it_was_asked(self):
+        self.sessions[0].calls[1]["arguments"]["title"] = "Another"
+        self.finds("the write %s did not begin %s as it was asked to" % (self.ids[0], NOTE))
+        text = self.note()
+        self.put(NOTE, text.replace("# Line 1", "# Line 2"))
+        self.write(run.handoff("cutting", NOTE), before=durable.checksum(text.encode()))
+        self.finds("did more to %s than add its line" % NOTE)
+
+    def test_what_a_relay_knows(self):
+        read, write = self.sessions[1].calls
+        said = b'data: %s\n' % json.dumps({"result": {"isError": False, "structuredContent": write["body"]}}).encode()
+        kept = (b'POST /mcp HTTP/1.1\r\nMcp-Session-Id: %s\r\n\r\n{"id": 1}' % write["key"][0].encode(),
+                b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(said), said), -1)
+        body = write["body"]
+        write.update(ok=None, body=None)
+        ledger.learn(self.sessions, [SimpleNamespace(kept=[kept])])
+        self.assertEqual((write["ok"], write["body"], self.sessions[1].calls), (True, body, [write, read]))
+        for answer, want in ((b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", (False, {"error": {"code": "http_404"}})),
+                             (kept[1][:-9], None), (b"", None)):
+            self.assertEqual(ledger.told(answer), want)
 
     def test_a_line_that_comes_after_its_log_entry(self):
         text = self.note()
@@ -475,9 +632,16 @@ class Judge(unittest.TestCase):
                 (record, good + "And more.\n", "not the record of a worker"),
                 (record, good.replace("created: ", "made: "), "not the record of a worker"),
                 (record, good.replace("created: %s\n" % DAY, ""), "not the record of a worker"),
+                (record, good.replace("created: %s\n---\n" % DAY, "---\ncreated: %s\n" % DAY), "not the record of a worker"),
                 (".exograph/writes/more.jsonl", "", "no write made it"),
                 (log % 9, entry, "not of its session"),
-                (log % 9, '{"id": "00', "not of its session")):
+                (log % 9, '{"id": "00', "not of its session"),
+                (log % 1, entry.replace('"session": "000000000001"', '"session": "ffffffffffff"'), "not of its session"),
+                (log % 1, entry.replace('"session": "000000000001", ', ""), "not of its session"),
+                (log % 1, entry.replace('"vault": "team/floor", "note"', '"vault": "team/office", "note"'), "not of its session"),
+                (log % 1, entry + entry, "not of its session"),
+                (log % 1, entry.replace('{"v": 1', '{"v": 1, "more": 1'), "not of its session"),
+                (log % 1, entry.replace("T10:00:00Z", " 10:00"), "not of its session")):
             with self.subTest(path=path, what=what):
                 self.put(path, content)
                 self.commit([])

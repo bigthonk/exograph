@@ -14,8 +14,9 @@ python3 eval/hosted_writers/run.py --out report.json
 python3 eval/hosted_writers/hosted_writers_test.py        # checks the evaluation itself, no binary needed
 ```
 
-Linux or macOS, Python 3.9 or later and git, also for the offline tests. The last line is `PASS` or `FAIL`, and a failure exits 1. Every
-root is temporary and synthetic; `--keep DIR` leaves them for you to look at.
+Linux or macOS, Python 3.9 or later and git, also for the offline tests. The last line is `PASS` or
+`FAIL`, and a failure exits 1. Every root is temporary and synthetic; `--keep DIR` leaves them for
+you to look at.
 
 ## In short
 
@@ -57,7 +58,7 @@ the note has moved on without the marker, a request still on its way can never l
 | `found` | a later read shows the line |
 | `not written` | the line is not there, and nothing that was sent can still put it there |
 | `unknown` | nothing rules out that the line is there, or that a write under way still lands; or the note went out of sight |
-| `refused` | the server will never take this call as it is |
+| `refused` | the call itself is wrong, such as a stamp in the words; the server will never take it |
 | `conflict` | the note says something else about this attempt, or could not be read whole |
 
 After `not written` and `unknown` it is safe to deliver again later, with the same marker. `refused`
@@ -65,7 +66,8 @@ and `conflict` go to a person.
 
 A worker that may no longer look also ends with `unknown`, and needs its access back first. When its
 credential is revoked, it is told so. When its owner has left the team, it is not: `read` says
-`not_found`, as for a note that does not exist, and `note_append` says `refused`.
+`not_found`, as for a note that does not exist, and `note_append` says `refused`. So `refused` from
+the server always ends as `unknown` here, also for a note under `sources/`, which it never takes.
 
 `not written` counts earlier deliveries of the attempt too. One of them may have left a write under
 way. It was sent on the version this delivery saw first or on an older one, so only a later version
@@ -99,9 +101,9 @@ judged, a new server reads every note back, and all is judged again.
   note each. The first writes are all under way before any can land. Then seven that may write only
   twice, and one attempt delivered from two sessions at once.
 - **Lost answers**, on a note and on a new one. A relay stands where a TLS proxy would. It drops the
-  answer, cuts it, sits on it, or says 504 after the write landed; or it drops the request, or says 504 and
-  never passes it on; or it holds the request back until the client has written again, and the
-  late request must then be told that the note changed.
+  answer, cuts it, sits on it, or says 504 after the write landed. Or it drops the request, or says
+  504 and never passes it on. Or it holds the request back until the client has written again, and
+  the late request must then be told that the note changed.
 - **The control.** A client that repeats with the same marker and does not look.
 - **Slow turns.** A write waits longer than its client. A write's turn does not come in 30 s.
 - **Silence.** The write and the next three reads get no answer.
@@ -109,31 +111,43 @@ judged, a new server reads every note back, and all is judged again.
   quicker this time, the report says that no read was lost. Then a stopped process that holds the
   indexer lease.
 - **Restarts.** Killed with seven writes waiting. Killed after five writes landed and before they were
-  committed, one of them with its answer still on the way, with a `.git/index.lock` left behind. And each of the ten states of a half-made write
-  from [`eval/interrupted_writes/`](../interrupted_writes/README.md), which a new server first
-  commits as it is.
+  committed, with one answer still on its way and a `.git/index.lock` left behind. And each of the
+  ten states of a half-made write from [`eval/interrupted_writes/`](../interrupted_writes/README.md),
+  which a new server first commits as it is.
 - **What a worker cannot settle.** Its credential is revoked before it can look, or its owner is taken
-  out of the team while the server restarts. Calls the server
-  never takes. The marker in a line that is not its own. A service that never answers. A write that
-  comes after its client gave up. More sessions than one credential may have.
+  out of the team while the server restarts. Calls the server never takes. The marker in a line that
+  is not its own. A service that never answers. A write that comes after its client gave up. More
+  sessions than one credential may have.
 
 ## What is checked
 
-`judge.py` asks no server. It works from the vault's files and `git`:
+`judge.py` asks no server. It works from the vaults' files and `git`:
 
 - Each line is in its note as often as it should be, once but in the control, and no line is there
-  that nobody sent. The write log accounts for every version of the note.
+  that nobody sent. The write log accounts for every version of the note, and has no other entry
+  but the one that `eval/interrupted_writes` cuts short.
 - Each line has the right author id, author record (chain, owner, `credential`) and credential.
 - The history names every write once, in the commit that adds it, by `exograph`. No commit holds a
   note in a state that no write left, takes a line or a log entry away again, lacks the author record
   of a write it holds, has a line that an earlier commit logged, or has a file that no write made.
   The last commit is what is on disk.
-- What a session was served is logged at a version that note had. What came from the owner's private
-  vault is named in that vault's log only, and the shared entry just counts it.
-- A restart changes no file and keeps the history: the old last commit is still in it. `read` then
+- What came from the owner's private vault is named in that vault's log only, and the shared entry
+  just counts it.
+- A killed server's files are there unchanged after the next one started; a note may have grown. A
+  restart changes no file and keeps the history: the old last commit is still in it. `read` then
   gives the same text, lines, write ids and authors.
-- Each worker was told the truth: the write id, checksum, line and author in an answer are those in
-  the files, and a stale answer has the checksum of the note as it then was.
+
+`ledger.py` keeps every call of every session, and what the server answered, also when only the
+relay got to see it. It holds them against the same files:
+
+- Every entry of the log is of one call: its words, note, `expected_checksum`, author and credential.
+- What the entry says its session had been served, and by how many calls, is what the answers before
+  it showed. Only a call that nobody saw answered leaves that open.
+- Every answer to a write has the write id, checksum, line and author that are in the files. A stale
+  answer has a version that came after the one the call named. A detailed read has the text of one
+  version, with the write and author of each line, and never an older one than the session knew or
+  than a write that anybody had been told of when it asked.
+- A note begins as the call that created it says, and each write added its line and nothing else.
 
 ## What it found
 
@@ -151,28 +165,28 @@ restart. Things to know:
 
 ## Latency
 
-One run of 2026-12-25 with the release build, on a shared 64-core virtual machine that was about half
-busy with other work. Five rounds each; all workers start a round at once. Times are in milliseconds:
-for one call of `note_append`, and from a worker's first write until its line landed.
+One run of 2026-12-25 with the release build and `--rounds 10`, on a shared 64-core virtual machine that
+was more than half busy with other work. All workers start a round at once. Times are in
+milliseconds: for one call of `note_append`, and from a worker's first write until its line landed.
 
 | Workers | Notes | Writes sent | One write: median, p95, max | Until landed: median, p95, max |
 |---|---|---|---|---|
-| 1 | one each | 5 | 10, 22, 22 | 10, 22, 22 |
-| 2 | one each | 10 | 28, 54, 54 | 28, 54, 54 |
-| 4 | one each | 20 | 39, 82, 82 | 39, 82, 82 |
-| 8 | one each | 40 | 70, 186, 210 | 70, 186, 210 |
-| 16 | one each | 80 | 95, 229, 254 | 95, 229, 254 |
-| 1 | one | 5 | 11, 40, 40 | 11, 40, 40 |
-| 2 | one | 15 | 11, 21, 21 | 22, 39, 39 |
-| 4 | one | 50 | 16, 24, 30 | 42, 95, 95 |
-| 8 | one | 180 | 12, 19, 22 | 72, 142, 160 |
-| 16 | one | 680 | 17, 38, 94 | 226, 695, 812 |
+| 1 | one each | 10 | 17, 24, 24 | 17, 24, 24 |
+| 2 | one each | 20 | 31, 41, 60 | 31, 41, 60 |
+| 4 | one each | 40 | 45, 89, 155 | 45, 89, 155 |
+| 8 | one each | 80 | 80, 192, 236 | 80, 192, 236 |
+| 16 | one each | 160 | 174, 338, 435 | 174, 338, 435 |
+| 1 | one | 10 | 18, 32, 32 | 18, 32, 32 |
+| 2 | one | 30 | 17, 34, 34 | 36, 43, 57 |
+| 4 | one | 100 | 17, 29, 110 | 61, 140, 206 |
+| 8 | one | 359 | 23, 69, 110 | 162, 350, 391 |
+| 16 | one | 1333 | 25, 61, 581 | 472, 1506, 1829 |
 
 Writes run one at a time over the whole server (7.4), and each is flushed to disk, so the wait grows
 with the number of workers. On one note the number of calls grows too, by about half the square of
-the workers. In the vault of 4,001 notes, the first read after a write took 651 ms, and one with
-nothing changed 95 ms. With the same machine overloaded, the median write took three to six times as
-long.
+the workers. In the vault of 4,001 notes, the first read after a write took about 0.8 s, and one with
+nothing changed about 0.1 s. The numbers move with the load: on the same machine with twice as much
+to do as it has cores, medians were up to twelve times as long.
 
 These are measurements, not limits. Nothing is judged by its time, except that a delivery must end
 when its policy says.

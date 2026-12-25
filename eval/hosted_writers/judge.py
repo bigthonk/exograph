@@ -41,12 +41,16 @@ def record(by):
 
 def is_record(content, by):
     """Whether a file is this author's record and nothing else."""
-    rows = content.decode(errors="replace").split("\n")
-    fields = [x for x in rows if not re.fullmatch(r"created: \d{4}-\d\d-\d\d", x)]
-    return len(rows) - len(fields) == 1 and fields == ["---", *("%s: %s" % x for x in record(by).items()), "---", ""]
+    want = "---\n%s\ncreated: DAY\n---\n" % "\n".join("%s: %s" % x for x in record(by).items())
+    return bool(re.fullmatch(re.escape(want).replace("DAY", r"\d{4}-\d\d-\d\d"), content.decode(errors="replace")))
 
 
-def strange(path, content, authors, fragments):
+ENTRY = {"v", "id", "order", "time", "session", "author", "credential", "vault", "note", "before", "after", "lines",
+         "served"}
+READ = {"v", "write", "time", "vault", "notes"}
+
+
+def strange(vault, path, content, authors, fragments):
     """What is wrong with a file under `.exograph/`, or None. It is the record of one of the
     `authors`, or the log of a session with that session's lines only. A line that was cut short
     is wrong unless the evaluation cut it itself: then it is one of the `fragments`."""
@@ -57,14 +61,23 @@ def strange(path, content, authors, fragments):
     of = re.fullmatch(r"\.exograph/writes/\d{4}-\d\d/([0-9a-f]{12})\.jsonl", path)
     if not of:
         return "no write made it"
+    last = 0
     for text in content.decode(errors="replace").split("\n"):
-        if text and text not in fragments:
-            try:
-                line = json.loads(text)
-                if str(line.get("id") or line.get("write")).rpartition(".")[0] == of.group(1):
-                    continue
-            except (ValueError, AttributeError):
-                pass
+        if not text or text in fragments:
+            continue
+        try:
+            line = json.loads(text)
+            session, _, number = (line["id"] if "id" in line else line["write"]).partition(".")
+            good = session == of.group(1) and line["v"] == 1
+            good = good and re.fullmatch(r"\d{4}(-\d\d){2}T\d\d(:\d\d){2}Z", line["time"])
+            if "id" in line:
+                good = good and set(line) == ENTRY and line["session"] == session and line["vault"] == vault and int(number) > last
+                last = int(number)
+            else:
+                good = good and set(line) == READ and line["vault"] != vault
+        except (ValueError, KeyError, TypeError):
+            good = False
+        if not good:
             return "it has a line that is not of its session: %s" % text[:60]
     return None
 
@@ -88,6 +101,7 @@ def check_files(root, vault, expected, days):
     """`expected` has (handoff, author, reference of the credential, times its line must be
     there) for all that was ever sent. Nothing else may be in the notes that were written."""
     problems, held = [], durable.files(root)
+    expected = [x for x in expected if x[0].vault == vault]
     entries, reads = durable.log(held)
     entries = [e for e in entries if e["vault"] == vault]
     orders = [e["order"] for e in entries]
@@ -112,13 +126,6 @@ def check_files(root, vault, expected, days):
         if named or elsewhere != e["served"].get("redacted", 0):
             problems.append("write %s names %r of other vaults, counts %d, and their logs have %d" % (
                 e["id"], named, e["served"].get("redacted", 0), elsewhere))
-    # Whatever a session was served is a version that the note had.
-    versions = {(e["vault"], e["note"], e["after"]) for e in durable.log(held)[0]}
-    for e in [e for chain in landed.values() for e in chain]:
-        served = [(n["vault"], n["path"], n["checksum"]) for n in e["served"]["notes"]] + [
-            (of, n["path"], n["checksum"]) for of, r in reads if (r["write"], r["vault"]) == (e["id"], vault) for n in r["notes"]]
-        problems += ["write %s was served %s of %s at %s, which it never was" % (e["id"], note, of, version)
-                     for of, note, version in served if (of, note, version) not in versions]
     where = collections.defaultdict(list)       # line -> the entries that landed with it
     for chain in landed.values():
         for e in chain:
@@ -236,7 +243,7 @@ def check_history(root, vault, authors, given=(), fragments=()):
                 problems.append("%s: it takes something away from %s" % (short, path))
         for path in now:
             wrong = path.startswith(".exograph/") and now[path] != earlier.get(path) and \
-                not durable.TEMPORARY.match(os.path.basename(path)) and strange(path, now[path], authors, fragments)
+                not durable.TEMPORARY.match(os.path.basename(path)) and strange(vault, path, now[path], authors, fragments)
             if wrong:
                 problems.append("%s: %s: %s" % (short, path, wrong))
         earlier = now

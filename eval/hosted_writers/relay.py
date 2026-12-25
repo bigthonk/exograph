@@ -7,6 +7,7 @@ it was told to (`arm`). Its address stays the same when the server behind it is 
 
 import socket
 import threading
+import time
 
 GATEWAY = (b"HTTP/1.1 504 Gateway Timeout\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n"
            b"Connection: close\r\n\r\n")
@@ -27,7 +28,9 @@ class Relay:
         self.upstream = upstream        # (host, port), or None; change it after a restart
         self.silent = False             # takes every request and never answers
         self.mute = 0                   # so many reads to come get no answer, and the client gives up
+        self.then = 0                   # what `mute` becomes when the armed request comes
         self.armed = None
+        self.kept = []      # (request, the server's whole answer, when it was passed on), of all there were
         self.answer = b""               # what the server said to the last armed request
         self.release = threading.Event()        # ends the holding back
         self.passed = threading.Event()         # the server has answered the armed request
@@ -37,14 +40,14 @@ class Relay:
         self.port = self.listener.getsockname()[1]
         threading.Thread(target=self.accept, daemon=True).start()
 
-    def arm(self, fault):
+    def arm(self, fault, then=0):
         if fault not in FAULTS:
             raise ValueError(fault)
         self.release.clear()
         self.passed.clear()
         self.done.clear()
         self.answer = b""
-        self.armed = fault
+        self.armed, self.then = fault, then
 
     def close(self):
         self.release.set()
@@ -81,6 +84,8 @@ class Relay:
                 if b'"note_append"' in request:
                     with self.lock:
                         fault, self.armed = self.armed, None
+                        if fault:
+                            self.mute, self.then = self.then, 0
                 if fault is None:
                     self.pass_on(request, client.sendall)
                     return
@@ -109,20 +114,29 @@ class Relay:
 
     def pass_on(self, request, give):
         """One request and its whole answer. The clients here ask for one per connection."""
+        when = time.monotonic()
         try:
             if self.upstream is None:       # nothing is behind this proxy
                 raise OSError
             server = socket.create_connection(self.upstream, timeout=120)
         except OSError:
+            self.kept.append((request, GATEWAY, when))
             give(GATEWAY)
             return
+        whole, client = b"", True
         with server:
             server.sendall(request)
             while True:
                 data = server.recv(65536)
                 if not data:
-                    return
-                give(data)
+                    break
+                whole += data
+                try:
+                    if client:
+                        give(data)
+                except OSError:
+                    client = False      # it went away; what the server says is kept all the same
+        self.kept.append((request, whole, when))
 
 
 def whole_request(client):
