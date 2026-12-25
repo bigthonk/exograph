@@ -33,6 +33,10 @@ JSON and ends with 1 if anything is wrong. The third plants eight faults in the 
 each must fail the drill for its own reason. The last two take about 25 seconds each on an idle
 computer, and minutes on a busy one. `TMPDIR` on a memory disk makes them faster.
 
+A run that fails prints, for each group of checks that failed, what it had reached: every phase,
+every point at which a program was killed and what was on disk then. Keep that output: it is
+what explains the failure.
+
 `--browser <folder>` also opens the upgraded memory in Chromium and leaves two pictures there.
 It needs Node, `npm ci` in `ui/` and Playwright's `chromium-headless-shell`.
 
@@ -59,6 +63,11 @@ an index, and settings the person changed in three of the four clients.
 | Back (steps 4 and 5) | 0.1.0 reads what the candidate wrote. The backup gives the first day's answers, and the later lines are in the folder set aside |
 | The recipe itself | Steps typed twice, too early, offline or with a wrong name stop, say why and change nothing. All five work on a memory behind a link |
 
+To kill the first index at a chosen point, the drill lets the program run in very short turns and
+looks at the files while it stands still. On a busy computer a turn can still go past the point.
+Then it tries again, at least 20 times and for at least two minutes. A program that ends by itself
+on the way, or is not there after two minutes, is a fault and gets no other try.
+
 Two controls run each time: `init` of 0.1.0 does overwrite Codex's entry, and the check must see
 it; and a linked settings file does become a plain file, as the recipe says.
 
@@ -69,14 +78,20 @@ it; and a linked settings file does become a plain file, as the recipe says.
 planted faults were caught, and Chromium showed the correction, the replaced line, the link and
 the map.
 
+2026-12-25, `v0.1.0-dev.d4fd6344209d` (from release run 51800171041): **fail, now and then, by a
+fault of the program** ([#822](https://github.com/bigthonk/exograph/issues/822)). A sync that is
+killed while it writes the mirror's refs leaves `packed-refs.lock`, and the repository is never
+indexed again. `stopped_writes` hits that moment by chance, on macOS Intel in about half of all
+runs, so one run that passes does not show that a build is free of it.
+
 ## Limits
 
 - The clients are stand-ins. Their manners were compared with Claude Code 2.1.354 and Codex
   0.179.0 in empty homes, on one point only: what `mcp add` does when the name is taken.
 - 600 small files and one local repository. It says nothing about the speed of a large first
   index, nor about a remote behind a login.
-- A kill is not a power cut, and only this one system was run. The recipe
-  [lists the rest](recipe.md#limits).
+- A kill is not a power cut, and only Linux x86-64 and macOS Intel were run for this page. The
+  recipe [lists the rest](recipe.md#limits).
 - A sync that fails once is tried again by the program after `poll_seconds`: 90 by default, 30 in
   the drill. The drill waits up to two minutes and names the failure in its report, so read the
   report of a slow run.
