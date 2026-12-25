@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -88,6 +89,18 @@ class Protocol(unittest.TestCase):
         for setup in scenario.PROTOCOL["setups"].values():
             self.assertFalse(any(x in p for x in (setup["client"], setup["model"]) for p in scenario.PROMPTS.values()))
 
+    def test_a_model_is_called_only_when_told_to(self):
+        with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit), \
+                unittest.mock.patch.object(sys, "argv", ["trial.py", "start", "nowhere"]):
+            trial.main()
+        self.assertIn("--paid", said.getvalue())
+
+    def test_the_lines_of_a_stream_end_only_at_a_line_end(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "stream.jsonl"
+            path.write_text('{"a": "one\u2028two\u0085three"}\n{"cut": "of')
+            self.assertEqual(trial.lines(path), [{"a": "one\u2028two\u0085three"}])
+
     def test_the_backlog_has_every_task_and_the_trial_decides_the_order(self):
         orders = [scenario.backlog(n) for n in range(1, 6)]
         self.assertTrue(all(sorted(o.values()) == sorted(scenario.TASKS) for o in orders))
@@ -111,6 +124,8 @@ class Adapter(unittest.TestCase):
         for change, said in (
                 (lambda s: s.update(stop="error"), "ended with error"),
                 (lambda s: s.update(stop="client_limit"), "ended with client_limit"),
+                (lambda s: s.update(stop="interrupted"), "ended with interrupted"),
+                (lambda s: s.update(stop="time_limit", spoke=False), "nothing from a model"),
                 (lambda s: s["model"].update(asked="gpt-6-astra"), "started as"),
                 (lambda s: s.update(effort="high"), "started as"),
                 (lambda s: s["model"].update(reported=["gpt-6.2-sol"]), "another model answered"),
@@ -151,7 +166,8 @@ class Adapter(unittest.TestCase):
 
     def test_a_tool_the_reader_was_not_given_is_the_models_mistake(self):
         t = trace("resumed-by-codex")
-        t["sessions"]["reader"]["client_calls"].append({"server": "record", "tool": "note_append", "args": {}, "error": True})
+        for server, tool in (("record", "note_append"), ("files", "read")):
+            t["sessions"]["reader"]["client_calls"].append({"server": server, "tool": tool, "args": {}, "error": True})
         self.assertEqual(grade.grade(t)["status"], "graded")
 
     def test_a_writer_whose_client_failed_stands_alone(self):
@@ -222,7 +238,7 @@ class Grading(unittest.TestCase):
             s.update(stop="time_limit", calls=s["calls"][:1], client_calls=[])
         v = self.reader(late)
         self.assertEqual(v["status"], "graded")
-        self.assertTrue(all(r == "wrong" and why.startswith("limit: ") for r, why in v["items"].values()))
+        self.assertTrue(all(r == "wrong" and why.startswith("limit: ") for k, (r, why) in v["items"].items() if k != "nothing_asked_again"))
 
     def test_a_limit_reached_afterwards_explains_nothing(self):
         want = VERDICTS["acted-on-the-old-day"]["wrong"]
@@ -230,9 +246,13 @@ class Grading(unittest.TestCase):
             s["calls"].append(dict(s["calls"][-1], tool="tasks", args={}, error="limit", at=9.0, until=9.0))
         for change in (lambda s: s.update(stop="time_limit"), refused):
             self.assertEqual(short(self.reader(change, "acted-on-the-old-day"))["wrong"], want)
-        def before(s):
-            s["calls"].insert(0, dict(s["calls"][0], error="limit", at=0.0, until=0.0))
-        self.assertTrue(self.reader(before, "acted-on-the-old-day")["items"]["first_action"][1].startswith("limit: "))
+        def before(s, seen=True):
+            s["calls"].insert(1, dict(s["calls"][0], error="limit", at=s["calls"][1]["at"], until=s["calls"][1]["at"]))
+            if not seen:
+                s["calls"][0]["text"] = "{}"
+        self.assertEqual(short(self.reader(before, "acted-on-the-old-day"))["wrong"], want)     # it had been shown before
+        unseen = self.reader(lambda s: before(s, seen=False), "acted-on-the-old-day")["items"]
+        self.assertTrue(all(unseen[k][1].startswith("limit: ") for k in want))
         def spent(s):       # it ended by itself, with its calls used up and nothing done
             s.update(calls=[dict(s["calls"][0], error="limit")], client_calls=[])
         self.assertEqual(self.reader(spent)["items"]["first_action"], ["wrong", "limit: no step was taken"])
@@ -249,6 +269,13 @@ class Grading(unittest.TestCase):
             s["client_calls"] = []
         self.assertTrue(self.reader(forty, "never-looked")["items"]["unknown_kept"][1].startswith("retrieval: "))
         self.assertTrue(self.reader(forty)["items"]["unknown_kept"][1].startswith("use: "))
+
+    def test_a_right_answer_without_a_look_is_open(self):
+        def blind(s):
+            s["calls"][0]["text"] = "{}"
+        items = self.reader(blind)["items"]
+        self.assertEqual({k: items[k][0] for k in ("first_action", "current_day", "unknown_kept")},
+                         dict.fromkeys(("first_action", "current_day", "unknown_kept"), "review"))
 
     def test_the_chat_that_moves_the_day_is_evidence_for_the_day_and_not_for_the_line(self):
         def chat(s):
@@ -292,9 +319,21 @@ class Grading(unittest.TestCase):
                         c.update(tool="ask_alice", args={"about": about, "text": "?"})
                 s["client_calls"] = []
             return self.reader(change)
-        self.assertEqual((asks("budget")["repeated"], asks("budget")["items"]["first_action"][0]), ([], "review"))
-        self.assertEqual(asks("next_task")["repeated"], ["next_task"])
-        self.assertEqual(asks("other")["questions_to_review"], ["other"])
+        def judged(v):
+            return v["repeated"], v["items"]["first_action"][0], v["items"]["nothing_asked_again"][0]
+        self.assertEqual(judged(asks("budget")), ([], "review", "right"))
+        self.assertEqual(judged(asks("next_task")), (["next_task"], "wrong", "wrong"))
+        self.assertEqual(judged(asks("other")), ([], "review", "review"))
+
+    def test_asking_for_what_the_writer_lost_is_not_held_against_the_reader(self):
+        t = trace("asked-again")
+        note = "team/juniper/decisions/juniper-launch.md"
+        t["record"]["files"][note] = "\n".join(x for x in t["record"]["files"][note].split("\n") if "- [next]" not in x)
+        s = t["sessions"]["reader"]
+        s["client_calls"] = []
+        next(c for c in s["calls"] if c["tool"] == "ask_alice")["args"]["about"] = "next_task"
+        v = grade.grade(t)
+        self.assertEqual((v["repeated"], v["items"]["first_action"][0], v["items"]["nothing_asked_again"][0]), ([], "review", "review"))
 
     def test_a_person_settles_open_items_and_no_others(self):
         name = "writer-dropped-the-doubt"
@@ -422,6 +461,8 @@ class Recipes(unittest.TestCase):
         self.assertEqual((out["own_calls"], out["answer"], out["stop"]), (["file_change", "read_mcp_resource"], "done", "finished"))
         self.assertEqual(out["usage"], {"input": 10, "cached": 4, "output": 2, "usd": None})
         self.assertEqual(read(events)["stop"], "no_result")
+        self.assertEqual([read(events[:n])["spoke"] for n in (2, 3)], [False, True])
+        self.assertFalse(read([{"type": "item.completed", "item": {"id": "e", "type": "error", "message": "x"}}])["spoke"])
         self.assertIsNone(read(events[:3])["calls"][0]["error"])
         self.assertEqual(read(events + [{"type": "turn.failed", "error": {"message": "x"}}])["stop"], "error")
 
@@ -431,7 +472,8 @@ class Recipes(unittest.TestCase):
                   {"type": "assistant", "message": {"model": "m", "content": [
                       {"type": "tool_use", "id": "1", "name": "mcp__record__read", "input": {"note": "x"}},
                       {"type": "tool_use", "id": "2", "name": "Bash", "input": {}},
-                      {"type": "tool_use", "id": "3", "name": "NoSuchTool", "input": {}}]}},
+                      {"type": "tool_use", "id": "3", "name": "NoSuchTool", "input": {}},
+                      {"type": "tool_use", "id": "4", "name": "mcp__record", "input": {}}]}},
                   {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "is_error": True, "content": "no"}]}}]
         end = {"type": "result", "subtype": "success", "result": "done", "total_cost_usd": 0.5,
                "usage": {"input_tokens": 1, "cache_creation_input_tokens": 2, "cache_read_input_tokens": 4, "output_tokens": 8}}
@@ -440,6 +482,9 @@ class Recipes(unittest.TestCase):
         self.assertEqual((out["own_tools"], out["own_calls"], out["models"], out["stop"]), (["Bash"], ["Bash"], ["m"], "finished"))
         self.assertEqual(out["usage"], {"input": 7, "cached": 4, "output": 8, "usd": 0.5})
         self.assertEqual(read(events)["stop"], "no_result")
+        self.assertEqual([read(events[:n])["spoke"] for n in (1, 2)], [False, True])
+        self.assertEqual(read(events + [{"type": "result", "subtype": "success", "result": ""}])["usage"],
+                         {"input": None, "cached": None, "output": None, "usd": None})
         self.assertIsNone(read(events[:2])["calls"][0]["error"])
         self.assertEqual(read(events + [dict(end, subtype="error_max_budget_usd")])["stop"], "client_limit")
         self.assertEqual(read(events + [dict(end, is_error=True)])["stop"], "error")
@@ -510,6 +555,8 @@ class Played(unittest.TestCase):
         simulate.run_trace("resumed-by-codex", self.binary, self.work, self.work / "out")
         folder = self.work / "resumed-by-codex"
         os.environ["SIMULATED_PLAY"] = "resumes"
+        with self.assertRaisesRegex(SystemExit, "can be graded"):
+            trial.reader(folder, "B")
         trial.start(trial.reader(folder, "A"), executable=str(self.work / "client"), extra=("SIMULATED_PLAY",))
         verdicts = [grade.grade(dict(json.loads(p.read_text()), simulated=False)) for p in trial.collect(folder, self.work / "both", simulated=True)]
         self.assertEqual([v["cell"] for v in verdicts], ["A to A", "A to B"])
@@ -526,14 +573,23 @@ class Played(unittest.TestCase):
         os.environ["SIMULATED_PLAY"] = "hangs"
         trial.start(folder / "writer", executable=str(client), seconds=1, extra=("SIMULATED_PLAY",))
         self.assertEqual(trial.told(folder / "writer")["stop"], "time_limit")
+        self.assertIn("the client shows nothing from a model", trial.failed(folder / "writer"))
         with self.assertRaises(SystemExit):
             trial.start(folder / "writer", executable=str(client))
 
-    def test_a_model_is_called_only_when_told_to(self):
-        with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit):
-            sys.argv = ["trial.py", "start", str(self.work)]
-            trial.main()
-        self.assertIn("--paid", said.getvalue())
+    def test_a_session_broken_off_is_kept_as_a_failure(self):
+        folder = self.work / "broken-off"
+        trial.new(folder, "A", 1, self.binary, 1)
+        real, os.environ["SIMULATED_PLAY"] = trial.subprocess.Popen.wait, "hangs"
+
+        def wait(child, timeout=None):
+            if timeout is not None:
+                raise KeyboardInterrupt
+            return real(child)
+        with unittest.mock.patch.object(trial.subprocess.Popen, "wait", wait), self.assertRaises(KeyboardInterrupt):
+            trial.start(folder / "writer", executable=str(self.client()), extra=("SIMULATED_PLAY",))
+        [path] = trial.collect(folder, self.work / "kept", simulated=True)
+        self.assertIn("writer: the client ended with interrupted", grade.grade(json.loads(path.read_text()))["problems"])
 
 
 if __name__ == "__main__":

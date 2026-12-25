@@ -30,7 +30,7 @@ def environment(home):
 
 def read(events):
     """What the client says of its session, from the lines of `--output-format stream-json`."""
-    out = {"session_id": None, "models": [], "own_tools": None, "calls": [], "own_calls": [], "answer": "",
+    out = {"session_id": None, "spoke": False, "models": [], "own_tools": None, "calls": [], "own_calls": [], "answer": "",
            "stop": "no_result", "usage": {"input": None, "cached": None, "output": None, "usd": None}}
     calls = {}
     for event in events:
@@ -40,12 +40,13 @@ def read(events):
             out["own_tools"] = sorted(t for t in event.get("tools") or [] if not t.startswith("mcp__"))
         elif kind == "assistant":
             model = event["message"].get("model")
-            if model and model != "<synthetic>" and model not in out["models"]:
-                out["models"].append(model)
+            if model and model != "<synthetic>":        # which is the client speaking for itself
+                out["spoke"] = True
+                out["models"] += [model] if model not in out["models"] else []
             for part in event["message"].get("content") or []:
                 if part.get("type") != "tool_use":
                     continue
-                if part["name"].startswith("mcp__"):
+                if part["name"].startswith("mcp__") and part["name"].count("__") > 1:
                     server, tool = part["name"].split("__", 2)[1:]
                     calls[part["id"]] = {"server": server, "tool": tool, "args": part.get("input") or {}, "error": None}
                     out["calls"].append(calls[part["id"]])
@@ -57,10 +58,12 @@ def read(events):
                 if part.get("type") == "tool_result" and part.get("tool_use_id") in calls:
                     calls[part["tool_use_id"]]["error"] = bool(part.get("is_error"))
         elif kind == "result":
-            usage = event.get("usage") or {}
-            cached = usage.get("cache_read_input_tokens") or 0
-            out["usage"] = {"input": (usage.get("input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0) + cached,
-                            "cached": cached, "output": usage.get("output_tokens") or 0, "usd": event.get("total_cost_usd")}
+            usage = event.get("usage")
+            if usage:
+                cached = usage.get("cache_read_input_tokens") or 0
+                out["usage"].update(input=(usage.get("input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0) + cached,
+                                    cached=cached, output=usage.get("output_tokens") or 0)
+            out["usage"]["usd"] = event.get("total_cost_usd")
             out["answer"] = event.get("result") or ""
             if event.get("subtype") == "success":
                 out["stop"] = "error" if event.get("is_error") else "finished"

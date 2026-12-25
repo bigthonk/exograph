@@ -111,14 +111,15 @@ def start(folder, executable=None, seconds=None, extra=()):
         raise SystemExit("the record of this trial is frozen")
     argv = [executable or recipe.EXECUTABLE,
             *recipe.command(home, setup, servers(plan, folder, folder), scenario.PROMPTS[plan["role"]])]
-    began, clock, late = datetime.datetime.now(datetime.timezone.utc), time.monotonic(), False
+    began, clock, end = datetime.datetime.now(datetime.timezone.utc), time.monotonic(), "interrupted"
     with open(folder / "stream.jsonl", "wb") as out, open(folder / "stderr.txt", "wb") as err:
         child = subprocess.Popen(argv, cwd=folder / "cwd", env=environment(recipe, home, extra), stdin=subprocess.DEVNULL,
                                  stdout=out, stderr=err, start_new_session=True)
         try:
             child.wait(seconds or PROTOCOL["limits"]["seconds"])
+            end = "ended"
         except subprocess.TimeoutExpired:
-            late = True
+            end = "time_limit"
         finally:
             took = time.monotonic() - clock
             # What it left running must not go on. A server in a group of its own ends when its input closes.
@@ -127,14 +128,15 @@ def start(folder, executable=None, seconds=None, extra=()):
             except ProcessLookupError:
                 pass
             child.wait()
-    save(folder / "ran.json", {"started": began.strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": round(took, 1),
-                               "exit": child.returncode, "late": late})
+            # Kept for a session somebody broke off too: it may have cost money, and it counts as failed.
+            save(folder / "ran.json", {"started": began.strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds": round(took, 1),
+                                       "exit": child.returncode, "end": end})
 
 
-def failed(folder):
-    """Why the writer's session is not the one of the protocol."""
+def failed(place):
+    """Why the session in this folder is not the one of the protocol."""
     import grade    # which imports this module
-    return grade.adapter_problems("writer", told(folder / "writer"))
+    return grade.adapter_problems(load(place / "plan.json")["role"], told(place))
 
 
 def freeze(folder):
@@ -142,9 +144,11 @@ def freeze(folder):
     info, case = load(folder / "trial.json"), scenario.case()
     if not (folder / "writer" / "ran.json").exists():
         raise SystemExit("the writer has not run")
-    if failed(folder):
+    if failed(folder / "writer"):
         raise SystemExit("the writer's client failed, so no reader can go on from here:\n  %s\nKeep it with `collect`, "
-                         "and begin again in a new folder with --attempt %d" % ("\n  ".join(failed(folder)), info["attempt"] + 1))
+                         "and begin again in a new folder with --attempt %d" % ("\n  ".join(failed(folder / "writer")), info["attempt"] + 1))
+    if (folder / "frozen.part").exists():       # an earlier try that stopped halfway
+        shutil.rmtree(folder / "frozen.part")
     shutil.copytree(folder / "writer" / "root", folder / "frozen.part", symlinks=True)
     root = str(folder / "frozen.part")
     # The line she replaces is found by its text, as the handoff evaluation does.
@@ -168,7 +172,13 @@ def reader(folder, setup):
         raise SystemExit("the protocol has no cell %s to %s" % (info["writer"], setup))
     if not (folder / "frozen").exists():
         raise SystemExit("freeze the record first")
-    n = 1 + len(list(folder.glob("reader-%s-*" % setup)))
+    before = sorted(folder.glob("reader-%s-*" % setup))
+    for place in before:
+        if not (place / "ran.json").exists():
+            raise SystemExit("%s is there and has not run" % place)
+        if not failed(place):
+            raise SystemExit("%s can be graded, and only a failed one may be run again" % place)
+    n = 1 + len(before)
     place = folder / ("reader-%s-%d" % (setup, n))
     session(place, "reader", setup, info["trial"], info["binary"])
     shutil.copytree(folder / "frozen", place / "root", symlinks=True)
@@ -190,7 +200,8 @@ def record_digest(root):
 def lines(path):
     """The JSON lines of a file. The last one can be cut off by the time limit."""
     out = []
-    for line in path.read_text(errors="replace").splitlines() if path.exists() else []:
+    # Not splitlines: a string in JSON can hold other characters that end a line.
+    for line in path.read_text(errors="replace").split("\n") if path.exists() else []:
         try:
             out.append(json.loads(line))
         except ValueError:
@@ -230,14 +241,14 @@ def told(folder):
     own = said["own_tools"]
     if own is None and (folder / "own-tools.json").exists():
         own = load(folder / "own-tools.json")
-    stop = "time_limit" if ran["late"] else said["stop"]
+    stop = said["stop"] if ran["end"] == "ended" else ran["end"]
     if stop == "finished" and ran["exit"]:
         stop = "error"
     return {"setup": plan["setup"], "client": {"asked": setup["client"], "connected": {n: w["client"] for n, w in seen.items()}},
             "model": {"asked": setup["model"], "reported": said["models"]}, "effort": setup["effort"],
             "identity": PROTOCOL["identities"][role], "session_id": said["session_id"], "prompt": scenario.PROMPTS[role],
             "tools": {"offered": {n: w["offered"] for n, w in seen.items()}, "own": own},
-            "limits": PROTOCOL["limits"], "started": ran["started"], "seconds": ran["seconds"], "stop": stop,
+            "limits": PROTOCOL["limits"], "started": ran["started"], "seconds": ran["seconds"], "stop": stop, "spoke": said["spoke"],
             "usage": said["usage"], "calls": calls, "client_calls": said["calls"], "own_calls": said["own_calls"],
             "answer": said["answer"]}
 
@@ -269,7 +280,7 @@ def collect(folder, out, simulated=False):
         save(out / name, whole)
         written.append(out / name)
 
-    if not frozen.exists() and (folder / "writer" / "ran.json").exists() and failed(folder):
+    if not frozen.exists() and (folder / "writer" / "ran.json").exists() and failed(folder / "writer"):
         keep(None, "%d.0" % info["attempt"], None, None)
     for place in sorted(folder.glob("reader-*")) if frozen.exists() else []:
         if not (place / "ran.json").exists():
@@ -291,7 +302,7 @@ def main():
     add["new"]("--writer", required=True, choices=sorted({c["writer"] for c in PROTOCOL["cells"]}))
     add["new"]("--trial", required=True, type=int, choices=range(1, PROTOCOL["trials"] + 1))
     add["new"]("--binary", required=True, type=lambda p: str(Path(p).resolve(strict=True)))
-    add["new"]("--attempt", type=int, default=1, help="2 or more after a trial whose writer's client failed")
+    add["new"]("--attempt", type=int, choices=range(1, 100), metavar="N", default=1, help="2 or more after a trial whose writer's client failed")
     add["start"]("--paid", action="store_true", required=True, help="yes, call the model")
     add["reader"]("--reader", required=True, choices=sorted(PROTOCOL["setups"]))
     add["collect"]("out", type=Path)

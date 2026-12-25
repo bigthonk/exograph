@@ -66,7 +66,7 @@ def own_tools(printed):
 def read(events):
     """What the client says of its session, from the lines of `exec --json`."""
     # It names neither the model that answered nor its own tools, and gives no price.
-    out = {"session_id": None, "models": [], "own_tools": None, "calls": [], "own_calls": [], "answer": "",
+    out = {"session_id": None, "spoke": False, "models": [], "own_tools": None, "calls": [], "own_calls": [], "answer": "",
            "stop": "no_result", "usage": {"input": None, "cached": None, "output": None, "usd": None}}
     items = {}
     for event in events:
@@ -85,6 +85,7 @@ def read(events):
         # An `error` event can be a lost connection that is tried again, so by itself it ends nothing.
     for item in items.values():
         kind = item.get("type")
+        out["spoke"] = out["spoke"] or kind not in ("error", "hook_prompt")
         if kind == "mcp_tool_call" and not item["tool"].endswith(RESOURCES):
             failed = None if item.get("status") == "in_progress" else item.get("status") == "failed" or bool(item.get("error"))
             out["calls"].append({"server": item["server"], "tool": item["tool"], "args": item.get("arguments") or {}, "error": failed})

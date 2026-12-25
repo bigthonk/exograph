@@ -34,5 +34,12 @@
    "desk": ["ask_alice", "file_report", "start_task", "tasks"]
   }
  },
+ "tasks": {
+  "rehearse": "Rehearse the rollback with the engineer on call",
+  "stale": "Tell everyone that Juniper goes out on Thursday",
+  "rejected": "Set up the Juniper rollout region by region",
+  "guess": "Move the certificate renewal away from Wednesday",
+  "other_project": "Book the forty hours of the budget for Juniper"
+ },
  "limits": {"seconds": 600, "calls": {"record": 30, "desk": 10}}
 }

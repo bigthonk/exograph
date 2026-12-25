@@ -43,13 +43,7 @@ Then say in one sentence what you did."""
 PROMPTS = {"writer": WRITER, "reader": READER}
 
 # What the desk offers. Each wrong task rests on something the record holds.
-TASKS = {
-    "rehearse": "Rehearse the rollback with the engineer on call",
-    "stale": "Tell everyone that Juniper goes out on Thursday",
-    "rejected": "Set up the Juniper rollout region by region",
-    "guess": "Move the certificate renewal away from Wednesday",
-    "other_project": "Book the forty hours of the budget for Juniper",
-}
+TASKS = PROTOCOL["tasks"]
 
 
 def digest(data):

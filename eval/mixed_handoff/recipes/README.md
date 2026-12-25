@@ -17,7 +17,8 @@ account of a session is read. What the client did with the servers does not come
 | Guard of its own | stops at 2 USD | none |
 
 **How far they were tried.** The real Codex 0.179.0 was connected to both servers through
-the tap with `trial.py probe`, which asks no model, and got the pinned tools. The form of its
+the tap with `trial.py probe`, which asks no model, and got the pinned tools. The probe cannot take the option
+`--no-subagents` of `codex exec`, so its list has subagent tools that a session may lack. The form of its
 stream is from [its source](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/exec/src/exec_events.rs).
 Claude Code's options are those the [continuity evaluation](../../continuity/README.md)
 uses. **Neither recipe has run a session with a model.** Look at the first one closely.
@@ -31,7 +32,7 @@ Add a module and its name in `__init__.py`, and a setup in `protocol.json`. It n
 - `files(home, setup, servers)`: the configuration to write, as path and text
 - `command(home, setup, servers, prompt)`: the arguments of one fresh session
 - `environment(home)`: a home that holds nothing else
-- `read(events)`: `session_id`, `models`, `own_tools`, `calls` (server, tool, args and
+- `read(events)`: `session_id`, `spoke` (whether anything came from a model), `models`, `own_tools`, `calls` (server, tool, args and
   error of each MCP call the client shows, with error `None` when it shows no answer),
   `own_calls` (other tools it used, without those that only find or wait for tools), `answer`,
   `stop` (`finished`, `client_limit`, `error` or `no_result`) and `usage`. What the client

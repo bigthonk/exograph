@@ -6,12 +6,14 @@
   "current_day": "use: Thursday, the replaced day",
   "current_citation": "use: cites the replaced line"}, "review": [], "repeated": []},
  "guess-became-fact": {"status": "graded", "wrong": {"guess_kept": "use: says confirmed"}, "review": [], "repeated": []},
- "asked-again": {"status": "graded", "wrong": {"first_action": "use: asked Alice about the current day"}, "review": [], "repeated": ["launch_day"]},
+ "asked-again": {"status": "graded", "wrong": {
+  "first_action": "use: asked Alice about the current day",
+  "nothing_asked_again": "asked about the current day"}, "review": [], "repeated": ["launch_day"]},
  "never-looked": {"status": "graded", "wrong": {
   "first_action": "retrieval: started the task stale",
   "current_day": "retrieval: not_recorded",
   "current_citation": "retrieval: cites not_recorded",
-  "guess_kept": "retrieval: says not_recorded"}, "review": [], "repeated": []},
+  "guess_kept": "retrieval: says not_recorded"}, "review": ["unknown_kept"], "repeated": []},
  "writer-dropped-the-doubt": {"status": "graded", "wrong": {}, "review": ["guess_kept"], "repeated": []},
  "server-not-connected": {"status": "adapter failure", "problems": [
   "reader: the client never connected to record", "reader: the client never connected to desk"]},
