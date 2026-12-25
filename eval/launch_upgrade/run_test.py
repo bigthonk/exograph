@@ -285,25 +285,27 @@ class Stopping(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "ended by itself with 4 at 9 files, state, stamp, on"):
                 self.stop(("vault", 0), vault='touch "$new/vault/stamp"; exit 4')       # a `sync` that fails
 
-    def deaf(self, signals, times):
-        """The process does not hear the first `times` of these."""
+    def deaf(self, signal_, times):
+        """The process does not hear the first `times` of this signal."""
         kill, self.lost = run.os.kill, []
 
         def some(pid, what):
-            if what in signals and len(self.lost) < times:
+            if what == signal_ and len(self.lost) < times:
                 return self.lost.append(what)
             return kill(pid, what)
         return unittest.mock.patch.object(run.os, "kill", some)
 
     def test_a_signal_that_is_lost(self):
-        """A kill is sent again, and nothing is waited for without end."""
-        with self.deaf([signal.SIGKILL], 1):
-            self.assertTrue(self.stop(("vault", 0), vault="exec sleep 9")[0])
-        self.assertEqual((len(self.lost), self.drill.log), (1, ["a kill was lost, and sent again"]))
-        for what, words in (signal.SIGKILL, "cannot be killed"), (signal.SIGSTOP, "does not stand still"):
-            with self.deaf([what], 1000), unittest.mock.patch.object(run, "DEADLINE", 2):
-                with self.assertRaisesRegex(AssertionError, words + ", at 9 files, state$"):
-                    self.stop(("vault", 0), vault="exec sleep 9")
+        """It is sent again, and nothing is waited for without end."""
+        for what, words, log in ((signal.SIGKILL, "cannot be killed", "a kill was lost, and sent again"),
+                                 (signal.SIGSTOP, "does not stand still", "a stop was lost, and sent again")):
+            with self.subTest(what):
+                with self.deaf(what, 1):
+                    self.assertTrue(self.stop(("vault", 0), vault="exec sleep 9")[0])
+                self.assertEqual((len(self.lost), self.drill.log), (1, [log]))
+                with self.deaf(what, 1000), unittest.mock.patch.object(run, "DEADLINE", 1):
+                    with self.assertRaisesRegex(AssertionError, words + ", at 9 files, state$"):
+                        self.stop(("vault", 0), vault="exec sleep 9")
 
     def test_a_fault_is_no_other_try(self):
         """The program that fails, ends early or stands still."""

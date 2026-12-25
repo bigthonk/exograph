@@ -533,20 +533,25 @@ class Drill:
             return self.facts() >= count
         return {"refs": repo / "refs", "state": repo / "state", "vault": top / "vault", "lock": top / "sync.lock"}[what].exists()
 
+    # macOS now and then loses a signal: of those sent in a row on macOS Intel, 53 of 33,500 stops and
+    # 11 of 8,500 kills. The process goes on or stays as it is, and the same signal works again.
+
     def hold(self, process):
         """Stops the process, waits until it stands still or has ended, and returns its status."""
-        os.kill(process.pid, signal.SIGSTOP)
         until = time.monotonic() + DEADLINE
         while True:
-            pid, status = os.waitpid(process.pid, os.WUNTRACED | os.WNOHANG)
-            if pid:
-                return status
+            os.kill(process.pid, signal.SIGSTOP)
+            again = time.monotonic() + 1
+            while time.monotonic() < again:
+                pid, status = os.waitpid(process.pid, os.WUNTRACED | os.WNOHANG)
+                if pid:
+                    return status
+                time.sleep(0.0001)
+            self.reached("a stop was lost, and sent again")
             require(time.monotonic() < until, "the program does not stand still, at", self.words())
-            time.sleep(0.0001)
 
     def end(self, process):
-        """Kills the process and waits until it is gone. macOS can lose a kill that comes right after
-        a stop, about once in 400: the process then stays as it is, and is told again."""
+        """Kills the process and waits until it is gone."""
         until = time.monotonic() + DEADLINE
         while True:
             process.kill()
@@ -554,8 +559,7 @@ class Drill:
                 return process.wait(1)
             except subprocess.TimeoutExpired:
                 self.reached("a kill was lost, and sent again")
-                require(time.monotonic() < until, "the program cannot be killed, at", self.words())
-                os.kill(process.pid, signal.SIGCONT)
+            require(time.monotonic() < until, "the program cannot be killed, at", self.words())
 
     def stop_at(self, goal, process):
         """Lets the process run in short turns, looks at the files while it stands still, and kills
