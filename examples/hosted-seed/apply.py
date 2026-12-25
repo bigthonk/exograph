@@ -26,7 +26,7 @@ from context_export import visible  # noqa: E402
 from mcp_http import Client, Endpoint, Failure, ToolError, dig  # noqa: E402
 
 BATCH = 50          # lines of one write, the most the server takes. Each write lands whole or not at all
-TRIES = 5           # for one write, while others write to the same note
+TRIES = 5           # to write the same lines, while others write to the note
 WRITE = 40          # seconds, at least: a write may wait 30 for the root's lock
 PAGE = 2000         # lines of one read, the most the server gives
 
@@ -38,7 +38,7 @@ class Stopped(Exception):
 def endpoint(url, ca_file):
     """An https address, or plain http on this machine only: the token goes over it."""
     local = re.fullmatch(r"http://(127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})(/[!-~]*)?", url)
-    if local and ca_file is None and not re.search(r"[?#]", url):
+    if local and int(local[2]) in range(1, 65536) and ca_file is None and not re.search(r"[?#]", url):
         return Endpoint(local[1].strip("[]"), int(local[2]), local[3] or "/mcp", None)
     return smoke.endpoint(url, ca_file)
 
@@ -85,6 +85,17 @@ class Hosted:
                 raise Stopped("%s cannot be read whole, or keeps changing" % note)
             page = max(1, page // 4)            # what does not fit one answer is read in smaller parts
 
+    def named(self, name):
+        """The path of the note that has this path or title, or None."""
+        try:
+            return self.client.tool("read", {"vault": self.to["vault"], "note": name, "max_lines": 1})["loc"]["note"]
+        except ToolError as error:
+            if error.reason == "tool_not_found":
+                return None
+            if error.reason == "tool_ambiguous":
+                return "more than one note"
+            raise
+
     def missing(self, note):
         """The lines of the manifest's note that are not in the hosted one, and its checksum."""
         text, checksum = self.read(note["note"])
@@ -103,31 +114,30 @@ class Hosted:
     def sources(self, value):
         """A citation must lead somewhere: the server refuses one that does not."""
         for title in sorted({s["title"] for note in value["notes"] for line in note["lines"] for s in line.get("sources", ())}):
-            if self.read(title)[0] is None:
+            if self.named(title) != title:
                 raise Stopped("%s holds no %s, which the manifest cites; whoever runs the server puts it there, "
                               "or plan again without it" % (self.to["vault"], title))
 
     def new(self, note):
         """The server makes no second note of a name, so that `[[a title]]` stays one note."""
-        try:
-            holder = self.client.tool("read", {"vault": self.to["vault"], "note": note["title"], "max_lines": 1})["loc"]["note"]
-        except ToolError as error:
-            if error.reason == "tool_not_found":
-                return
-            holder = "more than one note"
+        holder = self.named(note["title"])
+        if holder in (None, note["note"]):      # the second: another run made it just now
+            return
         raise Stopped("the title of %s, \"%s\", already names %s; plan again with another title, or with that note as `to`"
                       % (note["note"], note["title"], holder))
 
     def append(self, note, say):
         """Writes what is missing. The checksum of what was read goes with each write, so that of
         two runs at once one writes and the other sees it."""
-        failed, written = 0, set()
+        failed, written, left = 0, set(), None
         while True:
             absent, checksum = self.missing(note)
             if written & {line["key"] for line in absent}:      # never write a line a second time
                 raise Stopped("a line written to %s is not in it as it was sent; look at the note" % note["note"])
             if not absent:
                 return
+            if len(absent) != left:         # the note moved on, by this run or by another of the same manifest
+                failed, left = 0, len(absent)
             batch = absent[:BATCH]
             args = {"vault": self.to["vault"], "note": note["note"], "observations": [manifest.arguments(line) for line in batch]}
             args.update({"expected_checksum": checksum} if checksum else {"title": note["title"]})
@@ -196,7 +206,7 @@ def main(argv=None):
         return 2
     except (Failure, Stopped, KeyError, TypeError, KeyboardInterrupt) as why:
         if getattr(why, "kind", None) == "configuration":
-            print("apply: %s" % why, file=sys.stderr)
+            print("apply: %s" % visible(str(why))[0], file=sys.stderr)
             return 2
         said = (str(why) if isinstance(why, Stopped) else "%s (%s)" % (why, why.reason) if isinstance(why, Failure)
                 else "interrupted" if isinstance(why, KeyboardInterrupt) else "the answer is not one that Exograph gives")

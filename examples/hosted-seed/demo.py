@@ -125,7 +125,7 @@ def play(binary, folder):
         print("\n== What a teammate now reads\n" + (shared.text("decisions/queue.md") or "").rstrip())
         shared.stop()
         shutil.rmtree(shared.vault)
-        shutil.copytree(os.path.join(shared.root + ".before", "vaults", TEAM), shared.vault)
+        shutil.copytree(os.path.join(shared.root + ".before", "vaults", *TEAM.split("/")), shared.vault)
         shutil.rmtree(os.path.join(shared.root, "index"))
         shared.start()
         gone, kept = shared.text("decisions/queue.md") is None, "one region" in (shared.text("decisions/region.md") or "")

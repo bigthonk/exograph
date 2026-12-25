@@ -217,6 +217,7 @@ class Planning(Private):
             "It waits for the lisbon plan": ["reference"],
             "\u5148\u9031\u6771\u4eac\u3067\u6c7a\u3081\u305f": ["reference"],
             "\u5148\u9031\u6c7a\u3081\u305f": [],
+            "Flagged #stated-later, see doc#hunch": [],
             "@effective[2026-02-30,2026-03) Quiet": ["form"],
             "@effective[2026-03,2026-02) Quiet": ["form"],
             "It waits for [[Nowhere]]": ["reference"],
@@ -229,7 +230,8 @@ class Planning(Private):
             "x" * 1990: ["form"],
         }
         lines = ["[fact] %s %s %s" % (text, STAMP, SAID) for text in cases]
-        found, _, said = self.judge(*lines)
+        found, made, said = self.judge(*lines)
+        self.assertIn("Flagged #stated-later, see doc#hunch", [line["text"] for line in made])
         for (text, wanted), got in zip(cases.items(), found):
             self.assertEqual(sorted(got), sorted(wanted), text[:60])
         for secret in ("hunter2", "AKIAABC", "ghp_", "k-1234567", "abcdefghijklmnop1234", "Zm9v"):
@@ -339,6 +341,10 @@ class Planning(Private):
         found, _, said = self.judge(line, extra=allow)
         self.assertEqual(found, [["broken", "uncited"]])
         self.assertNotIn("2026-10-02", said)
+        # A month is a place in a source that contract 4.2 reads and note_append does not write.
+        places = ["[fact] At %s %s src:[[Queue review 2026-11-12]] %s (2026-11-01)" % (at, STAMP, at) for at in ("@2026-11", "@2026-11-12", "p.3", "@m0")]
+        good = "[fact] On no day #stated (by:alex 2026-11-01) %s (2026-02-30)" % SAID.split(" (2026")[0]
+        self.assertEqual(self.judge(*places, good, extra=allow)[0], [["form"], [], [], [], ["form"]])
         found, (made,), _ = self.judge(line, extra=allow, choice='accept = ["broken", "uncited"]')
         self.assertEqual(made["sources"], [{"at": "m3", "title": "sources/shared/review.md"}])
 
@@ -346,6 +352,9 @@ class Planning(Private):
         self.chosen("[fact] Fine " + STAMP + " " + SAID)
         self.put("notes/talk.md", "---\ntype: transcript\n---\n# Talk\n")
         self.put("sessions/one.md", "# One\n")
+        self.put("notes/windows.md", "---\r\ntitle: W\r\ntype: 'chat log'\r\n---\r\n# W\r\n")
+        self.put("notes/schema.md", "---\ntitle: Schema\n---\n# Schema\n\ntype: message\n\n- [fact] Fine %s %s\n" % (STAMP, SAID))
+        self.assertEqual(self.plan(HEAD % ("[]", "", "notes/schema.md"))[0], 0)
         good = HEAD % ("[]", "", "projects/own.md")
         source = '[[source]]\nfrom = "%s"\nto = "%s"\n'
         cases = {
@@ -362,6 +371,8 @@ class Planning(Private):
             "a source is a file under sources/": good.replace("repos = []", "repos = []\n" + source % ("projects/own.md", "sources/x.md")),
             "is a chat or a transcript, which is never a source": good.replace("repos = []", "repos = []\n" + source % ("sources/chats/walk-with-robin.md", "sources/x.md")),
             "is a chat or a transcript, which is never a note": good.replace("projects/own.md", "notes/talk.md"),
+            "notes/windows.md is a chat": good.replace("projects/own.md", "notes/windows.md"),
+            "looks like a credential": good.replace('"Chosen"', '"password: hunter2222"'),
             "sessions/one.md is a chat": good.replace("projects/own.md", "sessions/one.md"),
             "an edited line has a new id": good + '[[note.line]]\nid = "0123456789ab"\n',
             "id of 12 hex digits": good + '[[note.line]]\nid = "xyz"\n',
@@ -494,10 +505,13 @@ class Applying(unittest.TestCase):
             (edited(lambda note, line: line.update(attribution="written by dana")), "an attribution"),
             (edited(lambda note, line: line.update(text="password: hunter22"), True), "looks like a credential"),
             (edited(lambda note, line: note.update(title="password: hunter22")), "looks like a credential"),
-            (edited(lambda note, line: line.update(unsourced="x")), "its key no longer fits"),
+            (edited(lambda note, line: line.update(provenance="hunch")), "its key no longer fits"),
             (edited(lambda note, line: line.update(note="x")), "its members"),
             (edited(lambda note, line: note["lines"].append(line)), "a line is in it twice"),
             (edited(lambda note, line: line.update(date="2026-02-30"), True), "a date"),
+            (edited(lambda note, line: line.update(unsourced="x"), True), "says it has none"),
+            (edited(lambda note, line: line.update(sources=line["sources"] * 21), True), "how many sources"),
+            (edited(lambda note, line: line["sources"][0].update(at="2026-02-30"), True), "a source"),
             (edited(lambda note, line: line.update(effective_from="2026-03", effective_to="2026"), True), "a date"),
             (edited(lambda note, line: line.update(category="supersedes"), True), "a category"),
             (edited(lambda note, line: note.update(note="sources/x.md"), True), "the path"),
@@ -576,7 +590,7 @@ class Applying(unittest.TestCase):
                         proxy.server_close()
 
     def test_two_runs_at_once_write_each_line_once(self):
-        value, path = self.value(120), os.path.join(self.folder, "both.json")
+        value, path = self.value(420), os.path.join(self.folder, "both.json")
         with open(path, "wb") as f:
             f.write(manifest.spell(value))
         both = [subprocess.Popen([sys.executable, os.path.join(demo.HERE, "apply.py"), path, "--url", self.shared.url, "--token", "env:" + VARIABLE,
@@ -585,7 +599,7 @@ class Applying(unittest.TestCase):
         for one in both:
             said = one.communicate(timeout=120)[0]
             self.assertEqual(one.returncode, 0, said)
-        self.assertEqual(self.lines(value), [1] * 120)
+        self.assertEqual(self.lines(value), [1] * 420)
 
     def test_a_note_that_is_there_is_added_to(self):
         before = self.shared.text("decisions/region.md")
@@ -621,6 +635,8 @@ class Applying(unittest.TestCase):
         del cited["unsourced"]
         cited["key"] = manifest.key(value["to"], note["note"], cited)
         note["lines"].append(cited)
+        # A source is only looked for, so a line of it that fits no answer does no harm.
+        self.shared.put(REVIEW, "# Queue review 2026-11-12\n\n" + "x" * 3000000 + "\n")
         for _ in range(2):
             code, said = self.apply(value)
             self.assertEqual(code, 0, said)
@@ -663,9 +679,30 @@ class Applying(unittest.TestCase):
         self.assertNotIn(wrong, said)
         self.assertEqual(self.truth(), before)
 
+    def test_what_a_title_already_names(self):
+        note = {"note": "decisions/a.md", "title": "A"}
+
+        def new(answer):
+            """`Hosted.new` when the server answers its one question so."""
+            hosted = apply.Hosted.__new__(apply.Hosted)
+            hosted.to = {"vault": TEAM}
+
+            class Client:
+                def tool(self, *_):
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return {"loc": {"note": answer}}
+            hosted.client = Client()
+            return hosted.new(note)
+        self.assertIsNone(new(apply.ToolError("not_found")))
+        self.assertIsNone(new("decisions/a.md"))        # another run made it a moment ago
+        for answer in ("decisions/b.md", apply.ToolError("ambiguous")):
+            self.assertRaises(apply.Stopped, new, answer)
+        self.assertRaises(apply.ToolError, new, apply.ToolError("internal"))
+
     def test_the_token_goes_nowhere_in_the_clear(self):
         for url in ("http://memory.example/mcp", "http://127.0.0.1.example:80/mcp", "ftp://127.0.0.1:1/mcp", "http://127.0.0.1/mcp",
-                    "http://user@127.0.0.1:1/mcp", "x"):
+                    "http://user@127.0.0.1:1/mcp", "http://127.0.0.1:99999/mcp", "x"):
             code, said = self.apply(url=url)
             self.assertEqual(code, 2, url)
             self.assertIn("--url", said)

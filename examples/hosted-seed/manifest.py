@@ -12,6 +12,7 @@ import re
 
 VERSION = 1
 MAX_TEXT = 2000         # characters of a line's text that the server takes (tools-v2.json)
+MAX_SOURCES = 20
 MAX_FIELD = 500         # and of a source's name, a title or the place in `unsourced`
 DATE = r"\d{4}(?:-\d\d(?:-\d\d)?)?"
 IDENTITY = r"(?:person|agent):[a-z0-9][A-Za-z0-9-]*"
@@ -112,6 +113,11 @@ def dated(line):
         "effective_from" in days and days["effective_from"] < days["effective_to"]))
 
 
+def placed(at):
+    """Whether the server takes this as a place in a source: a message, a page or a whole day."""
+    return bool(re.fullmatch(r"m\d+|p\.\d+", at)) or (len(at) == 10 and dated({"date": at}))
+
+
 def one_line(text, most=MAX_FIELD):
     return isinstance(text, str) and 0 < len(text) <= most and text == text.strip() and not UNSAFE.search(text)
 
@@ -148,13 +154,14 @@ def check(value):
             for source in line.get("sources", [{"title": ""}]):
                 members(source, ("title",), ("at",))
                 need(all(isinstance(member, str) for member in source.values()), "a source")
-            need("sources" not in line or (line["sources"] and all(note_path(s["title"], True) and re.fullmatch(
-                r"m\d+|p\.\d+|\d{4}-\d\d-\d\d", s.get("at", "m1")) for s in line["sources"])), "a source")
+            need("sources" not in line or 0 < len(line["sources"]) <= MAX_SOURCES, "how many sources a line has")
+            need(all(note_path(s["title"], True) and placed(s.get("at", "m1")) for s in line.get("sources", ())), "a source")
+            need(not ("sources" in line and "unsourced" in line), "a line with sources that says it has none")
             need(CATEGORY.fullmatch(line["category"]) and line["category"] not in REVIEWS + ("x",), "a category")
             need(line["provenance"] in ("stated", "inferred", "hunch"), "a provenance")
             need(ATTRIBUTION.fullmatch(line["attribution"]), "an attribution")
             need(one_line(line["text"], MAX_TEXT) and one_line(sent_text(line), MAX_TEXT), "a text")
-            need(one_line(line.get("unsourced", "x")), "an unsourced marker")
+            need(one_line(line.get("unsourced", "x")) and not re.search(r"[()\[\]]", line.get("unsourced", "")), "an unsourced marker")
             need(dated(line), "a date")
             need(line["key"] == key(value["to"], note["note"], line), "a line was edited, its key no longer fits it")
     need(len(set(paths)) == len(paths), "a note is in it twice")

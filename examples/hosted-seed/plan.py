@@ -64,10 +64,10 @@ STAMP = r"\(by:[a-z0-9][A-Za-z0-9-]*(?:@[0-9a-f]{8})? %s\)" % DATE
 # The tokens of contract 4.2 that the server writes itself, links, and anchors. In the order in
 # which one of them can hold another.
 TOKEN = re.compile(r"(?P<before>\s*)(?:(?<![\w])src:\[\[(?P<source>[^\[\]]+)\]\](?: @m\d+\b| @%s(?![\w-])| p\.\d+\b)?"
-                   r"|\[\[(?P<link>[^\[\]]+)\]\]|(?P<anchor>code://\S+)|(?P<own>#(?:stated|inferred|hunch)\b|%s"
+                   r"|\[\[(?P<link>[^\[\]]+)\]\]|(?P<anchor>code://\S+)|(?P<own>(?<!\S)#(?:stated|inferred|hunch)(?![\w-])|%s"
                    r"|\(unsourced - owner fiat, [^)]*\)|@effective:%s|@effective\[%s,(?:%s)?\)))"
                    % (DATE, STAMP, DATE, DATE, DATE))
-LEFT_OVER = re.compile(r"\(by:|src:\[\[|@effective|\(unsourced - |#(?:stated|inferred|hunch)\b|%s$" % DATES)
+LEFT_OVER = re.compile(r"\(by:|src:\[\[|@effective|\(unsourced - |(?<!\S)#(?:stated|inferred|hunch)(?![\w-])|%s$" % DATES)
 EFFECTIVE = re.compile(r"@effective(?::(%s)|\[(%s),(%s)?\))" % (DATE, DATE, DATE))
 ANCHOR = re.compile(r"code://(\S+?)@(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9A-Za-z])")
 
@@ -148,6 +148,8 @@ class Selection:
             if "line" in note and not lines:
                 raise Refused("%s: `line` is empty; leave it out to choose the whole note" % note["from"])
             self.notes[note["from"]] = {"to": note["to"], "title": note["title"], "lines": lines}
+        if any(map(CREDENTIAL.search, manifest.texts([list(self.to.values()), list(self.sources.values()), list(self.notes.values())]))):
+            raise Refused("a path or a title in the selection looks like a credential")
         if not self.notes:
             raise Refused("the selection names no note")
 
@@ -171,6 +173,18 @@ class Selection:
             raise Refused("%s is chosen twice" % entry["from"])
 
 
+def front(text, key):
+    """A value of the frontmatter, which ends at its closing `---`. "" when it has none."""
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    if lines[0] != "---" or "---" not in lines[1:]:
+        return ""
+    for line in lines[1:lines.index("---", 1)]:
+        name, colon, value = line.partition(":")
+        if colon and name.strip() == key:
+            return value.strip().strip("\"'").strip()
+    return ""
+
+
 def names_on_disk(root):
     """What each note of the root may be called: its title, first heading and file name. Used to
     notice a name in a chosen line, and never shown."""
@@ -188,11 +202,9 @@ def names_on_disk(root):
                     head = f.read(65536).decode("utf-8", "replace")
             except OSError:
                 head = ""
-            for pattern in (r"\A---\n(?:.*\n)*?title:[ \t]*(.+)", r"^#{1,6}[ \t]+(.+?)[ \t#]*$"):
-                match = re.search(pattern, head, re.M)
-                if match:
-                    found.add(match.group(1).strip().strip("\"'"))
-            names[os.path.relpath(path, vaults).replace(os.sep, "/")] = found
+            heading = re.search(r"^#{1,6}[ \t]+(.+?)[ \t#]*\r?$", head, re.M)
+            found |= {front(head, "title"), heading.group(1) if heading else ""}
+            names[os.path.relpath(path, vaults).replace(os.sep, "/")] = found - {""}
     return names
 
 
@@ -250,11 +262,11 @@ class Planner:
 
     def meet(self, path, what):
         """Refuses a chosen file that is not there, and one that is a chat."""
-        body = self.ask("read", note=path, max_lines=40)
+        body = self.ask("read", note=path, max_lines=200)
         if not body or body["loc"]["note"] != path:
             raise Refused("%s holds no note %s" % (self.selection.vault, path))
-        kind = re.match(r"---\n(?:.*\n)*?type:[ \t]*[\"']?([\w-]+)", body["text"])
-        if {part.casefold() for part in path.split("/")[:-1]} & CHATS or (kind and kind.group(1).casefold() in CHATS):
+        kinds = re.findall(r"[a-z]+", front(body["text"], "type").casefold())
+        if {part.casefold() for part in path.split("/")[:-1]} & CHATS or CHATS & set(kinds):
             raise Refused("%s is a chat or a transcript, which is never %s of an import" % (path, what))
 
     def leads_to(self, target):
@@ -305,8 +317,6 @@ class Planner:
             if period[-1].group(3):
                 made["effective_to"] = period[-1].group(3)
 
-            if not manifest.dated({name: made[name] for name in ("effective_from", "effective_to") if name in made}):
-                hold("form", "its period is not a real one")
         self.evidence(line, made, targets, hold)
         if not made["provenance"]:
             hold("form", "it has no provenance tag")
@@ -317,10 +327,16 @@ class Planner:
         if self.objections[path, line.id]:
             hold("disputed", "another line objects to it")
         self.screen(line, made, links, hold)
-        if not reasons.keys() & {"form", "credential"}:
-            made["key"] = manifest.key(self.selection.to, self.selection.notes[path]["to"], made)
-            if not manifest.one_line(manifest.sent_text(made), manifest.MAX_TEXT):
-                hold("form", "it is empty, or over %d characters with its attribution" % manifest.MAX_TEXT)
+        if not reasons.keys() & {"form", "credential", "category"}:
+            # What goes has to pass the check that apply.py makes, or one line would stop them all.
+            note = self.selection.notes[path]
+            made["key"] = manifest.key(self.selection.to, note["to"], made)
+            try:
+                manifest.check({"version": manifest.VERSION, "to": self.selection.to,
+                                "notes": [{"note": note["to"], "title": note["title"], "lines": [made]}]})
+            except Refused:
+                hold("form", "the server would not take it: it is empty or over %d characters with its attribution, or a date, "
+                             "a period or a place in a source is not one that can be written" % manifest.MAX_TEXT)
         accepted = {name: why for name, why in reasons.items() if name in choice.get("accept", ())}
         return line, made, {name: why for name, why in reasons.items() if name not in accepted}, accepted
 
@@ -377,8 +393,6 @@ class Planner:
             hold("form", "a code anchor in it is not whole: the server wants the full commit id")
         if cited:
             made["sources"] = cited
-            if len(cited) > 20:
-                hold("form", "it cites over 20 sources, the most the server takes")
         elif obs.get("unsourced"):
             made["unsourced"] = manifest.SAID_IN + obs["unsourced"]
             if not manifest.one_line(made["unsourced"]) or re.search(r"[()\[\]]", made["unsourced"]):
@@ -410,8 +424,9 @@ class Planner:
             PRIVATE_PATH.search("/" + urllib.parse.unquote(anchor)) for anchor in anchors] if found), None)
         if path:
             hold("path", "it names a private place or address" + quoted(path.string[path.start():].split()[0]))
-        lean = LEANS.search(re.sub(r"\[\[[^\[\]]+\]\]", " ", plain))
-        named = self.elsewhere and self.elsewhere.search(plain)
+        unlinked = re.sub(r"\[\[[^\[\]]+\]\]", " ", plain)       # the links left lead to notes that go too
+        lean = LEANS.search(unlinked)
+        named = self.elsewhere and self.elsewhere.search(unlinked)
         if links:
             hold("reference", "it links to what is not in this import" + quoted(links[0]))
         elif lean or named:

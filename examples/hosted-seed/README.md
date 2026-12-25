@@ -75,11 +75,11 @@ under `HELD` those that need a look, with the reason:
 | `code` | It names code outside `repos` | never |
 | `replaced` | A later line replaces it | never |
 | `category` | It corrects or endorses another line, which has another id there, or the server takes no such category | give the line a `category` |
-| `form` | It cannot be written again exactly: no date, no provenance tag, a cut commit id, over 2000 characters | never |
+| `form` | It cannot be written again exactly: no date, no provenance tag, a cut commit id, over 2000 characters, a place in a source that the server does not take | never |
 | `maybe-credential` | It has a long random word, or says "the password is" | yes |
 | `path` | It names a home or system folder, a file such as `.env`, a folder such as `hr/`, or a mail address | yes |
 | `uncited` | It cites a source that no `[[source]]` allows | yes, without the citation |
-| `broken` | It cites a source that is not there, or code that changed, is gone or is not mirrored here | yes, without that source |
+| `broken` | It cites a source that is not there, or code that changed, is gone or is not mirrored here | yes: a citation is left out, code stays named |
 | `reference` | It leans on what the team will not have: a link, a web address, "as discussed", or the name of another note of yours | yes, without the link |
 | `disputed` | Another line objects to it | yes |
 | `hidden` | It holds a character that a terminal does not show | yes |
