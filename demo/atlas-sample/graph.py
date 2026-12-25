@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Checks a graph file against the interchange format of README.md, version 1.
+
+    python3 demo/atlas-sample/graph.py [file]      # default: graph.json beside this script
+
+Python 3.9 or later, standard library only. It needs no Exograph and no network. Exits 1
+and names every problem when the file does not fit the format.
+"""
+import datetime
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GRAPH = os.path.join(HERE, "graph.json")
+VERSION = 1
+
+# Member: whether it is required. A member that is not listed is refused.
+TOP = {"version": True, "fictional": True, "title": True, "summary": True, "clusters": True,
+       "nodes": True, "edges": True, "events": True}
+CLUSTER = {"id": True, "label": True, "summary": True}
+NODE = {"id": True, "label": True, "kind": True, "cluster": True, "summary": True}
+EDGE = {"source": True, "target": True, "kind": True}
+EVENT = {"id": True, "kind": True, "nodeIds": True, "date": True, "summary": True}
+IN_VAULT = {"vault": True, "note": True}
+
+# Node kind: the members it has beside those of NODE, and those of its `ref`.
+NODES = {
+    "person": ({}, None),
+    "agent": ({}, None),
+    "note": ({"ref": True}, IN_VAULT),
+    "source": ({"date": True, "text": True, "ref": True}, IN_VAULT),
+    "line": ({"date": True, "text": True, "provenance": True, "ref": True}, dict(IN_VAULT, line=True)),
+    "code": ({"text": True, "ref": True}, {"repo": True, "path": True, "symbol": True, "commit": True}),
+}
+# Edge kind: the node kinds it may start at, and those it may end at.
+EDGES = {
+    "acts_for": ({"agent"}, {"person"}),
+    "wrote": ({"person", "agent"}, {"line"}),
+    "contains": ({"note"}, {"line"}),
+    "cites": ({"line"}, {"source"}),
+    "points_at": ({"line"}, {"code"}),
+    "replaces": ({"line"}, {"line"}),
+    "relates": ({"note"}, {"note"}),
+    "found": ({"agent"}, {"line"}),
+}
+EVENTS = ("added", "corrected", "retrieved")
+PROVENANCE = ("stated", "inferred", "hunch")
+
+ID = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)*")
+VAULT = re.compile(r"org|(team|person|agent)/[a-z0-9][a-z0-9-]*")
+REPO = re.compile(r"example\.test(/[a-z0-9][a-z0-9-]*)+")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+MONTHS = ("January February March April May June July August September October November "
+          "December").split()
+DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
+WRITTEN_DAY = re.compile(r"\b(?:(%s) )?(\d{1,2}) (%s) (\d{4})\b" % ("|".join(DAYS), "|".join(MONTHS)))
+# Text of this sample never needs one of these, and a leak from a real machine often has one.
+FOREIGN = re.compile(r"://|@|\\|~/|(?<![\w.])/\w|\b\d{1,3}(\.\d{1,3}){3}\b|\b[0-9a-f]{12,}\b")
+
+
+def text_of(graph):
+    """The file's one spelling: the same graph is always the same bytes."""
+    return json.dumps(graph, indent=2, ensure_ascii=False) + "\n"
+
+
+def unique(pairs):
+    """json keeps the last of two equal members and says nothing; this refuses them."""
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("a member is given twice")
+    return found
+
+
+def parse(text):
+    return json.loads(text, object_pairs_hook=unique)
+
+
+def day(value):
+    """The date of a YYYY-MM-DD text, or None. `fromisoformat` alone takes other spellings."""
+    try:
+        found = datetime.date.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return found if found.isoformat() == value else None
+
+
+def written(date):
+    """A date the way the summaries say it."""
+    return "%d %s %d" % (date.day, MONTHS[date.month - 1], date.year)
+
+
+class Check:
+    def __init__(self):
+        self.problems = []
+
+    def need(self, fits, where, problem):
+        if not fits:
+            self.problems.append("%s: %s" % (where, problem))
+        return bool(fits)
+
+    def members(self, value, allowed, where):
+        """An object with every required member and no other one."""
+        if not self.need(isinstance(value, dict), where, "is not an object"):
+            return False
+        for name in sorted(set(value) - set(allowed)):
+            self.need(False, where, "%r is not a member of the format" % name)
+        lacks = [name for name, required in allowed.items() if required and name not in value]
+        for name in lacks:
+            self.need(False, where, "%r is missing" % name)
+        return not lacks
+
+    def items(self, value, where):
+        return value if self.need(isinstance(value, list) and value, where, "is not a list with items") else []
+
+    def words(self, value, where, lines=False):
+        """Text a person reads: not empty, nothing foreign, and every weekday right."""
+        if not self.need(isinstance(value, str) and value.strip(), where, "is not text"):
+            return
+        self.need(value.isprintable() or (lines and value.replace("\n", "").isprintable()), where,
+                  "holds a character that does not print")
+        self.need(not FOREIGN.search(value), where, "holds an address, a path or a long id")
+        for name, date, month, year in WRITTEN_DAY.findall(value):
+            try:
+                found = datetime.date(int(year), MONTHS.index(month) + 1, int(date))
+            except ValueError:
+                self.need(False, where, "%s %s %s is not a day" % (date, month, year))
+                continue
+            self.need(not name or DAYS[found.weekday()] == name, where,
+                      "%s is a %s, not a %s" % (written(found), DAYS[found.weekday()], name))
+
+    def identity(self, value, seen, where):
+        if self.need(isinstance(value, str) and ID.fullmatch(value), where, "is not an id: %r" % (value,)):
+            self.need(value not in seen, where, "the id %r is used twice" % value)
+            seen.add(value)
+
+    def one_of(self, value, allowed, where):
+        return self.need(isinstance(value, str) and value in allowed, where, "%r is unknown" % (value,))
+
+    def ref(self, ref, allowed, where):
+        if not self.members(ref, allowed, where):
+            return
+        for name in ("note", "path"):
+            if name in allowed:
+                self.need(isinstance(ref[name], str) and re.fullmatch(r"[a-z0-9_-]+(/[a-z0-9_-]+)*\.[a-z]+", ref[name]),
+                          where, "%r is not a relative path" % (ref[name],))
+        for name, shape in (("vault", VAULT), ("repo", REPO), ("commit", COMMIT), ("symbol", re.compile(r"\w+"))):
+            if name in allowed:
+                self.need(isinstance(ref[name], str) and shape.fullmatch(ref[name]), where,
+                          "%s %r does not fit" % (name, ref[name]))
+        if "line" in allowed:
+            self.need(type(ref["line"]) is int and ref["line"] > 0, where, "line is not a line number")
+
+    def graph(self, graph):
+        if not self.members(graph, TOP, "graph"):
+            return
+        self.need(type(graph["version"]) is int and graph["version"] == VERSION, "graph",
+                  "version is not %d" % VERSION)
+        self.need(graph["fictional"] is True, "graph", "fictional is not true")
+        self.words(graph["title"], "title")
+        self.words(graph["summary"], "summary")
+
+        clusters = set()
+        for n, cluster in enumerate(self.items(graph["clusters"], "clusters")):
+            where = "clusters[%d]" % n
+            if self.members(cluster, CLUSTER, where):
+                self.identity(cluster["id"], clusters, where)
+                self.words(cluster["label"], where + ".label")
+                self.words(cluster["summary"], where + ".summary")
+
+        ids, nodes = set(), {}
+        for n, node in enumerate(self.items(graph["nodes"], "nodes")):
+            where = "nodes[%d]" % n
+            kind = node.get("kind") if isinstance(node, dict) else None
+            more, ref = NODES.get(kind, ({}, None)) if isinstance(kind, str) else ({}, None)
+            if not self.members(node, dict(NODE, **more), where) or not self.one_of(kind, NODES, where + ".kind"):
+                continue
+            self.identity(node["id"], ids, where)
+            if isinstance(node["id"], str):
+                nodes[node["id"]] = node
+            self.one_of(node["cluster"], clusters, where + ".cluster")
+            self.words(node["label"], where + ".label")
+            self.words(node["summary"], where + ".summary")
+            if "text" in more:
+                self.words(node["text"], where + ".text", lines=True)
+            if "date" in more:
+                self.need(day(node["date"]), where + ".date", "%r is not a date" % (node["date"],))
+            if "provenance" in more:
+                self.one_of(node["provenance"], PROVENANCE, where + ".provenance")
+            if ref:
+                self.ref(node["ref"], ref, where + ".ref")
+
+        self.edges(graph, nodes)
+        self.events(graph, nodes)
+        for name in sorted(clusters):
+            mine = {i for i, node in nodes.items() if node["cluster"] == name}
+            self.need(mine, "cluster " + name, "has no node")
+            self.need(any((e["source"] in mine) != (e["target"] in mine) for e in self.links), "cluster " + name,
+                      "is linked to no other cluster")
+
+    def edges(self, graph, nodes):
+        self.links, seen = [], set()
+        for n, edge in enumerate(self.items(graph["edges"], "edges")):
+            where = "edges[%d]" % n
+            label = {"label": True} if isinstance(edge, dict) and edge.get("kind") == "relates" else {}
+            if not self.members(edge, dict(EDGE, **label), where) or not self.one_of(edge["kind"], EDGES, where + ".kind"):
+                continue
+            if label:
+                self.words(edge["label"], where + ".label")
+            ends = [edge["source"], edge["target"]]
+            known = [self.one_of(end, nodes, "%s.%s" % (where, side)) for end, side in zip(ends, ("source", "target"))]
+            if not all(known):
+                continue
+            for end, kinds, side in zip(ends, EDGES[edge["kind"]], ("source", "target")):
+                self.need(nodes[end]["kind"] in kinds, "%s.%s" % (where, side),
+                          "%s cannot be a %s here" % (end, nodes[end]["kind"]))
+            self.need(ends[0] != ends[1], where, "links %s to itself" % ends[0])
+            key = (*ends, edge["kind"])
+            self.need(key not in seen, where, "is given twice")
+            seen.add(key)
+            self.links.append(edge)
+
+    def events(self, graph, nodes):
+        ids, shown, last, told = set(), set(), None, set()
+        replaces = {(e["source"], e["target"]) for e in self.links if e["kind"] == "replaces"}
+        found = {(e["source"], e["target"]) for e in self.links if e["kind"] == "found"}
+        for n, event in enumerate(self.items(graph["events"], "events")):
+            where = "events[%d]" % n
+            if not self.members(event, EVENT, where) or not self.one_of(event["kind"], EVENTS, where + ".kind"):
+                continue
+            self.identity(event["id"], ids, where)
+            self.words(event["summary"], where + ".summary")
+            date = day(event["date"])
+            if self.need(date, where + ".date", "%r is not a date" % (event["date"],)):
+                self.need(last is None or last <= date, where + ".date", "is before the event above it")
+                last = date
+            about = self.items(event["nodeIds"], where + ".nodeIds")
+            if not all([self.one_of(i, nodes, where + ".nodeIds") for i in about]) or not about:
+                continue
+            self.need(len(set(about)) == len(about), where + ".nodeIds", "names a node twice")
+            new = [i for i in about if i not in shown]
+            shown.update(about)
+            for i in new:
+                # A source may be older than the event that first cites it. A line is written then.
+                own = day(nodes[i].get("date"))
+                self.need(own is None or date is None or (own == date if nodes[i]["kind"] == "line" else own <= date),
+                          where, "%s is dated %s" % (i, nodes[i].get("date")))
+            if event["kind"] != "added":
+                told.add(tuple(about[:2]))
+            if event["kind"] == "added":
+                self.need(new, where, "adds no node")
+            if event["kind"] == "corrected":
+                self.need(about[0] in new and tuple(about[:2]) in replaces and about[1] not in new, where,
+                          "does not start with a new line and an earlier one that it replaces")
+            if event["kind"] == "retrieved":
+                self.need(len(about) > 1 and tuple(about[:2]) in found, where,
+                          "does not start with an agent and the line it found")
+        for ends in sorted((replaces | found) - told):
+            self.need(False, "%s to %s" % ends, "is in no event that corrects or retrieves")
+        for i in sorted(set(nodes) - shown):
+            self.need(False, "node " + i, "is in no event, so a replay never shows it")
+
+
+def problems(graph):
+    """Every way in which the parsed file does not fit the format."""
+    check = Check()
+    check.graph(graph)
+    return check.problems
+
+
+def load(path):
+    """The graph of a file, and every problem with the file."""
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            text = f.read()
+        graph = parse(text)
+    except (OSError, ValueError, RecursionError) as why:
+        return None, ["cannot be read: %s" % why]
+    found = problems(graph)
+    if not found and text != text_of(graph):
+        found = ["is not spelled as seed.py writes it"]
+    return graph, found
+
+
+def main():
+    path = sys.argv[1] if len(sys.argv) > 1 else GRAPH
+    graph, found = load(path)
+    for problem in found:
+        print("%s: %s" % (path, problem), file=sys.stderr)
+    if found:
+        return 1
+    print("Version %d · %d nodes · %d edges · %d events · %d clusters" % (
+        graph["version"], len(graph["nodes"]), len(graph["edges"]), len(graph["events"]), len(graph["clusters"])))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

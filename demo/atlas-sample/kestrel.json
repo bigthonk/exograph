@@ -1,0 +1,147 @@
+{
+  "title": "Kestrel",
+  "summary": "A fictional team builds Kestrel, an app that shows walkers which paths are flooded or closed. Alice moves the launch from Thursday to Friday, and a second assistant finds the new day.",
+  "organisation": "fernhill",
+  "team": "kestrel",
+  "repo": "example.test/fernhill/kestrel",
+  "reader": "person:alice",
+  "people": {
+    "alice": {"name": "Alice", "summary": "Alice leads Kestrel and decides when it launches."},
+    "nadia": {"name": "Nadia", "summary": "Nadia designs Kestrel and tests it with a screen reader."},
+    "theo": {"name": "Theo", "summary": "Theo writes the code for map packs and reports."}
+  },
+  "agents": {
+    "relay": {"name": "Relay", "owner": "alice", "summary": "Relay is Alice’s second assistant. It is a simulated client."},
+    "scout": {"name": "Scout", "owner": "alice", "summary": "Scout is Alice’s first assistant. It is a simulated client."}
+  },
+  "clusters": [
+    {"id": "team", "label": "Team", "summary": "Three people and the two assistants that work for Alice."},
+    {"id": "launch", "label": "Launch", "summary": "The launch day, how it moved, and what has to be ready."},
+    {"id": "offline", "label": "Offline maps", "summary": "Maps that open on a path without signal."},
+    {"id": "reports", "label": "Trail reports", "summary": "What walkers say about a path, and which report counts."},
+    {"id": "access", "label": "Access", "summary": "A list that says what the map shows, and a short first screen."}
+  ],
+  "sources": {
+    "planning-meeting": {
+      "title": "Planning meeting", "date": "2026-11-03",
+      "text": "Alice: The pilot walks end in May. We launch on Thursday 3 June 2027.\nTheo: The store build is due on Monday 31 May 2027."
+    },
+    "field-test": {
+      "title": "Field test", "date": "2026-11-05",
+      "text": "No signal on two of the three pilot walks.\nA map saved at home opened every time. A pack of 40 MB took under a minute on home wifi."
+    },
+    "screen-reader-test": {
+      "title": "Screen reader test", "date": "2026-11-10",
+      "text": "The map pins had no names, so a closed path could not be found.\nA plain list of paths was read out in full."
+    },
+    "pilot-feedback": {
+      "title": "Pilot feedback", "date": "2026-11-12",
+      "text": "Two reports on the same ford: “flooded” on Monday, “clear” on Wednesday. Walkers saw both and did not know which to trust.\nMost walkers wanted one path, not a tour of the app."
+    },
+    "rollout-call": {
+      "title": "Rollout call", "date": "2026-12-01",
+      "text": "Theo: The second store listing opens on Thursday evening, after the first.\nAlice: Then we launch on Friday 4 June 2027, when both are open."
+    }
+  },
+  "steps": [
+    {
+      "id": "plan-launch", "date": "2026-11-03", "as": "alice",
+      "note": {"id": "launch-plan", "path": "launch/launch-plan.md", "title": "Launch plan",
+               "summary": "The launch day, who decided it and why."},
+      "lines": [
+        {"id": "launch-thursday", "label": "Launch on Thursday", "category": "decision", "provenance": "stated",
+         "text": "Kestrel launches on Thursday 3 June 2027.", "source": "planning-meeting"}
+      ],
+      "summary": "Alice decides at the planning meeting that Kestrel launches on Thursday 3 June 2027."
+    },
+    {
+      "id": "save-maps", "date": "2026-11-05", "as": "theo",
+      "note": {"id": "offline-maps", "path": "offline/offline-maps.md", "title": "Offline maps",
+               "summary": "How the map opens without signal."},
+      "lines": [
+        {"id": "pack-before-walk", "label": "Save the map before a walk", "category": "decision", "provenance": "stated",
+         "text": "The phone saves a map pack before the walk, so a path opens without signal.",
+         "source": "field-test", "code": {"path": "kestrel/packs.py", "symbol": "build_pack"}},
+        {"id": "pack-size", "label": "At most 40 MB", "category": "rule", "provenance": "stated",
+         "text": "A map pack is at most 40 MB.", "source": "field-test"}
+      ],
+      "summary": "Theo decides that the phone saves a map pack before a walk, and points at the function that builds it."
+    },
+    {
+      "id": "name-closed-paths", "date": "2026-11-10", "as": "nadia",
+      "note": {"id": "path-list", "path": "access/path-list.md", "title": "Path list",
+               "summary": "The list that names every path."},
+      "lines": [
+        {"id": "name-every-path", "label": "Name every closed path", "category": "decision", "provenance": "stated",
+         "text": "Every closed path is named in a list as well as drawn on the map.",
+         "source": "screen-reader-test", "code": {"path": "kestrel/listing.py", "symbol": "path_list"}}
+      ],
+      "relations": [{"type": "uses", "note": "offline-maps"}],
+      "summary": "Nadia decides that a list names every closed path. It uses the paths that Theo’s map packs hold."
+    },
+    {
+      "id": "trust-newest", "date": "2026-11-12", "as": "theo",
+      "note": {"id": "trail-reports", "path": "reports/trail-reports.md", "title": "Trail reports",
+               "summary": "Which report of a path counts."},
+      "lines": [
+        {"id": "newest-report", "label": "Show the newest report", "category": "decision", "provenance": "stated",
+         "text": "A path shows its newest report. Older reports are kept.",
+         "source": "pilot-feedback", "code": {"path": "kestrel/reports.py", "symbol": "latest_report"}}
+      ],
+      "relations": [{"type": "updates", "note": "offline-maps"}, {"type": "updates", "note": "path-list"}],
+      "summary": "Theo decides that a path shows its newest report. That updates the maps and the list."
+    },
+    {
+      "id": "check-release", "date": "2026-11-17", "as": "scout",
+      "reads": ["launch-plan", "offline-maps"],
+      "note": {"id": "release-checklist", "path": "launch/release-checklist.md", "title": "Release checklist",
+               "summary": "What the store build needs."},
+      "lines": [
+        {"id": "pilot-packs", "label": "Pilot paths in the build", "category": "next", "provenance": "inferred",
+         "text": "The store build probably needs the map packs of the pilot walks in it.",
+         "source": "planning-meeting", "code": {"path": "kestrel/packs.py", "symbol": "build_pack"}}
+      ],
+      "relations": [{"type": "depends_on", "note": "launch-plan"}, {"type": "depends_on", "note": "offline-maps"}],
+      "summary": "Scout, working for Alice, reads the launch plan and the map notes. It infers what the store build needs."
+    },
+    {
+      "id": "shorten-first-screen", "date": "2026-11-24", "as": "nadia",
+      "note": {"id": "first-screen", "path": "access/first-screen.md", "title": "First screen",
+               "summary": "What the app asks first."},
+      "lines": [
+        {"id": "one-question", "label": "Ask for one path", "category": "decision", "provenance": "stated",
+         "text": "The first screen asks one thing: which path are you walking?", "source": "pilot-feedback"}
+      ],
+      "relations": [{"type": "opens", "note": "path-list"}, {"type": "opens", "note": "trail-reports"}],
+      "summary": "Nadia decides that the first screen asks for one path, then opens the list and its reports."
+    },
+    {
+      "id": "move-launch", "date": "2026-12-01", "as": "alice",
+      "note": {"id": "launch-plan"},
+      "lines": [
+        {"id": "launch-friday", "label": "Launch on Friday", "category": "supersedes", "provenance": "stated",
+         "text": "Kestrel launches on Friday 4 June 2027, when both store listings are open.",
+         "source": "rollout-call", "supersedes": "launch-thursday"}
+      ],
+      "summary": "Alice moves the launch from Thursday 3 June 2027 to Friday 4 June 2027. The old line stays as history."
+    },
+    {
+      "id": "ask-relay", "date": "2026-12-03", "as": "relay",
+      "question": "When does Kestrel launch?",
+      "finds": ["launch-friday", "launch-thursday"]
+    },
+    {
+      "id": "plan-launch-week", "date": "2026-12-03", "as": "relay",
+      "reads": ["launch-plan", "trail-reports", "first-screen"],
+      "note": {"id": "launch-week", "path": "launch/launch-week.md", "title": "Launch week",
+               "summary": "What changes now that the launch is on Friday."},
+      "lines": [
+        {"id": "store-text", "label": "Store text says Friday", "category": "next", "provenance": "inferred",
+         "text": "The store text should say Friday 4 June 2027.", "source": "rollout-call"}
+      ],
+      "relations": [{"type": "depends_on", "note": "launch-plan"}, {"type": "mentions", "note": "trail-reports"},
+                    {"type": "mentions", "note": "first-screen"}],
+      "summary": "Relay carries the new day into a note for launch week, and links the launch to the reports and the first screen."
+    }
+  ]
+}
