@@ -16,6 +16,10 @@ showing a short list as if it were the whole of it?
 **briefing-4.** Can I mark one item as seen, open its evidence, and come back to where I
 was without searching for it again?
 
+**briefing-5** (#695). After a night in which agents worked in several vaults, does the
+first page show what changed in the whole memory, by whom, and how much of it was read? And
+is it all still there when I leave in the middle and come back?
+
 ## The root
 
 `root/` is an invented organisation, Harbor Works, with one person, Alice, and her agent,
@@ -52,27 +56,37 @@ line no effective range, and the briefing counts the decision as replaced all th
 The app opens on the Atlas. For this root it lists four vaults with their note counts. It
 shows no line, no date, no sign of which vault or folder holds yesterday's correction, and
 nothing about how much it read, and it has nothing to mark as seen or to come back to. A
-person has to pick the vault, the folder and the note, and then compare stamps by eye. All
-four questions are unmet; `ui/src/briefing/baseline.test.tsx` pins that against the same
-server answers. It opens the Atlas by its own address, so it keeps passing when the
-briefing becomes Home.
+person has to pick the vault, the folder and the note, and then compare stamps by eye. The
+first four questions are unmet; `ui/src/briefing/baseline.test.tsx` pins that against the same
+server answers. It opens the Atlas by its own address.
+
+For briefing-5 the Briefing itself fell short until #695. It reported on one project, by the
+day, and only decisions and replacements among its changes: no count of the night's lines,
+notes, connections or contributors, and no view of all vaults at once. It was also not
+reachable from the app.
 
 ## After: the briefing
 
-`ui/src/briefing/BriefingPage.test.tsx` has one test per question, named after it, over the
-same answers. `home.test.tsx` runs the whole app with the briefing registered as the shell
-will register it, and follows an item into the real Inspector and Atlas and back.
+`ui/src/briefing/BriefingPage.test.tsx` has one test for each of the first four questions,
+named after it, over the same answers. `home.test.tsx` runs the whole app with the briefing in
+it, and follows an item into the real Inspector and Atlas and back.
+
+briefing-5 needs agent writes, which this root does not have. Its test in
+`ui/src/recap/morning/MorningRecap.test.tsx` runs over an invented night, and
+`ui/e2e/briefing.e2e.ts` asks it of a real server and browser: two agents write through the
+server into two vaults, and alice comes back ten hours later.
 
 ```sh
-cd ui && npm test -- src/briefing            # about three seconds; no server, no network
+cd ui && npm test -- src/briefing src/recap  # a few seconds; no server, no network
+npm run e2e -- briefing.e2e.ts               # builds and runs the real thing
 ```
 
 ## The captured answers
 
 The tests do not type the server's answers by hand. `capture.py` copies `root/`, indexes
 it, starts `exograph ui` as Alice and stores what the server answers (session, the graph
-of each vault and of each folder, every note read `detailed`, the two review queues) in
-`ui/src/briefing/fixture/harbor.json`.
+of each vault and of each folder, every note read `detailed`, the two review queues,
+Activity) in `ui/src/briefing/fixture/harbor.json`.
 
 ```sh
 cargo build --locked --bin exograph
@@ -82,12 +96,11 @@ python3 eval/briefing/capture.py             # rewrites the capture
 ```
 
 `--binary` names another build. CI does not run the capture; run `--check` when a change
-touches the graph, read or review answers.
+touches the graph, read, review or activity answers.
 
 ## What it does not cover
 
-- No browser run: the view is not registered in the shell yet (`ui/src/briefing/README.md`),
-  so no address of the built app reaches it. The whole-app test runs in jsdom.
+- A browser run of the first four questions: their tests run in jsdom.
 - The time of day. Write time is a day, in the server's time zone, so the window includes
   the whole day of the last visit and may show again what was read that day. On a hosted
   server, whose day may be behind the browser's, it starts one day earlier still. That

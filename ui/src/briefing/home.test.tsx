@@ -1,7 +1,7 @@
-// A rehearsal of what the shell (#387) does to register the briefing and make it Home:
-// the same two changes to src/app/features.ts, made here for this file only. It runs the
-// whole app (router, frame, sidebar, chords), the real Inspector and the real Atlas over
-// the Harbor answers, so the ways on from an item are followed to where they lead.
+// The briefing as the shell registers it (src/app/features.ts): a view beside the Atlas,
+// which stays Home. It runs the whole app (router, frame, sidebar, chords), the real
+// Inspector and the real Atlas over the Harbor answers, so the ways on from an item are
+// followed to where they lead.
 
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -11,12 +11,6 @@ import { quietCanvas, renderApp } from '../atlas/test-helpers';
 import { STORAGE_KEY, resetMemory } from './memory';
 import { scopeKey } from './scope';
 import { LAST_VISIT, PROJECT, harborClient } from './testing';
-
-vi.mock('../app/features', async (original) => {
-  const actual = await original<typeof import('../app/features')>();
-  const { briefing } = await import('./index');
-  return { ...actual, FEATURES: [briefing, ...actual.FEATURES], HOME: briefing.path };
-});
 
 const LATE = 'The Harbor refund limit is 80 euros; replaces [[Harbor refunds#^0ca6a6b41913]]';
 /** As a control names it: the link by its title. */
@@ -64,12 +58,13 @@ afterEach(() => {
   resetMemory();
 });
 
-describe('the briefing as Home', () => {
-  it('is where the app opens, and first in the sidebar', async () => {
+describe('the briefing in the app', () => {
+  it('is a view beside the Atlas, where the app still opens', async () => {
     returning();
+    const user = userEvent.setup();
     const router = renderApp(client(), '/');
-    expect(await screen.findByRole('heading', { name: 'Briefing', level: 1 })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/briefing');
+    expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/atlas');
     const [nav] = screen.getAllByRole('navigation', { name: 'Views' });
     if (!nav) throw new Error('no navigation');
     expect(
@@ -77,8 +72,8 @@ describe('the briefing as Home', () => {
         .getAllByRole('link')
         .map((a) => a.querySelector('span')?.textContent),
     ).toEqual([
-      'Briefing',
       'Atlas',
+      'Briefing',
       'Search',
       'Inspector',
       'Activity',
@@ -86,13 +81,21 @@ describe('the briefing as Home', () => {
       'Status',
       'Setup',
     ]);
+    await user.click(within(nav).getByRole('link', { name: 'Briefing' }));
+    expect(await screen.findByRole('heading', { name: 'Briefing', level: 1 })).toHaveFocus();
+    expect(router.state.location.pathname).toBe('/briefing');
+    // The whole memory first, then the project shown last.
+    const headings = (await screen.findAllByRole('heading', { level: 2 })).map(
+      (h) => h.textContent,
+    );
+    expect(headings[0]).toBe('While you were away');
     expect(await screen.findByRole('list', { name: 'Changes' })).toBeInTheDocument();
   });
 
   it('opens an item’s evidence in the Inspector, and Back returns to the briefing', async () => {
     returning();
     const user = userEvent.setup();
-    const router = renderApp(client(), '/');
+    const router = renderApp(client(), '/briefing');
     const changes = await screen.findByRole('list', { name: 'Changes' });
     await user.click(within(changes).getByRole('link', { name: `Open evidence: ${LATE_SAID}` }));
     // The Inspector, on the note and the line: the line is the one selected.
@@ -116,7 +119,7 @@ describe('the briefing as Home', () => {
   it('leads to the Atlas on the project, and the b chord leads back', async () => {
     returning();
     const user = userEvent.setup();
-    const router = renderApp(client(), '/');
+    const router = renderApp(client(), '/briefing');
     await screen.findByRole('list', { name: 'Changes' });
     await user.click(screen.getByRole('link', { name: 'Open this project on the Atlas' }));
     expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeInTheDocument();

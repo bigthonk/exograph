@@ -7,8 +7,8 @@ was, the changes burst by burst, and the map as it is now, with the same in word
 were hundreds of changes? `eval/` asks its questions of the tools, and no tool changes
 here, so the question is held by the tests of this folder.
 
-The player is not in the app yet: no page imports it. Loading the changes of a night is
-issue 672.
+The Briefing shows it: [`../morning`](../morning/README.md) loads the changes of a night
+(issue 672) and hands them over (issue 695).
 
 ## Use it
 

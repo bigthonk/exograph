@@ -1,0 +1,49 @@
+# A first choice from fixture/home: five lines of it are held back.
+version = 1
+
+[from]
+vault = "person/alex"
+
+[to]
+organisation = "acme"
+vault = "team/engineering"
+# Code the team may hear of. None here, so a line with a code:// anchor would be held back.
+repos = []
+
+# The shared vault holds this source already, so an imported line may cite it there.
+[[source]]
+from = "sources/meetings/queue-review-2026-11-12.md"
+to = "sources/meetings/queue-review-2026-11-12.md"
+
+# The whole note: every line of it that nothing replaces.
+[[note]]
+from = "projects/storage.md"
+to = "decisions/storage.md"
+title = "Parked jobs"
+
+# Single lines of a note that also has private ones.
+[[note]]
+from = "projects/queue.md"
+to = "decisions/queue.md"
+title = "Release queue"
+
+[[note.line]]
+id = "646977ca402b"
+
+[[note.line]]
+id = "671be5ac5c59"
+
+[[note.line]]
+id = "86e6638ededa"
+
+[[note.line]]
+id = "193b13d1da91"
+
+[[note.line]]
+id = "679eca46febe"
+
+[[note.line]]
+id = "77b19c53d37f"
+
+[[note.line]]
+id = "ffccd39ec9ad"

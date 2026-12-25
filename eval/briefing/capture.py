@@ -136,6 +136,8 @@ def capture(binary):
                             reads["%s\n%s" % (vault, note["path"])] = api.call(
                                 "read", {"vault": vault, "note": note["path"], "verbosity": "detailed"})
         review = {kind: pages(api, "review", kind=kind, limit=200) for kind in ("inference", "drift")}
+        # The root's notes are typed by hand, so no agent's write is in the log.
+        activity = pages(api, "activity", limit=100)
         return {
             "about": "Answers of a real server for eval/briefing/root, as %s. "
                      "Written by eval/briefing/capture.py: do not edit." % CALLER,
@@ -145,6 +147,7 @@ def capture(binary):
             "folders": folders,
             "reads": reads,
             "review": review,
+            "activity": activity,
         }
     finally:
         if proc:

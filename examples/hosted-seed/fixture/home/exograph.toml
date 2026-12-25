@@ -1,0 +1,8 @@
+# An invented private memory. The names, the people and the decisions are made up.
+schema = 2
+organisation = "home"
+
+[people.alex]
+
+[agents.helper]
+owner = "person:alex"
