@@ -46,8 +46,8 @@ smaller host, with the real store and canvas.
 - **The map can have the note before its event**, when it is read in between: on **Check again**,
   or as the person comes back to the window. On a real server the event is some 30 ms behind the
   note. The panel then goes without `first-write`, since nothing is waited for, and says which
-  vault the note is in. If the event comes within 20 seconds, and its note is the only one on the
-  map, the note is named and selected as above (#854).
+  vault the note is in. If the event comes within 20 seconds, and it is of the note that was the only
+  one on the map, the note is named and selected as above (#854).
 - **The focus** goes to the page's heading when the panel goes with the focus in it.
 - **Not passed**: `stream`, the live stream's status, which stays inside `LiveHost`. So the
   panel cannot say that live updates have stopped.

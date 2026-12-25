@@ -429,23 +429,46 @@ def planted(args, base, code, phases):
     return run.group(base / "0", old, bad, None, phases)
 
 
-def too_late(args, base, ends=False):
+def lose(drill, _):
+    ferry = drill.root / "vaults" / made.VAULT / made.FERRY
+    ferry.write_text("".join(x for x in ferry.read_text().splitlines(True) if "Told while" not in x))
+
+
+def end(how):
+    def ended(_, session):
+        session.proc.send_signal(how)
+        session.proc.wait(made.DEADLINE)
+    return ended
+
+
+# {what goes wrong in the first try of a cut-off write, which comes too late: (it, words of the failure)}
+LATE = {
+    "nothing else": (lambda *_: None, None),
+    "loses the answered line": (lose, "a write that was answered is lost"),
+    "the server ends": (end(signal.SIGTERM), "the server ended by itself with 0"),
+    "the server is killed": (end(signal.SIGKILL), "the server ended by itself with -9"),
+}
+
+
+def too_late(args, base, name):
     """The candidate itself, when the first try of each cut-off write comes after the index is
-    whole, as it does when the write takes long. With `ends`, the server is gone by then."""
-    kill, late = made.Session.kill, set()
+    whole, as it does when the write takes long."""
+    late = set()
 
     def one(drill, n, write=run.Drill.stopped_write):
         stamp, until = drill.root / "index/rattle-v1/vault/stamp", time.monotonic() + made.DEADLINE
 
-        def wait(session):
-            while n not in late and not stamp.exists() and time.monotonic() < until:
-                time.sleep(0.001)
-            if ends and n not in late:
-                session.proc.terminate()
-                session.proc.wait(made.DEADLINE)
-            late.add(n)
-            kill(session)
-        with unittest.mock.patch.object(made.Session, "kill", wait):
+        def slow(ask):
+            def then(session, tool, *rest, **arguments):
+                answer = ask(session, tool, *rest, **arguments)
+                if tool == "note_append" and n not in late:
+                    late.add(n)
+                    while not stamp.exists() and time.monotonic() < until:
+                        time.sleep(0.001)
+                    LATE[name][0](drill, session)
+                return answer
+            return then
+        with unittest.mock.patch.multiple(made.Session, get=slow(made.Session.get), send=slow(made.Session.send)):
             return write(drill, n)
     with unittest.mock.patch.object(run.Drill, "stopped_write", one):
         old, new = run.releases(base, args)
@@ -460,7 +483,7 @@ def plant(args):
         cases = {"(no fault)": (":", ["every_client", "pages"], None), **FAULTS}
         running = {name: pool.submit(planted, args, base / str(n), code, phases)
                    for n, (name, (code, phases, _)) in enumerate(cases.items())}
-        late, ended = pool.submit(too_late, args, base / "late"), pool.submit(too_late, args, base / "ended", True)
+        late = {name: pool.submit(too_late, args, base / ("late %d" % n), name) for n, name in enumerate(LATE)}
         for name, (_, _, words) in cases.items():
             got = running[name].result()
             fine = not isinstance(got, str) if words is None else isinstance(got, str) and words in got.splitlines()[-1] + got
@@ -468,18 +491,14 @@ def plant(args):
             if not fine:
                 wrong += 1
                 print(got)
-        got = late.result()
-        fine = not isinstance(got, str) and min(got["tries it took to cut them off there"]) > 1
-        print("%-8s %s" % ("passed" if fine else "MISSED", "(no fault) with a first try too late for each write"))
-        if not fine:
-            wrong += 1
-            print(got)
-        got = ended.result()
-        fine = isinstance(got, str) and "the server ended by itself with 0" in got
-        print("%-8s %s" % ("caught" if fine else "MISSED", "a server that ended by itself before a write was cut off"))
-        if not fine:
-            wrong += 1
-            print(got)
+        for name, (_, words) in LATE.items():
+            got = late[name].result()
+            fine = (not isinstance(got, str) and min(got["tries it took to cut them off there"]) > 1) if words is None else (
+                isinstance(got, str) and words in got)
+            print("%-8s a first try too late for each write, and %s" % (("passed" if words is None else "caught") if fine else "MISSED", name))
+            if not fine:
+                wrong += 1
+                print(got)
     return wrong
 
 

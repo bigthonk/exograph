@@ -662,8 +662,10 @@ class Drill:
             else:                   # killed without an answer, a little later each time
                 session.send("note_append", write)
                 time.sleep(n * 0.0004)
+            ended = session.proc.poll()
             session.kill()
-            require(session.proc.returncode == -signal.SIGKILL, "the server ended by itself with", session.proc.returncode)
+            require(ended is None and session.proc.returncode == -signal.SIGKILL, "the server ended by itself with",
+                    session.proc.returncode)
         finally:
             session.end()
         whole = "stamp" in self.stage()[1]

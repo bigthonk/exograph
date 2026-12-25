@@ -487,6 +487,7 @@ test.describe('a first note that is on the map before its live event', () => {
       run(['init', '--root', root, '--name', 'alice', '--no-clients']);
       ui = await startUi(root, 'person:alice');
       const seen = await watchPanel(page);
+      await watchCanvas(page);
       const release = await holdWrites(page);
       const listening = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/events');
       await open(page, ui, '/');
@@ -496,16 +497,16 @@ test.describe('a first note that is on the map before its live event', () => {
 
       client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
       await record(client);
-      // The page's own server has it too, or one check would not find it.
-      const server = ui;
-      await expect
-        .poll(async () => JSON.stringify((await server.get('graph', { vault: VAULT })).body), SHOWN)
-        .toContain(NOTE);
-      await panel(page).getByRole('button', { name: 'Check again' }).click();
-      await expect(panel(page)).toHaveCount(0);
+      // The page's first listing can still be under way, and find it with nothing pressed.
+      await expect(async () => {
+        const check = panel(page).getByRole('button', { name: 'Check again' });
+        if (await check.isVisible()) await check.click({ timeout: 500 });
+        await expect(panel(page)).toHaveCount(0, { timeout: 500 });
+      }).toPass(SHOWN);
       const said = (words: string) => page.getByRole('status').filter({ hasText: words });
       await expect(said(`The first note is on the map, in ${VAULT}.`)).toHaveCount(1);
-      // Which note it is, only the event says. The map had it, so nothing is waited for.
+      await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
+      // That it is the note just written, only the event says. Nothing is waited for.
       await expect(page).not.toHaveURL(/[?&]note=/);
       expect(await seen()).toEqual(['none', 'empty', 'none']);
 

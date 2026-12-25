@@ -395,26 +395,35 @@ describe('the first write', () => {
       expect(onFirstMemory).toHaveBeenCalledOnce();
     });
 
-    it('is not taken for the only note of another vault, which came in its place', async () => {
+    it.each([
+      ['of another vault', 'org', NOTE],
+      ['of the same vault', 'person/alice', 'projects/other.md'],
+    ])('is not taken for the only note %s that came in its place', async (_, vault, path) => {
       const { memory, onFirstMemory } = await ahead();
       await note();
       const answers = memory.graph;
-      // The one vault has what the other had.
       vi.spyOn(memory, 'graph').mockImplementation(async (...asked) => {
-        const said = JSON.stringify(await answers(...asked));
-        const swap = (id: string) => (id === '"org"' ? '"person/alice"' : '"org"');
-        return JSON.parse(said.replace(/"(org|person\/alice)"/g, swap)) as Awaited<
-          ReturnType<typeof answers>
-        >;
+        const swap: Record<string, string> = { [vault]: 'person/alice', [NOTE]: path };
+        if (vault === 'org') swap['person/alice'] = 'org';
+        const answer = JSON.stringify(await answers(...asked));
+        return JSON.parse(
+          answer.replace(/"([^"]+)"/g, (all, word: string) =>
+            swap[word] ? `"${swap[word]}"` : all,
+          ),
+        ) as Awaited<ReturnType<typeof answers>>;
       });
+      const asked = memory.asked;
       await readAfter(() => {
         publishMemoryChange('look');
       });
-      await screen.findByText('Fernhill picnic, in org');
-      act(() => {
-        publishLiveEvent(write('org'));
+      await waitFor(() => {
+        expect(memory.asked).toBeGreaterThan(asked + 1);
       });
-      expect(said()).toBe(FOUND);
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      act(() => {
+        publishLiveEvent(write(vault, path));
+      });
+      expect(said()).not.toMatch(/on the map: /);
       expect(onFirstMemory).toHaveBeenCalledOnce();
     });
 

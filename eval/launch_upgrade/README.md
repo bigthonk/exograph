@@ -31,7 +31,8 @@ python3 eval/launch_upgrade/run_test.py --name <name> \
 The first takes a second and needs no archive. The second is the drill. It prints its report as
 JSON and ends with 1 if anything is wrong. The third plants nine faults in the candidate, and
 each must fail the drill for its own reason. It also makes the first try of each cut-off write too
-late, and the drill must then make another, but none when the server had ended by itself. The last two take about 30 seconds each on an idle
+late, and the drill must then make another, but fail when the line is lost or the server had ended
+by itself. The last two take about 30 seconds each on an idle
 computer, and minutes on a busy one. `TMPDIR` on a memory disk makes them faster.
 
 A run that fails prints, for each group of checks that failed, what it had reached: every phase,
