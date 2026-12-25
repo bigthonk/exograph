@@ -6,7 +6,7 @@
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { type BrowserContext, type Page, expect } from '@playwright/test';
+import { type BrowserContext, type Page, type Request, expect } from '@playwright/test';
 
 import {
   HttpAgent,
@@ -52,6 +52,8 @@ function refusal(status: number, body?: Refusal): string {
 
 /** The page reads again for this long after a write's event (ui/src/live/changes.ts). */
 const READINGS_MS = 15_000;
+/** With no call open for so long, a reading is over, and shown. */
+const QUIET_MS = 500;
 
 /** What came of a `note_append`, in ms on this machine's clock. */
 export interface Written {
@@ -77,6 +79,8 @@ export interface ActivityWrite {
 export interface Views {
   activity: Recorder;
   atlas: Recorder;
+  /** Waits until each view was answered in the last reading that follows a write it was told of. */
+  read: () => Promise<void>;
   /** Fails when a view was loaded again since it was opened. */
   stayed: () => void;
 }
@@ -169,6 +173,32 @@ export class HostedMemory {
     return agent;
   }
 
+  /** `GET /api/<route>` for `person`; what came of it is among the `answers`. */
+  async get(
+    route: string,
+    { person = this.alice, query = {} }: { person?: UiServer; query?: Record<string, string> } = {},
+  ): Promise<{ status: number; body: unknown }> {
+    const path = `/api/${route}`;
+    const response = await fetch(
+      `${person.origin}${path}?${new URLSearchParams(query).toString()}`,
+      {
+        headers: { authorization: `Bearer ${person.token}` },
+      },
+    );
+    const { status } = response;
+    const text = await response.text();
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = undefined;
+    }
+    const said = `GET ${path} ${status}${response.ok ? '' : ` ${refusal(status, body as Refusal)}`}`;
+    this.routes.push(Promise.resolve(said));
+    if (response.ok) expect(body, `${said}: ${text}`).toBeDefined();
+    return { status, body };
+  }
+
   /** Alice's assistant calls `tool` in its own HTTP session; the answer has to be good. */
   async call(tool: string, args: object): Promise<Record<string, unknown>> {
     return result(await this.agent.call(tool, args));
@@ -204,9 +234,9 @@ export class HostedMemory {
     for (let notBefore = from; ;) {
       const askedAt = Date.now();
       // While an index is being built, the original says so and the rewrite answers later.
-      const { status, body } = await this.alice.get('activity');
+      const { status, body } = await this.get('activity');
       const building = (body as { error?: { code: string } }).error?.code === 'not_indexed';
-      if (!building) expect(status, JSON.stringify(body)).toBe(200);
+      if (!building) expect(status, `GET /api/activity: ${JSON.stringify(body)}`).toBe(200);
       const { writes: listed = [] } = body as { writes?: ActivityWrite[] };
       const fresh = listed.find((write) => !this.known.has(write.write_id));
       if (fresh) return { write: fresh.write_id, at: Date.now(), notBefore };
@@ -224,23 +254,21 @@ export class HostedMemory {
 
   /** The writes `GET /api/activity` lists for a person, newest first. */
   async activity(person = this.alice): Promise<ActivityWrite[]> {
-    const { status, body } = await person.get('activity');
-    expect(status, JSON.stringify(body)).toBe(200);
+    const { status, body } = await this.get('activity', { person });
+    expect(status, `GET /api/activity: ${JSON.stringify(body)}`).toBe(200);
     return (body as { writes: ActivityWrite[] }).writes;
   }
 
-  /** Every kind of `/api` answer the open views received: method, route, status, error code. */
+  /** Every kind of `/api` answer the views and the readers here got: route, status, error code. */
   async answers(): Promise<string[]> {
     return [...new Set(await Promise.all(this.routes))].sort();
   }
 
   /** Every call the server recorded that `person` may see, newest first; with `own`, theirs too. */
   async calls(person = this.alice, own = true): Promise<Array<{ seq: number; tool: string }>> {
-    const { status, body } = await person.get('trace', {
-      ...(own && { own: '1' }),
-      limit: '1000',
-    });
-    expect(status, JSON.stringify(body)).toBe(200);
+    const query = { ...(own && { own: '1' }), limit: '1000' };
+    const { status, body } = await this.get('trace', { person, query });
+    expect(status, `GET /api/trace: ${JSON.stringify(body)}`).toBe(200);
     return (body as { events: Array<{ seq: number; tool: string }> }).events;
   }
 
@@ -259,8 +287,26 @@ export class HostedMemory {
     { live = true, expand = [VAULT] }: { live?: boolean; expand?: string[] } = {},
   ): Promise<Views> {
     let loads = 0;
-    const view = async (path: string) => {
+    const read: Array<() => Promise<void>> = [];
+    const view = async (path: string, route: string) => {
       const page = await context.newPage();
+      // The page's requests that are under way, and when the answered readings were asked for.
+      const underWay = new Map<Request, number>();
+      const readings: number[] = [];
+      let last = 0;
+      const pathOf = (request: Request) => new URL(request.url()).pathname;
+      page.on('request', (request) => {
+        const path = pathOf(request);
+        if (path.startsWith('/api/') && path !== '/api/events') underWay.set(request, Date.now());
+      });
+      page.on('requestfailed', (request) => {
+        if (underWay.delete(request)) last = Date.now();
+      });
+      page.on('requestfinished', (request) => {
+        const at = underWay.get(request);
+        if (underWay.delete(request)) last = Date.now();
+        if (at !== undefined && pathOf(request) === route) readings.push(at);
+      });
       page.on('response', (response) => {
         const { pathname } = new URL(response.url());
         if (!pathname.startsWith('/api/')) return;
@@ -276,10 +322,29 @@ export class HostedMemory {
       });
       const recorder = await Recorder.on(page);
       await open(page, person, path);
+      read.push(async () => {
+        // The first telling of each write counts: a repeated one changes nothing.
+        const told = new Map<string, number>();
+        for (const { at, id, data } of (await recorder.read()).frames)
+          if (data.includes('"write":{') && !told.has(id)) told.set(id, at);
+        expect(told.size, 'writes this view was told of').toBeGreaterThan(0);
+        const due = Math.max(...told.values()) + READINGS_MS;
+        await expect
+          .poll(
+            () => {
+              // One reading may take several requests, and what came is on the page a little
+              // after it.
+              const quiet = underWay.size === 0 && Date.now() - last > QUIET_MS;
+              return [readings.some((at) => at >= due), quiet];
+            },
+            { ...SHOWN, message: `the last reading of ${route} was answered, and no call is open` },
+          )
+          .toEqual([true, true]);
+      });
       return recorder;
     };
-    const activity = await view('/activity');
-    const atlas = await view(live ? '/atlas?live=1' : '/atlas');
+    const activity = await view('/activity', '/api/activity');
+    const atlas = await view(live ? '/atlas?live=1' : '/atlas', '/api/graph');
     for (const vault of expand) {
       const row = tree(atlas.page)
         .getByRole('treeitem', { name: `${vault}, ` })
@@ -303,6 +368,9 @@ export class HostedMemory {
     return {
       activity,
       atlas,
+      read: async () => {
+        await Promise.all(read.map((wait) => wait()));
+      },
       stayed: () => {
         expect(loads, 'a view was loaded again').toBe(0);
       },
@@ -346,13 +414,12 @@ export async function atRest(memory: HostedMemory, atlas: Recorder): Promise<voi
 }
 
 /**
- * Waits until the map has made every reading that follows the writes it was told of, and is
- * at rest. A reading still due from an earlier write would show a later one as well, and is
- * a call that nobody made now.
+ * Waits until both views were answered in every reading that follows the writes they were told
+ * of, and the map is at rest. A reading still due from an earlier write would show a later one
+ * as well, is a call that nobody made now, and may take away what an earlier one brought.
  */
-export async function readingsOver(memory: HostedMemory, atlas: Recorder): Promise<void> {
-  const told = (await atlas.read()).frames.filter(({ data }) => data.includes('"write":'));
-  const last = Math.max(0, ...told.map(({ at }) => at));
-  await atlas.page.waitForTimeout(Math.max(0, last + READINGS_MS + 500 - Date.now()));
-  await atRest(memory, atlas);
+export async function readingsOver(memory: HostedMemory, views: Views): Promise<void> {
+  await views.read();
+  await atRest(memory, views.atlas);
+  await views.read();
 }

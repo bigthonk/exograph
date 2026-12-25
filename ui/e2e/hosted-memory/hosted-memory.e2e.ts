@@ -5,8 +5,6 @@
 import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from '../support/disk.ts';
 import { answered } from '../support/exograph.ts';
 import { expect, newContext, open, recordApi, test } from '../support/test.ts';
-import type { Locator } from '@playwright/test';
-
 import { ATLAS_NOTES } from '../support/vaults.ts';
 import { type Sighting, timing, verdict } from './delivery.ts';
 import {
@@ -177,16 +175,21 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       await expect(map.getByRole('treeitem', { name: LINKED_ROW })).toHaveAccessibleDescription(
         `Cites a source. relates_to ${EXISTING.title}.`,
       );
-      // The canvas paints the note by name once its growth is over, so it holds the note
-      // itself and not only the animation of its coming.
       // It is there to stay: every reading that follows the write is over.
-      await readingsOver(memory, views.atlas);
+      await readingsOver(memory, views);
       await expect(map.getByRole('treeitem', { name: `${VAULT}, 3 notes` })).toBeVisible();
+      await expect(map.getByRole('treeitem', { name: LINKED_ROW })).toHaveAccessibleDescription(
+        `Cites a source. relates_to ${EXISTING.title}.`,
+      );
       await expect(writes(views.activity.page)).toHaveCount(3);
+      await expect(row).toContainText('for alice');
+      await expect(row).toContainText(LINKED_TEXT);
+      // The canvas shows the note by name with its growth over: the note itself, and not only
+      // the animation of its coming.
       const painted = Date.now();
       await views.atlas.page.getByRole('button', { name: 'Zoom in' }).click();
       await expect
-        .poll(async () => Object.keys((await views.atlas.read(painted)).words))
+        .poll(async () => Object.keys((await views.atlas.read(painted)).shown))
         .toContain(LINKED.title);
 
       views.stayed();
@@ -204,21 +207,10 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       const map = tree(atlas.page);
       const note = map.getByRole('treeitem', { name: `${EXISTING.title}, ` });
       await expect(note).toHaveAccessibleName(`${EXISTING.title}, 1 line, ${VAULT}`);
-      // Where each of two notes is on the map: the one the line will join, and then another,
-      // which stays selected, so that a pulse cannot be right by following the selection.
-      const place = async (row: Locator) => {
-        await atRest(memory, atlas);
-        const since = Date.now();
-        await row.click();
-        await expect(row).toHaveAttribute('aria-selected', 'true');
-        await expect.poll(async () => (await atlas.read(since)).rings.length).toBeGreaterThan(0);
-        await atRest(memory, atlas);
-        return places((await atlas.read()).rings.slice(-1));
-      };
-      const target = await place(note);
+      // Another note is selected, so that a pulse cannot be right by following the selection.
       const other = map.getByRole('treeitem', { name: 'Vendor shortlist, ' });
-      const elsewhere = await place(other);
-      expect(elsewhere).not.toEqual(target);
+      await other.click();
+      await expect(other).toHaveAttribute('aria-selected', 'true');
       const expected_checksum = await memory.checksum(EXISTING.note);
       // No write came before this one, so no reading is due but for its own.
       expect((await memory.calls()).map(({ tool }) => tool)).not.toContain('note_append');
@@ -238,18 +230,22 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       });
       await expect(row).toContainText('for alice');
       await expect(row).toContainText(LINE.text);
-      // The pulse is round the note the line joined, and the other one is still selected.
-      const { pulses, rings, growth } = await atlas.read(written.sentAt);
-      expect(places(pulses)).toEqual(target);
-      expect(places(rings)).toEqual(elsewhere);
+      const { pulses, growth } = await atlas.read(written.sentAt);
+      expect(places(pulses)).toHaveLength(1);
       await expect(other).toHaveAttribute('aria-selected', 'true');
       // No note and no link came with it, and the map does not say that one did.
       expect(growth).toEqual([]);
       await expect(map.getByRole('treeitem', { name: `${VAULT}, 2 notes` })).toBeVisible();
       // The line is there to stay: every reading that follows the write is over.
-      await readingsOver(memory, atlas);
+      await readingsOver(memory, views);
       await expect(note).toHaveAccessibleName(LINE_ROW);
+      await expect(writes(activity.page)).toHaveCount(3);
+      await expect(row).toContainText('for alice');
       await expect(row).toContainText(LINE.text);
+      // The pulse was round the note the line joined: that is what the map has at its centre.
+      await expect(other).toHaveAttribute('aria-selected', 'true');
+      await atlas.click(pulses[0]);
+      await expect(note).toHaveAttribute('aria-selected', 'true');
       views.stayed();
     });
   });
@@ -383,7 +379,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       // The stream that Try again opened is live: it carries the next write, which no reading
       // still due from the first one could have shown.
       const expected_checksum = await memory.checksum(EXISTING.note);
-      await readingsOver(memory, atlas);
+      await readingsOver(memory, views);
       const line = { text: LINE.text, row: LINE_ROW };
       await watchFor(views, line);
       const next = await memory.append({
@@ -405,12 +401,12 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       await atRest(memory, atlas);
       await watchFor(views, linked);
       const written = await memory.append(LINKED);
-      await arrived(views, written, linked);
+      expect(verdict(await arrived(views, written, linked))).toBe('arrived');
       await openDrawer(atlas.page);
       await expect(appendSteps(atlas.page)).toHaveCount(1);
       // What the page asks after a write by itself is over, so any call from here on would be
       // the replay's.
-      await readingsOver(memory, atlas);
+      await readingsOver(memory, views);
 
       const state = async () => ({
         files: vaultDigest(memory.root),
@@ -440,7 +436,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       }
       // Reading the kept events again from the server is a replay as well.
       for (let i = 0; i < 2; i += 1) {
-        const { status, body } = await memory.alice.get('trace');
+        const { status, body } = await memory.get('trace');
         expect(status).toBe(200);
         expect(JSON.stringify(body)).toContain(written.lines[0]);
       }
@@ -472,7 +468,8 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         const startedAt = await memory.restartCold();
         const written = await memory.append(LINKED);
         memory.wire.mend(memory.alice.origin);
-        await arrived(views, written, { text: LINKED_TEXT, row: LINKED_ROW });
+        const sighting = await arrived(views, written, { text: LINKED_TEXT, row: LINKED_ROW });
+        expect(verdict(sighting)).toBe('arrived');
         test.info().annotations.push({
           type: 'cold index (1,200 notes)',
           description:
@@ -480,6 +477,8 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
             `start→index has it ${written.indexedAt - startedAt} ms`,
         });
 
+        // It is there to stay: every reading that follows the write is over.
+        await readingsOver(memory, views);
         // The old stream's place means nothing in the new index: the page is told, and says
         // nothing twice. The writes from before the restart are still listed.
         expect((await atlas.read()).frames.map(({ event }) => event)).toContain('reset');
@@ -487,6 +486,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         await expect(writes(activity.page)).toHaveCount(3);
         const map = tree(atlas.page);
         await expect(map.getByRole('treeitem', { name: `${VAULT}, 3 notes` })).toBeVisible();
+        await expect(map.getByRole('treeitem', { name: LINKED_ROW })).toBeVisible();
         await expect(
           map.getByRole('treeitem', { name: 'team/platform, 1,200 notes' }),
         ).toBeVisible();
@@ -552,7 +552,10 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
 
         // Nothing of the first write is anywhere he can see it: the page, what the canvas
         // painted, what the server answered, or a link to the note.
-        const secrets = [LINKED.title, 'larkfeather', hidden.write, ...hidden.lines];
+        const secrets = [
+          ...[LINKED.title, EXISTING.title, SOURCE, 'larkfeather'],
+          ...[hidden.write, ...hidden.lines],
+        ];
         const nowhere = (text: string, where: string, words = [...secrets, VAULT, 'renewals']) => {
           for (const word of words) expect(text, `${where} holds ${word}`).not.toContain(word);
         };
@@ -574,7 +577,10 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         for (const { url, body } of received) nowhere(body, url);
         nowhere(JSON.stringify(await memory.activity(memory.bob)), 'his activity');
         for (const route of ['activity', 'graph']) {
-          const { status, body } = await memory.bob.get(route, { vault: VAULT });
+          const { status, body } = await memory.get(route, {
+            person: memory.bob,
+            query: { vault: VAULT },
+          });
           expect(status, route).toBe(404);
           // The refusal may repeat the vault he asked for, and nothing else.
           nowhere(JSON.stringify(body), `the refusal of ${route}`, [...secrets, 'renewals']);
@@ -590,6 +596,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
           const { frames, streams } = await view.read();
           expect(streams, 'the stream was opened once').toHaveLength(1);
           const [frame] = frames;
+          nowhere(JSON.stringify(frames), 'his live event');
           expect(JSON.parse(frame?.data ?? '')).toMatchObject({
             tool: 'search',
             chain: ['agent:bob-assistant'],
@@ -604,7 +611,8 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
           const calls = await memory.calls(memory.bob, own);
           expect(appends(calls)).toBe(0);
           expect(JSON.stringify(calls)).toContain('agent:bob-assistant');
-          nowhere(JSON.stringify(calls), 'his trace', [...secrets, VAULT, 'alice-assistant']);
+          nowhere(JSON.stringify(calls), 'his trace');
+          expect(JSON.stringify(calls)).not.toContain('alice-assistant');
         }
         alice.stayed();
         bob.stayed();

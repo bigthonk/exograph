@@ -4,9 +4,8 @@
 //
 // The canvas is the only place an animation exists, so it is watched where it is painted:
 // a pulse is a circle stroked in the `--firing` colour, which nothing else on the map uses,
-// and growth is the mark that counts new notes and links ("+1 note"). The note that has
-// the focus in the map's list has a ring round the same centre, in the ink `focus` of
-// ui/src/atlas/render.ts, so where the two agree, the pulse is that note's.
+// and growth is the mark that counts new notes and links ("+1 note"). Both
+// count only when the canvas's pixels show them.
 
 import type { Page } from '@playwright/test';
 
@@ -25,7 +24,7 @@ export interface Marker {
   text: string;
 }
 
-/** A circle the map painted, by its centre in the map's own coordinates. */
+/** A circle seen on the map, by its centre in the canvas's own pixels. */
 export interface Circle {
   at: number;
   x: number;
@@ -37,11 +36,11 @@ interface Recording {
   streams: number[];
   frames: Frame[];
   pulses: Circle[];
-  /** Rings round the note that has the focus in the map's list. */
-  rings: Circle[];
   growth: Array<{ at: number; text: string }>;
-  /** Every text the canvas painted, and when it last did. */
+  /** Every text the canvas was told to paint, seen or not, and when it last was. */
   words: Record<string, number>;
+  /** The texts that were seen, looked for twice a second. */
+  shown: Record<string, number>;
   seen: Record<string, number>;
 }
 
@@ -55,9 +54,9 @@ function record() {
     streams: [],
     frames: [],
     pulses: [],
-    rings: [],
     growth: [],
     words: {},
+    shown: {},
     seen: {},
   };
   const markers = new Map<string, Marker>();
@@ -121,15 +120,79 @@ function record() {
   const canvas = CanvasRenderingContext2D.prototype;
   // The proxies forward the original canvas receiver through Reflect.apply.
   /* eslint-disable @typescript-eslint/unbound-method */
+  /**
+   * Paints, and tells how many pixels of each box (in the canvas's own pixels) that changed for
+   * good: they differ from before, and nothing painted over them by the end of the frame. The
+   * map paints every frame from nothing, so what changes none is not seen: it is clear, clipped,
+   * covered, without a size, outside the view, or on a canvas that is not shown.
+   */
+  type Box = [left: number, top: number, width: number, height: number];
+  const paint = (
+    context: CanvasRenderingContext2D,
+    boxes: Box[],
+    stroke: () => void,
+    tell: (changed: number[]) => void,
+  ) => {
+    if (!context.canvas.isConnected) {
+      stroke();
+      return;
+    }
+    const read = () => boxes.map((box) => context.getImageData(...box).data);
+    const differ = (one: Uint8ClampedArray, other: Uint8ClampedArray, i: number) =>
+      [0, 1, 2, 3].reduce((sum, k) => sum + Math.abs((one[i + k] ?? 0) - (other[i + k] ?? 0)), 0) >=
+      12;
+    const before = read();
+    stroke();
+    const after = read();
+    // The map paints a frame in one go, so this runs when all of it is there.
+    queueMicrotask(() => {
+      tell(
+        read().map((end, box) => {
+          let changed = 0;
+          for (let i = 0; i < end.length; i += 4) {
+            const [was, is] = [before[box] ?? end, after[box] ?? end];
+            if (differ(was, is, i) && !differ(is, end, i)) changed += 1;
+          }
+          return changed;
+        }),
+      );
+    });
+  };
+  /** When each text was last looked for among the pixels. */
+  const checked = new Map<string, number>();
   canvas.fillText = new Proxy(canvas.fillText, {
     apply(target, context: CanvasRenderingContext2D, args: [string, number, number, number?]) {
-      const [text] = args;
-      recording.words[text] = Date.now();
-      if (/\+\d+ (note|link)/.test(text)) recording.growth.push({ at: Date.now(), text });
-      Reflect.apply(target, context, args);
+      const [text, x, y] = args;
+      const at = Date.now();
+      recording.words[text] = at;
+      const growth = /\+\d+ (note|link)/.test(text);
+      if (!growth && at - (checked.get(text) ?? 0) < 500) {
+        Reflect.apply(target, context, args);
+        return;
+      }
+      checked.set(text, at);
+      const { a, d, e, f } = context.getTransform();
+      const size = context.measureText(text);
+      const left = Math.floor(a * (x - size.actualBoundingBoxLeft) + e);
+      const top = Math.floor(d * (y - size.actualBoundingBoxAscent) + f);
+      const width = Math.ceil(a * (size.actualBoundingBoxLeft + size.actualBoundingBoxRight));
+      const height = Math.ceil(d * (size.actualBoundingBoxAscent + size.actualBoundingBoxDescent));
+      paint(
+        context,
+        [[left, top, Math.max(width, 1), Math.max(height, 1)]],
+        () => {
+          Reflect.apply(target, context, args);
+        },
+        ([changed = 0]) => {
+          if (changed < 20) return;
+          recording.shown[text] = at;
+          if (growth) recording.growth.push({ at, text });
+        },
+      );
     },
   });
-  // The circle in each canvas's current path, if the last thing added to it was one.
+  // The circle in each canvas's current path, if the last thing added to it was one, in the
+  // canvas's own pixels.
   type Drawn = { x: number; y: number; r: number };
   const circles = new WeakMap<CanvasRenderingContext2D, Drawn>();
   canvas.beginPath = new Proxy(canvas.beginPath, {
@@ -140,53 +203,42 @@ function record() {
   });
   canvas.arc = new Proxy(canvas.arc, {
     apply(target, context: CanvasRenderingContext2D, args: [number, number, number]) {
-      circles.set(context, { x: args[0], y: args[1], r: args[2] });
+      // A path keeps the place its parts had when they were added to it.
+      const { a, d, e, f } = context.getTransform();
+      circles.set(context, { x: a * args[0] + e, y: d * args[1] + f, r: Math.abs(a) * args[2] });
       Reflect.apply(target, context, args);
     },
   });
-  // The colours of the canvas at the four ends of a circle, by their place in its pixels. The
-  // map paints every frame from nothing, so a circle that changes none of them is not seen:
-  // it is clear, clipped, too small, outside the view, or on a canvas that is not shown.
-  const ends = (context: CanvasRenderingContext2D, { x, y, r }: Drawn) => {
-    const pixels = new Map<string, number[]>();
-    if (!context.canvas.isConnected) return pixels;
-    const { a, d, e, f } = context.getTransform();
-    for (const [dx, dy] of [
-      [r, 0],
-      [-r, 0],
-      [0, r],
-      [0, -r],
-    ] as const) {
-      const [left, top] = [Math.floor(a * (x + dx) + e), Math.floor(d * (y + dy) + f)];
-      pixels.set(`${left} ${top}`, [...context.getImageData(left, top, 1, 1).data]);
-    }
-    return pixels;
-  };
-  const VISIBLE = 12;
-  const FOCUS = '#111111';
   let firing = '';
   canvas.stroke = new Proxy(canvas.stroke, {
     apply(target, context: CanvasRenderingContext2D, args: [Path2D?]) {
       firing ||= getComputedStyle(document.documentElement).getPropertyValue('--firing').trim();
-      const kept =
-        context.strokeStyle === firing
-          ? recording.pulses
-          : context.strokeStyle === FOCUS
-            ? recording.rings
-            : null;
       const circle = circles.get(context);
       // A stroke of a path of its own is an outline, not the circle.
-      if (!kept || !circle || args.length > 0) {
+      if (context.strokeStyle !== firing || !circle || args.length > 0) {
         Reflect.apply(target, context, args);
         return;
       }
-      const before = ends(context, circle);
-      Reflect.apply(target, context, args);
-      const changed = [...ends(context, circle)].filter(([place, colour]) => {
-        const was = before.get(place) ?? [];
-        return colour.reduce((sum, part, i) => sum + Math.abs(part - (was[i] ?? 0)), 0) >= VISIBLE;
-      });
-      if (changed.length >= 3) kept.push({ at: Date.now(), x: circle.x, y: circle.y });
+      const { x, y, r } = circle;
+      // On a crowded map labels cover much of a small circle, so a quarter of it is enough: a
+      // dot has one point.
+      const points = new Map<string, Box>();
+      for (let i = 0; i < 16; i += 1) {
+        const [dx, dy] = [r * Math.cos((i * Math.PI) / 8), r * Math.sin((i * Math.PI) / 8)];
+        const [left, top] = [Math.floor(x + dx), Math.floor(y + dy)];
+        points.set(`${left} ${top}`, [left, top, 1, 1]);
+      }
+      const painted = { at: Date.now(), x: Math.round(x), y: Math.round(y) };
+      paint(
+        context,
+        [...points.values()],
+        () => {
+          Reflect.apply(target, context, args);
+        },
+        (changed) => {
+          if (changed.filter((count) => count > 0).length >= 4) recording.pulses.push(painted);
+        },
+      );
     },
   });
   /* eslint-enable @typescript-eslint/unbound-method */
@@ -215,9 +267,9 @@ export class Recorder {
         streams: all.streams.filter((at) => at >= from),
         frames: all.frames.filter(({ at }) => at >= from),
         pulses: all.pulses.filter(({ at }) => at >= from),
-        rings: all.rings.filter(({ at }) => at >= from),
         growth: all.growth.filter(({ at }) => at >= from),
         words: Object.fromEntries(Object.entries(all.words).filter(([, at]) => at >= from)),
+        shown: Object.fromEntries(Object.entries(all.shown).filter(([, at]) => at >= from)),
         seen: all.seen,
       };
     }, since);
@@ -233,6 +285,14 @@ export class Recorder {
       },
       [name, marker] as const,
     );
+  }
+
+  /** Clicks the map where a circle was seen. The camera must not have moved since. */
+  async click(circle: Circle | undefined): Promise<void> {
+    const canvas = this.page.locator('canvas');
+    const scale = await canvas.evaluate((el: HTMLCanvasElement) => el.clientWidth / el.width);
+    const { x = NaN, y = NaN } = circle ?? {};
+    await canvas.click({ position: { x: x * scale, y: y * scale } });
   }
 
   /** When the document first held the marker `name`, or null when it has not yet. */

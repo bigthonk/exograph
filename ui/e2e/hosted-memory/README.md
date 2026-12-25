@@ -39,7 +39,7 @@ warning: they hold sign-in tokens ([`../README.md`](../README.md)).
 | stays out of the views of a person who cannot read its vault | Bob has both views open too. The write is in no page, painted text, answer, live event or trace history of his. The same agent's write to a vault he reads is in both views                                                                                     |
 
 `delivery.ts` decides between the verdicts, data before animation. `recorder.ts` watches
-from inside the page: the events it receives, the text and pulses its canvas paints, and
+from inside the page: the events it receives, the text and pulses its canvas shows, and
 when its document first holds a row.
 
 ## Timings
