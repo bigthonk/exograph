@@ -47,11 +47,14 @@ grep ' install.sh$' SHA256SUMS | sha256sum -c - && less install.sh
    (
    set -e
    memory=~/exograph
+   [ ! -e "$memory" ] || memory="$(cd -P "$memory" && pwd -P)"
    links="$(
-     [ -d "$memory" ] || exit 0
+     [ -e "$memory" ] || exit 0
      cd "$memory" || exit 1
+     [ ! -L exograph.toml ] || [ -f exograph.toml ] || echo ./exograph.toml
      for d in . ./credentials ./index ./mirrors ./vaults ./vaults/person ./vaults/team ./vaults/agent; do
        if [ "$d" = . ] || [ -L "$d" ]; then
+         [ -d "$d" ] || echo "$d"
          find -H "$d" -type l ! -path ./exograph.toml ! -path ./credentials ! -path ./index ! -path ./mirrors \
            ! -path ./vaults ! -path ./vaults/person ! -path ./vaults/team ! -path ./vaults/agent || exit 1
        fi
@@ -67,7 +70,7 @@ grep ' install.sh$' SHA256SUMS | sha256sum -c - && less install.sh
    )
    ```
 
-   Go on once it says `Copied to` and a folder. If it stops because of links, move those out of your memory and paste the lines again. A copy would take in the files they lead to. Only these may be links: your memory folder itself and, in it, `exograph.toml`, `credentials`, `index`, `mirrors`, `vaults`, `vaults/person`, `vaults/team` and `vaults/agent`.
+   Go on once it says `Copied to` and a folder. If it stops because of links, move those out of your memory and paste the lines again. A copy would take in the files they lead to. Only these may be links: your memory folder itself and, in it, `exograph.toml` to a file, and to a folder `credentials`, `index`, `mirrors`, `vaults`, `vaults/person`, `vaults/team` and `vaults/agent`.
 3. Run the `curl … | sh` line above. If you used Homebrew, run `brew update && brew upgrade bigthonk/tap/exograph` instead.
 4. Check that `exograph --version` says 0.2.0 (`~/.local/bin/exograph --version` if the command is not found), then start your assistants again. You don't need to run `init` again.
 

@@ -31,11 +31,14 @@ set -e
 trial="$(mktemp -d ~/exograph-rc.XXXXXX)"
 echo "Trial folder: $trial"
 memory=~/exograph
+[ ! -e "$memory" ] || memory="$(cd -P "$memory" && pwd -P)"
 links="$(
-  [ -d "$memory" ] || exit 0
+  [ -e "$memory" ] || exit 0
   cd "$memory" || exit 1
+  [ ! -L exograph.toml ] || [ -f exograph.toml ] || echo ./exograph.toml
   for d in . ./credentials ./index ./mirrors ./vaults ./vaults/person ./vaults/team ./vaults/agent; do
     if [ "$d" = . ] || [ -L "$d" ]; then
+      [ -d "$d" ] || echo "$d"
       find -H "$d" -type l ! -path ./exograph.toml ! -path ./credentials ! -path ./index ! -path ./mirrors \
         ! -path ./vaults ! -path ./vaults/person ! -path ./vaults/team ! -path ./vaults/agent || exit 1
     fi
@@ -54,7 +57,7 @@ cp -RLp "$memory" "$trial/memory"
 
 - The installer ends by suggesting a change to your `PATH` and `exograph init`. Skip both here.
 - If your memory is not in `~/exograph`, use its folder in the `memory=` line.
-- If it stops because of links, move those out of your memory and paste the lines again. A copy would take in the files they lead to. Only these may be links: your memory folder itself and, in it, `exograph.toml`, `credentials`, `index`, `mirrors`, `vaults`, `vaults/person`, `vaults/team` and `vaults/agent`.
+- If it stops because of links, move those out of your memory and paste the lines again. A copy would take in the files they lead to. Only these may be links: your memory folder itself and, in it, `exograph.toml` to a file, and to a folder `credentials`, `index`, `mirrors`, `vaults`, `vaults/person`, `vaults/team` and `vaults/agent`.
 - If you have no memory yet, replace the `cp` line with `"$trial/bin/exograph" init --root "$trial/memory" --no-clients`.
 - `SHA256SUMS` below has the checksum of every file. The installer checks the archive it downloads against it.
 

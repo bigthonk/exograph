@@ -415,14 +415,14 @@ INSTALLER
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(list(trial.iterdir()), [])
 
-    def both_copies(self):
+    def both_copies(self, change=lambda block: block):
         """Runs the backup and the trial. Yields each run and the copy it made, or None."""
         folders = set(self.home.iterdir())
-        r = subprocess.run(["bash", "-c", self.backup()], capture_output=True, text=True,
+        r = subprocess.run(["bash", "-c", change(self.backup())], capture_output=True, text=True,
                            env={**os.environ, "HOME": str(self.home)})
         made = [d / "memory" for d in set(self.home.iterdir()) - folders]
         yield r, made[0] if made else None
-        r, trial = self.tried()
+        r, trial = self.tried(change)
         yield r, trial / "memory" if (trial / "memory").exists() else None
 
     def test_no_copy_follows_a_link_out_of_the_memory(self):
@@ -460,6 +460,61 @@ INSTALLER
         for r, copy in self.both_copies():
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertTrue((copy / "vaults/person/alice/deep").is_dir())
+
+    def assert_no_copy(self, named, change=lambda block: block):
+        for r, copy in self.both_copies(change):
+            self.assertNotEqual(r.returncode, 0, named)
+            self.assertIsNone(copy, named)
+            self.assertIn("Nothing was copied", r.stdout)
+            self.assertIn(named, r.stdout.splitlines())
+
+    def test_the_folder_searched_is_the_folder_copied(self):
+        # `cd` alone takes `current/..` for the folder with `current` in it, and `cp` for that of its target.
+        here, there = self.home / "exograph", self.home / "moved/exograph"
+        for memory in (here, there):
+            (memory / "vaults/person/alice").mkdir(parents=True)
+            (memory / "exograph.toml").write_text(str(memory))
+        (self.home / "moved/child").mkdir()
+        (self.home / "current").symlink_to(self.home / "moved/child")
+        (self.home / "private").mkdir()
+        for given in ("memory=~/current/../exograph", "cd ~; memory=./current/../exograph"):
+            def change(block):
+                self.assertEqual(block.count("memory=~/exograph\n"), 1)
+                return block.replace("memory=~/exograph\n", given + "\n")
+            for r, copy in self.both_copies(change):
+                self.assertEqual((r.returncode, (copy / "exograph.toml").read_text().strip()),
+                                 (0, "changed" if "Trial folder" in r.stdout else str(there)), r.stderr)
+            link = there / "vaults/person/alice/private"
+            link.symlink_to(self.home / "private")
+            self.assert_no_copy("./vaults/person/alice/private", change)
+            link.unlink()
+
+    def test_a_memory_that_is_no_folder_is_not_copied(self):
+        (self.home / "private.txt").write_text("not for a copy")
+        (self.home / "exograph").symlink_to(self.home / "private.txt")
+        for r, copy in self.both_copies():
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIsNone(copy)
+
+    def test_what_may_be_a_link_leads_to_its_own_kind(self):
+        (self.home / "exograph").symlink_to(self.real)
+        (self.real / "vaults").unlink()
+        (self.real / "vaults").mkdir()
+        outside = self.home / "private"
+        (outside / "deep").mkdir(parents=True)
+        (outside / "marker.txt").write_text("not for a copy")
+        (outside / "deep/link").symlink_to(outside)
+        (self.real / "exograph.toml").unlink()
+        cases = [("exograph.toml", target) for target in (outside, outside / "deep", outside / "gone")]
+        cases += [(name, target) for target in (outside / "marker.txt", outside / "gone") for name in (
+            "credentials", "index", "mirrors", "vaults", "vaults/person", "vaults/team", "vaults/agent")]
+        for name, target in cases:
+            if name == "vaults":
+                (self.real / name).rmdir()
+            (self.real / name).symlink_to(target)
+            self.assert_no_copy("./" + name)
+            (self.real / name).unlink()
+            (self.real / "vaults").mkdir(exist_ok=True)
 
     def test_what_may_be_a_link_is_copied_whole(self):
         (self.real / "vaults").unlink()
