@@ -35,7 +35,7 @@ account, and fails if the page asks for anything outside its own server.
 | `--fps 6` | Records a quick draft. The default is 30. |
 | `--out DIR` | Writes somewhere else. |
 | `--ffmpeg PATH` | Writes H.264 MP4 with your own FFmpeg, which needs libx264. Without it, Playwright's small FFmpeg writes VP9 WebM. |
-| `--from DIR` | Films another `story.json` and `root/`. The five scenes stay the same. |
+| `--from DIR` | Films another `story.json` and `root/`. The five scenes and what happens in them stay the same. |
 
 ## What you get
 
@@ -61,9 +61,9 @@ a screen reader needs the text, or viewers see each caption twice.
 
 ## Review it
 
-`record.mjs` fails, with a picture of the app, when a scene does not show what its caption
-says, a caption does not fit, or the video has the wrong size or length or a sound track.
-The rest needs eyes:
+`record.mjs` fails when a scene does not show what its caption says, a caption does not fit, or
+the video has the wrong size or length or a sound track. When a scene fails, it also saves a
+picture of the app then, `failed-<framing>.png`. The rest needs eyes:
 
 1. Play each film once at full size and once at the width of a phone, without sound. Read
    every caption before it changes.

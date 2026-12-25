@@ -56,12 +56,18 @@ test('a story that cannot be filmed or read is refused', () => {
   refused({ ...story, scenes: story.scenes.slice(1) }, /in that order/);
   refused(changed('link', { seconds: '5' }), /length in seconds/);
   refused(changed('link', { seconds: 0 }), /length in seconds/);
+  // Its still is taken two seconds in, and its line has to finish growing.
+  refused(changed('link', { seconds: 2, caption: 'New link.' }), /3 or more/);
+  refused({ ...story, poster: 'Focus' }, /the poster is the id of a scene/);
+  refused({ ...story, poster: undefined }, /the poster is the id of a scene/);
   refused(changed('link', { caption: ' ' }), /caption as one line/);
   refused(changed('link', { caption: 'One line.\n\nAnother.' }), /caption as one line/);
   refused(changed('link', { shows: undefined }), /shows as one line/);
   refused(changed('return', { caption: 'word '.repeat(20) }), /too long to read/);
   refused(changed('evidence', { seconds: 20 }), /37.5 s in all/);
-  refused({ ...story, scenes: story.scenes.map((s) => ({ ...s, seconds: 2.9 })) }, /14.5 s in all/);
+  const least = [1, 3, 2.5, 5.5, 2.5];
+  const quick = story.scenes.map((s, i) => ({ ...s, seconds: least[i], caption: 'Short.' }));
+  refused({ ...story, scenes: quick }, /14.5 s in all/);
 });
 
 test('the caption file holds each caption for as long as its scene', () => {
@@ -87,9 +93,9 @@ test('the transcript has the picture and the words of every scene', () => {
 
 test('the fixture is small, invented and holds what the story names', () => {
   const vault = join(HERE, 'root/vaults', story.vault);
-  const files = readdirSync(vault, { recursive: true }).filter(
-    (name) => !name.startsWith('.exograph'),
-  );
+  const files = readdirSync(vault, { recursive: true })
+    .map((name) => name.replaceAll('\\', '/'))
+    .filter((name) => !name.startsWith('.exograph'));
   const notes = files.filter((name) => name.endsWith('.md') && !name.startsWith('sources/'));
   assert.equal(notes.length, story.notes);
   assert.ok(!files.some((name) => name.endsWith('.lock')));
@@ -128,6 +134,8 @@ test('a wrong option is refused before anything is recorded', async (t) => {
   await refused({ fps: 2.5 }, /--fps/);
   await refused({ fps: Number('fast') }, /--fps/);
   await refused({ framings: ['square'] }, /--framing/);
+  await refused({ framings: [] }, /--framing/);
+  await refused({ framings: ['vertical', 'vertical'] }, /each at most once/);
   await refused({ binary: join(HERE, 'no-such-binary') }, /no binary at/);
   assert.ok(!existsSync(out));
 });

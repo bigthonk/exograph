@@ -495,12 +495,17 @@ class Film {
       const { shot, does, reads, still, ...ends } = script[scene.id];
       this.shot = shot;
       const seconds = now - scene.start;
-      await this.point(does, seconds);
-      for (const action of does) {
-        if (action.done || seconds < action.at - 1e-9) continue;
+      const due = does.filter((action) => !action.done && seconds >= action.at - 1e-9);
+      for (const action of due) {
+        if (!action.run) continue;
         action.done = true;
-        if (action.run) await action.run();
-        else await this.press(action);
+        await action.run();
+      }
+      await this.point(does, seconds);
+      for (const action of due) {
+        if (action.run) continue;
+        action.done = true;
+        await this.press(action);
       }
       const target = reads?.(seconds);
       if (target) await this.scroll(target);
@@ -511,7 +516,10 @@ class Film {
       const pose = still === undefined ? last : Math.round((scene.start + still) * this.fps) === f;
       const seen = await this.measure(target);
       await this.sink({ film: this, scene, index: i, seen, last, pose });
-      if (last) await this.check(scene, seen, ends);
+      if (last) {
+        if (!does.every((action) => action.done)) throw new Error(`${scene.id} is cut short`);
+        await this.check(scene, seen, ends);
+      }
     }
     if (this.problems.length > 0) throw new Error(`${this.framing}: ${this.problems.join('; ')}`);
   }
@@ -533,13 +541,18 @@ class Film {
         const { x, y, width, height } = range.getBoundingClientRect();
         return { x, y, width, height };
       });
-      const inside =
+      const holds = (part) =>
         box.width > 0 &&
-        Math.abs(box.x + box.width / 2 - x) <= (width - box.width) / 2 + 1 &&
-        Math.abs(box.y + box.height / 2 - y) <= (height - box.height) / 2 + 1;
+        box.x >= part.x - 1 &&
+        box.y >= part.y - 1 &&
+        box.x + box.width <= part.x + part.width + 1 &&
+        box.y + box.height <= part.y + part.height + 1;
+      const camera = { x: x - width / 2, y: y - height / 2, width, height };
+      // Lines scrolled out of the note are in the camera's part of the window, but not drawn.
+      const inside = holds(camera) && (this.shot !== 'lines' || holds(seen.lines));
       if (!inside) {
-        const seen = JSON.stringify({ box, camera: { x, y, width, height } });
-        throw new Error(`${scene.id}: not in the picture: ${locator} ${seen}`);
+        const places = JSON.stringify({ box, camera, lines: seen.lines });
+        throw new Error(`${scene.id}: not in the picture: ${locator} ${places}`);
       }
     }
     for (const locator of is) {
@@ -560,22 +573,28 @@ class Film {
     if (spill) throw new Error(`${scene.id}: the caption does not fit`);
   }
 
+  /** Closes everything, also when a part of it does not close well, and returns the first error. */
   async close() {
-    await this.context?.close();
-    await this.stage?.close();
-    await this.agent?.stop();
-    await this.server?.stop();
+    const closed = await Promise.allSettled([
+      this.context?.close(),
+      this.stage?.close(),
+      this.agent?.stop(),
+      this.server?.stop(),
+    ]);
+    return closed.find(({ status }) => status === 'rejected')?.reason;
   }
 }
 
 /** Playwright's own small FFmpeg, which writes WebM, beside the browser it installed. */
 function bundledFfmpeg(chromium) {
-  const cache = chromium.executablePath().split(/[\\/]chromium/)[0];
-  for (const folder of existsSync(cache) ? readdirSync(cache) : []) {
-    if (!folder.startsWith('ffmpeg-')) continue;
-    const file = readdirSync(join(cache, folder)).find((name) => name.startsWith('ffmpeg-'));
-    if (file) return join(cache, folder, file);
-  }
+  const cache = /^(.*)[\\/]chromium[^\\/]*-\d+[\\/]/.exec(chromium.executablePath())?.[1];
+  const revision = (folder) => Number(folder.split('-')[1]);
+  const [newest] = (cache && existsSync(cache) ? readdirSync(cache) : [])
+    .filter((folder) => /^ffmpeg-\d+$/.test(folder))
+    .sort((a, b) => revision(b) - revision(a));
+  const file =
+    newest && readdirSync(join(cache, newest)).find((name) => name.startsWith('ffmpeg-'));
+  if (file) return join(cache, newest, file);
   throw new Error(
     'no FFmpeg beside Playwright’s browsers: run `npx playwright install ffmpeg` in ui/',
   );
@@ -655,9 +674,10 @@ export async function record({
 }) {
   if (!(Number.isInteger(fps) && fps >= 1 && fps <= 60))
     throw new Error('--fps is a whole number, 1 to 60');
-  const unknown = framings.find((framing) => !Object.hasOwn(FRAMINGS, framing));
-  if (unknown !== undefined)
-    throw new Error(`--framing is one of ${Object.keys(FRAMINGS).join(', ')}`);
+  const known = framings.every((framing) => Object.hasOwn(FRAMINGS, framing));
+  if (!known || framings.length === 0 || new Set(framings).size < framings.length) {
+    throw new Error(`--framing is one of ${Object.keys(FRAMINGS).join(', ')}, each at most once`);
+  }
   const story = JSON.parse(readFileSync(join(from, 'story.json'), 'utf8'));
   const scenes = timeline(story);
   if (!statSync(binary, { throwIfNoEntry: false })?.isFile())
@@ -713,6 +733,7 @@ export async function record({
       reduced,
       sink,
     });
+    let error;
     try {
       cpSync(join(from, 'root'), root, { recursive: true });
       support.sync(root);
@@ -730,12 +751,14 @@ export async function record({
         probe(tool, join(out, video), FRAMINGS[framing].size, scenes.at(-1).end);
         made.push(video);
       }
-    } finally {
-      encode?.stop();
-      await one.close();
-      process.removeListener('exit', remove);
-      remove();
+    } catch (first) {
+      error = first;
     }
+    encode?.stop();
+    const unclosed = await one.close();
+    process.removeListener('exit', remove);
+    remove();
+    if (error ?? unclosed) throw error ?? unclosed;
   };
 
   try {
@@ -794,7 +817,12 @@ async function main() {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // An interrupted run ends through `exit`, which stops its servers and removes its roots.
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => process.exit(130));
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ]) {
+    process.once(signal, () => process.exit(code));
+  }
   main().catch((error) => {
     console.error(`record.mjs: ${error.message}`);
     process.exitCode = 1;

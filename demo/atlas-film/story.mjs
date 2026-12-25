@@ -2,21 +2,24 @@
 
 /** A caption stays at least this long for each of its characters: 17 a second is a common limit. */
 const CHARACTERS_A_SECOND = 17;
-const SCENES = ['overview', 'link', 'focus', 'evidence', 'return'];
+/** The scenes, each with the least seconds that what happens in it takes (`script` in record.mjs). */
+const SCENES = { overview: 1, link: 3, focus: 2.5, evidence: 5.5, return: 2.5 };
 
 export const LENGTH = { least: 15, most: 30 };
 
 /** The scenes with their start and end in seconds. Throws on a story that cannot be filmed. */
 export function timeline(story) {
   const ids = story.scenes.map((scene) => scene.id);
-  if (ids.join() !== SCENES.join()) {
-    throw new Error(`story.json: the scenes are ${SCENES.join(', ')}, in that order`);
+  const known = Object.keys(SCENES);
+  if (ids.join() !== known.join()) {
+    throw new Error(`story.json: the scenes are ${known.join(', ')}, in that order`);
   }
+  if (!ids.includes(story.poster)) throw new Error('story.json: the poster is the id of a scene');
   let at = 0;
   const scenes = story.scenes.map((scene) => {
     const { id, seconds, caption, shows } = scene;
-    if (!(typeof seconds === 'number' && seconds > 0 && Number.isFinite(seconds))) {
-      throw new Error(`story.json: ${id} needs its length in seconds`);
+    if (!(typeof seconds === 'number' && seconds >= SCENES[id])) {
+      throw new Error(`story.json: ${id} needs its length in seconds, ${SCENES[id]} or more`);
     }
     for (const [name, text] of Object.entries({ caption, shows })) {
       if (typeof text !== 'string' || text.trim() === '' || /[\r\n]|-->/.test(text)) {
