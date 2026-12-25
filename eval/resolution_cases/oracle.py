@@ -44,7 +44,7 @@ STAMP = re.compile(r"\(by:([a-z0-9-]+) (%s)\)" % DAY)
 FROM = re.compile(r"@effective:(%s) " % DAY)
 RANGE = re.compile(r"@effective\[(%s),(%s)\) " % (DAY, DAY))
 SAID = re.compile(r"\((%s)\)$" % DAY)
-SOURCE = re.compile(r"src:\[\[([^\]]+)\]\](?: @(\S+))?")
+SOURCE = re.compile(r"src:\[\[([^\]]+)\]\](?: @(m\d+)| (p\.\d+))?")
 UNSOURCED = re.compile(r"\(unsourced - owner fiat, ([^)]+)\)")
 POINTER = re.compile(r"\[\[([^\]#]+)#\^([0-9a-f]{12})\]\]")
 
@@ -122,9 +122,9 @@ class Record:
         by_title = {title: place for place, title in self.titles.items() if place[0] == vault}
         points_at = ["%s:%s#^%s" % (*by_title[title], i) for title, i in POINTER.findall(row)]
         sources = []
-        for target, where in SOURCE.findall(row):
+        for target, message, page in SOURCE.findall(row):
             place = by_title.get(target)
-            sources.append({"target": target, "at": where or None, "resolved": place is not None,
+            sources.append({"target": target, "at": message or page or None, "resolved": place is not None,
                             "file": place and {"vault": place[0], "note": place[1], "checksum": self.files[place]}})
         unsourced = UNSOURCED.search(row)
         return {"id": "%s:%s#^%s" % (vault, note, digest(row[2:].encode())[:12]), "vault": vault, "note": note,
