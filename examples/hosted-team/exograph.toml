@@ -1,0 +1,35 @@
+# One shared engineering vault for a person and three agents. bootstrap.py copies this file
+# into a new root. Change the names here first: a root that exists is never rewritten.
+schema = 2
+organisation = "acme"
+
+# A person signs in as themselves. Being in the team opens its vault, team/engineering.
+[people.dana]
+teams = ["engineering"]
+
+# Each agent is an identity of its own, with its own credential, so that every line says
+# which of them wrote it.
+#   owner    who answers for the agent. Here the team, so it stays when a person leaves.
+#   teams    the vaults it reaches when it works as itself. Owning it does not give it these.
+#   ceiling  the kinds of vault it may reach when it works for somebody. Without "person",
+#            it never reaches the private vault of the person it works for.
+[agents.builder-one]
+owner = "team:engineering"
+teams = ["engineering"]
+ceiling = ["org", "team"]
+
+[agents.builder-two]
+owner = "team:engineering"
+teams = ["engineering"]
+ceiling = ["org", "team"]
+
+[agents.reviewer]
+owner = "team:engineering"
+teams = ["engineering"]
+ceiling = ["org", "team"]
+
+# No repository is mirrored. Vaults do not protect code: every credential of this root reads
+# all of every repository listed here, with its history. List only public ones, each by name:
+#
+# [[repo]]
+# url = "https://github.com/BurntSushi/memchr.git"
