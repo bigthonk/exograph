@@ -192,17 +192,29 @@ test.describe('the panel of a note on the Atlas', () => {
             await expect(options(page, title)).toHaveCount(more.length + 2, SHOWN);
             const hint = beside(page, title).getByText('Select a line to see its evidence');
             await expect(hint).toBeVisible();
-            for (const words of [THURSDAY, FRIDAY]) {
-              const row = options(page, title).filter({ hasText: words });
-              await row.click();
-              await expect(row).toHaveAttribute('aria-selected', 'true');
+            const card = beside(page, title).getByRole('region', { name: 'Decision focus' });
+            const row = (words: string) => options(page, title).filter({ hasText: words });
+            const startsInSight = async (words: string) => {
+              await expect(row(words)).toHaveAttribute('aria-selected', 'true');
               await expect(hint).toHaveCount(0);
-              const card = beside(page, title).getByRole('region', { name: 'Decision focus' });
               await expect(card).toContainText(words);
               for (const when of [/^From \d{4}-/, /^Written \d{4}-/])
                 await expect.poll(() => inSight(card.getByText(when))).toBe(true);
               // The chips of the line chosen stay beside them, so it is plain whose they are.
-              await expect.poll(() => inSight(row.getByText('stated', { exact: true }))).toBe(true);
+              const chip = row(words).getByText('stated', { exact: true });
+              await expect.poll(() => inSight(chip)).toBe(true);
+            };
+            await row(FRIDAY).click();
+            await startsInSight(FRIDAY);
+            if (more.length === 0) {
+              // The other row, now that a line is selected.
+              await row(THURSDAY).click();
+              await startsInSight(THURSDAY);
+            } else {
+              // In the long note that row was far down until the list shrank. The page also
+              // opens at it.
+              await page.reload();
+              await startsInSight(FRIDAY);
             }
           });
     } finally {

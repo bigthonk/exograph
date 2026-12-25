@@ -123,7 +123,7 @@ function Fact({
   const day = asOf ?? undefined;
   const defect = defectReason(line);
   const count = replacedCount(line, lineDay ?? day, { raw, startOf });
-  const dated = Boolean(line.valid ?? line.written ?? line.date);
+  const dated = line.valid !== undefined || Boolean(line.written) || Boolean(line.date);
   return (
     <div className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
       {/* Before the sentence, which the list above the card already shows. */}
