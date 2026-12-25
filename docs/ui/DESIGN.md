@@ -738,6 +738,12 @@ order moves on at midnight. So the current sentence of a short note is in
 sight with nothing scrolled, on a laptop and on a phone. The Inspector keeps
 the order of the file.
 
+Choosing a line (issue 834) takes away the hint that asks for one, and puts a
+card for the line below the list. The card starts with what the list has not
+said: from when the line holds, when it was written and when it was observed.
+Where the panel is too low for the list and these dates, it scrolls until the
+dates are in sight.
+
 **Sources (N)**, a button above the map, opens a panel of the vault's
 sources, most cited first, each with the count of notes that cite it.
 Choosing one lists those notes and lights them on the map, joined to the

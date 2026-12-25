@@ -466,6 +466,62 @@ describe('a selected note beside the atlas', () => {
     expect(screen.queryByRole('region', { name: 'Decision focus' })).toBeNull();
   });
 
+  it('asks for a line only while none is selected, and then shows when it holds first', async () => {
+    const user = userEvent.setup();
+    // What the page is asked to bring into sight: the row, then the start of its card.
+    const shown: Element[] = [];
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+    ) {
+      shown.push(this);
+    });
+    try {
+      renderApp(
+        withTools(graphClient({ world })),
+        `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`,
+      );
+      const list = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
+      const hint = 'Select a line to see its evidence and what changed.';
+      expect(screen.getByText(hint)).toBeVisible();
+      expect(list).toHaveAccessibleDescription(hint);
+
+      for (const [key, words, dated] of [
+        ['{End}', /^The refund window is 30 days/, true],
+        // This line has no dates.
+        ['{ArrowUp}', /^Customers asked about it/, false],
+      ] as const) {
+        shown.length = 0;
+        list.focus();
+        await user.keyboard(key);
+        const focus = within(await screen.findByRole('region', { name: 'Decision focus' }));
+        expect(screen.queryByText(hint)).toBeNull();
+        expect(list).not.toHaveAttribute('aria-describedby');
+        // The list has said the sentence, so the card starts with what is new.
+        const sentence = must(focus.getAllByText(words)[0]);
+        const start = dated
+          ? must(focus.getAllByText(/^From /)[0]?.closest('p') ?? undefined)
+          : sentence;
+        if (dated) {
+          expect(start).toHaveTextContent(/^From .*Written .*Observed /);
+          expect(start.compareDocumentPosition(sentence)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        }
+        const panel = must(list.closest('aside') ?? undefined);
+        // Once each: Strict Mode runs the effect of a new card twice.
+        expect([...new Set(shown.filter((part) => panel.contains(part)))]).toEqual([
+          within(list).getByRole('option', { selected: true }),
+          start,
+        ]);
+      }
+      expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' });
+
+      await user.keyboard('{Escape}');
+      expect(screen.getByText(hint)).toBeVisible();
+      expect(list).toHaveAccessibleDescription(hint);
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
   it('lists its lines, its replacements both ways, and what a selected line’s author had read', async () => {
     const user = userEvent.setup();
     const client = withTools(graphClient({ world }));

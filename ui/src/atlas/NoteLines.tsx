@@ -163,7 +163,7 @@ export function LineList({
             role="listbox"
             tabIndex={0}
             aria-label={`Lines of ${title}`}
-            aria-describedby={`${base}-hint`}
+            aria-describedby={at < 0 ? `${base}-hint` : undefined}
             aria-activedescendant={at >= 0 ? optionId(at) : undefined}
             onKeyDown={onKeyDown}
             className={`flex flex-col gap-1 rounded-md focus-visible:outline-2 focus-visible:outline-focus ${selected ? 'max-h-28 overflow-y-auto' : ''}`}
@@ -215,9 +215,11 @@ export function LineList({
               );
             })}
           </div>
-          <p id={`${base}-hint`} className="mt-2 text-sm text-fg-muted">
-            Select a line to see its evidence and what changed.
-          </p>
+          {at < 0 ? (
+            <p id={`${base}-hint`} className="mt-2 text-sm text-fg-muted">
+              Select a line to see its evidence and what changed.
+            </p>
+          ) : null}
           {truncated ? (
             <p className="mt-2 text-sm text-fg-muted">
               The note is longer than one read: only its first lines are listed. The Inspector shows
