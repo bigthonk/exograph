@@ -1,8 +1,9 @@
 # Which decisions should somebody look at again?
 
-Noor is back at the print shop after a month. Eight of the notes' code pins have drifted. Which
-decisions can still lead somebody wrong, and which should she look at first? This client reads
-the notes she may read and gives her a queue of decisions, each with the reasons for its place.
+Noor is back at the print shop after a month. Eight of the notes' code pins now point at
+changed or missing code, or cannot be compared. Which decisions can still lead somebody wrong,
+and which should she look at first? This client reads the notes she may read and gives her a
+queue of decisions, each with the reasons for its place.
 
 ## Try it offline
 
@@ -110,6 +111,8 @@ python3 examples/memory-review/memory_review.py --root myroot --as person:alex
 - "Complete" speaks of the lines the caller may read. It does not say that there are vaults they
   may not.
 - With no date at all, a line counts as holding, and a replacement ends nothing. Both are then shown.
+- Code that moved or was renamed cannot be rechecked with an endorsement that pins its new place.
+  It is another place to this client. Write a replacement of the decision with the new pin.
 - An objection to or replacement of a line that is no `[decision]`, or one that points at no line
   at all, is only counted (`lines_that_name_no_decision`).
 - Where an unconfirmed line replaces only a change that is still to come, this shows both as

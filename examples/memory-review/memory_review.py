@@ -471,6 +471,12 @@ def about_decisions(claims, pointers):
     return out
 
 
+def names_decision(claim, group):
+    """True if a line that replaced this one, or replaced that one in turn, replaces a decision."""
+    later = {other.key for other in replacements_first({claim.key: claim})} - {claim.key}
+    return any(other.key in later for one in group if one.category == "decision" for other in one.replacements)
+
+
 def items_of(group, ties, claims, on):
     """The open item of one decision and the one to set aside, or None for either."""
     active = [claim for claim in group if claim.state == "active"]
@@ -479,8 +485,8 @@ def items_of(group, ties, claims, on):
         for found in findings_of(claim, rechecked_places(claim)):
             is_open = claim.state == "active" and "rechecked_by" not in found[2]
             if found[0] == "pointer_missing" and claim.state == "superseded":
-                # Its replacement says nothing of the line it meant, unless it leads to a decision.
-                is_open = bool(active) and all(other.category != "decision" for other in group)
+                # What replaced it says nothing of the line it meant, unless that names a decision.
+                is_open = bool(active) and not names_decision(claim, group)
             (now if is_open else past).append((claim, found))
     findings, work, history = listed(now), None, None
     if len(active) > 1:
@@ -511,7 +517,7 @@ def report(call, on, vault=None, limit=10, skip=0, budget=SCAN):
     for rows in ties.values():
         rows.sort(key=lambda tie: (tie[1], claims[tie[2]].order))
 
-    open_items, aside, clear = [], [], 0
+    open_items, aside, clear, lapsed = [], [], 0, 0
     joined = [(one, other) for key in decided for one, _, other in ties.get(key, [])]
     for group in groups_of(decided, joined):
         work, history = items_of(group, [tie for c in group for tie in ties.get(c.key, [])], claims, on)
@@ -519,6 +525,8 @@ def report(call, on, vault=None, limit=10, skip=0, budget=SCAN):
             open_items.append(work)
         elif any(claim.state == "active" for claim in group):
             clear += 1
+        else:
+            lapsed += 1
         if history:
             aside.append(history)
 
@@ -535,6 +543,7 @@ def report(call, on, vault=None, limit=10, skip=0, budget=SCAN):
     reasons = sorted(coverage.reasons)
     read = {"complete": not reasons, "reasons": reasons[:MORE_REASONS], "vaults": sorted(coverage.vaults),
             "lines": coverage.lines, "decisions_with_nothing_to_recheck": clear,
+            "decisions_with_nothing_in_effect": lapsed,
             "lines_that_name_no_decision": len(claims) - len(decided)}
     if len(reasons) > MORE_REASONS:
         read["reasons_omitted"] = len(reasons) - MORE_REASONS
@@ -569,7 +578,7 @@ def check_status(call, coverage):
     skipped = status["vault"]["skipped"]
     if any(skipped.values()):
         coverage.partial(f'the server left out {skipped["oversize"]} notes that are too large and '
-                         f'{skipped["unreadable"]} it could not read')
+                         f'{skipped["unreadable"]} it could not read, in one of the vaults this caller reads')
     if status["server"].get("config_error"):
         coverage.partial("the root's exograph.toml is not in force")
     for repo in status["repos"]:
@@ -579,6 +588,8 @@ def check_status(call, coverage):
 def where(loc):
     line = loc["line"] if "line" in loc else loc["lines"][0] if "lines" in loc else "?"
     also = "".join(f", {number}" for number in loc.get("also_at", []))
+    if loc.get("also_at_omitted"):
+        also += f' and {loc["also_at_omitted"]} more'
     return f'{loc["vault"]}/{loc["note"]}:{line}{also}' + (f' #^{loc["line_id"]}' if "line_id" in loc else "")
 
 
@@ -624,7 +635,7 @@ def show_findings(item):
             print("     rechecked by " + display(where(found["rechecked_by"])))
         if found["kind"] != "competing":
             print("     by: " + display("; ".join(map(where, found["lines"]))))
-        omitted(found, "lines")
+            omitted(found, "lines")
     omitted(item, "findings")
 
 
@@ -640,7 +651,8 @@ def show(out):
         if read.get("reasons_omitted"):
             print(f'  - … {read["reasons_omitted"]} more reasons')
     print(display(f'Read: {read["lines"]} lines in {", ".join(read["vaults"]) or "no vault"}. '
-                  f'{read["decisions_with_nothing_to_recheck"]} decisions had nothing to recheck.'))
+                  f'{read["decisions_with_nothing_to_recheck"]} decisions had nothing to recheck, and '
+                  f'{read["decisions_with_nothing_in_effect"]} have no statement in effect.'))
     print("A finding asks a person to look. It does not make a decision wrong, and nothing was written.")
     print("Order: " + " > ".join(out["order"]["kinds"]) + ". Then vault, note and line.")
     for item in queue["items"]:
@@ -700,7 +712,8 @@ def main():
     parser.add_argument("--limit", type=number(1, 50), default=10, help="decisions shown (1 to 50)")
     parser.add_argument("--skip", type=number(0, 999999999), default=0, help="decisions to pass over")
     parser.add_argument("--scan", type=number(1, 20000), default=SCAN,
-                        help=f"lines read of each kind (default {SCAN})")
+                        help="lines read of the endorsements, of the replacements and objections, and of the "
+                             f"decisions (each 1 to 20000, default {SCAN})")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     who = ["--as", args.identity] + [part for one in args.behind for part in ("--for", one)]

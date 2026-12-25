@@ -270,7 +270,7 @@ class ShopTest(unittest.TestCase):
         rows = [row for group in json.loads(done.stdout)["groups"].values() for row in group]
         found = {row["decision"]["line_id"] for row in rows}
         self.assertFalse(found & {name[-12:] for name in (HOLD, CHAT, FEE)})
-        self.assertIn(EXPORT[-12:], found)   # replaced twice over
+        self.assertLessEqual({EXPORT[-12:], "0761cd9732e3"}, found)   # both were replaced
         self.assertFalse(found & {"032c21a16d5f", "90718e1b3cb0"})   # and what replaced it is not there
 
     def test_replay(self):
@@ -403,6 +403,9 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.queue(), [(["B"], ["no_evidence"])])
         aside = {self.names(item["statements"])[0]: item["statements"][0]["state"]
                  for item in self.out["set_aside"]["items"]}
+        self.assertEqual((self.out["coverage"]["decisions_with_nothing_to_recheck"],
+                          self.out["coverage"]["decisions_with_nothing_in_effect"]), (1, 4))
+        self.assertIn("1 decisions had nothing to recheck, and 4 have no statement in effect", text_of(self.out))
         self.assertEqual(aside, {"A": "ended", "E": "ended", "F": "ended", "H": "ended"})
 
     def test_an_objection_that_is_over(self):
@@ -460,6 +463,12 @@ class RulesTest(unittest.TestCase):
         self.line("D", "supersedes", start="2026-09-04", to="CA")
         self.write()
         self.assertEqual(self.queue(), [])
+        # A decision that only the replaced line named does not answer for the missing one.
+        self.line("E", "decision", note="other")
+        self.line("F", "supersedes", start="2026-09-02", to=["E", "another line that was mended"], note="other")
+        self.line("G", "supersedes", start="2026-09-03", to="F", note="other")
+        self.write()
+        self.assertEqual(self.queue(), [(["G"], ["pointer_missing"])])
 
     def test_lines_about_something_else(self):
         self.line("A", "fact", evidence="")
@@ -477,6 +486,13 @@ class RulesTest(unittest.TestCase):
         item, = self.out["open"]["items"]
         found, = item["findings"]
         self.assertEqual((found["cited"], len(found["lines"]), found["lines"][0]["also_at"]), ("Lost", 1, [7]))
+
+    def test_a_line_written_many_times(self):
+        self.line("A", "decision", evidence="")
+        self.notes["plan"] *= 14
+        self.write()
+        self.queue()
+        self.assertIn(" and 3 more #^", text_of(self.out))
 
     def test_the_same_line_in_two_notes(self):
         """Only the note that the objection names is in dispute."""
@@ -527,6 +543,7 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.names([tie["line"] for tie in ties[:2]]), ["R11", "S"])
         self.assertEqual((len(item["statements"][0]["text"]), item["statements"][0]["text_cut"]), (400, True))
         self.assertIn("3 more statements not shown", text_of(self.out))
+        self.assertNotIn("more lines not shown", text_of(self.out))
         self.line("C", "decision", evidence=f"src:[[{'x' * 5000}]]", note="other")
         self.write()
         self.queue()
