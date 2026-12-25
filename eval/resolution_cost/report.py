@@ -26,6 +26,11 @@ def saving(case, base, other):
     return rows[base]["model"]["bytes"]["final_context"] - rows[other]["model"]["bytes"]["final_context"]
 
 
+def shortest_raw(case):
+    return min((LINES, NOTES), key=lambda route: next(
+        r["model"]["bytes"]["final_context"] for r in case["routes"] if r["route"] == route))
+
+
 def avoidable(case):
     """What could be left out with the same verified answer, largest first."""
     if any(step["wrong"] != [] for step in case["projection"]):
@@ -81,7 +86,7 @@ def summary(result):
 def render(result):
     cases, binary = result["cases"], result["binary"]
     for case in cases:   # nothing is printed of a report with an answer that was not verified
-        saving(case, NOTES, SHORT), saving(case, FULL, SHORT), avoidable(case)
+        saving(case, LINES, NOTES), saving(case, NOTES, SHORT), saving(case, FULL, SHORT), avoidable(case)
     names = list(dict.fromkeys(name for case in cases for name in case["answer_fields"]))
     long = [case for case in cases if case["revisions"] == max(c["revisions"] for c in cases)]
     longest = long[0]
@@ -111,7 +116,7 @@ def render(result):
               [[label(c), *("%s (%s)" % (number(saving(c, base, SHORT)), percent(
                   saving(c, base, SHORT), next(b["final_context"] for d, r, b in each_route(result)
                                                if d is c and r["route"] == base)))
-                            for base in (NOTES, FULL))] for c in cases]),
+                            for base in (shortest_raw(c), FULL))] for c in cases]),
         "## What the server does for it",
         "Not in the model's context on the last two routes.",
         table(["History", "Route", "`search`", "`read`", "`links`", "Calls", "Bytes returned"],
@@ -141,8 +146,9 @@ def render(result):
                for c in cases for s in c["shortcuts"]]),
         "## Timing",
         "Milliseconds, median (fastest to slowest) of %d runs one after another on a shared %s machine with %s "
-        "CPUs, Python %s. The total runs from starting the server to the answer. No model is in it, nor "
-        "the 7 seconds that the client waits by default between its two passes (`--settle 0`)." % (
+        "CPUs, Python %s. The total of a raw route runs from starting the server to its last answer. That of "
+        "the other two is the whole command, with starting Python and the pipe. No model is in it, nor the "
+        "7 seconds that the client waits by default between its two passes (`--settle 0`)." % (
             timing["samples"], timing["system"], timing["cpus"], timing["python"]),
         table(["History", "Route", "Total", "In tool calls"],
               [["%s, %d" % (t["shape"], t["revisions"]), t["route"], span(t["total"]), span(t["in_tool_calls"])]

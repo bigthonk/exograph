@@ -98,9 +98,10 @@ class History:
         name = "vaults/%s/%s" % (vault, path)
         self.files[name] += quote + "\n"
         return {"vault": vault, "note": path, "line": self.files[name].count("\n"), "quote": quote,
-                "line_id": sha(quote[2:].encode())[:12], "actor": "agent:" + agent,
+                "line_id": sha(quote[2:].encode())[:12], "provenance": provenance, "from": day,
+                "actor": "agent:" + agent, "chain": ["person:" + OWNERS[agent], "agent:" + agent],
                 "title": self.files[name].split("\n")[1].removeprefix("title: "),
-                "source": "%s:%s" % (vault, LOG), "at": "m%d" % self.messages}
+                "sources": ["Retention log, m%d, %s:%s" % (self.messages, vault, LOG)], "has_source": True}
 
     def write(self, root):
         for name, text in self.files.items():
@@ -109,11 +110,10 @@ class History:
             path.write_bytes(text.encode())
 
     def cited(self, line):
-        """What a reader must be able to say of a line: where it is, its exact text, who wrote
-        it, and the vault, file and message it rests on."""
+        """What a reader must be able to say of a line: where it is, its exact text, whether it was
+        stated, from when, by whom and on whose behalf, and each source with its message and file."""
         checksum = "sha256:" + sha(self.files["vaults/%s/%s" % (line["vault"], line["note"])].encode())
-        return {**{k: line[k] for k in ("vault", "note", "line", "line_id", "quote", "actor", "source", "at")},
-                "checksum": checksum}
+        return {**{k: v for k, v in line.items() if k != "title"}, "checksum": checksum}
 
 
 def build(shape, revisions):
@@ -139,7 +139,7 @@ def build(shape, revisions):
         day = (datetime.date(2026, 1, 5) + datetime.timedelta(days=3 * i)).isoformat()
         last = h.line("scout", NOTE, "supersedes" if last else "decision",
                       WORDINGS[wording(i)] % (30 + i), day, about=last)
-    key = {"state": "current", "reason": None, "holds": [last], "replaced": [], "unconfirmed": []}
+    key = {"on": DAY, "state": "current", "reason": None, "holds": [last], "replaced": [], "unconfirmed": []}
     if shape == "disputed":
         key.update(state="disputed", reason="contradiction", holds=[last, h.line(
             "wren", AUDIT, "contradiction", "The auditors were promised 400 days.", "2026-12-01", about=last)])

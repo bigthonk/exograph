@@ -2,7 +2,7 @@
 """How much context does it take to find out what holds after 1, 10 and 100 corrections?
 
     python3 eval/resolution_cost/run.py --binary rattle/rust/target/release/exograph
-        [--revision <commit it was built from>] [--samples 5] [--jobs 4] [--out results.json]
+        [--revision <commit it was built from>] [--samples 3] [--jobs 4] [--out results.json]
 
 For each history of histories.py it answers one question by each route of routes.py, over MCP
 stdio with a real binary. judge.py then works the answer out from what the model was given and
@@ -34,9 +34,7 @@ import report
 import routes
 from routes import Failed, compact, sha256, size
 
-REPO = routes.HERE.parents[1]
 CASES = [(shape, revisions) for shape in histories.SHAPES for revisions in histories.REVISIONS]
-READABLE = {"org", "person/dee", "agent/relay"}   # what the reader may read: the shared vault and its own two, which are empty
 STRANGER = ["--as", "agent:carol-bot", "--for", "person:carol"]
 
 
@@ -106,25 +104,15 @@ def fields(answer):
     return {**out, "(framing)": total - sum(out.values())}
 
 
-def only_readable(calls):
-    """No answer may show or name anything of a vault that the reader may not read."""
-    for call in calls:
-        body = json.loads(call["text"])
-        vaults = {loc["vault"] for loc in routes.mcp.note_locs(body)} | set(body.get("vaults", []))
-        if not vaults <= READABLE or histories.SECRET in call["text"]:
-            raise Failed("%s %s: the reader was shown something of a private vault: %s" % (
-                call["tool"], compact(call["arguments"]), sorted(vaults - READABLE) or histories.SECRET))
-
-
 def measure(binary, root, route):
     """One route in a session of its own: what the model sees, and what the server did for it."""
     with routes.Session(binary, root) as session:
         definitions = session.definitions()
         sent, given = routes.take(session, route)
-    only_readable(session.calls)
     model = {"definitions": size(definitions), "calls": sum(map(size, sent)), "results": sum(map(size, given))}
     row = {"route": route,
            "model": {"tool_calls": len(sent), "bytes": {**model, "final_context": sum(model.values())},
+                     "definitions_sha256": sha256(definitions),
                      "results_sha256": sha256(given)},
            "backend": {"calls": len(session.calls), "bytes": sum(size(c["text"]) for c in session.calls),
                        "by_tool": by_tool(session.calls),
@@ -135,38 +123,36 @@ def measure(binary, root, route):
     return row, given
 
 
-def as_printed(binary, root, command):
-    """What the command that the model is charged for prints, run as it stands from the repository."""
-    done = subprocess.run(["sh", "-c", command], cwd=REPO, capture_output=True, timeout=120,
-                          env={**os.environ, "EXOGRAPH": str(binary), "ROOT": str(root)})
-    if done.returncode != 0:
-        raise Failed("%s: %s" % (command, done.stderr.decode()[-500:]))
-    return done.stdout.decode()
-
-
-def steps(key, full):
-    """The current-answer JSON after each step of the projection, each checked against the key."""
+def steps(key, full, short):
+    """The current-answer JSON after each step of the projection, each checked against the key.
+    The last must be what the compact route gave, or the bytes of the steps would not be its."""
     out, before = [], size(full)
     for name, answer in project.staged(json.loads(full)):
         text = project.dumps(answer) + "\n"
         out.append({"removes": name, "bytes": before - size(text), "leaves": size(text),
                     "wrong": judge.differences(key, judge.from_answer(text))})
         before = size(text)
+    if text != short:
+        raise Failed("the steps of the projection do not lead to what it gives")
     return out
 
 
 def shortcuts(binary, root, key, shape):
+    """What each shortcut gives. On a settled history it must be right, or it would tempt no one. Of
+    a dispute it must leave something out and give one side alone, itself cited without a fault:
+    that is the answer that the check against the key is there to refuse."""
     out = []
+    one_side = {**key, "state": "current", "reason": None, "holds": key["holds"][:1]}
     for name, (shortcut, raw) in routes.SHORTCUTS.items():
         with routes.Session(binary, root) as session:
-            given = shortcut(session)
+            given, left_out = shortcut(session)
         got = raw_finding(given) if raw else judge.from_answer(given[0], claims_only=True)
         wrong = judge.differences(key, got)
-        # On a settled history it must look right, or it would not tempt anyone; in a dispute it
-        # must give the one answer that the checks are there to refuse.
-        if shape == "settled" and wrong or shape == "disputed" and not (wrong and got["state"] == "current"):
+        if shape == "settled" and wrong or shape == "disputed" and not (
+                wrong and left_out and not judge.differences(one_side, got)):
             raise Failed("the shortcut %r no longer shows what it is for: %s" % (name, wrong or got["state"]))
-        out.append({"shortcut": name, "result_bytes": sum(map(size, given)), "state": got["state"], "wrong": wrong})
+        out.append({"shortcut": name, "result_bytes": sum(map(size, given)), "left_out": left_out,
+                    "state": got["state"], "wrong": wrong})
     return out
 
 
@@ -187,11 +173,11 @@ def verify(binary, shape, revisions):
             rows.append(row)
             texts[route] = given
         for route, (command, _) in routes.LOCAL.items():
-            if as_printed(binary, root, command) != texts[route][0]:
+            if routes.as_printed(binary, root, command) != texts[route][0]:
                 raise Failed("%s: the command prints another answer than the one counted" % route)
         full = texts["current-answer JSON"][0]
         case = {"shape": shape, "revisions": revisions, "state": key["state"],
-                "files_sha256": files_sha256(history.files), "routes": rows, "projection": steps(key, full),
+                "files_sha256": files_sha256(history.files), "routes": rows, "projection": steps(key, full, texts["compact projection"][0]),
                 "answer_fields": fields(json.loads(full)), "shortcuts": shortcuts(binary, root, key, shape)}
         shutil.rmtree(root / "index")
         sync(binary, root)
@@ -220,8 +206,7 @@ def time_all(binary, work, samples, cases):
     taken = {}
     for _ in range(samples):
         for case, root in roots.items():
-            for route in routes.ROUTES:
-                *times, given = routes.timed(binary, root, route)
+            for route, *times, given in routes.timed(binary, root):
                 if sha256(given) != checked[(*case, route)]:
                     raise Failed("%s, %d, %s: a timed run gave another answer than the checked one" % (*case, route))
                 taken.setdefault((*case, route), []).append(times)
@@ -260,7 +245,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--binary", type=Path, required=True, help="the Cargo build to measure")
     parser.add_argument("--revision", help="the commit it was built from, copied into the report and not checked")
-    parser.add_argument("--samples", type=int, default=5, help="timed runs of each route; default %(default)s")
+    parser.add_argument("--samples", type=int, default=3, help="timed runs of each route; default %(default)s")
     parser.add_argument("--jobs", type=int, default=4, help="cases checked at once; timing is always one at a time")
     parser.add_argument("--out", type=Path, help="write the report here as JSON")
     args = parser.parse_args()

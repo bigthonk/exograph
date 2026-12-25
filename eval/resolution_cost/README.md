@@ -41,7 +41,8 @@ Every route gave the same state and the same citations.
 - **A short form of it stays the same size** from 1 to 100 corrections. Only the leads of an
   unconfirmed history add to it.
 - **That moves work, it does not remove it.** For 100 corrections the client makes about 450 calls and the
-  server returns 1.1 MB, for a result of less than 3 kB. The shortest raw route needs 7 to 9 calls.
+  server returns 1.1 MB, for a result of less than 3 kB. The shortest raw route needs 7 to 9 calls. The command
+  takes about 0.8 seconds, and that route 0.07.
 
 The largest costs that can go with the same verified answer, for 100 corrections:
 
@@ -86,6 +87,8 @@ a private vault with another answer that this reader may not see.
 | current-answer JSON | Runs [current_answer.py](../../examples/current-answer/README.md) with `--json` |
 | compact projection | Pipes that into `project.py` |
 
+Whole notes give the writer of a line but not on whose behalf it was written. The other three give both.
+
 The raw routes are fixed rules, not a model's choices. They ask for the links of the last lines
 only, so they would miss an objection to an earlier line that nobody settled. The client asks for those too.
 
@@ -94,8 +97,9 @@ only, so they would miss an objection to an earlier line that nobody settled. Th
 `project.py` works on the finished JSON. It never shortens a list: a line is shown, or counted under `omitted`.
 
 - Left out: settled earlier lines; leads, unless the state is `unknown`; indentation; empty fields;
-  what the id or the line's own text already says; and the checksums of the source files and of the
-  leads, which nothing else in the short form says.
+  and what the id or the line's own text already says. Nothing else in the short form says these, which go
+  too: the checksums of the source files and of the leads, which line replaced an earlier one, and the
+  exact text of a copy that differs only in the space at its end.
 - Always kept: the state, its reason and the day; every line that holds, is unconfirmed, undated or
   still to come; an earlier line that only an unconfirmed one replaced, or that a shown line contradicts;
   the last lines when nothing holds; and for each its text, place, checksum, writer and on whose behalf, dates and
@@ -117,8 +121,10 @@ disputed one both give a single answer, with a good citation. The check against 
   same JSON again as `structuredContent`; that copy is not counted.
 - **Final context**: the sum of these three.
 - **Server work**: every call that reached the server and the bytes it returned, whoever made the call.
-- **Time**: from starting the server to the answer, and the part of it inside tool calls. Routes are timed one at
-  a time. The client is asked without its 7 seconds between two passes (`--settle 0`), which are its default.
+- **Time**: for a raw route, from starting the server to its last answer. For the other two, the whole
+  command as printed in `results.json`, with starting Python and the pipe. The part inside tool
+  calls is given too. These two make the same calls, so that is measured once for both, in a run of its own. Routes are timed one at a time. The client is asked without
+  its 7 seconds between two passes (`--settle 0`), which are its default.
 
 Not counted: the definition of the shell tool that runs the command, the question, a client's own
 prompt, JSON-RPC framing, and what the model writes. A client that sends its context again on every
@@ -128,17 +134,18 @@ turn pays for earlier results each time, so many calls cost more there than thes
 
 `run.py` removes the file named by `--out` first. It exits 1 and writes no report when
 
-- [judge.py](judge.py), which sees only what the model was given, finds another state or reason than the key, takes a
-  line that somebody only inferred for one that was stated, misses the exact place, id, checksum, text, writer,
-  source file or message of a line, or finds that two answers do not fit together;
+- [judge.py](judge.py), which sees only what the model was given, finds another day, state or reason than the key,
+  takes a line that somebody only inferred for one that was stated, misses or mistakes the place, id, checksum, text,
+  date, writer or any source of a line, or finds that two answers do not fit together;
 - a step of the projection loses any of that;
-- the index is deleted and rebuilt, and any request or answer of the server differs in a byte;
+- the index is deleted and rebuilt, and the tool definitions, a call or an answer to one differs in a byte;
 - a timed run gives the model anything else than the checked one;
 - the command prints anything else than what was counted;
 - the tool list or an answer is not what the contract says;
 - an answer names or shows anything of the private vault, or its own reader cannot find the line in it;
-- a file of the root was changed;
-- a shortcut no longer looks right on a settled history, or no longer hides the dispute.
+- the config or a file in the vaults was changed, added or removed;
+- a shortcut no longer looks right on a settled history, or no longer gives one side of the dispute with a faultless
+  citation.
 
 `report.py` refuses to compare routes whose answers were not verified. `--revision` is copied into the
 report and not checked: the binary does not know its commit.

@@ -37,6 +37,8 @@ class StandIn(routes.Session):
 
     def __init__(self, history, forget=None):
         self.calls, self.lines, self.text = [], [], {}
+        chains = {name.rsplit("/", 1)[-1].removesuffix(".md"): re.search("chain: (.*)", text)[1].split(" > ")
+                  for name, text in history.files.items() if "/authors/" in name}
         for name, text in history.files.items():
             vault, _, note = name.removeprefix("vaults/").partition("/")
             if vault != "org" or note.startswith("."):
@@ -47,6 +49,13 @@ class StandIn(routes.Session):
                     self.lines.append({"row": row, "loc": {
                         "vault": "org", "note": note, "checksum": self.checksum(note), "lines": [number, number],
                         "line_id": hashlib.sha256(row[2:].encode()).hexdigest()[:12]}})
+                    said = judge.said(row)
+                    self.lines[-1]["line"] = {
+                        "loc": self.lines[-1]["loc"], "category": said["category"], "provenance": said["provenance"],
+                        "author": {"id": said["author"], "actor": said["actor"], "chain": chains[said["author"]]},
+                        "written": said["written"], "valid": {"from": said["from"]},
+                        "sources": [{"target": t, "at": at, "resolved": True} for t, at in said["sources"]],
+                        "pointers": [{"line_id": x, "resolved": True} for x in said["pointers"]]}
         self.edges = [
             {"kind": "relation", "name": name, "from": x["loc"], "to": y["loc"], "depth": 1, "by": self.by(x)}
             for x in self.lines for y in self.lines for name in [POINTS.get(x["row"][3:].split("]")[0])]
@@ -65,6 +74,9 @@ class StandIn(routes.Session):
     def newer(self, loc):
         return [e["from"] for e in self.edges if e["name"] == "supersedes" and e["to"] == loc]
 
+    def detailed(self, x):
+        return {**x["line"], **({"superseded_by": self.newer(x["loc"])} if self.newer(x["loc"]) else {})}
+
     def call(self, tool, args):
         body = getattr(self, "do_" + tool)(**args)
         self.calls.append({"tool": tool, "arguments": args, "text": routes.compact(body)})
@@ -81,7 +93,7 @@ class StandIn(routes.Session):
         for x in self.lines:
             if any(word in x["row"].lower() for word in query.split()) and not (as_of and self.newer(x["loc"])):
                 newer = {"superseded_by": self.newer(x["loc"])} if self.newer(x["loc"]) else {}
-                more = {"text": [x["row"]], "line": {"loc": x["loc"]}} if verbosity == "detailed" else {}
+                more = {"text": [x["row"]], "line": self.detailed(x)} if verbosity == "detailed" else {}
                 hits.append({"loc": x["loc"], "scope": "notes", **newer, **more})
         return self.page("hits", hits, limit, cursor)
 
@@ -96,8 +108,7 @@ class StandIn(routes.Session):
         if end < last:
             out["next"] = [end + 1, last]
         if verbosity == "detailed":
-            out["lines"] = [{"loc": x["loc"], "provenance": re.search("#(stated|inferred)", x["row"])[1],
-                             **({"superseded_by": self.newer(x["loc"])} if self.newer(x["loc"]) else {})} for x in here]
+            out["lines"] = [self.detailed(x) for x in here]
         return out
 
     def do_links(self, vault, note, line_id, kind, limit=20, cursor=None):
@@ -111,15 +122,17 @@ def raw_finding(session, route, **how):
 
 def receipt(line, **more):
     """A cited line of the key as the client gives it."""
-    return {"id": "%(vault)s:%(note)s#^%(line_id)s" % line, "line": line["line"], "checksum": line["checksum"],
-            "quote": line["quote"], "by": {"actor": line["actor"], "kind": "ai"},
-            "sources": [{"target": "Retention log", "at": line["at"],
-                         "file": {"vault": "org", "note": histories.LOG, "checksum": "sha256:0"}}], **more}
+    target, at, _ = line["sources"][0].split(", ")
+    return {"id": "%(vault)s:%(note)s#^%(line_id)s" % line, **{k: line[k] for k in (
+        "line", "checksum", "quote", "provenance", "from", "has_source")},
+        "by": {"actor": line["actor"], "kind": "ai", "chain": line["chain"]},
+        "sources": [{"target": target, "at": at, "resolved": True,
+                     "file": {"vault": "org", "note": histories.LOG, "checksum": "sha256:0"}}], **more}
 
 
 def answer_of(key):
     """What the client should print of a key, as far as the judge reads it."""
-    return {"state": key["state"], "reason": key["reason"], "current": [receipt(x) for x in key["holds"]],
+    return {"on": key["on"], "state": key["state"], "reason": key["reason"], "current": [receipt(x) for x in key["holds"]],
             "unconfirmed": [receipt(x) for x in key["unconfirmed"]],
             "previous": [receipt(x, ended={"how": "unconfirmed replacement"}) for x in key["replaced"]]}
 
@@ -152,8 +165,9 @@ class Histories(unittest.TestCase):
                 text = history.files["vaults/%(vault)s/%(note)s" % x]
                 self.assertEqual(text.split("\n")[x["line"] - 1], x["quote"])
                 self.assertEqual(x["checksum"], "sha256:" + hashlib.sha256(text.encode()).hexdigest())
-                message = next(row for row in history.files["vaults/" + x["source"].replace(":", "/")].split("\n")
-                               if row.startswith(x["at"] + " "))
+                _, at, source = x["sources"][0].split(", ")
+                message = next(row for row in history.files["vaults/" + source.replace(":", "/")].split("\n")
+                               if row.startswith(at + " "))
                 self.assertIn(message.split(" ", 1)[1], x["quote"])
 
     def test_the_private_word_is_only_in_the_private_vault(self):
@@ -192,7 +206,7 @@ class Raw(unittest.TestCase):
         history, key = histories.build("disputed", 1)
         end = key["holds"][0]["line_id"]
         for tool, old, new in (("read", key["holds"][0]["checksum"], "sha256:" + "0" * 64), ("links", end, "0" * 12),
-                               ("read", "@%s " % key["holds"][0]["at"], "@m1 "), ("links", "agent:scout", "agent:wren")):
+                               ("read", "@m61 ", "@m1 "), ("links", "agent:scout", "agent:wren")):
             for name, route in routes.RAW.items():
                 _, texts = routes.raw(StandIn(history), route)
                 self.assertEqual(judge.differences(key, run.raw_finding(texts)), [])
@@ -202,6 +216,55 @@ class Raw(unittest.TestCase):
                 with self.subTest(route=name, old=old):
                     self.assertTrue(judge.differences(key, run.raw_finding(texts)))
 
+    def test_a_detailed_answer_or_a_link_that_says_otherwise_is_refused(self):
+        history, key = histories.build("disputed", 1)
+        _, texts = routes.raw(StandIn(history), routes.follow_lines)
+
+        def tampered(change, field):
+            at = max(i for i, text in enumerate(texts) if field in json.loads(text))
+            body = json.loads(texts[at])
+            change(body)
+            return texts[:at] + [routes.compact(body)] + texts[at + 1:]
+        line = lambda **more: (lambda body: body["lines"][0].update(more), "lines")  # noqa: E731
+        other = {"vault": "org", "note": histories.NOTE, "checksum": key["holds"][0]["checksum"], "lines": [15, 15],
+                 "line_id": "0" * 12}
+        for change in (line(provenance="inferred"), line(sources=[{"target": "Retention log", "at": "m1", "resolved": True}]),
+                       line(author={"id": "00000000", "actor": "agent:wren", "chain": ["person:ben", "agent:wren"]}),
+                       line(written="2026-01-01"), line(valid={"from": "2026-01-01"}), line(pointers=[]),
+                       line(superseded_by=[other])):
+            self.assertTrue(judge.differences(key, run.raw_finding(tampered(*change))))
+        self.assertEqual(judge.differences(key, run.raw_finding(tampered(lambda body: None, "lines"))), [])
+        for new in ("0" * 12, None):
+            edited = list(texts)
+            for i, text in enumerate(edited):
+                body = json.loads(text)
+                for edge in body.get("edges", []):
+                    if edge["name"] == "supersedes":
+                        edge["to"].update({"line_id": new} if new else {"lines": [8, 8]})
+                edited[i] = routes.compact(body)
+            self.assertNotEqual(edited, texts)
+            self.assertTrue(judge.differences(key, run.raw_finding(edited)))
+
+    def test_every_session_of_the_reader_is_searched_for_private_places(self):
+        calls = [{"tool": "links", "arguments": {}, "text": '{"edges":[],"more":false,"vaults":["person/carol"]}'}]
+        server = mock.Mock(violations=[], close=lambda: 0)
+        for caller, refused in ((histories.READER, True), (run.STRANGER, False)):
+            session = object.__new__(routes.Session)
+            session.server, session.calls, session.caller = server, calls, caller
+            if refused:
+                self.assertRaises(routes.Failed, session.__exit__, None)
+            else:
+                session.__exit__(None)
+
+    def test_the_steps_of_the_projection_lead_to_what_the_route_gives(self):
+        key = histories.build("settled", 1)[1]
+        full = {**answer_of(key), "undated": [], "upcoming": [], "leads": []}
+        for x in full["current"]:
+            x.update(to=None, anchors=[], contradicts=[], endorsed_by=[], copies=[])
+        short = project.dumps(project.project(full)) + "\n"
+        self.assertEqual([x["wrong"] for x in run.steps(key, json.dumps(full), short)], [[]] * 4)
+        self.assertRaises(routes.Failed, run.steps, key, json.dumps(full), short + " ")
+
     def test_nothing_of_another_vault_may_be_named(self):
         good = {"hits": [], "more": False, "vaults": ["org"]}
         hit = {"loc": {"vault": "person/carol", "note": "exports.md", "checksum": "sha256:0"}}
@@ -210,16 +273,16 @@ class Raw(unittest.TestCase):
             calls = [{"tool": "search", "arguments": {}, "text": routes.compact(body)}]
             with self.subTest(body=body):
                 if refused:
-                    self.assertRaises(routes.Failed, run.only_readable, calls)
+                    self.assertRaises(routes.Failed, routes.only_readable, calls)
                 else:
-                    run.only_readable(calls)
+                    routes.only_readable(calls)
 
     def test_a_timed_run_with_another_answer_does_not_count(self):
         cases = [{"shape": "settled", "revisions": 1, "routes": [
             {"route": route, "model": {"results_sha256": routes.sha256(["right"])}} for route in routes.ROUTES]}]
         for given, counts in (["right"], True), (["wrong"], False):
             with mock.patch.object(run, "CASES", [("settled", 1)]), mock.patch.object(run, "sync"), \
-                    mock.patch.object(routes, "timed", return_value=(2, 1, given)), tempfile.TemporaryDirectory() as work:
+                    mock.patch.object(routes, "timed", return_value=[(x, 2, 1, given) for x in routes.ROUTES]), tempfile.TemporaryDirectory() as work:
                 if counts:
                     self.assertEqual(len(run.time_all(None, Path(work), 1, cases)["rows"]), len(routes.ROUTES))
                 else:
@@ -240,11 +303,17 @@ class Answers(unittest.TestCase):
             good = answer_of(key)
             self.assertEqual(judged(key, good), [])
             self.assertTrue(judged(key, {**good, "reason": "no_evidence"}))
+            self.assertTrue(judged(key, {**good, "on": "2026-01-01"}))
             self.assertTrue(judged(key, {k: v for k, v in good.items() if k != "state"}))
             name = "previous" if shape == "unconfirmed" else "current"
             private = {"vault": "person/carol", "note": histories.LOG, "checksum": "sha256:0"}
             for change in (dict(id="org:x.md#^000000000000"), dict(line=1), dict(checksum="sha256:0"), dict(quote="- [x]"),
-                           dict(by={"actor": "agent:x"}), dict(sources=[{"target": "Retention log", "at": "m0"}]),
+                           dict(by={**good[name][0]["by"], "actor": "agent:x"}),
+                           dict(by={**good[name][0]["by"], "chain": ["person:carol", "agent:scout"]}),
+                           dict(by={"actor": good[name][0]["by"]["actor"]}), dict(provenance="hunch"),
+                           {"from": "2026-01-01"}, dict(has_source=False), dict(sources=[]),
+                           dict(sources=good[name][0]["sources"] + [{"target": "Retention log", "at": "m1"}]),
+                           dict(sources=[{"target": "Retention log", "at": "m0"}]),
                            dict(sources=[{**good[name][0]["sources"][0], "file": private}]),
                            dict(sources=[{**good[name][0]["sources"][0], "file": "person/carol:" + histories.LOG}])):
                 bad = copy.deepcopy(good)
@@ -260,10 +329,15 @@ class Answers(unittest.TestCase):
         merged = {**good, "previous": [], "unconfirmed": good["unconfirmed"] + good["previous"]}
         self.assertTrue(judged(key, merged))
 
+    def test_a_list_does_not_give_one_line_twice(self):
+        key = histories.build("settled", 1)[1]
+        good = answer_of(key)
+        self.assertTrue(judged(key, {**good, "current": good["current"] * 2}))
+
     def test_one_side_of_a_dispute_is_one_answer(self):
         key = histories.build("disputed", 10)[1]
         for side in (0, 1):
-            cut = {"current": [answer_of(key)["current"][side]]}
+            cut = {"on": key["on"], "current": [answer_of(key)["current"][side]]}
             found = judge.from_answer(json.dumps(cut), claims_only=True)
             self.assertEqual(found["state"], "current")
             self.assertTrue(judge.differences(key, found))
@@ -372,6 +446,11 @@ class Results(unittest.TestCase):
                 self.assertAlmostEqual(short["backend"]["calls"], 450, delta=5)
                 self.assertAlmostEqual(short["backend"]["bytes"], 1.1e6, delta=5e4)
 
+        for row in self.results["timing"]["rows"]:
+            if row["revisions"] == 100 and row["route"] != report.LINES:
+                want = 66 if row["route"] == report.NOTES else 800
+                self.assertAlmostEqual(row["total"]["median"], want, delta=want / 20)
+
     def test_they_are_of_the_histories_and_commands_as_they_are_now(self):
         self.assertEqual([(c["shape"], c["revisions"]) for c in self.results["cases"]], run.CASES)
         for case in self.results["cases"]:
@@ -379,6 +458,15 @@ class Results(unittest.TestCase):
             self.assertEqual((case["files_sha256"], case["state"]), (run.files_sha256(history.files), key["state"]))
         self.assertEqual(self.results["commands"], {name: command for name, (command, _) in routes.LOCAL.items()})
         self.assertIsNone(self.results["measured_tokens"])
+
+    def test_the_saving_is_against_whichever_raw_route_is_shortest(self):
+        changed = copy.deepcopy(self.results)
+        row = changed["cases"][0]["routes"][0]
+        self.assertEqual((row["route"], report.shortest_raw(changed["cases"][0])), (report.LINES, report.NOTES))
+        row["model"]["bytes"]["final_context"] = 20000
+        self.assertEqual(report.shortest_raw(changed["cases"][0]), report.LINES)
+        short = changed["cases"][0]["routes"][3]["model"]["bytes"]["final_context"]
+        self.assertIn("| settled, 1 | %s (" % report.number(20000 - short), report.render(changed))
 
     def test_the_parts_add_up(self):
         for case in self.results["cases"]:

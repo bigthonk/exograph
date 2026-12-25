@@ -6,7 +6,9 @@ them, and the model is given what that prints.
 """
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -14,10 +16,12 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "examples/current-answer")]
 import mcp  # noqa: E402
 from current_answer import current_answer  # noqa: E402
-from histories import DAY, QUERY, READER  # noqa: E402
+from histories import DAY, QUERY, READER, SECRET  # noqa: E402
 from project import dumps, project, fewer_fields  # noqa: E402
 
 PAGE = 50   # hits per page, as the client asks
+REPO = HERE.parents[1]
+READABLE = {"org", "person/dee", "agent/relay"}   # by the reader: the shared vault and its own two, which are empty
 
 
 class Failed(Exception):
@@ -50,12 +54,13 @@ class Tee:
 class Session:
     """One MCP session that notes each call: its arguments, the text of its result as sent,
     and the time from request to answer. `check` compares every answer with the contract's
-    shapes, which takes time, so timed runs go without."""
+    shapes, which takes time, so timed runs go without. When a session of the reader ends, no
+    answer in it may have shown or named anything of a vault that the reader may not read."""
 
     def __init__(self, binary, root, check=True, caller=READER):
         self.server = mcp.Server(str(binary), str(root), caller, check_shapes=check)
         self.wire = self.server.proc.stdout = Tee(self.server.proc.stdout)
-        self.calls = []
+        self.calls, self.caller = [], caller
 
     def __enter__(self):
         try:
@@ -71,6 +76,8 @@ class Session:
             raise Failed("the server exited %s" % code)
         if not failure and self.server.violations:
             raise Failed("not the contract's response shape: %s" % self.server.violations)
+        if not failure and self.caller == READER:
+            only_readable(self.calls)
 
     def definitions(self):
         """The tool definitions as sent, which a connected client gives the model."""
@@ -102,6 +109,15 @@ class Session:
             if not body["more"]:
                 return
             args["cursor"] = body["cursor"]
+
+
+def only_readable(calls):
+    for call in calls:
+        body = json.loads(call["text"])
+        vaults = {loc["vault"] for loc in mcp.note_locs(body)} | set(body.get("vaults", []))
+        if not vaults <= READABLE or SECRET in call["text"]:
+            raise Failed("%s %s: the reader was shown something of a private vault: %s" % (
+                call["tool"], compact(call["arguments"]), sorted(vaults - READABLE) or SECRET))
 
 
 # ---- the raw routes: fixed rules, not a model's choices ----
@@ -222,14 +238,32 @@ def take(session, route):
     return [compact({"command": command})], [output(client(session))]
 
 
-def timed(binary, root, route):
-    """Seconds from starting the server to the answer, those of them inside tool calls, and what
-    the model was given, for the caller to check."""
-    start = time.perf_counter()
+def as_printed(binary, root, command):
+    """What a command prints that the model is charged for, run as it stands from the repository."""
+    done = subprocess.run(["sh", "-c", command], cwd=REPO, capture_output=True, timeout=120,
+                          env={**os.environ, "EXOGRAPH": str(binary), "ROOT": str(root)})
+    if done.returncode != 0:
+        raise Failed("%s: %s" % (command, done.stderr.decode()[-500:]))
+    return done.stdout.decode()
+
+
+def timed(binary, root):
+    """For each route: seconds to the answer, those inside tool calls, and what the model was given,
+    for the caller to check. A raw route runs from the start of the server to its last answer. A
+    local route is the whole command, with Python, its pipe and the server. Both make the same
+    tool calls, which are timed once, in this process."""
+    for route in RAW:
+        start = time.perf_counter()
+        with Session(binary, root, check=False) as session:
+            _, given = take(session, route)
+            total = time.perf_counter() - start
+        yield route, total, sum(c["seconds"] for c in session.calls), given
     with Session(binary, root, check=False) as session:
-        _, given = take(session, route)
-        total = time.perf_counter() - start
-    return total, sum(c["seconds"] for c in session.calls), given
+        client(session)
+    for route, (command, _) in LOCAL.items():
+        start = time.perf_counter()
+        given = [as_printed(binary, root, command)]
+        yield route, time.perf_counter() - start, sum(c["seconds"] for c in session.calls), given
 
 
 # ---- shortcuts that look like savings and are not ----
@@ -237,13 +271,16 @@ def timed(binary, root, route):
 def first_claim(session):
     """The claim that comes first in the current-answer JSON, without the state."""
     answer = fewer_fields(client(session))
-    return [dumps({"on": answer["on"], "current": answer.get("current", [])[:1]})]
+    claims = answer.get("current", [])
+    return [dumps({"on": answer["on"], "current": claims[:1]})], len(claims) > 1
 
 
 def first_links(session):
     """The shortest raw route, but only the first two links of the last line. The answer says
     `more: true`, and this does not look."""
-    return raw(session, whole_notes, edges=2)[1]
+    given = raw(session, whole_notes, edges=2)[1]
+    return given, any(c["tool"] == "links" and json.loads(c["text"])["more"] for c in session.calls)
 
 
+# name -> (what the model is given and whether anything was left out, whether that is raw)
 SHORTCUTS = {"only the first claim": (first_claim, False), "only the first two links": (first_links, True)}

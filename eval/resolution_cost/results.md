@@ -196,46 +196,46 @@ Each looks right on a settled history and gives one answer to a dispute.
 
 ## Timing
 
-Milliseconds, median (fastest to slowest) of 5 runs one after another on a shared Linux machine with 64 CPUs, Python 3.12.3. The total runs from starting the server to the answer. No model is in it, nor the 7 seconds that the client waits by default between its two passes (`--settle 0`).
+Milliseconds, median (fastest to slowest) of 3 runs one after another on a shared Linux machine with 64 CPUs, Python 3.12.3. The total of a raw route runs from starting the server to its last answer. That of the other two is the whole command, with starting Python and the pipe. No model is in it, nor the 7 seconds that the client waits by default between its two passes (`--settle 0`).
 
 | History | Route | Total | In tool calls |
 | --- | --- | --- | --- |
-| settled, 1 | raw, line by line | 59 (59 to 63) | 6 (5 to 9) |
-| settled, 1 | raw, whole notes | 58 (58 to 63) | 5 (5 to 10) |
-| settled, 1 | current-answer JSON | 100 (99 to 258) | 36 (36 to 51) |
-| settled, 1 | compact projection | 100 (99 to 114) | 37 (36 to 50) |
-| settled, 10 | raw, line by line | 65 (64 to 68) | 11 (10 to 15) |
-| settled, 10 | raw, whole notes | 59 (58 to 62) | 6 (5 to 9) |
-| settled, 10 | current-answer JSON | 136 (133 to 160) | 62 (59 to 85) |
-| settled, 10 | compact projection | 133 (133 to 161) | 60 (59 to 86) |
-| settled, 100 | raw, line by line | 144 (142 to 192) | 85 (84 to 133) |
-| settled, 100 | raw, whole notes | 64 (64 to 70) | 10 (10 to 16) |
-| settled, 100 | current-answer JSON | 578 (574 to 825) | 374 (372 to 586) |
-| settled, 100 | compact projection | 595 (578 to 789) | 374 (373 to 583) |
-| disputed, 1 | raw, line by line | 60 (60 to 62) | 6 (6 to 8) |
-| disputed, 1 | raw, whole notes | 59 (59 to 62) | 6 (6 to 9) |
-| disputed, 1 | current-answer JSON | 105 (103 to 122) | 41 (39 to 57) |
-| disputed, 1 | compact projection | 106 (104 to 121) | 42 (40 to 57) |
-| disputed, 10 | raw, line by line | 66 (65 to 72) | 12 (11 to 18) |
-| disputed, 10 | raw, whole notes | 60 (59 to 62) | 6 (6 to 9) |
-| disputed, 10 | current-answer JSON | 138 (137 to 154) | 63 (62 to 77) |
-| disputed, 10 | compact projection | 139 (138 to 154) | 63 (62 to 67) |
-| disputed, 100 | raw, line by line | 145 (144 to 156) | 86 (86 to 97) |
-| disputed, 100 | raw, whole notes | 66 (65 to 71) | 12 (12 to 17) |
-| disputed, 100 | current-answer JSON | 585 (583 to 614) | 379 (375 to 399) |
-| disputed, 100 | compact projection | 583 (580 to 593) | 378 (375 to 386) |
-| unconfirmed, 1 | raw, line by line | 60 (60 to 71) | 7 (6 to 18) |
-| unconfirmed, 1 | raw, whole notes | 59 (59 to 61) | 6 (6 to 7) |
-| unconfirmed, 1 | current-answer JSON | 104 (103 to 106) | 40 (39 to 41) |
-| unconfirmed, 1 | compact projection | 105 (104 to 108) | 41 (39 to 44) |
-| unconfirmed, 10 | raw, line by line | 65 (65 to 68) | 12 (11 to 14) |
-| unconfirmed, 10 | raw, whole notes | 60 (59 to 64) | 6 (6 to 11) |
-| unconfirmed, 10 | current-answer JSON | 138 (138 to 140) | 63 (62 to 64) |
-| unconfirmed, 10 | compact projection | 139 (138 to 156) | 63 (63 to 81) |
-| unconfirmed, 100 | raw, line by line | 145 (144 to 147) | 86 (86 to 88) |
-| unconfirmed, 100 | raw, whole notes | 66 (66 to 66) | 12 (12 to 12) |
-| unconfirmed, 100 | current-answer JSON | 604 (589 to 641) | 381 (379 to 394) |
-| unconfirmed, 100 | compact projection | 584 (580 to 609) | 379 (376 to 383) |
+| settled, 1 | raw, line by line | 59 (58 to 60) | 6 (5 to 7) |
+| settled, 1 | raw, whole notes | 58 (58 to 60) | 5 (5 to 7) |
+| settled, 1 | current-answer JSON | 340 (336 to 345) | 37 (36 to 52) |
+| settled, 1 | compact projection | 355 (336 to 366) | 37 (36 to 52) |
+| settled, 10 | raw, line by line | 65 (64 to 69) | 11 (10 to 15) |
+| settled, 10 | raw, whole notes | 61 (59 to 61) | 7 (6 to 8) |
+| settled, 10 | current-answer JSON | 376 (360 to 390) | 63 (60 to 88) |
+| settled, 10 | compact projection | 365 (360 to 398) | 63 (60 to 88) |
+| settled, 100 | raw, line by line | 144 (144 to 192) | 85 (85 to 132) |
+| settled, 100 | raw, whole notes | 65 (64 to 68) | 10 (10 to 14) |
+| settled, 100 | current-answer JSON | 792 (787 to 793) | 372 (372 to 582) |
+| settled, 100 | compact projection | 793 (793 to 799) | 372 (372 to 582) |
+| disputed, 1 | raw, line by line | 60 (60 to 60) | 6 (6 to 7) |
+| disputed, 1 | raw, whole notes | 59 (59 to 59) | 6 (6 to 6) |
+| disputed, 1 | current-answer JSON | 339 (333 to 349) | 40 (39 to 40) |
+| disputed, 1 | compact projection | 345 (338 to 357) | 40 (39 to 40) |
+| disputed, 10 | raw, line by line | 66 (65 to 66) | 12 (12 to 12) |
+| disputed, 10 | raw, whole notes | 60 (59 to 61) | 6 (6 to 8) |
+| disputed, 10 | current-answer JSON | 373 (372 to 374) | 64 (63 to 64) |
+| disputed, 10 | compact projection | 382 (380 to 388) | 64 (63 to 64) |
+| disputed, 100 | raw, line by line | 146 (145 to 147) | 86 (86 to 88) |
+| disputed, 100 | raw, whole notes | 66 (66 to 67) | 12 (12 to 12) |
+| disputed, 100 | current-answer JSON | 804 (800 to 807) | 378 (378 to 384) |
+| disputed, 100 | compact projection | 807 (795 to 809) | 378 (378 to 384) |
+| unconfirmed, 1 | raw, line by line | 60 (60 to 60) | 6 (6 to 7) |
+| unconfirmed, 1 | raw, whole notes | 59 (59 to 59) | 6 (6 to 6) |
+| unconfirmed, 1 | current-answer JSON | 341 (332 to 342) | 40 (39 to 40) |
+| unconfirmed, 1 | compact projection | 346 (332 to 353) | 40 (39 to 40) |
+| unconfirmed, 10 | raw, line by line | 66 (65 to 66) | 12 (12 to 12) |
+| unconfirmed, 10 | raw, whole notes | 60 (59 to 62) | 7 (6 to 9) |
+| unconfirmed, 10 | current-answer JSON | 376 (376 to 377) | 63 (63 to 64) |
+| unconfirmed, 10 | compact projection | 377 (376 to 379) | 63 (63 to 64) |
+| unconfirmed, 100 | raw, line by line | 146 (144 to 148) | 87 (86 to 89) |
+| unconfirmed, 100 | raw, whole notes | 66 (66 to 67) | 12 (12 to 13) |
+| unconfirmed, 100 | current-answer JSON | 792 (791 to 797) | 381 (379 to 382) |
+| unconfirmed, 100 | compact projection | 809 (804 to 810) | 381 (379 to 382) |
 
 ## Estimated tokens
 
