@@ -163,14 +163,17 @@ fn walk(node: &Value, value: &mut Value, see: See) {
 fn shown(value: &mut Value, ui: bool, see: See) {
     match value {
         Value::String(_) => line(value, ui, see),
-        Value::Array(list) => list.iter_mut().for_each(|one| shown(one, ui, see)),
+        Value::Array(list) => {
+            list.iter_mut().for_each(|one| shown(one, ui, see));
+            laid_out(list, ui, see);
+        }
         Value::Object(map) => {
             for key in ["json", "answer"] {
                 if let Some(body) = map.get_mut(key) {
                     answer(body, ui, see);
                 }
             }
-            for key in ["opened", "body", "line"] {
+            for key in ["opened", "body", "line", "stdout"] {
                 if let Some(lines) = map.get_mut(key) {
                     shown(lines, ui, see);
                 }
@@ -184,6 +187,20 @@ fn shown(value: &mut Value, ui: bool, see: See) {
             }
         }
         _ => {}
+    }
+}
+
+/// JSON over several lines, with or without other text around it. The program prints none
+/// that would be kept as text, so it is only looked at, and stays.
+fn laid_out(lines: &[Value], ui: bool, see: See) {
+    let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
+    let text = lines.join("\n");
+    if let Some(start) = text.find('{')
+        && let Some(end) = text.rfind('}')
+        && let Some(json) = text.get(start..=end)
+        && json.contains('\n')
+    {
+        line(&mut Value::from(json), ui, see);
     }
 }
 
@@ -214,6 +231,16 @@ fn line(value: &mut Value, ui: bool, see: See) {
         Some(json) => ("data: ", json),
         None => ("", line),
     };
+    // `"ms": 12` is seen as `"ms":{ms} 12`, which no program of ours prints.
+    let mut parts = json.split("\"ms\":{ms}");
+    let mut close = parts.next().unwrap_or("").to_string();
+    for part in parts {
+        let part = part.trim_start_matches(|c: char| c.is_whitespace() || c.is_ascii_digit());
+        close.push_str("\"ms\":{ms}");
+        close.push_str(part);
+    }
+    let as_printed = close == json;
+    let json = close;
     // How long a call took is recorded as no JSON. What stands in for it is not in the line.
     let mut stand_in = "ms".to_string();
     while json.contains(&stand_in) {
@@ -243,7 +270,7 @@ fn line(value: &mut Value, ui: bool, see: See) {
             }
         }
     });
-    if let Some(json) = changed {
+    if let Some(json) = changed.filter(|_| as_printed) {
         *value = Value::from(format!("{data}{}", json.replace(ms[1], ms[0])));
     }
 }

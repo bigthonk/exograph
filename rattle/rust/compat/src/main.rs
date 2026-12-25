@@ -29,7 +29,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use exo_compat::version::{BUILT, Change, said, strays};
-use exo_compat::{Program, compare, describe, fixtures, load, manifest, marks, places, play};
+use exo_compat::{
+    Program, compare, describe, fixtures, load, load_from, manifest, marks, places, play,
+};
 use exo_json::{Map, ObjectBuilder, Value};
 
 fn main() -> ExitCode {
@@ -83,7 +85,7 @@ fn main() -> ExitCode {
             }
             "mark" => {
                 let why = why.as_deref().expect("--why <id>");
-                mark(&binary, program, group, why, &only);
+                mark(&fixtures(), &binary, program, group, why, &only);
             }
             _ => panic!("no command {command:?}"),
         }
@@ -142,12 +144,12 @@ fn record(binary: &Path, mut fixtures: Vec<(String, Value)>) {
     }
     object(&mut listed, "/groups").sort_keys();
     for (group, fixture) in &fixtures {
-        write(&format!("{group}.json"), fixture);
+        write(&exo_compat::fixtures(), &format!("{group}.json"), fixture);
     }
-    write("manifest.json", &listed);
+    write(&exo_compat::fixtures(), "manifest.json", &listed);
 }
 
-fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
+fn mark(dir: &Path, binary: &Path, program: Program, group: &str, why: &str, only: &str) {
     // A mark would make another version the expected one.
     let asked = exo_json::parse(r#"{"name":"version","steps":[{"run":["--version"]}]}"#);
     let says = play::play(
@@ -171,7 +173,7 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
         load("differences.json")["differences"].get(why).is_some(),
         "differences.json has no {why:?}"
     );
-    let mut fixture = load(&format!("{group}.json"));
+    let mut fixture = load_from(dir, &format!("{group}.json"));
     exo_compat::validate(&fixture, group);
     let change = Change::new(&fixture, BUILT);
     for (at, seen) in play_all(binary, group, &fixture) {
@@ -241,7 +243,7 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
             _ => node.insert("differs", Value::Array(kept)),
         };
     }
-    write(&format!("{group}.json"), &fixture);
+    write(dir, &format!("{group}.json"), &fixture);
 }
 
 fn object<'a>(value: &'a mut Value, at: &str) -> &'a mut Map {
@@ -251,15 +253,12 @@ fn object<'a>(value: &'a mut Value, at: &str) -> &'a mut Map {
         .unwrap_or_else(|| panic!("no object at {at}"))
 }
 
-fn write(name: &str, value: &Value) {
+fn write(dir: &Path, name: &str, value: &Value) {
     let mut out = String::new();
     layout(value, 0, 0, &mut out);
     out.push('\n');
     // Beside the fixture first, so that it is never half written.
-    let (path, part) = (
-        fixtures().join(name),
-        fixtures().join(format!("{name}.part")),
-    );
+    let (path, part) = (dir.join(name), dir.join(format!("{name}.part")));
     std::fs::write(&part, out)
         .and_then(|()| std::fs::rename(&part, &path))
         .unwrap_or_else(|e| panic!("write {name}: {e}"));
@@ -296,4 +295,67 @@ fn layout(value: &Value, depth: usize, used: usize, out: &mut String) {
     out.push('\n');
     out.push_str(&" ".repeat(depth));
     out.push(close);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exo_compat::judge;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A program that says the right version to `--version`, and `version` in the answer
+    /// of `call status`, laid out as in `layout`. `mark` is run on a fixture that expects
+    /// something else there. Whether it wrote a mark, and how many places differ after.
+    fn marked(name: &str, layout: &str, version: &str) -> (bool, usize) {
+        let dir = std::env::temp_dir().join(format!("exo-mark-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("exograph");
+        let answer = layout.replace("VERSION", version);
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n--version) echo 'exograph {BUILT}' ;;\ncall) echo '{answer}' ;;\nesac\n"
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let fixture = r#"{"scenarios":[{"name":"a","steps":[{"run":["call","status"],"expect":{"exit":0,"json":{"server":{"version":"0.1.0"}}}}]}]}"#;
+        write(&dir, "g.json", &exo_json::parse(fixture).unwrap());
+        let before = std::fs::read(dir.join("g.json")).unwrap();
+        let differs = || {
+            let fixture = load_from(&dir, "g.json");
+            let seen = play_all(&program, "g", &fixture);
+            judge(&fixture, Program::Rewrite, BUILT, "g", &seen).len()
+        };
+        assert_eq!(differs(), 1, "{name}: before");
+        let ran = std::panic::catch_unwind(|| {
+            mark(&dir, &program, Program::Rewrite, "g", "exo_cli/1", "");
+        });
+        let wrote = std::fs::read(dir.join("g.json")).unwrap() != before;
+        assert_eq!(ran.is_ok(), wrote, "{name}: it is refused, or written down");
+        let after = differs();
+        std::fs::remove_dir_all(&dir).unwrap();
+        (wrote, after)
+    }
+
+    #[test]
+    fn a_wrong_version_in_what_a_command_prints_is_never_marked() {
+        for (name, layout) in [
+            ("compact", r#"{"server":{"version":"VERSION"}}"#),
+            (
+                "spaced",
+                r#"{ "ms": 12, "server" : { "version" : "VERSION" } }"#,
+            ),
+            (
+                "indented",
+                "{\n    \"server\": {\n        \"version\": \"VERSION\"\n    },\n    \"ms\": 12\n}",
+            ),
+            (
+                "after a warning",
+                "a warning\n{\n \"server\": {\n  \"version\": \"VERSION\"\n }\n}",
+            ),
+        ] {
+            assert_eq!(marked(name, layout, "0.2.99"), (false, 1), "{name}");
+        }
+        // The same command with the version that it was built with.
+        let compact = r#"{"server":{"version":"VERSION"}}"#;
+        assert_eq!(marked("built", compact, BUILT), (true, 0));
+    }
 }

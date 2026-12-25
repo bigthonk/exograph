@@ -25,7 +25,12 @@ pub fn fixtures() -> PathBuf {
 
 /// Reads a JSON file of the suite. One that is missing is a failure, never a skip.
 pub fn load(name: &str) -> Value {
-    let path = fixtures().join(name);
+    load_from(&fixtures(), name)
+}
+
+/// Reads a file of the suite as it is in `dir`.
+pub fn load_from(dir: &Path, name: &str) -> Value {
+    let path = dir.join(name);
     let bytes = std::fs::read(&path).unwrap_or_else(|e| {
         panic!(
             "the compatibility fixture {} cannot be read: {e}",
@@ -398,7 +403,7 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
 }
 
 /// Where what was `seen` of a program of this `version` is not what `fixture` expects.
-fn judge(
+pub fn judge(
     fixture: &Value,
     program: Program,
     version: &str,
