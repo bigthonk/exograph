@@ -87,7 +87,9 @@ export interface Window {
 
 export function isWithin(when: Moment, window: Window): Answer {
   if (when.to <= window.since || when.from > window.until) return 'no';
-  return when.from > window.since && when.to <= window.until ? 'yes' : 'unsure';
+  // A line with no date was still written before it was read.
+  const begun = when.from > window.since || window.since === -Infinity;
+  return begun && when.to <= window.until ? 'yes' : 'unsure';
 }
 
 // ---- coverage ----

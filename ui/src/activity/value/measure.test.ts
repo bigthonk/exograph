@@ -391,6 +391,16 @@ describe('disputes', () => {
     expect(misses(later, 'settled')).toEqual(['open']);
   });
 
+  it('passes over a dispute that ended before the window', () => {
+    const lines = [
+      written(FEE, `${S1}.1`, '2026-02-20T10:00:00Z', { superseded_by: [loc(NEW_FEE)] }),
+      written(DISPUTE, `${S2}.1`, '2026-02-21T09:00:00Z'),
+      written(NEW_FEE, `${S3}.1`, '2026-02-23T09:00:00Z'),
+    ];
+    const input = inputOf({ lines, links: [link('relation', DISPUTE, FEE, 'contradicts')] });
+    expect(short(input, 'settled')).toBe('complete 0/0');
+  });
+
   it('counts several contradictions of one line as one, settled when all are', () => {
     const more = at('rules/fees.md', '999999999999');
     const replaced = { superseded_by: [loc(NEW_FEE)] };
@@ -453,7 +463,7 @@ describe('records that leave something open', () => {
             obs.loc.line_id === line_id ? { ...obs, superseded_by: [loc(other)] } : obs,
           ),
       });
-      expect(short(input, 'reinforced')).toBe('partial 0/0 +1');
+      expect(misses(input, 'reinforced')).toEqual(['line-missing']);
     }
   });
 
@@ -531,6 +541,81 @@ describe('records that leave something open', () => {
       ],
     });
     expect(short(input, 'reused')).toBe('complete 1/1');
+  });
+
+  it('takes the day a replacement starts to hold for a day of the server', () => {
+    // 21:00 in UTC is the next morning in UTC+9, whose day the server writes.
+    const until = '2026-03-04T22:00:00Z';
+    const east = (from: string) => {
+      const base = inputOf({
+        lines: [
+          written(FEE, `${S1}.1`, '2026-02-20T10:00:00Z', { superseded_by: [loc(NEW_FEE)] }),
+          written(DISPUTE, `${S2}.1`, '2026-03-04T09:00:00Z'),
+          written(NEW_FEE, `${S2}.2`, '2026-03-04T21:00:00Z', {
+            written: '2026-03-05',
+            valid: { from },
+          }),
+        ],
+        links: [link('relation', DISPUTE, FEE, 'contradicts')],
+      });
+      return { ...base, window: { since: SINCE, until } };
+    };
+    expect(short(east('2026-03-05'), 'settled')).toBe('complete 1/1');
+    expect(short(east('2026-03-07'), 'settled')).toBe('complete 0/1');
+    // A later day whose midnight may or may not have come yet.
+    const west = { ...east('2026-03-06'), window: { since: SINCE, until: '2026-03-06T02:00:00Z' } };
+    expect(short(west, 'settled')).toBe('partial 0/0 +1');
+  });
+
+  it('knows that a line without a date was written before it was read', () => {
+    const undated = written(DISPUTE, `${S2}.1`, UNTIL).obs;
+    delete undated.written;
+    delete undated.write_id;
+    const input = inputOf({
+      lines: [written(FEE, `${S1}.1`, '2026-02-20T10:00:00Z'), undated],
+      links: [link('relation', DISPUTE, FEE, 'contradicts')],
+    });
+    expect(short(input, 'settled')).toBe('complete 0/1');
+  });
+
+  it('settles a dispute by its first end, whatever came at the window’s last day', () => {
+    const second = byPerson(written(other, `${S3}.1`, '2026-03-09T12:00:00Z'));
+    const input = harbor({
+      lines: (lines) =>
+        lines.map((obs) =>
+          obs.loc.line_id === FEE.line_id
+            ? { ...obs, superseded_by: [loc(NEW_FEE), loc(other)] }
+            : obs,
+        ),
+    });
+    const late = { ...lateDay, records: [...records(input.lines), second] };
+    expect(short({ ...input, lines: late }, 'settled')).toBe('complete 1/1');
+  });
+
+  it('passes over a dispute from after the window, even of a line that was not read', () => {
+    const late = written(DISPUTE, `${S2}.1`, '2026-03-09T18:00:00Z');
+    const base = inputOf({ links: [link('relation', DISPUTE, FEE, 'contradicts')] });
+    const writes = { state: 'read', since: SINCE, until: lateDay.at, records: [late.write] };
+    const input = { ...base, writes, lines: { ...lateDay, records: [late.obs] } } as ValueInput;
+    expect(short(input, 'settled')).toBe('complete 0/0');
+  });
+
+  it('does not say that nothing names a note when the line named was not read', () => {
+    const input = harbor({
+      links: (links) => [
+        ...links.filter((l) => l.name !== 'mentions'),
+        link('relation', PLAN, at(BERTH.note, '999999999999'), 'mentions'),
+      ],
+    });
+    expect(short(input, 'reused')).toBe('partial 2/2 +1');
+    expect(misses(input, 'reused')).toEqual(['line-missing']);
+  });
+
+  it('compares relations only with older ones', () => {
+    const baseline = { ...HARBOR.baseline, at: '2026-03-06T00:00:00Z' };
+    const relations = { ...HARBOR.relations, at: '2026-03-04T00:00:00Z' };
+    const input = { ...HARBOR, baseline, relations } as ValueInput;
+    expect(kinds(input, 'connected')).toEqual(['baseline-late']);
   });
 
   it('does not let a write made after the relations were read vouch for one', () => {
@@ -754,6 +839,7 @@ describe('explanations avoided', () => {
     expect(kinds({ ...HARBOR, counterfactual: unchecked }, 'avoided')).toEqual(['not-validated']);
     for (const bad of [
       { ...study, sessions: 0 },
+      { ...study, sessions: Infinity },
       { ...study, perReuse: { low: 0.5, high: 3 } },
       { ...study, perReuse: { low: NaN, high: 1 } },
     ]) {

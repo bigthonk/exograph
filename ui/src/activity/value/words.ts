@@ -115,6 +115,8 @@ export function reasonText(reason: Reason): string {
       return `The ${FEEDS[reason.feed]} that were read are not from this window.`;
     case 'baseline-early':
       return 'The relations to compare with were read before this window began, so a relation may be older than the window.';
+    case 'baseline-late':
+      return 'The relations to compare with were not read before the others.';
     case 'relations-late':
       return 'The relations were read after this window ended, so a relation may be newer than the window.';
     case 'undecided':

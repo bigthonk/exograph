@@ -2,7 +2,8 @@
 
 Two agents of one person work in sessions of their own: Scout writes three lines, Relay
 reads them, uses one, endorses one from a source of its own, and disputes and replaces
-one. The answers are those of the routes and tools README.md names, asked as the person.
+one. The answers are those of the routes and tools README.md names, asked as the person,
+without the fields of UNUSED, which no rule reads.
 
     python3 ui/src/activity/value/capture.py <exograph binary> > ui/src/activity/value/captured.json
 
@@ -36,6 +37,15 @@ SOURCES = {
     "sources/tide-table.md": "# Tide table\n\nm1 Spring tides reach six metres.\n",
     "sources/pilot-log.md": "# Pilot log\n\nm1 Measured six metres at the north quay.\n",
 }
+
+UNUSED = {"args_summary", "checksum", "client", "harness", "harness_trust", "identity_trust",
+          "owners", "text", "tools"}
+
+
+def used(value):
+    if isinstance(value, dict):
+        return {key: used(item) for key, item in value.items() if key not in UNUSED}
+    return [used(item) for item in value] if isinstance(value, list) else value
 
 
 def now():
@@ -174,5 +184,5 @@ def capture(binary, root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         answers = capture(sys.argv[1], Path(directory))
-    json.dump(answers, sys.stdout, indent=1, sort_keys=True)
+    json.dump(used(answers), sys.stdout, indent=1, sort_keys=True)
     print()

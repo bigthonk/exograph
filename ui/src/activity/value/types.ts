@@ -160,6 +160,7 @@ export type Reason =
   | { kind: 'outside'; feed: FeedName }
   /** The two readings of the relations do not bound the window. */
   | { kind: 'baseline-early' }
+  | { kind: 'baseline-late' }
   | { kind: 'relations-late' }
   /** Something in the window could not be decided; `undecided` lists it. */
   | { kind: 'undecided' }

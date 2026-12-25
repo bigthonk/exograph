@@ -11,6 +11,7 @@ import {
   edgesOf,
   isWithin,
   linesOf,
+  momentOfDay,
   noteKey,
   placeKey,
   precedes,
@@ -20,12 +21,14 @@ import {
   type Edges,
   type Line,
   type Lines,
+  type Moment,
   type Window,
 } from './records';
 import type {
   Cited,
   FeedName,
   Item,
+  Miss,
   NoteRef,
   PlaceRef,
   Reason,
@@ -208,8 +211,10 @@ function reused(ctx: Context): Value {
       const written = lines.of(place).filter((l) => l.session !== undefined && l.key !== line.key);
       const others = written.filter((l) => l.session !== session);
       const earlier = anyOf(others.map((l) => precedes(l, line)));
-      if (earlier === 'no') continue;
       const targets = named.filter(({ to }) => noteKey(to) === key);
+      // It names a line that was not read, so whose line it is stays open.
+      const unread = targets.some(({ to }) => to.line_id !== undefined && !lines.get(to));
+      if (earlier === 'no' && !unread) continue;
       const pointed = targets.flatMap(({ to }) => {
         const target = to.line_id === undefined ? undefined : lines.get(to);
         return target?.session !== undefined && target.session !== session ? [target] : [];
@@ -224,11 +229,15 @@ function reused(ctx: Context): Value {
       const sources = [...pointed, ...whole];
       const used = anyOf(sources.map((l) => precedes(l, line)));
       const cited = [
-        ...sources.filter((l) => precedes(l, line) !== 'no').map((l) => citeLine('memory', l)),
-        citeLine(used === 'no' ? 'served' : 'used-in', line),
+        ...sources.filter((l) => precedes(l, line) === used).map((l) => citeLine('memory', l)),
+        citeLine(used === 'no' && !unread ? 'served' : 'used-in', line),
       ];
       if (!served.has(key)) {
-        if (used !== 'no') tally.add('aside', { key, place, miss: 'not-served', cited });
+        if (used !== 'no' || unread) {
+          tally.add('aside', { key, place, miss: 'not-served', cited });
+        }
+      } else if (unread && used !== 'yes') {
+        tally.add('undecided', { key, place, miss: 'line-missing', cited });
       } else if (used !== 'no') {
         const sure = used === 'yes' && inside === 'yes';
         if (sure) tally.add('counted', { key, place, cited });
@@ -247,26 +256,43 @@ function reused(ctx: Context): Value {
 
 interface Replacement {
   line: Line | undefined;
-  /** Whether the replacement was written, and applied, by the end of the window. */
+  /** From when it held: from its writing, or from the later day it gives. */
+  when: Moment;
+  /** Whether it held by the end of the window. */
   holds: Answer;
+}
+
+const ALWAYS: Moment = { from: -Infinity, to: Infinity };
+
+function startOf({ obs, when }: Line): Moment {
+  const from = obs.valid?.from;
+  // Both are days of the server's own zone, so they compare as they are.
+  if (from === undefined || (obs.written !== undefined && from <= obs.written)) return when;
+  const day = momentOfDay(from);
+  if (!day) return when;
+  // The day starts at a midnight from UTC+14 to UTC-12.
+  const midnight = { from: day.from, to: day.from + 26 * 3_600_000 };
+  return { from: Math.max(when.from, midnight.from), to: Math.max(when.to, midnight.to) };
 }
 
 function replacementsOf(ctx: Context, line: Line): Replacement[] {
   const { window, lines, can } = ctx;
-  const lastDay = new Date(window.until).toISOString().slice(0, 10);
   return (line.obs.superseded_by ?? []).flatMap((loc): Replacement[] => {
     if (!can(loc.vault)) return [];
     const by = lines.get(loc);
-    if (!by) return [{ line: undefined, holds: 'unsure' }];
-    if ((by.obs.valid?.from ?? '') > lastDay) return [{ line: by, holds: 'no' }];
-    return [{ line: by, holds: isWithin(by.when, { since: -Infinity, until: window.until }) }];
+    if (!by) return [{ line: undefined, when: ALWAYS, holds: 'unsure' }];
+    const when = startOf(by);
+    return [{ line: by, when, holds: isWithin(when, { since: -Infinity, until: window.until }) }];
   });
 }
 
-/** Whether nothing had replaced the line when the window ended. */
-function stands(ctx: Context, line: Line): Answer {
-  const replaced = anyOf(replacementsOf(ctx, line).map(({ holds }) => holds));
-  return replaced === 'yes' ? 'no' : replaced === 'no' ? 'yes' : 'unsure';
+/** Whether nothing had replaced the line when the window ended, and why that is not known. */
+function stands(ctx: Context, line: Line): { answer: Answer; miss?: Miss } {
+  const replacements = replacementsOf(ctx, line);
+  const replaced = anyOf(replacements.map(({ holds }) => holds));
+  if (replaced !== 'unsure') return { answer: replaced === 'yes' ? 'no' : 'yes' };
+  const unread = replacements.some((replacement) => !replacement.line);
+  return { answer: 'unsure', miss: unread ? 'line-missing' : 'time-unknown' };
 }
 
 // ---- reinforced ----
@@ -355,7 +381,10 @@ function reinforced(ctx: Context): Value {
     claims.set(key, entry);
     if (!endorsement) entry.unread = true;
     // An endorsement that was itself replaced no longer speaks for the claim.
-    else if (isWithin(endorsement.when, upTo) !== 'no' && stands(ctx, endorsement) !== 'no') {
+    else if (
+      isWithin(endorsement.when, upTo) !== 'no' &&
+      stands(ctx, endorsement).answer !== 'no'
+    ) {
       entry.endorsements.push(endorsement);
     }
   }
@@ -380,7 +409,7 @@ function reinforced(ctx: Context): Value {
       tally.add('undecided', { key, place, miss: 'line-missing', cited });
       continue;
     }
-    if (stands(ctx, claim) === 'no') continue;
+    if (stands(ctx, claim).answer === 'no') continue;
     cited.unshift(citeLine('claim', claim));
     if (unread) {
       tally.add('undecided', { key, place, miss: 'line-missing', cited });
@@ -394,9 +423,10 @@ function reinforced(ctx: Context): Value {
       });
     const least = compare(claim, by('unsure'), inside);
     const most = compare(claim, by('yes'), [...inside, ...edge]);
-    const standing = [claim, ...endorsements].every((line) => stands(ctx, line) === 'yes');
-    if (inside.length === 0 || !standing || least.yes !== most.yes) {
-      tally.add('undecided', { key, place, miss: 'time-unknown', cited });
+    const doubts = [claim, ...endorsements].flatMap((line) => stands(ctx, line).miss ?? []);
+    if (doubts.length > 0 || inside.length === 0 || least.yes !== most.yes) {
+      const miss = doubts.includes('line-missing') ? 'line-missing' : 'time-unknown';
+      tally.add('undecided', { key, place, miss, cited });
     } else if (least.yes) {
       tally.add('counted', { key, place, cited: [...cited, ...least.fresh] });
     } else {
@@ -429,35 +459,41 @@ function settled(ctx: Context): Value {
   }
   const upTo = { since: -Infinity, until: window.until };
   for (const [key, { place, disputes, unread }] of disputed) {
+    const begun = disputes.filter(({ when }) => isWithin(when, upTo) !== 'no');
+    if (begun.length === 0 && !unread) continue;
     const target = lines.get(place);
     if (!target) {
-      tally.add('undecided', { key, place, miss: 'line-missing', cited: [] });
+      const known = begun.map((dispute) => citeLine('dispute', dispute));
+      tally.add('undecided', { key, place, miss: 'line-missing', cited: known });
       continue;
     }
     const cited = new Map<string, Cited>();
     const outcomes = new Set<'open' | 'settled' | 'unsure' | 'missing'>(unread ? ['missing'] : []);
-    for (const dispute of disputes) {
-      const begun = isWithin(dispute.when, upTo);
-      if (begun === 'no') continue;
+    for (const dispute of begun) {
       // A dispute ends when a later line replaces the disputed line or the dispute.
       const ends = [...replacementsOf(ctx, dispute), ...replacementsOf(ctx, target)].filter(
         ({ holds }) => holds !== 'no',
       );
-      const how = ends.map(({ line, holds }) => {
+      const how = ends.map(({ line, when, holds }) => {
         if (!line) return 'missing';
         const after = precedes(dispute, line);
-        const inside = isWithin(line.when, window);
+        const early = isWithin(when, { since: -Infinity, until: window.since });
         // The line was replaced before anyone disputed it, or the dispute ended before
         // the window: either way nothing was open in it.
-        if (after === 'no' || inside === 'no') return 'over';
-        return after === 'yes' && inside === 'yes' && holds === 'yes' ? 'settled' : 'unsure';
+        if (after === 'no' || early === 'yes') return 'over';
+        if (after === 'unsure' || early === 'unsure') return 'unsure';
+        return holds === 'yes' ? 'settled' : 'late';
       });
       if (how.includes('over')) continue;
       cited.set(dispute.key, citeLine('dispute', dispute));
       for (const { line } of ends) if (line) cited.set(line.key, citeLine('replacement', line));
       if (how.includes('missing')) outcomes.add('missing');
-      else if (how.includes('unsure') || begun === 'unsure') outcomes.add('unsure');
-      else outcomes.add(how.length > 0 ? 'settled' : 'open');
+      else if (how.includes('unsure') || isWithin(dispute.when, upTo) === 'unsure') {
+        outcomes.add('unsure');
+      }
+      // One end is enough. Another that may have come after the window changes nothing.
+      else if (how.includes('settled')) outcomes.add('settled');
+      else outcomes.add(how.length > 0 ? 'unsure' : 'open');
     }
     if (outcomes.size === 0) continue;
     const item = { key, place, cited: [citeLine('disputed', target), ...cited.values()] };
@@ -510,7 +546,10 @@ function connected(ctx: Context): Value {
     for (const gap of baseline.gaps ?? []) stop.push({ kind: 'gap', feed: 'baseline', gap });
     if (at === undefined || at >= window.until) stop.push({ kind: 'outside', feed: 'baseline' });
     else if (at < window.since) stop.push({ kind: 'baseline-early' });
-    else if (at > window.since) reasons.push({ kind: 'starts', feed: 'baseline', at: baseline.at });
+    else if (relations.state === 'read' && at >= (timeOf(relations.at) ?? Infinity)) {
+      stop.push({ kind: 'baseline-late' });
+    } else if (at > window.since)
+      reasons.push({ kind: 'starts', feed: 'baseline', at: baseline.at });
   }
   if (relations.state === 'read' && (timeOf(relations.at) ?? 0) > window.until) {
     stop.push({ kind: 'relations-late' });
@@ -627,7 +666,10 @@ function avoided(ctx: Context, reuse: Value): Value {
         if (!isPerson(by) || !can(memory.vault) || time === undefined) continue;
         if (isWithin({ from: time, to: time }, window) !== 'yes') continue;
         const key = `${noteKey(memory)}\u0000${session}`;
-        const cited: Cited[] = [{ kind: 'confirmation', by, session, t }];
+        const known = items.get(key)?.cited ?? [];
+        // One person's word, given twice, is one record.
+        if (known.some((c) => c.kind === 'confirmation' && c.by === by)) continue;
+        const cited: Cited[] = [...known, { kind: 'confirmation', by, session, t }];
         items.set(key, { key, place: noteOf(memory), cited });
       }
     }
@@ -648,7 +690,7 @@ function avoided(ctx: Context, reuse: Value): Value {
   const { perReuse, sessions, validated } = counterfactual;
   if (!validated) return unavailable('avoided', [...why, { kind: 'not-validated' }]);
   const { low, high } = perReuse;
-  if (!(sessions > 0 && low >= 0 && low <= high && high <= 1)) {
+  if (!(Number.isFinite(sessions) && sessions > 0 && low >= 0 && low <= high && high <= 1)) {
     return unavailable('avoided', [...why, { kind: 'bad-study' }]);
   }
   if (reuse.state === 'unavailable') return unavailable('avoided', [...why, ...reuse.reasons]);

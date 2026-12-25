@@ -6,109 +6,81 @@
         "author": {
           "actor": "agent:relay",
           "chain": ["person:ada", "agent:relay"],
-          "harness": "relay 0.1",
-          "harness_trust": "client-reported",
           "id": "3ade172e",
-          "identity_trust": "local",
           "kind": "ai",
-          "origin": "record",
-          "owners": {
-            "agent:relay": "person:ada"
-          }
+          "origin": "record"
         },
         "lines": [
           {
             "category": "decision",
             "line_id": "875d751574ed",
-            "provenance": "stated",
-            "text": "- [decision] The crane stands clear of the tanker berth. [[Berths#^5a20de75421f]] #stated (by:relay@3ade172e 2026-12-25) (unsourced - owner fiat, harbour meeting) (2026-12-25)"
+            "provenance": "stated"
           }
         ],
         "note": "crane.md",
-        "t": "2026-12-25T05:57:23Z",
+        "t": "2026-12-25T06:21:44Z",
         "vault": "org",
-        "write_id": "9496ea6dd0ad.1"
+        "write_id": "b6a299afd7b6.1"
       },
       {
         "author": {
           "actor": "agent:relay",
           "chain": ["person:ada", "agent:relay"],
-          "harness": "relay 0.1",
-          "harness_trust": "client-reported",
           "id": "3ade172e",
-          "identity_trust": "local",
           "kind": "ai",
-          "origin": "record",
-          "owners": {
-            "agent:relay": "person:ada"
-          }
+          "origin": "record"
         },
         "lines": [
           {
             "category": "endorsed",
             "line_id": "fed7357161bf",
-            "provenance": "stated",
-            "text": "- [endorsed] The pilots measured it. [[Tides#^011ac15c8eb4]] #stated (by:relay@3ade172e 2026-12-25) src:[[Pilot log]] @m1 (2026-12-25)"
+            "provenance": "stated"
           }
         ],
         "note": "tides.md",
-        "t": "2026-12-25T05:57:23Z",
+        "t": "2026-12-25T06:21:44Z",
         "vault": "org",
-        "write_id": "9496ea6dd0ad.2"
+        "write_id": "b6a299afd7b6.2"
       },
       {
         "author": {
           "actor": "agent:relay",
           "chain": ["person:ada", "agent:relay"],
-          "harness": "relay 0.1",
-          "harness_trust": "client-reported",
           "id": "3ade172e",
-          "identity_trust": "local",
           "kind": "ai",
-          "origin": "record",
-          "owners": {
-            "agent:relay": "person:ada"
-          }
+          "origin": "record"
         },
         "lines": [
           {
             "category": "contradiction",
             "line_id": "08859e8e83c0",
-            "provenance": "stated",
-            "text": "- [contradiction] The office charges 50. [[Fees#^0522b14cb282]] #stated (by:relay@3ade172e 2026-12-25) (unsourced - owner fiat, harbour meeting) (2026-12-25)"
+            "provenance": "stated"
           }
         ],
         "note": "fees.md",
-        "t": "2026-12-25T05:57:23Z",
+        "t": "2026-12-25T06:21:44Z",
         "vault": "org",
-        "write_id": "9496ea6dd0ad.3"
+        "write_id": "b6a299afd7b6.3"
       },
       {
         "author": {
           "actor": "agent:relay",
           "chain": ["person:ada", "agent:relay"],
-          "harness": "relay 0.1",
-          "harness_trust": "client-reported",
           "id": "3ade172e",
-          "identity_trust": "local",
           "kind": "ai",
-          "origin": "record",
-          "owners": {
-            "agent:relay": "person:ada"
-          }
+          "origin": "record"
         },
         "lines": [
           {
             "category": "supersedes",
             "line_id": "c359d92368e9",
-            "provenance": "stated",
-            "text": "- [supersedes] A night costs 50 euros. [[Fees#^0522b14cb282]] #stated (by:relay@3ade172e 2026-12-25) (unsourced - owner fiat, harbour meeting) (2026-12-25)"
+            "provenance": "stated"
           }
         ],
         "note": "fees.md",
-        "t": "2026-12-25T05:57:23Z",
+        "t": "2026-12-25T06:21:44Z",
         "vault": "org",
-        "write_id": "9496ea6dd0ad.4"
+        "write_id": "b6a299afd7b6.4"
       }
     ]
   },
@@ -422,7 +394,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:4f371c276e87ed12926fa3b227706f44cf3c16066e4989108fa29653d47cc417",
             "line_id": "875d751574ed",
             "lines": [12, 12],
             "note": "crane.md",
@@ -430,7 +401,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:8a3b4d972912ac8e97618eee8eadef1f7ca44f19a83085d820669b3d69083416",
             "note": "berths.md",
             "vault": "org"
           }
@@ -442,7 +412,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:4f371c276e87ed12926fa3b227706f44cf3c16066e4989108fa29653d47cc417",
             "line_id": "875d751574ed",
             "lines": [12, 12],
             "note": "crane.md",
@@ -450,7 +419,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:65c8236ae00c7ad9529ca814f0f7851819790cd785b1357a1cd6f6bc1aad77b6",
             "note": "fees.md",
             "vault": "org"
           }
@@ -462,7 +430,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:4f371c276e87ed12926fa3b227706f44cf3c16066e4989108fa29653d47cc417",
             "line_id": "875d751574ed",
             "lines": [12, 12],
             "note": "crane.md",
@@ -470,7 +437,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:8f9cffe84524499be0a3d0c6b9ca5ed43283b1b0faeec0758bce1f2bbe689ce7",
             "note": "sources/pilot-log.md",
             "vault": "org"
           }
@@ -482,7 +448,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:4f371c276e87ed12926fa3b227706f44cf3c16066e4989108fa29653d47cc417",
             "line_id": "875d751574ed",
             "lines": [12, 12],
             "note": "crane.md",
@@ -490,7 +455,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:c71c852948ab2d7d1efa9fb69d5f52c345e1c37703e4178413949fee48fa7356",
             "note": "tides.md",
             "vault": "org"
           }
@@ -502,7 +466,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:4f371c276e87ed12926fa3b227706f44cf3c16066e4989108fa29653d47cc417",
             "line_id": "875d751574ed",
             "lines": [12, 12],
             "note": "crane.md",
@@ -511,7 +474,6 @@
           "kind": "relation",
           "name": "mentions",
           "to": {
-            "checksum": "sha256:8a3b4d972912ac8e97618eee8eadef1f7ca44f19a83085d820669b3d69083416",
             "line_id": "5a20de75421f",
             "lines": [12, 12],
             "note": "berths.md",
@@ -536,7 +498,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "08859e8e83c0",
             "lines": [13, 13],
             "note": "fees.md",
@@ -544,7 +505,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:8a3b4d972912ac8e97618eee8eadef1f7ca44f19a83085d820669b3d69083416",
             "note": "berths.md",
             "vault": "org"
           }
@@ -556,7 +516,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "08859e8e83c0",
             "lines": [13, 13],
             "note": "fees.md",
@@ -564,7 +523,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:65c8236ae00c7ad9529ca814f0f7851819790cd785b1357a1cd6f6bc1aad77b6",
             "note": "fees.md",
             "vault": "org"
           }
@@ -576,7 +534,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "08859e8e83c0",
             "lines": [13, 13],
             "note": "fees.md",
@@ -584,7 +541,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:8f9cffe84524499be0a3d0c6b9ca5ed43283b1b0faeec0758bce1f2bbe689ce7",
             "note": "sources/pilot-log.md",
             "vault": "org"
           }
@@ -596,7 +552,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "08859e8e83c0",
             "lines": [13, 13],
             "note": "fees.md",
@@ -604,7 +559,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:c71c852948ab2d7d1efa9fb69d5f52c345e1c37703e4178413949fee48fa7356",
             "note": "tides.md",
             "vault": "org"
           }
@@ -616,7 +570,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "08859e8e83c0",
             "lines": [13, 13],
             "note": "fees.md",
@@ -625,7 +578,6 @@
           "kind": "relation",
           "name": "contradicts",
           "to": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "0522b14cb282",
             "lines": [12, 12],
             "note": "fees.md",
@@ -645,7 +597,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "c359d92368e9",
             "lines": [14, 14],
             "note": "fees.md",
@@ -653,7 +604,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:8a3b4d972912ac8e97618eee8eadef1f7ca44f19a83085d820669b3d69083416",
             "note": "berths.md",
             "vault": "org"
           }
@@ -665,7 +615,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "c359d92368e9",
             "lines": [14, 14],
             "note": "fees.md",
@@ -673,7 +622,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:65c8236ae00c7ad9529ca814f0f7851819790cd785b1357a1cd6f6bc1aad77b6",
             "note": "fees.md",
             "vault": "org"
           }
@@ -685,7 +633,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "c359d92368e9",
             "lines": [14, 14],
             "note": "fees.md",
@@ -693,7 +640,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:a189da0e8d7ca5ba908afed302cd4484441160379e52fa3e12adb1aae5581d98",
             "note": "fees.md",
             "vault": "org"
           }
@@ -705,7 +651,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "c359d92368e9",
             "lines": [14, 14],
             "note": "fees.md",
@@ -713,7 +658,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:8f9cffe84524499be0a3d0c6b9ca5ed43283b1b0faeec0758bce1f2bbe689ce7",
             "note": "sources/pilot-log.md",
             "vault": "org"
           }
@@ -725,7 +669,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "c359d92368e9",
             "lines": [14, 14],
             "note": "fees.md",
@@ -733,7 +676,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:c71c852948ab2d7d1efa9fb69d5f52c345e1c37703e4178413949fee48fa7356",
             "note": "tides.md",
             "vault": "org"
           }
@@ -745,7 +687,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "c359d92368e9",
             "lines": [14, 14],
             "note": "fees.md",
@@ -754,7 +695,6 @@
           "kind": "relation",
           "name": "supersedes",
           "to": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "0522b14cb282",
             "lines": [12, 12],
             "note": "fees.md",
@@ -774,7 +714,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
             "line_id": "011ac15c8eb4",
             "lines": [12, 12],
             "note": "tides.md",
@@ -783,7 +722,6 @@
           "kind": "relation",
           "name": "src",
           "to": {
-            "checksum": "sha256:318688dc180af8f1ff82321c6518a7b6b946a8ca148c62718c2e239f16f320eb",
             "note": "sources/tide-table.md",
             "vault": "org"
           }
@@ -801,7 +739,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
             "line_id": "fed7357161bf",
             "lines": [13, 13],
             "note": "tides.md",
@@ -809,7 +746,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:8a3b4d972912ac8e97618eee8eadef1f7ca44f19a83085d820669b3d69083416",
             "note": "berths.md",
             "vault": "org"
           }
@@ -821,7 +757,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
             "line_id": "fed7357161bf",
             "lines": [13, 13],
             "note": "tides.md",
@@ -829,7 +764,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:65c8236ae00c7ad9529ca814f0f7851819790cd785b1357a1cd6f6bc1aad77b6",
             "note": "fees.md",
             "vault": "org"
           }
@@ -841,7 +775,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
             "line_id": "fed7357161bf",
             "lines": [13, 13],
             "note": "tides.md",
@@ -849,7 +782,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:8f9cffe84524499be0a3d0c6b9ca5ed43283b1b0faeec0758bce1f2bbe689ce7",
             "note": "sources/pilot-log.md",
             "vault": "org"
           }
@@ -861,7 +793,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
             "line_id": "fed7357161bf",
             "lines": [13, 13],
             "note": "tides.md",
@@ -869,7 +800,6 @@
           },
           "kind": "evidence",
           "to": {
-            "checksum": "sha256:c71c852948ab2d7d1efa9fb69d5f52c345e1c37703e4178413949fee48fa7356",
             "note": "tides.md",
             "vault": "org"
           }
@@ -881,7 +811,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
             "line_id": "fed7357161bf",
             "lines": [13, 13],
             "note": "tides.md",
@@ -890,7 +819,6 @@
           "kind": "relation",
           "name": "src",
           "to": {
-            "checksum": "sha256:8f9cffe84524499be0a3d0c6b9ca5ed43283b1b0faeec0758bce1f2bbe689ce7",
             "note": "sources/pilot-log.md",
             "vault": "org"
           }
@@ -902,7 +830,6 @@
           },
           "depth": 1,
           "from": {
-            "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
             "line_id": "fed7357161bf",
             "lines": [13, 13],
             "note": "tides.md",
@@ -911,7 +838,6 @@
           "kind": "relation",
           "name": "endorses",
           "to": {
-            "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
             "line_id": "011ac15c8eb4",
             "lines": [12, 12],
             "note": "tides.md",
@@ -932,20 +858,13 @@
           "author": {
             "actor": "agent:scout",
             "chain": ["person:ada", "agent:scout"],
-            "harness": "scout 0.1",
-            "harness_trust": "client-reported",
             "id": "c1d360d6",
-            "identity_trust": "local",
             "kind": "ai",
-            "origin": "record",
-            "owners": {
-              "agent:scout": "person:ada"
-            }
+            "origin": "record"
           },
           "category": "rule",
           "date": "2026-12-25",
           "loc": {
-            "checksum": "sha256:8a3b4d972912ac8e97618eee8eadef1f7ca44f19a83085d820669b3d69083416",
             "line_id": "5a20de75421f",
             "lines": [12, 12],
             "note": "berths.md",
@@ -958,16 +877,14 @@
           "valid": {
             "from": "2026-12-25"
           },
-          "write_id": "82a30db4d4af.1",
+          "write_id": "ff83a7d384a9.1",
           "written": "2026-12-25"
         }
       ],
       "loc": {
-        "checksum": "sha256:8a3b4d972912ac8e97618eee8eadef1f7ca44f19a83085d820669b3d69083416",
         "note": "berths.md",
         "vault": "org"
       },
-      "text": "---\ntitle: Berths\ntype: note\nderived: true\nauthor: scout\ncreated: 2026-12-25\n---\n# Berths\n\n## Observations\n\n- [rule] Tankers berth at the north quay. #stated (by:scout@c1d360d6 2026-12-25) (unsourced - owner fiat, harbour meeting) (2026-12-25)\n",
       "truncated": false,
       "vaults": ["org"]
     },
@@ -979,20 +896,13 @@
           "author": {
             "actor": "agent:relay",
             "chain": ["person:ada", "agent:relay"],
-            "harness": "relay 0.1",
-            "harness_trust": "client-reported",
             "id": "3ade172e",
-            "identity_trust": "local",
             "kind": "ai",
-            "origin": "record",
-            "owners": {
-              "agent:relay": "person:ada"
-            }
+            "origin": "record"
           },
           "category": "decision",
           "date": "2026-12-25",
           "loc": {
-            "checksum": "sha256:4f371c276e87ed12926fa3b227706f44cf3c16066e4989108fa29653d47cc417",
             "line_id": "875d751574ed",
             "lines": [12, 12],
             "note": "crane.md",
@@ -1005,16 +915,14 @@
           "valid": {
             "from": "2026-12-25"
           },
-          "write_id": "9496ea6dd0ad.1",
+          "write_id": "b6a299afd7b6.1",
           "written": "2026-12-25"
         }
       ],
       "loc": {
-        "checksum": "sha256:4f371c276e87ed12926fa3b227706f44cf3c16066e4989108fa29653d47cc417",
         "note": "crane.md",
         "vault": "org"
       },
-      "text": "---\ntitle: Crane\ntype: note\nderived: true\nauthor: relay\ncreated: 2026-12-25\n---\n# Crane\n\n## Observations\n\n- [decision] The crane stands clear of the tanker berth. [[Berths#^5a20de75421f]] #stated (by:relay@3ade172e 2026-12-25) (unsourced - owner fiat, harbour meeting) (2026-12-25)\n\n## Relations\n\n- depends_on [[Berths]]\n",
       "truncated": false,
       "vaults": ["org"]
     },
@@ -1026,20 +934,13 @@
           "author": {
             "actor": "agent:scout",
             "chain": ["person:ada", "agent:scout"],
-            "harness": "scout 0.1",
-            "harness_trust": "client-reported",
             "id": "c1d360d6",
-            "identity_trust": "local",
             "kind": "ai",
-            "origin": "record",
-            "owners": {
-              "agent:scout": "person:ada"
-            }
+            "origin": "record"
           },
           "category": "rule",
           "date": "2026-12-25",
           "loc": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "0522b14cb282",
             "lines": [12, 12],
             "note": "fees.md",
@@ -1050,7 +951,6 @@
           "sources": [],
           "superseded_by": [
             {
-              "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
               "line_id": "c359d92368e9",
               "lines": [14, 14],
               "note": "fees.md",
@@ -1062,7 +962,7 @@
             "from": "2026-12-25",
             "to": "2026-12-25"
           },
-          "write_id": "82a30db4d4af.3",
+          "write_id": "ff83a7d384a9.3",
           "written": "2026-12-25"
         },
         {
@@ -1070,20 +970,13 @@
           "author": {
             "actor": "agent:relay",
             "chain": ["person:ada", "agent:relay"],
-            "harness": "relay 0.1",
-            "harness_trust": "client-reported",
             "id": "3ade172e",
-            "identity_trust": "local",
             "kind": "ai",
-            "origin": "record",
-            "owners": {
-              "agent:relay": "person:ada"
-            }
+            "origin": "record"
           },
           "category": "contradiction",
           "date": "2026-12-25",
           "loc": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "08859e8e83c0",
             "lines": [13, 13],
             "note": "fees.md",
@@ -1103,7 +996,7 @@
           "valid": {
             "from": "2026-12-25"
           },
-          "write_id": "9496ea6dd0ad.3",
+          "write_id": "b6a299afd7b6.3",
           "written": "2026-12-25"
         },
         {
@@ -1111,20 +1004,13 @@
           "author": {
             "actor": "agent:relay",
             "chain": ["person:ada", "agent:relay"],
-            "harness": "relay 0.1",
-            "harness_trust": "client-reported",
             "id": "3ade172e",
-            "identity_trust": "local",
             "kind": "ai",
-            "origin": "record",
-            "owners": {
-              "agent:relay": "person:ada"
-            }
+            "origin": "record"
           },
           "category": "supersedes",
           "date": "2026-12-25",
           "loc": {
-            "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
             "line_id": "c359d92368e9",
             "lines": [14, 14],
             "note": "fees.md",
@@ -1144,12 +1030,11 @@
           "valid": {
             "from": "2026-12-25"
           },
-          "write_id": "9496ea6dd0ad.4",
+          "write_id": "b6a299afd7b6.4",
           "written": "2026-12-25"
         }
       ],
       "loc": {
-        "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
         "note": "fees.md",
         "vault": "org"
       },
@@ -1157,7 +1042,6 @@
         {
           "by": [
             {
-              "checksum": "sha256:17623a92693e667c36868e0845c8326220794b16fba5db4ae5f41b603d10b8ec",
               "line_id": "c359d92368e9",
               "lines": [14, 14],
               "note": "fees.md",
@@ -1167,7 +1051,6 @@
           "line": 12
         }
       ],
-      "text": "---\ntitle: Fees\ntype: note\nderived: true\nauthor: scout\ncreated: 2026-12-25\n---\n# Fees\n\n## Observations\n\n- [rule] A night at the quay costs 40 euros. #stated (by:scout@c1d360d6 2026-12-25) (unsourced - owner fiat, harbour meeting) (2026-12-25)\n- [contradiction] The office charges 50. [[Fees#^0522b14cb282]] #stated (by:relay@3ade172e 2026-12-25) (unsourced - owner fiat, harbour meeting) (2026-12-25)\n- [supersedes] A night costs 50 euros. [[Fees#^0522b14cb282]] #stated (by:relay@3ade172e 2026-12-25) (unsourced - owner fiat, harbour meeting) (2026-12-25)\n",
       "truncated": false,
       "vaults": ["org"]
     },
@@ -1179,20 +1062,13 @@
           "author": {
             "actor": "agent:scout",
             "chain": ["person:ada", "agent:scout"],
-            "harness": "scout 0.1",
-            "harness_trust": "client-reported",
             "id": "c1d360d6",
-            "identity_trust": "local",
             "kind": "ai",
-            "origin": "record",
-            "owners": {
-              "agent:scout": "person:ada"
-            }
+            "origin": "record"
           },
           "category": "fact",
           "date": "2026-12-25",
           "loc": {
-            "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
             "line_id": "011ac15c8eb4",
             "lines": [12, 12],
             "note": "tides.md",
@@ -1210,7 +1086,7 @@
           "valid": {
             "from": "2026-12-25"
           },
-          "write_id": "82a30db4d4af.2",
+          "write_id": "ff83a7d384a9.2",
           "written": "2026-12-25"
         },
         {
@@ -1218,20 +1094,13 @@
           "author": {
             "actor": "agent:relay",
             "chain": ["person:ada", "agent:relay"],
-            "harness": "relay 0.1",
-            "harness_trust": "client-reported",
             "id": "3ade172e",
-            "identity_trust": "local",
             "kind": "ai",
-            "origin": "record",
-            "owners": {
-              "agent:relay": "person:ada"
-            }
+            "origin": "record"
           },
           "category": "endorsed",
           "date": "2026-12-25",
           "loc": {
-            "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
             "line_id": "fed7357161bf",
             "lines": [13, 13],
             "note": "tides.md",
@@ -1256,16 +1125,14 @@
           "valid": {
             "from": "2026-12-25"
           },
-          "write_id": "9496ea6dd0ad.2",
+          "write_id": "b6a299afd7b6.2",
           "written": "2026-12-25"
         }
       ],
       "loc": {
-        "checksum": "sha256:43415056486ecaa8b2a7c72a04d2a3a164453d08935a01b9bb11767ef2917481",
         "note": "tides.md",
         "vault": "org"
       },
-      "text": "---\ntitle: Tides\ntype: note\nderived: true\nauthor: scout\ncreated: 2026-12-25\n---\n# Tides\n\n## Observations\n\n- [fact] Spring tides reach six metres. #stated (by:scout@c1d360d6 2026-12-25) src:[[Tide table]] @m1 (2026-12-25)\n- [endorsed] The pilots measured it. [[Tides#^011ac15c8eb4]] #stated (by:relay@3ade172e 2026-12-25) src:[[Pilot log]] @m1 (2026-12-25)\n",
       "truncated": false,
       "vaults": ["org"]
     }
@@ -1274,15 +1141,13 @@
     "api": 1,
     "caller": {
       "actor": "person:ada",
-      "chain": ["person:ada"],
-      "identity_trust": "local"
+      "chain": ["person:ada"]
     },
     "mode": "local",
     "server": {
       "name": "exograph",
       "version": "0.1.0"
     },
-    "tools": ["search", "read", "symbol", "map", "history", "links", "note_append", "status"],
     "vaults": {
       "read": ["agent/relay", "agent/scout", "org", "person/ada"],
       "write": ["person/ada", "org"]
@@ -1303,22 +1168,20 @@
   "trace": {
     "events": [
       {
-        "args_summary": "org: fees.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 1
         },
-        "ms": 32,
+        "ms": 30,
         "ok": true,
         "seq": 22,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "fees.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.619Z",
+        "t": "2026-12-25T06:21:44.449Z",
         "tool": "note_append",
         "transport": "stdio",
         "write": {
@@ -1328,42 +1191,38 @@
         }
       },
       {
-        "args_summary": "fees.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 1
         },
-        "ms": 0,
+        "ms": 2,
         "ok": true,
         "seq": 21,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "fees.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.586Z",
+        "t": "2026-12-25T06:21:44.418Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "org: fees.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 1
         },
-        "ms": 29,
+        "ms": 27,
         "ok": true,
         "seq": 20,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "fees.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.585Z",
+        "t": "2026-12-25T06:21:44.414Z",
         "tool": "note_append",
         "transport": "stdio",
         "write": {
@@ -1373,42 +1232,38 @@
         }
       },
       {
-        "args_summary": "fees.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 1
         },
-        "ms": 0,
+        "ms": 1,
         "ok": true,
         "seq": 19,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "fees.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.555Z",
+        "t": "2026-12-25T06:21:44.386Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "org: tides.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 1
         },
-        "ms": 36,
+        "ms": 21,
         "ok": true,
         "seq": 18,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "tides.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.553Z",
+        "t": "2026-12-25T06:21:44.384Z",
         "tool": "note_append",
         "transport": "stdio",
         "write": {
@@ -1418,42 +1273,38 @@
         }
       },
       {
-        "args_summary": "tides.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 1
         },
-        "ms": 3,
+        "ms": 2,
         "ok": true,
         "seq": 17,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "tides.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.516Z",
+        "t": "2026-12-25T06:21:44.362Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "org: crane.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 2
         },
-        "ms": 45,
+        "ms": 21,
         "ok": true,
         "seq": 16,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "crane.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.512Z",
+        "t": "2026-12-25T06:21:44.359Z",
         "tool": "note_append",
         "transport": "stdio",
         "write": {
@@ -1463,97 +1314,87 @@
         }
       },
       {
-        "args_summary": "crane.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "error": {
           "code": "not_found"
         },
         "ms": 0,
         "ok": false,
         "seq": 15,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "crane.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.467Z",
+        "t": "2026-12-25T06:21:44.337Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "fees.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 12
         },
         "ms": 0,
         "ok": true,
         "seq": 14,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "fees.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.466Z",
+        "t": "2026-12-25T06:21:44.336Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "tides.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 12
         },
         "ms": 0,
         "ok": true,
         "seq": 13,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "tides.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.466Z",
+        "t": "2026-12-25T06:21:44.335Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "berths.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 12
         },
         "ms": 0,
         "ok": true,
         "seq": 12,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "berths.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.465Z",
+        "t": "2026-12-25T06:21:44.334Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "quay",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "hits": 3
         },
-        "ms": 0,
+        "ms": 1,
         "ok": true,
         "seq": 11,
-        "session": "9496ea6dd0ad",
-        "t": "2026-12-25T05:57:23.464Z",
+        "session": "b6a299afd7b6",
+        "t": "2026-12-25T06:21:44.333Z",
         "tool": "search",
         "touched": [
           {
@@ -1580,77 +1421,69 @@
         "transport": "stdio"
       },
       {
-        "args_summary": "fees.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 12
         },
         "ms": 0,
         "ok": true,
         "seq": 10,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "fees.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.463Z",
+        "t": "2026-12-25T06:21:44.332Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "tides.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 12
         },
         "ms": 0,
         "ok": true,
         "seq": 9,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "tides.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.462Z",
+        "t": "2026-12-25T06:21:44.331Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "berths.md",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "lines": 12
         },
         "ms": 0,
         "ok": true,
         "seq": 8,
-        "session": "9496ea6dd0ad",
+        "session": "b6a299afd7b6",
         "subject": {
           "kind": "note",
           "note": "berths.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:23.462Z",
+        "t": "2026-12-25T06:21:44.330Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "quay",
         "chain": ["person:ada", "agent:relay"],
-        "client": "relay 0.1",
         "counts": {
           "hits": 3
         },
         "ms": 1,
         "ok": true,
         "seq": 7,
-        "session": "9496ea6dd0ad",
-        "t": "2026-12-25T05:57:23.460Z",
+        "session": "b6a299afd7b6",
+        "t": "2026-12-25T06:21:44.329Z",
         "tool": "search",
         "touched": [
           {
@@ -1677,22 +1510,20 @@
         "transport": "stdio"
       },
       {
-        "args_summary": "org: fees.md",
         "chain": ["person:ada", "agent:scout"],
-        "client": "scout 0.1",
         "counts": {
           "lines": 1
         },
-        "ms": 10,
+        "ms": 24,
         "ok": true,
         "seq": 6,
-        "session": "82a30db4d4af",
+        "session": "ff83a7d384a9",
         "subject": {
           "kind": "note",
           "note": "fees.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:21.120Z",
+        "t": "2026-12-25T06:21:41.930Z",
         "tool": "note_append",
         "transport": "stdio",
         "write": {
@@ -1702,42 +1533,38 @@
         }
       },
       {
-        "args_summary": "fees.md",
         "chain": ["person:ada", "agent:scout"],
-        "client": "scout 0.1",
         "error": {
           "code": "not_found"
         },
         "ms": 1,
         "ok": false,
         "seq": 5,
-        "session": "82a30db4d4af",
+        "session": "ff83a7d384a9",
         "subject": {
           "kind": "note",
           "note": "fees.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:21.109Z",
+        "t": "2026-12-25T06:21:41.904Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "org: tides.md",
         "chain": ["person:ada", "agent:scout"],
-        "client": "scout 0.1",
         "counts": {
           "lines": 1
         },
-        "ms": 10,
+        "ms": 19,
         "ok": true,
         "seq": 4,
-        "session": "82a30db4d4af",
+        "session": "ff83a7d384a9",
         "subject": {
           "kind": "note",
           "note": "tides.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:21.108Z",
+        "t": "2026-12-25T06:21:41.901Z",
         "tool": "note_append",
         "transport": "stdio",
         "write": {
@@ -1747,42 +1574,38 @@
         }
       },
       {
-        "args_summary": "tides.md",
         "chain": ["person:ada", "agent:scout"],
-        "client": "scout 0.1",
         "error": {
           "code": "not_found"
         },
-        "ms": 1,
+        "ms": 2,
         "ok": false,
         "seq": 3,
-        "session": "82a30db4d4af",
+        "session": "ff83a7d384a9",
         "subject": {
           "kind": "note",
           "note": "tides.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:21.097Z",
+        "t": "2026-12-25T06:21:41.880Z",
         "tool": "read",
         "transport": "stdio"
       },
       {
-        "args_summary": "org: berths.md",
         "chain": ["person:ada", "agent:scout"],
-        "client": "scout 0.1",
         "counts": {
           "lines": 1
         },
-        "ms": 18,
+        "ms": 44,
         "ok": true,
         "seq": 2,
-        "session": "82a30db4d4af",
+        "session": "ff83a7d384a9",
         "subject": {
           "kind": "note",
           "note": "berths.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:21.096Z",
+        "t": "2026-12-25T06:21:41.877Z",
         "tool": "note_append",
         "transport": "stdio",
         "write": {
@@ -1792,30 +1615,28 @@
         }
       },
       {
-        "args_summary": "berths.md",
         "chain": ["person:ada", "agent:scout"],
-        "client": "scout 0.1",
         "error": {
           "code": "not_found"
         },
-        "ms": 0,
+        "ms": 1,
         "ok": false,
         "seq": 1,
-        "session": "82a30db4d4af",
+        "session": "ff83a7d384a9",
         "subject": {
           "kind": "note",
           "note": "berths.md",
           "vault": "org"
         },
-        "t": "2026-12-25T05:57:21.076Z",
+        "t": "2026-12-25T06:21:41.831Z",
         "tool": "read",
         "transport": "stdio"
       }
     ],
-    "newest": "55be73133cf824d5-35"
+    "newest": "90dda2dc3ad9c2c3-35"
   },
   "window": {
-    "since": "2026-12-25T05:57:22.223Z",
-    "until": "2026-12-25T05:57:24.726Z"
+    "since": "2026-12-25T06:21:43.038Z",
+    "until": "2026-12-25T06:21:45.558Z"
   }
 }
