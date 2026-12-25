@@ -79,7 +79,6 @@ import { liveBackendServed } from '../live/source';
 import { COMPARE_OPEN } from '../timeline';
 import { isTraceStepState } from './live/pulse';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
-import { useLiveFiring } from './live/useLiveFiring';
 import { AsOfBanner, Scrubber } from './Scrubber';
 import { MapBar, SourcesPanel } from './SourcesPanel';
 import { folderRowId, noteRowId, pathTo, treeRows, vaultRowId, type TreeRow } from './tree';
@@ -784,10 +783,10 @@ function LiveAtlas({
   }, [hood, selectedKey, scene]);
 
   // Live firing (spec 8.6): off by default, and in the address as live=1 (spec 2).
-  // While on, events paint on the map. Until M4's routes are served, Live is hidden.
+  // While on, the map tells what each call did (liveOverlay/). Until M4's routes are
+  // served, Live is hidden.
   const liveServed = liveBackendServed();
   const live = liveServed && loc.live;
-  useLiveFiring(live, api);
   const toggleLive = useCallback(() => {
     update({ live: !locRef.current.live });
   }, [update]);
@@ -1492,16 +1491,6 @@ function LiveAtlas({
           >
             Repositories
           </button>
-          {code === null && (
-            <button
-              type="button"
-              disabled={!scene.notes.size}
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full bg-map-ink px-4 text-sm font-medium text-map enabled:hover:bg-map-ink-muted disabled:bg-surface-2 disabled:text-fg-subtle"
-              onClick={() => canvas.current?.previewGrowth?.()}
-            >
-              <span aria-hidden="true">▶</span> Preview growth
-            </button>
-          )}
           {/* It moves the map, so it is out of reach while code covers that. */}
           <div inert={code !== null} className={code !== null ? 'invisible' : ''}>
             <AtlasToolbar
@@ -1682,6 +1671,7 @@ function LiveAtlas({
                   onView={onView}
                   start={kept?.camera ?? null}
                   onCamera={onCamera}
+                  live={live}
                 />
                 {(snapshot.status === 'loading' && !overview) ||
                 (groups === null && focusedState?.status === 'loading' && only !== null) ||

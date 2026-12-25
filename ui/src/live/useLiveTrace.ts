@@ -8,6 +8,7 @@ import { publishMemoryChange, WRITE_SETTLE_MS } from './changes';
 import { agentName, spokenSummary } from './format';
 import { isOwnCall } from './own';
 import { resolveLiveSource } from './source';
+import { publishLiveState, readLiveState, resetLiveState } from './state';
 import type { LiveEvent, LiveSource, StreamStatus } from './types';
 
 const ANNOUNCE_MS = 2000;
@@ -183,6 +184,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     stopReplayRef.current();
     sessionLocked.current = false;
     chosenSession.current = null;
+    publishLiveState({ session: null });
     setSessionChosen(false);
     // Paused, the list stays where it is; resuming moves it to the latest (spec 8.6).
     if (pausedRef.current) return;
@@ -206,6 +208,12 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     showOwnRef.current = showOwn;
   }, [showOwn]);
 
+  // Before the stream starts, so that what it says first is not overwritten.
+  useEffect(() => {
+    publishLiveState({ status: 'connecting' });
+    return resetLiveState;
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
@@ -220,6 +228,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             // write it could not resume over is read by looking again (changes.ts).
             if (lostSince.current) publishMemoryChange('look');
             lostSince.current = false;
+            publishLiveState({ status: 'live' });
             setStatus('live');
             setAssertive('');
           }
@@ -306,6 +315,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         onLost: (message) => {
           if (cancelled) return;
           lostSince.current = true;
+          publishLiveState({ status: 'lost' });
           setStatus('lost');
           setLostMessage(message ?? 'Live connection lost');
           setAssertive(message ?? 'Live connection lost');
@@ -313,6 +323,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         onDenied: (_message, token) => {
           if (cancelled) return;
           setDeniedToken(token ?? null);
+          publishLiveState({ status: 'denied' });
           setStatus('denied');
           setAssertive('Live connection lost');
         },
@@ -358,6 +369,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       setHeld(0);
       sessionLocked.current = true;
       chosenSession.current = next;
+      publishLiveState({ session: next });
       setSessionChosen(true);
       setSession(next);
     },
@@ -366,6 +378,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
 
   const changeShowOwn = useCallback(
     (on: boolean) => {
+      publishLiveState({ showOwn: on });
       setShowOwn(on);
       // A chosen session of the viewer's own calls only leaves the list once they hide.
       if (
@@ -389,6 +402,9 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       window.clearTimeout(replayTimer.current);
       replayTimer.current = null;
     }
+    if (replayingRef.current) {
+      publishLiveState({ replaying: false, stopped: readLiveState().stopped + 1 });
+    }
     replayingRef.current = false;
     setReplaying(false);
     setReplayed(null);
@@ -399,6 +415,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     const steps = visibleOf(events, showOwn, session, viewerRef.current);
     if (steps.length === 0) return;
     replayingRef.current = true;
+    publishLiveState({ replaying: true });
     setReplaying(true);
     setReplayed([]);
     let i = 0;
@@ -406,6 +423,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       const step = steps[i];
       if (!step) {
         replayingRef.current = false;
+        publishLiveState({ replaying: false });
         setReplaying(false);
         setReplayed(null);
         replayTimer.current = null;
@@ -424,6 +442,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
   }, [events, session, showOwn, stopReplay]);
 
   const retry = useCallback(() => {
+    publishLiveState({ status: 'connecting' });
     setStatus('connecting');
     setGeneration((n) => n + 1);
   }, []);

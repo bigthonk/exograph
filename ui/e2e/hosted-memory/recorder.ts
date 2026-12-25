@@ -2,10 +2,10 @@
 // receives, what the map's canvas paints, and when the document first holds something. It
 // changes nothing: the page's own code reads the same stream and paints the same picture.
 //
-// The canvas is the only place an animation exists, so it is watched where it is painted:
-// a pulse is a circle stroked in the `--firing` colour, which nothing else on the map uses,
-// and growth is the mark that counts new notes and links ("+1 note"). Both
-// count only when the canvas's pixels show them.
+// An animation is watched where it is painted. A pulse is a circle stroked in the `--firing`
+// colour, which nothing else on the map uses: on the canvas, or as a ring of the trails, which
+// lie over it. Growth is the canvas's mark that counts new notes and links ("+1 note"). What is
+// on the canvas counts only when its pixels show it, and a ring only where nothing hides it.
 
 import type { Page } from '@playwright/test';
 
@@ -132,11 +132,11 @@ function record() {
    * covered, without a size, or outside the view. Nor is anything on a canvas that is not shown.
    */
   type Box = [left: number, top: number, width: number, height: number];
-  /** Whether the page shows the canvas: a hidden or see-through one holds the same pixels. */
-  const displayed = (canvas: HTMLCanvasElement) => {
-    if (!canvas.checkVisibility({ visibilityProperty: true })) return false;
+  /** Whether the page shows it: a hidden or see-through canvas holds the same pixels. */
+  const displayed = (shape: Element) => {
+    if (!shape.checkVisibility({ visibilityProperty: true })) return false;
     let opacity = 1;
-    for (let el: Element | null = canvas; el; el = el.parentElement) {
+    for (let el: Element | null = shape; el; el = el.parentElement) {
       const { opacity: own, filter } = getComputedStyle(el);
       const filtered = /opacity\(([\d.]+)(%?)\)/.exec(filter);
       opacity *= Number(own) * (filtered ? Number(filtered[1]) / (filtered[2] ? 100 : 1) : 1);
@@ -260,6 +260,57 @@ function record() {
     },
   });
   /* eslint-enable @typescript-eslint/unbound-method */
+
+  // The rings of the trails, looked at in every frame while there are any.
+  const RINGS = '[data-testid="trail-overlay"] [data-shape="ring"] path[stroke]';
+  /** Where each ring was seen: its numbers are rounded, so its middle moves by a hair. */
+  const middles = new WeakMap<Element, { x: number; y: number }>();
+  let tone = '';
+  const toneOf = () => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--firing)';
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  };
+  const seeRing = (path: Element) => {
+    const map = document.querySelector('canvas');
+    if (!map || !displayed(path) || getComputedStyle(path).stroke !== (tone ||= toneOf())) return;
+    const box = path.getBoundingClientRect();
+    const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    // Pointers go through the trails, so what is hit there is the map, unless something is over
+    // it. A quarter of the ring is enough, as above.
+    let clear = 0;
+    for (let i = 0; i < 16; i += 1) {
+      const angle = (i * Math.PI) / 8;
+      const x = middle.x + (box.width / 2) * Math.cos(angle);
+      const y = middle.y + (box.height / 2) * Math.sin(angle);
+      if (document.elementFromPoint(x, y) === map) clear += 1;
+    }
+    if (box.width < 2 || clear < 4) return;
+    const last = middles.get(path);
+    const moved = !last || Math.hypot(last.x - middle.x, last.y - middle.y) > 1;
+    const { x, y } = moved ? middle : last;
+    middles.set(path, { x, y });
+    const at = map.getBoundingClientRect();
+    const scale = map.width / map.clientWidth;
+    recording.pulses.push({
+      at: Date.now(),
+      x: Math.round((x - at.left) * scale),
+      y: Math.round((y - at.top) * scale),
+    });
+  };
+  let looking = false;
+  const lookAtRings = () => {
+    const rings = document.querySelectorAll(RINGS);
+    looking = rings.length > 0;
+    if (!looking) return;
+    rings.forEach(seeRing);
+    requestAnimationFrame(lookAtRings);
+  };
+  new MutationObserver(() => {
+    if (!looking) lookAtRings();
+  }).observe(document, { subtree: true, childList: true });
 }
 
 /** A page that is being recorded. */

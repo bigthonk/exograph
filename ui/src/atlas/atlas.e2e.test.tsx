@@ -533,6 +533,9 @@ describe('the atlas', () => {
   it('turns live firing on and off with its toggle and with l, off by default (spec 8.6)', async () => {
     const user = userEvent.setup();
     const { router } = await openAtlas();
+    // The overlay's marks of a call (liveOverlay/), and pulses of the engine's own, which
+    // would paint the same call twice.
+    const marks = () => document.querySelectorAll('[data-testid=live-overlay] [data-kind=hit]');
     const pulses: AtlasSignal[] = [];
     const unsubscribe = subscribeAtlas((signal) => {
       if (signal.type === 'pulse') pulses.push(signal);
@@ -542,12 +545,18 @@ describe('the atlas', () => {
       tool: 'search',
       touched: [{ kind: 'note', vault: 'eng', note: firstNote.path }],
     });
+    const publish = async () => {
+      act(() => {
+        publishLiveEvent(call);
+      });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+    };
     try {
       const toggle = screen.getByRole('button', { name: 'Live firing' });
       expect(toggle).toHaveAttribute('aria-pressed', 'false');
       expect(toggle).toHaveAttribute('aria-keyshortcuts', 'l');
-      publishLiveEvent(call);
-      expect(pulses).toEqual([]);
+      await publish();
+      expect(marks()).toHaveLength(0);
 
       // l is an atlas key: it needs focus in the tree or the toolbar (spec 6).
       screen.getByRole('heading', { name: 'Atlas', level: 1 }).focus();
@@ -558,21 +567,26 @@ describe('the atlas', () => {
       await user.keyboard('l');
       expect(toggle).toHaveAttribute('aria-pressed', 'true');
       expect(search(router).live).toBe('1');
-      // Let the toggle's effects run before the next call arrives.
-      await act(() => Promise.resolve());
-      // While on, each live call of the frame's stream paints on the map.
-      publishLiveEvent(call);
-      expect(pulses).toHaveLength(1);
+      // While on, each live call of the frame's stream is told on the map, once.
+      await publish();
+      expect(marks()).toHaveLength(1);
 
       await user.click(toggle);
       expect(toggle).toHaveAttribute('aria-pressed', 'false');
       expect(search(router).live).toBeUndefined();
-      await act(() => Promise.resolve());
-      publishLiveEvent(call);
-      expect(pulses).toHaveLength(1);
+      expect(marks()).toHaveLength(0);
+      await publish();
+      expect(marks()).toHaveLength(0);
+      expect(pulses).toEqual([]);
     } finally {
       unsubscribe();
     }
+  });
+
+  it('offers no made-up growth: a preview of writes that never happened', async () => {
+    await openAtlas('/atlas?live=1');
+    expect(screen.queryByRole('button', { name: /preview growth/i })).toBeNull();
+    expect(screen.queryByText(/preview growth/i)).toBeNull();
   });
 
   it('opens with live firing on from the address', async () => {
