@@ -234,15 +234,16 @@ it('keeps focus on Live firing when toggling it on a repository-only Atlas', asy
     answer: () => empty,
     tools: { status: { ...fresh, totals: STATUS.totals } },
   });
-  const router = renderApp(client);
+  const router = renderApp(client, '/atlas?live=1');
   await screen.findByText('No notes on the map yet');
   const toggle = screen.getByRole('button', { name: 'Live firing' });
   toggle.focus();
   await userEvent.keyboard('{Enter}');
-  expect(router.state.location.search).toBe('?live=1');
+  expect(router.state.location.search).toBe('');
+  await screen.findByText('No notes on the map yet');
   expect(toggle).toHaveFocus();
   await userEvent.keyboard('{Enter}');
-  await screen.findByText('No notes on the map yet');
+  expect(router.state.location.search).toBe('?live=1');
   expect(toggle).toHaveFocus();
 });
 

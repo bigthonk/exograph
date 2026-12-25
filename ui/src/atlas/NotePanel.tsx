@@ -2,7 +2,7 @@
 // what it relates to, and the ways on: the Inspector, neighbourhood focus, and a new
 // observation, which is off while the map shows a past date.
 
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import { Button } from '../components/Button';
 import {
@@ -85,8 +85,15 @@ export function NotePanel(props: NotePanelProps) {
     : !props.canWrite
       ? 'You can read this vault and cannot write to it.'
       : null;
+  // The panel or its details scroll, by its height. Another note starts at its top.
+  const panel = useRef<HTMLElement>(null);
+  const details = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    for (const box of [panel.current, details.current]) if (box) box.scrollTop = 0;
+  }, [placed.key]);
   return (
     <aside
+      ref={panel}
       aria-labelledby="atlas-note-title"
       className="flex h-full w-80 max-w-full shrink-0 flex-col overflow-y-auto [container-type:size] border-l border-line bg-surface shadow-md max-[1100px]:absolute max-[1100px]:inset-y-0 max-[1100px]:right-0 max-[1100px]:z-20"
     >
@@ -114,7 +121,10 @@ export function NotePanel(props: NotePanelProps) {
       </header>
       {/* The details scroll between the title and the buttons. A phone leaves too little height
           for that: there the panel scrolls as one, and stays off the date controls below it. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 [@container(max-height:24rem)]:flex-none [@container(max-height:24rem)]:overflow-visible">
+      <div
+        ref={details}
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 [@container(max-height:24rem)]:flex-none [@container(max-height:24rem)]:overflow-visible"
+      >
         <dl className={props.lineFocused ? 'hidden' : 'flex flex-col gap-4'}>
           <Row label={asOf === null ? 'Lines' : `Lines valid on ${asOf}`}>
             <span className="tabular-nums">

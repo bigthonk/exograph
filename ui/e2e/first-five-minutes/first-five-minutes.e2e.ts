@@ -322,6 +322,124 @@ test.describe('the published quickstart, from an empty root', () => {
   });
 });
 
+/** The windows of issue 810, a tablet, and small phones with their browser's bars. */
+const WINDOWS = [
+  [1920, 950],
+  [1440, 900],
+  [1440, 780],
+  [1536, 730],
+  [1280, 720],
+  [1366, 650],
+  [1280, 650],
+  [768, 1024],
+  [390, 844],
+  [390, 664],
+  [375, 667],
+  [360, 640],
+] as const;
+
+/** Whether all of `target` is in sight: in the window, with nothing over it, faded or cut. */
+const inSight = (target: Locator) =>
+  target.evaluate((node) => {
+    const more = document.querySelector('[data-testid="more-below"]')?.getBoundingClientRect();
+    // One box for each line of a link that wraps.
+    const boxes = [...node.getClientRects()];
+    return (
+      more !== undefined &&
+      boxes.length > 0 &&
+      boxes.every(
+        ({ left, top, bottom, width, height }) =>
+          height > 0 &&
+          bottom <= more.top &&
+          // From edge to edge both ways; 8 pixels in, past the rounded corners.
+          [1, height / 4, height / 2, (3 * height) / 4, height - 1].every((y) =>
+            [8, width / 4, width / 2, (3 * width) / 4, width - 8].every((x) =>
+              node.contains(document.elementFromPoint(left + x, top + y)),
+            ),
+          ),
+      )
+    );
+  });
+
+test.describe('the first steps in windows of many sizes', () => {
+  test('the prompt and its button are in sight, and it is plain that more follows', async ({
+    page,
+  }) => {
+    const root = tempRoot('first-steps');
+    let ui: UiServer | undefined;
+    try {
+      run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+      ui = await startUi(root, 'person:alice');
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      for (const [width, height] of WINDOWS) {
+        await test.step(`${String(width)}x${String(height)}`, async () => {
+          await page.setViewportSize({ width, height });
+          if (ui) await open(page, ui, '/');
+          await page.getByRole('button', { name: 'Open Atlas' }).click();
+          const section = panel(page).locator('section').first();
+          const copy = panel(page).getByRole('button', { name: 'Copy prompt' });
+          const prompt = panel(page).getByRole('textbox', { name: 'Prompt for your assistant' });
+          await expect(copy).toBeVisible();
+          // Nothing was scrolled.
+          expect(await section.evaluate((node) => node.scrollTop)).toBe(0);
+          await expect
+            .poll(() => inSight(heading(page, '1 of 3. Ask your assistant to save one')))
+            .toBe(true);
+          await expect.poll(() => inSight(copy)).toBe(true);
+          await expect.poll(() => inSight(prompt)).toBe(true);
+          // All of its words, with nothing to scroll inside the field.
+          expect(
+            await prompt.evaluate((node) => [
+              node.scrollHeight - node.clientHeight,
+              node.scrollWidth - node.clientWidth,
+            ]),
+          ).toEqual([0, 0]);
+          await expectPanelFits(page);
+          // What does not fit fades out along the lower edge of the panel.
+          const edge = () =>
+            section.evaluate((node) => {
+              const more = node.querySelector('[data-testid="more-below"]');
+              const last = more?.previousElementSibling;
+              if (!more || !last) throw new Error('no lower edge');
+              const { top, bottom } = more.getBoundingClientRect();
+              return {
+                gap: Math.round(node.getBoundingClientRect().bottom - bottom),
+                fades: getComputedStyle(more).backgroundImage.startsWith('linear-gradient'),
+                over: last.getBoundingClientRect().bottom > top,
+              };
+            });
+          const more = await section.evaluate((node) => node.scrollHeight > node.clientHeight);
+          expect(await edge()).toEqual({ gap: 1, fades: true, over: more });
+
+          await copy.click();
+          const said = panel(page).getByText('Copied. Paste it into your assistant.');
+          await expect.poll(() => inSight(said)).toBe(true);
+          expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+            await prompt.inputValue(),
+          );
+
+          // By keyboard, no stop is left under the fading edge, and at the end nothing is.
+          const stops = await section.locator('a, button, textarea').count();
+          await panel(page).getByRole('button', { name: 'Hide the steps' }).focus();
+          for (let i = 1; i < stops; i++) {
+            await page.keyboard.press('Tab');
+            await expect.poll(() => inSight(page.locator(':focus'))).toBe(true);
+          }
+          await expect(page.getByRole('link', { name: 'See a sample decision' })).toBeFocused();
+          await section.evaluate((node) => {
+            node.scrollTop = node.scrollHeight;
+          });
+          expect(await edge()).toEqual({ gap: 1, fades: true, over: false });
+        });
+      }
+      expect(vaultDigest(root)).toEqual({});
+    } finally {
+      await ui?.stop();
+      removeRoot(root);
+    }
+  });
+});
+
 for (const [device, viewport] of [
   ['a desktop', { width: 1280, height: 800 }],
   ['a phone', { width: 390, height: 844 }],
@@ -366,6 +484,13 @@ for (const [device, viewport] of [
         await expect(panel(page)).toContainText(`vaults/${VAULT}/`);
         await expectAccessible(page, `the first steps on ${device}`);
         await expectPanelFits(page);
+        // Nothing to move, search or go back to yet; the vaults stay in reach.
+        const bars = [
+          page.getByRole('group', { name: 'Atlas controls' }),
+          page.getByRole('search', { name: 'Search notes on this map' }),
+          page.getByLabel('Date to view'),
+        ];
+        for (const bar of bars) await expect(bar).toBeHidden();
         await page.screenshot({ path: info.outputPath('steps.png') });
 
         // Every stop of the panel is reached, and reading and checking write nothing.
@@ -395,6 +520,7 @@ for (const [device, viewport] of [
             return saved;
           },
         );
+        for (const bar of bars) await expect(bar).toBeVisible();
         // The note is on the map, and the focus went on.
         await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeFocused();
         expect((await seen()).slice(1)).toEqual(['empty', 'first-write', 'none']);
@@ -502,6 +628,25 @@ for (const [device, viewport] of [
           expect(map.right).toBeLessThanOrEqual(steps.left + 1);
           await expect.poll(() => drawnTitles(page), SHOWN).toContain('tidepool');
         }
+
+        // In a low window, and in one too narrow for both, the prompt can be copied at once.
+        const windows = phone
+          ? [{ width: 360, height: 640 }]
+          : [
+              { width: 1280, height: 650 },
+              { width: 1100, height: 650 },
+              { width: 1024, height: 700 },
+            ];
+        for (const size of windows) {
+          await page.setViewportSize(size);
+          for (const part of [
+            panel(page).getByRole('button', { name: 'Copy prompt' }),
+            panel(page).getByRole('textbox', { name: 'Prompt for your assistant' }),
+          ]) {
+            await expect.poll(() => inSight(part)).toBe(true);
+          }
+        }
+        await page.setViewportSize(viewport);
 
         // Its code opens from the list, and the steps are as they were on the way back.
         await panel(page).getByRole('button', { name: 'Hide the steps' }).click();

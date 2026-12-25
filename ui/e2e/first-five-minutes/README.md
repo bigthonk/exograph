@@ -36,6 +36,7 @@ version, the mode and the window. The Atlas journeys also leave `steps.png` and
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | the published quickstart, from an empty root                  | The page's commands are run as printed. The client is started from what they registered. Thursday is recorded, Friday replaces it, and both lines are read back. A new process that is told neither date nor place finds the note by searching and cites both lines, 12 and 13, with whom they are from. The Atlas then finds the one note, without a welcome or first steps. `local` alone, as the page uses `exograph ui` |
 | the Atlas of a new memory, on a desktop and a phone           | By keyboard: the welcome page, **Open Atlas**, the steps, **Check again**. A note is saved and the panel goes `empty`, `first-write`, gone, with no reload. The focus goes to the heading. On the desktop the note is selected, and the correction shows beside the map. On the phone the map stays uncovered until the note is chosen. Opened again, it is a memory like any other                                         |
+| the first steps in windows of many sizes                      | From 1920×950 to 1280×650, a tablet and phones down to 360×640, with nothing scrolled: the first step's heading, **Copy prompt** and the prompt are in sight, with nothing over them, and what follows fades out at the lower edge. Copying says so in sight. No keyboard stop is left under that edge                                                                                                                      |
 | a new memory made with a repository, on a desktop and a phone | The root is made with `exograph init --repo`. Its Atlas opens on the steps, with the prompt, the sample and, in `local`, the way to Setup. On the desktop the whole map is beside them, with the repository drawn. The repository's code opens from the list, and the way back leads to the steps as they were left. The first note then ends them as above                                                                 |
 | a memory that has notes, on a desktop and a phone             | The panel never appears on its Atlas, on a past date or in a search that finds nothing. With every note filtered out it says so and offers to clear the filters, never to save a note. The vault files stay as they were                                                                                                                                                                                                    |
 
@@ -72,9 +73,8 @@ panel does not give, for a facilitator to look out for:
   assistant does so from the prompt alone is not shown.
 - **From the welcome page to the steps.** The prompt for a first note is behind **Open
   Atlas**. **Connect a client** explains the connection and does not lead to it.
-- **The keyboard's way to the steps.** On the desktop it takes 33 Tab presses from the
-  heading to the panel, through the toolbar, the search field and the side panel, and 16 on
-  the phone. On the way, Tab chooses the first vault of the tree, as it always has.
-- **The phone's toolbar** is wider than the window and has to be scrolled sideways. The panel
-  itself fits.
+- **The keyboard's way to the steps.** On the desktop it takes 22 Tab presses from the
+  heading to the panel, through the side panel, and 5 on the phone. On the way, Tab chooses the first vault of the tree, as it always has.
+- **A phone on its side** (844×390) shows the title and the first step's heading. The prompt
+  has to be scrolled to.
 - **The sign-in link** has to be copied whole from the terminal, and the server left running.

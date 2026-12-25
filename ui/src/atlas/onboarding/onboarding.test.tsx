@@ -67,8 +67,26 @@ describe('an empty map', () => {
     });
     expect(prompt.value).toMatch(/in Exograph\./);
     await user.click(button('Copy prompt'));
-    expect(await screen.findByText('Prompt copied. Paste it into your assistant.')).toBeVisible();
+    expect(await screen.findByText('Copied. Paste it into your assistant.')).toBeVisible();
     expect(await navigator.clipboard.readText()).toBe(prompt.value);
+  });
+
+  it('has the button and what it says before the prompt, and numbers the steps', async () => {
+    const user = userEvent.setup();
+    open();
+    await title(EMPTY_TITLE);
+    const prompt = screen.getByRole('textbox');
+    await user.click(button('Copy prompt'));
+    const copied = await screen.findByText('Copied. Paste it into your assistant.');
+    for (const before of [button('Copy prompt'), copied]) {
+      expect(before.compareDocumentPosition(prompt)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
+    const steps = screen.getAllByRole('heading', { level: 3 }).map((step) => step.textContent);
+    expect(steps).toEqual([
+      '1 of 3. Ask your assistant to save one',
+      '2 of 3. See it land here',
+      '3 of 3. Find it again',
+    ]);
   });
 
   it.each(['refused', 'missing'])(

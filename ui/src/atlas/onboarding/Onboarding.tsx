@@ -105,9 +105,9 @@ function Panel({
       ref={panel}
       tabIndex={-1}
       aria-labelledby={id}
-      className={`pointer-events-auto max-h-full w-full max-w-xl space-y-4 overflow-y-auto rounded-lg border border-line bg-surface p-5 text-md wrap-anywhere text-fg-muted shadow-md ${
+      className={`pointer-events-auto max-h-full w-full max-w-xl space-y-4 scroll-pb-6 overflow-y-auto rounded-lg border border-line bg-surface px-5 pt-5 text-md wrap-anywhere text-fg-muted shadow-md ${
         besideMap
-          ? 'min-[1100px]:space-y-3 min-[1100px]:rounded-none min-[1100px]:border-0 min-[1100px]:border-l min-[1100px]:p-4 min-[1100px]:shadow-none'
+          ? 'min-[1100px]:rounded-none min-[1100px]:border-0 min-[1100px]:border-l min-[1100px]:shadow-none'
           : ''
       }`}
     >
@@ -115,6 +115,12 @@ function Panel({
         {title}
       </h2>
       {children}
+      {/* What does not fit fades out at the lower edge. At the end this is the padding. */}
+      <div
+        aria-hidden="true"
+        data-testid="more-below"
+        className="pointer-events-none sticky bottom-0 -mx-5 h-6 bg-linear-to-t from-surface to-transparent"
+      />
     </section>
   );
 }
@@ -180,7 +186,7 @@ function Steps({
   return (
     <div className="space-y-5">
       <section className="space-y-2">
-        <h3 className="text-lg text-fg">1. Ask your assistant to save one</h3>
+        <h3 className="text-lg text-fg">1 of 3. Ask your assistant to save one</h3>
         <CopyPrompt label="Prompt for your assistant" prompt={PROMPT} />
         <p>
           Keep the word “Exograph” in it. Without it, an assistant may use a memory of its own.{' '}
@@ -198,7 +204,7 @@ function Steps({
         </p>
       </section>
       <section className="space-y-2">
-        <h3 className="text-lg text-fg">2. See it land here</h3>
+        <h3 className="text-lg text-fg">2 of 3. See it land here</h3>
         <FirstPlace vaults={snapshot.overview?.vaults ?? []} destination={vault} waiting={false} />
         <p>
           Nothing is there yet. Your note will be a disc in <strong>{vault}</strong>, unless you ask
@@ -207,7 +213,7 @@ function Steps({
         <Storage session={session} vault={vault} />
       </section>
       <section className="space-y-2">
-        <h3 className="text-lg text-fg">3. Find it again</h3>
+        <h3 className="text-lg text-fg">3 of 3. Find it again</h3>
         <p>
           Start a new chat and ask: <q>{FIND_PROMPT}</q>
         </p>
@@ -241,7 +247,7 @@ function Empty({
         <>
           <Button
             variant="ghost"
-            className="-ms-3"
+            className="-ms-3 -mt-2 mb-1"
             aria-expanded={open}
             aria-controls={stepsId}
             onClick={() => {
@@ -474,7 +480,7 @@ export function Onboarding(props: OnboardingProps) {
       {stage.kind === 'shown' ? null : (
         <div
           data-onboarding={stage.kind}
-          className={`pointer-events-none absolute inset-0 flex justify-center p-4 ${
+          className={`pointer-events-none absolute inset-0 flex justify-center p-2 sm:p-4 ${
             besideMap ? BESIDE : 'items-center'
           }`}
         >
