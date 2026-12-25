@@ -99,6 +99,7 @@ def written(date):
 class Check:
     def __init__(self):
         self.problems = []
+        self.in_order = True        # every object has its members in the order of the format
 
     def need(self, fits, where, problem):
         if not fits:
@@ -114,6 +115,7 @@ class Check:
         lacks = [name for name, required in allowed.items() if required and name not in value]
         for name in lacks:
             self.need(False, where, "%r is missing" % name)
+        self.in_order &= list(value) == [name for name in allowed if name in value]
         return not lacks
 
     def items(self, value, where):
@@ -277,6 +279,14 @@ class Check:
             shown.update(about)
             first.update((i, n) for i in new)
             lines = [i for i in new if nodes[i]["kind"] == "line"]
+            # What the event may be the first to show. A node that came in with another one
+            # would bring its edges too early.
+            due = {end for kind in ("contains", "wrote", "cites", "points_at") for ends in self.ends[kind]
+                   for end in ends if set(ends) & set(lines)}
+            due |= {about[0]} if event["kind"] == "retrieved" else set()
+            due |= {person for agent, person in self.ends["acts_for"] if agent in due}
+            for i in new:
+                self.need(i in due, where, "is the first to show %s, and does not tell of it" % i)
             for pair in self.ends["contains"] | self.ends["wrote"]:
                 self.need(pair[1] not in lines or pair[0] in about, where, "shows %s without %s" % pair[::-1])
             for i in new:
@@ -334,10 +344,12 @@ def load(path):
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
         graph = parse(text)
+        check = Check()
+        check.graph(graph)
     except (OSError, ValueError, RecursionError) as why:
         return None, ["cannot be read: %s" % why]
-    found = problems(graph)
-    if not found and text != text_of(graph):
+    found = check.problems
+    if not found and not (check.in_order and text == text_of(graph)):
         found = ["is not spelled as seed.py writes it"]
     return graph, found
 

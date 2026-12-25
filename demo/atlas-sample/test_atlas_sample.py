@@ -9,6 +9,7 @@ one they are skipped, and the last line says so.
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import copy
+import functools
 import io
 import json
 import os
@@ -25,6 +26,15 @@ BINARY = Path(os.environ.get("EXOGRAPH_BINARY", seed.BINARY)).resolve()
 SAVED = Path(shape.GRAPH).read_bytes().decode("utf-8")
 PLAN = "root/vaults/team/kestrel/launch/launch-plan.md"
 README = (seed.HERE / "README.md").read_text(encoding="utf-8")
+
+# What the export does not look at in the tools' answers. None of it gets into the graph.
+IGNORED = (
+    "search.vaults", "search.more", "search.words", "search.match",         # about the search as a whole
+    "search.hits.score", "search.hits.matched",                             # the rank of a hit
+    "history.",                                                             # but for the commit it names
+    "links.vaults", "links.more", "links.edges.depth",
+    "status.server", "status.totals", "status.repos",                       # its `vault` is checked
+)
 
 
 def story():
@@ -160,7 +170,11 @@ class Format(unittest.TestCase):
 
     def test_an_edge_shows_with_the_event_that_tells_of_it(self):
         self.event("move-launch")["nodeIds"].append("agent-relay")
+        self.refused("events.6.: is the first to show agent-relay, and does not tell of it")
         self.refused("events.7.: is not the first to show agent-relay")
+        self.setUp()
+        self.event("save-maps")["nodeIds"].append("note-release-checklist")
+        self.refused("events.1.: is the first to show note-release-checklist, and does not tell of it")
         # For each kind, the end that should be there by then is held back to the last event.
         for kind, held in (("cites", "source-screen-reader-test"), ("points_at", "code-path-list"),
                            ("wrote", "person-nadia"), ("contains", "note-path-list"), ("acts_for", "person-alice"),
@@ -222,6 +236,7 @@ class Format(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "graph.json")
             for text, why in ((SAVED.replace("  ", " "), "spelled"), (SAVED.replace("\n", "\r\n"), "spelled"),
+                              (SAVED.replace('  "version": 1,\n  "fictional": true,', '  "fictional": true,\n  "version": 1,'), "spelled"),
                               (SAVED[:-9], "cannot be read"), ("\ufeff" + SAVED, "cannot be read"),
                               (SAVED.replace("{", '{"version": 1,', 1), "given twice"), ("[" * 100000, "cannot be read")):
                 Path(path).write_bytes(text.encode("utf-8"))
@@ -340,89 +355,87 @@ class Exported(unittest.TestCase):
         answer, = [event for event in graph["events"] if event["kind"] == "retrieved"]
         self.assertEqual(answer["nodeIds"][:3], ["agent-relay", "line-launch-friday", "line-launch-thursday"])
 
-    def garbled(self, name, why, change):
-        """An export through clients whose calls or answers are changed: it stops and says why.
-        Without a `why`, it must give the saved graph."""
+    def test_other_words_than_the_storys_are_not_written(self):
         class Garbled(seed.Session):
             def call(self, tool, **args):
-                args = copy.deepcopy(args)
-                change(tool, args, None)
+                if tool == "note_append":
+                    args = copy.deepcopy(args)
+                    args["observations"][0]["text"] += " Really."
+                return super().call(tool, **args)
+
+        with self.assertRaisesRegex(seed.Failed, "the words of launch-thursday"):
+            self.export("garbled", story(), Garbled)
+
+    def test_a_line_of_another_writer_is_not_exported(self):
+        root = seed.Root(BINARY, self.folder, story())
+        plain = root.session
+        root.session = lambda name: plain("nadia" if name == "theo" else name)
+        with self.assertRaisesRegex(seed.Failed, "the author of save-maps"):
+            seed.Export(root).play()
+
+    def test_no_value_of_any_answer_can_be_wrong_unseen(self):
+        """Records every answer of one export. Then plays them again in memory, each time with
+        one value of one answer changed or left out: the export must stop. IGNORED has what
+        the export may miss, and none of it is in the graph."""
+        log = []
+
+        class Recorder(seed.Session):
+            def call(self, tool, **args):
                 body = super().call(tool, **args)
-                change(tool, args, body)
+                log.append((tool, args, copy.deepcopy(body)))
                 return body
 
-        if why is None:
-            self.assertEqual(self.export(name, story(), Garbled), SAVED)
-            return
-        with self.assertRaisesRegex(seed.Failed, why, msg=name):
-            self.export(name, story(), Garbled)
+        class Player:
+            def __init__(self):
+                self.left = iter(log)
 
-    def test_other_words_than_the_storys_are_not_exported(self):
-        def write(tool, args, body):
-            if tool == "note_append" and body is None:
-                args["observations"][0]["text"] += " Really."
+            def __enter__(self):
+                return self
 
-        def search(tool, args, body):
-            if tool == "search" and body:
-                for hit in body["hits"]:
-                    hit["text"] = [text.replace("Friday 4", "Thursday 3") for text in hit["text"]]
-
-        def code(tool, args, body):
-            if body and "build_pack" in args.get("anchor", ""):
-                body["text"] = "def build_pack():\n    return None\n"
-
-        self.garbled("write", "the words of launch-thursday", write)
-        self.garbled("search", "the words of launch-friday", search)
-        self.garbled("code", "the code of build_pack", code)
-
-    def test_every_answer_with_lines_is_checked(self):
-        """One fault, planted in the last line of each answer that has lines, one run for each."""
-        def fault(place, seen):
-            def change(tool, args, body):
-                lines = [hit["line"] for hit in (body or {}).get("hits", []) if "line_id" in hit["loc"]]
-                lines += (body or {}).get("lines", [])
-                if lines:
-                    seen.append(tool)
-                    if len(seen) == place:
-                        lines[-1]["provenance"] = "hunch"
-            return change
-
-        seen = []
-        self.garbled("run", None, fault(0, seen))
-        self.assertEqual(seen.count("search"), 1)
-        self.assertGreater(seen.count("read"), 20)
-        with ThreadPoolExecutor(6) as pool:
-            for _ in pool.map(lambda place: self.garbled("run-%d" % place, "the provenance of", fault(place, [])),
-                              range(1, len(seen) + 1)):
+            def __exit__(self, *_):
                 pass
 
-    def test_a_line_that_replaces_itself_ends_the_run(self):
-        def round_and_round(tool, args, body):
-            for line in (body or {}).get("lines", []):
-                line["superseded_by"] = [line["loc"]]
+            def call(self, tool, **args):
+                was, asked, body = next(self.left)
+                seed.same("the call", (tool, args), (was, asked))
+                return body
 
-        self.garbled("forward", "launch-friday replaces itself", round_and_round)
+        root = seed.Root(BINARY, self.folder, story())
+        root.client = Recorder
+        self.assertEqual(shape.text_of(seed.Export(root).play()), SAVED)
+        root.sync = lambda: None
+        root.function = functools.lru_cache(None)(lambda loc, real=root.function: real(json.loads(loc)))
+        ask, root.function = root.function, lambda loc: ask(json.dumps(loc))
 
-        def back(tool, args, body):
-            for line in (body or {}).get("lines", []):
-                line["pointers"] = [{"type": "supersedes", "line_id": line["loc"]["line_id"]}]
+        def missed():
+            """Whether the export of the changed answers goes through."""
+            player = Player()
+            root.session = lambda name: player
+            try:
+                self.assertEqual(shape.text_of(seed.Export(root).play()), SAVED)
+            except (seed.Failed, LookupError, TypeError, ValueError, AttributeError):
+                return False
+            return True
 
-        self.garbled("back", "launch-friday replaces itself", back)
-
-    def test_other_evidence_or_another_author_is_not_exported(self):
-        def lines(change):
-            def apply(tool, args, body):
-                for line in (body or {}).get("lines", []):
-                    change(line)
-            return apply
-
-        for name, why, change in (
-                ("source", "the sources of launch-thursday", lambda line: line["sources"][0].update(target="Field test")),
-                ("none", "the sources of launch-thursday", lambda line: line["sources"].clear()),
-                ("code", "the code of pack-before-walk", lambda line: line["anchors"].clear()),
-                ("author", "the author of pilot-packs", lambda line: line["author"].update(
-                    chain=line["author"]["chain"][-1:]))):
-            self.garbled(name, why, lines(change))
+        self.assertTrue(missed())
+        unseen = set()
+        for tool, _, body in log:
+            for path in list(spots(body)):
+                *way, last = path
+                holder, good = at(body, way), at(body, path)
+                name = ".".join([tool] + [key for key in path if isinstance(key, str)])
+                other = not good if isinstance(good, bool) else good + 1 if isinstance(good, (int, float)) else \
+                    good + "x" if isinstance(good, str) else good + good[:1] if isinstance(good, list) and good else None
+                holder[last] = other if other != good else "x"
+                if missed():
+                    unseen.add(name)
+                holder[last] = good
+                if isinstance(holder, dict):
+                    del holder[last]
+                    if missed():
+                        unseen.add(name)
+                    holder[last] = good
+        self.assertEqual({name for name in unseen if not name.startswith(IGNORED)}, set())
 
     def test_a_name_in_the_story_is_used_once(self):
         told = story()
@@ -468,7 +481,7 @@ class Exported(unittest.TestCase):
         folder = self.folder / "planted"
         folder.mkdir()
         root = seed.Root(BINARY, folder, story())
-        with self.assertRaisesRegex(seed.Failed, "notes, sources included: the server says 13, the story 12"):
+        with self.assertRaisesRegex(seed.Failed, "the lines of the vaults: the server says 10, the story 9"):
             Planted(root).play()
 
     def test_nothing_of_the_callers_environment_is_used(self):
