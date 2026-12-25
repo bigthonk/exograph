@@ -21,7 +21,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use exo_access_rt::{Caller, Credential, CredentialStore, Org, RandomSource, credential, reach};
+use exo_access_rt::{Caller, Credential, CredentialStore, RandomSource, credential, reach};
+use exo_config_rt::Config;
 use exo_http_rt::policy::{self, AllowedHost};
 use exo_http_rt::{Admission, Event, EventStream, Head, Next, Response};
 use exo_json_rt::{ObjectBuilder, Value};
@@ -43,10 +44,17 @@ pub const EXCHANGE_PATH: &str = "/credential/exchange";
 /// The reconnection time every event stream announces, in milliseconds.
 pub const RETRY_MS: u64 = 3000;
 
+/// Session tools used over HTTP. Each call gets the access rules from its own
+/// credential check, even when it waits for another call to finish.
+pub trait HostedTools: Tools {
+    #[unconfined]
+    fn refresh_access(&mut self, config: Config);
+}
+
 /// What the transport needs from the server around it. One value serves every
 /// connection, from many threads.
 pub trait Host: Send + Sync + Drop + 'static {
-    type Tools: Tools + Send + Drop + 'static;
+    type Tools: HostedTools + Send + Drop + 'static;
     type Store: CredentialStore + Drop;
     type Random: RandomSource + Drop;
 
@@ -58,14 +66,14 @@ pub trait Host: Send + Sync + Drop + 'static {
     fn store(&self) -> Self::Store;
     #[unconfined]
     fn random(&self) -> Self::Random;
-    /// The organisation, read again for each request, so that an edit to
+    /// The config, read again for each request, so that an edit to
     /// `exograph.toml` holds from the next one. `Err` says why it cannot be read; the
     /// text goes to the log, never to a client.
     #[unconfined]
-    fn org(&self) -> Result<Org, String>;
+    fn config(&self) -> Result<Config, String>;
     /// The tools of one new session.
     #[unconfined]
-    fn open(&self) -> Self::Tools;
+    fn open(&self, config: Config) -> Self::Tools;
     /// One line for the operator's log.
     #[unconfined]
     fn log(&self, _line: &str) {}
@@ -245,7 +253,7 @@ enum Kind<T: Drop> {
     /// Events already made, last first.
     Fixed(Vec<Event>),
     /// The priming event, then the answer of a call that runs when it is asked for.
-    Call { priming: Option<Event>, call: Option<Call<T>> },
+    Call { priming: Option<Event>, call: Option<(Call<T>, Box<Config>)> },
     /// The standing `GET` stream: a priming event, then nothing until the session ends.
     Standing { priming: Option<Event>, live: Arc<Live<T>> },
 }
@@ -267,7 +275,7 @@ fn fixed<T: Tools + Drop>(mut events: Vec<Event>) -> Stream<T> {
     Stream { kind: Kind::Fixed(events) }
 }
 
-impl<T: Tools + Drop> EventStream for Stream<T> {
+impl<T: HostedTools + Drop> EventStream for Stream<T> {
     #[partial]
     #[unconfined]
     fn next(&mut self, wait: Duration) -> Next {
@@ -280,13 +288,14 @@ impl<T: Tools + Drop> EventStream for Stream<T> {
                 if let Some(event) = priming.take() {
                     return Next::Event(event);
                 }
-                let Some(call) = call.take() else {
+                let Some((call, config)) = call.take() else {
                     return Next::End;
                 };
                 // One answer, unless the session has failed (`post::answer_request`).
                 let answer = {
                     let mut work = lock(&call.live.work);
                     let state = work.state.clone();
+                    work.tools.refresh_access(*config);
                     let reply = post::answer_request(state, call.request.clone(), Some(&call.caller), &mut work.tools);
                     work.state = reply.state;
                     reply.answer
@@ -357,7 +366,7 @@ pub struct Ticket {
     credential: Credential,
     /// The issued credential at the top of the caller's line.
     top: String,
-    org: Org,
+    config: Box<Config>,
     now: i64,
 }
 
@@ -751,7 +760,7 @@ impl<H: Host> Hosted<H> {
     /// `POST /mcp`.
     #[partial]
     #[unconfined]
-    fn post(&self, ticket: &Ticket, request: &exo_http_rt::Request) -> Result<Answered<H>, Answer> {
+    fn post(&self, ticket: Ticket, request: &exo_http_rt::Request) -> Result<Answered<H>, Answer> {
         let head = &request.head;
         // Proved: a refusal here is a `400` with code -32700 or -32600.
         let message = post::decode_post(&request.body)?;
@@ -763,7 +772,7 @@ impl<H: Host> Hosted<H> {
             checks::validate_standard_headers(head, &message)?;
             checks::validate_request_meta_version(head, &message)?;
             return match message {
-                Incoming::Request(request) => Ok(self.direct(request, head, &caller)),
+                Incoming::Request(request) => Ok(self.direct(request, head, &caller, *ticket.config)),
                 Incoming::Notification(_) => Ok(Response::new(202)),
                 Incoming::Response { .. } | Incoming::Error { .. } => Err(Answer::Rpc {
                     status: 400,
@@ -797,7 +806,7 @@ impl<H: Host> Hosted<H> {
                     number,
                     _in_flight: InFlight::new(&self.gate),
                 };
-                let kind = Kind::Call { priming: Some(priming(&format!("0/{number}"))), call: Some(call) };
+                let kind = Kind::Call { priming: Some(priming(&format!("0/{number}"))), call: Some((call, ticket.config)) };
                 return Ok(Response::events(Stream { kind }));
             }
             let mut work = lock(&live.work);
@@ -818,7 +827,7 @@ impl<H: Host> Hosted<H> {
             let Incoming::Request(request) = message else {
                 return Err(checks::session_id_required());
             };
-            return Ok(self.direct(request, head, &caller));
+            return Ok(self.direct(request, head, &caller, *ticket.config));
         }
         let message = Incoming::Request(request);
         checks::validate_standard_headers(head, &message)?;
@@ -834,13 +843,13 @@ impl<H: Host> Hosted<H> {
     /// Opens a session on an `initialize` request and answers it.
     #[partial]
     #[unconfined]
-    fn open_session(&self, ticket: &Ticket, request: Request, caller: &Caller) -> Answered<H> {
+    fn open_session(&self, ticket: Ticket, request: Request, caller: &Caller) -> Answered<H> {
         let mut bytes = [0u8; 16];
         if self.host.random().fill(&mut bytes).is_err() {
             return plain(500, "Internal Server Error: create session");
         }
         let id = uuid_v4(bytes);
-        let mut tools = self.host.open();
+        let mut tools = self.host.open(*ticket.config);
         let post::Reply { state, answer } =
             post::answer_opening(self.settings.server.clone(), request, Some(caller), &mut tools);
         // Never taken: `post::answer_opening` is proved to have an answer.
@@ -875,13 +884,13 @@ impl<H: Host> Hosted<H> {
     /// `server/discover`): no session is made or kept.
     #[partial]
     #[unconfined]
-    fn direct(&self, request: Request, head: &Head, caller: &Caller) -> Answered<H> {
+    fn direct(&self, request: Request, head: &Head, caller: &Caller, config: Config) -> Answered<H> {
         let malformed = !session::missing_meta(&request.meta).is_empty();
         let version = match checks::version_header(head) {
             Some(version) => version,
             None => checks::DEFAULT_VERSION,
         };
-        let mut tools = self.host.open();
+        let mut tools = self.host.open(config);
         let answer = post::answer_direct(self.settings.server.clone(), version, request, Some(caller), &mut tools);
         // Never taken: `post::answer_direct` is proved to have an answer.
         let Some(first) = answer else {
@@ -922,7 +931,7 @@ impl<H: Host> Hosted<H> {
         }
         let mut store = self.host.store();
         let mut random = self.host.random();
-        let made = credential::exchange(&mut store, &mut random, &ticket.org, &ticket.credential, &agent, now);
+        let made = credential::exchange(&mut store, &mut random, &ticket.config.org, &ticket.credential, &agent, now);
         let expires = match &made {
             Ok(issued) => issued.credential.expires,
             Err(_) => None,
@@ -1014,8 +1023,8 @@ impl<H: Host> exo_http_rt::Handler for Hosted<H> {
             };
             return Admission::Reject(self.refuse(source, presented, locked, started));
         };
-        let org = match self.host.org() {
-            Ok(org) => org,
+        let config = match self.host.config() {
+            Ok(config) => Box::new(config),
             Err(why) => {
                 self.host.log(&format!("cannot read exograph.toml, refusing requests: {why}"));
                 return Admission::Reject(error_json(
@@ -1024,7 +1033,7 @@ impl<H: Host> exo_http_rt::Handler for Hosted<H> {
                 ));
             }
         };
-        if reach(&org, &credential.chain).is_err() {
+        if reach(&config.org, &credential.chain).is_err() {
             let presented = match &presented {
                 Some(key) => Some(key.as_str()),
                 None => None,
@@ -1039,7 +1048,7 @@ impl<H: Host> exo_http_rt::Handler for Hosted<H> {
         }
         let path = head.path();
         if path == MCP_PATH {
-            return self.admit_mcp(head, Ticket { route: Route::Mcp, credential, top, org, now });
+            return self.admit_mcp(head, Ticket { route: Route::Mcp, credential, top, config, now });
         }
         if path != EXCHANGE_PATH {
             return Admission::Reject(Response::text(404, "not found\n"));
@@ -1067,7 +1076,7 @@ impl<H: Host> exo_http_rt::Handler for Hosted<H> {
             ));
         }
         Admission::Accept {
-            ticket: Ticket { route: Route::Exchange, credential, top, org, now },
+            ticket: Ticket { route: Route::Exchange, credential, top, config, now },
             max_body: EXCHANGE_BODY_LIMIT,
         }
     }
@@ -1077,7 +1086,7 @@ impl<H: Host> exo_http_rt::Handler for Hosted<H> {
     fn handle(&self, ticket: Ticket, request: exo_http_rt::Request, _peer: SocketAddr) -> Answered<H> {
         match ticket.route {
             Route::Exchange => self.exchange(&ticket, &request.body),
-            Route::Mcp => match self.post(&ticket, &request) {
+            Route::Mcp => match self.post(ticket, &request) {
                 Ok(response) => response,
                 Err(refusal) => answer(refusal),
             },

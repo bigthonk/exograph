@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use exo_access_rt::{Chain, CredentialStore, MemStore, Org, OrgBuilder, RandomSource, credential};
+use exo_access_rt::{Chain, CredentialStore, MemStore, RandomSource, credential};
+use exo_config_rt::Config;
 use exo_http_rt::{Admission, Body, EventStream, Handler, Limits, Next};
 use exo_json_rt::Value;
 
@@ -75,14 +76,20 @@ pub struct TestHost {
 
 #[partial]
 #[unconfined]
-fn org(with_helper: bool) -> Org {
-    let mut builder = OrgBuilder::new();
-    builder.person("alex", &[]).unwrap();
-    builder.agent("claude-code", Some("person:alex"), &[], None).unwrap();
+fn config(with_helper: bool) -> Config {
+    let mut text = String::from("schema = 2\norganisation = \"acme\"\n[people.alex]\n[agents.claude-code]\nowner = \"person:alex\"\n");
     if with_helper {
-        builder.agent("helper", Some("person:alex"), &[], None).unwrap();
+        text.push_str("[agents.helper]\nowner = \"person:alex\"\n");
     }
-    builder.finish().unwrap()
+    Config::parse(&text).unwrap()
+}
+
+impl crate::http::HostedTools for Stub {
+    #[unconfined]
+    fn refresh_access(&mut self, config: Config) {
+        // Let the status result tell us which config reached this call.
+        self.failing = if config.org.agent("helper").is_none() { Some("status".to_string()) } else { None };
+    }
 }
 
 impl Host for TestHost {
@@ -107,16 +114,16 @@ impl Host for TestHost {
     }
     #[partial]
     #[unconfined]
-    fn org(&self) -> Result<Org, String> {
+    fn config(&self) -> Result<Config, String> {
         if self.readable.load(Ordering::SeqCst) {
-            Ok(org(self.with_helper.load(Ordering::SeqCst)))
+            Ok(config(self.with_helper.load(Ordering::SeqCst)))
         } else {
             Err("exograph.toml: line 3: nonsense".to_string())
         }
     }
     #[partial]
     #[unconfined]
-    fn open(&self) -> Stub {
+    fn open(&self, _config: Config) -> Stub {
         stub()
     }
     #[partial]
@@ -138,7 +145,7 @@ fn issue(host: &TestHost, chain: &str) -> (String, String) {
     let issued = credential::issue(
         &mut host.store(),
         &mut host.random(),
-        &org(true),
+        &config(true).org,
         Chain::parse(chain).unwrap(),
         None,
         host.now(),
@@ -570,10 +577,10 @@ fn an_idle_session_is_closed() {
 /// the stream is dropped.
 #[partial]
 #[unconfined]
-fn held_call(fixture: &Fixture, session: &str) -> crate::http::Stream<Stub> {
+fn held_call(fixture: &Fixture, session: &str, body: &[u8]) -> crate::http::Stream<Stub> {
     let auth = fixture.auth();
     let headers = [("Authorization", auth.as_str()), ACCEPT, JSON, ("Mcp-Session-Id", session)];
-    let bytes = request_bytes("POST", "/mcp", &headers, br#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#);
+    let bytes = request_bytes("POST", "/mcp", &headers, body);
     let (request, _) = exo_http_rt::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
     let Admission::Accept { ticket, .. } = fixture.hosted.admit(&request.head, peer()) else { panic!("refused") };
     let response = fixture.hosted.handle(ticket, request, peer());
@@ -585,14 +592,32 @@ fn held_call(fixture: &Fixture, session: &str) -> crate::http::Stream<Stub> {
 #[test]
 #[partial]
 #[unconfined]
+fn held_calls_use_the_access_rules_that_admitted_each_one() {
+    let fixture = fixture();
+    let session = fixture.open();
+    let before = held_call(&fixture, &session, br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}"#);
+    fixture.hosted.host().with_helper.store(false, Ordering::SeqCst);
+    let after = held_call(&fixture, &session, br#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}"#);
+    for (mut stream, expected) in [(before, r#""isError":false"#), (after, r#""code":"not_found""#)] {
+        assert!(matches!(stream.next(Duration::ZERO), Next::Event(_)));
+        let Next::Event(answer) = stream.next(Duration::ZERO) else { panic!("no answer") };
+        let data = answer.data.unwrap();
+        assert!(data.contains(expected), "{data}");
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
 fn a_call_in_flight_keeps_its_session_and_the_stop_waits_for_it() {
+    const PING: &[u8] = br#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#;
     let fixture = fixture_with(|settings| {
         // Wide margins: a session must not go quiet while the test is still using it.
         settings.session_idle = Duration::from_millis(250);
         settings.caps = SessionCaps { total: 8, per_line: 8 };
     });
     let first = fixture.open();
-    let mut held = held_call(&fixture, &first);
+    let mut held = held_call(&fixture, &first, PING);
     assert!(!fixture.hosted.wait_idle(Duration::ZERO), "a call is in flight");
     let started = Instant::now();
     assert!(!fixture.hosted.wait_idle(Duration::from_millis(30)));
@@ -613,7 +638,7 @@ fn a_call_in_flight_keeps_its_session_and_the_stop_waits_for_it() {
     let third = fixture.open();
     assert_eq!(fixture.hosted.session_count(), 1, "both quiet sessions are swept");
     // Waiting ends as soon as the last call does.
-    let held = held_call(&fixture, &third);
+    let held = held_call(&fixture, &third, PING);
     let started = Instant::now();
     let dropper = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(30));

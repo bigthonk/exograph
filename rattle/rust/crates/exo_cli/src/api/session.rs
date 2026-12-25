@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn http_still_uses_shared_slots_when_config_cannot_be_reloaded() {
+    fn http_sessions_use_shared_slots_with_the_admitted_config() {
         use crate::serve::{CliHost, StderrLog, contract_catalog};
         use exo_mcp::Tools;
         use exo_mcp::http::Host;
@@ -404,8 +404,8 @@ mod tests {
             NoTools,
             StderrLog,
         );
-        assert!(host.org().is_err());
-        let mut tools = host.open();
+        assert!(host.config().is_err());
+        let mut tools = host.open(started_with);
         let writes = &host.api.calls.writes;
         let reply = tools.with_http_admission("note_append", &AtomicBool::new(false), |_| {
             assert_eq!(*lock(&writes.used), 1);

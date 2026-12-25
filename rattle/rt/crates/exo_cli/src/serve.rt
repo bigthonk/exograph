@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use exo_access_rt::{Caller, DirStore, Error, Org, OsRandom, Result};
+use exo_access_rt::{Caller, DirStore, Error, OsRandom, Result};
 use exo_config_rt::Config;
 use exo_http_rt::policy::AllowedHost;
 use exo_http_rt::{Server, Stopper};
@@ -257,24 +257,18 @@ impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
     }
 
     #[unconfined]
-    fn org(&self) -> std::result::Result<Org, String> {
+    fn config(&self) -> std::result::Result<Config, String> {
         match Config::load(&self.root_dir) {
-            Ok(config) => Ok(config.org),
+            Ok(config) => Ok(config),
             Err(e) => Err(e.message()),
         }
     }
 
     #[unconfined]
-    fn open(&self) -> SessionTools<S::Set> {
-        match crate::init::load_config(&self.root_dir) {
-            Ok(config) => {
-                let set = self.source.open(&self.root_dir, &config);
-                // The caller of each request is judged by the file as it is then, and a
-                // bad file refuses the request, so nothing refused is ever reported here.
-                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set).following(self.follow.clone(), false)
-            }
-            Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.message()),
-        }
+    fn open(&self, config: Config) -> SessionTools<S::Set> {
+        let set = self.source.open(&self.root_dir, &config);
+        SessionTools::new(self.catalog.clone(), &self.root_dir, Arc::new(config), set)
+            .following(self.follow.clone(), false)
     }
 
     #[unconfined]
