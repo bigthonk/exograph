@@ -81,6 +81,8 @@ export interface Ask {
   /** Whether the person's choices let this older line be offered. */
   offers: (ref: LineRef) => boolean;
   signal?: AbortSignal;
+  /** Told of a line the reading holds for undisputed, and that is disputed by now. */
+  onDisputed?: (ref: LineRef) => void;
 }
 
 const refOf = ({ note, id }: LineAt): LineRef => ({ note, line: id });
@@ -288,14 +290,19 @@ function disputedBy(loaded: Loaded, links: readonly NoteLink[], day: string): Se
   );
 }
 
-/** Tells the links from lines written after the day. They neither join nor part two notes. */
+/**
+ * Tells the links that count in a view of the day: not those of lines written later. When a
+ * line of a note that was not read was written is not known here. The graph is of the day and
+ * has its links.
+ */
 function inView(loaded: Loaded, day: string): (link: NoteLink) => boolean {
+  const read = new Set(loaded.notes.map(({ path }) => path));
   const later = new Set(
     linesOf(loaded)
       .filter(({ record }) => isLater(record, day))
       .map((at) => keyOf(at.note, at.id)),
   );
-  return ({ from }) => !later.has(keyOf(from.note, from.line_id));
+  return ({ from }) => read.has(from.note) && !later.has(keyOf(from.note, from.line_id));
 }
 
 // ---- the pairs ----
@@ -511,17 +518,23 @@ function vaultOf(web: Web, leftOut: LeftOut): LoadedVault {
   const shown = ({ path }: { path: string }) => !isHidden(web, path, leftOut);
   return {
     id: web.vault,
-    folders: [...web.folders].map(([path, notes]) => ({ path, notes: notes.filter(shown) })),
+    folders: [...web.folders]
+      .map(([path, notes]) => ({ path, notes: notes.filter(shown) }))
+      .filter(({ notes }) => notes.length > 0),
     sources: web.sources.filter(shown),
     edges: [],
   };
 }
 
 /** What a last look came to: a connection, or the lines that no longer stand. */
-type Look = { connection: Connection } | { gone: LineAt[]; disputed: LineAt[] };
+type Look = { connection: Connection } | { gone: LineAt[] };
 
-const linkKey = ({ name, from, to }: NoteLink) =>
-  JSON.stringify([name, from.note, from.line_id, to.note, to.line_id]);
+const sameLink = (a: NoteLink, b: NoteLink) =>
+  [a, b]
+    .map(({ name, from, to }) =>
+      JSON.stringify([name, from.note, from.line_id, to.note, to.line_id]),
+    )
+    .every((key, _, [first]) => key === first);
 
 async function look(
   api: ApiClient,
@@ -532,7 +545,7 @@ async function look(
   ask: Ask,
 ): Promise<Look> {
   const { established } = bridge;
-  const nothing: Look = { gone: [], disputed: [] };
+  const nothing: Look = { gone: [] };
   if (!established) return nothing;
   const { signal, day, leftOut } = ask;
   const via = established.via.note;
@@ -550,6 +563,7 @@ async function look(
   const links = lists.flatMap((list) => list ?? []);
   const against = disputedBy(loaded, links, day);
   const disputed = places.filter((place) => against.has(at(place)));
+  for (const place of disputed) ask.onDisputed?.(refOf(place));
   const [current, old, between] = now;
   const gone = [
     ...(current && fit.recent(current) ? [] : [start]),
@@ -557,9 +571,15 @@ async function look(
     ...(between && (!chain || fit.carries(between)) ? [] : [carrier]),
     ...disputed,
   ];
-  if (!current || !old || !between || gone.length > 0) return { gone, disputed };
-  const held = new Set(links.map(linkKey));
-  if (lists.includes(undefined) || !held.has(linkKey(own)) || !held.has(linkKey(link))) {
+  if (!current || !old || !between || gone.length > 0) return { gone };
+  // Each link has to be in the list of the note that has its line, as that note was when the
+  // line was read: the other lists can be from before an edit.
+  const [ofStart, ofEnd, ofVia] = lists;
+  const holds = (list: NoteLink[] | undefined, wanted: NoteLink, { record }: LineAt) =>
+    list?.some((one) => sameLink(one, wanted) && one.from.checksum === record.loc.checksum) ===
+    true;
+  if (lists.includes(undefined)) return nothing;
+  if (!holds(ofStart, own, current) || !holds(chain ? ofVia : ofEnd, link, between)) {
     return nothing;
   }
 
@@ -622,22 +642,21 @@ async function look(
   return { connection };
 }
 
-export interface Found {
-  /** Most often there is none, and nothing takes its place. */
-  connection?: Connection;
-  /** Lines the reading holds for undisputed, and that are disputed by now. */
-  disputed: LineRef[];
-}
-
-/** The best connection of a reading that still stands. Rejects when a call fails or is aborted. */
-export async function findConnection(api: ApiClient, loaded: Loaded, ask: Ask): Promise<Found> {
+/**
+ * The best connection of a reading that still stands. Most often there is none, and nothing
+ * takes its place. Rejects when a call fails or is aborted.
+ */
+export async function findConnection(
+  api: ApiClient,
+  loaded: Loaded,
+  ask: Ask,
+): Promise<Connection | undefined> {
   const lines = linesOf(loaded);
   const rough = fitsOf(loaded, ask);
-  const disputed: LineRef[] = [];
   // Without both ends in the reading there is nothing to ask the server for.
-  if (!lines.some(rough.recent) || !lines.some(rough.old)) return { disputed };
+  if (!lines.some(rough.recent) || !lines.some(rough.old)) return undefined;
   const web = await listWeb(api, loaded.scope.vault, ask);
-  if (!web) return { disputed };
+  if (!web) return undefined;
   const known: Ask = { ...ask, leftOut: { ...ask.leftOut, places: web.titles } };
   const fit = fitsOf(loaded, known);
   const gone = new Set<string>();
@@ -651,9 +670,8 @@ export async function findConnection(api: ApiClient, loaded: Loaded, ask: Ask): 
     if (tried.size === TRIES) break;
     tried.add(route);
     const seen = await look(api, loaded, web, fit, pair, known);
-    if ('connection' in seen) return { connection: seen.connection, disputed };
+    if ('connection' in seen) return seen.connection;
     for (const place of seen.gone) gone.add(at(place));
-    disputed.push(...seen.disputed.map(refOf));
   }
-  return { disputed };
+  return undefined;
 }

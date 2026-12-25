@@ -19,9 +19,8 @@ import {
   type RediscoveryState,
 } from '../rediscovery/state';
 import { scopeKey, type Scope } from '../scope';
-import { findConnection, type Connection, type Found } from './connection';
+import { findConnection, type Connection } from './connection';
 import type { LeftOut } from './leave-out';
-import { isRefused } from './useAccess';
 import { useReturns } from './useReturns';
 
 export interface ConnectionInput {
@@ -36,8 +35,6 @@ export interface ConnectionInput {
   today: string;
   leftOut: LeftOut;
   memory: Pick<RediscoveryHandle, 'state' | 'update'>;
-  /** A call was refused. Keep the function between renders. */
-  onRefused: () => void;
 }
 
 export type ConnectionAnswer = (
@@ -72,7 +69,7 @@ function offerable(
 }
 
 export function useConnection(input: ConnectionInput): ConnectionAnswer {
-  const { api, viewer, loaded, error, day, today, leftOut, memory, onRefused } = input;
+  const { api, viewer, loaded, error, day, today, leftOut, memory } = input;
   const { state, update } = memory;
   const { scope } = loaded;
   const project = scopeKey(scope);
@@ -82,12 +79,20 @@ export function useConnection(input: ConnectionInput): ConnectionAnswer {
 
   // What an answer belongs to. One of another round is never shown.
   const round = JSON.stringify([viewer, project, day, today, leftOut.rules.key, leftOut.topics]);
-  const [answer, setAnswer] = useState<Found & { round: string }>();
+  const [answer, setAnswer] = useState<{
+    round: string;
+    /** What was asked about: a later reading, or a return to the page, asks anew. */
+    of: unknown[];
+    connection: Connection | undefined;
+  }>();
+  // Kept while the panel is on this project and day, also when a later look fails.
+  const [disputed, setDisputed] = useState(NONE);
   // Turned off, an answer is over: turned on again, it is looked for anew.
   const { off } = state;
   if (off && answer) setAnswer(undefined);
-  const settled = answer?.round === round;
-  const held = settled ? answer.connection : undefined;
+  const held = answer?.round === round ? answer.connection : undefined;
+  const settled =
+    answer?.round === round && [loaded, error, turn].every((one, i) => answer.of[i] === one);
   const older: LineRef | undefined = held ? held.older : undefined;
   // Another tab gave the day its line first: that one is looked for, and this one goes.
   const stored = present ? shownOn(state, project, today) : undefined;
@@ -102,23 +107,27 @@ export function useConnection(input: ConnectionInput): ConnectionAnswer {
     if (off || document.visibilityState === 'hidden') return;
     const controller = new AbortController();
     const { signal } = controller;
-    const settle = (found: Found) => {
-      if (!signal.aborted && document.visibilityState !== 'hidden') {
-        setAnswer({ ...found, round });
+    const settle = (connection: Connection | undefined) => {
+      if (signal.aborted || document.visibilityState === 'hidden') return;
+      setAnswer({ round, of: [loaded, error, turn], connection });
+      if (connection) {
+        setDisputed((before) => before.filter((ref) => !sameRef(ref, connection.older)));
       }
     };
-    findConnection(api, loaded, { day, ...latest.current, signal }).then(
+    const onDisputed = (ref: LineRef) => {
+      setDisputed((before) => (before.some((r) => sameRef(r, ref)) ? before : [...before, ref]));
+    };
+    findConnection(api, loaded, { day, ...latest.current, signal, onDisputed }).then(
       settle,
       // Refused or unreachable: nothing says that it may still be shown.
-      (reason: unknown) => {
-        settle({ disputed: [] });
-        if (!signal.aborted && isRefused(reason)) onRefused();
+      () => {
+        settle(undefined);
       },
     );
     return () => {
       controller.abort();
     };
-  }, [api, loaded, error, day, round, turn, other, off, onRefused]);
+  }, [api, loaded, error, day, round, turn, other, off]);
 
   const shown = !off && held && offers(held.older) ? held : undefined;
   const { note, line } = shown?.older ?? {};
@@ -127,7 +136,6 @@ export function useConnection(input: ConnectionInput): ConnectionAnswer {
     if (toStore) update((before) => rememberShown(before, scope, today, { note, line }));
   }, [toStore, note, line, scope, today, update]);
 
-  const disputed = answer?.disputed ?? NONE;
   if (shown) return { status: 'found', connection: shown, disputed };
   // While another round looks, the daily memory stays if the day has its line already: a
   // choice made on its card has a way back there. Without a line it could take one too early.

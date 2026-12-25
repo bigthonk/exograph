@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react';
 import type { ApiClient } from '../../api/client';
 import type { Loaded } from '../load';
 import { listWeb } from './connection';
-import { isRefused } from './useAccess';
 
 type Places = ReadonlyMap<string, string>;
 const UNKNOWN: Places = new Map();
@@ -19,30 +18,28 @@ export function usePlaces(
   loaded: Loaded,
   day: string,
   needed: boolean,
-  onRefused: () => void,
 ): Places | undefined {
   const { vault } = loaded.scope;
-  const about = JSON.stringify([vault, day]);
-  const [listed, setListed] = useState<{ about: string; places: Places }>();
+  const [listed, setListed] = useState<{ loaded: Loaded; day: string; places: Places }>();
   useEffect(() => {
     if (!needed) return;
     const controller = new AbortController();
     const { signal } = controller;
     const settle = (places: Places) => {
-      if (!signal.aborted) setListed({ about, places });
+      if (!signal.aborted) setListed({ loaded, day, places });
     };
     listWeb(api, vault, { day, signal }).then(
       (web) => {
         settle(web?.titles ?? UNKNOWN);
       },
-      (error: unknown) => {
+      () => {
         settle(UNKNOWN);
-        if (!signal.aborted && isRefused(error)) onRefused();
       },
     );
     return () => {
       controller.abort();
     };
-  }, [api, loaded, vault, day, about, needed, onRefused]);
-  return listed?.about === about ? listed.places : undefined;
+  }, [api, loaded, vault, day, needed]);
+  // The list of an earlier reading can have a source where it is no more.
+  return listed?.loaded === loaded && listed.day === day ? listed.places : undefined;
 }

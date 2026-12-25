@@ -337,9 +337,32 @@ describe('what a person does with it', () => {
     expect(screen.getByText(WORDS.lowWater)).toBeVisible();
   });
 
+  it('does not let the memory take the day while a new reading is searched', async () => {
+    let answer: () => void = () => undefined;
+    const waits = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { again } = show({ loaded: { ...project, notes: [] } }, ({ route, args }) =>
+      route === 'graph' && args['as_of'] !== undefined
+        ? waits.then(() => captured('graph', args))
+        : undefined,
+    );
+    await settle();
+    again({ loaded: project });
+    await settle();
+    expect(memory()).toBeNull();
+    answer();
+    await found();
+    expect(screen.getByText(WORDS.lowWater)).toBeVisible();
+  });
+
   it('does not offer as a memory what was found to be disputed', async () => {
     let disputed = false;
+    let broken = false;
     show({}, ({ route, args }) => {
+      if (broken && route === 'graph' && args['as_of']) {
+        return new ApiError(500, 'internal', 'broken');
+      }
       if (!disputed || route !== 'links' || args['direction'] !== 'both') return undefined;
       const links = captured<LinksResult>('links', args);
       const [edge] = links.edges ?? [];
@@ -354,6 +377,18 @@ describe('what a person does with it', () => {
     await comeBack();
     expect(card()).toBeNull();
     expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+    // Nor when a later look cannot say it again.
+    broken = true;
+    await comeBack();
+    expect(screen.queryByText(WORDS.lowWater)).toBeNull();
+    // Once a look finds it undisputed it may be shown, and also as a memory from then on.
+    broken = disputed = false;
+    await comeBack();
+    expect(card()).toBeVisible();
+    broken = true;
+    await comeBack();
+    expect(card()).toBeNull();
+    expect(screen.getByRole('region', { name: 'A memory for today' })).toBeVisible();
   });
 
   it('leaves out behind the button what cites a source of an excluded folder', async () => {
@@ -365,6 +400,21 @@ describe('what a person does with it', () => {
     expect(screen.getByText(/What you left out is not counted here/)).toBeVisible();
     expect(screen.queryByText(/skipper on duty/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Revisit unfinished work' })).toBeNull();
+  });
+
+  it('does not judge a new reading by an earlier list of the sources', async () => {
+    const user = userEvent.setup();
+    let slow = false;
+    const { again } = show({ exclusions: { folders: ['sources/private'] } }, ({ route, args }) =>
+      slow && route === 'graph' && args['as_of'] ? new Promise(() => undefined) : undefined,
+    );
+    await user.click(button('Follow-ups, themes and gaps'));
+    await user.click(button('Revisit unfinished work'));
+    expect(theFollowup(WORDS.whoCancels)).toBeVisible();
+    slow = true;
+    again({ loaded: { ...project } });
+    expect(followup(WORDS.whoCancels)).toBeUndefined();
+    expect(screen.getByText('Checking what you left out…')).toBeVisible();
   });
 
   it('shows nothing behind the button before it is known what is left out', async () => {
@@ -598,6 +648,95 @@ describe('when access or the project changes', () => {
     });
   });
 
+  /** Whether anything of the panel can be seen. */
+  const seen = () => {
+    const root = panel();
+    return root?.childElementCount !== 0 && root?.getAttribute('style') !== 'visibility: hidden;';
+  };
+
+  it('shows nothing while a refusal is looked into, and gives the focus back', async () => {
+    const user = userEvent.setup();
+    let closed = false;
+    let answer: () => void = () => undefined;
+    show({}, ({ route }) => {
+      if (!closed) return undefined;
+      if (route !== 'session') return refused();
+      return new Promise((resolve) => {
+        answer = () => {
+          resolve(TERN.session);
+        };
+      });
+    });
+    await found();
+    await user.click(button('Follow-ups, themes and gaps'));
+    expect(seen()).toBe(true);
+    closed = true;
+    await comeBack();
+    // The session does not answer, for as long as it likes.
+    expect(seen()).toBe(false);
+    expect(panel()).toHaveAttribute('inert');
+    // A browser takes the focus from what is inert; React gives it back once, in jsdom.
+    act(() => {
+      (document.activeElement as HTMLElement).blur();
+    });
+    answer();
+    await settle();
+    expect(seen()).toBe(true);
+    expect(panel()).not.toHaveAttribute('inert');
+    expect(button('Follow-ups, themes and gaps')).toHaveFocus();
+  });
+
+  it('hides all when it is the daily memory that is refused', async () => {
+    const quiet = { ...project, notes: project.notes.filter(({ path }) => path !== SAILINGS) };
+    let closed = false;
+    let sessions = 0;
+    show({ loaded: quiet }, ({ route, args }) => {
+      if (route === 'session') return closed && (sessions += 1) > 1 ? refused() : undefined;
+      // Only what the memory asks for: the search for a connection has nothing to ask.
+      return closed && route === 'read' && args['lines'] ? refused() : undefined;
+    });
+    await screen.findByRole('region', { name: 'A memory for today' });
+    closed = true;
+    await comeBack();
+    await waitFor(() => {
+      expect(panel()).toBeEmptyDOMElement();
+    });
+  });
+
+  it('hides all when it is the list of the vault that is refused', async () => {
+    let closed = false;
+    let sessions = 0;
+    show({}, ({ route }) => {
+      if (route === 'session') return closed && (sessions += 1) > 1 ? refused() : undefined;
+      return closed && route === 'graph' ? refused() : undefined;
+    });
+    await found();
+    closed = true;
+    await comeBack();
+    await waitFor(() => {
+      expect(panel()).toBeEmptyDOMElement();
+    });
+  });
+
+  it('hears a refusal behind another failure', async () => {
+    let closed = false;
+    let sessions = 0;
+    show({}, async ({ route, args }) => {
+      if (!closed) return undefined;
+      if (route === 'session') return (sessions += 1) > 1 ? refused() : undefined;
+      if (route === 'read') return new ApiError(500, 'internal', 'broken');
+      if (route !== 'links' || args['note'] !== EAST_QUAY) return undefined;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return refused();
+    });
+    await found();
+    closed = true;
+    await comeBack();
+    await waitFor(() => {
+      expect(panel()).toBeEmptyDOMElement();
+    });
+  });
+
   it('keeps what stands behind the button when a call merely fails', async () => {
     let broken = false;
     show({}, () => (broken ? new ApiError(500, 'internal', 'broken') : undefined));
@@ -791,7 +930,12 @@ describe('a view of an earlier day', () => {
     await user.click(button('Follow-ups, themes and gaps'));
     await user.click(button('Revisit unfinished work'));
     expect(where()).toBe('/');
+    // The form for a new line is of the present, and open to no view of an earlier day.
+    const asked = vi.fn();
+    const stop = onCaptureRequest(asked);
     await user.click(within(theFollowup(WORDS.whoCancels)).getByRole('button', { name }));
+    stop();
+    expect(asked).not.toHaveBeenCalled();
     expect(where()).toContain(`line=${LINE.whoCancels}&as_of=${BEFORE}`);
   });
 

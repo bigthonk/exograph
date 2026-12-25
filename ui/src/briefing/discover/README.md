@@ -31,8 +31,9 @@ import { DiscoverPanel } from './discover';
   read again, `loaded` is the old reading and `error` makes the panel look again at what it
   shows. With a 401, 403 or 404 it shows nothing. The panel also asks the server for the
   session itself when it opens, when the page comes back to the front, and when `loaded` or
-  `error` changes, or a call is refused. If the vault is not in it, or it is refused, the panel shows nothing until
-  a later answer has the vault again.
+  `error` changes, or a call is refused. If the vault is not in it, or it is refused, the
+  panel shows nothing until a later answer has the vault again. From a refused call until
+  the session has answered nothing of the panel can be seen.
 - `cutoff` is the day of a view of an earlier day. Leave it out for the present. A later day
   counts as today, and text that is no day draws nothing.
 - `exclusions` is what must never be offered or quoted, besides what the person left out.
@@ -87,9 +88,10 @@ answer is there, what was on the screen stays, unless a choice or the access rul
 **Follow-ups** pairs an open question with a later line only when that line replaces the
 question or names it by its id (`[[Fog#^f9931cc35f96]]`). Neither proves an answer, so it is
 called a possible one. If an open contradiction disputes that line, both are shown as a
-conflict. A dispute that is over is history and hides nothing. Review opens the question in the Inspector. Resume opens the form for a line that
-replaces it, and the person writes and saves that line. A dismissed question comes back when
-another line speaks to it, and not when one is gone.
+conflict. A dispute that is over is history and hides nothing. Review opens the question in
+the Inspector. Resume opens the form for a line that replaces it, and the person writes and
+saves that line. In a view of an earlier day it opens the Inspector. A dismissed question
+comes back when another line speaks to it, and not when one is gone.
 
 **Themes and gaps** is the part of `../themes`. It can list the same question for another
 reason: how many separate sources speak to it.

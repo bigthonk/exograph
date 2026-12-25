@@ -34,6 +34,7 @@ import { withoutLines, withoutTopics } from './leave-out';
 import { More } from './More';
 import { isRefused, useAccess } from './useAccess';
 import { useConnection } from './useConnection';
+import { watched } from './watched';
 
 export interface DiscoverPanelProps {
   api: ApiClient;
@@ -70,6 +71,17 @@ export function DiscoverPanel(props: DiscoverPanelProps) {
   useLayoutEffect(keepFocus);
 
   const access = useAccess(api, viewer, loaded, error);
+  const { doubt, onRefused } = access;
+  // While a refusal is looked into nothing is seen and nothing has the focus. It goes back
+  // to where it was, or to the panel if that is gone by then.
+  const before = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (doubt || !before.current) return;
+    const back = before.current.isConnected ? before.current : root.current;
+    before.current = null;
+    if (document.activeElement === document.body) back?.focus({ preventScroll: true });
+  }, [doubt]);
+  const client = useMemo(() => watched(api, onRefused), [api, onRefused]);
   const open =
     access.open &&
     loaded !== undefined &&
@@ -83,12 +95,17 @@ export function DiscoverPanel(props: DiscoverPanelProps) {
       ref={root}
       tabIndex={-1}
       data-discover-panel
+      inert={open && doubt}
+      style={open && doubt ? { visibility: 'hidden' } : undefined}
       {...(open ? { role: 'region', 'aria-label': 'Rediscover' } : {})}
       onFocus={(event) => {
         focused.current = event.target;
+        before.current = event.target;
       }}
-      onBlur={() => {
+      onBlur={(event) => {
         focused.current = null;
+        // Taken by `inert`, it is to come back. Moved by the person, it is not.
+        if (!event.currentTarget.hasAttribute('inert')) before.current = null;
       }}
     >
       {open ? (
@@ -96,11 +113,11 @@ export function DiscoverPanel(props: DiscoverPanelProps) {
         <Panel
           key={JSON.stringify([viewer, scopeKey(loaded.scope), day])}
           {...props}
+          api={client}
           loaded={loaded}
           day={day}
           today={today}
           keepFocus={keepFocus}
-          onRefused={access.onRefused}
         />
       ) : null}
     </div>
@@ -119,13 +136,11 @@ function Panel({
   day,
   today,
   keepFocus,
-  onRefused,
 }: DiscoverPanelProps & {
   loaded: Loaded;
   day: string;
   today: string;
   keepFocus: () => void;
-  onRefused: () => void;
 }) {
   const navigate = useNavigate();
   const { vault } = loaded.scope;
@@ -152,7 +167,6 @@ function Panel({
     today,
     leftOut,
     memory,
-    onRefused,
   });
   const { disputed } = answer;
   const forMemory = useMemo(
@@ -268,7 +282,6 @@ function Panel({
               )}
               <More
                 api={api}
-                onRefused={onRefused}
                 loaded={loaded}
                 viewer={viewer}
                 readable={readable}
@@ -282,7 +295,10 @@ function Panel({
                   // The form that answers a question by a line that replaces it. The person
                   // writes and saves that line; opening it saves nothing.
                   const place = { vault, note, line_id: line };
-                  if (!requestCapture({ mode: 'correct', line: place })) inspectLine(item);
+                  // In a view of an earlier day it would open on the present.
+                  if (!present || !requestCapture({ mode: 'correct', line: place })) {
+                    inspectLine(item);
+                  }
                 }}
                 onDismiss={(item) => {
                   decide('Dismissed until another line speaks to this question.', (s) =>

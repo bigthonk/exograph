@@ -29,8 +29,7 @@ export const needsPlaces = ({ rules }: LeftOut) =>
 function citesLeftOut({ record }: LineAt, leftOut: LeftOut): boolean {
   const { rules, places } = leftOut;
   if (!places || !needsPlaces(leftOut)) return false;
-  return record.sources.some(({ target, resolved }) => {
-    if (!resolved) return false;
+  return record.sources.some(({ target }) => {
     const same = target.toLowerCase();
     const cited = [...places].filter(([path, title]) =>
       [path, path.replace(/\.md$/, ''), title].some((name) => name.toLowerCase() === same),

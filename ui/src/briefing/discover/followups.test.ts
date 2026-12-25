@@ -142,6 +142,20 @@ describe('questions a later line speaks to', () => {
     expect(by({ folders: ['crew'] }, new Map())).toBe(0);
     expect(by({}, new Map())).toBe(2);
   });
+
+  it('leaves out a line whose source the vault does not have', async () => {
+    const lost = await ternProject(
+      ternClient(
+        edited(FOG_CALLS, LINE.skipper, (read, at) => {
+          for (const source of read.lines?.[at]?.sources ?? []) source.resolved = false;
+        }),
+      ),
+    );
+    const places = new Map<string, string>();
+    const out = { ...leftOut({ folders: ['sources'] }), places };
+    expect(byQuestion(lost, TODAY, out).has(LINE.whoCancels)).toBe(false);
+    expect(byQuestion(lost, TODAY, { ...leftOut(), places }).has(LINE.whoCancels)).toBe(true);
+  });
 });
 
 describe('a reading without what was left out', () => {

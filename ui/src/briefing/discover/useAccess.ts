@@ -20,9 +20,11 @@ export interface Access {
    */
   open: boolean;
   /**
-   * A call of the panel was refused. That can be one note that is gone, or the whole vault:
-   * the session tells. Here an answer that does not come counts as a refusal too.
+   * A call was refused, and the session has not said yet what that means: one note that is
+   * gone, or the whole vault. Nothing is to be seen meanwhile, however long it takes.
    */
+  doubt: boolean;
+  /** Tells that a call was refused. Here an answer that fails counts as a refusal too. */
   onRefused: () => void;
 }
 
@@ -37,7 +39,8 @@ export function useAccess(
   const about = JSON.stringify([viewer, vault]);
   const [refused, setRefused] = useState<string>();
   const asking = useRef<AbortController>(null);
-  /** What a call was refused about, until the session was read again. */
+  // The state is for the page, the ref for an answer that comes before the page is drawn.
+  const [doubt, setDoubt] = useState<string>();
   const doubted = useRef<string>(null);
   const ask = useCallback(() => {
     asking.current?.abort();
@@ -48,6 +51,7 @@ export function useAccess(
     const settle = (open: boolean) => {
       if (signal.aborted) return;
       doubted.current = null;
+      setDoubt(undefined);
       setRefused(open ? undefined : about);
     };
     api.session({ signal }).then(
@@ -67,7 +71,8 @@ export function useAccess(
   }, [ask, loaded, error, turn]);
   const onRefused = useCallback(() => {
     doubted.current = about;
+    setDoubt(about);
     ask();
   }, [ask, about]);
-  return { open: refused !== about, onRefused };
+  return { open: refused !== about, doubt: doubt === about, onRefused };
 }

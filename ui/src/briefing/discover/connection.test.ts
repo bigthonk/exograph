@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { Graph, LinksResult, ObsLine, ReadResult } from '../../api/generated';
+import type { Graph, LinksResult, NoteLoc, ObsLine, ReadResult } from '../../api/generated';
 import { planRoute } from '../../atlas/discovery';
 import type { Loaded } from '../load';
+import type { LineRef } from '../memory';
 import { rulesOf, type Exclusions } from '../rediscovery/exclusions';
 import { findConnection, type Ask } from './connection';
 import {
@@ -29,6 +30,14 @@ beforeEach(async () => {
   project = await ternProject();
 });
 
+/** The checksum a note has in the capture. */
+const checksumOf = (note: string) => {
+  const args = { vault: VAULT, note, direction: 'both', kind: ['relation'], limit: 100 };
+  const { edges = [] } = captured<LinksResult>('links', { ...args, verbosity: 'concise' });
+  const ends = edges.flatMap(({ from, to }) => [from, to]);
+  return ends.find((end): end is NoteLoc => 'note' in end && end.note === note)?.checksum ?? '';
+};
+
 const ask = (change: Partial<Ask> & { exclusions?: Exclusions; topics?: string[] } = {}): Ask => {
   const { exclusions = {}, topics = [], ...rest } = change;
   return {
@@ -38,13 +47,10 @@ const ask = (change: Partial<Ask> & { exclusions?: Exclusions; topics?: string[]
     ...rest,
   };
 };
-/** The connection alone. */
-const connect = async (...asked: Parameters<typeof findConnection>) =>
-  (await findConnection(...asked)).connection;
 /** Reads the project again as the overridden server gives it, and looks for a connection. */
 async function found(override?: Override, change?: Parameters<typeof ask>[0]) {
   const client = ternClient(override);
-  return connect(client, await ternProject(client), ask(change));
+  return findConnection(client, await ternProject(client), ask(change));
 }
 /** The line's text in every answer, and with it its record, changed. */
 const rewrite = (note: string, line: string, change: (record: ObsLine) => void) =>
@@ -56,7 +62,7 @@ const rewrite = (note: string, line: string, change: (record: ObsLine) => void) 
 describe('the connection of the day', () => {
   it('pairs a line of this week with an older one of another folder that cites the same source', async () => {
     const api = ternClient();
-    const connection = await connect(api, project, ask());
+    const connection = await findConnection(api, project, ask());
     expect(connection).toMatchObject({
       current: { note: SAILINGS, line: LINE.sailing, words: WORDS.sailing, written: '2026-12-08' },
       older: { note: EAST_QUAY, line: LINE.lowWater, words: WORDS.lowWater, written: '2025-03-04' },
@@ -73,7 +79,7 @@ describe('the connection of the day', () => {
   });
 
   it('gives the journey a line behind every step', async () => {
-    const connection = await connect(ternClient(), project, ask());
+    const connection = await findConnection(ternClient(), project, ask());
     if (!connection) throw new Error('no connection');
     const { suggestion, checksums } = connection;
     expect(suggestion.edges?.map((edge) => [edge.kind, edge.evidence[0]?.loc])).toMatchObject([
@@ -98,9 +104,9 @@ describe('the connection of the day', () => {
     const api = ternClient();
     const quiet = { ...project, notes: project.notes.filter(({ path }) => path !== SAILINGS) };
     quiet.notes = quiet.notes.filter(({ path }) => path !== 'quays/ramp-lamps.md');
-    expect(await connect(api, quiet, ask())).toBeUndefined();
+    expect(await findConnection(api, quiet, ask())).toBeUndefined();
     const fresh = { ...project, notes: project.notes.filter(({ path }) => path === SAILINGS) };
-    expect(await connect(api, fresh, ask())).toBeUndefined();
+    expect(await findConnection(api, fresh, ask())).toBeUndefined();
     expect(api.calls).toEqual([]);
   });
 
@@ -144,6 +150,7 @@ describe('what a person left out', () => {
     const connection = await found(undefined, { exclusions: { folders: ['crew'] } });
     expect(connection?.older.note).toBe(EAST_QUAY);
     expect(JSON.stringify(connection?.vault)).not.toContain('crew/');
+    expect(connection?.vault.folders.map(({ path }) => path)).not.toContain('crew');
   });
 });
 
@@ -345,9 +352,21 @@ describe('the look before it is shown', () => {
     expect((await found(gone))?.older.note).toBe(NIGHT_SHIFT);
   });
 
+  it('takes a link from the list of the note that has it, at the version that was read', async () => {
+    // The source's list is from before the edit that took the citation out.
+    const older = linksWith(EAST_QUAY, 'both', (edges) => {
+      edges.length = 0;
+    });
+    expect((await found(older))?.older.note).toBe(NIGHT_SHIFT);
+    const edited = linksWith(EAST_QUAY, 'both', (edges) => {
+      for (const { from } of edges) if ('note' in from) from.checksum = 'sha256:1';
+    });
+    expect((await found(edited))?.older.note).toBe(NIGHT_SHIFT);
+  });
+
   it('gives the next older line its turn when three routes lead to one that is gone', async () => {
     const [handbook, meeting] = ['sources/crew-handbook.md', 'sources/skippers-meeting.md'];
-    const to = (note: string) => ({ vault: VAULT, note, checksum: 'sha256:0' });
+    const to = (note: string) => ({ vault: VAULT, note, checksum: checksumOf(note) });
     const cites = (note: string, line_id: string, source: string) => ({
       kind: 'relation',
       name: 'src',
@@ -392,7 +411,9 @@ describe('the look before it is shown', () => {
       }
       return links;
     });
-    const { connection, disputed } = await findConnection(client, project, ask());
+    const disputed: LineRef[] = [];
+    const onDisputed = (ref: LineRef) => disputed.push(ref);
+    const connection = await findConnection(client, project, ask({ onDisputed }));
     expect(connection?.older.note).toBe(NIGHT_SHIFT);
     expect(disputed).toContainEqual({ note: EAST_QUAY, line: LINE.lowWater });
   });
@@ -468,6 +489,30 @@ describe('a view of an earlier day', () => {
     expect((await found(linked))?.older.note).toBe(NIGHT_SHIFT);
   });
 
+  it('leaves links of notes that were not read to the graph of that day', async () => {
+    // Since then the radio watch cites the survey too, which is one neighbour too many. Its
+    // note is not in the reading, so the day of that line is not known.
+    const radio = 'crew/radio.md';
+    const since: Override = ({ route, args }) => {
+      if (route === 'graph' && args['as_of'] !== undefined) {
+        return captured('graph', { vault: VAULT, as_of: TODAY });
+      }
+      if (route !== 'links' || args['note'] !== SURVEY) return undefined;
+      const links = captured<LinksResult>('links', args);
+      const [edge] = links.edges ?? [];
+      if (edge && 'note' in edge.from) {
+        links.edges?.push({
+          ...edge,
+          from: { ...edge.from, note: radio, line_id: 'dddddddddddd' },
+        });
+      }
+      return links;
+    };
+    const part = { ...project, notes: project.notes.filter(({ path }) => path !== radio) };
+    const connection = await findConnection(ternClient(since), part, ask({ day: '2026-12-09' }));
+    expect(connection?.older.note).toBe(EAST_QUAY);
+  });
+
   it('looks from the cutoff and not from today', async () => {
     // The same notes on the day after the sailing was decided.
     const graph: Override = ({ route, args }) =>
@@ -475,7 +520,7 @@ describe('a view of an earlier day', () => {
         ? captured('graph', { vault: VAULT, as_of: TODAY })
         : undefined;
     const client = ternClient(graph);
-    const connection = await connect(client, project, ask({ day: '2026-12-09' }));
+    const connection = await findConnection(client, project, ask({ day: '2026-12-09' }));
     expect(connection?.older.note).toBe(EAST_QUAY);
     expect(client.calls.find(({ route }) => route === 'graph')?.args).toEqual({
       vault: VAULT,
@@ -490,7 +535,7 @@ describe('a chain', () => {
     vault: VAULT,
     note,
     line_id,
-    checksum: 'sha256:0',
+    checksum: checksumOf(note),
   });
   const steps = {
     first: { from: at(SAILINGS, LINE.sailing), to: at(FOG_CALLS, '') },

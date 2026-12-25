@@ -26,14 +26,12 @@ export interface MoreProps {
   onReview: (item: Followup) => void;
   onResume: (item: Followup) => void;
   onDismiss: (item: Followup) => void;
-  /** A call was refused. Keep the function between renders. */
-  onRefused: () => void;
 }
 
 export function More(props: MoreProps) {
-  const { api, loaded, day, leftOut, onRefused } = props;
+  const { api, loaded, day, leftOut } = props;
   const needed = needsPlaces(leftOut);
-  const places = usePlaces(api, loaded, day, needed, onRefused);
+  const places = usePlaces(api, loaded, day, needed);
   const known = useMemo(() => ({ ...leftOut, places }), [leftOut, places]);
   if (needed && !places) {
     // Nothing that was left out is shown while it is not known to be.
