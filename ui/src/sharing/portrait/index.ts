@@ -121,7 +121,7 @@ export function renderPortrait(input: PortraitInput, theme: ResolvedTheme = 'lig
   const height = HEIGHT * SCALE;
   // Thin out dense ink while keeping shared links at the same weight.
   const mostLinks = Math.max(1, ...panels.map((panel) => panel.curves.length));
-  const opacity = Math.max(0.055, Math.min(0.7, 8 / Math.sqrt(mostLinks)));
+  const opacity = Math.min(0.7, 8 / Math.sqrt(mostLinks));
   const groups = panels.map(
     (panel, i) =>
       `<g transform="translate(${i * WIDTH} 0)">${plate(panel, paper, ink, opacity)}</g>`,

@@ -122,6 +122,14 @@ describe('printable graph portraits', () => {
     ).toThrow(RangeError);
   });
 
+  it('applies the edge budget before merging repeated links', () => {
+    const pairs = Array.from({ length: 16384 }, (): [string, string] => ['a', 'b']);
+    const print = () => renderPortrait({ snapshot: snapshot(['a', 'b'], pairs) });
+    expect(print().summary).toContain('2 nodes, 1 link.');
+    pairs.push(['a', 'b']);
+    expect(print).toThrow(RangeError);
+  });
+
   it.each(['dark', 'light'] as const)(
     'draws empty and one-node plates on opaque %s paper',
     (theme) => {
@@ -143,30 +151,39 @@ describe('printable graph portraits', () => {
     },
   );
 
-  it.each([300, 2048])('separates both hubs and their neighbours in a %i-node print', (size) => {
-    const keys = Array.from({ length: size }, (_, i) => String(i));
-    const pairs = keys.slice(2).flatMap((key): [string, string][] => [
-      ['0', key],
-      ['1', key],
-    ]);
-    const { svg } = renderPortrait({ snapshot: snapshot(keys, pairs) });
-    const dots = Array.from(parse(svg).querySelectorAll('circle'), (c) => ({
-      x: Number(c.getAttribute('cx')),
-      y: Number(c.getAttribute('cy')),
-      r: Number(c.getAttribute('r')) + 0.8, // include half the paper stroke
-    })).sort((a, b) => a.x - b.x);
-    expect(dots).toHaveLength(size);
-    // Check only nearby centres. The maximum diameter including the stroke is 21.6.
-    for (const [i, a] of dots.entries()) {
-      for (let j = i + 1; j < dots.length; j++) {
-        const b = dots[j];
-        if (!b || b.x - a.x > 22) break;
-        if (Math.abs(b.y - a.y) <= a.r + b.r) {
-          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+  it.each([300, 2048, 4096])(
+    'separates both hubs and their neighbours in a %i-node print',
+    (size) => {
+      const keys = Array.from({ length: Math.min(size, 2048) }, (_, i) => String(i));
+      const pairs = keys.slice(2).flatMap((key): [string, string][] => [
+        ['0', key],
+        ['1', key],
+      ]);
+      const before = snapshot(keys, pairs);
+      // A disjoint second frame fills the 4,096-place union. Keep the
+      // closely spaced ranks 0 and 3 together on the first plate.
+      const { svg } =
+        size === 4096
+          ? renderPortrait({ before, after: snapshot(keys.map((key) => 'new-' + key)) })
+          : renderPortrait({ snapshot: before });
+      const dots = Array.from(parse(svg).querySelectorAll('g:first-of-type circle'), (c) => ({
+        x: Number(c.getAttribute('cx')),
+        y: Number(c.getAttribute('cy')),
+        r: Number(c.getAttribute('r')) + 0.8, // include half the paper stroke
+      })).sort((a, b) => a.x - b.x);
+      expect(dots).toHaveLength(keys.length);
+      // Check only nearby centres. The maximum diameter including the stroke is 21.6.
+      for (const [i, a] of dots.entries()) {
+        for (let j = i + 1; j < dots.length; j++) {
+          const b = dots[j];
+          if (!b || b.x - a.x > 22) break;
+          if (Math.abs(b.y - a.y) <= a.r + b.r) {
+            expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+          }
         }
       }
-    }
-  });
+    },
+  );
 
   it('keeps the same link weight when the second graph is much denser', () => {
     const keys = Array.from({ length: 24 }, (_, i) => String(i));

@@ -70,6 +70,9 @@ throw before drawing. Links are undirected and counted once per distinct
 pair. Self-links and edges with either endpoint missing from that frame are
 omitted. The layout ranks nodes by distinct neighbours in the union, then
 places them on one spiral, with a centred arrangement for up to four nodes.
-Dot size follows each frame's link count up to a cap. Dense links can overlap.
+Dot size follows each node's link count up to a cap. The cap falls as the union
+grows to keep dots apart. At 1,702 nodes and above, all linked nodes have the
+same size. Dense curves can overlap. Both panels use the same ink opacity based on
+the denser frame, so even a single link can look faint beside a dense print.
 Positions match within a pair. A separately rendered snapshot can have a
 different ordering and spacing.
