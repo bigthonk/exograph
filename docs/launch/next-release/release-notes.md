@@ -42,7 +42,7 @@ sh install.sh
 ## Upgrade from 0.1.0
 
 1. Quit every assistant that uses Exograph, and any server you started yourself.
-2. Copy your memory: `cp -Rp ~/exograph ~/exograph-before-0.2.0`. Use your own folder if it is elsewhere. A Git remote is no substitute, because Exograph does not commit local notes.
+2. Copy your memory: `cp -RLp ~/exograph ~/exograph-before-0.2.0`. Use your own folder if it is elsewhere. A Git remote is no substitute, because Exograph does not commit local notes.
 3. Run the `curl … | sh` line above. If you used Homebrew, run `brew update && brew upgrade bigthonk/tap/exograph` instead.
 4. Check that `exograph --version` says 0.2.0 (`~/.local/bin/exograph --version` if the command is not found), then start your assistants again. You don't need to run `init` again.
 

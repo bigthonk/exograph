@@ -23,21 +23,26 @@ On the command line and for your assistants:
 
 ## Try this prerelease
 
-For macOS or Linux, on 64-bit Intel, AMD or Arm, with `git`. There is no Windows build. Quit your assistants, then run these lines. They try the prerelease on a copy of your memory, in a folder of its own, and your assistants stay on the version they have.
+For macOS or Linux, on 64-bit Intel, AMD or Arm, with `git`. There is no Windows build. Quit your assistants, then paste these lines as one block. They make a new folder in your home directory and try the prerelease there, on a copy of your memory. Your assistants stay on the version they have.
 
 ```sh
-mkdir ~/exograph-rc
-curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.2.0-rc.1/install.sh | EXOGRAPH_INSTALL_DIR="$HOME/exograph-rc/bin" sh
-cp -Rp ~/exograph ~/exograph-rc/memory
-~/exograph-rc/bin/exograph ui --root ~/exograph-rc/memory --open
+(
+set -e
+trial="$(mktemp -d ~/exograph-rc.XXXXXX)"
+echo "Trial folder: $trial"
+curl -fsSL -o "$trial/install.sh" https://github.com/bigthonk/exograph/releases/download/v0.2.0-rc.1/install.sh
+EXOGRAPH_VERSION=v0.2.0-rc.1 EXOGRAPH_INSTALL_DIR="$trial/bin" sh "$trial/install.sh"
+cp -RLp ~/exograph "$trial/memory"
+"$trial/bin/exograph" ui --root "$trial/memory" --open
+)
 ```
 
 - The installer ends by suggesting a change to your `PATH` and `exograph init`. Skip both here.
 - If your memory is not in `~/exograph`, use its folder in the `cp` line.
-- If you have no memory yet, run `~/exograph-rc/bin/exograph init --root ~/exograph-rc/memory --no-clients` in place of the `cp` line.
+- If you have no memory yet, replace the `cp` line with `"$trial/bin/exograph" init --root "$trial/memory" --no-clients`.
 - `SHA256SUMS` below has the checksum of every file. The installer checks the archive it downloads against it.
 
-What you write there is not in your own memory. When you are done, press Ctrl-C and delete `~/exograph-rc`.
+What you write there is not in your own memory. When you are done, press Ctrl-C and delete the trial folder that the first line of output named.
 
 ## Your data
 

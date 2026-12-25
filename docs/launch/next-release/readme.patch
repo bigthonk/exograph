@@ -14,7 +14,7 @@
 +`cargo install exograph` still builds 0.1.0.
 +
 +**Coming from 0.1.0?** Quit the assistants that use Exograph and copy your memory
-+(`cp -Rp ~/exograph ~/exograph-before-0.2.0`). Run the `curl` line above, or with Homebrew
++(`cp -RLp ~/exograph ~/exograph-before-0.2.0`). Run the `curl` line above, or with Homebrew
 +`brew update && brew upgrade bigthonk/tap/exograph`, then start the assistants again. The
 +[release notes](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) say what changed and
 +how to go back.

@@ -65,13 +65,13 @@ local and hosted, on 25 December 2026. All 51 runs in their five files passed, i
 
 | The notes say | Journeys that open it |
 | --- | --- |
-| First steps on an empty memory | [first-five-minutes](../../../ui/e2e/first-five-minutes/first-five-minutes.e2e.ts): "by keyboard alone, the first note takes the place of the steps", "made with a repository, it has the steps beside the code" |
-| Welcome page before them | [welcome](../../../ui/e2e/welcome.e2e.ts): "a clean install opens the welcome screen" |
-| Briefing, "While you were away", its replay | [briefing](../../../ui/e2e/briefing.e2e.ts): "says what changed and by whom" |
-| An older line, a private recap, a picture to share | [briefing](../../../ui/e2e/briefing.e2e.ts): "goes from the sidebar through a discovery", "shows the private recap" |
-| Live firing, Timelapse, a saved picture | [graph-growth](../../../ui/e2e/graph-growth.e2e.ts): "one night from Live" |
-| Display and sound | [graph-growth](../../../ui/e2e/graph-growth.e2e.ts): "idle at 1,200 notes, mute and reconnect" |
-| Nothing moves with reduced motion | [motion-a11y](../../../ui/e2e/motion-a11y.e2e.ts): "the system setting sets every duration to 0" |
+| First steps on an empty memory | [first-five-minutes](../../../ui/e2e/first-five-minutes/first-five-minutes.e2e.ts): "by keyboard alone, the first note takes the place of the steps, with no reload", "made with a repository, it has the steps beside the code, until the first note" |
+| Welcome page before them | [welcome](../../../ui/e2e/welcome.e2e.ts): "a clean install opens the welcome screen through the usual sign-in link" |
+| Briefing, "While you were away", its replay | [briefing](../../../ui/e2e/briefing.e2e.ts): "says what changed and by whom, plays it, leads to the source, and waits to be marked as seen" |
+| An older line, a private recap, a picture to share | [briefing](../../../ui/e2e/briefing.e2e.ts): "goes from the sidebar through a discovery into the map and back, and leaves no card on another vault", "shows the private recap, previews a public picture and cancels it by keyboard, and saves nothing" |
+| Live firing, Timelapse, a saved picture | [graph-growth](../../../ui/e2e/graph-growth.e2e.ts): "one night from Live to a private correction, replay, reuse, history, discovery and a public picture" |
+| Display and sound | [graph-growth](../../../ui/e2e/graph-growth.e2e.ts): "idle at 1,200 notes, mute and reconnect on the second display" |
+| Nothing moves with reduced motion | [motion-a11y](../../../ui/e2e/motion-a11y.e2e.ts): "the system setting sets every duration to 0 and nothing on any view moves" |
 
 `reachable.py` finds no folder of UI code that the app leaves out, except `ui/src/test`, which
 holds test helpers. Run it again when the candidate changes. A part that no page opens does
@@ -103,7 +103,7 @@ notes follow from the formula. There is no Windows build.
 | Text for the draft | [prerelease-notes.md](prerelease-notes.md) | [release-notes.md](release-notes.md) |
 | README's install command, `releases/latest` | Still 0.1.0 | 0.2.0 |
 | How people get it ([install.sh](../../../install.sh)) | Only by name: the installer attached to it installs that version | The usual ways |
-| Homebrew ([publish.yml](../../../.github/workflows/publish.yml)) | The formula is kept with the workflow run. The tap is not touched | Pushed to the tap |
+| Homebrew ([publish.yml](../../../.github/workflows/publish.yml)) | The formula is kept with the workflow run. The tap is not touched | Pushed to the tap, if the secret `HOMEBREW_TAP_DEPLOY_KEY` is set |
 | crates.io | Nothing while `publish = false` | The same |
 
 The prerelease notes let people try it on a copy of their memory, beside 0.1.0. Both notes say
@@ -159,7 +159,8 @@ Then:
 ## After publishing
 
 For 0.2.0, `publish.yml` updates the Homebrew tap a few minutes after the release is public.
-Then:
+It needs the repository secret `HOMEBREW_TAP_DEPLOY_KEY`. Without it the workflow still
+passes, with a warning, and the tap stays at 0.1.0. Then:
 
 ```sh
 python3 docs/launch/next-release/post_publish.py v0.2.0 \
@@ -169,8 +170,8 @@ python3 docs/launch/next-release/post_publish.py v0.2.0 \
 `reviewed/SHA256SUMS` is the one from the tag's own workflow run, saved before publishing. The
 script reads the release, its six files, the tag's README, the tap and crates.io. It needs
 no account and changes nothing. For the prerelease, put `v0.2.0-rc.1` in both places. The
-script then wants the prerelease notes, 0.1.0 still as the latest release, and a tap without
-the prerelease.
+script then wants the prerelease notes, a tap without the prerelease, and 0.1.0 still as the
+latest release and as what the usual command installs.
 
 As a control, against v0.1.0 it passes 11 checks and fails the three that 0.1.0 cannot pass:
 it has no commit stamp, these notes or this README patch.
@@ -183,7 +184,9 @@ By hand, after 0.2.0:
 - Upload the social image and check it as [its page](social-preview.md#after-uploading) says.
 
 If a check fails, don't replace files under the same tag. Mark v0.1.0 as the latest release
-again, revert the tap's last commit, and fix it in a new version.
+again if it no longer is, and fix the fault in a new version. Revert the tap's last commit only
+if it is the one that brought in this version. If the tap never got it, there is nothing to
+revert.
 
 ## What the drafts don't claim
 
@@ -209,5 +212,7 @@ python3 docs/launch/next-release/next_release_test.py
 ```
 
 The tests need no network. They hold the table above to `evidence.json`, the patch to the
-current README, and every link in the drafts to a file in the checkout. They also damage a
-made-up release in each way that `post_publish.py` should notice. CI does not run them.
+current README, and links to this repository's own files to the checkout. Other links, such as
+those to workflow runs and issues, are not checked. The tests run the commands of the
+prerelease notes with a stand-in for the download, and damage a made-up release in each way
+that `post_publish.py` should notice. CI does not run them.

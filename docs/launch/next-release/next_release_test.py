@@ -6,6 +6,7 @@
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -86,23 +87,26 @@ class Drafts(unittest.TestCase):
 
     def test_the_journeys_that_the_guide_names_are_there(self):
         cited = re.findall(r"\]\(\.\./\.\./\.\./(ui/e2e/[^)]+\.e2e\.ts)\): ([^|]+) \|", GUIDE)
-        self.assertGreaterEqual(len(cited), 5)
+        self.assertEqual({pathlib.Path(path).name.split(".")[0] for path, _ in cited},
+                         {"briefing", "first-five-minutes", "graph-growth", "motion-a11y", "welcome"})
         for path, titles in cited:
             source = (REPO / path).read_text()
             for title in re.findall(r'"([^"]+)"', titles) or self.fail(path):
-                self.assertTrue(re.search(r"\btest\(\s*'" + re.escape(title), source), "%s: %s" % (path, title))
+                self.assertTrue(re.search(r"\btest\(\s*'" + re.escape(title) + "'", source), "%s: %s" % (path, title))
 
     def test_both_notes_say_the_same_of_the_program(self):
         def shared(tag):
+            self.assertEqual(set(re.findall(r"v0\.2\.0(?:-rc\.\d+)?", NOTES[tag])), {tag})
             text = NOTES[tag].replace(tag, "TAG")
-            self.assertNotIn("/v0.2.0", text)       # no link to the other version's files
             parts = dict(re.findall(r"^## ([^\n]*)\n(.*?)(?=^## |\Z)", text, re.M | re.S))
             return {h: p for h, p in parts.items() if h not in ("Install", "Upgrade from 0.1.0", "Try this prerelease")}
         self.assertEqual(shared(STABLE), shared(RC))
         self.assertEqual(len(shared(RC)), 4)
+        opening = NOTES[RC].replace(RC, STABLE).split("\n\n")
+        self.assertTrue(opening.pop(1).startswith("**This is a prerelease of 0.2.0"))
+        self.assertEqual(opening[:2], NOTES[STABLE].split("\n\n")[:2])
 
     def test_the_prerelease_does_not_send_anyone_to_the_usual_install(self):
-        self.assertIn("releases/download/%s/install.sh" % RC, NOTES[RC])
         self.assertIn("still give you 0.1.0", NOTES[RC])
         for usual in ("releases/latest", "brew install", "brew upgrade", "~/.local/bin"):
             self.assertNotIn(usual, NOTES[RC])
@@ -205,6 +209,85 @@ def archive(tag, target, revision):
     return out.getvalue()
 
 
+class Trial(unittest.TestCase):
+    """The commands of the prerelease notes, run in a made-up home."""
+
+    # Stand-ins: curl hands out an installer, which installs a program that writes in its memory.
+    CURL = """#!/bin/sh
+[ "$1 $2" = "-fsSL -o" ] && [ "$4" = "https://github.com/bigthonk/exograph/releases/download/%s/install.sh" ] || exit 22
+cat > "$3" <<'INSTALLER'
+[ "$EXOGRAPH_VERSION" = "%s" ] || exit 1
+mkdir -p "${EXOGRAPH_INSTALL_DIR:-$HOME/.local/bin}"
+cat > "${EXOGRAPH_INSTALL_DIR:-$HOME/.local/bin}/exograph" <<'PROGRAM'
+#!/bin/sh
+[ "$2" = --root ] || exit 2
+[ "$1" != init ] || exec mkdir "$3"
+cat "$3/vaults/note.md" 2>/dev/null
+echo changed | tee "$3/exograph.toml" "$3/vaults/note.md" > /dev/null
+PROGRAM
+chmod +x "${EXOGRAPH_INSTALL_DIR:-$HOME/.local/bin}/exograph"
+INSTALLER
+""" % (RC, RC)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = pathlib.Path(tmp.name) / "home"
+        self.tools = pathlib.Path(tmp.name) / "tools"
+        self.real = pathlib.Path(tmp.name) / "elsewhere"
+        for d in (self.home / ".local/bin", self.tools, self.real / "notes"):
+            d.mkdir(parents=True)
+        (self.home / ".local/bin/exograph").write_text("0.1.0")
+        (self.tools / "curl").write_text(self.CURL)
+        (self.tools / "curl").chmod(0o755)
+        (self.real / "exograph.toml").write_text("mine")
+        (self.real / "notes/note.md").write_text("my note\n")
+        (self.real / "vaults").symlink_to(self.real / "notes")
+
+    def files(self):
+        return {p: p.read_bytes() for d in (self.home, self.real) for p in d.rglob("*") if p.is_file()}
+
+    def tried(self, change=lambda block: block):
+        """The run, and the one folder that it made. Nothing else may change."""
+        block = re.search(r"^```sh\n(.*?)^```", NOTES[RC].split("## Try this prerelease")[1], re.M | re.S)[1]
+        before = self.files()
+        folders = set(self.home.iterdir())
+        r = subprocess.run(["bash", "-c", change(block)], capture_output=True, text=True, env={
+            **os.environ, "HOME": str(self.home), "PATH": "%s:%s" % (self.tools, os.environ["PATH"]),
+            "EXOGRAPH_VERSION": "v0.1.0"})
+        (trial,) = set(self.home.iterdir()) - folders
+        self.assertEqual({p: d for p, d in self.files().items() if trial not in p.parents}, before)
+        self.assertEqual(r.stdout.splitlines()[0], "Trial folder: %s" % trial)
+        return r, trial
+
+    def test_it_works_on_a_copy_even_of_linked_folders(self):
+        (self.home / "exograph").symlink_to(self.real)
+        (self.home / "exograph-rc").mkdir()
+        (self.home / "exograph-rc/kept.txt").write_text("kept")
+        trials = set()
+        for _ in range(2):
+            r, trial = self.tried()
+            self.assertEqual((r.returncode, r.stdout.splitlines()[1:]), (0, ["my note"]), r.stderr)
+            self.assertEqual((trial / "memory/vaults/note.md").read_text(), "changed\n")
+            trials.add(trial)
+        self.assertEqual(len(trials), 2)
+
+    def test_it_stops_at_a_failure(self):
+        r, trial = self.tried()             # no memory to copy
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((trial / "memory").exists())
+        (self.home / "exograph").symlink_to(self.real)
+        (self.tools / "curl").write_text("#!/bin/sh\nexit 22\n")
+        r, trial = self.tried()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(list(trial.iterdir()), [])
+
+    def test_it_can_start_without_a_memory(self):
+        (init,) = re.findall(r"replace the `cp` line with `([^`]+)`", NOTES[RC])
+        _, trial = self.tried(lambda block: re.sub(r"^cp .*$", lambda _: init, block, flags=re.M))
+        self.assertEqual((trial / "memory/exograph.toml").read_text(), "changed\n")
+
+
 class Published:
     """A made-up release as the public addresses give it, in `pages`."""
 
@@ -220,7 +303,7 @@ class Published:
                         "body": NOTES[tag].replace("\n", "\r\n"), "assets": [{"name": n} for n in self.files]}
         self.commit = {"sha": self.REVISION}
         self.latest = {"tag_name": tag if stable else "v0.1.0"}
-        self.latest_script = self.files["install.sh"] if stable else b"0.1.0's"
+        self.latest_script = self.files["install.sh"] if stable else b'#!/bin/sh\nSCRIPT_VERSION="v0.1.0"\n'
         self.readme = patched_readme().encode() if stable else b"# Exograph\n"
         self.formula = 'version "%s"\n%s' % (tag[1:] if stable else "0.1.0", self.sums.decode() if stable else "")
         self.crate = {"crate": {"max_version": "0.1.0"}}
@@ -275,7 +358,10 @@ class PostPublish(unittest.TestCase):
     def test_a_prerelease_must_not_reach_everyone(self):
         tag = "v0.2.0-rc.1"
         self.damaged(["it is a prerelease"], tag, release={"prerelease": False})
-        self.damaged(["latest is another release"], tag, latest={"tag_name": tag})
+        for other in (tag, "v0.0.9"):
+            self.damaged(["latest is still v0.1.0"], tag, latest={"tag_name": other})
+        self.damaged(["the README's command still installs v0.1.0"], tag,
+                     latest_script=Published(tag).files["install.sh"])
         self.damaged(["the notes are the reviewed ones"], tag, release={"body": NOTES[STABLE]})
         # Its version alone or one of its archives is enough.
         for formula in ('version "%s"' % tag[1:], 'version "0.1.0"\n' + Published(tag).sums.decode().split()[0]):

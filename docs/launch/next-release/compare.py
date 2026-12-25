@@ -284,13 +284,17 @@ def hosted_session(build, change):
             {"category": "fact", "text": "Handoff is Monday", "provenance": "stated", "unsourced": "test"}])
         if not ok:
             raise RuntimeError(body)
-        change(m, root, issued)
         ok, body = session.ask("read", vault="team/platform", note="rota.md")
+        if not ok or "Handoff is Monday" not in json.dumps(body):
+            raise RuntimeError("the note can't be read before the change: %s" % body)
+        change(m, root, issued)
+        try:
+            ok, body = session.ask("read", vault="team/platform", note="rota.md")
+        except RuntimeError as refused:     # the client's, for an answer that is not HTTP 200
+            if "tools/call: HTTP 401" not in str(refused):
+                raise
+            return "HTTP 401"
         return "still reads the team's note" if ok else body["error"]["code"]
-    except RuntimeError as refused:     # the client's, for an answer that is not HTTP 200
-        if "tools/call: HTTP 401" not in str(refused):
-            raise
-        return "HTTP 401"
     finally:
         server.stop()
 

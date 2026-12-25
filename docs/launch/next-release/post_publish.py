@@ -69,7 +69,7 @@ def changed(patch, sign):
             if line.startswith(sign) and not line.startswith(sign * 3) and line[1:].strip()]
 
 
-def checks(tag, revision, sums, notes, patch, crate, get):
+def checks(tag, revision, sums, notes, patch, crate, get, public="v0.1.0"):
     """Yields (what, whether it holds, what to look at) for each check."""
     stable = "-" not in tag
     release = json.loads(get(API + "/releases/tags/" + tag))
@@ -113,7 +113,10 @@ def checks(tag, revision, sums, notes, patch, crate, get):
                get(DOWNLOAD + "latest/download/install.sh") == script, "it gets another")
         yield "the Homebrew tap has it", all(held), "the formula is another version's"
     else:
-        yield "latest is another release", latest != tag, "a prerelease became the latest"
+        yield "latest is still " + public, latest == public, "latest is " + latest
+        yield ("the README's command still installs " + public,
+               b'\nSCRIPT_VERSION="%s"\n' % public.encode() in get(DOWNLOAD + "latest/download/install.sh"),
+               "it installs another")
         yield "the Homebrew tap does not have it", not any(held), "a prerelease is in the tap"
     newest = json.loads(get(CRATE))["crate"]["max_version"]
     yield "crates.io has %s, as the notes say" % crate, newest == crate, "it has " + newest
