@@ -41,15 +41,15 @@ account, and fails if the page asks for anything outside its own server.
 
 | File | Size in pixels | About |
 |---|---|---|
-| `atlas-landscape.webm` | 1920 × 1080 | 5.3 MB |
-| `atlas-vertical.webm` | 1080 × 1920 | 6.4 MB |
+| `atlas-landscape.webm` | 1920 × 1080 | 4.8 MB |
+| `atlas-vertical.webm` | 1080 × 1920 | 5.9 MB |
 | `atlas-<framing>-1-overview.png` to `-5-return.png` | same as the film | 0.2 to 0.6 MB each |
 | `atlas-<framing>-poster.png` | same as the film | 0.2 to 0.4 MB |
 | `atlas-<framing>.md` | | Transcript with the stills |
 | `atlas.vtt` | | The captions, for both framings |
 | `film.json` | | Commit, binary, browser, and the size and SHA-256 of each file |
 
-The vertical MP4 was 4.9 MB. Both WebM films took 3 minutes at 30 frames a second on a busy
+The vertical MP4 was 4.4 MB. Both WebM films took 3 minutes at 30 frames a second on a busy
 64-core machine, and half a minute at 4.
 
 **Reduced motion.** Offer `atlas-<framing>.md` with its stills instead of the film. It has
