@@ -5,7 +5,6 @@ import {
   REDISCOVERY_KEY,
   REST_DAYS,
   START,
-  choiceOf,
   choicesOf,
   dismiss,
   dueSince,
@@ -16,12 +15,12 @@ import {
   notesToRead,
   rememberShown,
   resetRediscovery,
-  setChoice,
   setExcluded,
   shownOn,
   snooze,
   stateOf,
   stands,
+  takeBack,
   updateRediscovery,
   type RediscoveryState,
 } from './state';
@@ -119,6 +118,19 @@ describe('what a person decides', () => {
     expect(dueSince(state, V, P, '2026-12-20', A)).toBeUndefined();
   });
 
+  it('counts a line as back on either side of today, for a reader who flies west', () => {
+    // Back on the 18th in Paris; at that moment it is still the 17th in London.
+    let state = snooze(rememberShown(START, SCOPE, '2026-12-10', A), V, A, '2026-12-17');
+    state = rememberShown(state, SCOPE, '2026-12-18', A);
+    expect(dueSince(state, V, P, '2026-12-17', A)).toBeUndefined();
+    expect(isResting(state, P, '2026-12-17', A)).toBe(true);
+    // The day it came back on stays as it was.
+    expect(dueSince(state, V, P, '2026-12-18', A)).toBe('2026-12-17');
+    // A day before the snooze was over is no return.
+    const early = snooze(state, V, A, '2026-12-25');
+    expect(dueSince(early, V, P, '2026-12-25', A)).toBe('2026-12-25');
+  });
+
   it('ends a snooze once the line came back, also when that day is long forgotten', () => {
     let state = snooze(START, V, A, '2026-12-17');
     state = rememberShown(state, SCOPE, '2026-12-17', A);
@@ -146,9 +158,18 @@ describe('what a person decides', () => {
   it('gives a line back the choice before, a snooze that is over included', () => {
     // That snooze may be all that speaks for the line.
     for (const start of [snooze(START, V, A, '2026-12-10'), dismiss(START, V, B)]) {
-      const before = choiceOf(start, V, A);
-      for (const changed of [dismiss(start, V, A), snooze(start, V, A, '2026-12-20')]) {
-        expect(choicesOf(setChoice(changed, V, A, before), V)).toEqual(choicesOf(start, V));
+      for (const change of [
+        (s: RediscoveryState) => dismiss(s, V, A),
+        (s: RediscoveryState) => snooze(s, V, A, '2026-12-20'),
+      ]) {
+        updateRediscovery(ALICE, () => start);
+        const written = updateRediscovery(ALICE, change);
+        expect(choicesOf(seenBy(ALICE), V)).not.toEqual(choicesOf(start, V));
+        expect(takeBack(ALICE, written)).toBe(true);
+        expect(choicesOf(seenBy(ALICE), V)).toEqual(choicesOf(start, V));
+        // Once.
+        expect(takeBack(ALICE, written)).toBe(false);
+        forgetRediscovery(ALICE);
       }
     }
     const due = snooze(START, V, A, '2026-12-10');

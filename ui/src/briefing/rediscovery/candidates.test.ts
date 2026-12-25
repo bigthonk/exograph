@@ -118,6 +118,13 @@ describe('the club’s year', () => {
       expect(ids(offered(reading(at)))).toEqual([at.id]);
       expect(ids(offered(reading(at), { exclusions: { words: ['salary increase'] } }))).toEqual([]);
     }
+    // A word that the line spells with its vowel marks.
+    const voweled = lineAt({
+      raw: '- [fact] رَاتِب المتطوعين #stated',
+      record: { date: '2025-12-10' },
+    });
+    expect(ids(offered(reading(voweled)))).toEqual([voweled.id]);
+    expect(ids(offered(reading(voweled), { exclusions: { words: ['راتب'] } }))).toEqual([]);
     const coded = lineAt({
       record: {
         date: '2025-12-10',

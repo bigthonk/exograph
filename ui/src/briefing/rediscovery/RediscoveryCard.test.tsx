@@ -181,6 +181,26 @@ describe('the memory of the day', () => {
     await shown(LOANS);
   });
 
+  it('does not bring a snoozed line back a second time for a reader who flies west', async () => {
+    const reference = { note: LENDING, line: LINE.loans };
+    updateRediscovery(ALICE, (s) => snooze(s, VAULT, reference, '2026-12-17'));
+    // 00:30 on the 18th in Paris, 23:30 on the 17th in London.
+    vi.setSystemTime(new Date('2026-12-17T23:30:00Z'));
+    render(card());
+    await shown(LOANS);
+    expect(screen.getByText('Back from snooze')).toBeVisible();
+    // A refresh of that day still has it, for the same reason.
+    await comeBack();
+    expect(screen.getByText('Back from snooze')).toBeVisible();
+    vi.stubEnv('TZ', 'Europe/London');
+    await comeBack();
+    expect(screen.queryByText(LOANS)).not.toBeInTheDocument();
+    vi.stubEnv('TZ', 'Europe/Paris');
+    await comeBack();
+    await shown(LOANS);
+    expect(screen.getByText('Back from snooze')).toBeVisible();
+  });
+
   it('forgets the days of a project nobody opens any more', async () => {
     const other = { vault: 'org', folder: null };
     updateRediscovery(ALICE, (s) =>
@@ -449,6 +469,93 @@ describe('what a person can do with it', () => {
     await user.click(screen.getByRole('button', { name: 'Undo' }));
     expect(screen.getByRole('status')).toHaveTextContent('It was changed since then');
     await settle();
+    expect(memory()).toBeNull();
+  });
+
+  it('takes back its own snooze, and not what another tab decided just before', async () => {
+    const user = userEvent.setup();
+    render(card());
+    await shown(LOANS);
+    // The other tab dismisses the line, and its event has not arrived here.
+    const name = JSON.stringify(['dismissed', VAULT, LENDING, LINE.loans]);
+    const key = `${REDISCOVERY_KEY}:${JSON.stringify(ALICE)}:${name}`;
+    window.localStorage.setItem(key, 'yes theirs');
+    expect(memory()).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Snooze for a week' }));
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Taken back.');
+    await settle();
+    expect(memory()).toBeNull();
+    expect(window.localStorage.getItem(key)).toBe('yes theirs');
+    expect(kept()).not.toContain('snoozed');
+    await comeBack();
+    expect(memory()).toBeNull();
+  });
+
+  it('gives back the snooze another tab made just before a dismissal here', async () => {
+    const user = userEvent.setup();
+    render(card());
+    await shown(LOANS);
+    const name = JSON.stringify(['snoozed', VAULT, LENDING, LINE.loans]);
+    const key = `${REDISCOVERY_KEY}:${JSON.stringify(ALICE)}:${name}`;
+    window.localStorage.setItem(key, '2026-12-17 theirs');
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(window.localStorage.getItem(key)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await settle();
+    expect(memory()).toBeNull();
+    expect(window.localStorage.getItem(key)).toBe('2026-12-17 theirs');
+    expect(kept()).not.toContain('dismissed');
+  });
+
+  it('stops saying that it is back from snooze once Forget took the snooze', async () => {
+    const user = userEvent.setup();
+    const api = lanternClient();
+    render(card({ api }));
+    await shown(LOANS);
+    await user.click(screen.getByRole('button', { name: 'Snooze for a week' }));
+    await comeBack(new Date('2026-12-17T08:00:00Z'));
+    await shown(LOANS);
+    expect(screen.getByText('Back from snooze')).toBeVisible();
+    const before = api.calls.length;
+    await user.click(screen.getByText('What may be offered'));
+    await user.click(screen.getByRole('button', { name: /Forget all of it/ }));
+    // At once, without a look: the line stays, for the reason it still has.
+    expect(screen.getByRole('heading', { name: LOANS, level: 3 })).toBeInTheDocument();
+    expect(screen.queryByText('Back from snooze')).not.toBeInTheDocument();
+    expect(screen.queryByText(/You asked to see it again/)).not.toBeInTheDocument();
+    expect(screen.getByText('Linked from recent work')).toBeVisible();
+    await settle();
+    expect(api.calls).toHaveLength(before);
+    // The next look says the same.
+    await comeBack();
+    expect(screen.getByRole('heading', { name: LOANS, level: 3 })).toBeInTheDocument();
+    expect(screen.getByText('Linked from recent work')).toBeVisible();
+  });
+
+  it('leaves when Forget takes the only reason that the last look had confirmed', async () => {
+    const user = userEvent.setup();
+    const old = lineAt();
+    const recent = lineAt({
+      note: 'notes/new.md',
+      raw: '- [fact] See [[Old]] #stated',
+      record: { date: '2026-12-05', written: '2026-12-05' },
+    });
+    updateRediscovery(ALICE, (s) =>
+      snooze(s, VAULT, { note: old.note, line: old.id }, '2026-12-10'),
+    );
+    // The line that links to it was read with the project, and may not be read any more.
+    const api = lanternClient({
+      override: (call) => refuse(recent.note)(call) ?? answersFor(old, 'sources/talk.md')(call),
+    });
+    render(card({ api, loaded: reading(old, recent) }));
+    await shown('The lamp is green');
+    expect(screen.getByText('Back from snooze')).toBeVisible();
+    expect(screen.queryByText(/links to this note/)).not.toBeInTheDocument();
+    await user.click(screen.getByText('What may be offered'));
+    await user.click(screen.getByRole('button', { name: /Forget all of it/ }));
+    expect(memory()).toBeNull();
+    await comeBack();
     expect(memory()).toBeNull();
   });
 

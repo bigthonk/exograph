@@ -89,6 +89,20 @@ describe('the reader’s day', () => {
     expect(result.current).toBe('2026-12-10');
   });
 
+  it('moves on at the midnight of the time zone the page is shown again in', () => {
+    // 22:58 in London, more than five minutes before midnight, is 23:58 in Paris.
+    vi.stubEnv('TZ', 'Europe/London');
+    vi.setSystemTime(new Date('2026-12-10T22:58:00Z'));
+    const { result } = renderHook(() => useLocalDay());
+    vi.stubEnv('TZ', 'Europe/Paris');
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(result.current).toBe('2026-12-10');
+    act(() => void vi.advanceTimersByTime(2 * 60_000 - 1));
+    expect(result.current).toBe('2026-12-10');
+    act(() => void vi.advanceTimersByTime(1));
+    expect(result.current).toBe('2026-12-11');
+  });
+
   it('looks at the clock when the page is shown again, and stops when it goes', () => {
     vi.setSystemTime(new Date('2026-12-10T10:00:00Z'));
     const { result, unmount } = renderHook(() => useLocalDay());

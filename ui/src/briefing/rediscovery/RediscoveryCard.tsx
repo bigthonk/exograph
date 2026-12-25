@@ -25,16 +25,7 @@ import { MapReveal } from './MapReveal';
 import type { MapStep } from './map';
 import type { Rules } from './exclusions';
 import { RediscoverySettings } from './RediscoverySettings';
-import {
-  SNOOZE_DAYS,
-  choiceOf,
-  dismiss,
-  setChoice,
-  setExcluded,
-  snooze,
-  stands,
-  type Change,
-} from './state';
+import { SNOOZE_DAYS, dismiss, setExcluded, snooze, takeBack, type Change } from './state';
 import { useRediscovery, type RediscoveryInput } from './useRediscovery';
 import { anchorLabel, originalText, reasonText, reasonTitle } from './words';
 
@@ -274,13 +265,9 @@ export function RediscoveryCard({ onOpen, onMapStep, ...input }: RediscoveryCard
   };
   if (vault === undefined || !readable.includes(vault)) return null;
   /** Makes a change, with a way back for as long as it stands as it was made. */
-  const decide = (text: string, change: Change, back: Change) => {
+  const decide = (text: string, change: Change) => {
     const written = update(change);
-    say(text, () => {
-      const stood = stands(viewer, written);
-      if (stood) update(back);
-      return stood;
-    });
+    say(text, () => takeBack(viewer, written));
   };
 
   return (
@@ -333,26 +320,16 @@ export function RediscoveryCard({ onOpen, onMapStep, ...input }: RediscoveryCard
           }}
           onSnooze={() => {
             const until = addDays(day, SNOOZE_DAYS);
-            const before = choiceOf(state, vault, pick);
-            decide(
-              `Snoozed. It may come back from ${until}.`,
-              (s) => snooze(s, vault, pick, until),
-              (s) => setChoice(s, vault, pick, before),
+            decide(`Snoozed. It may come back from ${until}.`, (s) =>
+              snooze(s, vault, pick, until),
             );
           }}
           onDismiss={() => {
-            const before = choiceOf(state, vault, pick);
-            decide(
-              'Dismissed. This line is not offered again.',
-              (s) => dismiss(s, vault, pick),
-              (s) => setChoice(s, vault, pick, before),
-            );
+            decide('Dismissed. This line is not offered again.', (s) => dismiss(s, vault, pick));
           }}
           onLeaveOut={(what, path) => {
-            decide(
-              `Lines of ${path} are left out from now on.`,
-              (s) => setExcluded(s, vault, what, path, true),
-              (s) => setExcluded(s, vault, what, path, false),
+            decide(`Lines of ${path} are left out from now on.`, (s) =>
+              setExcluded(s, vault, what, path, true),
             );
           }}
         />

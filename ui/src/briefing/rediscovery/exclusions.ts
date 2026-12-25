@@ -26,13 +26,19 @@ export interface Rules {
   words: readonly string[];
 }
 
-/** Accents, and what is there but not to be seen, such as a soft hyphen. */
-const UNSEEN = /[\u0300-\u036f\p{Default_Ignorable_Code_Point}]/gu;
-const plain = (text: string) => text.normalize('NFKD').replace(UNSEEN, '');
 /**
- * Text to compare: in any case, without accents, and with any run of white space as one
- * space. In capitals by way of small letters, which gives the forms of one letter (the two
- * small sigmas, the two sharp s) the same outcome.
+ * What the same word is written with or without: accents, the vowel marks of Arabic, Hebrew
+ * and Syriac, the stroke that stretches an Arabic word, and what is there but not to be
+ * seen, such as a soft hyphen. Marks that make another word, as the vowels of Hindi do,
+ * are not among them.
+ */
+const OPTIONAL =
+  /[\u0300-\u036f\u0640\p{Default_Ignorable_Code_Point}]|(?=\p{M})[\p{scx=Arab}\p{scx=Hebr}\p{scx=Syrc}]/gu;
+const plain = (text: string) => text.normalize('NFKD').replace(OPTIONAL, '');
+/**
+ * Text to compare: in any case, without accents and vowel marks, and with any run of white
+ * space as one space. In capitals by way of small letters, which gives the forms of one
+ * letter (the two small sigmas, the two sharp s) the same outcome.
  */
 const fold = (text: string) => plain(plain(text).toLowerCase().toUpperCase()).replace(/\s+/g, ' ');
 /** A path as notes have it: no slash at either end, no `./` before it. */

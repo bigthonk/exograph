@@ -13,7 +13,7 @@ import type { ApiClient } from '../../api/client';
 import type { Loaded } from '../load';
 import { sameRef, type LineRef } from '../memory';
 import { scopeKey } from '../scope';
-import { candidatesOf, nextOf, type Candidate } from './candidates';
+import { candidatesOf, nextOf, type Candidate, type Reason } from './candidates';
 import { checkCandidate, type PickedLine, type Verdict } from './check';
 import { useLocalDay } from './day';
 import { rulesOf, type Exclusions, type Rules } from './exclusions';
@@ -177,7 +177,17 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
   }, [api, loaded, error, key, round, today, project, day, turn]);
 
   const verdict = key !== null && answer?.key === key ? answer.verdict : undefined;
-  const pick = verdict?.ok ? verdict.pick : undefined;
+  const looked = verdict?.ok ? verdict.pick : undefined;
+  // That it is back from snooze is what this browser keeps, and no fact of the notes: it is
+  // said for as long as it holds, and Forget can end it between two looks.
+  const back = target?.reasons.find((reason) => reason.kind === 'snoozed')?.since;
+  const pick = useMemo(() => {
+    if (!looked) return undefined;
+    const others = looked.reasons.filter((reason) => reason.kind !== 'snoozed');
+    const reasons: Reason[] =
+      back === undefined ? others : [{ kind: 'snoozed', since: back }, ...others];
+    return reasons.length > 0 ? { ...looked, reasons } : undefined;
+  }, [looked, back]);
   // The line this page showed today is remembered as the one of the day, and is again
   // after Forget: also when Forget took the only reason it was shown for.
   const scope = loaded?.scope;

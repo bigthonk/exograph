@@ -67,24 +67,27 @@ const LOOK_EVERY = 5 * 60_000;
 /**
  * Calls `changed` when it may be another day: at the reader's next midnight, at least
  * every five minutes (a new time zone, or a clock set by hand, announces itself nowhere),
- * and whenever the page is shown again.
+ * and whenever the page is shown again. Each look finds the next midnight anew: that of
+ * the time zone the reader is in by then.
  */
 function watchClock(changed: () => void): () => void {
   let timer = 0;
   const arm = () => {
+    window.clearTimeout(timer);
     const now = new Date();
     const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
     const wait = Math.min(Math.max(midnight - now.getTime(), 1), LOOK_EVERY);
-    timer = window.setTimeout(() => {
-      changed();
-      arm();
-    }, wait);
+    timer = window.setTimeout(look, wait);
+  };
+  const look = () => {
+    changed();
+    arm();
   };
   arm();
-  document.addEventListener('visibilitychange', changed);
+  document.addEventListener('visibilitychange', look);
   return () => {
     window.clearTimeout(timer);
-    document.removeEventListener('visibilitychange', changed);
+    document.removeEventListener('visibilitychange', look);
   };
 }
 

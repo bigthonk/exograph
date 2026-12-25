@@ -179,39 +179,9 @@ export function snooze(
   }));
 }
 
-/** What a person decided about one line: `until` is also there when the snooze is over. */
-export interface Choice {
-  dismissed: boolean;
-  until?: string;
-}
-
-export function choiceOf(state: RediscoveryState, vault: string, ref: LineRef): Choice {
-  const { dismissed, snoozed } = choicesOf(state, vault);
-  const until = snoozed.find((s) => sameRef(s, ref))?.until;
-  return {
-    dismissed: dismissed.some((other) => sameRef(other, ref)),
-    ...(until === undefined ? {} : { until }),
-  };
-}
-
-/**
- * Gives a line the choice it had before, a snooze that is over included: that may be the
- * only reason the line was offered.
- */
-export function setChoice(
-  state: RediscoveryState,
-  vault: string,
-  ref: LineRef,
-  { dismissed, until }: Choice,
-): RediscoveryState {
-  return withChoices(state, vault, (c) => ({
-    ...c,
-    dismissed: [...without(c.dismissed, ref), ...(dismissed ? [refOf(ref)] : [])],
-    snoozed: [
-      ...without(c.snoozed, ref),
-      ...(until === undefined ? [] : [{ ...refOf(ref), until }]),
-    ],
-  }));
+/** The day a line was snoozed until, also when that is over. */
+function untilOf(state: RediscoveryState, vault: string, ref: LineRef): string | undefined {
+  return choicesOf(state, vault).snoozed.find((s) => sameRef(s, ref))?.until;
 }
 
 /** Leaves a note, or everything below a folder, out from now on, or lets it in again. */
@@ -230,14 +200,15 @@ export function setExcluded(
 
 /** The snooze of a line that is still running on `day`. */
 export function isSnoozed(state: RediscoveryState, vault: string, day: string, ref: LineRef) {
-  const { until } = choiceOf(state, vault, ref);
+  const until = untilOf(state, vault, ref);
   return until !== undefined && day < until;
 }
 
 /**
  * The day from which a snoozed line was to come back, when it has not yet: it was not
- * offered in this project since. On the day it comes back it is still due, so that a
- * refresh gives the same answer.
+ * offered in this project since. That may have been on a day ahead of today, after a
+ * flight west. On the day it comes back it is still due, so that a refresh gives the same
+ * answer.
  */
 export function dueSince(
   state: RediscoveryState,
@@ -246,10 +217,10 @@ export function dueSince(
   day: string,
   ref: LineRef,
 ): string | undefined {
-  const { until } = choiceOf(state, vault, ref);
+  const until = untilOf(state, vault, ref);
   if (until === undefined || day < until) return undefined;
   const back = (state.shown[project] ?? []).some(
-    (shown) => sameRef(shown, ref) && shown.day >= until && shown.day < day,
+    (shown) => sameRef(shown, ref) && shown.day >= until && shown.day !== day,
   );
   return back ? undefined : until;
 }
@@ -421,6 +392,9 @@ export type Change = (state: RediscoveryState) => RediscoveryState;
 /** The entries a change wrote, as they were left; null for one that was removed. */
 export type Written = ReadonlyMap<string, string | null>;
 
+/** For `takeBack`: the same entries as they were right before; null for one not there. */
+const replaced = new WeakMap<Written, Written>();
+
 /** Changes what is remembered for `viewer`: only the entries that differ are written. */
 export function updateRediscovery(viewer: string, change: Change): Written {
   const written = new Map<string, string | null>();
@@ -436,6 +410,9 @@ export function updateRediscovery(viewer: string, change: Change): Written {
     if (were.get(name) === value) continue;
     written.set(name, `${value} ${Math.random().toString(36).slice(2, 10)}`);
   }
+  // As storage has them now, with what another tab wrote since this page last looked.
+  const now = entriesNow(viewer);
+  replaced.set(written, new Map([...written.keys()].map((name) => [name, now.get(name) ?? null])));
   for (const [name, value] of written) write(viewer, name, value);
   emit();
   return written;
@@ -447,6 +424,19 @@ export function stands(viewer: string, written: Written): boolean {
   return (
     written.size > 0 && [...written].every(([name, value]) => (now.get(name) ?? null) === value)
   );
+}
+
+/**
+ * Takes a change back, and only that: the entries it wrote are again what they were, and
+ * no other is touched, whatever another tab decided about the same line. False, and
+ * nothing is done, when one of them was changed since.
+ */
+export function takeBack(viewer: string, written: Written): boolean {
+  const were = replaced.get(written);
+  if (!were || !stands(viewer, written)) return false;
+  for (const [name, value] of were) write(viewer, name, value);
+  emit();
+  return true;
 }
 
 /** Forgets everything the card remembers for `viewer`, exclusions included. */

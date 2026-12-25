@@ -50,6 +50,29 @@ describe('exclusions', () => {
     expect(excludesCategory(rulesOf({ categories: ['Salary'] }), 'salary')).toBe(true);
   });
 
+  it('finds a word with or without the marks a script may leave out, whichever has them', () => {
+    for (const [bare, marked] of [
+      // Arabic: vowels, a doubled letter, the small alef, and a stretched word.
+      ['راتب', 'رَاتِب'],
+      ['مرتب', 'مُرَتَّبٌ'],
+      ['هذا', 'هٰذا'],
+      ['راتب', 'راتـــب'],
+      // Hebrew and Syriac.
+      ['שכר', 'שָׂכָר'],
+      ['ܫܠܡܐ', 'ܫܠܳܡܳܐ'],
+    ] as const) {
+      expect(marked).not.toContain(bare);
+      expect(excludesText(rulesOf({ words: [bare] }), `x ${marked} y`), marked).toBe(true);
+      expect(excludesText(rulesOf({ words: [marked] }), `x ${bare} y`), marked).toBe(true);
+      expect(excludesPath(rulesOf({ words: [bare] }), `talks/${marked}.md`), marked).toBe(true);
+    }
+    // Where a mark makes another word it counts: pay and homeland, umbrella and bowl.
+    expect(excludesText(rulesOf({ words: ['वेतन'] }), 'वतन')).toBe(false);
+    expect(excludesText(rulesOf({ words: ['かさ'] }), 'がさ')).toBe(false);
+    // Marks alone are no word.
+    expect(excludesText(rulesOf({ words: ['\u064e', '\u0640'] }), 'anything')).toBe(false);
+  });
+
   it('finds a word in letters whose small form depends on what follows', () => {
     const rules = rulesOf({ words: ['ΑΣΦΑΛΙΣ', 'straße'] });
     for (const text of [

@@ -120,8 +120,10 @@ no server gives, and touches nothing the app keeps.
 - It chooses from what the briefing read: notes beyond its budget are not considered, and
   a contradiction in a note that was not read is not seen.
 - Notes carry no mark for sensitive content. What is sensitive has to be excluded by note,
-  folder, category or word. Words are matched as text, in any case and without accents, in the
-  language they are given in.
+  folder, category or word. Words are matched as text, in any case and without accents or the
+  vowel marks of Arabic, Hebrew and Syriac, in the language they are given in.
+- The path of an excluded note can be in the words of another note's line that links to it.
+  Only what a line cites is held against the exclusions, not what it mentions.
 - Titles come from the server's index. A note renamed a moment ago can still have its old
   one there.
 - Recent work is known by the day in a line's stamp. A line without one is no reason.
