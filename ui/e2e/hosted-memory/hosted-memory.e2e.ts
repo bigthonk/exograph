@@ -179,7 +179,10 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       );
       // The canvas paints the note by name once its growth is over, so it holds the note
       // itself and not only the animation of its coming.
-      await atRest(memory, views.atlas);
+      // It is there to stay: every reading that follows the write is over.
+      await readingsOver(memory, views.atlas);
+      await expect(map.getByRole('treeitem', { name: `${VAULT}, 3 notes` })).toBeVisible();
+      await expect(writes(views.activity.page)).toHaveCount(3);
       const painted = Date.now();
       await views.atlas.page.getByRole('button', { name: 'Zoom in' }).click();
       await expect
@@ -243,6 +246,10 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
       // No note and no link came with it, and the map does not say that one did.
       expect(growth).toEqual([]);
       await expect(map.getByRole('treeitem', { name: `${VAULT}, 2 notes` })).toBeVisible();
+      // The line is there to stay: every reading that follows the write is over.
+      await readingsOver(memory, atlas);
+      await expect(note).toHaveAccessibleName(LINE_ROW);
+      await expect(row).toContainText(LINE.text);
       views.stayed();
     });
   });
@@ -565,11 +572,12 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         const received = (await Promise.all(answers.map((each) => each.answers()))).flat();
         expect(received.map(({ body }) => body).join('\n')).toContain(text);
         for (const { url, body } of received) nowhere(body, url);
-        const listed = await memory.activity(memory.bob);
-        expect(listed.map(({ write_id }) => write_id)).not.toContain(hidden.write);
+        nowhere(JSON.stringify(await memory.activity(memory.bob)), 'his activity');
         for (const route of ['activity', 'graph']) {
-          const { status } = await memory.bob.get(route, { vault: VAULT });
+          const { status, body } = await memory.bob.get(route, { vault: VAULT });
           expect(status, route).toBe(404);
+          // The refusal may repeat the vault he asked for, and nothing else.
+          nowhere(JSON.stringify(body), `the refusal of ${route}`, [...secrets, 'renewals']);
         }
 
         // Alice's assistant is not his, so neither write is a live event of his. His streams
@@ -579,7 +587,9 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
         expect(answered(await (await memory.bobsAgent()).call('search', search))).toBe(true);
         for (const view of [bob.activity, bob.atlas]) {
           await expect.poll(async () => (await view.read()).frames.length, SHOWN).toBe(1);
-          const [frame] = (await view.read()).frames;
+          const { frames, streams } = await view.read();
+          expect(streams, 'the stream was opened once').toHaveLength(1);
+          const [frame] = frames;
           expect(JSON.parse(frame?.data ?? '')).toMatchObject({
             tool: 'search',
             chain: ['agent:bob-assistant'],
@@ -594,7 +604,7 @@ test.describe('a write from another HTTP session, on one hosted server', () => {
           const calls = await memory.calls(memory.bob, own);
           expect(appends(calls)).toBe(0);
           expect(JSON.stringify(calls)).toContain('agent:bob-assistant');
-          expect(JSON.stringify(calls)).not.toContain('alice-assistant');
+          nowhere(JSON.stringify(calls), 'his trace', [...secrets, VAULT, 'alice-assistant']);
         }
         alice.stayed();
         bob.stayed();

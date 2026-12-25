@@ -130,7 +130,8 @@ function record() {
     },
   });
   // The circle in each canvas's current path, if the last thing added to it was one.
-  const circles = new WeakMap<CanvasRenderingContext2D, { x: number; y: number }>();
+  type Drawn = { x: number; y: number; r: number };
+  const circles = new WeakMap<CanvasRenderingContext2D, Drawn>();
   canvas.beginPath = new Proxy(canvas.beginPath, {
     apply(target, context: CanvasRenderingContext2D, args: []) {
       circles.delete(context);
@@ -139,23 +140,53 @@ function record() {
   });
   canvas.arc = new Proxy(canvas.arc, {
     apply(target, context: CanvasRenderingContext2D, args: [number, number, number]) {
-      circles.set(context, { x: args[0], y: args[1] });
+      circles.set(context, { x: args[0], y: args[1], r: args[2] });
       Reflect.apply(target, context, args);
     },
   });
+  // The colours of the canvas at the four ends of a circle, by their place in its pixels. The
+  // map paints every frame from nothing, so a circle that changes none of them is not seen:
+  // it is clear, clipped, too small, outside the view, or on a canvas that is not shown.
+  const ends = (context: CanvasRenderingContext2D, { x, y, r }: Drawn) => {
+    const pixels = new Map<string, number[]>();
+    if (!context.canvas.isConnected) return pixels;
+    const { a, d, e, f } = context.getTransform();
+    for (const [dx, dy] of [
+      [r, 0],
+      [-r, 0],
+      [0, r],
+      [0, -r],
+    ] as const) {
+      const [left, top] = [Math.floor(a * (x + dx) + e), Math.floor(d * (y + dy) + f)];
+      pixels.set(`${left} ${top}`, [...context.getImageData(left, top, 1, 1).data]);
+    }
+    return pixels;
+  };
+  const VISIBLE = 12;
   const FOCUS = '#111111';
   let firing = '';
   canvas.stroke = new Proxy(canvas.stroke, {
     apply(target, context: CanvasRenderingContext2D, args: [Path2D?]) {
       firing ||= getComputedStyle(document.documentElement).getPropertyValue('--firing').trim();
-      // A stroke of a path of its own is an outline; one that is all but clear shows nothing.
+      const kept =
+        context.strokeStyle === firing
+          ? recording.pulses
+          : context.strokeStyle === FOCUS
+            ? recording.rings
+            : null;
       const circle = circles.get(context);
-      if (args.length === 0 && circle && context.globalAlpha > 0.1) {
-        const painted = { at: Date.now(), ...circle };
-        if (context.strokeStyle === firing) recording.pulses.push(painted);
-        if (context.strokeStyle === FOCUS) recording.rings.push(painted);
+      // A stroke of a path of its own is an outline, not the circle.
+      if (!kept || !circle || args.length > 0) {
+        Reflect.apply(target, context, args);
+        return;
       }
+      const before = ends(context, circle);
       Reflect.apply(target, context, args);
+      const changed = [...ends(context, circle)].filter(([place, colour]) => {
+        const was = before.get(place) ?? [];
+        return colour.reduce((sum, part, i) => sum + Math.abs(part - (was[i] ?? 0)), 0) >= VISIBLE;
+      });
+      if (changed.length >= 3) kept.push({ at: Date.now(), x: circle.x, y: circle.y });
     },
   });
   /* eslint-enable @typescript-eslint/unbound-method */

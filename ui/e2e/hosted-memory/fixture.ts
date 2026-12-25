@@ -36,6 +36,20 @@ const ASK_MS = 10;
 /** What stands for the error code of a route the server does not have. */
 const UNSUPPORTED = 'unsupported';
 
+interface Refusal {
+  error?: { code?: string; message?: string };
+}
+
+/**
+ * The error code of a refused call. A tool that finds nothing says `not_found`, as a route
+ * that is not there does, so those are told apart by the words, or by there being no code.
+ */
+function refusal(status: number, body?: Refusal): string {
+  const { code, message } = body?.error ?? {};
+  const absent = status === 404 && (!code || message?.startsWith('no API route'));
+  return absent || status === 405 || status === 501 ? UNSUPPORTED : (code ?? 'no code');
+}
+
 /** The page reads again for this long after a write's event (ui/src/live/changes.ts). */
 const READINGS_MS = 15_000;
 
@@ -255,12 +269,8 @@ export class HostedMemory {
           response.ok()
             ? Promise.resolve(route)
             : response.json().then(
-                ({ error }: { error?: { code?: string; message?: string } }) =>
-                  // A tool that finds nothing says `not_found` as well.
-                  response.status() === 405 || error?.message?.startsWith('no API route')
-                    ? `${route} ${UNSUPPORTED}`
-                    : `${route} ${error?.code ?? '?'}`,
-                () => `${route} ?`,
+                (body: Refusal) => `${route} ${refusal(response.status(), body)}`,
+                () => `${route} ${refusal(response.status())}`,
               ),
         );
       });
