@@ -11,8 +11,8 @@ const mailbox = /^[a-z0-9]+([._+-][a-z0-9]+)*@([a-z0-9]+(-+[a-z0-9]+)*\.)+[a-z]{
 function day(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value)) return false;
   const time = Date.parse(value);
-  // Date.parse reads 2027-02-30 as a day in March.
-  return time <= Date.now() && new Date(time).toISOString().startsWith(value);
+  // Date.parse reads 2027-02-30 as a day in March. Today starts up to 14 hours before it does in UTC.
+  return time <= Date.now() + 14 * 3_600_000 && new Date(time).toISOString().startsWith(value);
 }
 
 /** The endpoint as a URL, or undefined when a visitor's answers must not go there. */

@@ -5,7 +5,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { problems, unnamed } from './gate.js';
 import { settings } from './settings.js';
-import { example, kept } from './tests/mock.mjs';
+import { check } from './tests/check-endpoint.mjs';
+import { example, kept, startEndpoint } from './tests/mock.mjs';
 
 const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
 const policyOf = html => html.match(/http-equiv="Content-Security-Policy" content="([^"]*)"/)[1];
@@ -31,6 +32,28 @@ test('complete settings open the form, with an amount to ask about or without', 
   assert.deepEqual(problems(complete, policy), []);
   assert.deepEqual(problems({ ...complete, priceToAskAbout: null }, policy), []);
   assert.deepEqual(problems({ ...complete, deletionTested: day(0), keepDays: 1 }, policy), []);
+});
+
+test('the words for people who sent answers show any name as it is', () => {
+  assert.match(kept({ ...complete, operator: 'Example <Europe> & Co' }), /open, Example &#60;Europe&#62; &#38; Co keeps them for 90 days/);
+});
+
+test('the check of an endpoint passes the mock, and finds each flaw', async t => {
+  const flaws = {
+    none: [],
+    forgetful: ['the same id again', 'of two requests'],
+    racy: ['of two requests'],
+    telling: ['the answer to a known address'],
+    foreign: ['the page at https://exograph.ai may not read'],
+  };
+  for (const [flaw, starts] of Object.entries(flaws)) {
+    const endpoint = await startEndpoint(flaw);
+    t.after(() => endpoint.close());
+    const wrong = await check(endpoint.endpoint, 'reader@example.test');
+    assert.equal(wrong.length, starts.length, `${flaw}: ${wrong}`);
+    starts.forEach((start, i) => assert.ok(wrong[i].startsWith(start), `${flaw}: ${wrong[i]}`));
+    if (flaw === 'none') assert.equal(endpoint.saved.length, 2);
+  }
 });
 
 test('an ordinary mailbox can be the deletion contact', () => {

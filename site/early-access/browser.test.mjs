@@ -300,11 +300,16 @@ describe('the early-access page', { concurrency: 8 }, () => {
 
   test('the other status that a word may come with counts too', async t => {
     for (const [name, words] of [['stored', 'We have your request.'], ['conflict', 'We already had this request']]) {
-      const { page } = await visit(t, { noisy: true });
+      const { page, endpoint } = await visit(t, { noisy: true });
       await answer(page, `${name}@example.test`);
       await page.locator('#send').click();
+      if (name === 'conflict') {
+        await outcome(page, 'We can’t tell whether your request arrived.');
+        await page.locator('#send').click();
+      }
       await outcome(page, words);
       assert.ok(await page.locator('#questions').isHidden());
+      assert.equal(endpoint.saved.length, 1);
     }
   });
 

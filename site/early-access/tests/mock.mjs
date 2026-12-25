@@ -18,11 +18,13 @@ export const example = {
   priceToAskAbout: 'US$10 per person a month',
 };
 
+const html = text => text.replace(/[&<>"]/g, sign => `&#${sign.codePointAt()};`);
+
 /** The paragraph "kept" of index.html, which tells people what holds for answers they sent, also
  *  after the form closed and without JavaScript. */
 export const kept = settings => `<p id="kept">${unnamed(settings).length
   ? 'Before it opens, this page will name who receives your answers, how long they are kept and whom to ask for deletion.'
-  : `If you sent us your answers while it was open, ${settings.operator} keeps them for ${settings.keepDays} days at most. `
+  : `If you sent us your answers while it was open, ${html(settings.operator)} keeps them for ${settings.keepDays} ${settings.keepDays === 1 ? 'day' : 'days'} at most. `
     + `To have them deleted sooner, write to <a href="mailto:${settings.deletionContact}">${settings.deletionContact}</a>.`}</p>`;
 
 async function listen(handler, port = 0) {
@@ -55,14 +57,10 @@ export const faults = {
   silent: () => {},
 };
 
-// The other status that README.md allows with a word.
-const others = {
-  stored: reply => reply(200, 'received'),
-  conflict: reply => reply(409, 'duplicate'),
-};
-
-/** The endpoint of README.md. `saved` holds the requests, `seen` what each call looked like. */
-export async function startEndpoint() {
+/** The endpoint of README.md. `saved` holds the requests, `seen` what each call looked like.
+ *  `flaw` makes it one that the form must not open for: "forgetful", "racy", "telling" or
+ *  "foreign". */
+export async function startEndpoint(flaw) {
   const saved = [];
   const seen = [];
   const lost = new Set();
@@ -70,7 +68,7 @@ export async function startEndpoint() {
     let body = '';
     for await (const part of request) body += part;
     seen.push({ method: request.method, url: request.url, headers: request.headers, body });
-    raw.setHeader('Access-Control-Allow-Origin', request.headers.origin ?? 'null');
+    raw.setHeader('Access-Control-Allow-Origin', flaw === 'foreign' ? 'https://example.test' : request.headers.origin ?? 'null');
     raw.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     const reply = (code, status) =>
       raw.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status }));
@@ -78,16 +76,20 @@ export async function startEndpoint() {
     if (request.method !== 'POST' || request.url !== '/interest') return raw.writeHead(404).end();
     const sent = JSON.parse(body);
     const name = sent.email.split('@')[0];
-    const fixed = { ...faults, ...others };
-    if (Object.hasOwn(fixed, name)) return fixed[name](reply, raw);
-    if (saved.some(({ id }) => id === sent.id)) return reply(200, 'duplicate');
+    if (Object.hasOwn(faults, name)) return faults[name](reply, raw);
+    // The names "conflict" and "stored" get the other status that README.md allows with a word.
+    if (flaw !== 'forgetful' && saved.some(({ id }) => id === sent.id)) {
+      return reply(name === 'conflict' ? 409 : 200, 'duplicate');
+    }
+    if (flaw === 'racy') await new Promise(resolve => setTimeout(resolve, 50));
+    const known = saved.some(({ email }) => email === sent.email);
     saved.push(sent);
     // Saved, but a proxy in between gives up before the first answer gets back.
-    if (name === 'lost' && !lost.has(sent.id)) {
+    if (['lost', 'conflict'].includes(name) && !lost.has(sent.id)) {
       lost.add(sent.id);
       return raw.writeHead(504, { 'Content-Type': 'text/html' }).end('<h1>Gateway timeout</h1>');
     }
-    return reply(201, 'received');
+    return reply(name === 'stored' || (flaw === 'telling' && known) ? 200 : 201, 'received');
   });
   return { ...server, endpoint: `${server.origin}/interest`, saved, seen };
 }
