@@ -217,8 +217,7 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
   </div>
 
   <h3>Then connect your assistant</h3>
-  <pre class="big"><code>~/.local/bin/exograph --version | grep -Fx 'exograph 0.2.0' &amp;&amp; ~/.local/bin/exograph init</code></pre>
-  <p>Run <code>init</code> only once the program says <code>exograph 0.2.0</code>. If it doesn't, the download failed or gave you another release: 0.1.0 replaces a server named <code>exograph</code> that Codex already has.</p>
+  <pre class="big"><code>exograph init</code></pre>
   <p class="lead">This makes your memory in <code>~/exograph</code> and adds Exograph to the
     clients below that it finds on your machine. Restart one that <code>init</code> lists as
     registered, then say: <q>Remember in Exograph: Kestrel launches on Thursday
