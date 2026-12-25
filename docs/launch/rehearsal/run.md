@@ -10,7 +10,8 @@ records as the Pages revision below. That earlier revision alone lacks the tests
 
 ## Stage fresh downloads
 
-Run in one shell. The public fetch uses the homepage’s latest route without
+Run the three blocks together as a private Bash script. A failed command
+can exit the shell. The public fetch uses the homepage’s latest route without
 credentials. Stop if it has changed. The Actions artifact is the one from
 [release review](../release-review/README.md) and expires in March 2027.
 If missing, leave that comparison unverified. Never substitute a local build.
@@ -19,6 +20,7 @@ If missing, leave that comparison unverified. Never substitute a local build.
 set -eu
 REHEARSAL=$(mktemp -d)
 export REHEARSAL
+printf 'Private staging directory %s\n' "$REHEARSAL"
 mkdir "$REHEARSAL/public"
 for file in SHA256SUMS install.sh \
   exograph-v0.1.0-x86_64-unknown-linux-musl.tar.gz exograph-v0.1.0-aarch64-unknown-linux-musl.tar.gz \
@@ -38,6 +40,8 @@ gh run download 51800171041 -R bigthonk/exograph -n exograph-release -D "$REHEAR
 
 For a new rehearsal, export `HEAD` in the new checkout and record its revision.
 Run the other checks, including Atlas capture, on the same checkout.
+For a different release or candidate, first review the run number, archive
+names, checksum pins, version and expected commands against that build.
 
 ```sh
 here=docs/launch/rehearsal
