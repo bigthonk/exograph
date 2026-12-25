@@ -93,9 +93,10 @@ python3 examples/memory-review/memory_review.py --root myroot --as person:alex
   writes, endorses, supersedes, syncs or fetches. To act on an item, a person writes the
   line with `note_append`.
 - It reads all endorsements, then all replacements and objections, then the decisions, at most
-  2,000 lines of each of these three (`--scan`, up to 20,000). It shows 10 decisions (`--limit`,
-  up to 50), and `--skip` passes over the first ones. A list inside an item stops at 10 and a
-  line at 400 characters. What was left out is counted.
+  2,000 lines of each of these three (`--scan`, up to 20,000). At the end it reads all but the
+  decisions a second time, to notice a line written meanwhile.
+- It shows 10 decisions (`--limit`, up to 50), and `--skip` passes over the first ones. A list
+  inside an item stops at 10 and a line at 400 characters. What was left out is counted.
 - `Coverage: PARTIAL` comes with the reasons: the scan stopped, an answer was cut, a note changed
   while it was read, the server left out a note or could not search one, or a repository is
   behind. Then more decisions can need a look, and the order can change. A decision whose

@@ -151,7 +151,7 @@ class Claim:
         valid = line.get("valid") or {}
         self.start, self.end = first_day(valid.get("from")), first_day(valid.get("to"))
         if self.start is None and self.category == "supersedes":
-            self.start = first_day(line.get("written"))   # as the server dates it (contract 4.4)
+            self.start = first_day(line.get("written"))   # as the server dates it
         self.endorsed_by = []
         self.replacements, self.unread = [], False   # the lines that replace it, and if any is missing here
         self.state = None

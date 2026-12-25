@@ -423,6 +423,12 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.queue("2026-09-05"), [(["A", "B"], ["competing"])])
         self.assertEqual(self.queue(), [])
         self.assertEqual(self.counts(), (1, 0))
+        # What replaces the objection speaks for it from then on, as in current-answer.
+        self.line("C", "supersedes", start="2026-10-05", to="B")
+        self.write()
+        self.assertEqual(self.queue("2026-10-02"), [])
+        self.assertEqual(self.queue(), [(["A", "C"], ["competing"])])
+        self.assertEqual(self.current_answer(["A"], "plan.md"), {"A": "disputed"})
 
     def test_two_decisions_are_not_tied_by_a_line_that_is_not_in_force(self):
         self.line("A", "decision")
@@ -439,6 +445,8 @@ class RulesTest(unittest.TestCase):
         self.write()
         self.assertEqual(self.queue(), [])
         self.assertEqual(self.queue("2026-09-30"), [])
+        found = self.shop.call("kit")("search", query="A", scope=["notes"], kind=["decision"], verbosity="detailed")
+        self.assertEqual(found["hits"][0]["line"]["valid"], {"from": "2026-09-01", "to": "2026-10-01"})
 
     def test_a_person_can_vouch_for_a_line_without_evidence(self):
         self.line("A", "decision", evidence="")
@@ -589,12 +597,21 @@ class RulesTest(unittest.TestCase):
         self.assertNotIn("\u202e", text)
         self.assertIn(r"\x1b[2J\u202e \\x1b", text)
 
-    def compare_with_current_answer(self, seed, inferred):
-        """Small random histories, one to a note: which are in dispute here, and which there."""
+    def current_answer(self, topics, note=None):
+        """The state that examples/current-answer gives each topic, or the reason for `unknown`."""
         sys.path.insert(0, str(EXAMPLES / "current-answer"))
         self.addCleanup(sys.path.remove, str(EXAMPLES / "current-answer"))
         from current_answer import current_answer
         from tool_client import Session
+        out = {}
+        with Session(str(BINARY), str(self.shop.path), ["--as", "person:kit"]) as session:
+            for topic in topics:
+                answer = current_answer(session, topic, ON, project=note or f"{topic}.md", waits=(), settle=0)
+                out[topic] = answer["reason"] if answer["state"] == "unknown" else answer["state"]
+        return out
+
+    def compare_with_current_answer(self, seed, inferred):
+        """Small random histories, one to a note: which are in dispute here, and which there."""
         dice, topics = random.Random(seed), ["topic" + a + b for a in "abcd" for b in "abcdefghij"]
         for topic in topics:
             names = [topic + "0"]
@@ -610,12 +627,8 @@ class RulesTest(unittest.TestCase):
         self.queue()
         self.assertEqual(self.out["open"]["total"] + sum(self.counts()), len(topics))   # each once
         here = {item["decision"]["note"][:-3] for item in self.out["open"]["items"]}
-        there = set()
-        with Session(str(BINARY), str(self.shop.path), ["--as", "person:kit"]) as session:
-            for topic in topics:
-                answer = current_answer(session, topic, ON, project=f"{topic}.md", waits=(), settle=0)
-                if answer["state"] == "disputed" or answer["reason"] == "unconfirmed_replacement":
-                    there.add(topic)
+        there = {topic for topic, state in self.current_answer(topics).items()
+                 if state in ("disputed", "unconfirmed_replacement")}
         self.assertTrue(5 < len(there) < 35, len(there))
         return here, there
 
