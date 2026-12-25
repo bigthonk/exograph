@@ -43,6 +43,7 @@ import {
   shortOid,
 } from './model';
 import {
+  currentSentence,
   currentText,
   driftText,
   handedThrough,
@@ -705,10 +706,7 @@ function StepRow({
       )}
       {step.line?.valid ? (
         <span className="text-sm text-fg-muted tabular-nums">
-          {`Current ${currentText(step.line, { raw: step.raw, startOf })}`.replace(
-            /^Current never/,
-            'Never current',
-          )}
+          {currentSentence(step.line, { raw: step.raw, startOf })}
         </span>
       ) : null}
       <span className="text-sm text-fg-muted">

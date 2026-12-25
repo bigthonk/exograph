@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Author, NoteLoc } from '../api/generated';
 import {
   currentDay,
+  currentSentence,
   currentText,
   driftText,
   handedThrough,
@@ -204,6 +205,9 @@ describe('whether a line is current', () => {
     expect(currentText(early, { raw })).toBe(
       'never: a newer line replaces it from 2026-12-20, and it would start on 2027-03-01',
     );
+    expect(currentSentence(early, { raw })).toBe(
+      'Never current: a newer line replaces it from 2026-12-20, and it would start on 2027-03-01',
+    );
   });
 
   it('says a line corrected the day it was written was replaced that day, not never current', () => {
@@ -214,6 +218,9 @@ describe('whether a line is current', () => {
     );
     expect(currentText(same, { raw })).toBe(
       'on 2026-12-23 only: a newer line replaces it that day',
+    );
+    expect(currentSentence(same, { raw })).toBe(
+      'Current on 2026-12-23 only: a newer line replaces it that day',
     );
   });
 
