@@ -2,7 +2,7 @@
 
 A panel over the map while no note is on it. It says how to save the first one and where it
 will show, or why this is not an empty memory. Once a note is there, it goes. It calls no
-server and writes nothing. No page uses it yet: the integration mounts it.
+server and writes nothing. `../AtlasPage.tsx` mounts it (#766).
 
 **Evaluation question.** Starting from a new root, can a person get a first decision of
 their own saved, see it arrive on the map, and tell an empty memory from one that is
@@ -10,39 +10,30 @@ filtered, refused or out of reach? `eval/welcome.md` (welcome-1) asks how to beg
 not ask for the first note or where it went. `onboarding.server.test.jsx` answers this one
 on a real server.
 
-## Mount it
+## Where it is mounted
 
-Put it in the map's own positioned box, after the canvas. `example/Mount.tsx` is a complete
-host, with the real store and canvas. In `AtlasPage` it would be:
+In `AtlasPage`, in the map's own positioned box, after the canvas. `example/Mount.tsx` is a
+smaller host, with the real store and canvas.
 
-```tsx
-import { hidesEveryNote, Onboarding } from './onboarding';
-
-<Onboarding
-  session={session}
-  snapshot={snapshot}
-  filteredOut={hidesEveryNote(scene, filters, focusedVault)}
-  onCheck={() => void store.load()}
-  onClearFilters={() => onFilters(NO_FILTERS)}
-  onNow={() => update({ asOf: null })}
-  onAdd={() => void navigate('/inspect?compose=new')}
-  onFirstMemory={({ vault, note }) => update({ vault, note: note ?? null }, 'replace')}
-  returnFocus={vaultButton} // something that is on the page whatever the map shows
-/>;
-```
-
-What the integration has to settle:
-
-- It takes the place of `NoNotes`, of the "No notes match these filters" box, and of the
-  loading box. While it shows a failure, leave out the page's own banner for it.
-- `Welcome` still covers a root with nothing in it. Choose one of the two.
-- The counts of `GET /api/graph` leave out `sources/`. A root with only imported notes is
-  "No notes on the map yet" here, which is true, but `NoNotes` also leads to Search.
-- `useFirstRun` asks again by itself while a new local root is being indexed. This panel
-  only offers "Check again".
-- `stream` is the live stream's status. Today it stays inside `LiveHost`. Without it the
+- **`Welcome` comes first** on a memory with nothing in it. **Open Atlas** leads to this panel.
+  A link with a vault, Live or a date in it goes to the panel at once.
+- **The steps are for a new memory alone**: the server has counted no note, source, unreadable
+  file or repository (`bare` in `code/repositories.ts`). With any of those, or while the count
+  is not known, the smaller box `NoNotes` stays, which leads to Search and leaves the
+  repositories in reach. Once the steps have begun they stay in charge, so a count that is
+  ahead of the map is not taken for a source.
+- **Filters and past dates** have this panel on every memory, without the steps.
+- **A failure** with no note on the map is told here and not in the page's banner. An index
+  that cannot answer yet keeps the banner, which has the server's own words.
+- **The first note** is selected once it is drawn, unless the person has chosen something else
+  meanwhile. Below 768 px it is not, because its panel would cover the map.
+- **The focus** goes to the page's heading when the panel goes with the focus in it.
+- **Not passed**: `stream`, the live stream's status, which stays inside `LiveHost`. So the
   panel cannot say that live updates have stopped.
-- The page must read the map again after a write (`useMemoryRefresh`), as the Atlas does.
+
+`../first-memory.test.tsx` checks this on the page, and
+[`e2e/first-five-minutes/`](../../../e2e/first-five-minutes/README.md) in a browser on a real
+server.
 
 ## What it says
 

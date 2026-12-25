@@ -327,11 +327,9 @@ test.describe('the atlas at 1,200 notes', () => {
       .all()) {
       await box.uncheck();
     }
-    await expect(
-      page.getByRole('heading', { name: 'No notes match these filters.' }),
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No notes match these filters' })).toBeVisible();
     await page.getByRole('button', { name: 'Clear filters' }).first().click();
-    await expect(page.getByRole('heading', { name: 'No notes match these filters.' })).toHaveCount(
+    await expect(page.getByRole('heading', { name: 'No notes match these filters' })).toHaveCount(
       0,
     );
     await expect(

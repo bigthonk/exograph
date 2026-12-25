@@ -1659,7 +1659,7 @@ Try again when a retry can help.
 | View | Empty | Loading | Error |
 |---|---|---|---|
 | Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
-| Atlas | "No notes you can read yet." Action: New note, if the caller can write. With sources and no other note: "3 notes in sources/ are ready to search." and Open Search too. Until they are counted, or if they cannot be: "No notes on the map yet." | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. |
+| Atlas | A memory in which the server counts nothing at all: "No notes on the map yet" over the map, with a prompt for the assistant, where the note will be, and a sample (`ui/src/atlas/onboarding/`). The first note ends it for good, without a reload, and is selected where that does not cover the map. On a past date: "No notes on the map at this date" and Back to now. With repositories or unreadable files: "No notes you can read yet." Action: New note, if the caller can write. With sources and no other note: "3 notes in sources/ are ready to search." and Open Search too. Until they are counted, or if they cannot be: "No notes on the map yet." | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. With no note on the map, the panel over it tells of the failure instead, unless the index cannot answer yet. |
 | Atlas repositories | "No repository is configured", and the command that adds one (8.7). One without an index is listed as "not indexed yet". | "Loading the repositories". | Alert in the list, with Try again; the vaults stay. While the server fails or asks for time: "The repositories are listed once the server answers." |
 | Atlas code | A directory or file with nothing in it says so. A file without symbols shows its text. Unknown place: "Not in the code index". Repository without an index: "Not indexed yet". | "Loading the code" in place of the tiles. | Alert in place of the tiles; the breadcrumb stays. Linked notes and references fail on their own. |
 | After a write | n/a | "Superseded (indexing…)" on the original line, re-read for up to 15s. | Pending mark stays, with Retry. |
@@ -1674,7 +1674,7 @@ Try again when a retry can help.
 | Live | "No calls yet. Live firing starts when an agent uses this memory." | "Connecting to live activity". | "Live connection lost", with Retry. |
 | Trace | "No steps in this session." | Same as Live. | Same as Live. |
 | Sign-in | n/a | "Opening the inspector". | Rejected token, or unreachable, with Try again. |
-| Atlas filters | "No notes match these filters." Action: Clear filters. | n/a | n/a |
+| Atlas filters | "No notes match these filters", over the map. Action: Clear filters. Never a suggestion to save one. | n/a | n/a |
 | Search on the map | "No notes match “<q>”." plus the vaults searched, that the field searches notes only, and Find code with the same words. Action: Clear search. With pages still to read: "No matches for “<q>” so far." and Look further. | "Searching the memory…" | Alert under the count, with Try again. If only some connections failed, the results stay and the alert names the notes. |
 
 `not_indexed` says the index cannot answer yet and offers Retry.

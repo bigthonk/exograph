@@ -119,6 +119,32 @@
       "areas": ["disposable index"]
     },
     {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "the published quickstart, from an empty root › record, correct, restart and a cited recall, then the note on the Atlas",
+      "mode": "local",
+      "areas": ["editing", "attribution", "search"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "the Atlas of a new memory on a desktop › by keyboard alone, the first note takes the place of the steps, with no reload",
+      "areas": ["graph", "live activity", "keyboard", "accessibility"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "the Atlas of a new memory on a desktop › a memory that has notes is left as it is, and hidden notes never ask for a first one",
+      "areas": ["graph", "accessibility"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "the Atlas of a new memory on a phone › by keyboard alone, the first note takes the place of the steps, with no reload",
+      "areas": ["graph", "live activity", "keyboard", "accessibility"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "the Atlas of a new memory on a phone › a memory that has notes is left as it is, and hidden notes never ask for a first one",
+      "areas": ["graph", "accessibility"]
+    },
+    {
       "file": "first-memory.e2e.ts",
       "title": "a first-time user goes from an empty root to a decision, why it holds and what it replaced",
       "mode": "local",

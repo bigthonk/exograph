@@ -1,0 +1,207 @@
+// The panel for an empty map on the Atlas itself: whom it is shown to, what ends it, and
+// that a failure is told once. The panel alone is tested in onboarding/, and the same way
+// on a real server in e2e/first-five-minutes/.
+
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../api/client';
+import { publishLiveEvent } from '../live/bus';
+import { publishMemoryChange } from '../live/changes';
+import { STATUS } from '../test/fixtures';
+import { EMPTY, LocalMemory, NOTE, SESSION, WRITTEN } from './onboarding/testing';
+import { graphClient, quietCanvas, renderApp } from './test-helpers';
+import type { GraphQuery } from './types';
+
+const NOTHING = {
+  ...STATUS,
+  vault: { ...STATUS.vault, notes: 0, lines: 0, skipped: { unreadable: 0, oversize: 0 } },
+  totals: { ...STATUS.totals, repos: 0 },
+  repos: [],
+};
+const STEPS = 'No notes on the map yet';
+const SEEDING = /Ask your assistant to save one|Copy prompt|See a sample decision/;
+
+beforeEach(quietCanvas);
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const panel = () => document.querySelector<HTMLElement>('[data-onboarding]');
+const kind = () => panel()?.dataset['onboarding'];
+
+function open(
+  path: string,
+  answer: (query: GraphQuery) => ReturnType<LocalMemory['graph']>,
+  status: unknown = NOTHING,
+) {
+  const client = graphClient({
+    answer,
+    session: SESSION,
+    tools: { status: status as typeof STATUS },
+  });
+  return { client, router: renderApp(client, path) };
+}
+
+describe('a memory with nothing in it', () => {
+  it('has the steps behind Open Atlas, and the first note takes their place', async () => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    const { client, router } = open('/', memory.graph);
+    const call = client.call.bind(client);
+    // The count for the list of repositories, which the Atlas asks for next, never comes.
+    client.call = (tool: string, args: object, ...rest: [never]) =>
+      tool === 'status' && 'verbosity' in args
+        ? new Promise(() => undefined)
+        : call(tool as never, args as never, ...rest);
+    await user.click(await screen.findByRole('button', { name: 'Open Atlas' }));
+    // At once, with nothing else said in between.
+    expect(screen.getByRole('heading', { name: STEPS })).toBeVisible();
+    expect(panel()).toHaveTextContent('vaults/person/alice/');
+    screen.getByRole('button', { name: 'Check again' }).focus();
+
+    act(() => {
+      memory.save(300);
+    });
+    expect(await screen.findByRole('heading', { name: 'Saved in person/alice' })).toBeVisible();
+    // The count can have the note before the map does: it is no source.
+    client.call = ((tool: string, ...rest: [never]) =>
+      tool === 'status'
+        ? Promise.resolve({ ...NOTHING, vault: { ...NOTHING.vault, notes: 1 } })
+        : call(tool as never, ...rest)) as typeof client.call;
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
+    expect(screen.queryByText(/ready to search/)).toBeNull();
+    await waitFor(() => {
+      expect(new URLSearchParams(router.state.location.search).get('note')).toBe(NOTE);
+    });
+    expect(await screen.findByRole('complementary', { name: 'Fernhill picnic' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Atlas' })).toHaveFocus();
+    expect(router.state.historyAction).toBe('REPLACE');
+  }, 15_000);
+
+  it('leaves the map uncovered on a phone when the first note comes', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const memory = new LocalMemory();
+    const { router } = open('/atlas?live=1', memory.graph);
+    await screen.findByRole('heading', { name: STEPS });
+    act(() => {
+      memory.save();
+    });
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
+    expect(await screen.findByText(/The first note is on the map/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
+    );
+    expect(router.state.location.search).toBe('?live=1');
+    expect(screen.queryByRole('complementary', { name: 'Fernhill picnic' })).toBeNull();
+  });
+
+  it('lets go of the first note once the person has gone to another day', async () => {
+    const memory = new LocalMemory();
+    let list = () => {};
+    const listed = new Promise<void>((resolve) => {
+      list = resolve;
+    });
+    const { client, router } = open('/atlas?live=1', async (query) => {
+      const answer = await memory.graph(query);
+      if (query.vault !== undefined && query.as_of === undefined) await listed;
+      return answer;
+    });
+    await screen.findByRole('heading', { name: STEPS });
+    act(() => {
+      memory.save();
+    });
+    // The count has the note, and its vault is still being listed.
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(client.graphCalls).toContainEqual({ vault: 'person/alice' }));
+    await act(() => router.navigate('/atlas?as_of=2026-01-01'));
+    expect(
+      await screen.findByRole('heading', { name: 'No notes on the map at this date' }),
+    ).toBeVisible();
+    expect(document.body).not.toHaveTextContent(SEEDING);
+    list();
+    await act(() => router.navigate('/atlas'));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('tells of a failure in one place, and recovers from there', async () => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    open('/atlas?live=1', memory.graph);
+    await screen.findByRole('heading', { name: STEPS });
+    memory.failure = new ApiError(0, 'network', 'The Exograph server could not be reached.');
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByRole('heading', { name: 'Not connected to Exograph' })).toBeVisible();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(panel()?.contains(document.activeElement)).toBe(true);
+    expect(document.body).not.toHaveTextContent(SEEDING);
+    memory.failure = null;
+    await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: STEPS })).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('a memory that was there before', () => {
+  it.each([
+    ['sources', { ...NOTHING, vault: { ...NOTHING.vault, notes: 3 } }],
+    ['a repository', { ...NOTHING, totals: STATUS.totals, repos: STATUS.repos }],
+    [
+      'a file that cannot be read',
+      { ...NOTHING, vault: { ...NOTHING.vault, skipped: { unreadable: 1, oversize: 0 } } },
+    ],
+    [
+      'a file that is too big',
+      { ...NOTHING, vault: { ...NOTHING.vault, skipped: { unreadable: 0, oversize: 1 } } },
+    ],
+  ])('keeps its Atlas with only %s, without the steps', async (_, status) => {
+    const { client } = open('/atlas?live=1', () => Promise.resolve(EMPTY), status);
+    expect(await screen.findByRole('button', { name: 'New note' })).toBeVisible();
+    await waitFor(() =>
+      expect(client.calls).toContainEqual({ tool: 'status', args: { verbosity: 'detailed' } }),
+    );
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(panel()).toBeNull();
+    expect(document.body).not.toHaveTextContent(SEEDING);
+  });
+
+  it('is not taken for a new one when the server cannot count, or left some of it out', async () => {
+    const client = graphClient({ answer: () => EMPTY, session: SESSION });
+    vi.spyOn(client, 'call').mockRejectedValue(new ApiError(500, 'internal', 'Broken'));
+    renderApp(client, '/atlas?live=1');
+    expect(await screen.findByRole('heading', { name: 'No notes on the map yet.' })).toBeVisible();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(panel()).toBeNull();
+  });
+
+  it('shows no steps when notes are hidden by a filter or arrive while the page is open', async () => {
+    const user = userEvent.setup();
+    const memory = new LocalMemory();
+    memory.indexed = 0;
+    open('/atlas', memory.graph, STATUS);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Preview growth' })).toBeEnabled(),
+    );
+    expect(panel()).toBeNull();
+    act(() => {
+      publishLiveEvent(WRITTEN);
+      publishMemoryChange('write');
+    });
+    expect(panel()).toBeNull();
+    const filters = screen.getByRole('region', { name: 'Atlas filters' });
+    await user.click(within(filters).getByRole('checkbox', { name: 'Drifted code anchors' }));
+    expect(
+      await screen.findByRole('heading', { name: 'No notes match these filters' }),
+    ).toBeVisible();
+    expect(kind()).toBe('filtered');
+    expect(document.body).not.toHaveTextContent(SEEDING);
+    await user.click(within(panel() as HTMLElement).getByRole('button', { name: 'Clear filters' }));
+    expect(panel()).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Atlas' })).toHaveFocus();
+  });
+});

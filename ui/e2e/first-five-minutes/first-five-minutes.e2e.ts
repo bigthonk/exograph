@@ -1,0 +1,414 @@
+// The first five minutes (issue 766). First the published quickstart, in a clean profile:
+// record, correct, restart and a cited recall, then the Atlas. Then the Atlas open from the
+// start: its panel for an empty memory goes when the first note is saved, with no reload.
+// Last, memories that are there already: nothing on their Atlas asks for a first note.
+//
+// The server, its files and the browser are real. No model runs: a step marked "simulated
+// client" is a tool call this file makes in the assistant's place.
+
+import type { Locator, Page } from '@playwright/test';
+
+import { noteLines, vaultDigest } from '../support/disk.ts';
+import {
+  StdioAgent,
+  answered,
+  removeRoot,
+  run,
+  startUi,
+  tempRoot,
+  type UiServer,
+} from '../support/exograph.ts';
+import { expect, expectAccessible, open, test } from '../support/test.ts';
+import { PROMPTS, Profile, command } from './guide.ts';
+import { Splits } from './splits.ts';
+
+const VAULT = 'person/alice';
+const NOTE = 'kestrel.md';
+const AT = { vault: VAULT, note: NOTE };
+const THURSDAY = 'Kestrel launches on Thursday 2027-06-03.';
+const FRIDAY = 'Kestrel now launches on Friday 2027-06-04, not Thursday.';
+/** The index looks at the files every few seconds, and the page reads for 15 after a write. */
+const SHOWN = { timeout: 30_000 };
+const EMPTY = 'No notes on the map yet';
+/** Words that ask for a first note: they are for an empty memory alone. */
+const SEEDING = /Ask your assistant to save one|Copy prompt|See a sample decision|first one/;
+
+interface Line {
+  provenance: string;
+  author: { chain: string[] };
+  loc: { line_id: string; lines: [number, number] };
+}
+interface Read {
+  loc: { checksum: string };
+  lines: Line[];
+  text: string;
+}
+interface Hit {
+  loc: { note: string; line_id: string };
+  superseded_by?: Array<{ line_id: string }>;
+}
+
+/** A tool call in the assistant's place; its answer. */
+async function calls<T>(client: StdioAgent, tool: string, args: object): Promise<T> {
+  const message = await client.call(tool, args);
+  expect(answered(message), JSON.stringify(message)).toBe(true);
+  return (message as { result: { structuredContent: T } }).result.structuredContent;
+}
+
+const STATED = { provenance: 'stated', unsourced: 'Alice said so' };
+
+/** The guide's first message, as an assistant carries it out. */
+async function record(client: StdioAgent) {
+  await calls(client, 'note_append', {
+    ...AT,
+    title: 'Kestrel',
+    observations: [{ ...STATED, category: 'decision', text: THURSDAY }],
+  });
+}
+
+/** `read` in detail, once the server has the note. */
+async function readBack(client: StdioAgent, lines: number): Promise<Read> {
+  let note: Read | undefined;
+  await expect(async () => {
+    note = await calls<Read>(client, 'read', { ...AT, verbosity: 'detailed' });
+    expect(note.lines).toHaveLength(lines);
+  }).toPass(SHOWN);
+  if (!note) throw new Error('the note was never read');
+  return note;
+}
+
+/** The guide's second message: Friday replaces Thursday in the same note. */
+async function correct(client: StdioAgent) {
+  const { loc, lines } = await readBack(client, 1);
+  const [thursday] = lines;
+  await calls(client, 'note_append', {
+    ...AT,
+    expected_checksum: loc.checksum,
+    observations: [
+      {
+        ...STATED,
+        category: 'supersedes',
+        text: `${FRIDAY} Replaces [[Kestrel#^${thursday?.loc.line_id ?? ''}]]`,
+      },
+    ],
+  });
+}
+
+/** The guide's question, by the two calls it names; what the answers alone support. */
+async function recall(client: StdioAgent) {
+  const { lines, text } = await readBack(client, 2);
+  const [old, current] = lines;
+  let hits: Hit[] = [];
+  await expect(async () => {
+    ({ hits } = await calls<{ hits: Hit[] }>(client, 'search', {
+      scope: ['notes'],
+      query: 'Kestrel',
+    }));
+    const first = hits.find((hit) => hit.loc.line_id === old?.loc.line_id);
+    expect(first?.superseded_by?.[0]?.line_id).toBe(current?.loc.line_id);
+  }).toPass(SHOWN);
+  const file = text.split('\n');
+  return lines.map(({ loc, provenance, author }) => ({
+    cites: `${VAULT}/${NOTE}:${String(loc.lines[0])}`,
+    says: /(Thursday|Friday) \d{4}-\d\d-\d\d/.exec(file[loc.lines[0] - 1] ?? '')?.[0],
+    provenance,
+    chain: author.chain,
+  }));
+}
+
+const RECALLED = [
+  { cites: 'person/alice/kestrel.md:12', says: 'Thursday 2027-06-03' },
+  { cites: 'person/alice/kestrel.md:13', says: 'Friday 2027-06-04' },
+].map((line) => ({
+  ...line,
+  provenance: 'stated',
+  chain: ['person:alice', 'agent:claude-code'],
+}));
+
+/** Keeps what the panel over the map was, in order, from the page's first moment on. */
+async function watchPanel(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    Object.assign(window, { seenPanels: seen });
+    const look = () => {
+      const panel = document.querySelector('[data-onboarding]');
+      const kind = panel?.getAttribute('data-onboarding') ?? 'none';
+      if (seen.at(-1) !== kind) seen.push(kind);
+    };
+    new MutationObserver(look).observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['data-onboarding'],
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { seenPanels: string[] }).seenPanels);
+}
+
+/** Fails if the page is loaded again after this. */
+function forbidReload(page: Page) {
+  let loads = 0;
+  page.on('load', () => (loads += 1));
+  return () => {
+    expect(loads, 'the page was loaded again').toBe(0);
+  };
+}
+
+/** Presses Tab until `target` has the focus; how many times. */
+async function tabTo(page: Page, target: Locator): Promise<number> {
+  let presses = 0;
+  await expect(async () => {
+    await page.keyboard.press('Tab');
+    presses += 1;
+    await expect(target).toBeFocused({ timeout: 100 });
+  }).toPass({ intervals: [0], timeout: 20_000 });
+  return presses;
+}
+
+const panel = (page: Page) => page.locator('[data-onboarding]');
+const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true });
+
+/** The panel is in the window from side to side, and nothing in it is cut off there. */
+async function expectPanelFits(page: Page) {
+  const box = await panel(page)
+    .locator('section')
+    .first()
+    .evaluate((section) => {
+      const { left, right } = section.getBoundingClientRect();
+      return { left, right, over: section.scrollWidth - section.clientWidth, window: innerWidth };
+    });
+  expect(box.left).toBeGreaterThanOrEqual(0);
+  expect(box.right).toBeLessThanOrEqual(box.window);
+  expect(box.over).toBeLessThanOrEqual(0);
+}
+
+// `exograph ui` is the guide's own way in, so this runs on a local root alone, as the other
+// journeys of "an empty root" do.
+test.describe('the published quickstart, from an empty root', () => {
+  test('record, correct, restart and a cited recall, then the note on the Atlas', async ({
+    page,
+  }, info) => {
+    const splits = new Splits();
+    const profile = new Profile();
+    let client: StdioAgent | undefined;
+    let ui: UiServer | undefined;
+    try {
+      const [first, second, question] = PROMPTS;
+      expect(first).toContain(`Remember in Exograph: ${THURSDAY}`);
+      expect(second).toContain(`Update Exograph: ${FRIDAY}`);
+      // A cold question: neither date, nor the day it moved to.
+      expect(question).toContain('Check Exograph.');
+      expect(question).not.toMatch(/Thursday|Friday|2027/);
+
+      await splits.time('connect', 'guide command', () => {
+        expect(profile.type(command('--version'))).toMatch(/^exograph \d/);
+        expect(() => profile.type(command('claude mcp get'))).toThrow();
+        profile.sample = profile.type(command('mktemp')).trim();
+        expect(profile.type(command('--client claude-code'))).toMatch(
+          /Claude Code\s+registered \(user scope\)/,
+        );
+        expect(profile.type(command('claude mcp get'))).toContain(profile.sample);
+      });
+
+      client = await splits.time('record', 'simulated client', async () => {
+        const chat = await profile.startClient();
+        await record(chat);
+        expect((await readBack(chat, 1)).text).toContain(THURSDAY);
+        return chat;
+      });
+      await splits.time('correct', 'simulated client', async () => {
+        if (client) await correct(client);
+      });
+      const written = noteLines(profile.sample, VAULT, NOTE).filter((line) => /^- \[/.test(line));
+      expect(written).toHaveLength(2);
+
+      // A new chat: the old process is gone, and the new one is told nothing.
+      const recalled = await splits.time('restart and recall', 'simulated client', async () => {
+        await client?.stop();
+        client = await profile.startClient();
+        return recall(client);
+      });
+      expect(recalled).toEqual(RECALLED);
+      await client.stop();
+      client = undefined;
+
+      const files = vaultDigest(profile.sample);
+      const seen = await watchPanel(page);
+      await splits.time('find it in Atlas', 'browser', async () => {
+        expect(command('" ui ')).toBe('"$exo" ui --root "${sample:?}" --as person:alice');
+        ui = await startUi(profile.sample, 'person:alice');
+        await open(page, ui, '/');
+        await page.getByRole('textbox', { name: 'Search notes on this map' }).fill('Kestrel');
+        await page.keyboard.press('Enter');
+        await expect(
+          page.getByText(`1 matching note for “Kestrel” in ${VAULT}`, { exact: true }),
+        ).toBeVisible();
+      });
+      // A memory with a note in it: no welcome, no first steps, and nothing written.
+      expect(await seen()).toEqual(['none']);
+      await expect(heading(page, 'Welcome to Exograph')).toHaveCount(0);
+      expect(vaultDigest(profile.sample)).toEqual(files);
+    } finally {
+      await client?.stop();
+      await ui?.stop();
+      await splits.attach(info, page);
+      profile.remove();
+    }
+  });
+});
+
+for (const [device, viewport] of [
+  ['a desktop', { width: 1280, height: 800 }],
+  ['a phone', { width: 390, height: 844 }],
+] as const) {
+  test.describe(`the Atlas of a new memory on ${device}`, () => {
+    test.use({ viewport });
+
+    test('by keyboard alone, the first note takes the place of the steps, with no reload', async ({
+      page,
+    }, info) => {
+      const splits = new Splits();
+      const root = tempRoot('first-five');
+      let client: StdioAgent | undefined;
+      let ui: UiServer | undefined;
+      try {
+        run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+        ui = await startUi(root, 'person:alice');
+        const seen = await watchPanel(page);
+        // On a past date nothing asks for a note. The way back leads to the first screen.
+        const welcome = heading(page, 'Welcome to Exograph');
+        await open(page, ui, '/atlas?as_of=2001-01-01');
+        await expect(heading(page, 'No notes on the map at this date')).toBeVisible();
+        await expect(panel(page)).not.toContainText(SEEDING);
+        // Tab goes through the tree of vaults first, and would choose one.
+        await panel(page).getByRole('button', { name: 'Back to now' }).focus();
+        await page.keyboard.press('Enter');
+        await expect(welcome).toBeFocused();
+        expect(await seen()).not.toContain('empty');
+
+        // A call made before the page listens is history to it, not a first write.
+        const listening = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/events');
+        await splits.time('open the steps', 'browser', async () => {
+          if (ui) await open(page, ui, '/');
+          await expect(welcome).toBeVisible();
+          await tabTo(page, page.getByRole('button', { name: 'Open Atlas' }));
+          await page.keyboard.press('Enter');
+          await expect(heading(page, EMPTY)).toBeVisible();
+        });
+        await listening;
+        const stayed = forbidReload(page);
+        await expect(panel(page)).toContainText(`vaults/${VAULT}/`);
+        await expectAccessible(page, `the first steps on ${device}`);
+        await expectPanelFits(page);
+        await page.screenshot({ path: info.outputPath('steps.png') });
+
+        // Every stop of the panel is reached, and reading and checking write nothing.
+        for (const name of ['Hide the steps', 'Copy prompt', 'Check again']) {
+          const button = panel(page).getByRole('button', { name });
+          const presses = await tabTo(page, button);
+          info.annotations.push({
+            type: 'keyboard',
+            description: `${String(presses)} Tab presses on to “${name}”`,
+          });
+          await expect(button).toBeInViewport({ ratio: 1 });
+        }
+        await page.keyboard.press('Enter');
+        await expect(page.getByText('Checked. Nothing new yet.')).toBeVisible();
+        expect(vaultDigest(root)).toEqual({});
+
+        client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+        const agent = client;
+        await splits.time('record, until it is on the map', 'simulated client', async () => {
+          await record(agent);
+          await expect(panel(page)).toHaveCount(0, SHOWN);
+        });
+        // The note is on the map, and the focus went on.
+        await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeFocused();
+        expect((await seen()).slice(1)).toEqual(['empty', 'first-write', 'none']);
+        const beside = page.getByRole('complementary', { name: 'Kestrel' });
+        if (viewport.width < 768) {
+          // Nothing covers the map until the person chooses the note, here in the tree.
+          await expect(page.getByRole('button', { name: 'Preview growth' })).toBeEnabled(SHOWN);
+          await expect(beside).toHaveCount(0);
+          await page.screenshot({ path: info.outputPath('first-note.png') });
+          await tabTo(page, page.getByRole('button', { name: 'Vaults' }));
+          await page.keyboard.press('Enter');
+          const row = page.getByRole('treeitem', { name: /^Kestrel, / });
+          await tabTo(page, page.getByRole('tree').first().locator('[tabindex="0"]'));
+          await expect(async () => {
+            await page.keyboard.press('ArrowDown');
+            await expect(row).toBeFocused({ timeout: 100 });
+          }).toPass({ timeout: 10_000 });
+        }
+        // Selected, with its line beside the map.
+        await expect(page).toHaveURL(/[?&]note=kestrel\.md/, SHOWN);
+        await expect(beside).toContainText(THURSDAY, SHOWN);
+        await expectAccessible(page, `the first note on ${device}`);
+        if (viewport.width >= 768) {
+          await page.screenshot({ path: info.outputPath('first-note.png') });
+        }
+
+        await splits.time('correct, until it is beside the map', 'simulated client', async () => {
+          await correct(agent);
+          await expect(beside).toContainText(FRIDAY, SHOWN);
+        });
+        const recalled = await splits.time('restart and recall', 'simulated client', async () => {
+          await client?.stop();
+          client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+          return recall(client);
+        });
+        expect(recalled).toEqual(RECALLED);
+        stayed();
+
+        // Opened again, it is a memory like any other.
+        await open(page, ui, '/');
+        await expect(page.getByRole('button', { name: 'Preview growth' })).toBeEnabled(SHOWN);
+        expect(await seen()).toEqual(['none']);
+      } finally {
+        await client?.stop();
+        await ui?.stop();
+        await splits.attach(info, page);
+        removeRoot(root);
+      }
+    });
+
+    test('a memory that has notes is left as it is, and hidden notes never ask for a first one', async ({
+      page,
+      world,
+    }) => {
+      const files = vaultDigest(world.root);
+      const seen = await watchPanel(page);
+      await open(page, world.alice, '/atlas?vault=person%2Falice');
+      await expect(page.getByRole('button', { name: 'Preview growth' })).toBeEnabled(SHOWN);
+      expect(await seen()).toEqual(['none']);
+
+      // Hidden by a filter.
+      if (viewport.width < 768) await page.getByRole('button', { name: 'Vaults' }).click();
+      const filters = page.getByRole('region', { name: 'Atlas filters' });
+      const boxes = filters.getByRole('group', { name: 'Vault' }).getByRole('checkbox');
+      for (const box of await boxes.all()) await box.uncheck();
+      if (viewport.width < 768) await page.getByRole('button', { name: 'Vaults' }).click();
+      await expect(heading(page, 'No notes match these filters')).toBeVisible();
+      await expect(panel(page)).not.toContainText(SEEDING);
+      await expectAccessible(page, `every note filtered out on ${device}`);
+      const clear = panel(page).getByRole('button', { name: 'Clear filters' });
+      await clear.focus();
+      await page.keyboard.press('Enter');
+      await expect(panel(page)).toHaveCount(0);
+      await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeFocused();
+
+      // On a date before all of them the server still lists the notes, without their lines.
+      await open(page, world.alice, '/atlas?as_of=2001-01-01');
+      await expect(page.getByText(/^Viewing lines valid on 2001-01-01\./)).toBeVisible();
+      await expect(panel(page)).toHaveCount(0);
+      expect(await seen()).toEqual(['none']);
+
+      // A search that finds nothing says so, and no more.
+      await open(page, world.alice, '/atlas?q=zyzzyva');
+      await expect(page.getByText('No notes match “zyzzyva”')).toBeVisible();
+      await expect(page.locator('#main')).not.toContainText(SEEDING);
+      expect(await seen()).not.toContain('empty');
+      expect(vaultDigest(world.root)).toEqual(files);
+    });
+  });
+}
