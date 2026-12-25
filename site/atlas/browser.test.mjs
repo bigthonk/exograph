@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+
+const require = createRequire(new URL('../../ui/package.json', import.meta.url));
+const { chromium, expect } = require('@playwright/test');
+const { default: AxeBuilder } = require('@axe-core/playwright');
+const atlas = new URL('tests/index.html', import.meta.url);
+const sample = JSON.parse(readFileSync(new URL('../../demo/memory/replay-v1.json', import.meta.url)));
+const [plan, guess, correction] = sample.events;
+
+async function open(t, options) {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ offline: true, hasTouch: true, ...options });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (!request.url().startsWith('file:')) errors.push(request.url());
+  });
+  t.after(() => assert.deepEqual(errors, []));
+  await page.goto(atlas.href);
+  return page;
+}
+
+async function checkMap(page, count, links) {
+  const points = page.locator('.node:visible');
+  await expect(points).toHaveCount(count);
+  await expect(page.locator('#world path:visible')).toHaveCount(links);
+  const clippedOrOverlapping = await points.evaluateAll(buttons => {
+    const field = document.querySelector('#viewport').getBoundingClientRect();
+    const boxes = buttons.map(b => b.getBoundingClientRect());
+    return buttons.filter((button, i) => {
+      const a = boxes[i];
+      return a.left < field.left || a.right > field.right ||
+        a.top < field.top || a.bottom > field.bottom ||
+        boxes.slice(i + 1).some(b => b.left < a.right && a.left < b.right &&
+          b.top < a.bottom && a.top < b.bottom);
+    }).map(b => b.innerText);
+  });
+  assert.deepEqual(clippedOrOverlapping, []);
+}
+
+for (const [width, height, colorScheme] of [
+  [320, 720, 'light'], [390, 844, 'dark'], [768, 1024, 'light'], [1280, 800, 'dark'],
+]) {
+  test(`trace Kestrel offline at ${width}px`, { timeout: 60_000 }, async t => {
+    const page = await open(t, { viewport: { width, height }, colorScheme });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const detail = page.getByRole('status');
+    await expect(page.getByText('Fictional replay')).toBeVisible();
+    await expect(detail).toContainText(correction.text);
+    await expect(detail).toContainText('Alice');
+    await expect(detail).toContainText('Thursday');
+    await expect(detail).toContainText('unconfirmed');
+    const scan = await new AxeBuilder({ page }).analyze();
+    assert.deepEqual(scan.violations.map(v => [v.id, v.nodes.map(n => n.target)]), []);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await checkMap(page, 9, 10);
+    const projectPosition = () => button('Kestrel').evaluate(b => [b.style.left, b.style.top]);
+    const start = await projectPosition();
+
+    await button('Friday').tap();
+    await expect(button('Friday')).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail).toContainText('Friday replaces Thursday');
+    await expect(button('Scout')).toHaveCount(0);
+    await expect.poll(() => button('Friday').evaluate(b => b.style.left)).toBe('50%');
+    await button('Thursday').press('Enter');
+    await expect(detail).toContainText(plan.text);
+    await expect(detail).toContainText('Replaced');
+    await page.keyboard.press('Escape');
+    await expect(button('Friday')).toBeFocused();
+    // Wait for the return flight. Tapping a point while it's off screen
+    // makes Playwright scroll it into view before dispatching the tap.
+    await expect.poll(projectPosition).toEqual(start);
+    await button('Zoom in').click();
+    await expect(button('125% · Fit atlas')).toHaveText('125%');
+    const viewport = page.locator('#viewport');
+    const scroll = () => viewport.evaluate(el => [el.scrollLeft, el.scrollTop]);
+    const offset = await scroll();
+    assert.ok(offset.every(value => value > 0));
+    await button('Kestrel').tap();
+    await button('Back to atlas').click();
+    assert.deepEqual(await scroll(), offset);
+    await button('Zoom out').click();
+    await expect(button('100% · Fit atlas')).toHaveText('100%');
+    await button('Scout').press('Space');
+    await button('Review?').tap();
+    await expect(detail).toContainText(guess.text);
+    await button('Checklist').tap();
+    await expect(detail).toContainText(sample.source.text.trim().split('\n').at(-1));
+    await button('Back to atlas').click();
+    await expect(button('Scout')).toBeFocused();
+  });
+}
+
+test('step through growth and correction, pause and replay without motion', async t => {
+  const page = await open(t, { reducedMotion: 'reduce' });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const detail = page.getByRole('status');
+  await page.clock.install();
+  await button('Replay').click();
+  await button('Pause').click();
+  await page.clock.fastForward(15000);
+  await checkMap(page, 4, 3);
+  await expect(detail).toContainText(plan.text);
+  await expect(button('Scout')).toHaveCount(0);
+  await expect(button('Friday')).toHaveCount(0);
+  await button('Resume').click();
+  await page.clock.fastForward(6000);
+  await checkMap(page, 7, 6);
+  await expect(detail).toContainText(guess.text);
+  await expect(button('Scout')).toBeVisible();
+  await expect(button('Friday')).toHaveCount(0);
+  await page.clock.fastForward(6000);
+  await expect(detail).toContainText(correction.text);
+  await button('Replay').click();
+  await button('Thursday').click();
+  assert.equal(await button('Thursday').evaluate(b => b.style.left), '50%');
+  await page.clock.fastForward(15000);
+  await expect(button('Resume')).toBeVisible();
+  await expect(detail).not.toContainText('Replaced');
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+  await button('Growth').click();
+  await button('Alice').click();
+  await expect(detail).toContainText(plan.text);
+  await expect(detail).not.toContainText(guess.text);
+  await button('Correction').click();
+  await expect(detail).toContainText(correction.text);
+  await button('Plan').click();
+  await expect(detail).toContainText(plan.text);
+});
+
+test('the correction and its limits remain readable without scripts', async t => {
+  const page = await open(t, { javaScriptEnabled: false });
+  const main = page.getByRole('main');
+  for (const text of ['Thursday', 'Friday', 'Alice', 'Scout', 'unconfirmed', 'review is still pending']) {
+    await expect(main).toContainText(text);
+  }
+  await expect(page.getByRole('button')).toHaveCount(0);
+});
