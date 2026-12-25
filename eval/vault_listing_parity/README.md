@@ -19,15 +19,15 @@ matching row of one admitted vault in the sealed snapshot, and no other row.
 
 - Contract: [`Gate::notes`](../../rattle/rt/crates/exo_notes_gate/src/gate.rt), an unnamed
   clause, `complete` and `member`.
-- Definitions: `NoteOf`, `Visible`, `admits`, `notes_from` and `In` in
+- Definitions: `all`, `NoteOf`, `Visible`, `admits`, `notes_from` and `In` in
   [specs/Lib.antt](../../rattle/rt/crates/exo_notes_gate/specs/Lib.antt).
 - Proof: the invariant `gate-impl-Gate-notes`, the lemma `notes-member` and the answer
   `gate-impl-Gate-notes-returns-clause-member` in
   [proofs/](../../rattle/rt/crates/exo_notes_gate/proofs). The default tactic does the rest.
 
-[clauses.py](clauses.py) quotes the contract, the definitions and the names of the proofs. A
-run stops when one of them has changed, so the map is not used for another contract. That
-checks references: no run here reads a proof body or proves anything. On 2026-12-25 the
+[clauses.py](clauses.py) quotes the contract, these definitions and the names of the proofs. A
+run stops when one of the quoted texts has changed, so the map is not used for another
+contract. No run here reads a proof body or proves anything. On 2026-12-25 the
 [proof report](../../rattle/toolchain/REPORT.md) of `//rt/crates/exo_notes_gate/...` cited
 `exo_notes_gate_rt` as "proved" and `exo_notes_gate_rt_test` as "tests passed", both from
 Bazel's cache of the same inputs. The revisions are in the report here. The rest of the

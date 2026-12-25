@@ -36,8 +36,8 @@ def search(root, caller, size=200):
     hits = [{"loc": {"vault": n.vault, "note": n.path, "checksum": n.checksum}}
             for n in root.all_expected(caller)]
     pages = [hits[i:i + size] for i in range(0, len(hits), size)] or [[]]
-    return [{"hits": h, "vaults": root.readable(caller), "more": i < len(pages)}
-            for i, h in enumerate(pages, 1)]
+    return [{"hits": h, "vaults": root.readable(caller), "more": i < len(pages),
+             **({"cursor": f"c{i}"} if i < len(pages) else {})} for i, h in enumerate(pages, 1)]
 
 
 def overview(root, caller):
@@ -140,6 +140,13 @@ class Checker(unittest.TestCase):
 
         self.assertEqual(after(lambda p: p[0].update(cut=True)), {"shape"})
         self.assertEqual(after(lambda p: p[0].pop("cursor")), {"shape"})
+        # A private note in a field that is not listed as notes.
+        private = {"vault": "person/bob", "note": "f0/n000.md"}
+        self.assertEqual(after(lambda p: p[0].update(edges=[{"kind": "relation", "to": private}])), {"shape"})
+        self.assertEqual(after(lambda p: p[0]["vaults"][0].update(nearby=[private])), {"shape"})
+        self.assertEqual(after(lambda p: p[0]["vaults"][0]["folders"][0].update(nearby=[private])), {"shape"})
+        self.assertEqual(after(lambda p: p[0]["vaults"][0]["folders"][0]["notes"][0].update(next=private)), {"shape"})
+        self.assertEqual(after(lambda p: p[0]["vaults"][0]["sources"][0].update(next=private)), {"shape"})
         self.assertEqual(after(lambda p: p[-1].update(more=True)), {"shape"})
         self.assertEqual(after(lambda p: p[1]["vaults"][0].update(sources=p[0]["vaults"][0]["sources"])),
                          {"shape", "repeated", "order"})
@@ -151,6 +158,19 @@ class Checker(unittest.TestCase):
             self.assertEqual(kinds(checker.check_listing(PAGED, "alice", vault, listing(
                 PAGED, "alice", vault, size))), {"shape"})
         self.assertEqual(kinds(checker.check_search(PAGED, "alice", search(PAGED, "alice", 201))), {"shape"})
+        even = listing(PAGED, "alice", "team/even")
+        more = checker.render("team/even", [], [[]])[0]
+        more["vaults"][0].update(notes=200)
+        del more["vaults"][0]["folder_index"]
+        self.assertEqual(kinds(checker.check_listing(PAGED, "alice", "team/even", [
+            {**even[0], "more": True, "cursor": "c"}, more])), {"shape"})
+        for change in (lambda h: h.update(near=private), lambda h: h["loc"].update(near=private)):
+            pages = search(PAGED, "alice")
+            change(pages[0]["hits"][0])
+            self.assertEqual(kinds(checker.check_search(PAGED, "alice", pages)), {"shape"})
+        pages = search(PAGED, "alice")
+        del pages[0]["cursor"]
+        self.assertEqual(kinds(checker.check_search(PAGED, "alice", pages)), {"shape"})
         for field in ("cut", "partial", "unindexed", "skipped"):
             pages = search(PAGED, "alice")
             pages[0][field] = True
@@ -201,6 +221,7 @@ class Checker(unittest.TestCase):
         self.assertEqual(after(lambda v: v.append({"id": "person/bob", "notes": 201})), {"served"})
         self.assertEqual(after(lambda v: v.append(v[0])), {"repeated"})
         self.assertEqual(after(lambda v: v[0].update(notes=1)), {"count"})
+        self.assertEqual(after(lambda v: v[0].update(folders=[{"path": "", "notes": ["person/bob"]}])), {"shape"})
 
 
 class Runner(unittest.TestCase):
@@ -222,61 +243,49 @@ class Runner(unittest.TestCase):
                 answers[caller, v.id] = listing(root, caller, v.id) if caller in v.readers else refusal(v.id)
         return answers
 
-    def clauses_against(self, root, answers):
-        """The clauses the report says were contradicted, and the report's row on the root."""
+    def report(self, root, change):
+        """The report's clauses that were not shown, and its row on the root, when these are
+        the answers but for one change."""
+        answers = self.answers(root)
+        change(answers)
         asked = {r.name: run.judge(r, answers if r is root else self.answers(r)) for r in fixtures.ROOTS}
         text, passed = run.report({}, asked, [], [])
         self.assertEqual(passed, not any(problems for _, problems in asked.values()))
-        rows = [line for line in text.splitlines() if "**contradicted" in line]
-        return ([row.split(" | ")[0].strip("| ") for row in rows],
-                next(line for line in text.splitlines() if line.startswith(f"| {root.name} |")))
+        clause = {line.split(" | ")[0].strip("| "): line for line in text.splitlines() if " | Held" in line
+                  or "**Not shown.**" in line}
+        return clause, next(line for line in text.splitlines() if line.startswith(f"| {root.name} |"))
+
+    def test_a_clause_is_held_up_only_by_answers_without_a_problem(self):
+        root = fixtures.MIXED
+        shown = [c for c in clauses.CLAUSES if c.shown_by]
+        faults = {
+            "search": lambda a: a["alice", "search"][0]["hits"].pop(),
+            "overview": lambda a: a["alice", "overview"]["vaults"].pop(),
+            "listing": lambda a: a["alice", "org"][0]["vaults"][0]["sources"].pop(),
+        }
+        clause, _ = self.report(root, lambda a: None)
+        self.assertEqual(len(clause), len(shown))
+        self.assertFalse([c for c, line in clause.items() if "Not shown" in line])
+        for operation, fault in faults.items():
+            clause, _ = self.report(root, fault)
+            self.assertEqual({c for c, line in clause.items() if "Not shown" in line},
+                             {c.id for c in shown if operation in c.shown_by})
 
     def test_the_report_counts_what_was_given(self):
-        answers = self.answers(fixtures.MIXED)
-        contradicted, row = self.clauses_against(fixtures.MIXED, answers)
-        self.assertEqual(contradicted, [])
-        self.assertIn("| 98 (98) | 52 | 98 (98) |", row)
-        answers["alice", "search"][0]["hits"].pop()
-        contradicted, row = self.clauses_against(fixtures.MIXED, answers)
-        self.assertEqual(contradicted, ["`complete`: which rows", "`member`"])
+        self.assertIn("| 98 (98) | 52 | 98 (98) |", self.report(fixtures.MIXED, lambda a: None)[1])
+        _, row = self.report(fixtures.MIXED, lambda a: a["alice", "search"][0]["hits"].pop())
         self.assertIn("| 98 (98) | 52 | 97 (98) |", row)
+        refused = refusal("org")
 
-    def test_a_problem_counts_against_the_clauses_its_operation_shows(self):
-        root = fixtures.MIXED
+        def change(answers):
+            answers["alice", "overview"] = answers["alice", "search"] = refused
 
-        def after(change):
-            answers = self.answers(root)
-            change(answers)
-            return self.clauses_against(root, answers)[0]
-
-        def private(answers):
-            answers["alice", "person/bob"] = listing(root, "bob", "person/bob")
-
-        self.assertEqual(after(lambda a: a["alice", "overview"]["vaults"].pop()), [])
-        self.assertEqual(after(lambda a: a["alice", "overview"]["vaults"][0].update(notes=9)),
-                         ["`complete`: which rows"])
-        self.assertEqual(after(lambda a: a.update({("alice", "team/quiet"): refusal("team/quiet")})), [])
-        self.assertEqual(after(lambda a: a.update({("alice", "org"): refusal("org")})),
-                         ["`complete`: which rows", "`member`"])
-        def envelope(answers):
-            answers["alice", "org"] = listing(root, "bob", "person/bob")
-
-        def leak(answers):
-            answers["alice", "org"][0]["vaults"][0]["folders"][0]["notes"].append(
-                {"vault": "person/bob", "path": "same.md", "title": "person/bob same.md"})
-
-        def index(answers):
-            answers["alice", "org"][0]["vaults"][0]["folder_index"].pop()
-
-        row, vault, visible = [c.id for c in clauses.CLAUSES[:3]]
-        which = "`complete`: which rows"
-        self.assertEqual(after(private), [visible])
-        self.assertEqual(after(envelope), [vault, which, "`member`"])
-        self.assertEqual(after(lambda a: [a["alice", "org"][0]["vaults"][0]["folders"][0]["notes"].append(
-            {"vault": "org", "path": "ÿ.md", "title": "Invented"})]), [row, which])
-        self.assertNotIn(visible, after(leak))
-        self.assertIn(vault, after(leak))
-        self.assertEqual(after(index), [])
+        clause, _ = self.report(fixtures.BARE, change)
+        self.assertIn("Not shown", clause["`complete`: which rows"])
+        answers = self.answers(fixtures.BARE)
+        change(answers)
+        seen, _ = run.judge(fixtures.BARE, answers)
+        self.assertEqual((seen["overviews"], seen["searches"], seen["callers"]), (1, 1, 2))
 
     def test_an_unexpected_refusal_or_answer_is_judged_not_a_crash(self):
         root = fixtures.MIXED
@@ -315,11 +324,6 @@ class Clauses(unittest.TestCase):
                         file.write_text(right.replace(text, "") if other == name else right, encoding="utf-8")
                     self.assertEqual(len(clauses.check_sources(Path(directory))), 1)
 
-    def test_every_problem_with_a_note_contradicts_a_clause(self):
-        named = {kind for clause in clauses.CLAUSES for kinds in clause.kinds.values() for kind in kinds}
-        self.assertEqual(set(checker.KINDS) - named, {"shape", "wording", "served", "refused"})
-        self.assertFalse(named - set(checker.KINDS))
-
     def test_the_recorded_report_is_of_this_version(self):
         text = (HERE / "report.md").read_text(encoding="utf-8")
         for clause in clauses.CLAUSES:
@@ -327,6 +331,8 @@ class Clauses(unittest.TestCase):
             self.assertIn(f"| {clause.gap} |", text)
         for what, checked in clauses.ASSUMPTIONS:
             self.assertIn(f"| {what} | {checked} |", text)
+        for kind, meaning in checker.KINDS.items():
+            self.assertIn(f"| {kind} | {meaning} |", text)
         for what, _, _, _, wanted in run.FAULTS:
             self.assertIn(f"| {what} | {run.words(wanted)} |", text)
         self.assertIn(f"passed at Exograph `{clauses.PROOF['exograph']}`", text)

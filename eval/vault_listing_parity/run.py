@@ -222,6 +222,8 @@ def judge(root, answers):
         found = {"overview": checker.check_overview(root, caller, answers[caller, "overview"]),
                  "search": checker.check_search(root, caller, answers[caller, "search"])}
         seen["callers"] += 1
+        seen["overviews"] += not isinstance(answers[caller, "overview"], checker.Refusal)
+        seen["searches"] += not isinstance(answers[caller, "search"], checker.Refusal)
         for page in given(answers[caller, "search"]):
             seen["search pages"] += 1
             seen["hits"] += len(page["hits"])
@@ -309,22 +311,27 @@ def proof_record():
     targets = " and ".join(f"`{t}`" for t in clauses.PROOF["targets"])
     return (f"`bazel test` of {targets} passed at Exograph `{clauses.PROOF['exograph']}` with Rattle "
             f"`{clauses.PROOF['rattle']}`. This checkout has "
-            + ("the same native sources." if same else
-               "**other native sources, for which this evaluation has no recorded proof run.**"))
+            + ("the same `rattle/rt/crates`." if same else
+               "**another `rattle/rt/crates`, for which this evaluation has no recorded proof run.**"))
 
 
 def shown(clause, problems, seen):
-    if not clause.kinds:
+    """What the answers of the clause's operations showed. They hold it up only when none of
+    them has a problem of any kind."""
+    if not clause.shown_by:
         return "nothing"
-    bad = sum(kind in clause.kinds.get(asked if asked in clauses.OPERATIONS else "listing", ())
-              for _, asked, kind, _ in problems)
-    if bad:
-        return f"**contradicted {bad} times**"
+    wrong = {}
+    for _, asked, kind, _ in problems:
+        operation = asked if asked in clauses.OPERATIONS else "listing"
+        if operation in clause.shown_by:
+            wrong.setdefault(operation, set()).add(kind)
+    if wrong:
+        return "**Not shown.** " + "; ".join(f"{o}: {words(kinds)}" for o, kinds in sorted(wrong.items()))
     counts = {"listing": f"{seen['notes']} notes in {seen['listings'] - seen['empty']} listings, "
                          f"and {seen['empty']} empty listings",
-              "overview": f"{seen['callers']} overviews",
-              "search": f"{seen['hits']} hits in {seen['callers']} searches"}
-    return "held for " + "; ".join(counts[o] for o in clause.kinds)
+              "overview": f"{seen['overviews']} overviews",
+              "search": f"{seen['hits']} hits in {seen['searches']} searches"}
+    return "Held for " + "; ".join(counts[o] for o in clause.shown_by)
 
 
 def words(kinds):
@@ -344,8 +351,8 @@ def report(record, asked, planted, faults):
         "\"Seen\" is what one Cargo binary answered on three synthetic roots.",
         "## The binary", table(["", ""], record.items()),
         "## The proof", proof_record()
-        + " The run found the contract, its definitions and the names of its proofs as `clauses.py` "
-          "quotes them. That checks references: it read no proof body and ran no proof.",
+        + " The run found every text that `clauses.py` quotes: the contract, the definitions it "
+          "names and the names of its proofs. It read no proof body and ran no proof.",
         "## Clause by clause",
         table(["Clause of `Gate::notes`", "Proved (native)", "Public operation (Cargo)",
                "Seen (finite examples)", "Gap"],
@@ -361,10 +368,10 @@ def report(record, asked, planted, faults):
                 f"{s['notes']} ({s['notes expected']})", s["refusals"],
                 f"{s['hits']} ({s['hits expected']})", s["search pages"], len(found))
                for root in fixtures.ROOTS for s, found in [asked[root.name]]]),
-        "Some problems fail the run and contradict no clause above, because contract 7.3 or the "
-        "route's own documentation is what they break: a vault that is wrongly refused, answered "
-        "or named, a refusal that does not read like that of a vault that never existed, a page "
-        "that is cut or over its limits, and counts in a listing that differ from its notes.",
+        "A clause is held up only when no answer of its operations has a problem of any kind. "
+        "Otherwise the table says \"Not shown\" and names the kinds. It does not say that the "
+        "clause is broken: the fault may lie in the route, the reach or the fixture's files.",
+        table(["Kind of problem", "Meaning"], checker.KINDS.items()),
         "## Does the checker notice?",
         "**Changed answers.** Each row changes what Alice was given in the `paged` root: her "
         "listing of `org`, the refusal of Bob's private vault, or her search. The counts in a "

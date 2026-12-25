@@ -5,9 +5,9 @@ binary is built from another implementation, rattle/rust, which has no proof. So
 clause below says what is proved of the first, which public operation of the second
 shows the same property on an example, and what no public operation shows.
 
-`check_sources` compares the quoted text with the checkout: when the contract, a definition
-it uses or the inventory changes, the run stops until this file is read again. That is a
-check of references. It reads no proof body and proves nothing.
+`check_sources` looks for each quoted text in the checkout. When one of them has changed, the
+run stops until this file is read again. Nothing else is compared: not the definitions
+these use in turn, and no proof body.
 """
 
 from dataclasses import dataclass
@@ -68,8 +68,6 @@ notes_from v i (r ∷ rs) =
      "pub gate-impl-Gate-notes-returns-clause-member {𝓁} : needs.gate-impl-Gate-notes-returns-clause-member-goal {𝓁}"),
 )
 
-# The public operations. A problem is held against a clause only by the operation that
-# showed it: the overview's list of vaults, for one, comes from the config, not the gate.
 OPERATIONS = {
     "listing": "`GET /api/graph?vault=V`, every page",
     "overview": "the counts of `GET /api/graph`",
@@ -81,53 +79,50 @@ OPERATIONS = {
 class Clause:
     id: str
     proved: str  # of the native Gate::notes
-    # By public operation, the checker's problem kinds that contradict the clause. Empty
-    # when nothing public shows it.
-    kinds: dict
+    shown_by: tuple  # of OPERATIONS, of the Cargo binary. Empty: nothing public shows it
     gap: str
 
     @property
     def operation(self):
-        return "; ".join(OPERATIONS[o] for o in self.kinds) or "none"
+        return "; ".join(OPERATIONS[o] for o in self.shown_by) or "none"
 
 
 CLAUSES = (
     Clause("unnamed: `HasAt … notes id r`",
            "Every returned id is a row of the snapshot's note table",
-           {"listing": ("unknown",), "search": ("unknown",)},
+           ("listing", "search"),
            "The fixture's files stand for the rows. That the table holds what the files say "
            "is outside the proof"),
     Clause("unnamed: `r.vault ≡ v`",
            "That row belongs to the vault asked for",
-           {"listing": ("elsewhere",), "search": ("hidden",)},
+           ("listing", "search"),
            "`search` names no vault, so it shows only a row of a vault that is not the "
            "caller's, and not whether this clause or the next let it out"),
     Clause("unnamed: `Visible g v`",
            "The read list admits the vault asked for",
-           {"listing": ("unadmitted",), "search": ("hidden",)},
+           ("listing", "search"),
            "Only `search` can show it, and it adds matching and ranking of its own. "
            "`GET /api/graph` refuses the vault's name with `404` before it asks the gate. In "
            "the Cargo code the gate decides when it gives the handle, not again in `notes`"),
     Clause("`complete`: which rows",
            "For an admitted vault, the result is exactly the rows of that vault, each once",
-           {"listing": ("missing", "repeated", "unknown", "elsewhere"),
-            "overview": ("count",), "search": ("missing", "repeated", "unknown")},
+           ("listing", "overview", "search"),
            "The route splits, groups and pages the list. No clause covers that code"),
     Clause("`complete`: their order",
-           "The rows are in table order", {"listing": ("order",)},
+           "The rows are in table order", ("listing",),
            "Seen among the sources, inside a folder of a page, and from page to page. Not "
            "seen between two folders of a page, or between a source and a derived note. "
            "That table order is path order comes from sealing, not from this clause"),
     Clause("`member`",
            "Every row of an admitted vault is somewhere in the result",
-           {"listing": ("missing",), "search": ("missing",)},
+           ("listing", "search"),
            "Follows from `complete`; the same examples show both"),
     Clause("ids",
-           "The clauses speak of row ids", {},
+           "The clauses speak of row ids", (),
            "**Not observable.** No answer carries a row id. A note is known by vault, path "
            "and title"),
     Clause("a handle the gate does not admit",
-           "By the unnamed clause, the result is then empty", {},
+           "By the unnamed clause, the result is then empty", (),
            "**Not observable.** No public operation passes a vault handle to a gate that did "
            "not make it"),
 )
