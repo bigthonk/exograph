@@ -26,7 +26,8 @@ class Policy:
 
 
 def fold(text):
-    return unicodedata.normalize("NFKC", text).casefold()
+    """The words of a text. Line breaks, comment signs and hyphens between them don't matter."""
+    return " ".join(re.sub(r"[\W_]+", " ", unicodedata.normalize("NFKC", text).casefold()).split())
 
 
 # --- reading through escapes ------------------------------------------------------------
@@ -80,7 +81,7 @@ PRIVATE_HOST = re.compile(
     rf"|{START}ip-\d{{1,3}}-\d{{1,3}}-\d{{1,3}}-\d{{1,3}}{END}|{START}localhost:\d")
 PUBLIC_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}")
 BARE_HOST = re.compile(r"(?i)(?:(?<![a-z0-9@/.-])|(?<=\.\.\.))((?:[a-z0-9-]{1,63}\.){1,9}(?:com|org|net|io|ai|dev|cloud|app|co|uk|de|fr|eu|nl|ch|jp|info|xyz|tech))"
-    r"(?![a-z0-9]|-[a-z0-9])(/[^\s\"'<>?]*)?")
+    r"(?![a-z0-9]|-[a-z0-9])\.?(?::\d+)?([/?#][^\s\"'<>]*)?")
 SHELL_PROMPT = re.compile(r"[\w-]@[\w.-]{1,80}(?::[~/]| ~ )|\[[\w-]+@[\w.-]+ [^\]]+\][$#%]")
 IPV4 = re.compile(rf"{START}(?<!\d\.)(\d{{1,3}}(?:\.\d{{1,3}}){{3}}){END}(?!\.\d)")
 COLONS = re.compile(r"[0-9A-Za-z:]{3,60}")
@@ -142,7 +143,7 @@ def private_address(text):
 URL = re.compile(r"(?i)([a-z][a-z0-9+.-]{0,30})://([^\s\"'<>`\\)\]}]*)")
 # Before a name without a dot, a quote or a bracket tells an address from a comment.
 NO_SCHEME = re.compile(r"(?i)(?<![:/a-z0-9])//((?:[a-z0-9-]{1,63}\.){1,9}[a-z]{2,63}(?![a-z0-9-])|(?<=[\"'`=(]//)[\w.-]+)"
-                       r"(?::\d+)?(/[^\s\"'<>?]*)?")
+                       r"\.?(?::\d+)?([/?#][^\s\"'<>]*)?")
 NAMESPACES = {"http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/1999/xhtml"}
 TOKEN_PARAMETER = re.compile(
     r"(?i)[?&#;]([\w.-]*(?:token|key|secret|sig|signature|passw(?:or)?d|auth|credential|session|"
@@ -162,7 +163,7 @@ def address_rules(text, policy):
             yield "address with a scheme that is not http, https or code"
         try:
             parts = urllib.parse.urlsplit(f"https://{match[2]}")
-            host, path = parts.hostname or "", parts.path + ("#" + parts.fragment if parts.fragment else "")
+            host, path = parts.hostname or "", match[2][len(parts.netloc):]
             if parts.username is not None:
                 yield "address with a credential"
         except ValueError:
@@ -270,14 +271,19 @@ def rules(text, policy, kind):
     if kind in ("json", "vtt", "txt", "md"):
         if any(match[1] not in policy.names for match in HANDLE.finditer(text)):
             yield "identity that the manifest does not list"
-    folded = fold(text)
-    for number, term in policy.private_terms:
-        if term in folded:
-            yield f"private word (line {number} of your list)"
+    yield from private_words(text, policy)
+
+
+def private_words(text, policy):
+    if policy.private_terms:
+        folded = fold(text)
+        for number, term in policy.private_terms:
+            if term in folded:
+                yield f"private word (line {number} of your list)"
 
 
 def check(text, policy, kind="txt"):
-    """(line, rule) for everything wrong with a text, sorted, each once."""
+    """(line, rule) for everything wrong with a text, sorted, each once. Line 0 is the whole text."""
     found = set()
     if kind in ("html", "svg"):
         text = DRAWING.sub(lambda match: "\n" * match[0].count("\n"), text)
@@ -290,6 +296,10 @@ def check(text, policy, kind="txt"):
             continue
         for view in layers:
             found.update((number, rule) for rule in rules(view, policy, kind))
+    # A name of several words may be wrapped, so the operator's words are looked for in the whole too.
+    known = {rule for _, rule in found}
+    for view in views(text) or ():
+        found.update((0, rule) for rule in private_words(view, policy) if rule not in known)
     return sorted(found)
 
 

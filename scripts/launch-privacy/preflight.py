@@ -63,6 +63,10 @@ def parse(text):
         raise Unreadable("not a JSON file") from None
 
 
+def version_one(data):
+    return type(data.get("version")) is int and data["version"] == 1
+
+
 def load(path, what):
     """A file of the operator. What is wrong with it stops the run."""
     try:
@@ -90,8 +94,7 @@ class Manifest:
             data = parse(text)
         except Unreadable as error:
             raise CannotRun(f"the manifest is not valid: {error}") from None
-        need(isinstance(data, dict) and data.get("version") == 1 and data["version"] is not True,
-             "it needs `version` 1")
+        need(isinstance(data, dict) and version_one(data), "it needs `version` 1")
         need(set(data) <= {"version", "identities", "hosts", "known_tokens", "assets"},
              "a field at the top is not known")
         identities = data.get("identities", {})
@@ -191,7 +194,8 @@ def data_problems(value, fields, policy):
             if not leaf(value, fields[path], parent):
                 problems.append((f"field {place}", "a value that is not what the manifest says"))
         elif path in inside or path == "":
-            if isinstance(value, dict):
+            if isinstance(value, dict) and any(
+                    one.startswith(f"{path}." if path else "") and (path or one[0] != "[") for one in fields):
                 for number, (key, one) in enumerate(value.items(), 1):
                     child = f"{path}.{key}" if path else key
                     if re.fullmatch(r"[A-Za-z_][\w-]*", key) and (child in fields or child in inside):
@@ -239,7 +243,8 @@ def asset_problems(name, data, manifest):
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise Unreadable("not UTF-8 text") from None
-    problems = [(f"line {line}", rule) for line, rule in text_rules.check(text, policy, kind[1:])]
+    problems = [(f"line {line}" if line else "the whole text", rule)
+                for line, rule in text_rules.check(text, policy, kind[1:])]
     shown = None
     if kind == ".json":
         problems += data_problems(parse(text), manifest.assets[name]["fields"], policy)
@@ -323,7 +328,7 @@ def read_reviews(path, manifest):
         data = parse(load(path, "review record"))
     except Unreadable as error:
         raise CannotRun(f"the review record is not valid: {error}") from None
-    if (not isinstance(data, dict) or set(data) != {"version", "reviews"} or data["version"] != 1 or data["version"] is True
+    if (not isinstance(data, dict) or set(data) != {"version", "reviews"} or not version_one(data)
             or not isinstance(data["reviews"], dict)
             or not all(isinstance(entry, dict) and set(entry) == {"files", "reviewer", "date", "checks"}
                        for entry in data["reviews"].values())):
@@ -339,8 +344,8 @@ def read_private_terms(path):
         return []
     lines = enumerate((line.strip() for line in load(path, "list of private words").splitlines()), 1)
     terms = [(number, line) for number, line in lines if line]
-    if not terms or any(len(term) < 3 for _, term in terms):
-        raise CannotRun("the list of private words needs one word per line, of 3 characters or more")
+    if not terms or any(len(text_rules.fold(term)) < 3 for _, term in terms):
+        raise CannotRun("the list of private words needs one word or name per line, of 3 letters or more")
     return terms
 
 

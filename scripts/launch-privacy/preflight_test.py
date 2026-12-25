@@ -75,7 +75,8 @@ SETTINGS = (b"x264 - core 164 r3191 4613ac3 - H.264/MPEG-4 AVC codec - Copyleft 
 def mp4(frames=None, made=0, handler=b"VideoHandler", encoder=b"Lavc61.3.100 libx264", tool=b"Lavf61.1.100",
         edit=(300, 0), shift=0, enabled=3, reference=words(0, 1) + box(b"url ", words(1)), more_top=b"",
         more_moov=b"", more_trak=b"", more_stbl=b"", more_entry=b"", loose=b"", after_settings=b"",
-        format=b"avc1", kind=b"vide", gap=b"", brand=b"isom", runs=None, sizes=(), steps=None, edits=None):
+        format=b"avc1", kind=b"vide", gap=b"", brand=b"isom", runs=None, sizes=(), steps=None, edits=None,
+        owner=b"mdirappl"):
     """A movie of three frames of 100 ms in two chunks, in the shape FFmpeg gives it."""
     frames = frames or [note(5, readers.X264 + SETTINGS) + nal(5), nal(1), nal(1)]
     content = frames[0] + gap + b"".join(frames[1:]) + loose
@@ -98,7 +99,7 @@ def mp4(frames=None, made=0, handler=b"VideoHandler", encoder=b"Lavc61.3.100 lib
         cut = b"" if edit is None else box(b"edts", box(b"elst", words(0, len(edits or [1]), *(edits and sum(edits, ()) or (*edit, 0x10000)))))
         track = box(b"trak", box(b"tkhd", words(enabled, made, made), bytes(72)), cut, media, more_trak)
         about = b"" if tool is None else box(b"udta", box(
-            b"meta", bytes(4), box(b"hdlr", bytes(8), b"mdirappl", bytes(9)),
+            b"meta", bytes(4), box(b"hdlr", bytes(8), owner, bytes(9)),
             box(b"ilst", box(b"\xa9too", box(b"data", words(1, 0), tool)))))
         return box(b"moov", box(b"mvhd", words(0, made, made, 1000, 100 * count), bytes(80)), track, about, more_moov)
 
@@ -243,6 +244,13 @@ PLANTED = [
     ("host that the manifest does not list", "https://github.com/bigthonk/exograph-zorblax"),
     ("host that the manifest does not list", "https://github.com/bigthonk/exograph/../../zorblax"),
     ("host that the manifest does not list", "github.com/zorblax/plans"),
+    ("host that the manifest does not list", "https://github.com/?q=org:zorblax"),
+    ("host that the manifest does not list", "https://github.com/#zorblax"),
+    ("host that the manifest does not list", "https://github.com:443/zorblax"),
+    ("host that the manifest does not list", "github.com:443/zorblax/plans"),
+    ("host that the manifest does not list", "github.com./zorblax/plans"),
+    ("host that the manifest does not list", "github.com?q=zorblax"),
+    ("host that the manifest does not list", "//github.com./zorblax/plans"),
     ("host that the manifest does not list", "wiki.zorblax.co.uk"),
     ("host that the manifest does not list", "see wiki.zorblax.com for more"),
     ("address with a scheme that is not http, https or code", "ssh://github.com/zorblax"),
@@ -265,7 +273,8 @@ PLANTED = [
 ]
 FINE = [
     "https://exograph.ai/demo/", "https://github.com/bigthonk/exograph/pull/757#issuecomment", "mina@example.com",
-    "http://192.0.2.7/", "2001:db8::7 and ::", "999.1.1.1", "on github.com", "See github.com/bigthonk/exograph.", "Mix::Up and a::before",
+    "http://192.0.2.7/", "2001:db8::7 and ::", "999.1.1.1", "on github.com", "'//exograph.ai/demo'", "See github.com/bigthonk/exograph.",
+    "https://github.com/bigthonk/exograph?tab=readme", "(github.com:443/bigthonk/exograph) on GitHub.com.", "Mix::Up and a::before",
     "code://github.com/bigthonk/exograph@v1.0.0/README.md#start", "https://exograph.ai./", "Ratio 3/4 at ~5/10, version 1.2.3, 12:30:45", "person:mina and team/kestrel",
     "a password is never asked for", "The token: a small coin", "projects/launch.md", "and/or, person/agent/team",
     "getElementByIdentifierForNodes toHaveBeenLastCalledWith", "2026-11-26-launch-notes-for-kestrel", "caf\u00e9 \u201cFriday\u201d",
@@ -292,7 +301,7 @@ class Text(Bundle):
 
     def test_a_value_after_an_escaped_line_break_is_found(self):
         for what, value in PLANTED:
-            if "\\" in value or value == "invisible character":
+            if "\\" in value:
                 continue  # A backslash is written twice in these files. The next test has one.
             for number, name in enumerate(("atlas.json", "atlas.js", "atlas.json")):
                 escape = ("\\n", "\\t", "\\u000a")[number]
@@ -404,7 +413,19 @@ class Text(Bundle):
         self.assertNotIn("zorblax", self.everything.lower())
         self.assertEqual(self.run_it(), preflight.NEEDS_REVIEW)
         self.assertIn("no list of private words", self.everything)
-        for content in ("", "\n\n", "ab\n"):
+        graph = sample("atlas.json")
+        for name, content, line in (
+            ("notes.md", "Made for Zorblax\nIndustries", "the whole text"),
+            ("atlas.js", "/* Made for Zorblax\n * Industries */", "the whole text"),
+            ("teaser.vtt", CAPTIONS.replace("Scout", "Zorblax\nIndustries. Scout"), "the whole text"),
+            ("index.html", sample("index.html").replace("Mina,", "<b>Zorb</b>lax\n<i>Industries</i>"), "the text as shown"),
+            ("atlas.json", graph.replace("Mina moves", "Zorblax\\nIndustries moves"), "line 3"),
+            ("transcript.txt", "Zorblax \t Industries, zorblax-industries", "line 1"),
+        ):
+            with self.subTest(name=name), self.changed(name, content):
+                self.assertEqual(self.run_it("check", "--private-words", words), preflight.FAILED)
+                self.found(name, f"{line}: private word (line 2 of your list)")
+        for content in ("", "\n\n", "ab\n", "...\n"):
             words.write_text(content)
             self.assertEqual(self.run_it("check", "--private-words", words), preflight.CANNOT_RUN)
 
@@ -421,6 +442,9 @@ class Pages(Bundle):
             ('<meta name="author" content="Mina">', "a meta tag that is not on the list"),
             ('<meta name="generator" content="Pagemaker">', "a meta tag that is not on the list"),
             ('<meta http-equiv="refresh" content="1">', "a meta tag that is not on the list"),
+            ('<meta name="description" http-equiv="refresh" content="0">', "a meta tag that is not on the list"),
+            ('<meta name="description" content="a" lang="en">', "a meta tag that is not on the list"),
+            ('<iframe srcdoc="&lt;img src=a.png>"></iframe>', "a page inside the page"),
             ('<script src="https://github.com/a.js"></script>', "another host"),
             ('<script src="//github.com/a.js"></script>', "another host"),
             ('<img srcset="a.png 1x, https://github.com/a.png 2x">', "another host"),
@@ -497,7 +521,9 @@ class Graph(Bundle):
             (lambda g: g["events"][0].update(date="Zorblax"), f"field events[1].date: {value}"),
             (lambda g: g["events"][0].update(date="2026-02-30"), f"field events[1].date: {value}"),
             (lambda g: g["events"][0].update(nodeIds="Zorblax"), f"field events[1].nodeIds: {value}"),
-            (lambda g: g.update(nodes={"a": "Zorblax"}), listed),
+            (lambda g: g.update(nodes={"a": "Zorblax"}), f"field nodes: {value}"),
+            (lambda g: g.update(nodes={}), f"field nodes: {value}"),
+            (lambda g: g["nodes"].append([]), f"field nodes[5]: {value}"),
             (lambda g: g.update(version=True), f"field version: {value}"),
             (lambda g: g.update(version="Zorblax"), f"field version: {value}"),
             (lambda g: g.update(summary="Ask @Zorblax"), "identity that the manifest does not list"),
@@ -637,6 +663,11 @@ class Media(Bundle):
             ({"more_entry": box(b"pasp", b"Zorblax")}, "cannot be checked"),
             ({"more_stbl": box(b"stss", words(0, 1, 1), b"Zorblax")}, "a table of the MP4 file has the wrong length"),
             ({"loose": b"Zorblax"}, "mdat: data that belongs to no frame"),
+            ({"owner": b"mdirapplZorblax"}, "udta: embedded metadata"),
+            ({"owner": b"Zorblax "}, "udta: embedded metadata"),
+            ({"after_settings": b"\xfd\xf8\xf8\1"}, "avcC: data that no viewer shows"),
+            ({"frames": [note(5, bytes(16) + SETTINGS), nal(1), nal(1)]}, "a note inside a frame"),
+            ({"frames": [note(1, b"Zorblax" * 5), nal(1), nal(1)]}, "a note inside a frame"),
             ({"after_settings": b"Zorblax"}, "avcC: data that no viewer shows"),
             ({"frames": [note(5, bytes(16) + b"Zorblax"), nal(1), nal(1)]}, "a note inside a frame"),
             ({"frames": [note(5, readers.X264 + SETTINGS + b"Zorblax"), nal(1), nal(1)]}, "a note inside a frame"),
@@ -779,6 +810,7 @@ class Manifest(Bundle):
         good = json.dumps(self.manifest)
         for change in (
             lambda m: m.update(version=2), lambda m: m.update(version=True), lambda m: m.update(zorblax=1),
+            lambda m: m.update(version=1.0),
             lambda m: m.update(hosts=["localhost"]), lambda m: m.update(hosts=["github.com/"]), lambda m: m.update(hosts=["zorblax.internal"]),
             lambda m: m.update(hosts=["zorblax.ts.net"]), lambda m: m.update(assets=["zorblax"]),
             lambda m: m.update(hosts=["10.0.0.7"]), lambda m: m.update(hosts="github.com"),
@@ -846,7 +878,7 @@ class Review(Bundle):
         record = json.loads(good)
         del record["reviews"]["card.svg"]
         self.assertEqual(self.reviewed(record), preflight.NEEDS_REVIEW)
-        for change in (lambda r: r.update(version=2), lambda r: r.update(version=True), lambda r: r["reviews"].update(zorblax=r["reviews"]["card.svg"]),
+        for change in (lambda r: r.update(version=2), lambda r: r.update(version=True), lambda r: r.update(version=1.0), lambda r: r["reviews"].update(zorblax=r["reviews"]["card.svg"]),
                        lambda r: r["reviews"]["card.svg"].update(note="Zorblax"), lambda r: r.pop("reviews")):
             record = json.loads(good)
             change(record)

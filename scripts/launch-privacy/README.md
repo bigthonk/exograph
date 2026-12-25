@@ -30,7 +30,8 @@ Only 0 clears the folder. For your own assets:
 1. Put exactly the files to publish in one folder.
 2. Write a [manifest](#the-manifest) for them. Keep it outside the folder.
 3. Write a list of words that must not appear, one per line: your name and user name, your
-   machines, your customers and projects. Keep it outside the repository. The check can't
+   machines, your customers and projects. A line may hold several words. They are found across
+   line breaks and inside longer words too. Keep the list outside the repository. The check can't
    know these words by itself, and says so when it gets no list.
 4. Run `check` with that list.
 
@@ -76,8 +77,8 @@ A JSON asset has `fields`: the path of every field it may hold, and what may be 
 | Assets | Checks |
 |---|---|
 | All | Each file is in the manifest and each entry is in the folder. No links to other files and no unknown kinds of file |
-| Text in HTML, CSS, JavaScript, JSON, Markdown, plain text, SVG and WebVTT | Secrets, random-looking values, local paths, addresses with a token or a password, hosts that aren't listed, private host names, network addresses, email addresses, ids of people, agents and teams that aren't listed, invisible characters, inline data. HTML, URL and JavaScript escapes are undone first |
-| HTML and CSS | No unlisted `<meta>` tag. Nothing in the markup loads from or sends to another host, and a style names no other host, not even in a comment |
+| Text in HTML, CSS, JavaScript, JSON, Markdown, plain text, SVG and WebVTT | Secrets, random-looking values, local paths, addresses with a token or a password, hosts that aren't listed, private host names, network addresses, email addresses, ids of people, agents and teams that aren't listed, invisible characters, inline data. HTML, URL and JavaScript escapes are undone first. CSS isn't checked for ids, because `agent:hover` is a selector |
+| HTML and CSS | No unlisted `<meta>` tag and no `srcdoc`. Nothing in the markup loads from or sends to another host, and a style names no other host, not even in a comment |
 | SVG | Only drawing elements. No comment, script, embedded picture, editor metadata or outside reference |
 | PNG | No text, Exif, time, colour profile or unknown chunk, nothing after or behind the picture, no transparent pixels |
 | MP4 | One H.264 picture track. No recording time, tags, sound or other track, no unknown box, no data outside the frames, no notes inside them, no frames that an edit hides |

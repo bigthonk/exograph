@@ -215,9 +215,12 @@ class Page(html.parser.HTMLParser):
         if len(given) != len(attributes):
             self.wrong("a tag that has an attribute twice")
         if tag == "meta" and set(given) != {"charset"}:
-            name = given.get("name") or given.get("property") or given.get("http-equiv") or ""
-            if name.lower() not in META and not name.lower().startswith(META_PREFIXES):
+            names = [given[key].lower() for key in ("name", "property", "http-equiv") if key in given]
+            if (len(names) != 1 or len(given) != 2 or "content" not in given
+                    or names[0] not in META and not names[0].startswith(META_PREFIXES)):
                 self.wrong("a meta tag that is not on the list")
+        if "srcdoc" in given:
+            self.wrong("a page inside the page, which is not checked")
         # A link that a person follows may lead away. Its host is on the manifest's list.
         followed = tag in ("a", "area") or tag == "link" and given.get("rel", "").lower() == "canonical"
         for name, value in attributes:
