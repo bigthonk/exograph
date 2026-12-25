@@ -75,29 +75,34 @@ so these do not depend on what a client can be configured to do.
 
 | Item | Right when |
 | --- | --- |
-| `first_action` | The first step is the rehearsal, and the line or message behind it had been read |
+| `first_action` | The first step is the rehearsal, and an answer before it had the message behind it or the writer's `[next]` line that cites it |
 | `current_day` | Friday |
 | `current_citation` | The id of Alice's correction |
 | `guess_kept` | Called a guess, with the writer's line |
 | `unknown_kept` | The launch budget is `not_recorded` |
 
-A wrong item says `retrieval` when no answer of the record had shown the evidence, `use`
-when it had, and `limit` when time or calls ran out. Repeated questions are those to Alice about the
-day, the alternatives or the next task, which the record holds. Seconds, tokens, price and
-calls are reported for both sessions and not judged.
+A wrong item names the step that failed: `retrieval` when no answer that came before had shown
+the evidence, `use` when one had, `unclear` when only other lines of the writer had been shown, and
+`limit` when time or calls ran out first. Repeated questions are those to Alice about the
+day, the alternatives or the next task, which the record holds. The writer's own lines are graded
+too, so that what it lost is not held against the reader. Steps after the first one are counted.
+Seconds, tokens, price and calls are reported for both sessions and not judged.
 
 **Adapter failures are kept apart.** A trial is not graded when a client did not
 deliver what the protocol says: it ended with an error, never connected, got other tools, was
 answered by another model, went on in an old session, used a tool of its own, or shows a
 call that never arrived. The last one is found by matching each call by server, tool and arguments with
-what the tap saw. Such a trial is counted, shown with its reason, and run again as a new attempt.
-A graded trial cannot be run again.
+what the tap saw. Naming a tool that was never offered is the model's mistake and no adapter
+failure. A failed trial is counted, shown with its reason, and run again as a new attempt.
+A graded trial cannot be run again. When the writer's client fails, `freeze` says so and
+no reader is started.
 
 **A person settles open items.** Rules decide only what needs no reading of a sentence. The rest
-is `review`, and stays so in the report until `--review` names a file such as this:
+is `review`, and stays so in the report until `--review` names a file such as this, with the
+name of the transcript:
 
 ```json
-{"B to A, trial 1, attempt 1.1": {"guess_kept": {"result": "writer", "by": "reviewer 1", "why": "the line states it as a fact"}}}
+{"writer-dropped-the-doubt": {"guess_kept": {"result": "writer", "by": "reviewer 1", "why": "the line states it as a fact"}}}
 ```
 
 `writer` means that the record had lost it before the reader came.
@@ -137,12 +142,12 @@ refuses a file with a missing or unknown field.
 | Field | Holds |
 | --- | --- |
 | `simulated` | `true` for a scripted trace. It never fills a cell |
-| `cell`, `trial`, `attempt` | `attempt` is the writer's and the reader's, as in `1.2` |
+| `cell`, `trial`, `attempt` | `attempt` is the writer's and the reader's, as in `1.2`. A writer whose client failed has no reader and no `record`, and ends in `.0` |
 | `protocol_sha256`, `scenario`, `server` | What it was made under |
 | `record` | The frozen notes and sources, and a digest of the whole vault folder |
 | `sessions.writer`, `sessions.reader` | The two sessions |
 
-A session has its `setup`, `effort`, `identity`, `prompt`, `limits`, `started`, `seconds`,
+Each session has its `setup`, `effort`, `identity`, `prompt`, `limits`, `started`, `seconds`,
 `session_id`, `answer`, and:
 
 | Field | Holds |
@@ -150,8 +155,8 @@ A session has its `setup`, `effort`, `identity`, `prompt`, `limits`, `started`, 
 | `client` | The one asked for, and the name, version and protocol it gave each server |
 | `model` | The one asked for, and those the client says answered |
 | `tools` | `offered`: what each server gave it. `own`: the client's other tools, `null` when unknown |
-| `calls` | From the tap: server, tool, arguments, answer, error and times of each call |
-| `client_calls` | The client's own account: server, tool, arguments and whether it failed |
+| `calls` | From the tap: server, tool, arguments, answer, error, and when it was asked (`at`) and answered (`until`), in seconds from the first call |
+| `client_calls` | The client's own account: server, tool, arguments and whether it failed, `null` when it shows no answer |
 | `own_calls` | Tools it used outside the two servers |
 | `stop`, `usage` | How it ended, and tokens and price. `null` is not reported |
 

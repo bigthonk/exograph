@@ -78,6 +78,6 @@ def backlog(trial):
     return {"T%d" % n: key for n, key in enumerate(keys, 1)}
 
 
-def message(at):
-    """A message of the meeting, as the record has it."""
-    return "%s %s" % (at, case()["sources"][0]["messages"][int(at[1:]) - 1])
+def message(source, at):
+    """A message of the meeting (0) or the later chat (1), as the record has it."""
+    return "%s %s" % (at, case()["sources"][source]["messages"][int(at[1:]) - 1])

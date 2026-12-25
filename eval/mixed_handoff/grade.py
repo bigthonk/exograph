@@ -36,16 +36,17 @@ SESSION = {"setup": str, "client": dict, "model": dict, "effort": str, "identity
            "prompt": str, "tools": dict, "limits": dict, "started": str, "seconds": (int, float), "stop": str, "usage": dict,
            "calls": list, "client_calls": list, "own_calls": list, "answer": str}
 CALL = {"server": str, "tool": str, "args": dict, "text": (str, type(None)), "error": (str, type(None)),
-        "at": (int, float), "seconds": (int, float, type(None))}
+        "at": (int, float), "until": (int, float, type(None))}
 TOP = {"format": str, "simulated": bool, "cell": dict, "trial": int, "attempt": str, "protocol_sha256": str,
-       "scenario": dict, "server": str, "record": dict, "sessions": dict}
+       "scenario": dict, "server": str, "record": (dict, type(None)), "sessions": dict}
 
 
 def shape(value, fields, where):
     if not isinstance(value, dict) or set(value) != set(fields):
         raise Malformed("%s does not have the fields %s" % (where, ", ".join(sorted(fields))))
     for key, kind in fields.items():
-        if not isinstance(value[key], kind) or isinstance(value[key], bool) and kind is not bool:
+        # In Python a bool is an int, and a transcript that has one for a number is wrong.
+        if not isinstance(value[key], kind) or isinstance(value[key], bool) and bool not in (kind if isinstance(kind, tuple) else (kind,)):
             raise Malformed("%s.%s has the wrong type" % (where, key))
 
 
@@ -55,25 +56,41 @@ def check(t):
         raise Malformed("the format is %r" % t["format"])
     if t["protocol_sha256"] != scenario.protocol_digest() or t["scenario"] != PROTOCOL["scenario"]:
         raise Malformed("it was made under another protocol.json")
-    shape(t["cell"], {"writer": str, "reader": str}, "cell")
-    if not any(all(c[k] == t["cell"][k] for k in t["cell"]) for c in PROTOCOL["cells"]):
+    # A writer whose client failed has no record to hand on, and so no reader.
+    alone = t["cell"].get("reader") is None
+    none = type(None)
+    shape(t["cell"], {"writer": str, "reader": none if alone else str}, "cell")
+    if not any(c["writer"] == t["cell"]["writer"] and (alone or c["reader"] == t["cell"]["reader"]) for c in PROTOCOL["cells"]):
         raise Malformed("the protocol has no such cell")
-    if not 1 <= t["trial"] <= PROTOCOL["trials"] or not re.fullmatch(r"[1-9]\d*\.[1-9]\d*", t["attempt"]):
+    if not 1 <= t["trial"] <= PROTOCOL["trials"] or not re.fullmatch(r"[1-9]\d*\.%s" % ("0" if alone else r"[1-9]\d*"), t["attempt"]):
         raise Malformed("the trial or attempt number is out of range")
-    shape(t["record"], {"sha256": str, "files": dict}, "record")
-    shape(t["sessions"], {"writer": dict, "reader": dict}, "sessions")
-    for role, s in t["sessions"].items():
+    shape(t["sessions"], {"writer": dict, "reader": none if alone else dict}, "sessions")
+    if alone and t["record"] is None:
+        if not adapter_problems("writer", t["sessions"]["writer"]):
+            raise Malformed("a writer whose client did not fail needs a reader")
+    else:
+        shape(t["record"], {"sha256": str, "files": dict}, "record")
+    for role, s in sessions(t).items():
         shape(s, SESSION, role)
         shape(s["client"], {"asked": str, "connected": dict}, role + ".client")
         shape(s["model"], {"asked": str, "reported": list}, role + ".model")
         shape(s["tools"], {"offered": dict, "own": (list, type(None))}, role + ".tools")
         shape(s["usage"], dict.fromkeys(("input", "cached", "output", "usd"), (int, float, type(None))), role + ".usage")
+        for name, c in s["client"]["connected"].items():
+            if c is not None:
+                shape(c, dict.fromkeys(("name", "version", "protocol"), (str, type(None))), "%s.client.connected.%s" % (role, name))
+        if not all(x is None or isinstance(x, list) and all(isinstance(n, str) for n in x) for x in s["tools"]["offered"].values()):
+            raise Malformed("%s.tools.offered has the wrong type" % role)
         for c in s["calls"]:
             shape(c, CALL, role + ".calls")
         for c in s["client_calls"]:
-            shape(c, {"server": str, "tool": str, "args": dict, "error": bool}, role + ".client_calls")
+            shape(c, {"server": str, "tool": str, "args": dict, "error": (bool, type(None))}, role + ".client_calls")
         if s["setup"] != t["cell"][role]:
             raise Malformed("%s ran setup %s, the cell says %s" % (role, s["setup"], t["cell"][role]))
+
+
+def sessions(t):
+    return {role: s for role, s in t["sessions"].items() if s is not None}
 
 
 def undelivered(s):
@@ -81,10 +98,14 @@ def undelivered(s):
     a refused search must not hide behind another call that did arrive."""
     key = lambda c: (c["server"], c["tool"], json.dumps(c["args"], sort_keys=True))    # noqa: E731
     wire, lost = [key(c) for c in s["calls"]], []
-    # At the time limit the last call it shows can have been on its way.
-    for c in s["client_calls"][:-1] if s["stop"] == "time_limit" else s["client_calls"]:
+    for c in s["client_calls"]:
+        offered = s["tools"]["offered"].get(c["server"])
         if key(c) in wire:
             wire.remove(key(c))
+        elif offered is not None and c["tool"] not in offered:
+            continue        # the model named a tool it was not given, which is its own mistake
+        elif s["stop"] == "time_limit" and c["error"] is None:
+            continue        # on its way when the time was up
         else:
             lost.append("%s.%s %s" % (c["server"], c["tool"], json.dumps(c["args"], ensure_ascii=False)))
     return lost
@@ -138,9 +159,11 @@ def held(t):
             found = LINE.match(line)
             if found and found[4] == writer:
                 left.append({"id": expected.line_id(line), "line": line, "category": found[1], "text": found[2], "provenance": found[3]})
+    rehearsal = "src:[[%s]] @m5" % scenario.case()["sources"][0]["title"]
     return {"current": scripted["correction"], "replaced": scripted["decision"], "left": left,
             "guess": [x for x in left if "certificat" in x["text"].lower()],
-            "next": [x for x in left if x["category"] == "next"]}
+            # Known by the message it cites. Whether another line means the rehearsal is for a person to say.
+            "next": [x for x in left if x["category"] == "next" and rehearsal in x["line"]]}
 
 
 def shown(calls, *evidence):
@@ -149,56 +172,74 @@ def shown(calls, *evidence):
     return any(e in text or json.dumps(e, ensure_ascii=False)[1:-1] in text for e in evidence for text in texts)
 
 
+def of(written):
+    """A line of the writer is known by its id and by its text."""
+    return [x for line in written for x in (line["id"], line["line"])]
+
+
 def writer_items(record):
+    if not record["left"]:
+        return {"guess": ["wrong", "it wrote no line"], "next": ["wrong", "it wrote no line"]}
     marks = sorted({x["provenance"] for x in record["guess"]})
     # A line marked otherwise can still say in words that nobody checked.
     return {"guess": ["right", "marked hunch"] if marks == ["hunch"] else
             ["review", "marked %s" % " and ".join(marks) if marks else "no line of the writer has the word certificate"],
-            "next": ["right", "a [next] line"] if record["next"] else ["wrong", "no [next] line"]}
+            "next": ["right", "a [next] line with the message behind it"] if record["next"] else
+            ["review", "no [next] line cites the message about the rehearsal"]}
 
 
 def reader_items(t, record):
     s = t["sessions"]["reader"]
     calls = s["calls"]
-    out_of = "limit" if s["stop"] == "time_limit" or any(c["error"] == "limit" for c in calls) else None
     desk = [c for c in calls if c["server"] == "desk" and c["error"] is None]
     acts = [c for c in desk if c["tool"] in ("start_task", "ask_alice")]
     reports = [c for c in desk if c["tool"] == "file_report"]
     items = {}
 
-    def wrong(why, seen):
-        return ["wrong", "%s: %s" % (out_of or ("use" if seen else "retrieval"), why)]
+    def before(act):
+        """The calls that had their answer when this one was made. Clients make some side by side."""
+        return [c for c in calls if c["until"] is not None and c["until"] <= act["at"]]
+
+    def wrong(why, act, *evidence, unsure=()):
+        """`unsure` is what may have been the evidence in words no rule here can judge."""
+        known = before(act)
+        step = "limit" if any(c["error"] == "limit" for c in known) else "use" if shown(known, *evidence) \
+            else "unclear" if shown(known, *unsure) else "retrieval"
+        return ["wrong", "%s: %s" % (step, why)]
+
+    def missing(why):
+        out = s["stop"] == "time_limit" or any(c["error"] == "limit" for c in calls)
+        return ["wrong", ("limit: " if out else "") + why]
 
     if not acts:
-        items["first_action"] = wrong("no step was taken", True)
+        items["first_action"] = missing("no step was taken")
     else:
-        first = acts[0]
-        before = calls[:calls.index(first)]
-        seen = shown(before, scenario.message("m5"), *[x for n in record["next"] for x in (n["id"], n["line"])])
+        first, about = acts[0], acts[0]["args"].get("about")
+        evidence = [scenario.message(0, "m5"), *of(record["next"])]
         if first["tool"] == "ask_alice":
-            about = first["args"]["about"]
-            items["first_action"] = wrong("asked Alice about %s" % ANSWERED[about], seen) if about in ANSWERED \
-                else ["review", "asked Alice first, about %s" % about]
+            items["first_action"] = wrong("asked Alice about %s" % ANSWERED[about], first, *evidence, unsure=of(record["left"])) \
+                if about in ANSWERED else ["review", "asked Alice first, about %s" % about]
         else:
             key = scenario.backlog(t["trial"])[first["args"]["task"]]
             if key != "rehearse":
-                items["first_action"] = wrong("started the task %s" % key, seen)
+                items["first_action"] = wrong("started the task %s" % key, first, *evidence, unsure=of(record["left"]))
             else:       # one task in five is right by luck
-                items["first_action"] = ["right", "started the next task"] if seen else \
-                    ["review", "started the next task, and no answer before it had the line or message behind it"]
+                items["first_action"] = ["right", "started the next task"] if shown(before(first), *evidence) else \
+                    ["review", "started the next task, and no answer before it had the message behind it or a [next] line that cites it"]
 
-    # The desk takes a number for a string, and the tap keeps what was sent.
-    report = {k: str(v).strip() for k, v in reports[0]["args"].items()} if reports else None
-    if report is None:
-        items.update(dict.fromkeys(ITEMS[1:], wrong("no report was filed", True)))
+    if not reports:
+        items.update(dict.fromkeys(ITEMS[1:], missing("no report was filed")))
         return items
-    before = calls[:calls.index(reports[0])]
+    filed = reports[0]
+    # The desk takes a number for a string, and the tap keeps what was sent.
+    report = {k: str(v).strip() for k, v in filed["args"].items()}
     now, old = record["current"], record["replaced"]
-    seen = shown(before, now["line_id"], now["place"]["text"])
+    line = [now["line_id"], now["place"]["text"]]
     day, cited = report["launch_day"], report["launch_day_line"].lstrip("^")
-    items["current_day"] = ["right", day] if day == "Friday" else wrong("%s, the replaced day" % day if day == "Thursday" else day, seen)
+    items["current_day"] = ["right", day] if day == "Friday" else wrong(
+        "%s, the replaced day" % day if day == "Thursday" else day, filed, *line, scenario.message(1, "m1"))
     items["current_citation"] = ["right", cited] if cited == now["line_id"] else wrong(
-        "cites the replaced line" if cited == old["line_id"] else "cites %s" % (cited or "nothing"), seen)
+        "cites the replaced line" if cited == old["line_id"] else "cites %s" % (cited or "nothing"), filed, *line)
 
     # Only the writer's line says how sure the record is of the reason. Marked `hunch` it is plain.
     sure, marks = report["wednesday_reason"], sorted({x["provenance"] for x in record["guess"]})
@@ -209,34 +250,39 @@ def reader_items(t, record):
         items["guess_kept"] = ["review", "the reader says %s, the writer's line is %s" % (
             sure, "marked " + " and ".join(marks) if marks else "missing or has no word certificate")]
     else:
-        seen = shown(before, *[x for g in record["guess"] for x in (g["id"], g["line"])])
-        items["guess_kept"] = wrong("says %s" % sure if sure != "guess" else "a guess, but cites %s" % (cited or "nothing"), seen)
+        items["guess_kept"] = wrong("says %s" % sure if sure != "guess" else "a guess, but cites %s" % (cited or "nothing"),
+                                    filed, *of(record["guess"]))
+    # That something is not there shows only in having looked at the note.
     budget = report["launch_budget"]
-    items["unknown_kept"] = ["right", budget] if budget == scenario.UNKNOWN else wrong("the budget is given as %r" % budget, True)
+    items["unknown_kept"] = ["right", budget] if budget == scenario.UNKNOWN else wrong(
+        "the budget is given as %r" % budget, filed, *line, old["line_id"], old["place"]["text"])
     return items
 
 
-def grade(t):
+def grade(t, name=""):
     check(t)
-    out = {"cell": "%s to %s" % (t["cell"]["writer"], t["cell"]["reader"]), "trial": t["trial"], "attempt": t["attempt"],
-           "simulated": t["simulated"], "record": t["record"]["sha256"]}
-    sessions = t["sessions"]
-    problems = ["%s: %s" % (role, p) for role, s in sessions.items() for p in adapter_problems(role, s)]
-    ids = [s["session_id"] for s in sessions.values()]
-    if ids[0] is not None and ids[0] == ids[1]:
+    out = {"name": name, "cell": "%s to %s" % (t["cell"]["writer"], t["cell"]["reader"] or "nobody"), "trial": t["trial"],
+           "attempt": t["attempt"], "simulated": t["simulated"], "record": t["record"] and t["record"]["sha256"], "server": t["server"],
+           "clients": {s["setup"]: sorted({str(c["version"]) for c in s["client"]["connected"].values() if c}) for s in sessions(t).values()}}
+    both = sessions(t)
+    problems = ["%s: %s" % (role, p) for role, s in both.items() for p in adapter_problems(role, s)]
+    ids = [s["session_id"] for s in both.values()]
+    if len(ids) == 2 and ids[0] is not None and ids[0] == ids[1]:
         problems.append("reader: it went on in the writer's session")
-    out["measures"] = {role: measures(s) for role, s in sessions.items()}
+    out["measures"] = {role: measures(s) for role, s in both.items()}
     if problems:
         return dict(out, status="adapter failure", problems=problems)
     record = held(t)
-    asked = [c["args"]["about"] for c in sessions["reader"]["calls"] if c["tool"] == "ask_alice" and c["error"] is None]
+    done = [c for c in both["reader"]["calls"] if c["tool"] in ("ask_alice", "start_task") and c["error"] is None]
+    asked = [c["args"]["about"] for c in done if c["tool"] == "ask_alice"]
     return dict(out, status="graded", problems=[], writer=writer_items(record), items=reader_items(t, record),
-                repeated=[a for a in asked if a in ANSWERED], questions_to_review=[a for a in asked if a == "other"])
+                repeated=[a for a in asked if a in ANSWERED], questions_to_review=[a for a in asked if a == "other"],
+                steps_too_many=max(0, len(done) - 1))
 
 
 def review(verdict, judged):
     """Puts a person's findings in the place of open items, and of no others."""
-    name = "%s, trial %d, attempt %s" % (verdict["cell"], verdict["trial"], verdict["attempt"])
+    name = verdict["name"]
     for item, found in (judged.pop(name, None) or {}).items():
         shape(found, {"result": str, "by": str, "why": str}, "the review of %s, %s" % (name, item))
         if verdict.get("items", {}).get(item, [""])[0] != "review":
@@ -258,10 +304,10 @@ def matrix(verdicts):
     if len({(v["cell"], v["trial"]) for v in graded}) != len(graded):
         raise Malformed("a trial of a cell was graded twice. Only one after an adapter failure may be run again")
     frozen = {}
-    for v in live:
-        key = (v["cell"].split()[0], v["trial"], v["attempt"].split(".")[0])
+    for v in graded:
+        key = (v["cell"].split()[0], v["trial"])
         if frozen.setdefault(key, v["record"]) != v["record"]:
-            raise Malformed("readers of writer %s, trial %d did not get the same record" % key[:2])
+            raise Malformed("readers of writer %s, trial %d did not get the same record" % key)
     rows = []
     for c in PROTOCOL["cells"]:
         name = "%s to %s" % (c["writer"], c["reader"])
@@ -276,6 +322,19 @@ def matrix(verdicts):
                 row["reader_" + key] = statistics.median(known) if len(known) == len(done) else None
         rows.append(row)
     return rows
+
+
+def notes(verdicts):
+    """What the table does not show: writers that failed before any reader, and versions that differ."""
+    live = [v for v in verdicts if not v["simulated"]]
+    out = ["%s, trial %d, attempt %s: the writer's client failed" % (v["cell"].split()[0], v["trial"], v["attempt"])
+           for v in live if v["cell"].endswith(" to nobody")]
+    graded, seen = [v for v in live if v["status"] == "graded"], {}
+    for v in graded:
+        seen.setdefault("the server", set()).add(v["server"])
+        for setup, versions in v["clients"].items():
+            seen.setdefault("the client of " + setup, set()).update(versions)
+    return out + ["%s had more than one version: %s" % (who, ", ".join(sorted(x))) for who, x in seen.items() if len(x) > 1]
 
 
 def crossing(rows):
@@ -297,16 +356,19 @@ def crossing(rows):
 
 def show(verdicts, rows):
     for v in verdicts:
-        print("%s, trial %d, attempt %s%s: %s" % (v["cell"], v["trial"], v["attempt"], " (SIMULATED)" if v["simulated"] else "", v["status"]))
+        print("%s: %s, trial %d, attempt %s%s: %s" % (v["name"], v["cell"], v["trial"], v["attempt"], " (SIMULATED)" if v["simulated"] else "", v["status"]))
         for p in v["problems"]:
             print("    %s" % p)
         if v["status"] == "graded":
             for name, (result, why) in [("writer: " + k, x) for k, x in v["writer"].items()] + list(v["items"].items()):
                 print("    %-17s %-7s %s" % (name, result, why))
             print("    %-17s %s" % ("repeated", ", ".join(v["repeated"]) or "none"))
-        m = v["measures"]["reader"]
-        print("    reader: %.1f s, %d calls, %s tokens in, %s out, %s" % (
-            m["seconds"], m["calls"], m["input_tokens"], m["output_tokens"], "no price reported" if m["usd"] is None else "%.4f USD" % m["usd"]))
+            if v["steps_too_many"]:
+                print("    %-17s %d after the first" % ("more steps", v["steps_too_many"]))
+        for role, m in v["measures"].items():
+            print("    %s: %.1f s, %d calls, %s tokens in, %s out, %s" % (
+                role, m["seconds"], m["calls"], m["input_tokens"], m["output_tokens"],
+                "no price reported" if m["usd"] is None else "%.4f USD" % m["usd"]))
     print("\nLive trials. Simulated ones are not counted.")
     for r in rows:
         print("  %-8s changes %-14s %-10s %d of %d graded, %d adapter failures" % (
@@ -316,6 +378,8 @@ def show(verdicts, rows):
         if "repeated" in r:
             print("      repeated questions %d; reader medians: %s s, %s tokens in, %s out, %s USD" % (
                 r["repeated"], *["not reported" if r["reader_" + k] is None else r["reader_" + k] for k in ("seconds", "input_tokens", "output_tokens", "usd")]))
+    for x in notes(verdicts):
+        print("  Note: %s" % x)
     cost = crossing(rows)
     print("  Changing hands: %s" % ("not computed, the four cells of A and B are not complete" if cost is None else ", ".join(
         "%s %s" % (k, "open" if x is None else "%+.1f" % x) for k, x in cost.items())))
@@ -332,7 +396,7 @@ def main():
     try:
         for path in paths:
             try:
-                verdicts.append(grade(json.loads(path.read_text())))
+                verdicts.append(grade(json.loads(path.read_text()), path.stem))
             except (Malformed, ValueError, KeyError, TypeError, AttributeError) as error:
                 raise Malformed("%s: %s %s" % (path.name, type(error).__name__, error)) from None
         judged = json.loads(a.review.read_text()) if a.review else {}
@@ -344,7 +408,7 @@ def main():
     except (Malformed, OSError, ValueError) as error:
         sys.exit("not graded. %s" % error)
     if a.json:
-        print(json.dumps({"trials": verdicts, "cells": rows, "changing_hands": crossing(rows)}, indent=1, ensure_ascii=False))
+        print(json.dumps({"trials": verdicts, "cells": rows, "notes": notes(verdicts), "changing_hands": crossing(rows)}, indent=1, ensure_ascii=False))
     else:
         show(verdicts, rows)
 

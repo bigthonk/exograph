@@ -121,7 +121,7 @@ def start(folder, executable=None, seconds=None, extra=()):
             late = True
         finally:
             took = time.monotonic() - clock
-            # The servers are in its group, and what it left running must not write on.
+            # What it left running must not go on. A server in a group of its own ends when its input closes.
             try:
                 os.killpg(child.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -131,11 +131,20 @@ def start(folder, executable=None, seconds=None, extra=()):
                                "exit": child.returncode, "late": late})
 
 
+def failed(folder):
+    """Why the writer's session is not the one of the protocol."""
+    import grade    # which imports this module
+    return grade.adapter_problems("writer", told(folder / "writer"))
+
+
 def freeze(folder):
     """Alice's correction on top of what the writer left. Nothing is added after this."""
     info, case = load(folder / "trial.json"), scenario.case()
     if not (folder / "writer" / "ran.json").exists():
         raise SystemExit("the writer has not run")
+    if failed(folder):
+        raise SystemExit("the writer's client failed, so no reader can go on from here:\n  %s\nKeep it with `collect`, "
+                         "and begin again in a new folder with --attempt %d" % ("\n  ".join(failed(folder)), info["attempt"] + 1))
     shutil.copytree(folder / "writer" / "root", folder / "frozen.part", symlinks=True)
     root = str(folder / "frozen.part")
     # The line she replaces is found by its text, as the handoff evaluation does.
@@ -199,12 +208,12 @@ def wire(path):
             out["offered"] = sorted(event["tools"])
         elif event["kind"] == "asked":
             call = {"server": event["server"], "tool": event["tool"], "args": event["args"], "text": None,
-                    "error": "unanswered", "at": event["at"], "seconds": None}
+                    "error": "unanswered", "at": event["at"], "until": None}
             calls[event["run"], event["id"]] = call
             out["calls"].append(call)
         elif event["kind"] == "answered":
             call = calls[event["run"], event["id"]]
-            call.update(text=event["text"], error=event["error"], seconds=round(event["at"] - call["at"], 3))
+            call.update(text=event["text"], error=event["error"], until=event["at"])
     return out
 
 
@@ -217,7 +226,7 @@ def told(folder):
     calls = sorted((c for w in seen.values() for c in w["calls"]), key=lambda c: c["at"])
     zero = calls[0]["at"] if calls else 0
     for c in calls:
-        c["at"] = round(c["at"] - zero, 3)
+        c.update({k: None if c[k] is None else round(c[k] - zero, 3) for k in ("at", "until")})
     own = said["own_tools"]
     if own is None and (folder / "own-tools.json").exists():
         own = load(folder / "own-tools.json")
@@ -248,6 +257,20 @@ def collect(folder, out, simulated=False):
     if info["protocol_sha256"] != scenario.protocol_digest():
         raise SystemExit("protocol.json changed since this trial was set up")
     frozen = folder / "frozen"
+
+    def keep(setup, attempt, record, reader):
+        name = "%s-%s-%d-%s.json" % (info["writer"], setup or "none", info["trial"], attempt)
+        whole = {"format": scenario.FORMAT, "simulated": simulated, "cell": {"writer": info["writer"], "reader": setup},
+                 "trial": info["trial"], "attempt": attempt, "protocol_sha256": info["protocol_sha256"],
+                 "scenario": PROTOCOL["scenario"], "server": info["server"], "record": record,
+                 "sessions": {"writer": told(folder / "writer"), "reader": reader}}
+        whole = public(whole, folder)
+        out.mkdir(parents=True, exist_ok=True)
+        save(out / name, whole)
+        written.append(out / name)
+
+    if not frozen.exists() and (folder / "writer" / "ran.json").exists() and failed(folder):
+        keep(None, "%d.0" % info["attempt"], None, None)
     for place in sorted(folder.glob("reader-*")) if frozen.exists() else []:
         if not (place / "ran.json").exists():
             continue
@@ -255,16 +278,7 @@ def collect(folder, out, simulated=False):
         # The tap refuses the writing tool, so the reader's copy must still be the frozen record.
         if record_digest(place / "root") != record_digest(frozen):
             raise SystemExit("%s: the record changed under the reader" % place.name)
-        attempt = "%d.%s" % (info["attempt"], n)
-        out.mkdir(parents=True, exist_ok=True)
-        path = out / ("%s-%s-%d-%s.json" % (info["writer"], setup, info["trial"], attempt))
-        whole = {"format": scenario.FORMAT, "simulated": simulated, "cell": {"writer": info["writer"], "reader": setup},
-                 "trial": info["trial"], "attempt": attempt, "protocol_sha256": info["protocol_sha256"],
-                 "scenario": PROTOCOL["scenario"], "server": info["server"],
-                 "record": {"sha256": record_digest(frozen), "files": files(frozen)},
-                 "sessions": {"writer": told(folder / "writer"), "reader": told(place)}}
-        save(path, public(whole, folder))
-        written.append(path)
+        keep(setup, "%d.%s" % (info["attempt"], n), {"sha256": record_digest(frozen), "files": files(frozen)}, told(place))
     return written
 
 

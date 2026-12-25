@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -183,7 +184,7 @@ def run_trace(name, binary, work, out, number=1):
         trial.start(folder / step, executable=str(executable), extra=("SIMULATED_PLAY",))
     [path] = trial.collect(folder, work / "collected", simulated=True)
     out.mkdir(parents=True, exist_ok=True)
-    return path.rename(out / (name + ".json"))
+    return Path(shutil.move(path, out / (name + ".json")))
 
 
 def main():

@@ -9,6 +9,8 @@ PROBE = ["debug", "prompt-input", "probe"]  # connects the servers and prints th
 # The ways Codex reaches a server's tools and passes the time. They touch no file and no record.
 PLUMBING = {"exec", "wait", "tool_search", "sleep", "clock__curr_time", "send_message_to_user_async",
             "list_mcp_resources", "list_mcp_resource_templates"}
+# Its own tools for a server's resources are shown as calls to the server, or to one named `codex`.
+RESOURCES = ("_mcp_resources", "_mcp_resource_templates", "_mcp_resource")
 SETTINGS = """model = %s
 model_reasoning_effort = %s
 approval_policy = "never"
@@ -83,8 +85,8 @@ def read(events):
         # An `error` event can be a lost connection that is tried again, so by itself it ends nothing.
     for item in items.values():
         kind = item.get("type")
-        if kind == "mcp_tool_call":
-            failed = item.get("status") == "failed" or bool(item.get("error"))
+        if kind == "mcp_tool_call" and not item["tool"].endswith(RESOURCES):
+            failed = None if item.get("status") == "in_progress" else item.get("status") == "failed" or bool(item.get("error"))
             out["calls"].append({"server": item["server"], "tool": item["tool"], "args": item.get("arguments") or {}, "error": failed})
         elif kind == "agent_message":
             out["answer"] = item["text"]

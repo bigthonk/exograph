@@ -5,6 +5,8 @@ EXECUTABLE = "claude"
 WIRE_NAME = "claude-code"       # how it names itself to an MCP server
 KEYS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 PROBE = None                    # it names its tools when a session starts, not before
+# The ways it reaches a server's tools. They touch no file and no record.
+PLUMBING = {"ToolSearch", "ListMcpResourcesTool"}
 # One client has this guard and the other has none. Reaching it spoils the trial.
 MAX_USD = "2"
 
@@ -45,9 +47,10 @@ def read(events):
                     continue
                 if part["name"].startswith("mcp__"):
                     server, tool = part["name"].split("__", 2)[1:]
-                    calls[part["id"]] = {"server": server, "tool": tool, "args": part.get("input") or {}, "error": False}
+                    calls[part["id"]] = {"server": server, "tool": tool, "args": part.get("input") or {}, "error": None}
                     out["calls"].append(calls[part["id"]])
-                else:
+                # A tool it was not given is a mistake of the model, and the client refuses it.
+                elif part["name"] not in PLUMBING and (out["own_tools"] is None or part["name"] in out["own_tools"]):
                     out["own_calls"].append(part["name"])
         elif kind == "user" and isinstance(event["message"].get("content"), list):
             for part in event["message"]["content"]:

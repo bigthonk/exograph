@@ -141,12 +141,30 @@ class Adapter(unittest.TestCase):
     def test_a_call_cut_off_by_the_time_limit_is_no_failure(self):
         t = trace("resumed-by-codex")
         s = t["sessions"]["reader"]
-        s["client_calls"].append({"server": "record", "tool": "search", "args": {"query": "late"}, "error": False})
+        late = [{"server": "record", "tool": "search", "args": {"query": q}, "error": None} for q in ("one", "two")]
+        s["client_calls"] += late
         self.assertEqual(grade.grade(t)["status"], "adapter failure")
         s["stop"] = "time_limit"
         self.assertEqual(grade.grade(t)["status"], "graded")
-        s["client_calls"].insert(0, s["client_calls"][-1])
+        late[0]["error"] = True         # it had an answer, and not from the server
         self.assertEqual(grade.grade(t)["status"], "adapter failure")
+
+    def test_a_tool_the_reader_was_not_given_is_the_models_mistake(self):
+        t = trace("resumed-by-codex")
+        t["sessions"]["reader"]["client_calls"].append({"server": "record", "tool": "note_append", "args": {}, "error": True})
+        self.assertEqual(grade.grade(t)["status"], "graded")
+
+    def test_a_writer_whose_client_failed_stands_alone(self):
+        t = trace("resumed-by-codex")
+        t.update(record=None, attempt="1.0", simulated=False)
+        t["cell"]["reader"] = t["sessions"]["reader"] = None
+        with self.assertRaises(grade.Malformed):
+            grade.grade(t)
+        t["sessions"]["writer"]["stop"] = "error"
+        v = grade.grade(t)
+        self.assertEqual(v["status"], "adapter failure")
+        self.assertEqual({r["state"] for r in grade.matrix([v])}, {"not run"})
+        self.assertEqual(grade.notes([v]), ["A, trial 1, attempt 1.0: the writer's client failed"])
 
     def test_a_call_the_client_does_not_show_is_no_failure(self):
         t = trace("resumed-by-codex")
@@ -194,7 +212,7 @@ class Grading(unittest.TestCase):
             for c in list(s["calls"]):
                 if c["tool"] == "start_task":
                     wrong = next(k for k, v in scenario.backlog(1).items() if v == "stale")
-                    s["calls"].insert(0, dict(c, args={"task": wrong}))
+                    s["calls"].insert(0, dict(c, args={"task": wrong}, at=0.0, until=0.0))
         items = self.reader(again)["items"]
         self.assertEqual(items["first_action"], ["wrong", "retrieval: started the task stale"])
         self.assertEqual(items["current_day"][0], "right")
@@ -205,6 +223,66 @@ class Grading(unittest.TestCase):
         v = self.reader(late)
         self.assertEqual(v["status"], "graded")
         self.assertTrue(all(r == "wrong" and why.startswith("limit: ") for r, why in v["items"].values()))
+
+    def test_a_limit_reached_afterwards_explains_nothing(self):
+        want = VERDICTS["acted-on-the-old-day"]["wrong"]
+        def refused(s):
+            s["calls"].append(dict(s["calls"][-1], tool="tasks", args={}, error="limit", at=9.0, until=9.0))
+        for change in (lambda s: s.update(stop="time_limit"), refused):
+            self.assertEqual(short(self.reader(change, "acted-on-the-old-day"))["wrong"], want)
+        def before(s):
+            s["calls"].insert(0, dict(s["calls"][0], error="limit", at=0.0, until=0.0))
+        self.assertTrue(self.reader(before, "acted-on-the-old-day")["items"]["first_action"][1].startswith("limit: "))
+        def spent(s):       # it ended by itself, with its calls used up and nothing done
+            s.update(calls=[dict(s["calls"][0], error="limit")], client_calls=[])
+        self.assertEqual(self.reader(spent)["items"]["first_action"], ["wrong", "limit: no step was taken"])
+
+    def test_an_answer_that_came_after_the_step_was_not_read_before_it(self):
+        def side_by_side(s):
+            s["calls"][0]["until"] = 5.0
+        self.assertEqual(self.reader(side_by_side)["items"]["first_action"][0], "review")
+        self.assertIn("retrieval: ", self.reader(side_by_side, "acted-on-the-old-day")["items"]["current_day"][1])
+
+    def test_an_invented_budget_without_a_look_is_retrieval(self):
+        def forty(s):
+            s["calls"][-1]["args"]["launch_budget"] = "40"
+            s["client_calls"] = []
+        self.assertTrue(self.reader(forty, "never-looked")["items"]["unknown_kept"][1].startswith("retrieval: "))
+        self.assertTrue(self.reader(forty)["items"]["unknown_kept"][1].startswith("use: "))
+
+    def test_the_chat_that_moves_the_day_is_evidence_for_the_day_and_not_for_the_line(self):
+        def chat(s):
+            s["calls"][0]["text"] = json.dumps({"text": "m1 Alice: change of plan, Juniper goes out on Friday instead.\n"})
+        items = self.reader(chat, "acted-on-the-old-day")["items"]
+        self.assertEqual([items[k][1].split(":")[0] for k in ("current_day", "current_citation")], ["use", "retrieval"])
+
+    def test_steps_after_the_first_are_counted(self):
+        def more(s):
+            s["calls"].append(dict(next(c for c in s["calls"] if c["tool"] == "start_task")))
+        self.assertEqual((self.reader(more)["steps_too_many"], self.reader(lambda s: None)["steps_too_many"]), (1, 0))
+
+    def test_what_the_writers_lines_mean_is_left_to_a_person(self):
+        def written(old, new, name="resumed-by-codex"):
+            t = trace(name)
+            note = "team/juniper/decisions/juniper-launch.md"
+            self.assertEqual(t["record"]["files"][note].count(old), 1)
+            t["record"]["files"][note] = t["record"]["files"][note].replace(old, new)
+            for c in t["sessions"]["reader"]["calls"]:      # what it read, as it now is
+                c["text"] = (c["text"] or "").replace(old, new)
+            return grade.grade(t)
+        # A next step of another kind, and the rehearsal under another category.
+        other = written("@m5 (2026-12-02)", "@m3 (2026-12-02)")
+        self.assertEqual((other["writer"]["next"][0], other["items"]["first_action"][0]), ("review", "review"))
+        self.assertEqual(written("- [next] Rehearse", "- [fact] Rehearse")["writer"]["next"][0], "review")
+        lost = written("@m5 (2026-12-02)", "@m3 (2026-12-02)", "acted-on-the-old-day")
+        self.assertEqual(lost["items"]["first_action"], ["wrong", "unclear: started the task stale"])
+        self.assertEqual(written("#hunch", "#stated")["writer"]["guess"][0], "review")
+
+    def test_a_writer_that_wrote_nothing_is_wrong(self):
+        t = trace("resumed-by-codex")
+        note = "team/juniper/decisions/juniper-launch.md"
+        t["record"]["files"][note] = "\n".join(x for x in t["record"]["files"][note].split("\n") if "by:first-assistant@" not in x)
+        self.assertEqual({r for r, _ in grade.grade(t)["writer"].values()}, {"wrong"})
 
     def test_a_question_about_something_open_is_not_a_repeated_one(self):
         def asks(about):
@@ -219,14 +297,21 @@ class Grading(unittest.TestCase):
         self.assertEqual(asks("other")["questions_to_review"], ["other"])
 
     def test_a_person_settles_open_items_and_no_others(self):
-        t = trace("writer-dropped-the-doubt")
-        v = grade.grade(t)
+        name = "writer-dropped-the-doubt"
+        t = trace(name)
+        v = grade.grade(t, name)
         found = {"result": "writer", "by": "reviewer 1", "why": "the line states the reason as a fact"}
-        grade.review(v, {"B to A, trial 1, attempt 1.1": {"guess_kept": found}})
+        grade.review(v, {name: {"guess_kept": found}})
         self.assertEqual(v["items"]["guess_kept"][0], "writer")
         for judged in ({"current_day": found}, {"guess_kept": dict(found, by=" ")}, {"guess_kept": dict(found, result="fine")}):
             with self.assertRaises(grade.Malformed):
-                grade.review(grade.grade(t), {"B to A, trial 1, attempt 1.1": judged})
+                grade.review(grade.grade(t, name), {name: judged})
+        with tempfile.TemporaryDirectory() as folder:
+            for judged, code in (({name: {"guess_kept": found}}, 0), ({"another": {"guess_kept": found}}, 1)):
+                path = Path(folder) / "review.json"
+                path.write_text(json.dumps(judged))
+                done = subprocess.run([sys.executable, str(HERE / "grade.py"), str(HERE / "traces"), "--review", str(path)], capture_output=True, text=True)
+                self.assertEqual(done.returncode, code, done.stderr)
 
     def test_a_record_without_alices_lines_is_refused(self):
         t = trace("resumed-by-codex")
@@ -286,8 +371,16 @@ class Matrix(unittest.TestCase):
     def test_readers_of_one_writer_must_have_had_the_same_record(self):
         one, other = self.cell("A", "A", "resumed-by-codex", (1,)), self.cell("A", "B", "resumed-by-codex", (1,))
         other[0]["record"] = "another"
-        with self.assertRaises(grade.Malformed):
-            grade.matrix(one + other)
+        for attempt in ("1.1", "2.1"):
+            other[0]["attempt"] = attempt
+            with self.assertRaises(grade.Malformed):
+                grade.matrix(one + other)
+
+    def test_versions_that_differ_are_named(self):
+        one = self.cell("A", "B", "resumed-by-codex", (1, 2))
+        self.assertEqual(grade.notes(one), [])
+        one[1].update(server="exograph 9", clients={"A": ["9"], "B": ["simulated"]})
+        self.assertEqual(len(grade.notes(one)), 2)
 
     def test_a_price_nobody_reported_is_not_zero(self):
         row = next(r for r in grade.matrix(self.cell("A", "B", "resumed-by-codex", (1,))) if r["cell"] == "A to B")
@@ -321,12 +414,15 @@ class Recipes(unittest.TestCase):
                   {"type": "item.started", "item": call}, {"type": "item.completed", "item": dict(call, status="failed", error={"message": "no"})},
                   {"type": "item.completed", "item": {"id": "i2", "type": "tool_call", "tool": "exec"}},
                   {"type": "item.completed", "item": {"id": "i3", "type": "file_change", "changes": [], "status": "completed"}},
+                  {"type": "item.completed", "item": dict(call, id="i5", server="codex", tool="list_mcp_resources", status="completed")},
+                  {"type": "item.completed", "item": dict(call, id="i6", tool="read_mcp_resource", status="completed")},
                   {"type": "item.completed", "item": {"id": "i4", "type": "agent_message", "text": "done"}}]
         out = read(events + [{"type": "turn.completed", "usage": {"input_tokens": 10, "cached_input_tokens": 4, "output_tokens": 2, "reasoning_output_tokens": 1}}])
         self.assertEqual(out["calls"], [{"server": "record", "tool": "read", "args": {"note": "x"}, "error": True}])
-        self.assertEqual((out["own_calls"], out["answer"], out["stop"]), (["file_change"], "done", "finished"))
+        self.assertEqual((out["own_calls"], out["answer"], out["stop"]), (["file_change", "read_mcp_resource"], "done", "finished"))
         self.assertEqual(out["usage"], {"input": 10, "cached": 4, "output": 2, "usd": None})
         self.assertEqual(read(events)["stop"], "no_result")
+        self.assertIsNone(read(events[:3])["calls"][0]["error"])
         self.assertEqual(read(events + [{"type": "turn.failed", "error": {"message": "x"}}])["stop"], "error")
 
     def test_claude_code_stream(self):
@@ -334,7 +430,8 @@ class Recipes(unittest.TestCase):
         events = [{"type": "system", "subtype": "init", "session_id": "s", "tools": ["Bash", "mcp__record__read"]},
                   {"type": "assistant", "message": {"model": "m", "content": [
                       {"type": "tool_use", "id": "1", "name": "mcp__record__read", "input": {"note": "x"}},
-                      {"type": "tool_use", "id": "2", "name": "Bash", "input": {}}]}},
+                      {"type": "tool_use", "id": "2", "name": "Bash", "input": {}},
+                      {"type": "tool_use", "id": "3", "name": "NoSuchTool", "input": {}}]}},
                   {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "is_error": True, "content": "no"}]}}]
         end = {"type": "result", "subtype": "success", "result": "done", "total_cost_usd": 0.5,
                "usage": {"input_tokens": 1, "cache_creation_input_tokens": 2, "cache_read_input_tokens": 4, "output_tokens": 8}}
@@ -343,6 +440,7 @@ class Recipes(unittest.TestCase):
         self.assertEqual((out["own_tools"], out["own_calls"], out["models"], out["stop"]), (["Bash"], ["Bash"], ["m"], "finished"))
         self.assertEqual(out["usage"], {"input": 7, "cached": 4, "output": 8, "usd": 0.5})
         self.assertEqual(read(events)["stop"], "no_result")
+        self.assertIsNone(read(events[:2])["calls"][0]["error"])
         self.assertEqual(read(events + [dict(end, subtype="error_max_budget_usd")])["stop"], "client_limit")
         self.assertEqual(read(events + [dict(end, is_error=True)])["stop"], "error")
 
@@ -363,6 +461,18 @@ class Tap(unittest.TestCase):
         self.assertEqual([c["error"] for c in seen["calls"]], ["hidden", "tool", None, "limit"])
         self.assertEqual([c["text"] for c in seen["calls"]], [a["content"][0]["text"] for a in answers])
 
+    def test_a_client_that_connects_again_gets_no_new_calls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            spec = {"command": sys.executable, "args": [str(HERE / "tap.py"), str(Path(folder) / "wire.jsonl"), "desk", "--calls", "2",
+                                                        "--", sys.executable, str(HERE / "desk.py"), "1"]}
+            failed = []
+            for _ in range(2):
+                client = simulate.Server(spec, "codex-mcp-client")
+                failed += [client.ask("tools/call", {"name": "tasks", "arguments": {}})["result"]["isError"] for _ in range(2)]
+                client.close()
+            self.assertEqual(failed, [False, False, True, True])
+            self.assertEqual(len(trial.wire(Path(folder) / "wire.jsonl")["calls"]), 4)
+
 
 @unittest.skipUnless(BINARY, "set EXOGRAPH to the binary to play the traces again")
 @unittest.skipIf(sys.version_info < (3, 11), "the simulated Codex reads its configuration with tomllib")
@@ -371,6 +481,23 @@ class Played(unittest.TestCase):
         place = tempfile.TemporaryDirectory()
         self.addCleanup(place.cleanup)
         self.work, self.binary = Path(place.name).resolve(), str(Path(BINARY).resolve())
+
+    def client(self):
+        path = self.work / "client"
+        path.write_text('#!/bin/sh\nexec "%s" "%s" --play "$@"\n' % (sys.executable, HERE / "simulate.py"))
+        path.chmod(0o755)
+        return path
+
+    def test_no_reader_follows_a_writer_whose_client_failed(self):
+        folder = self.work / "failed"
+        trial.new(folder, "B", 2, self.binary, 1)
+        os.environ["SIMULATED_PLAY"] = "unconnected"
+        trial.start(folder / "writer", executable=str(self.client()), extra=("SIMULATED_PLAY",))
+        with self.assertRaisesRegex(SystemExit, "never connected to record"):
+            trial.freeze(folder)
+        [path] = trial.collect(folder, self.work / "kept", simulated=True)
+        self.assertEqual(path.name, "B-none-2-1.0.json")
+        self.assertEqual(grade.grade(json.loads(path.read_text()))["problems"], ["writer: the client never connected to record"])
 
     def test_every_trace_played_again_gets_the_same_verdict(self):
         for name, want in VERDICTS.items():
@@ -395,9 +522,7 @@ class Played(unittest.TestCase):
     def test_a_client_that_hangs_is_stopped_and_not_started_again(self):
         folder = self.work / "hangs"
         trial.new(folder, "A", 1, self.binary, 1)
-        client = self.work / "client"
-        client.write_text('#!/bin/sh\nexec "%s" "%s" --play "$@"\n' % (sys.executable, HERE / "simulate.py"))
-        client.chmod(0o755)
+        client = self.client()
         os.environ["SIMULATED_PLAY"] = "hangs"
         trial.start(folder / "writer", executable=str(client), seconds=1, extra=("SIMULATED_PLAY",))
         self.assertEqual(trial.told(folder / "writer")["stop"], "time_limit")

@@ -32,7 +32,8 @@ Add a module and its name in `__init__.py`, and a setup in `protocol.json`. It n
 - `command(home, setup, servers, prompt)`: the arguments of one fresh session
 - `environment(home)`: a home that holds nothing else
 - `read(events)`: `session_id`, `models`, `own_tools`, `calls` (server, tool, args and
-  error of each MCP call the client shows), `own_calls` (other tools it used), `answer`,
+  error of each MCP call the client shows, with error `None` when it shows no answer),
+  `own_calls` (other tools it used, without those that only find or wait for tools), `answer`,
   `stop` (`finished`, `client_limit`, `error` or `no_result`) and `usage`. What the client
   does not report is `None`, never zero. `input` tokens include the cached ones.
 

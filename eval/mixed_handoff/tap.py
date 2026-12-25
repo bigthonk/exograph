@@ -19,8 +19,11 @@ import time
 
 class Tap:
     def __init__(self, log, server, child, out, calls, hide):
-        self.log, self.server, self.child, self.out = open(log, "a", encoding="utf-8"), server, child, out
-        self.left, self.hide = calls, set(hide)
+        # A client that starts the server again goes on with what is left.
+        with open(log, "a+", encoding="utf-8") as before:
+            before.seek(0)
+            self.left = calls - sum(json.loads(line)["kind"] == "asked" for line in before)
+        self.log, self.server, self.child, self.out, self.hide = open(log, "a", encoding="utf-8"), server, child, out, set(hide)
         self.asked, self.client = {}, None
         self.lock = threading.Lock()
 
