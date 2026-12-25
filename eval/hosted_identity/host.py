@@ -85,8 +85,9 @@ class Host:
             raise AssertionError("a token among the arguments of a command")
         done = subprocess.run(argv, capture_output=True, text=True, env=self.env, timeout=120)
         if done.returncode != 0:
-            raise RuntimeError("exograph %s: exit %d: %s" % (
-                " ".join(words), done.returncode, client.redact(done.stderr.strip())[:300]))
+            # What a failed `issue` prints could be a secret that nobody here knows yet.
+            raise RuntimeError("exograph %s: exit %d%s" % (" ".join(words), done.returncode, "" if (
+                words[0] == "credential") else ": " + client.redact(done.stderr.strip())[:300]))
         what = "exograph " + " ".join(words)
         if words[-1] == "issue":
             client.look_beside(what, done.stdout, beside=done.stderr)

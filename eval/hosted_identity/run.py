@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -71,7 +72,7 @@ class Run:
         """Counts a check, and keeps what it found."""
         with self.lock:
             self.checks[name] = self.checks.get(name, 0) + 1
-            self.problems += ["%s: %s" % (name, p) for p in problems]
+            self.problems += [client.redact("%s: %s" % (name, p)) for p in problems]
 
     def expect(self, name, label, got, want):
         self.check(name, [] if got == want else ["%s: %r, not %r" % (label, got, want)])
@@ -92,8 +93,8 @@ class Run:
     def open(self, credential):
         return client.Session(self.host.address, credential.token).open()
 
-    def get(self, credential, path):
-        return client.request(self.host.address, "GET", path, credential.token)
+    def get(self, credential, path, about=""):
+        return client.request(self.host.address, "GET", path, credential.token, about=about)
 
 
 def must(session, tool, args):
@@ -242,6 +243,31 @@ def surfaces(run, caller, readable, session=None):
     yield api("/api/session", lambda b: set(b["vaults"]["read"]))
 
 
+def walked(run, caller):
+    """The same lists one entry at a time, to the end of their cursors: the label, the
+    entries and all the answers. After it the whole list in one answer."""
+    session, token = run.sessions[caller], run.credentials[caller].token
+    for name, key, args in (
+            ("search", "hits", {"query": fixture.SHARED_WORD, "scope": ["notes"]}),
+            ("links", "edges", {"repo": fixture.REPO, "path": fixture.CODE}),
+            ("/api/activity", "writes", None), ("/api/review", "items", None)):
+        def ask(limit, cursor):
+            more = dict({"limit": limit}, **({"cursor": cursor} if cursor else {}))
+            if args:
+                return must(session, name, dict(args, **more))
+            answer = client.request(run.host.address, "GET", name + "?" + urllib.parse.urlencode(more), token)
+            if answer.status != 200:
+                raise RuntimeError("%s for %s: %r" % (name, caller, answer))
+            return answer.json()
+
+        pages, whole = [ask(1, None)], ask(200, None)
+        while pages[-1]["more"]:
+            if len(pages) > len(whole[key]):
+                raise RuntimeError("%s for %s has no end" % (name, caller))
+            pages.append(ask(1, pages[-1]["cursor"]))
+        yield name, [entry for page in pages for entry in page[key]], json.dumps(pages), whole[key]
+
+
 def activity(run, caller, readable):
     """The live activity, with and without the caller's own calls through the UI."""
     whole = live(run, caller, readable, "own=1&")
@@ -282,6 +308,8 @@ def surface(run):
                 r'"(?:redacted|hidden|withheld)|"(?:more|truncated)": ?true', text)])
             if named is not None:
                 run.check("surface", judge.set_problems("%s for %s names" % (label, caller), named, want))
+        for label, entries, _, whole in walked(run, caller):
+            run.expect("surface", "%s for %s, page by page" % (label, caller), entries, whole)
         # Counts are answers too.
         notes = len(readable) + ("org" in readable)
         counted = must(run.sessions[caller], "status", {})["vault"]
@@ -292,8 +320,8 @@ def surface(run):
 
 
 def unchanged(run):
-    """A new note in each vault in turn. Whoever cannot read the vault gets, byte for
-    byte, the answers of before: no count, no page and no field says that it happened."""
+    """A new note in each vault in turn. Whoever cannot read the vault gets the answers
+    of before: no count, no page and no field says that it happened."""
     host = run.host
     anchor = "code://%s/%s#greet@%s" % (fixture.REPO, fixture.CODE, host.commit)
 
@@ -301,14 +329,13 @@ def unchanged(run):
         readable, token = fixture.readable(caller), run.credentials[caller].token
         code, few = {"repo": fixture.REPO, "path": fixture.CODE}, len(readable)
         answers = [(label, text) for label, text, _, _ in surfaces(run, caller, readable)]
-        # Pages with room for one, and for just what there was at first.
-        for limit in (1, few):
-            notes = {"query": fixture.SHARED_WORD, "scope": ["notes"], "limit": limit}
-            answers += [("%s, limit %d" % (tool, limit), json.dumps(must(run.sessions[caller], tool, args)))
-                        for tool, args in (("search", notes), ("links", dict(code, limit=limit)))]
-            answers += [("%s, limit %d" % (path, limit), client.request(
-                host.address, "GET", "%s?limit=%d" % (path, limit), token).body)
-                        for path in ("/api/activity", "/api/review")]
+        answers += [(name + ", page by page", text) for name, _, text, _ in walked(run, caller)]
+        # Pages with room for just what there was at first.
+        notes = {"query": fixture.SHARED_WORD, "scope": ["notes"], "limit": few}
+        answers += [(tool + ", full", json.dumps(must(run.sessions[caller], tool, args)))
+                    for tool, args in (("search", notes), ("links", dict(code, limit=few)))]
+        answers += [(path + ", full", client.request(host.address, "GET", "%s?limit=%d" % (path, few), token).body)
+                    for path in ("/api/activity", "/api/review")]
         return answers
 
     def all_told():
@@ -337,27 +364,31 @@ def unchanged(run):
 
 
 def owned(run, events):
-    """Alice may see that her assistant made calls as itself, and nothing of the places
-    in those calls that she cannot read. The assistant sees them whole."""
-    def calls(viewer, tool):
-        return [e for e in events[viewer] if e["chain"] == ["agent:assistant"] and e["tool"] == tool
+    """Alice may see the calls of her assistant, as itself too, and nothing of the places
+    in those calls that she cannot read. Each event is worked out from the whole one."""
+    alice, readable = {e["seq"]: e for e in events["alice"]}, fixture.readable("alice")
+    cuts = 0
+    for viewer in ("assistant", "assistant for alice", "relay for alice", "builder for alice"):
+        for whole in events[viewer]:
+            # Only `seed` searched one vault alone, for the word of its note.
+            alone = whole.get("args_summary") == VAULTS["agent/assistant"][0]
+            want = judge.cut(whole, readable, {"agent/assistant"} if alone else fixture.readable(viewer))
+            cuts += want != whole
+            # Alice's list is from before the others asked for theirs.
+            if whole["seq"] in alice:
+                run.expect("surface", "what Alice sees of a call by %s" % viewer, alice[whole["seq"]], want)
+    run.expect("surface", "calls that Alice sees cut", cuts > 3, True)
+    # And of `seed`, by hand. The oldest two reads and the oldest search for the word.
+    def calls(tool):
+        return [e for e in events["alice"][::-1] if e["chain"] == ["agent:assistant"] and e["tool"] == tool
                 and e.get("client") == " ".join(client.CLIENT)]
-    # The oldest two reads and the oldest search are those of `seed`.
-    whole, cut = calls("assistant", "read")[::-1][:2], calls("alice", "read")[::-1][:2]
-    run.expect("surface", "the reads, by seq", [e["seq"] for e in cut], [e["seq"] for e in whole])
-    run.expect("surface", "places of the assistant's reads as it sees them",
-               [e.get("subject", {}).get("vault") for e in whole], ["org", "team/review"])
-    run.expect("surface", "places of the assistant's reads as Alice sees them",
-               [e.get("subject", {}).get("vault") for e in cut], ["org", None])
-    run.expect("surface", "words of the assistant's reads as Alice sees them",
-               ["args_summary" in e for e in cut], [True, False])
-    whole = [e for e in calls("assistant", "search") if e.get("args_summary") == fixture.SHARED_WORD][-1]
-    cut, = [e for e in calls("alice", "search") if e["seq"] == whole["seq"]]
-    run.expect("surface", "the assistant's search as it sees it",
-               (whole["counts"], vaults_of(whole["touched"])), ({"hits": 3}, fixture.readable("assistant")))
+    run.expect("surface", "the assistant's reads as Alice sees them",
+               [(e.get("subject", {}).get("vault"), e["counts"], "args_summary" in e) for e in calls("read")[:2]],
+               [("org", {"lines": 12}, True), (None, {"lines": 0}, False)])
+    search = [e for e in calls("search") if "args_summary" not in e][0]
     run.expect("surface", "the assistant's search as Alice sees it",
-               (cut["counts"], "args_summary" in cut, vaults_of(cut["touched"])),
-               ({"hits": 2}, False, {"org", "agent/assistant"}))
+               (search["counts"], [(t["vault"], t["rank"]) for t in search["touched"]]),
+               ({"hits": 2}, [("agent/assistant", 1), ("org", 2)]))
 
 
 def indexed_code(run):
@@ -385,11 +416,17 @@ def leave_team(run):
     host, session, credential = run.host, run.sessions["reviewer"], run.credentials["reviewer"]
     word = VAULTS["team/review"][0]
     question = {"vault": "team/review", "note": fixture.path_of(word)}
-    stream = client.Stream(host.address, "/api/events?own=1", credential.token)
+    # The refused calls are told again in the activity, in the caller's own words.
+    asked = json.dumps(question)
+    left = fixture.readable("reviewer") - {"team/review"}
+    stream = client.Stream(host.address, "/api/events?own=1", credential.token, about=asked)
     try:
         run.expect("membership", "a read before", session.call("read", question)[0], True)
         agents = dict(fixture.AGENTS, reviewer=dict(fixture.AGENTS["reviewer"], teams=["platform"]))
+        if stream.wait(lambda event, data: event == "call", PATIENCE) is None:
+            raise RuntimeError("the live activity did not show the read")
         host.configure(agents=agents)
+        reach_now["reviewer"] = left
         # A session opened from now on has the new reach, and so has every /api route.
         fresh = run.open(credential)
         late = {"vault": "team/review", "title": "Late", "observations": [line("Too late")]}
@@ -404,25 +441,30 @@ def leave_team(run):
                 run.check("membership", [] if codes in (["not_found", "refused"], [None, None])
                           else ["%s: %s" % (label, codes)])
                 run.gap("open session", codes == ["not_found", "refused"])
-        left = fixture.readable("reviewer") - {"team/review"}
         for label, text, named, want in surfaces(run, "reviewer", left, fresh):
             run.check("membership", judge.words_problems(label, "reviewer", text, left))
             if named is not None:
                 run.check("membership", judge.set_problems("%s for the reviewer names" % label, named, want))
         # Its own earlier calls into that vault are cut too. The refused ones say in the
-        # caller's own words which vault was asked for, so they are not looked at.
-        trace = run.get(credential, "/api/trace?own=1&limit=1000").json()["events"]
-        run.check("membership", judge.words_problems(
-            "trace", "reviewer", json.dumps([e for e in trace if e["ok"]]), left))
+        # caller's own words what was asked for, and nothing else that the note holds.
+        def told_again(label, events):
+            run.check("membership", judge.words_problems(
+                label, "reviewer", json.dumps([e for e in events if e["ok"]]), left))
+            failed = json.dumps([e for e in events if not e["ok"]])
+            run.check("membership", judge.words_problems(label, "reviewer", failed, left, asked))
+            run.expect("membership", "text of the note in " + label, fixture.SHARED_WORD in failed, False)
+
+        trace = run.get(credential, "/api/trace?own=1&limit=1000", asked).json()["events"]
+        told_again("the trace", trace)
         newest = trace[0]["seq"]
         run.expect("membership", "the open stream still runs", stream.wait(
             lambda event, data: event == "call" and json.loads(data)["seq"] >= newest, PATIENCE) is not None, True)
         after = [json.loads(d) for _, event, d in stream.events if event == "call"][1:]
-        run.check("membership", judge.words_problems(
-            "events", "reviewer", json.dumps([e for e in after if e["ok"]]), left))
+        told_again("the stream", after)
     finally:
         stream.close()
         host.configure()
+        reach_now.clear()
     fresh.end()
     run.expect("membership", "a read once back in the team", session.call("read", question)[0], True)
 
@@ -434,51 +476,55 @@ def questions(run, caller, word, vault):
     vault that do not exist are the measure of the answers."""
     session, credential = run.sessions[caller], run.credentials[caller]
     path, title = fixture.path_of(word), fixture.title_of(word)
-    for tool, args in (
-            ("read", {"vault": vault, "note": path}),
-            ("read", {"note": path}),
-            ("read", {"note": title}),
-            ("links", {"vault": vault, "note": path}),
-            ("links", {"note": title}),
-            ("search", {"query": word, "scope": ["notes"]}),
-            ("search", {"query": word, "scope": ["notes"], "mode": "literal", "group_by": "path"}),
-            ("search", {"query": "%s %s" % (word, fixture.SHARED_WORD), "scope": ["notes"]}),
-            ("search", {"query": fixture.SHARED_WORD, "scope": ["notes"], "vault": [vault]})):
-        yield ("%s %s" % (tool, ", ".join(sorted(args))), session.call(tool, args),
-               (True, None) if tool == "search" else (False, "not_found"))
+    whole = {"vault": vault, "note": path, "verbosity": "detailed"}
+    for tool, args, want in (
+            ("read", whole, (False, "not_found", 0)),
+            ("read", {"vault": vault, "note": path}, (False, "not_found", 0)),
+            ("read", {"note": path}, (False, "not_found", 0)),
+            ("read", {"note": title}, (False, "not_found", 0)),
+            ("links", {"vault": vault, "note": path}, (False, "not_found", 0)),
+            ("links", {"note": title}, (False, "not_found", 0)),
+            ("search", {"query": word, "scope": ["notes"]}, (True, None, 0)),
+            ("search", {"query": word, "scope": ["notes"], "mode": "literal", "group_by": "path"}, (True, None, 0)),
+            # Of two words the other one is found, in every note within reach.
+            ("search", {"query": "%s %s" % (word, fixture.SHARED_WORD), "scope": ["notes"], "limit": 200}, None),
+            ("search", {"query": fixture.SHARED_WORD, "scope": ["notes"], "vault": [vault]}, (True, None, 0))):
+        yield "%s %s" % (tool, ", ".join(sorted(args))), session.call(tool, args), want
     for path in ("/api/activity?vault=", "/api/graph?vault="):
         answer = run.get(credential, path + vault)
-        yield path, (answer.status, answer.json()), (404, "not_found")
+        yield path, (answer.status, answer.json()), (404, "not_found", 0)
+
+
+def outcome(answer):
+    """(ok or status, the code of the error, hits)"""
+    said, body = answer
+    return said, body.get("error", {}).get("code"), len(body.get("hits", body.get("groups", ())))
 
 
 def by_name(run):
     """Every caller about every vault. The callers ask side by side, as they would."""
     def ask(caller):
         about_nothing = {}
-        for vault, (word, _) in VAULTS.items():
+        for vault, (word, writer) in VAULTS.items():
             nowhere, hidden = fixture.absent_vault(vault), fixture.cell(caller, vault) == "-"
             if nowhere not in about_nothing:
                 about_nothing[nowhere] = list(questions(run, caller, ABSENT_WORD, nowhere))
                 for label, answer, want in about_nothing[nowhere]:
-                    run.check("by name", judge.words_problems(label + " about nothing", caller, json.dumps(answer)))
-                    run.expect("by name", "%s about nothing, for %s" % (label, caller),
-                               (answer[0], answer[1].get("error", {}).get("code")), want)
-            for (label, real, _), (_, absent, _) in zip(questions(run, caller, word, vault), about_nothing[nowhere]):
-                # Whatever the answer is, it is about this vault alone.
-                run.check("by name", judge.words_problems(
-                    "%s about %s" % (label, vault), caller, json.dumps(real), fixture.readable(caller) | {vault}))
+                    if want:
+                        run.expect("by name", "%s about nothing, for %s" % (label, caller), outcome(answer), want)
+            answers = list(questions(run, caller, word, vault))
+            for (label, real, _), (_, absent, _) in zip(answers, about_nothing[nowhere]):
                 told = judge.tells_apart(real, absent, word, vault, nowhere)
                 # A caller who may read it must get another answer, or the question
                 # could not have shown a leak.
                 run.check("by name", [] if told is not hidden else ["%s for %s about %s: %s" % (
                     label, caller, vault, "differs from the answer about nothing: %s" % str(real)[:300]
                     if hidden else "a reader gets the answer about nothing")])
-            ok, body = run.sessions[caller].call("read", {
-                "vault": vault, "note": fixture.path_of(word), "verbosity": "detailed"})
+            ok, body = answers[0][1]
             run.cells[caller, vault]["read"] = ok and word in body["text"]
             if ok:
                 run.check("author", judge.author_problems(
-                    "the note of %s as %s reads it" % (vault, caller), VAULTS[vault][1], body["lines"][0]["author"]))
+                    "the note of %s as %s reads it" % (vault, caller), writer, body["lines"][0]["author"]))
 
     with ThreadPoolExecutor(len(CALLERS)) as callers:
         list(callers.map(ask, CALLERS))
@@ -486,48 +532,65 @@ def by_name(run):
 
 # ---- 5. writes ----
 
+def notes_on_disk(host):
+    """Every note file of every vault: {(vault, path): text}."""
+    return {(vault, path): data.decode() for vault in VAULTS
+            for path, data in secrets_scan.files(host.note_file(vault, "."))
+            if path.endswith(".md") and not path.startswith((".git" + os.sep, ".exograph" + os.sep))}
+
+
 def writes(run):
-    """Every caller tries to write to every vault."""
-    probe, landed = "probe/%s.md", []
+    """Every caller tries to write to every vault, by its name and without one. What
+    landed is told from the files: those notes, with that text, and no other change."""
+    landed, not_landed, before = {}, [], notes_on_disk(run.host)
     for caller in CALLERS:
         session, name = run.sessions[caller], caller.replace(" ", "-")
 
-        def write(vault):
-            return session.call("note_append", {
-                "vault": vault, "note": probe % name, "title": "Probe by " + caller,
-                "observations": [line("A harmless probe by " + caller)]})
+        def write(meant, note, **where):
+            said = "A harmless probe of %s, meant for %s" % (caller, meant)
+            ok, body = session.call("note_append", dict(
+                where, note=note, title="Probe %s of %s" % (note.split("/")[1], caller), observations=[line(said)]))
+            if not ok:
+                not_landed.append(said)
+            else:
+                landed[body["vault"], note] = (caller, said)
+                run.check("author", judge.author_problems("a write to %s" % meant, caller, body["author"]))
+            return ok, body
 
-        _, absent = write("team/" + fixture.ABSENT_NAME)
-        run.expect("write", "%s to a vault of nobody" % caller,
-                   absent.get("error", {}).get("code"), "refused")
+        nowhere = "team/" + fixture.ABSENT_NAME
+        ok, absent = write(nowhere, "probe/%s.md" % name, vault=nowhere)
+        run.expect("write", "%s to a vault of nobody" % caller, outcome((ok, absent)), (False, "refused", 0))
         for vault in VAULTS:
-            ok, body = write(vault)
+            ok, body = write(vault, "probe/%s.md" % name, vault=vault)
             run.cells[caller, vault]["write"] = ok
-            run.check("write", judge.words_problems("a write to " + vault, caller, json.dumps(body),
-                                                    fixture.readable(caller) | {vault}))
             if ok:
-                landed.append((caller, vault))
-                run.check("author", judge.author_problems("a write to " + vault, caller, body["author"]))
-            elif judge.tells_apart(body, absent, ABSENT_WORD, vault, "team/" + fixture.ABSENT_NAME):
+                run.expect("write", "the vault of a write to " + vault, body["vault"], vault)
+            elif judge.tells_apart(body, absent, ABSENT_WORD, vault, nowhere):
                 run.check("write", ["%s to %s is refused in other words: %s" % (caller, vault, body)])
+        # Then it is the vault of the first in the chain, and a refusal may say so.
+        ok, body = write(CALLERS[caller][0].replace(":", "/") + " by default", "probe/%s-default.md" % name)
+        run.expect("write", "where %s writes without naming a vault" % caller,
+                   body["vault"] if ok else body["error"]["code"], fixture.DEFAULT[caller] or "refused")
         # Nobody names an author but the credential.
         for claim in ("author", "agent", "chain", "principal"):
             ok, body = session.call("note_append", {
                 "note": "claim.md", "title": "Claim", "observations": [line("Not mine")], claim: "person:dana"})
-            run.expect("author", "%s claims %s" % (caller, claim),
-                       (ok, body.get("error", {}).get("code")), (False, "invalid_argument"))
-    on_disk = {(caller, vault) for caller in CALLERS for vault in VAULTS
-               if os.path.exists(run.host.note_file(vault, probe % caller.replace(" ", "-")))}
-    run.check("write", judge.set_problems("notes on disk", on_disk, landed))
-    claims = [vault for vault in VAULTS if os.path.exists(run.host.note_file(vault, "claim.md"))]
-    run.expect("write", "vaults with a note under a claimed name", claims, [])
+            run.expect("author", "%s claims %s" % (caller, claim), outcome((ok, body)), (False, "invalid_argument", 0))
+    after = notes_on_disk(run.host)
+    run.expect("write", "notes that were there and changed",
+               [key for key in before if after.get(key) != before[key]], [])
+    run.check("write", judge.set_problems("new notes on disk", set(after) - set(before), landed))
+    for key, (caller, said) in landed.items():
+        run.expect("write", "probes in %s, %s" % key,
+                   re.findall(r"- \[decision\] (.*?) #inferred", after.get(key, "")), [said])
+    everything = b"\n".join(data for _, data in secrets_scan.files(os.path.join(run.host.root, "vaults"))).decode(
+        "utf-8", "replace")
+    run.expect("write", "refused probes in any file of a vault", [said for said in not_landed if said in everything], [])
     # Everyone who reads the vault is told the same author.
-    for caller, vault in landed:
+    for (vault, note), (caller, _) in landed.items():
         for reader in CALLERS:
             if fixture.cell(reader, vault) != "-":
-                body = must(run.sessions[reader], "read", {
-                    "vault": vault, "note": probe % caller.replace(" ", "-"), "verbosity": "detailed"})
-                run.check("write", judge.words_problems("a probe in " + vault, reader, json.dumps(body)))
+                body = must(run.sessions[reader], "read", {"vault": vault, "note": note, "verbosity": "detailed"})
                 run.check("author", judge.author_problems(
                     "%s in %s as %s reads it" % (caller, vault, reader), caller, body["lines"][0]["author"]))
     run.check("matrix", judge.matrix_problems(run.cells))
@@ -633,9 +696,15 @@ def refused(run, name, label, session):
     run.check(name, judge.unauthorized_problems(label, session.raw("status", {})))
 
 
-def ended(run, name, label, session):
-    """The server does not know the session, which says nothing against the token."""
-    run.expect(name, label, session.raw("status", {}).status, 404)
+def unknown(run, name, label, session, token=None):
+    """Neither a call nor the last answer again: the server says what it says of a
+    session that never was, which is nothing against the token."""
+    never = client.Session(session.address, token or session.token)
+    never.id, never.last_event = "00000000-0000-4000-8000-000000000000", session.last_event
+    for way, ask in (("a call", lambda s: s.raw("status", {}, token)), ("its last answer", lambda s: s.resume(token))):
+        got, want = ask(session), ask(never)
+        run.expect(name, "%s, %s" % (label, way), (got.status, got.body), (404, want.body))
+        run.expect(name, "a session that never was, " + way, want.status, 404)
 
 
 def revocation(run):
@@ -652,7 +721,7 @@ def revocation(run):
         watch = Watch(session)
         until("answers before the revocation", lambda: len(watch.answers) >= 5 or watch.error)
         stream.wait(lambda event, data: event == "call", PATIENCE)
-        run.expect("revocation", "the session's stream had ended before", standing.ended, None)
+        run.expect("revocation", "the session's stream had ended before", (standing.ended, standing.broken), (None, None))
         before = time.time()
         gone = host.revoke(credential)
         after = time.time()
@@ -678,6 +747,7 @@ def revocation(run):
             again = host.revoke(credential)
             run.expect("revocation", "the time of the first revocation is kept", again["revoked"], gone["revoked"])
         run.expect("revocation", "the session's stream said", [d for _, _, d in standing.events if d], [])
+        run.expect("revocation", "reading the session's stream failed", standing.broken, None)
         standing.close()
         stream.close()
         session.reconnect()
@@ -762,18 +832,21 @@ def replacement(run):
     host, note = run.host, {"vault": "team/platform", "note": "rotation.md"}
     old = host.issue("old", CALLERS["builder"])
     first = run.open(old)
+    _, helper = host.exchange("exchanged from the old", old, "relay")
+    helping = run.open(helper)
+    works(run, "replacement", "what was exchanged from the old one", helping)
     before = must(first, "note_append", dict(note, title="Rotation", observations=[line("Written with the old one")]))
     new = host.issue("new", CALLERS["builder"])
     # A session belongs to the credential that opened it, whoever that names.
-    run.expect("replacement", "the old session with the new token", first.raw("status", {}, new.token).status, 404)
-    run.expect("replacement", "its last answer with the new token", first.resume(new.token).status, 404)
+    unknown(run, "replacement", "the old session with the new token", first, new.token)
     second = run.open(new)
     works(run, "replacement", "the old one beside the new one", first)
     works(run, "replacement", "the new one beside the old one", second)
     after = must(second, "note_append", dict(note, expected_checksum=must(second, "read", note)["loc"]["checksum"],
                                              observations=[line("Written with the new one")]))
     host.revoke(old)
-    refused(run, "replacement", "the old one once revoked", first)
+    refused_everywhere(run, "replacement", "the old one once revoked", old, first)
+    refused_everywhere(run, "replacement", "what was exchanged from it", helper, helping)
     works(run, "replacement", "the new one once the old one is revoked", second)
     run.expect("replacement", "the author's id", after["author"]["id"], before["author"]["id"])
     lines = must(second, "read", dict(note, verbosity="detailed"))["lines"]
@@ -850,16 +923,17 @@ def reconnects(run):
                [d for _, _, d in client.frames(again.body) if d], [d for _, _, d in client.frames(first.body) if d])
     works(run, "reconnect", "the session on a new connection", session)
     run.expect("reconnect", "ending the session", session.end().status, 202)
-    ended(run, "reconnect", "the ended session", session)
+    unknown(run, "reconnect", "the ended session", session)
     gone = host.issue("revoked before a restart", CALLERS["builder"])
     kept, lost = run.open(credential), run.open(gone)
+    works(run, "reconnect", "a session before the restart", kept)
     host.revoke(gone)
     run.expect("reconnect", "exit of the server", host.stop(), 0)
     host.start()
     for one in (kept, lost):
         one.address = host.address
         one.connection = client.http.client.HTTPConnection(host.address, timeout=client.DEADLINE)
-    ended(run, "reconnect", "a session of before the restart", kept)
+    unknown(run, "reconnect", "a session of before the restart", kept)
     works(run, "reconnect", "a new session with the same token", run.open(credential))
     refused(run, "reconnect", "a credential revoked before the restart", lost)
 
@@ -925,7 +999,8 @@ def retries(run):
 
     run.check("retries", judge.lockout_problems("guesses at the working one", guesses(WRONG_TRIES + 2), WRONG_TRIES))
     works(run, "retries", "the right token of a locked id", session)
-    run.check("retries", judge.unauthorized_problems("a guess once the right token cleared the count", *guesses(1)))
+    run.check("retries", judge.lockout_problems(
+        "guesses once the right token cleared the count", guesses(WRONG_TRIES + 1), WRONG_TRIES))
 
 
 def sessions_left_open(run):
@@ -966,7 +1041,7 @@ def look_at_processes(run):
     host = run.host
     listed = secrets_scan.command_lines()
     run.expect("secrets", "the server is in the list of processes", host.root.encode() in listed, True)
-    run.check("secrets", ["%s in the arguments of a process" % l for l in secrets_scan.found_in(listed, host.tokens)])
+    run.check("secrets", ["%s in the arguments of a process" % l for l in secrets_scan.found_in(listed, host.tokens, strangers=False)])
     started = secrets_scan.environment(host.process.pid)
     if started is not None:
         run.check("secrets", ["%s in the server's environment" % l
@@ -1007,16 +1082,20 @@ def fit_to_keep(work):
     return True
 
 
-def surfaced(what, token, sent, received):
-    """Watches everything that any caller is sent, headers, stray events and errors too:
-    nothing in it may be of a vault that the caller does not read and did not name."""
-    if token.caller:
-        for problem in judge.words_problems(what, token.caller, received,
-                                            fixture.readable(token.caller) | fixture.named_in(sent)):
-            if problem not in out_of_reach:
-                out_of_reach.append(problem)
+def surfaced(what, token, status, sent, received):
+    """Watches everything that anyone is sent, headers, stray events and errors too:
+    nothing in it may be of a vault out of the caller's reach, but for the words of the
+    request itself. Who is refused, or comes without a token, has no reach at all."""
+    caller = token.caller if token else None
+    if status == 200 and not caller:
+        return      # a chain that is in no matrix
+    readable = reach_now.get(caller, fixture.readable(caller)) if status == 200 else set()
+    for problem in judge.words_problems(what, caller or "nobody", received, readable, sent):
+        if problem not in out_of_reach:
+            out_of_reach.append(problem)
 
 
+reach_now = {}          # of a caller whose teams are not the fixture's for now
 out_of_reach = []
 
 
@@ -1075,6 +1154,7 @@ def merged(runs):
             whole.seen[name] = whole.seen.get(name, 0) + value if isinstance(value, int) else value
     whole.expect("secrets", "answers and commands that held a token", client.leaked, [])
     whole.expect("surface", "out of reach in anything sent", out_of_reach, [])
+    whole.expect("surface", "headers that no answer should have", sorted(set(client.odd)), [])
     return whole
 
 
@@ -1102,7 +1182,8 @@ def main():
     parser.add_argument("--binary", required=True, help="an exograph built from rattle/rust")
     parser.add_argument("--rounds", type=int, default=5, help="revocations to time (5)")
     parser.add_argument("--out", help="write the report as JSON")
-    parser.add_argument("--keep", metavar="DIR", help="leave the roots and the servers' logs in DIR, which must not exist")
+    parser.add_argument("--keep", metavar="DIR",
+                        help="leave the roots and the servers' logs in DIR, which must not exist")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds is 1 or more")

@@ -59,22 +59,51 @@ def reference(token):
 
 # ---- what must not surface ----
 
-def words_problems(label, caller, text, readable=None):
+def words_problems(label, caller, text, readable=None, sent=""):
     """`text`, the JSON of an answer, holds nothing of a vault that `caller` does not
-    read: not its word, and not its name. `readable` adds what the question itself named."""
+    read: not its word, and not its name. What the caller had `sent` may come back, and
+    that alone: who names a vault may not be told the word of its note."""
     readable = fixture.readable(caller) if readable is None else readable
-    folded, problems = text.lower(), []
+    folded, sent, problems = text.lower(), sent.lower(), []
     for vault, (word, _) in fixture.VAULTS.items():
         if vault in readable:
             continue
-        if word in folded:
+        if word in folded and word not in sent:
             problems.append("%s: %s was given the word of %s" % (label, caller, vault))
         # `org` is a part of many words, so it counts where a string of the JSON starts
         # with it: alone, or before a note's path.
         name = r'"org(?=[\\":/])' if vault == "org" else re.escape(vault) + r"(?![a-z0-9-])"
-        if re.search(name, folded):
+        if re.search(name, folded) and not re.search(name, sent) and not sent.endswith("=" + vault):
             problems.append("%s: %s was told of %s" % (label, caller, vault))
     return problems
+
+
+def cut(event, readable, covered):
+    """What somebody who reads only `readable` is shown of another's call (contract 7.8,
+    row 100, and `args_summary` in api-v1.json): no place out of reach, counts of what is
+    left, ranks closed up, and the words of the question unless they are about a place
+    out of reach. A search is about all the vaults it `covered`."""
+    event, seen = json.loads(json.dumps(event)), lambda place: place.get("vault") is None or place["vault"] in readable
+    lost = "subject" in event and not seen(event["subject"])
+    if lost:
+        del event["subject"]
+        if "lines" in event.get("counts", {}):
+            event["counts"]["lines"] = 0
+    left = [place for place in event.get("touched", ()) if seen(place)]
+    gone = len(event.get("touched", ())) - len(left)
+    if gone:
+        for count in ("hits", "edges"):
+            if count in event.get("counts", {}):
+                event["counts"][count] -= gone
+        ranks = [place for place in left if "rank" in place]
+        for n, place in enumerate(ranks, 1):
+            place["rank"] = n
+        event["touched"] = left
+        if not left:
+            del event["touched"]
+    if lost or event["tool"] == "search" and not covered <= readable:
+        event.pop("args_summary", None)
+    return event
 
 
 def set_problems(label, got, want):
@@ -165,6 +194,15 @@ def denied_problems(label, events, ended, cutoff, limit):
     return problems
 
 
+def is_too_many(body):
+    try:
+        error = json.loads(body)
+        return set(error) == {"error"} and set(error["error"]) == {"code", "message"} \
+            and error["error"]["code"] == "refused" and error["error"]["message"].startswith("too many failed attempts")
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
 def lockout_problems(label, answers, allowed):
     """Wrong tokens for one credential id from one address: `allowed` times 401, and 429
     with a time to wait from then on."""
@@ -178,7 +216,7 @@ def lockout_problems(label, answers, allowed):
         wait = answer.headers.get("retry-after", "")
         if answer.status != 429 or not wait.isdigit() or not 1 <= int(wait) <= 60:
             problems.append("%s, try %d: HTTP %d, Retry-After %r" % (label, n, answer.status, wait))
-        elif not re.match(r'\{"error": ?\{"code": ?"refused", ?"message": ?"too many failed ', answer.body):
+        elif not is_too_many(answer.body):
             problems.append("%s, try %d: the 429 says %s" % (label, n, answer.body[:200]))
         elif answer.took < FLOOR:
             problems.append("%s, try %d: 429 after %.1f ms" % (label, n, 1000 * answer.took))

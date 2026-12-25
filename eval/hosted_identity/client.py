@@ -26,11 +26,15 @@ TOKEN = re.compile(r"(exg_[0-9a-f]{12}_)[0-9a-f]{8,}")
 EXCHANGE = "/credential/exchange"   # the one route that answers with a token
 known = []                          # every Token made
 leaked = []                         # what answered with a token, or half of one, all the same
-readers = []                        # called with (what, token, sent, received) for all that comes back
+readers = []                        # called with (what, token, status, sent, received) for all that comes back
+odd = []                            # headers of answers that no hosted Exograph is known to send
+HEADERS = {"cache-control", "connection", "content-length", "content-type", "date", "mcp-session-id", "referrer-policy",
+           "retry-after", "transfer-encoding", "www-authenticate", "x-accel-buffering", "x-content-type-options"}
 
 
 def redact(text):
-    return TOKEN.sub(r"\1<redacted>", text)
+    """`text` with nothing in it that is or could be a secret: no long run of hex digits."""
+    return re.sub(r"[0-9a-f]{24,}", "<redacted>", text)
 
 
 def has_token(text):
@@ -39,9 +43,8 @@ def has_token(text):
 
 
 def safe(error):
-    """What an exception says, unless there is a token in it."""
-    text = "%s: %s" % (type(error).__name__, error)
-    return "%s, about a token" % type(error).__name__ if has_token(text) else text
+    """What an exception says."""
+    return redact("%s: %s" % (type(error).__name__, error))[:400]
 
 
 def look(what, text, headers=()):
@@ -66,11 +69,12 @@ def halves(token):
     return secret[:len(secret) // 2], secret[len(secret) // 2:]
 
 
-def hand(what, token, sent, text, headers):
-    """Shows what a caller was sent, all of it, to whoever watches."""
-    if isinstance(token, Token):
-        for reader in readers:
-            reader(what, token, sent, text + json.dumps(headers))
+def hand(what, token, status, sent, text, headers):
+    """Shows what somebody was sent, all of it, to whoever watches. `token` is what the
+    request came with, a Token or not."""
+    odd.extend("%s: %s" % (what, name) for name, _ in headers if name.lower() not in HEADERS)
+    for reader in readers:
+        reader(what, token if isinstance(token, Token) else None, status, sent, text + json.dumps(headers))
 
 
 class Token:
@@ -90,7 +94,7 @@ class Token:
 
 class Answer:
     """One HTTP answer. `began` and `ended` are Unix times around the whole exchange,
-    and `took` its seconds by a clock that nobody sets."""
+    and `took` the seconds until its status was known, by a clock that nobody sets."""
 
     def __init__(self, status, headers, body, began, ended, took):
         self.status, self.headers, self.body = status, headers, body
@@ -100,7 +104,7 @@ class Answer:
         return json.loads(self.body)
 
     def __repr__(self):
-        return redact("HTTP %d %s" % (self.status, self.body[:300]))
+        return "HTTP %d %s" % (self.status, redact(self.body)[:300])
 
 
 class Refused(Exception):
@@ -111,9 +115,10 @@ class Refused(Exception):
         self.answer = answer
 
 
-def send_on(connection, method, path, token, body=None, headers=None):
+def send_on(connection, method, path, token, body=None, headers=None, about=""):
     """One request on an open connection. `token` is a Token, a whole `Authorization`
-    value as text, or None for no header at all."""
+    value as text, or None for no header at all. `about` is what the caller said earlier
+    and may be told again."""
     send = dict(headers or {})
     if isinstance(token, Token):
         send["Authorization"] = "Bearer " + token.text
@@ -126,22 +131,23 @@ def send_on(connection, method, path, token, body=None, headers=None):
     began, clock = time.time(), time.monotonic()
     connection.request(method, path, data, send)
     response = connection.getresponse()
+    took = time.monotonic() - clock
     # A stream that is served may have no end. That it is served is the answer.
     endless = response.status == 200 and method == "GET" and path == "/mcp" and "Last-Event-ID" not in send
     text = "" if endless else response.read().decode("utf-8")
-    ended, took = time.time(), time.monotonic() - clock
+    ended = time.time()
     search = look_beside if path == EXCHANGE and response.status == 200 else look
     what = "%s %s" % (method, path.split("?")[0])
     search(what, text, response.getheaders())
-    hand(what, token, path + (data or b"").decode(), text, response.getheaders())
+    hand(what, token, response.status, about + path + (data or b"").decode(), text, response.getheaders())
     return Answer(response.status, {k.lower(): v for k, v in response.getheaders()}, text, began, ended, took)
 
 
-def request(address, method, path, token, body=None, headers=None):
+def request(address, method, path, token, body=None, headers=None, about=""):
     """One request on a connection of its own."""
     connection = http.client.HTTPConnection(address, timeout=DEADLINE)
     try:
-        return send_on(connection, method, path, token, body, headers)
+        return send_on(connection, method, path, token, body, headers, about)
     finally:
         connection.close()
 
@@ -219,7 +225,7 @@ class Session:
         # An event that only opens the stream, and one with the answer. No more.
         said = [(event, ident, json.loads(data)) for event, ident, data in frames(answer.body) if data]
         if len(said) != 1 or said[0][0] is not None or set(said[0][2]) != {"jsonrpc", "id", "result"} \
-                or said[0][2]["id"] != number:
+                or said[0][2]["id"] != number or said[0][2]["jsonrpc"] != "2.0":
             raise Refused(answer)
         _, self.last_event, message = said[0]
         return not message["result"].get("isError", False), self.told(message["result"])
@@ -230,7 +236,8 @@ class Session:
         result with anything beside them could say what nobody looks at."""
         body, content = result.get("structuredContent"), result.get("content")
         if set(result) - {"content", "structuredContent", "isError"} or len(content or []) != 1 \
-                or set(content[0]) != {"type", "text"} or json.loads(content[0]["text"]) != body:
+                or set(content[0]) != {"type", "text"} or content[0]["type"] != "text" \
+                or json.dumps(json.loads(content[0]["text"]), sort_keys=True) != json.dumps(body, sort_keys=True):
             raise ValueError("a tool result whose parts do not say the same")
         return body
 
@@ -254,9 +261,9 @@ class Session:
 
 class Stream:
     """A standing event stream, read on a thread of its own. `events` holds (time, event,
-    data) and `ended` the time the server closed it."""
+    data), `ended` the time the server closed it, and `broken` what else ended the reading."""
 
-    def __init__(self, address, path, token, headers=None):
+    def __init__(self, address, path, token, headers=None, about=""):
         self.connection = http.client.HTTPConnection(address, timeout=DEADLINE)
         send = {"Authorization": "Bearer " + token.text, "Accept": "text/event-stream"}
         send.update(headers or {})
@@ -265,23 +272,23 @@ class Stream:
         self.socket = self.connection.sock
         self.response = self.connection.getresponse()
         self.status = self.response.status
-        self.token, self.path = token, path
+        self.token, self.sent = token, about + path
         look("GET %s" % path.split("?")[0], "", self.response.getheaders())
-        hand("the headers of a stream", token, path, "", self.response.getheaders())
-        self.events, self.ended = [], None
+        hand("the headers of a stream", token, self.status, self.sent, "", self.response.getheaders())
+        self.events, self.ended, self.broken = [], None, None
         self.changed = threading.Condition()
         self.thread = threading.Thread(target=self.read, daemon=True)
         self.thread.start()
 
     def read(self):
-        event, data = None, []
+        event, data, trouble = None, [], None
         try:
             while True:
                 line = self.response.readline().decode("utf-8")
                 if not line:
                     break
                 look("a stream", line)
-                hand("a stream", self.token, self.path, line, [])
+                hand("a stream", self.token, self.status, self.sent, line, [])
                 line = line.rstrip("\r\n")
                 if line.startswith("event:"):
                     event = line[6:].strip()
@@ -292,10 +299,10 @@ class Stream:
                         self.events.append((time.time(), event, "\n".join(data)))
                         self.changed.notify_all()
                     event, data = None, []
-        except (OSError, ValueError, AttributeError, http.client.HTTPException):
-            pass  # closed by `close`, or a silent stream past the deadline
+        except (OSError, ValueError, AttributeError, http.client.HTTPException) as e:
+            trouble = type(e).__name__      # closed by `close`, silent past the deadline, or no stream of events
         with self.changed:
-            self.ended = time.time()
+            self.ended, self.broken = None if trouble else time.time(), trouble
             self.changed.notify_all()
 
     def wait(self, test, seconds):
@@ -307,14 +314,14 @@ class Stream:
                     if test(item[1], item[2]):
                         return item
                 left = until - time.monotonic()
-                if left <= 0 or self.ended is not None:
+                if left <= 0 or self.ended or self.broken:
                     return None
                 self.changed.wait(left)
 
     def closed_within(self, seconds):
         until = time.monotonic() + seconds
         with self.changed:
-            while self.ended is None and time.monotonic() < until:
+            while not self.ended and not self.broken and time.monotonic() < until:
                 self.changed.wait(max(0, until - time.monotonic()))
             return self.ended is not None
 
@@ -351,9 +358,10 @@ class HeldCall:
         began = time.time()
         self.connection.send(self.body[1:])
         response = self.connection.getresponse()
+        took = time.monotonic() - self.clock
         text = response.read().decode("utf-8")
-        ended, took = time.time(), time.monotonic() - self.clock
+        ended = time.time()
         self.connection.close()
         look("a held call", text, response.getheaders())
-        hand("a held call", self.session.token, self.body.decode(), text, response.getheaders())
+        hand("a held call", self.session.token, response.status, self.body.decode(), text, response.getheaders())
         return Answer(response.status, {k.lower(): v for k, v in response.getheaders()}, text, began, ended, took)

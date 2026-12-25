@@ -72,6 +72,14 @@ REACH = {
 }
 
 
+# Where a write lands that names no vault (contract 7.3). None: it is refused.
+DEFAULT = {
+    "builder": "agent/builder", "reviewer": "agent/reviewer", "alice": "person/alice",
+    "assistant for alice": "person/alice", "relay for alice": None, "builder for alice": "person/alice",
+    "assistant": "agent/assistant", "relay": "agent/relay", "dana": "person/dana",
+}
+
+
 def cell(caller, vault):
     return REACH[caller][list(VAULTS).index(vault)]
 
@@ -96,12 +104,6 @@ def seen_by(caller):
 def caller_of(chain):
     """The caller with this chain, or None."""
     return next((c for c in CALLERS if CALLERS[c] == chain), None)
-
-
-def named_in(text):
-    """The vaults that `text` names, by their name or by their word."""
-    folded = text.lower()
-    return {v for v, (word, _) in VAULTS.items() if word in folded or '"%s"' % v in folded or "=" + v in folded}
 
 
 def is_ai(caller):

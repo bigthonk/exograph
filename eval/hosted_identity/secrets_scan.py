@@ -4,17 +4,18 @@ A finding names the place and the credential's label, and never the token.
 """
 
 import os
+import stat
 import subprocess
 
 from client import TOKEN
 
 
-def found_in(data, tokens):
+def found_in(data, tokens, strangers=True):
     """The labels of the tokens in `data` (bytes): the whole token or either half of its
-    secret. A token of nobody known is a finding too."""
+    secret. A token of nobody known is a finding too, but for where others work as well."""
     labels = {t.label for t in tokens for half in t.halves if half.encode() in data}
     known = {t.text for t in tokens}
-    for match in TOKEN.finditer(data.decode("latin-1")):
+    for match in TOKEN.finditer(data.decode("latin-1")) if strangers else ():
         if match.group(0) not in known:
             labels.add("a token of no known credential")
     return sorted(labels)
@@ -30,7 +31,7 @@ def files(top):
     for folder, _, names in os.walk(top, onerror=fail):
         for name in names:
             path = os.path.join(folder, name)
-            if os.path.isfile(path) and not os.path.islink(path):
+            if stat.S_ISREG(os.lstat(path).st_mode):
                 with open(path, "rb") as f:
                     yield os.path.relpath(path, top), f.read()
 
@@ -42,7 +43,7 @@ def names(top):
         for name in folders + others:
             path = os.path.join(folder, name)
             out.append(os.fsencode(os.path.relpath(path, top)))
-            if os.path.islink(path):
+            if stat.S_ISLNK(os.lstat(path).st_mode):
                 out.append(os.fsencode(os.readlink(path)))
     return b"\n".join(out)
 
@@ -52,8 +53,9 @@ def git_objects(top, env):
     compressed, so a scan of the files alone would see nothing in them."""
     for folder, folders, _ in os.walk(top, onerror=fail):
         if "objects" in folders and os.path.isfile(os.path.join(folder, "HEAD")):
-            done = subprocess.run(["git", "--git-dir", folder, "cat-file", "--batch-all-objects", "--batch"],
-                                  capture_output=True, env=env, timeout=120)
+            # Run from inside it: a path is no argument, whatever somebody put into it.
+            done = subprocess.run(["git", "--git-dir", ".", "cat-file", "--batch-all-objects", "--batch"],
+                                  capture_output=True, env=env, timeout=120, cwd=folder)
             if done.returncode:
                 raise RuntimeError("git cat-file ended with %d" % done.returncode)
             yield os.path.relpath(folder, top), done.stdout

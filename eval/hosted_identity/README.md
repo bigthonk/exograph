@@ -7,7 +7,8 @@ no account and no network but the loopback address.
 
 ## Run it
 
-From the repository root, on Linux or macOS, with Python 3.9 or later and git:
+From the repository root, on Linux or macOS, with Python 3.9 or later, git and a limit of at
+least 1,024 open files:
 
 ```sh
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
@@ -15,8 +16,8 @@ python3 eval/hosted_identity/run.py --binary rattle/rust/target/debug/exograph
 python3 eval/hosted_identity/hosted_identity_test.py    # the rules themselves, no server
 ```
 
-It takes about 15 seconds. It prints the matrix as it was observed, the times it measured
-and `PASS` or `FAIL`, and a failure exits 1. `--out report.json` writes all of it,
+It takes about 20 seconds. It prints the matrix as it was observed, the times it measured
+and `PASS` or `FAIL`, and exits 0 for a pass alone. `--out report.json` writes all of it,
 `--rounds 30` times more revocations, and `--keep DIR` leaves the roots and the servers'
 logs for you to look at, unless a token is found in them. CI does not run it.
 
@@ -61,14 +62,20 @@ Dana's included. Repositories for different audiences need different roots.
   and all of them cite the same line of code. `search`, `links`, `read`, `map`, `symbol`,
   `status` and the UI's activity, graph, review, trace and event routes are asked open
   questions. No answer may hold the word or the name of a vault out of reach, and those
-  that name notes must name every vault within it.
+  that name notes must name every vault within it. Lists are read page by page as well.
 - **Nor does anything show that they are there.** A new note goes into each vault in turn.
-  Whoever cannot read that vault must get the same answers as before, byte for byte:
-  counts, pages and `more` included. For its readers they must change.
+  Whoever cannot read that vault must get the same answers as before, with the same counts,
+  pages and `more`. For its readers they must change.
 - **All that is sent counts.** Every answer in the run, with its headers, errors and
-  stream events, may hold nothing of a vault that the caller neither reads nor named in the
-  question. A tool's answer is one message, and its text is the same JSON as its
-  `structuredContent`.
+  stream events, may hold no word and no name out of the caller's reach but those the
+  question itself held. For a refused token everything is out of reach. A tool's answer is
+  one message, its text is the same JSON as its `structuredContent`, and no header may
+  appear that is not on a short list.
+- **Calls of others.** Alice sees what her assistant did. Each event must be the whole one
+  less the places she cannot read, their counts and the words of the question about them.
+- **Writes land where they may.** After every caller has tried every vault, and once without
+  naming one, the notes on disk must be the ones allowed, with their text, and no other note
+  may have changed.
 - **Asking by name tells nothing.** The answer about a restricted note must equal the answer
   about a note that does not exist, but for the names in the question, and that answer is
   `not_found` or no hits. A refused write and a correction that points at a restricted line
@@ -82,7 +89,8 @@ Dana's included. Repositories for different audiences need different roots.
   connection, after a reconnect, asking for the last answer again, opening a session,
   exchanging, and at `/api`.
 - **Sessions.** One outlives a dropped connection. It does not outlive `DELETE` or a restart
-  of the server, and another credential cannot use it, even one for the same agent.
+  of the server, and another credential cannot use it, even one for the same agent. The
+  answer is that of a session that never was.
 - **Bad tokens** all get one answer, no sooner than 100 ms, with and without an open session.
   The eleventh wrong try for an id within a minute gets `429`. The right token still works
   beside it, and clears the count.
@@ -131,7 +139,8 @@ restart the server**. Either ends the open sessions.
 The order the run checks, with no gap in service:
 
 1. `exograph credential issue` for the same chain. Both credentials work.
-2. Move the worker over. It has to open a new session: the old one answers `404` to the new token.
+2. Move the worker over. It has to open a new session: the old one answers `404` to the new
+   token.
 3. `exograph credential revoke` the old one. Whatever was exchanged from it ends as well.
 
 Lines written before and after have the same author. The write log tells the credentials
@@ -156,6 +165,9 @@ unset TOKEN
 revocation the same command has to say `unauthorized`.
 
 ## What it does not show
+
+It tries examples, and is no proof: a fault that shows only in a call the run does not make
+stays unseen. Beyond that, it leaves out:
 
 - TLS, a proxy, and callers from several addresses.
 - Whether the time an answer takes tells a restricted note from none.
