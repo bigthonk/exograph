@@ -44,6 +44,10 @@ function server(over: Partial<Record<string, Answer>> = {}) {
   return { api, asked, count: (what: string) => asked.filter((a) => a.what === what).length };
 }
 
+/** A call without what the detector does not read. */
+const asRecorded = (call: object | undefined) =>
+  Object.fromEntries(Object.entries(call ?? {}).filter(([field]) => field !== 'transport'));
+
 const fails = (status: number, code: ApiError['code']) => () => {
   throw new ApiError(status, code, 'no');
 };
@@ -147,7 +151,7 @@ describe('loadTransferInput', () => {
     // The agent whose call it was has another owner now.
     expect((await loadTransferInput(server({ trace: trace([]) }).api)).calls).toEqual([]);
     const { calls } = await loadTransferInput(server({ trace: trace([later, read]) }).api);
-    expect(calls).toEqual([read]);
+    expect(calls).toEqual([read].map(asRecorded));
   });
 
   it('asks for nothing as somebody else who signs in meanwhile, and keeps nothing', async () => {
@@ -205,8 +209,95 @@ describe('loadTransferInput', () => {
     await expect(load([open, old])).rejects.toThrow(AccessChanged);
     // The oldest was only forgotten. Its note comes last, so it takes nothing from the others.
     const forgot = await load([hidden, open]);
-    expect(forgot.calls).toEqual([hidden, open]);
+    expect(forgot.calls).toEqual([hidden, open].map(asRecorded));
     expect(forgot.missing).toEqual(['call-limit']);
+  });
+
+  describe('a vault that opened during the load and closed again', () => {
+    const SECRET = 'team/secret';
+    const at = { vault: SECRET, note: 'plans.md' };
+    const [write] = HANDOFF.writes ?? [];
+    const [call] = HANDOFF.calls ?? [];
+    const [note] = HANDOFF.reads ?? [];
+    const link = HANDOFF.links?.find((l) => l.kind === 'relation' && 'line_id' in l.to);
+    const subject = { ...call, subject: { kind: 'note', ...at } };
+    /** The same event as the server gives it when the vault is closed. */
+    const closed: Record<string, unknown> = { ...call };
+    delete closed['subject'];
+    delete closed['touched'];
+    /** What the trace gives at the start, and at the end. */
+    const trace = (start: unknown, end: unknown) => {
+      let asked = 0;
+      return () => {
+        asked += 1;
+        return { events: [asked === 1 ? start : end] };
+      };
+    };
+    // Both answers about the session are the same, without the vault.
+    const cases: Array<[string, Partial<Record<string, Answer>>]> = [
+      ['its writes', { activity: () => ({ writes: [{ ...write, ...at }], more: false }) }],
+      ['a link into it', { links: () => ({ edges: [{ ...link, to: at }], more: false }) }],
+      ['a note that names it', { read: () => ({ ...note, cited_by: [{ ...at, checksum: 'x' }] }) }],
+      ['a call there, at the start', { trace: trace(subject, closed) }],
+      ['a call there, at the end', { trace: trace(closed, subject) }],
+      [
+        'a place a call touched',
+        { trace: trace({ ...call, touched: [{ kind: 'note', ...at }] }, closed) },
+      ],
+      [
+        'a write there',
+        { trace: trace({ ...closed, write: { ...at, line_ids: ['a'.repeat(12)] } }, closed) },
+      ],
+    ];
+    it.each(cases)('keeps nothing: %s', async (_, over) => {
+      await expect(loadTransferInput(server(over).api)).rejects.toThrow(AccessChanged);
+    });
+
+    it('drops it when the list of vaults was cut, and cannot tell', async () => {
+      const vaults = { read: HANDOFF.readable, write: [], cut: true };
+      const session = () => ({ ...SESSION, vaults });
+      for (const [, over] of cases) {
+        const input = await loadTransferInput(server({ session, ...over }).api).catch(
+          (error: unknown) => {
+            expect(error).toBeInstanceOf(AccessChanged);
+          },
+        );
+        expect(JSON.stringify(input ?? null)).not.toContain(SECRET);
+      }
+    });
+  });
+
+  it('gives each call as the last trace has it, and only what it is read for', async () => {
+    const [call] = HANDOFF.calls ?? [];
+    let asked = 0;
+    const { api } = server({
+      activity: () => ({ writes: [], more: false }),
+      trace: () => {
+        asked += 1;
+        if (asked === 1) return { events: [{ ...call, args_summary: 'private words' }] };
+        const { seq, t, session, tool, ok, ms, chain } = call ?? {};
+        const event = { seq, t, session, tool, ok, ms, chain, args_summary: 'private words' };
+        return { events: [event] };
+      },
+    });
+    const input = await loadTransferInput(api);
+    expect(input.calls).toHaveLength(1);
+    expect(input.calls?.[0]).not.toHaveProperty('subject');
+    expect(input.calls?.[0]).not.toHaveProperty('counts');
+    expect(JSON.stringify(input)).not.toContain('private words');
+    expect(input.reads).toEqual([]); // the note was read for a subject that is gone
+  });
+
+  it('says that writes are missing when it asked for no page, or could not go on', async () => {
+    for (const writePages of [0, -1, Number.NaN]) {
+      const { api, count } = server();
+      const input = await loadTransferInput(api, { limits: { writePages } });
+      expect(count('activity')).toBe(0);
+      expect(classifyTransfers(input).gaps.map((gap) => gap.reason)).toContain('writes-partial');
+    }
+    const noCursor = server({ activity: () => ({ writes: [], more: true }) });
+    expect((await loadTransferInput(noCursor.api)).missing).toContain('writes-partial');
+    expect(noCursor.count('activity')).toBe(1);
   });
 
   it('drops a note it read only for a call that is gone, and what the note lacked', async () => {

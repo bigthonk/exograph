@@ -10,12 +10,14 @@ import { lineBody } from '../../provenance/model';
 import { gatherFacts, lineKey, lineRef, noteKey, push, type Facts, type Line } from './facts';
 import {
   GAP_EXAMPLES,
+  STRENGTHS,
   type Gap,
   type GapReason,
   type LineRef,
   type NoteRef,
   type RecordedCall,
   type Replaced,
+  type Strength,
   type Support,
   type Transfer,
   type TransferInput,
@@ -183,11 +185,8 @@ export function classifyTransfers(
     });
   }
 
-  for (const same of pointings.values()) {
-    const [first] = same;
-    const time = first?.from.time;
-    if (!first || !time) continue;
-    const { from, to, name } = first;
+  /** What shows that the receiver had been sent the line it points at, or its note. */
+  const evidenceOf = ({ from, to, name }: Pointing) => {
     const receiver = actorOf(from.author.actor);
     const support: Support[] = [{ kind: 'link', name, from: from.ref }];
     const earlier = reads
@@ -209,6 +208,29 @@ export function classifyTransfers(
       const { vault, note, checksum } = served.to;
       support.push({ kind: 'read-set', note: { vault, note }, checksum });
     }
+    const strength: Strength = earlier
+      ? 'named-after-line'
+      : ofNote || served
+        ? 'named-after-note'
+        : 'named';
+    return { to, name, support, strength };
+  };
+
+  for (const same of pointings.values()) {
+    const from = same[0]?.from;
+    const time = from?.time;
+    if (!from || !time) continue;
+    const receiver = actorOf(from.author.actor);
+    // The first line that says it may point at the source and at its second writing.
+    const [best] = same
+      .filter((pointing) => pointing.from === from)
+      .map(evidenceOf)
+      .sort(
+        (a, b) =>
+          STRENGTHS.indexOf(b.strength) - STRENGTHS.indexOf(a.strength) || byRef(a.to, b.to),
+      );
+    if (!best) continue;
+    const { to, name, support, strength } = best;
     transfers.push({
       id: JSON.stringify([
         isAction(name) ? name : 'citation',
@@ -227,9 +249,9 @@ export function classifyTransfers(
       receiver: { actor: receiver, chain: from.author.chain, kind: from.author.kind },
       destination: from.ref,
       time,
-      strength: earlier ? 'named-after-line' : ofNote || served ? 'named-after-note' : 'named',
+      strength,
       support,
-      repeats: same.length - 1,
+      repeats: new Set(same.map((pointing) => pointing.from)).size - 1,
     });
   }
 
@@ -547,9 +569,14 @@ function findPointings(context: Context): Map<string, Pointing[]> {
     if (!lineNamed.has(key)) gaps.add('names-note-only', at);
   }
 
+  // Also when the line acts on the one writing of a source and mentions the other.
+  const sourceKey = ({ from, to }: Pointing) => `${lineKey(from.ref)}\n${lineKey(countAs(to))}`;
+  const acted = new Set([...pairs.values()].filter((p) => isAction(p.name)).map(sourceKey));
+
   const same = new Map<string, Pointing[]>();
   for (const pointing of pairs.values()) {
     const { from, to, name } = pointing;
+    if (!isAction(name) && acted.has(sourceKey(pointing))) continue;
     const key = JSON.stringify([
       sayingOf(from),
       lineKey(countAs(to)),

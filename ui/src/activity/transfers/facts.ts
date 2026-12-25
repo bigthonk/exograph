@@ -70,17 +70,21 @@ export function gatherFacts(input: TransferInput): Facts {
     calls.set(callKey(call), call); // a page and the live stream can both hold it
   }
 
+  /** The second in which the write log has each line written. */
+  const logged = new Map<string, When>();
   for (const write of input.writes ?? []) {
     if (!readable.has(write.vault)) continue;
     for (const line of write.lines) {
       const ref = { vault: write.vault, note: write.note, line_id: line.line_id };
+      const second = whenOfSecond(write.t);
+      if (second) logged.set(lineKey(ref), second);
       lines.set(lineKey(ref), {
         ref,
         author: write.author,
         category: line.category,
         text: line.cut ? undefined : line.text,
         write_id: write.write_id,
-        when: whenOfSecond(write.t),
+        when: second,
         time: { at: write.t, basis: 'write-log' },
         number: undefined,
         replacedBy: undefined,
@@ -126,20 +130,18 @@ export function gatherFacts(input: TransferInput): Facts {
   }
 
   // The trace has a write to the millisecond, which tells it from a read in the same second.
-  // Only the call of the line's own session, at the time the write log has, is its write: an
-  // old line written again leaves a later call that did not make it.
+  // Only the first call of the line's own session in the second that the write log has is its
+  // write: an old line written again leaves a later call that did not make it. Without the write
+  // log no call is known to be the one, and the line keeps the day of its stamp.
   for (const call of calls.values()) {
     const when = whenOfCall(call);
     if (!call.ok || !call.write || !when) continue;
     for (const line_id of call.write.line_ids) {
-      const line = lines.get(lineKey({ ...call.write, line_id }));
-      if (line?.write_id?.split('.')[0] !== call.session) continue;
-      if (line.time?.basis === 'write-log') {
-        const logged = whenOfSecond(line.time.at);
-        if (!logged || logged.from > when.to || when.from > logged.to) continue;
-      } else if (line.time?.basis === 'trace' && line.time.at <= call.t) {
-        continue;
-      }
+      const key = lineKey({ ...call.write, line_id });
+      const [line, second] = [lines.get(key), logged.get(key)];
+      if (!second || line?.write_id?.split('.')[0] !== call.session) continue;
+      if (second.from > when.to || when.from > second.to) continue;
+      if (line.time?.basis === 'trace' && line.time.at <= call.t) continue;
       line.when = when;
       line.time = { at: call.t, basis: 'trace' };
     }

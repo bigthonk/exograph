@@ -82,11 +82,11 @@ count.
 The server cuts every answer to the viewer. On top, everything outside `readable` is dropped before
 anything is compared or counted, so a transfer goes as a whole when either side does, and no gap
 tells that something was there. The loader asks for the session and the trace again at its end.
-A call that is gone by then is dropped with the note read for it. When the token of the tab, the
-caller or their readable vaults changed meanwhile, or a call is gone from between others, it keeps
-nothing and throws `AccessChanged`. A client with a token of its own passes `getToken`. A result is
-of the moment it was loaded: load again when access may have changed. Nothing is stored or sent
-anywhere.
+A call that is gone by then is dropped with the note read for it. The loader keeps nothing and
+throws `AccessChanged` when the token of the tab, the caller or their readable vaults changed
+meanwhile, when a call is gone from between others, or when an answer names a vault that was not
+readable at the start. A client with a token of its own passes `getToken`. A result is of the moment
+it was loaded: load again when access may have changed. Nothing is stored or sent anywhere.
 
 ## What the records cannot tell
 

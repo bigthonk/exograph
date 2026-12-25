@@ -502,6 +502,58 @@ describe('counted once', () => {
     expect(transfers[1]?.source.line_id).toBe(A); // the evidence names this one
   });
 
+  describe('one line that cites a source and its second writing', () => {
+    const newer = author(FIRST_AGENT.actor, { model: 'example/newer' });
+    const copy: StoryLine = { ...source, id: A2, by: newer, t: '2026-12-01T09:30:00Z' };
+    const onlyCopy = readBy('2026-12-01T09:45:00.000Z', { names: [A2], lines: 1 });
+    const both = (names: string[], more: Partial<StoryLine> = {}): StoryLine => ({
+      ...cites,
+      text: `Did so, see [[Launch#^${A}]] and [[Launch#^${A2}]]`,
+      points: names.map((to) => ({ name: 'mentions', to })),
+      ...more,
+    });
+
+    it.each([[[A, A2]], [[A2, A]]])('counts once, by its best evidence: %j', (order) => {
+      const { transfers } = run([source, copy, both(order)], [onlyCopy]);
+      expect(transfers.filter((t) => t.kind === 'citation')).toMatchObject([
+        {
+          source: { line_id: A2, countAs: { line_id: A } },
+          strength: 'named-after-line',
+          support: [{ kind: 'link' }, { kind: 'read', shown: 'named' }],
+          repeats: 0,
+        },
+      ]);
+    });
+
+    it('counts a second such line as one more', () => {
+      const again = both([A2, A], { id: B2, t: '2026-12-01T11:00:00Z' });
+      for (const lines of [
+        [both([A, A2]), again],
+        [again, both([A2, A])],
+      ]) {
+        const { transfers } = run([source, copy, ...lines]);
+        expect(transfers).toMatchObject([{ destination: { line_id: B }, repeats: 1 }]);
+      }
+    });
+
+    it('is the action alone when it acts on one and mentions the other', () => {
+      for (const [acts, mentions] of [
+        [A, A2],
+        [A2, A],
+      ] as const) {
+        const line = both([], {
+          points: [
+            { name: 'mentions', to: mentions },
+            { name: 'endorses', to: acts },
+          ],
+        });
+        expect(run([source, copy, line]).transfers).toMatchObject([
+          { kind: 'action', action: 'endorses', source: { line_id: acts }, repeats: 0 },
+        ]);
+      }
+    });
+  });
+
   it('a citation of two sources, after both were written again', () => {
     const C = 'cccccccccccc';
     const C2 = 'cccccccccccd';
@@ -805,6 +857,62 @@ describe('what the viewer may not read', () => {
 });
 
 describe('partial history', () => {
+  it('does not date a line by a call that wrote it again', () => {
+    // Cited, then read, then the same append again in that session. The write log and the
+    // trace no longer have the first append.
+    const input = story([source, cites], [readBy('2026-12-01T10:01:00.000Z', { session: 's-b' })]);
+    const reads = input.reads?.map((read) => ({
+      ...read,
+      lines: (read.lines ?? []).map((line) =>
+        line.loc.line_id === B ? { ...line, write_id: 's-b.1' } : line,
+      ),
+    }));
+    const [read] = input.calls ?? [];
+    const again = {
+      seq: 9,
+      t: '2026-12-01T10:02:00.000Z',
+      session: 's-b',
+      tool: 'note_append',
+      ok: true,
+      ms: 2,
+      write: { vault: VAULT, note: LOG, line_ids: [B] },
+    };
+    const { transfers } = classifyTransfers({
+      ...input,
+      writes: input.writes?.filter((write) => write.note !== LOG),
+      reads,
+      calls: read ? [read, again] : [],
+    });
+    expect(transfers.filter((t) => t.kind === 'citation')).toMatchObject([
+      { destination: { line_id: B }, strength: 'named', time: { basis: 'stamp' } },
+    ]);
+  });
+
+  it('dates a write by the first call in its logged second, in any order of the calls', () => {
+    const input = story([source, cites]);
+    const session = input.writes?.find((write) => write.note === LOG)?.write_id.split('.')[0] ?? '';
+    const call = (seq: number, t: string) => ({
+      seq,
+      t,
+      session,
+      tool: 'note_append',
+      ok: true,
+      ms: 2,
+      write: { vault: VAULT, note: LOG, line_ids: [B] },
+    });
+    // The last is of before the logged second: another write, whatever came first in the list.
+    const calls = [
+      call(2, '2026-12-01T10:00:00.300Z'),
+      call(3, '2026-12-01T10:00:00.700Z'),
+      call(1, '2026-12-01T09:00:00.000Z'),
+    ];
+    for (const order of [calls, [...calls].reverse()]) {
+      expect(classifyTransfers({ ...input, calls: order }).transfers).toMatchObject([
+        { time: { at: '2026-12-01T10:00:00.300Z', basis: 'trace' } },
+      ]);
+    }
+  });
+
   it('does not say that a line names nothing when the line it names has no record', () => {
     const other: StoryLine = { ...source, id: B2, note: 'other.md' };
     const names: StoryLine = {

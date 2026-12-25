@@ -15,7 +15,7 @@ import type {
 import { readToken } from '../../api/token';
 import { lineBody } from '../../provenance/model';
 import { callKey, lineKey, noteKey, POINTER } from './facts';
-import type { GapReason, LineRef, NoteRef, TransferInput } from './types';
+import type { GapReason, LineRef, NoteRef, RecordedCall, TransferInput } from './types';
 
 export interface LoadLimits {
   /** Calls to the server in all, the two for the session included. At least 2 are made. */
@@ -73,6 +73,17 @@ export async function loadTransferInput(
   };
 
   const session = await send(() => api.session(call));
+  const scope = new Set(session.vaults.read);
+  /**
+   * The items that name no vault but those the viewer could read at the start. Another one means
+   * that a vault opened meanwhile. It may be closed again by the end, when the session is as it
+   * was, so nothing is kept. A list of vaults that was cut cannot tell: then only the item goes.
+   */
+  const inScope = <T>(items: readonly T[]): T[] => {
+    const kept = items.filter((item) => !namesOther(item, scope));
+    if (kept.length < items.length && !session.vaults.cut) throw new AccessChanged();
+    return kept;
+  };
   let left = limits.calls - 2; // the session is asked for at the start and at the end
 
   /** One answer; undefined, and a reason in `gone`, when the server has none for that place. */
@@ -121,7 +132,7 @@ export async function loadTransferInput(
         found.missing,
       );
       if (!answer) return found;
-      found.reads.push(answer);
+      found.reads.push(...inScope([answer]));
       if (answer.cut) found.missing.add('answer-missing');
       if (!answer.truncated) return found;
       // A next span that does not move on would ask for ever.
@@ -141,7 +152,8 @@ export async function loadTransferInput(
   let first: Event[] | undefined;
   try {
     let cursor: string | undefined;
-    for (let page = 0; page < limits.writePages; page += 1) {
+    let more = true; // until an answer says that there is no older write
+    for (let page = 0; more && page < limits.writePages; page += 1) {
       const at = cursor;
       pay();
       const answer = await get(
@@ -149,14 +161,16 @@ export async function loadTransferInput(
         'writes-partial',
         missing,
       );
-      writes.push(...(answer?.writes ?? []));
-      cursor = answer?.more ? answer.cursor : undefined;
+      writes.push(...inScope(answer?.writes ?? []));
+      cursor = answer?.cursor;
+      more = answer?.more ?? true;
       if (!cursor) break;
     }
-    if (cursor) missing.add('writes-partial');
+    if (more) missing.add('writes-partial');
 
     pay(2); // it is asked for again at the end
-    first = (await trace(missing))?.events;
+    const newest = await trace(missing);
+    first = newest && inScope(newest.events);
 
     // The lines that name another line, newest first, and what they point at.
     const { naming, silent } = byWhatTheyName(writes);
@@ -177,7 +191,7 @@ export async function loadTransferInput(
           'links-partial',
           missing,
         );
-        for (const link of answer?.edges ?? []) {
+        for (const link of inScope(answer?.edges ?? [])) {
           links.push(link);
           if (link.kind === 'relation' && 'note' in link.to) want(pointedAt, link.to);
         }
@@ -198,17 +212,20 @@ export async function loadTransferInput(
 
   // Whose calls the viewer sees depends on who owns which agent, which no answer gives. So the
   // trace that chose the notes above is dropped, and the one that counts is asked for last. A
-  // call made since is left for the next load: the notes were read before it.
-  let calls: Event[] | undefined;
+  // call made since is left for the next load: the notes were read before it. A call is given as
+  // the last trace has it, which may tell less of it than the first did.
+  let calls: RecordedCall[] | undefined;
   if (first) {
     const last = await trace(missing);
-    const [before, after] = [first.map(callKey), new Set(last?.events.map(callKey))];
+    const events = last && inScope(last.events);
+    const [before, after] = [first.map(callKey), new Set(events?.map(callKey))];
     // The server forgets its oldest calls first. One that is gone from between others was
     // taken from the viewer, and may have used up what was left for the others.
     const kept = before.findLastIndex((key) => after.has(key)) + 1;
     if (last && before.slice(0, kept).some((key) => !after.has(key))) throw new AccessChanged();
     if (last?.older) missing.add('trace-partial');
-    calls = last && first.slice(0, kept);
+    const known = new Set(before);
+    calls = events?.filter((event) => known.has(callKey(event))).map(recordedCall);
   }
   // What was read only because of a call that is gone goes with it, and what that lacked.
   const reads: ReadResult[] = [];
@@ -237,13 +254,41 @@ export async function loadTransferInput(
 const access = ({ caller, vaults }: Session) =>
   JSON.stringify([caller.actor, caller.chain, vaults.read]);
 
+/** Whether a vault outside `scope` is named anywhere in an answer. Every place names its vault. */
+function namesOther(value: unknown, scope: ReadonlySet<string>): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  if (Array.isArray(value)) return value.some((item) => namesOther(item, scope));
+  return Object.entries(value).some(([key, item]: [string, unknown]) => {
+    if (key === 'vault' && typeof item === 'string') return !scope.has(item);
+    if (key === 'vaults' && Array.isArray(item)) {
+      return item.some((name: unknown) => typeof name === 'string' && !scope.has(name));
+    }
+    return namesOther(item, scope);
+  });
+}
+
+/** What is read of a call: not its query, its client or its error, which are the viewer's own. */
+const recordedCall = (event: Event): RecordedCall => ({
+  seq: event.seq,
+  t: event.t,
+  session: event.session,
+  tool: event.tool,
+  ok: event.ok,
+  ms: event.ms,
+  ...(event.chain ? { chain: event.chain } : {}),
+  ...(event.counts ? { counts: event.counts } : {}),
+  ...(event.subject ? { subject: event.subject } : {}),
+  ...(event.touched ? { touched: event.touched } : {}),
+  ...(event.write ? { write: event.write } : {}),
+});
+
 /** Adds the note of `at`, unless it is a source, which holds no observation lines. */
 function want(notes: Map<string, NoteRef>, { vault, note }: NoteRef): void {
   if (!note.startsWith('sources/')) notes.set(noteKey({ vault, note }), { vault, note });
 }
 
 /** The notes that agents read, in the order of the calls. */
-function notesRead(calls: readonly Event[] = []): Map<string, NoteRef> {
+function notesRead(calls: readonly RecordedCall[] = []): Map<string, NoteRef> {
   const notes = new Map<string, NoteRef>();
   for (const { tool, ok, subject, chain } of calls) {
     if (tool !== 'read' || !ok || !chain?.at(-1)?.startsWith('agent:')) continue;
