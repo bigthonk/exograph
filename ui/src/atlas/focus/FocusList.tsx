@@ -24,7 +24,13 @@ import type { SearchState } from '../../search/grammar';
 import { markParts } from '../../search/highlight';
 import { useNamesAmongAll, type RepositoryNames } from '../code/names';
 import type { Place } from './memory';
-import type { FocusAnswer, FocusNode, MatchLine, NodeKind } from './reader';
+import {
+  linkedReplacement,
+  type FocusAnswer,
+  type FocusNode,
+  type MatchLine,
+  type NodeKind,
+} from './reader';
 import { connectionsOf, restWord, roleOf } from './words';
 
 const LINKS = 'text-md font-medium text-accent underline underline-offset-2';
@@ -334,7 +340,7 @@ function Mark({ kind }: { kind: NodeKind }) {
 function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
   // The words, without the tokens the chips below repeat.
   const text = line.line ? lineBody(line.raw) || line.raw : line.raw;
-  const replacement = line.replacements.length === 1 ? line.replacements[0] : undefined;
+  const replacement = linkedReplacement(line);
   return (
     <>
       <p className="font-mono text-mono break-words text-fg">
@@ -377,8 +383,12 @@ function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
               ) : null}
             </>
           ) : null}
-          {replacement?.line_id && !replacement.cut ? (
-            <Link className={LINKS} to={inspectLineHref(replacement, state.as_of || undefined)}>
+          {replacement ? (
+            <Link
+              aria-label={`Open replacement for “${text}”`}
+              className={LINKS}
+              to={inspectLineHref(replacement, state.as_of || undefined)}
+            >
               Open replacement
             </Link>
           ) : null}

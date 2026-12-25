@@ -60,6 +60,12 @@ export interface MatchLine {
   replacements: NoteLoc[];
 }
 
+/** A direct link is possible only when there is one identifiable replacement. */
+export function linkedReplacement(line: MatchLine): NoteLoc | undefined {
+  const by = line.replacements.length === 1 ? line.replacements[0] : undefined;
+  return by?.line_id && !by.cut ? by : undefined;
+}
+
 export interface FocusNode {
   /** `noteKey` of a note; the anchor of code. */
   key: string;
@@ -395,7 +401,16 @@ class Reading {
     onWait: (error: ApiError) => void,
   ): Promise<boolean> {
     let lost = false;
-    await each(earlier.nodes, async ({ key, vault, path }) => {
+    // A replacement linked from a match need not be a node on the map.
+    const named = new Map<string, Pick<FocusNode, 'vault' | 'path'>>();
+    for (const node of earlier.nodes) {
+      named.set(node.key, node);
+      for (const line of node.lines) {
+        const by = linkedReplacement(line);
+        if (by) named.set(noteKey(by.vault, by.note), { vault: by.vault, path: by.note });
+      }
+    }
+    await each([...named], async ([key, { vault, path }]) => {
       if (this.closed.has(key)) lost = true;
       if (lost || this.refuses() || vault === null || path === null || this.reads.has(key)) return;
       try {

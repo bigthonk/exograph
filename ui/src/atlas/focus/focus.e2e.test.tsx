@@ -84,7 +84,7 @@ describe('replaced lines on the map', () => {
     path: 'orchid.md',
     title: 'Orchid',
     lines: [
-      { text: 'Orchid opens on Monday.', from: '2026-10-01', replacedBy: 1 },
+      { text: 'Orchid opens on Monday.', from: '2026-10-01', replacedBy: [{ index: 1 }] },
       { text: 'Orchid opens on Tuesday.', from: '2026-10-20' },
     ],
   };
@@ -98,10 +98,61 @@ describe('replaced lines on the map', () => {
     expect(lines).toHaveTextContent('Monday');
     expect(lines).not.toHaveTextContent('Tuesday');
     expect(within(lines).getByText('superseded')).toBeVisible();
-    expect(within(lines).getByRole('link', { name: 'Open replacement' })).toHaveAttribute(
+    const link = within(lines).getByRole('link', {
+      name: 'Open replacement for “Orchid opens on Monday.”',
+    });
+    expect(link).toHaveAttribute('href', '/inspect?vault=org&note=orchid.md&line=orchid.md%3A1');
+  });
+
+  it('counts multiple replacements without choosing one or linking a cut location', async () => {
+    const { user } = open('/atlas?q=Monday', [
+      {
+        ...orchid,
+        lines: [
+          { text: 'Monday morning', replacedBy: [{ index: 2 }, { index: 3 }] },
+          { text: 'Monday evening', replacedBy: [{ index: 2, cut: true }] },
+          { text: 'Tuesday' },
+          { text: 'Wednesday' },
+        ],
+      },
+    ]);
+    await section(/^Matching notes/);
+    await user.click(row(/^Orchid/));
+    const lines = within(screen.getByRole('list', { name: 'Matching lines' }));
+    expect(lines.getByText('superseded ×2')).toBeVisible();
+    expect(lines.getByText('superseded')).toBeVisible();
+    expect(lines.queryByRole('link')).toBeNull();
+  });
+
+  it('keeps the date on the link once the replacement starts', async () => {
+    const { user } = open('/atlas?q=Monday&as_of=2026-10-20', [orchid]);
+    await section(/^Matching notes/);
+    await user.click(row(/^Orchid/));
+    const lines = within(screen.getByRole('list', { name: 'Matching lines' }));
+    expect(lines.getByText('superseded')).toBeVisible();
+    expect(lines.getByRole('link')).toHaveAttribute(
       'href',
-      '/inspect?vault=org&note=orchid.md&line=orchid.md%3A1',
+      '/inspect?vault=org&note=orchid.md&line=orchid.md%3A1&as_of=2026-10-20',
     );
+  });
+
+  it('drops an earlier answer when a linked replacement outside the map is gone', async () => {
+    const { user, memory } = open('/atlas?q=Monday', [
+      { ...orchid, lines: [{ text: 'Monday', replacedBy: [{ title: 'Dates', index: 0 }] }] },
+      { title: 'Dates', path: 'dates.md', lines: [{ text: 'Tuesday' }] },
+    ]);
+    await section(/^Matching notes/);
+    await user.click(row(/^Orchid/));
+    expect(screen.getByRole('link', { name: /Open replacement/ })).toBeVisible();
+    memory.remove('Dates');
+    memory.before = (tool) => {
+      if (tool === 'search') throw new ApiError(500, 'internal', 'broken');
+    };
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await screen.findByRole('alert', {}, PATIENT);
+    expect(screen.queryByRole('link', { name: /Open replacement/ })).toBeNull();
   });
 
   it('keeps the line current before its replacement starts', async () => {
