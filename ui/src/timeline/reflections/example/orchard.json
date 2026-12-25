@@ -1,0 +1,868 @@
+{
+  "reads": [
+    {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-03-02",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "e1e7e0a45fcd",
+            "lines": [11, 11],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Spring walk 2026-03-02"
+            }
+          ],
+          "superseded_by": [
+            {
+              "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+              "line_id": "a6366f0c659d",
+              "lines": [16, 16],
+              "note": "plans/orchard-plans.md",
+              "vault": "team/orchard"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-02",
+            "to": "2026-05-04"
+          },
+          "written": "2026-03-02"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "fact",
+          "date": "2026-03-02",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "c8abc0792c3b",
+            "lines": [12, 12],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Spring walk 2026-03-02"
+            }
+          ],
+          "superseded_by": [
+            {
+              "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+              "line_id": "3692d58c2777",
+              "lines": [17, 17],
+              "note": "plans/orchard-plans.md",
+              "vault": "team/orchard"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-02",
+            "to": "2026-03-20"
+          },
+          "written": "2026-03-02"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-03-02",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "7df7d311b9bf",
+            "lines": [13, 13],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m3",
+              "resolved": true,
+              "target": "Spring walk 2026-03-02"
+            }
+          ],
+          "superseded_by": [
+            {
+              "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+              "line_id": "788d332e2283",
+              "lines": [18, 18],
+              "note": "plans/orchard-plans.md",
+              "vault": "team/orchard"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-02",
+            "to": "2026-06-08"
+          },
+          "written": "2026-03-02"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "decision",
+          "date": "2026-03-02",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "ee729d5347a8",
+            "lines": [14, 14],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m4",
+              "resolved": true,
+              "target": "Spring walk 2026-03-02"
+            }
+          ],
+          "superseded_by": [
+            {
+              "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+              "line_id": "44c7f9d447e1",
+              "lines": [20, 20],
+              "note": "plans/orchard-plans.md",
+              "vault": "team/orchard"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-02",
+            "to": "2026-07-01"
+          },
+          "written": "2026-03-02"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:scout",
+            "chain": ["person:ada", "agent:scout"],
+            "id": "1aa7c67d",
+            "identity_trust": "local",
+            "kind": "ai",
+            "origin": "record",
+            "owners": {
+              "agent:scout": "person:ada"
+            }
+          },
+          "category": "fact",
+          "date": "2026-03-02",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "a7d14cf5f7e8",
+            "lines": [15, 15],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "resolved": true,
+              "target": "Spring walk 2026-03-02"
+            }
+          ],
+          "superseded_by": [
+            {
+              "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+              "line_id": "0760f14184a7",
+              "lines": [21, 21],
+              "note": "plans/orchard-plans.md",
+              "vault": "team/orchard"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-02",
+            "to": "2026-07-01"
+          },
+          "written": "2026-03-03"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "supersedes",
+          "date": "2026-05-03",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "a6366f0c659d",
+            "lines": [16, 16],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [
+            {
+              "line_id": "e1e7e0a45fcd",
+              "resolved": true,
+              "target": "Orchard plans",
+              "type": "supersedes"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Pump trial 2026-05-03"
+            }
+          ],
+          "valid": {
+            "from": "2026-05-04"
+          },
+          "written": "2026-05-04"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "supersedes",
+          "date": "2026-03-20",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "3692d58c2777",
+            "lines": [17, 17],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [
+            {
+              "line_id": "c8abc0792c3b",
+              "resolved": true,
+              "target": "Orchard plans",
+              "type": "supersedes"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Frost log 2026"
+            }
+          ],
+          "valid": {
+            "from": "2026-03-20"
+          },
+          "written": "2026-06-25"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ben",
+            "chain": ["person:ben"],
+            "id": "3969c7b5",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "supersedes",
+          "date": "2026-06-08",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "788d332e2283",
+            "lines": [18, 18],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [
+            {
+              "line_id": "7df7d311b9bf",
+              "resolved": true,
+              "target": "Orchard plans",
+              "type": "supersedes"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Bee walk 2026-06-08"
+            }
+          ],
+          "valid": {
+            "from": "2026-06-08"
+          },
+          "written": "2026-06-08"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "contradiction",
+          "date": "2026-06-10",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "753dee2854b9",
+            "lines": [19, 19],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [
+            {
+              "line_id": "788d332e2283",
+              "resolved": true,
+              "target": "Orchard plans",
+              "type": "contradicts"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [],
+          "unsourced": "talk by the hives",
+          "valid": {
+            "from": "2026-06-10"
+          },
+          "written": "2026-06-10"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:scout",
+            "chain": ["person:ada", "agent:scout"],
+            "id": "1aa7c67d",
+            "identity_trust": "local",
+            "kind": "ai",
+            "origin": "record",
+            "owners": {
+              "agent:scout": "person:ada"
+            }
+          },
+          "category": "supersedes",
+          "date": "2026-07-01",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "44c7f9d447e1",
+            "lines": [20, 20],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [
+            {
+              "line_id": "ee729d5347a8",
+              "resolved": true,
+              "target": "Orchard plans",
+              "type": "supersedes"
+            }
+          ],
+          "provenance": "inferred",
+          "sources": [
+            {
+              "resolved": true,
+              "target": "Bee walk 2026-06-08"
+            }
+          ],
+          "valid": {
+            "from": "2026-07-01"
+          },
+          "written": "2026-07-02"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:scout",
+            "chain": ["person:ada", "agent:scout"],
+            "id": "1aa7c67d",
+            "identity_trust": "local",
+            "kind": "ai",
+            "origin": "record",
+            "owners": {
+              "agent:scout": "person:ada"
+            }
+          },
+          "category": "supersedes",
+          "date": "2026-07-01",
+          "loc": {
+            "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+            "line_id": "0760f14184a7",
+            "lines": [21, 21],
+            "note": "plans/orchard-plans.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [
+            {
+              "line_id": "a7d14cf5f7e8",
+              "resolved": true,
+              "target": "Orchard plans",
+              "type": "supersedes"
+            }
+          ],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": false,
+              "target": "Barn survey 2026-07-01"
+            }
+          ],
+          "valid": {
+            "from": "2026-07-01"
+          },
+          "written": "2026-07-02"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+        "note": "plans/orchard-plans.md",
+        "vault": "team/orchard"
+      },
+      "superseded": [
+        {
+          "by": [
+            {
+              "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+              "line_id": "a6366f0c659d",
+              "lines": [16, 16],
+              "note": "plans/orchard-plans.md",
+              "vault": "team/orchard"
+            }
+          ],
+          "line": 11
+        },
+        {
+          "by": [
+            {
+              "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+              "line_id": "3692d58c2777",
+              "lines": [17, 17],
+              "note": "plans/orchard-plans.md",
+              "vault": "team/orchard"
+            }
+          ],
+          "line": 12
+        },
+        {
+          "by": [
+            {
+              "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+              "line_id": "788d332e2283",
+              "lines": [18, 18],
+              "note": "plans/orchard-plans.md",
+              "vault": "team/orchard"
+            }
+          ],
+          "line": 13
+        },
+        {
+          "by": [
+            {
+              "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+              "line_id": "44c7f9d447e1",
+              "lines": [20, 20],
+              "note": "plans/orchard-plans.md",
+              "vault": "team/orchard"
+            }
+          ],
+          "line": 14
+        },
+        {
+          "by": [
+            {
+              "checksum": "sha256:5c4cd2d943632ce3d17b1c8b9da9c7ca9e71759937d3ea55c4ec26b4a872180f",
+              "line_id": "0760f14184a7",
+              "lines": [21, 21],
+              "note": "plans/orchard-plans.md",
+              "vault": "team/orchard"
+            }
+          ],
+          "line": 15
+        }
+      ],
+      "text": "---\ntitle: Orchard plans\ntype: project\nderived: true\nauthor: ada\n---\n# Orchard plans\n\n## Observations\n\n- [decision] We water the orchard by hand, because the pump is not worth its cost #stated (by:ada@91072099 2026-03-02) src:[[Spring walk 2026-03-02]] @m1 (2026-03-02)\n- [fact] The north slope needs no frost cover #stated (by:ada@91072099 2026-03-02) src:[[Spring walk 2026-03-02]] @m2 (2026-03-02)\n- [decision] The bees stay on the east side #stated (by:ada@91072099 2026-03-02) src:[[Spring walk 2026-03-02]] @m3 (2026-03-02)\n- [decision] The cider press stays in the barn #stated (by:ada@91072099 2026-03-02) src:[[Spring walk 2026-03-02]] @m4 (2026-03-02)\n- [fact] The barn roof lasts another ten years #stated (by:scout@1aa7c67d 2026-03-03) src:[[Spring walk 2026-03-02]] (2026-03-02)\n- [supersedes] @effective:2026-05-04 We do not water by hand any more: the pump pays for itself in one dry month, replaces [[Orchard plans#^e1e7e0a45fcd]] #stated (by:ada@91072099 2026-05-04) src:[[Pump trial 2026-05-03]] @m2 (2026-05-03)\n- [supersedes] @effective:2026-03-20 The north slope needs frost cover until April, at least below the wall, replaces [[Orchard plans#^c8abc0792c3b]] #stated (by:ada@91072099 2026-06-25) src:[[Frost log 2026]] @m1 (2026-03-20)\n- [supersedes] @effective:2026-06-08 The bees move to the west side, replaces [[Orchard plans#^7df7d311b9bf]] #stated (by:ben@3969c7b5 2026-06-08) src:[[Bee walk 2026-06-08]] @m1 (2026-06-08)\n- [contradiction] The west side has no water for the bees in August [[Orchard plans#^788d332e2283]] #stated (by:ada@91072099 2026-06-10) (unsourced - owner fiat, talk by the hives) (2026-06-10)\n- [supersedes] @effective:2026-07-01 The cider press has probably moved to the shed, replaces [[Orchard plans#^ee729d5347a8]] #inferred (by:scout@1aa7c67d 2026-07-02) src:[[Bee walk 2026-06-08]] (2026-07-01)\n- [supersedes] @effective:2026-07-01 The barn roof lasts two more years, replaces [[Orchard plans#^a7d14cf5f7e8]] #stated (by:scout@1aa7c67d 2026-07-02) src:[[Barn survey 2026-07-01]] @m1 (2026-07-01)\n",
+      "truncated": false,
+      "vaults": ["team/orchard"]
+    },
+    {
+      "drift": [],
+      "lines": [
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "prediction",
+          "date": "2026-06-01",
+          "loc": {
+            "checksum": "sha256:11ed75ec1cb4978d020388af9634923698cd384027c4619985f52346520ca452",
+            "line_id": "72f7b53cb2f9",
+            "lines": [11, 11],
+            "note": "plans/orchard-forecasts.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Summer plan 2026-06-01"
+            }
+          ],
+          "valid": {
+            "from": "2026-09-01",
+            "to": "2026-10-01"
+          },
+          "written": "2026-06-01"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "prediction",
+          "date": "2026-06-01",
+          "loc": {
+            "checksum": "sha256:11ed75ec1cb4978d020388af9634923698cd384027c4619985f52346520ca452",
+            "line_id": "f0c4cf386539",
+            "lines": [12, 12],
+            "note": "plans/orchard-forecasts.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Summer plan 2026-06-01"
+            }
+          ],
+          "valid": {
+            "from": "2026-06-01"
+          },
+          "written": "2026-06-01"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "prediction",
+          "date": "2026-06-01",
+          "loc": {
+            "checksum": "sha256:11ed75ec1cb4978d020388af9634923698cd384027c4619985f52346520ca452",
+            "line_id": "f942329742da",
+            "lines": [13, 13],
+            "note": "plans/orchard-forecasts.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m3",
+              "resolved": true,
+              "target": "Summer plan 2026-06-01"
+            }
+          ],
+          "valid": {
+            "from": "2026-11-01",
+            "to": "2026-12-01"
+          },
+          "written": "2026-06-01"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "prediction",
+          "date": "2026-06-01",
+          "loc": {
+            "checksum": "sha256:11ed75ec1cb4978d020388af9634923698cd384027c4619985f52346520ca452",
+            "line_id": "d616b433bf30",
+            "lines": [14, 14],
+            "note": "plans/orchard-forecasts.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m4",
+              "resolved": true,
+              "target": "Summer plan 2026-06-01"
+            }
+          ],
+          "valid": {
+            "from": "2026-08-01",
+            "to": "2026-09-01"
+          },
+          "written": "2026-06-01"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ada",
+            "chain": ["person:ada"],
+            "id": "91072099",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "prediction",
+          "date": "2026-06-01",
+          "loc": {
+            "checksum": "sha256:11ed75ec1cb4978d020388af9634923698cd384027c4619985f52346520ca452",
+            "line_id": "b7334b3b4a70",
+            "lines": [15, 15],
+            "note": "plans/orchard-forecasts.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m5",
+              "resolved": true,
+              "target": "Summer plan 2026-06-01"
+            }
+          ],
+          "valid": {
+            "from": "2026-07-01",
+            "to": "2026-08-01"
+          },
+          "written": "2026-06-01"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ben",
+            "chain": ["person:ben"],
+            "id": "3969c7b5",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "outcome",
+          "date": "2026-09-30",
+          "loc": {
+            "checksum": "sha256:11ed75ec1cb4978d020388af9634923698cd384027c4619985f52346520ca452",
+            "line_id": "8ee33f6c6b1b",
+            "lines": [16, 16],
+            "note": "plans/orchard-forecasts.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": true,
+              "target": "Harvest count 2026-09-30"
+            }
+          ],
+          "valid": {
+            "from": "2026-09-30"
+          },
+          "written": "2026-10-14"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ben",
+            "chain": ["person:ben"],
+            "id": "3969c7b5",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "outcome",
+          "date": "2026-09-30",
+          "loc": {
+            "checksum": "sha256:11ed75ec1cb4978d020388af9634923698cd384027c4619985f52346520ca452",
+            "line_id": "2b1f920efe73",
+            "lines": [17, 17],
+            "note": "plans/orchard-forecasts.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m2",
+              "resolved": true,
+              "target": "Harvest count 2026-09-30"
+            }
+          ],
+          "valid": {
+            "from": "2026-09-30"
+          },
+          "written": "2026-10-14"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "person:ben",
+            "chain": ["person:ben"],
+            "id": "3969c7b5",
+            "identity_trust": "local",
+            "kind": "human",
+            "origin": "record",
+            "owners": {}
+          },
+          "category": "outcome",
+          "date": "2026-08-31",
+          "loc": {
+            "checksum": "sha256:11ed75ec1cb4978d020388af9634923698cd384027c4619985f52346520ca452",
+            "line_id": "d1cfc8bc84ff",
+            "lines": [18, 18],
+            "note": "plans/orchard-forecasts.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "stated",
+          "sources": [
+            {
+              "at": "m1",
+              "resolved": false,
+              "target": "Market ledger 2026-08"
+            }
+          ],
+          "valid": {
+            "from": "2026-08-31"
+          },
+          "written": "2026-09-02"
+        },
+        {
+          "anchors": [],
+          "author": {
+            "actor": "agent:scout",
+            "chain": ["person:ada", "agent:scout"],
+            "id": "1aa7c67d",
+            "identity_trust": "local",
+            "kind": "ai",
+            "origin": "record",
+            "owners": {
+              "agent:scout": "person:ada"
+            }
+          },
+          "category": "outcome",
+          "date": "2026-07-31",
+          "loc": {
+            "checksum": "sha256:11ed75ec1cb4978d020388af9634923698cd384027c4619985f52346520ca452",
+            "line_id": "d73ccd0bceb3",
+            "lines": [19, 19],
+            "note": "plans/orchard-forecasts.md",
+            "vault": "team/orchard"
+          },
+          "pointers": [],
+          "provenance": "inferred",
+          "sources": [
+            {
+              "resolved": true,
+              "target": "Harvest count 2026-09-30"
+            }
+          ],
+          "valid": {
+            "from": "2026-07-31"
+          },
+          "written": "2026-08-02"
+        }
+      ],
+      "loc": {
+        "checksum": "sha256:11ed75ec1cb4978d020388af9634923698cd384027c4619985f52346520ca452",
+        "note": "plans/orchard-forecasts.md",
+        "vault": "team/orchard"
+      },
+      "text": "---\ntitle: Orchard forecasts\ntype: project\nderived: true\nauthor: ada\n---\n# Orchard forecasts\n\n## Observations\n\n- [prediction] @effective[2026-09-01,2026-10-01) The September harvest fills 40 crates, if there is no hail #stated (by:ada@91072099 2026-06-01) src:[[Summer plan 2026-06-01]] @m1 (2026-06-01)\n- [prediction] The cider will do well soon #stated (by:ada@91072099 2026-06-01) src:[[Summer plan 2026-06-01]] @m2 (2026-06-01)\n- [prediction] @effective[2026-11-01,2026-12-01) The new shed opens in November #stated (by:ada@91072099 2026-06-01) src:[[Summer plan 2026-06-01]] @m3 (2026-06-01)\n- [prediction] @effective[2026-08-01,2026-09-01) The August market pays for the boxes #stated (by:ada@91072099 2026-06-01) src:[[Summer plan 2026-06-01]] @m4 (2026-06-01)\n- [prediction] @effective[2026-07-01,2026-08-01) The road is mended by the end of July #stated (by:ada@91072099 2026-06-01) src:[[Summer plan 2026-06-01]] @m5 (2026-06-01)\n- [outcome] partly fulfilled: 31 crates, with hail on the 12th, for [[Orchard forecasts#^72f7b53cb2f9]] #stated (by:ben@3969c7b5 2026-10-14) src:[[Harvest count 2026-09-30]] @m1 (2026-09-30)\n- [outcome] unclear: 12 bottles went in July, and nobody said what doing well means, for [[Orchard forecasts#^f0c4cf386539]] #stated (by:ben@3969c7b5 2026-10-14) src:[[Harvest count 2026-09-30]] @m2 (2026-09-30)\n- [outcome] fulfilled: the boxes were paid for, for [[Orchard forecasts#^d616b433bf30]] #stated (by:ben@3969c7b5 2026-09-02) src:[[Market ledger 2026-08]] @m1 (2026-08-31)\n- [outcome] fulfilled: the van came through without a detour, for [[Orchard forecasts#^b7334b3b4a70]] #inferred (by:scout@1aa7c67d 2026-08-02) src:[[Harvest count 2026-09-30]] (2026-07-31)\n",
+      "truncated": false,
+      "vaults": ["team/orchard"]
+    }
+  ]
+}
