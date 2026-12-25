@@ -340,7 +340,7 @@ describe('recap since the last acknowledgment', () => {
         ...request,
         acknowledged,
       });
-      expect(result.coverage.baseline).toBe('scope-changed');
+      expect(result.coverage.baseline).toBe('first-visit');
       expect(result.since).toBe(now - 86_400_000);
       expect(result.counts.newNotes).toBeNull();
     }
@@ -367,6 +367,50 @@ describe('recap since the last acknowledgment', () => {
       expect(result.candidate).toBeNull();
     }
     expect(endless).toHaveLength(5);
+  });
+
+  it('keeps older Activity on a persistent graph cut, which a fresh start cannot fix', async () => {
+    const day = 86_400_000;
+    const end = last + 3 * day;
+    const data = () =>
+      pages(
+        [{ writes: [write('early', last + day)], more: false }],
+        [{ ...graph(), cut: true, more: true, cursor: 'more' }, new Error('offline')],
+      );
+    const acknowledged = await visit();
+    const saved = await loadWindow(data(), { ...options, now: end, acknowledged });
+    const fresh = await loadWindow(data(), { ...options, now: end, acknowledged: null });
+    expect(saved.changes).toMatchObject([{ writeId: 'early' }]);
+    expect(fresh.changes).toEqual([]);
+    for (const result of [saved, fresh]) {
+      expect(result.coverage).toMatchObject({ activity: 'complete', graph: 'cut' });
+      expect(result.counts.newNotes).toBeNull();
+      expect(result.candidate).toBeNull();
+    }
+  });
+
+  it('rejects revoked credentials during paging and a clock behind the acknowledgment', async () => {
+    const refused = new ApiError(401, 'refused', 'unauthorized');
+    const api = pages([{ writes: [write('w')], more: true, cursor: 'more' }, refused]);
+    await expect(loadWindow(api, options)).rejects.toBe(refused);
+    await expect(
+      loadWindow(pages([empty]), { ...options, acknowledged: await visit(), now: last - 1 }),
+    ).rejects.toThrow(RangeError);
+  });
+
+  it('marks missing evidence even if only a nested object was shortened', async () => {
+    const w = write('w');
+    const shortened: ActivityWrite[] = [
+      { ...w, cut: true },
+      { ...w, author: { ...w.author, cut: true } },
+      { ...w, lines: w.lines.map((line) => ({ ...line, cut: true })) },
+    ];
+    for (const row of shortened) {
+      const result = await loadWindow(pages([{ writes: [row], more: false }]), options);
+      expect(result.coverage.activity).toBe('incomplete');
+      expect(result.counts.observations).toBeNull();
+      expect(result.candidate).toBeNull();
+    }
   });
 
   it('does not infer growth from a cut or interrupted listing or zeros from missing lines', async () => {

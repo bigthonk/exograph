@@ -1,7 +1,7 @@
 import { ApiError, type ApiClient, type PlainCallOptions } from '../../api/client';
 import type { ActivityWrite, Graph, GraphEdge } from '../../api/generated';
 
-// If several vaults fail, prioritize the gap that takes more than a retry.
+// Across pages and vaults, prioritize the gap that takes more than a retry.
 const priority = [
   'complete',
   'unavailable',
@@ -12,6 +12,10 @@ const priority = [
   'denied',
 ] as const;
 export type Coverage = (typeof priority)[number];
+
+function worse(a: Coverage, b: Coverage): Coverage {
+  return priority.indexOf(a) > priority.indexOf(b) ? a : b;
+}
 
 type Page = { more: boolean; cursor?: string; cut?: true };
 type Cursor = { cursor?: string };
@@ -38,18 +42,18 @@ async function walk<P extends Page>(
       if (error instanceof ApiError) {
         if (error.unauthorized) throw error;
         if (error.status === 403 || error.status === 404) return 'denied';
-        if (error.code === 'cursor_expired') return 'cursor';
+        if (error.code === 'cursor_expired') return worse(coverage, 'cursor');
       }
-      return 'unavailable';
+      return worse(coverage, 'unavailable');
     }
-    if (!collect(page) && coverage === 'complete') coverage = 'incomplete';
+    if (!collect(page)) coverage = worse(coverage, 'incomplete');
     if (page.cut) coverage = 'cut';
     if (!page.more) return coverage;
-    if (!page.cursor || seen.has(page.cursor)) return 'cursor';
+    if (!page.cursor || seen.has(page.cursor)) return worse(coverage, 'cursor');
     seen.add(page.cursor);
     position = { cursor: page.cursor };
   }
-  return 'budget';
+  return worse(coverage, 'budget');
 }
 
 export async function activity(
@@ -150,8 +154,8 @@ export async function structure(
     );
     if (result === 'denied') denied.add(vault);
     const status = result === 'complete' && notes.size - before !== total ? 'incomplete' : result;
-    if (priority.indexOf(status) > priority.indexOf(coverage)) coverage = status;
-    if (result === 'budget') break;
+    coverage = worse(coverage, status);
+    if (remaining === 0 && status !== 'complete') break;
   }
   return { notes, links, coverage, denied };
 }

@@ -115,7 +115,7 @@ export async function loadWindow(
 
   // A grant or revocation changes what can be compared, not when the viewer last visited.
   const matching = previous !== null && sameVaults(previous.vaults, readable);
-  const baseline = matching ? 'acknowledged' : acknowledged ? 'scope-changed' : 'first-visit';
+  const baseline = matching ? 'acknowledged' : previous ? 'scope-changed' : 'first-visit';
   const activityCoverage = graph.denied.size ? 'denied' : log.coverage;
   const complete = activityCoverage === 'complete';
   const comparable = matching && graph.coverage === 'complete';
