@@ -17,10 +17,80 @@ from test_system_openmemory import Adapter, Prerequisites, RealServer, Scoring, 
 from test_system_zep import ZepTest  # noqa: E402,F401
 import systems  # noqa: E402
 import retirement  # noqa: E402
+import seed2  # noqa: E402
 import trials  # noqa: E402
 
 
 class Retirement(unittest.TestCase):
+    def test_set3_historical_writers_keep_their_kind_after_departure(self):
+        _, model = retirement.dataset(3)
+        departed = model["people_all"].keys() - model["org"]["people"].keys()
+        self.assertEqual(len(model["events"]), 8693)
+        self.assertEqual(sum(bool(departed.intersection(e["chain"])) for e in model["events"]), 800)
+        for event in model["events"]:
+            chain = event["chain"]
+            day = seed2.org_on(model, event["date"])
+            expected = [("person:" if name in day["org"]["people"] else "agent:") + name
+                        for name in chain]
+            # The plain workspace's Chain trailer and the server must agree.
+            self.assertEqual([seed2.ident(model, name) for name in chain], expected, event["id"])
+            argv = seed2.serve_argv("exo", "root", model, chain)
+            self.assertEqual(argv[7::2] + [argv[5]], expected, event["id"])
+
+    def test_reject_plain_workspace_with_pre_fix_trailers(self):
+        model = {"org": {"people": {}}, "people_all": {"former": {}},
+                 "events": [{"chain": ["former", "bot"]}, {"chain": ["bot"]}]}
+        with tempfile.TemporaryDirectory() as notes:
+            seed2.git(notes, "init", "-q")
+            for chain in ("person:former > agent:bot", "agent:bot"):
+                seed2.git(notes, "-c", "user.name=Test", "-c", "user.email=test@example.test",
+                          "commit", "-q", "--allow-empty", "-m", "Write\n\nChain: " + chain)
+            retirement.check_chains(notes, model)
+            with self.assertRaisesRegex(ValueError, "Chain"):
+                retirement.check_chains(notes, dict(model, people_all={}))
+
+    def test_compare_search_checks_evidence_and_seed_identity(self):
+        def hit(write, text="current"):
+            return json.dumps({"hits": [{"line": {"write_id": write}, "text": text}]})
+
+        a = {"one": "x001"}
+        b = {"two": "x001", "one": "x002"}
+        compare = retirement.compare_response
+        self.assertEqual(compare("search", hit("one"), hit("two"), a, b), "w")
+        self.assertEqual(compare("search", hit("one"), hit("one"), a, b), "!")
+        self.assertEqual(compare("search", hit("one"), hit("two", "stale"), a, b), "!")
+        self.assertEqual(compare("read", hit("one"), hit("two"), a, b), "!")
+        self.assertEqual(compare("read", "not_found", "refused", a, b), "!")
+        self.assertEqual(compare("read", "not_found", "not_found", a, b), "=")
+        with self.assertRaisesRegex(ValueError, "unknown write"):
+            compare("search", hit("one"), hit("other"), a, b)
+
+    def test_response_marks_cover_every_archived_call(self):
+        rows = [json.loads(line) for line in (retirement.DATA / "responses.jsonl").read_text().splitlines()]
+        report = retirement.comparison_report(rows)
+        self.assertEqual(report, {"identical": 311, "normalized": 112, "differences": []})
+        rows[0][1] = "!"
+        self.assertEqual(retirement.comparison_report(rows)["differences"], ["c1"])
+        rows[0][1] = "w"
+        with self.assertRaisesRegex(ValueError, "only successful searches"):
+            retirement.comparison_report(rows)
+        with self.assertRaisesRegex(ValueError, "incomplete comparison"):
+            retirement.comparison_report(rows[:-1])
+
+    def test_compare_pairs_replies_including_plain_text_search_errors(self):
+        calls = [dict(tool="search", error=e) for e in (False, True)]
+        archive = [dict(id="a", calls=calls), dict(id="b", calls=[dict(tool="read", error=False)])]
+
+        def replay(arm, run, responses):
+            responses.extend(['{"hits":[]}', "denied", arm])
+            return [["a", "01", [1, 1]], ["b", "0", [1]]]
+
+        with patch.object(retirement, "archive", return_value=archive), \
+                patch.object(retirement, "verify", side_effect=lambda work, arm, **kw: (arm, None)), \
+                patch.object(retirement, "write_events", return_value={}), \
+                patch.object(retirement, "replay", side_effect=replay):
+            self.assertEqual(list(retirement.compare(None, None)), [["a", "=="], ["b", "!"]])
+
     def test_replay_against_archive(self):
         for arm in retirement.BINS:
             path = retirement.DATA / (arm + ".jsonl")
@@ -49,6 +119,12 @@ class Retirement(unittest.TestCase):
         self.assertIn("If the memory records only who wrote it",
                       next(q for q in questions if q["id"] == "g041")["q"])
         holdout, model = retirement.dataset(3)
+        # Query sessions use the final roster, unlike historical writes.
+        roster = model["org"]["people"].keys() | model["org"]["agents"].keys()
+        for q in holdout:
+            self.assertIn(q["as"], roster)
+            if q.get("for"):
+                self.assertTrue(set(q["for"].split(" > ")) <= roster)
         self.assertEqual(list(json.loads(retirement.SETS[3][0].read_bytes())["heads"]), list(model["heads"]))
         self.assertEqual(len(set(q["id"] for q in holdout) - trials.SEEN), 202)
         self.assertEqual({q["id"] for q in holdout if "from" in q}, trials.SEEN)
