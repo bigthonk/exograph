@@ -151,8 +151,8 @@ for one call of `note_append`, and from a worker's first write until its line la
 Writes run one at a time over the whole server (7.4), and each is flushed to disk, so the wait grows
 with the number of workers. On one note the number of calls grows too, by about half the square of
 the workers. In the vault of 4,001 notes, the first read after a write took 651 ms, and one with
-nothing changed 95 ms. With the same machine overloaded, all of these were three to five times
-higher.
+nothing changed 95 ms. With the same machine overloaded, the median write took three to six times as
+long.
 
 These are measurements, not limits. Nothing is judged by its time, except that a delivery must end
 when its policy says.
