@@ -222,12 +222,20 @@ export function rankBridges(input: BridgeInput): BridgeResult {
     const total = evidence + path + concepts - hubPenalty;
     if (total <= 0) continue;
     const gap = days === 1 ? 'one day' : `${days} days`;
-    const reason =
-      established === null
-        ? `Both passages share the labels ${shared.join(', ')}.`
-        : established.kind === 'shared-citation'
+    const reasons = [
+      `The passage in “${current.title}” was recorded on ${current.written}, ${gap} after the one in “${older.title}”${across ? ' in another folder or vault' : ''}.`,
+    ];
+    if (established) {
+      reasons.push(
+        established.kind === 'shared-citation'
           ? `Both notes cite ${established.via.note}.`
-          : `The notes connect through ${established.via.note}.`;
+          : `The notes connect through ${established.via.note}.`,
+      );
+    }
+    if (shared.length)
+      reasons.push(
+        `The passages share ${shared.length === 1 ? 'the label' : 'these labels'} “${shared.join('”, “')}”.`,
+      );
     matches.push({
       id: other,
       source: node.origin,
@@ -238,7 +246,7 @@ export function rankBridges(input: BridgeInput): BridgeResult {
         score: { evidence, path, concepts, hubPenalty, total },
         inference: {
           concepts: shared,
-          whyNow: `The passage in “${current.title}” was recorded on ${current.written}, ${gap} after the one in “${older.title}”${across ? ' in another folder or vault' : ''}. ${reason}`,
+          whyNow: reasons.join(' '),
           uncertainty: established
             ? 'The links connect notes. Whether this older passage applies here is uncertain.'
             : 'The shared labels may mean different things in these passages.',

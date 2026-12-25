@@ -94,6 +94,8 @@ it('ranks a specific shared citation above a chain and a label-only inference', 
     inference: { concepts: ['capacity', 'seat allocation'] },
     score: { evidence: 6, path: 0, concepts: 2, total: 8 },
   });
+  expect(result.bridges[0]?.inference.whyNow).toContain('survey.md');
+  expect(result.bridges[0]?.inference.whyNow).toContain('seat allocation');
   expect(result.bridges[2]?.established).toBeNull();
   expect(result.bridges[2]?.inference.uncertainty).toContain('labels');
   expect(
@@ -235,9 +237,13 @@ it('suppresses direct replacements and endorsements omitted by the graph', () =>
   for (const pointer of [replaces, endorses]) {
     expect(rankBridges({ ...input, links: [pointer] }).bridges).toEqual([]);
   }
-  expect(rankBridges({ ...input, links: [{ ...replaces, to: seats.loc }] })).toEqual(
-    rankBridges(input),
-  );
+  const ignored: Link[] = [
+    { ...replaces, to: seats.loc },
+    { ...replaces, kind: 'evidence' },
+    { ...replaces, from: { ...current.loc, cut: true } },
+    { ...replaces, to: { ...match.loc, cut: true } },
+  ];
+  expect(rankBridges({ ...input, links: ignored })).toEqual(rankBridges(input));
   expect(rankBridges({ ...input, links: Array<Link>(LIMITS.edges).fill(replaces) }).status).toBe(
     'over-budget',
   );

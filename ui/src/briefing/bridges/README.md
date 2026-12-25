@@ -67,7 +67,7 @@ selected passage is always inferred.
 - Give a shared citation 6 points and a directed two-hop chain 4. Keep only
   the strongest path. Subtract one point for each extra neighbour of the
   intermediate beyond two. Ignore intermediates above three neighbours and
-  subtract two points for an endpoint above three.
+  subtract two points if the older endpoint has more than three neighbours.
 - Add one point per distinct shared rare label, up to three. Ignore labels
   over 80 UTF-16 units. A rare label occurs on at most a fifth of originals
   (threshold rounded down and clamped to 2–8). With no path require two rare
