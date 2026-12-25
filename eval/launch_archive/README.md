@@ -63,7 +63,8 @@ The runner stages the files under a disposable home with spaces. The checkout's
 `install.sh` selects the native archive over a local file URL. The runner
 compares installed bytes, runs that absolute path for `init --no-clients` and
 `ui`, and checks that each UI asset in `ui/dist` is served byte for byte.
-The first start uses the default port if free. Chromium signs in with
+The first start uses the default port if free (`default_port` records this).
+Chromium signs in with
 the printed link and opens Atlas from Welcome. Enable **Show my own calls** in
 the trace drawer to reproduce the live update. The runner saves a fictional
 memory, checks the Markdown, the count from zero to one and the title drawn

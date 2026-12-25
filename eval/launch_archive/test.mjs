@@ -59,11 +59,12 @@ try {
   mkdirSync(scratch);
   assert.equal((await run({ target: 'canary' })).unrun.length, 4);
   copyFileSync(values.manifest, manifest);
-  assert(!check(1, 'inputs').binary_sha256);
+  assert(!check(1, 'candidate').binary_sha256);
   copyFileSync(values.archive, archive);
   const pass = check(0);
   assert.equal(pass.result, 'PASS');
   assert.equal(pass.target, target);
+  assert.equal(typeof pass.default_port, 'boolean');
   assert.equal(pass.unrun.length, 3);
   assert(!pass.unrun.includes(target));
   assert.match(pass.sha, /^[a-f0-9]{40}$/);

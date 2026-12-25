@@ -47,6 +47,7 @@ function install({ archive, manifest, target }, home, env, report, step) {
       killSignal: 'SIGKILL',
       maxBuffer: 128 * 1024 * 1024,
     });
+  step('checkout');
   const revision = exec('git', ['-C', repo, 'rev-parse', 'HEAD']).toString().trim();
   assert.match(revision, /^[a-f0-9]{40}$/);
   report.sha = revision;
@@ -60,8 +61,10 @@ function install({ archive, manifest, target }, home, env, report, step) {
     'rattle/rust',
     'packaging',
     'install.sh',
+    'eval/launch_archive',
   ]);
   assert.equal(changes.length, 0);
+  step('candidate');
   const version = exec(join(repo, 'packaging/version.sh'), []).toString().trim();
   const name = basename(archive);
   const release = ['v' + version, 'v' + version + '-dev.' + revision.slice(0, 12)].find(
@@ -124,6 +127,8 @@ async function inspect(page) {
   if ((await folder.getAttribute('aria-expanded')) !== 'true') await folder.press('ArrowRight');
   await tree.getByRole('treeitem', { name: title + ', 1 line, ' + vault }).click();
   await page.getByRole('button', { name: 'Open in Inspector' }).click();
+  // Atlas also has an option with this text until the Inspector chunk loads.
+  await page.getByRole('heading', { level: 1, name: 'Inspector', exact: true }).waitFor();
   await page.getByRole('option').filter({ hasText: text }).click();
   const url = new URL(page.url());
   assert.equal(url.pathname, '/inspect');
@@ -247,7 +252,7 @@ async function visit(bin, env, dist, step, previous) {
     await inspect(page);
     assert.equal(external, 0);
     step(restart ? 'restart_stop' : 'first_stop');
-    return { token, host: link.hostname };
+    return { token, host: link.hostname, defaultPort: !fallback };
   } finally {
     try {
       await browser?.close();
@@ -291,6 +296,7 @@ export async function run(args, dist = join(repo, 'ui/dist'), removeHome = rmSyn
     mkdirSync(env.TMPDIR);
     const bin = install(args, home, env, report, step);
     const first = await visit(bin, env, dist, step);
+    report.default_port = first.defaultPort;
     step('occupied_port');
     try {
       await once(busy.listen(4747, first.host), 'listening');
