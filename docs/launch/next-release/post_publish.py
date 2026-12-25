@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Compares a published release with what was reviewed. It reads public pages and changes nothing.
+
+    python3 docs/launch/next-release/post_publish.py v0.2.0 \\
+        --revision <commit of the tag> --sums <the reviewed SHA256SUMS>
+
+Prints one line per check and exits 1 when any fails. It asks GitHub and crates.io without
+an account. The files are downloaded to memory and none is run. Python standard library
+only, 3.9 or later.
+"""
+
+import argparse
+import hashlib
+import io
+import json
+import pathlib
+import re
+import sys
+import tarfile
+import urllib.request
+
+HERE = pathlib.Path(__file__).resolve().parent
+REPO = "bigthonk/exograph"
+API = "https://api.github.com/repos/" + REPO
+DOWNLOAD = "https://github.com/%s/releases/" % REPO
+RAW = "https://raw.githubusercontent.com/"
+FORMULA = RAW + "bigthonk/homebrew-tap/HEAD/Formula/exograph.rb"
+CRATE = "https://crates.io/api/v1/crates/exograph"
+TARGETS = ("aarch64-apple-darwin", "aarch64-unknown-linux-musl",
+           "x86_64-apple-darwin", "x86_64-unknown-linux-musl")
+
+
+def fetch(url):
+    """The bytes at a public address, after redirects."""
+    # crates.io refuses a client without a name.
+    request = urllib.request.Request(url, headers={"User-Agent": "release-check/1"})
+    with urllib.request.urlopen(request, timeout=120) as r:
+        return r.read()
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def lines(text):
+    """Text without what a web form changes: line ends, and space at the end."""
+    return [line.rstrip() for line in text.strip().splitlines()]
+
+
+def stamp(archive, stem):
+    """The commit that the executable in an archive says it was built from."""
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as t:
+        binary = t.extractfile(stem + "/exograph").read()
+    return {s.decode() for s in re.findall(rb"exograph-revision=([0-9a-f]{40});", binary)}
+
+
+def added(patch):
+    """The lines that a patch adds."""
+    return [line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++")]
+
+
+def checks(tag, revision, sums, notes, patch, crate, get):
+    """Yields (what, whether it holds, what to look at) for each check."""
+    stable = "-" not in tag
+    release = json.loads(get(API + "/releases/tags/" + tag))
+    yield "the release is published", not release["draft"], "it is a draft"
+    yield ("it is %s" % ("a full release" if stable else "a prerelease"),
+           release["prerelease"] != stable, "prerelease is %s" % release["prerelease"])
+    yield "the tag is at the reviewed commit", json.loads(get(API + "/commits/" + tag))["sha"] == revision, "it is elsewhere"
+
+    archives = {t: "exograph-%s-%s" % (tag, t) for t in TARGETS}
+    wanted = {a + ".tar.gz" for a in archives.values()} | {"install.sh", "SHA256SUMS"}
+    names = {a["name"] for a in release["assets"]}
+    yield "it has the six files", names == wanted, "differs in %s" % sorted(names ^ wanted)
+
+    files = {name: get(DOWNLOAD + "download/%s/%s" % (tag, name)) for name in sorted(names & wanted)}
+    yield "SHA256SUMS is the reviewed one", files.get("SHA256SUMS") == sums, "the bytes differ"
+    reviewed = {name: digest for digest, name in (line.split() for line in sums.decode().splitlines())}
+    wrong = sorted(n for n in wanted - {"SHA256SUMS"} if n not in files or sha256(files[n]) != reviewed.get(n))
+    yield "every file has its reviewed checksum", not wrong, "not %s" % wrong
+    script = files.get("install.sh", b"")
+    yield "install.sh installs this release", b'\nSCRIPT_VERSION="%s"\n' % tag.encode() in script, "it names another"
+    odd = [t for t, a in archives.items()
+           if a + ".tar.gz" not in files or stamp(files[a + ".tar.gz"], a) != {revision}]
+    yield "each executable is stamped with the commit", not odd, "not %s" % odd
+
+    yield "the notes are the reviewed ones", lines(release["body"] or "") == lines(notes), "the text differs"
+    readme = set(get(RAW + "%s/%s/README.md" % (REPO, tag)).decode().splitlines())
+    missing = [line for line in added(patch) if line not in readme]
+    yield "the tag's README has the patch", not missing, "lacks %d lines of it" % len(missing)
+
+    latest = json.loads(get(API + "/releases/latest"))["tag_name"]
+    formula = get(FORMULA).decode()
+    in_tap = 'version "%s"' % tag[1:] in formula and all(
+        reviewed.get(a + ".tar.gz", "none") in formula for a in archives.values())
+    if stable:
+        yield "it is the latest release", latest == tag, "latest is " + latest
+        yield ("the README's command gets this installer",
+               get(DOWNLOAD + "latest/download/install.sh") == script, "it gets another")
+        yield "the Homebrew tap has it", in_tap, "the formula is another version's"
+    else:
+        yield "latest is another release", latest != tag, "a prerelease became the latest"
+        yield "the Homebrew tap does not have it", not in_tap, "a prerelease is in the tap"
+    newest = json.loads(get(CRATE))["crate"]["max_version"]
+    yield "crates.io has %s, as the notes say" % crate, newest == crate, "it has " + newest
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("tag")
+    ap.add_argument("--revision", required=True, help="the full commit id that was reviewed")
+    ap.add_argument("--sums", required=True, type=pathlib.Path, help="SHA256SUMS of the reviewed tag run")
+    ap.add_argument("--notes", type=pathlib.Path, default=HERE / "release-notes.md")
+    ap.add_argument("--patch", type=pathlib.Path, default=HERE / "readme.patch")
+    ap.add_argument("--crate", default="0.1.0", help="the version crates.io should have")
+    a = ap.parse_args()
+    failed = 0
+    for what, holds, otherwise in checks(a.tag, a.revision, a.sums.read_bytes(), a.notes.read_text(),
+                                         a.patch.read_text(), a.crate, fetch):
+        print("ok    " + what if holds else "FAIL  %s: %s" % (what, otherwise))
+        failed += not holds
+    print("%d failed" % failed)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

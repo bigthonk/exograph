@@ -1,0 +1,99 @@
+{
+ "target": "x86_64-unknown-linux-musl",
+ "builds": {
+  "public": {
+   "name": "v0.1.0",
+   "files": {
+    "exograph-v0.1.0-aarch64-apple-darwin.tar.gz": "1098bc9e50a0a930fcf35e3786a02d07c69dcb6e16c4c81396ccb326263c3de6",
+    "exograph-v0.1.0-aarch64-unknown-linux-musl.tar.gz": "9f8dff0eeda3a7327efcca5defef4f17df3fd4b5c52e0bbba97a9e30a1ee843e",
+    "exograph-v0.1.0-x86_64-apple-darwin.tar.gz": "f01d6f0fd0a94c855cb789bb55043c664baad8064a4391dc0ca71c5c330994b6",
+    "exograph-v0.1.0-x86_64-unknown-linux-musl.tar.gz": "818dbeb7da3e01b9429b8432844cfff0cabf5f85afd4a42a1b214e3672bdadd0",
+    "install.sh": "dc220a59e89c88a2ebe871e11c386a829ff13ed12f57ebd6f8a99e8f2565bacb"
+   },
+   "stamps": {
+    "aarch64-apple-darwin": null,
+    "aarch64-unknown-linux-musl": null,
+    "x86_64-apple-darwin": null,
+    "x86_64-unknown-linux-musl": null
+   }
+  },
+  "candidate": {
+   "name": "v0.1.0-dev.57d5d5685eea",
+   "files": {
+    "exograph-v0.1.0-dev.57d5d5685eea-aarch64-apple-darwin.tar.gz": "6f9782894dddbdc5fb10fde1c63e5c161e0a5e7b2a14c864e55f7dad98a94f33",
+    "exograph-v0.1.0-dev.57d5d5685eea-aarch64-unknown-linux-musl.tar.gz": "756317212895149c76455c663e25c7ee4e22eb486bf9ea7e0e3bc4b5e7916d23",
+    "exograph-v0.1.0-dev.57d5d5685eea-x86_64-apple-darwin.tar.gz": "67be2dd7d81e8f3c2a56f78494f9e6f0ae465265bd14d5eabe4adf5409c94ce5",
+    "exograph-v0.1.0-dev.57d5d5685eea-x86_64-unknown-linux-musl.tar.gz": "3051fbac0ec3d979e983ef75e56e7ddc05e1a45847e6703135c16fe43d81ae10",
+    "install.sh": "84b7bbda97eeaa242ed5b745e643b1c2392cc8b1a5cf45e27586e0be54e22372"
+   },
+   "stamps": {
+    "aarch64-apple-darwin": "57d5d5685eea0df479f9e1d4ec7f440a34df5cda",
+    "aarch64-unknown-linux-musl": "57d5d5685eea0df479f9e1d4ec7f440a34df5cda",
+    "x86_64-apple-darwin": "57d5d5685eea0df479f9e1d4ec7f440a34df5cda",
+    "x86_64-unknown-linux-musl": "57d5d5685eea0df479f9e1d4ec7f440a34df5cda"
+   }
+  }
+ },
+ "answers": {
+  "version": {
+   "public": "exograph 0.1.0",
+   "candidate": "exograph 0.1.0"
+  },
+  "demo": {
+   "public": "unknown command",
+   "candidate": "runs"
+  },
+  "views": {
+   "public": "unknown command",
+   "candidate": "atlas search inspect activity review status setup"
+  },
+  "repo_add": {
+   "public": "unknown command",
+   "candidate": "found with no restart"
+  },
+  "codex": {
+   "public": "replaced",
+   "candidate": "kept"
+  },
+  "question": {
+   "public": "no hits",
+   "candidate": "found"
+  },
+  "dangling": {
+   "public": "written with no warning",
+   "candidate": "reported"
+  },
+  "failing": {
+   "public": "no reason given",
+   "candidate": "reason given"
+  },
+  "uncommitted": {
+   "public": "a file, not committed",
+   "candidate": "a file, not committed"
+  },
+  "corrected": {
+   "public": "still readable",
+   "candidate": "still readable"
+  },
+  "removed_member": {
+   "public": "not_found",
+   "candidate": "still reads the team's note"
+  },
+  "revoked": {
+   "public": "HTTP 401",
+   "candidate": "HTTP 401"
+  }
+ },
+ "codex": "codex-cli 0.179.0",
+ "returning": {
+  "notes at once": true,
+  "code before sync": false,
+  "code after sync": true,
+  "config and note unchanged": true,
+  "after going back, the old line": true,
+  "after going back, the new line": true,
+  "after going back, code": true,
+  "restored backup, the old line": true,
+  "restored backup, the later line": false
+ }
+}

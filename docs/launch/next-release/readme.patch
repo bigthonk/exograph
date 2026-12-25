@@ -1,0 +1,84 @@
+--- a/README.md
++++ b/README.md
+@@ -148,10 +148,15 @@
+ You need macOS or Linux on a 64-bit Intel, AMD or Arm machine, `curl` and `git`. `init`
+ makes your memory, in `~/exograph` by default, connects it to whichever of Claude Code,
+ Claude Desktop, Cursor and Codex you have, and prints the result for each. One that
+-already has a server named `exograph` is left as it is, except that 0.1.0 replaces Codex's
+-([what to do](docs/GUIDE.md#set-up-for-one-person)). If the installer says `~/.local/bin` is not on
+-your `PATH`, add it as shown there. Homebrew and cargo are covered in the
+-[guide](docs/GUIDE.md#install).
++already has a server named `exograph` is left as it is, and `init` says how to replace it
++([more](docs/GUIDE.md#check-the-clients)). If the installer says `~/.local/bin` is not on
++your `PATH`, add it as shown there. Homebrew is covered in the [guide](docs/GUIDE.md#install).
++`cargo install exograph` still builds 0.1.0.
++
++**Coming from 0.1.0?** Quit the assistants that use Exograph and copy your memory
++(`cp -Rp ~/exograph ~/exograph-before-0.2.0`). Install the same way as before, then start
++the assistants again. The [release notes](https://github.com/bigthonk/exograph/releases/tag/v0.2.0)
++say what changed and how to go back.
+ 
+ ### Your first prompt
+ 
+@@ -166,18 +171,28 @@
+   Exograph.*
+ - **Several:** restart another registered one, and ask it the same thing.
+ 
++### See your memory
++
++```sh
++~/.local/bin/exograph ui --open
++```
++
++This opens a map of your notes in the browser, with search, recent activity and a review
++queue. It listens on your own machine only, needs 0.2.0 and is a
++[preview](docs/GUIDE.md#browse-your-memory-source-build).
++
+ ### Add your code
+ 
+ Exograph can also index your repositories, so that a note can point at the code it is about
+-and any assistant can search both. In a source build:
++and any assistant can search both. From 0.2.0:
+ 
+ ```sh
+ cd my-project && exograph repo add .
+ ```
+ 
+ Running servers take it up without a restart: within seconds, or once the repositories they
+-are busy with are done. For 0.1.0, which does not have
+-the command, and for what is indexed, see the [guide](docs/GUIDE.md#add-your-code).
++are busy with are done. For what is indexed, and for 0.1.0, which does not have the
++command, see the [guide](docs/GUIDE.md#add-your-code).
+ 
+ ## The handoff
+ 
+@@ -275,13 +290,14 @@
+   by import and name, not by a compiler.
+ - **Not built yet:** embeddings, pull requests and issues, symbol history across renames,
+   roles inside a vault, erasing a line from history, and Windows support.
+-- **Source builds have more than 0.1.0.** The [web UI for your own
+-  memory](docs/GUIDE.md#browse-your-memory-source-build), `exograph ui`, is not in that
+-  release. Later ones are built from the rewrite in [rattle/rust/](docs/RATTLE.md), with
+-  the UI inside.
+-- **Audited twice, not yet clean.** The findings still open are listed in
++- **Check your version.** `exograph ui`, `demo` and `repo` need 0.2.0, the first release
++  built from the portable Rust rewrite. The crate on crates.io is still 0.1.0. None of the
++  native proofs applies to a release binary.
++- **Audited twice, not yet clean.** Both audits read the original implementation. The
++  findings still open are listed in
+   [docs/audits/2026-12-p0-fixes.md](docs/audits/2026-12-p0-fixes.md) and
+-  [2026-12-p1-fixes.md](docs/audits/2026-12-p1-fixes.md). AI coding assistants wrote the
++  [2026-12-p1-fixes.md](docs/audits/2026-12-p1-fixes.md). The rewrite that releases are
++  built from has not had an audit of its own. AI coding assistants wrote the
+   code, to the owner's brief ([KICKOFF.md](KICKOFF.md)).
+ 
+ ## Does it work?
+@@ -292,7 +308,7 @@
+ 
+ Exograph's row is a December 18, 2026 source build of the original Rust implementation
+ (`6bc1419`), with shorter tool descriptions than release 0.1.0. We didn't measure
+-0.1.0 itself or either [Rattle rewrite](docs/RATTLE.md) here.
++release 0.1.0 or 0.2.0, or either [Rattle rewrite](docs/RATTLE.md), here.
+ The other rows come from December 4–6.
+ **Tokens** are the asking agent's input tokens per exact answer.
+ 

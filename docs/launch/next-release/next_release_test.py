@@ -1,0 +1,265 @@
+"""The drafts must agree with the evidence, the checkout and each other. No network.
+
+    python3 docs/launch/next-release/next_release_test.py
+"""
+
+import hashlib
+import io
+import json
+import pathlib
+import re
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+import compare
+import post_publish
+import reachable
+
+HERE = pathlib.Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+NOTES = (HERE / "release-notes.md").read_text()
+GUIDE = (HERE / "README.md").read_text()
+PATCH = (HERE / "readme.patch").read_text()
+EVIDENCE = json.loads((HERE / "evidence.json").read_text())
+
+
+def patched_readme():
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = pathlib.Path(tmp) / "README.md"
+        copy.write_bytes((REPO / "README.md").read_bytes())
+        r = subprocess.run(["git", "apply", str(HERE / "readme.patch")], cwd=tmp, capture_output=True, text=True)
+        if r.returncode:
+            raise AssertionError("README.md has changed since the patch was made:\n" + r.stderr)
+        return copy.read_text()
+
+
+def anchors(text):
+    """The anchors GitHub gives the headings of a page."""
+    text = re.sub(r"^```.*?^```", "", text, flags=re.M | re.S)
+    return {re.sub(r"[^\w\- ]", "", h.lower()).strip().replace(" ", "-")
+            for h in re.findall(r"^#+ (.*)$", text, re.M)}
+
+
+def broken(text, base):
+    """The links of a page to files of this repository that lead nowhere."""
+    bad = []
+    for target in re.findall(r"\]\(([^)\s]+)\)", text):
+        path, _, anchor = target.partition("#")
+        own = re.match(r"https://github\.com/bigthonk/exograph/(?:blob|tree)/v0\.2\.0/(.*)", path)
+        if own:
+            file = REPO / own[1]
+        elif re.match(r"\w+:", path):
+            continue
+        else:
+            file = (base / path).resolve() if path else None
+        page = text if file is None else file.read_text() if file.is_file() and file.suffix == ".md" else None
+        if (file and not file.exists()) or (anchor and page is not None and anchor not in anchors(page)):
+            bad.append(target)
+    return bad
+
+
+class Drafts(unittest.TestCase):
+    def test_the_guide_shows_the_evidence(self):
+        shown = re.search(r"<!-- compare\.py.*?-->\n(.*?)<!-- end -->", GUIDE, re.S)[1]
+        self.assertEqual(shown, compare.table(EVIDENCE))
+
+    def test_the_evidence_is_of_the_pinned_builds(self):
+        self.assertEqual(set(EVIDENCE["answers"]), set(compare.QUESTIONS))
+        for which, pin in compare.BUILDS.items():
+            build = EVIDENCE["builds"][which]
+            self.assertEqual(build["name"], pin["name"])
+            self.assertEqual(set(build["stamps"]), set(compare.TARGETS))
+        self.assertEqual(set(EVIDENCE["builds"]["candidate"]["stamps"].values()), {compare.BUILDS["candidate"]["revision"]})
+
+    def test_the_candidate_is_the_ledgers(self):
+        ledger = (REPO / "docs/launch/candidate/SHA256SUMS").read_bytes()
+        self.assertEqual(hashlib.sha256(ledger).hexdigest(), compare.BUILDS["candidate"]["sums"])
+
+    def test_upgrade_and_way_back(self):
+        self.assertEqual(EVIDENCE["returning"], {
+            "notes at once": True,
+            "code before sync": False,
+            "code after sync": True,
+            "config and note unchanged": True,
+            "after going back, the old line": True,
+            "after going back, the new line": True,
+            "after going back, code": True,
+            "restored backup, the old line": True,
+            "restored backup, the later line": False,
+        })
+
+    def test_the_patch_applies_and_its_links_work(self):
+        self.assertEqual(broken(patched_readme(), REPO), [])
+
+    def test_the_guide_has_the_digest_that_the_essays_need(self):
+        readme = patched_readme()
+        start = readme.index("## Limits\n")
+        limits = readme[start:readme.index("## Does it work?\n", start)]
+        self.assertIn("`%s`" % hashlib.sha256(limits.encode()).hexdigest(), GUIDE)
+        # The other passages that the essays hold are as they were.
+        for first, last in (("## The mission\n", "## For AI agents\n"),
+                            ("## The handoff\n", "## What is on your disk\n")):
+            old = (REPO / "README.md").read_text()
+            self.assertEqual(*(t[t.index(first):t.index(last)] for t in (old, readme)))
+
+    def test_links(self):
+        for page in ("README.md", "release-notes.md", "social-preview.md"):
+            self.assertEqual(broken((HERE / page).read_text(), HERE), [], page)
+
+    def test_a_broken_link_is_seen(self):
+        for link in ("nowhere.md", "README.md#nowhere", "#nowhere",
+                     "https://github.com/bigthonk/exograph/blob/v0.2.0/docs/GUIDE.md#nowhere"):
+            self.assertEqual(broken("# Page\n[x](%s)" % link, HERE), [link])
+
+
+class Pins(unittest.TestCase):
+    """compare.py must refuse files other than the pinned ones."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = pathlib.Path(tmp.name)
+        names = ["exograph-v9-%s.tar.gz" % t for t in compare.TARGETS] + ["install.sh"]
+        for name in names:
+            (self.dir / name).write_text(name)
+        self.write_sums(names)
+
+    def write_sums(self, names):
+        sums = "".join("%s  %s\n" % (compare.sha256(self.dir / n), n) for n in names)
+        (self.dir / "SHA256SUMS").write_text(sums)
+        self.pin = {"name": "v9", "sums": hashlib.sha256(sums.encode()).hexdigest()}
+
+    def test_the_pinned_files_pass(self):
+        self.assertEqual(len(compare.verify(self.dir, self.pin)), 5)
+
+    def test_others_do_not(self):
+        with self.assertRaisesRegex(ValueError, "is not the SHA256SUMS"):
+            compare.verify(self.dir, {**self.pin, "sums": "0" * 64})
+        (self.dir / "install.sh").write_text("other")
+        with self.assertRaisesRegex(ValueError, "install.sh is not the file"):
+            compare.verify(self.dir, self.pin)
+        self.write_sums(["install.sh"])
+        with self.assertRaisesRegex(ValueError, "names"):
+            compare.verify(self.dir, self.pin)
+
+
+class Reachable(unittest.TestCase):
+    def test_only_folders_that_nothing_opens(self):
+        before = {"ui/src/main.tsx": "import { App } from './app';", "ui/src/app/index.ts": ""}
+        after = {
+            "ui/src/main.tsx": "import { App } from './app';\nimport './look.css?inline';",
+            "ui/src/look.css": "",
+            "ui/src/app/index.ts": "export * from '../atlas/open/view';\nconst late = import('../late');",
+            "ui/src/atlas/open/view.tsx": "",
+            "ui/src/late/index.tsx": "",
+            "ui/src/atlas/shut/index.ts": "import '../open/view';",
+            "ui/src/atlas/shut/deep/more.ts": "",
+        }
+        self.assertEqual(reachable.unopened(before, after), ["ui/src/atlas/shut"])
+        with self.assertRaisesRegex(ValueError, "not there"):
+            reachable.reached({"ui/src/main.tsx": "import './gone';"})
+
+
+def archive(tag, target, revision):
+    stem, out = "exograph-%s-%s" % (tag, target), io.BytesIO()
+    binary = b"\0exograph-revision=%s;\0" % revision.encode()
+    with tarfile.open(fileobj=out, mode="w:gz") as t:
+        info = tarfile.TarInfo(stem + "/exograph")
+        info.size = len(binary)
+        t.addfile(info, io.BytesIO(binary))
+    return out.getvalue()
+
+
+class Published:
+    """A made-up release as the public addresses give it, in `pages`."""
+
+    REVISION = "ab" * 20
+
+    def __init__(self, tag="v0.2.0"):
+        self.tag, stable = tag, "-" not in tag
+        self.files = {"exograph-%s-%s.tar.gz" % (tag, t): archive(tag, t, self.REVISION) for t in post_publish.TARGETS}
+        self.files["install.sh"] = b'#!/bin/sh\nSCRIPT_VERSION="%s"\n' % tag.encode()
+        self.sums = "".join("%s  %s\n" % (post_publish.sha256(d), n) for n, d in self.files.items()).encode()
+        self.files["SHA256SUMS"] = self.sums
+        self.release = {"draft": False, "prerelease": not stable, "tag_name": tag,
+                        "body": NOTES.replace("\n", "\r\n"), "assets": [{"name": n} for n in self.files]}
+        self.commit = {"sha": self.REVISION}
+        self.latest = {"tag_name": tag if stable else "v0.1.0"}
+        self.latest_script = self.files["install.sh"] if stable else b"0.1.0's"
+        self.readme = "\n".join(post_publish.added(PATCH)).encode()
+        self.formula = 'version "%s"\n%s' % (tag[1:] if stable else "0.1.0", self.sums.decode() if stable else "")
+        self.crate = {"crate": {"max_version": "0.1.0"}}
+
+    def get(self, url):
+        pages = {
+            post_publish.API + "/releases/tags/" + self.tag: self.release,
+            post_publish.API + "/commits/" + self.tag: self.commit,
+            post_publish.API + "/releases/latest": self.latest,
+            post_publish.CRATE: self.crate,
+            post_publish.RAW + "bigthonk/exograph/%s/README.md" % self.tag: self.readme,
+            post_publish.FORMULA: self.formula.encode(),
+            post_publish.DOWNLOAD + "latest/download/install.sh": self.latest_script,
+        }
+        pages.update({post_publish.DOWNLOAD + "download/%s/%s" % (self.tag, n): d for n, d in self.files.items()})
+        page = pages[url]
+        return page if isinstance(page, bytes) else json.dumps(page).encode()
+
+    def failures(self):
+        return [what for what, holds, _ in post_publish.checks(
+            self.tag, self.REVISION, self.sums, NOTES, PATCH, "0.1.0", self.get) if not holds]
+
+
+class PostPublish(unittest.TestCase):
+    def test_a_good_release_passes(self):
+        self.assertEqual(Published().failures(), [])
+        self.assertEqual(Published("v0.2.0-rc.1").failures(), [])
+
+    def damaged(self, expected, tag="v0.2.0", **change):
+        p = Published(tag)
+        for name, value in change.items():
+            old = getattr(p, name)
+            setattr(p, name, {**old, **value} if isinstance(value, dict) else value)
+        self.assertEqual(p.failures(), expected)
+
+    def test_each_fault_is_seen(self):
+        self.damaged(["the release is published"], release={"draft": True})
+        self.damaged(["it is a full release"], release={"prerelease": True})
+        self.damaged(["the tag is at the reviewed commit"], commit={"sha": "cd" * 20})
+        self.damaged(["the notes are the reviewed ones"], release={"body": NOTES.replace("pre-alpha", "stable")})
+        self.damaged(["the notes are the reviewed ones"], release={"body": None})
+        self.damaged(["the tag's README has the patch"], readme=b"# Exograph\n")
+        self.damaged(["it is the latest release"], latest={"tag_name": "v0.1.0"})
+        self.damaged(["the README's command gets this installer"], latest_script=b"another")
+        self.damaged(["the Homebrew tap has it"], formula='version "0.1.0"')
+        self.damaged(["the Homebrew tap has it"], formula='version "0.2.0"')
+        self.damaged(["crates.io has 0.1.0, as the notes say"], crate={"crate": {"max_version": "0.2.0"}})
+
+    def test_a_prerelease_must_not_reach_everyone(self):
+        tag = "v0.2.0-rc.1"
+        self.damaged(["it is a prerelease"], tag, release={"prerelease": False})
+        self.damaged(["latest is another release"], tag, latest={"tag_name": tag})
+        formula = 'version "%s"\n%s' % (tag[1:], Published(tag).sums.decode())
+        self.damaged(["the Homebrew tap does not have it"], tag, formula=formula)
+
+    def test_other_files_are_seen(self):
+        target = post_publish.TARGETS[0]
+        name = "exograph-v0.2.0-%s.tar.gz" % target
+        self.damaged(["every file has its reviewed checksum", "each executable is stamped with the commit"],
+                     files={name: archive("v0.2.0", target, "cd" * 20)})
+        self.damaged(["SHA256SUMS is the reviewed one"], files={"SHA256SUMS": b"0  install.sh\n"})
+        self.damaged(["every file has its reviewed checksum", "install.sh installs this release",
+                      "the README's command gets this installer"], files={"install.sh": b"another"})
+
+    def test_a_missing_or_extra_file_is_seen(self):
+        p = Published()
+        p.release["assets"].append({"name": "notes.txt"})
+        self.assertEqual(p.failures(), ["it has the six files"])
+        p = Published()
+        p.release["assets"] = [a for a in p.release["assets"] if a["name"] != "SHA256SUMS"]
+        self.assertEqual(p.failures(), ["it has the six files", "SHA256SUMS is the reviewed one"])
+
+
+if __name__ == "__main__":
+    unittest.main()
