@@ -92,7 +92,7 @@ moment, together with the recent lines its reasons rest on and the paths of what
 cites.
 What the card says comes from those answers. The titles are asked for last, and
 exclusions are applied to them: with words excluded, a title nobody can tell excludes the
-line. That is about six calls for a line with one recent line behind it. A line that is refused, edited, replaced or
+line. That is about six calls for a line with one recent line behind it. A line that is refused, edited, moved to another line number, replaced or
 excluded by now is not shown, nor is one the server gives no answer about. It is looked at
 again whenever the page comes back to the front, and when the project is read again or
 cannot be. During that
