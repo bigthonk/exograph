@@ -174,6 +174,8 @@ export function Structure({
   const entries = items.filter(usable).sort(sort);
   const parent = entries[0]?.node.split('/').slice(0, -1).join('/') ?? repo;
   useLayoutEffect(() => {
+    // Switching to or from the portal can remove the SVG before lostpointercapture.
+    drag.current = null;
     const node = box.current;
     if (!node) return;
     // What the map fills: the window in full screen, else the panel that scrolls the map and
@@ -400,6 +402,8 @@ export function Structure({
           viewBox={`0 0 ${size.w} ${h}`}
           aria-label="Repository, folders, files and linked notes"
           onPointerDown={(e) => {
+            // Leave swipes to the repository panel, including moves before pointercancel.
+            if (!full && e.pointerType === 'touch') return;
             if ((e.target as Element).closest('.ink-target')) return;
             drag.current = { x: e.clientX, y: e.clientY };
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -580,8 +584,8 @@ export function Structure({
           {partial ? ' (partial)' : ''}
         </span>
         <span className="ink-meta">
-          {hubs.length < entries.length ? 'Largest entries · ' : ''}Scroll to zoom · Drag to pan ·
-          Hover to trace
+          {hubs.length < entries.length ? 'Largest entries · ' : ''}
+          {full ? 'Drag to pan' : 'Mouse pan'} · Wheel zoom · Hover to trace
         </span>
         {!full && (
           <button onClick={() => document.getElementById('directory-list')?.scrollIntoView()}>

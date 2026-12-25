@@ -8,6 +8,7 @@ rattle_library(
     deps = [
         "@rattle//library/std",
         "//rust/crates/exo_access",
+        "//rust/crates/exo_config",
         "//rust/crates/exo_http",
         "//rust/crates/exo_json",
         "//rust/crates/exo_regex",

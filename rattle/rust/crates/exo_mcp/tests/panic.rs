@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use exo_access::{Caller, Chain, DirStore, Org, OrgBuilder, OsRandom, credential};
+use exo_access::{Caller, Chain, DirStore, OsRandom, credential};
+use exo_config::Config;
 use exo_http::parse::{Limits, parse_request};
 use exo_http::{Admission, Body, EventStream, Handler, Next};
 use exo_json::{Map, Value};
@@ -13,6 +14,10 @@ use exo_mcp::http::{Host, Hosted, Settings};
 use exo_mcp::{CallContext, Catalog, ServerInfo, ToolResult, Tools};
 
 struct Fragile(Catalog);
+
+impl exo_mcp::http::HostedTools for Fragile {
+    fn refresh_access(&mut self, _config: &Config) {}
+}
 
 impl Tools for Fragile {
     fn catalog(&self) -> &Catalog {
@@ -41,12 +46,10 @@ impl Host for TestHost {
     fn random(&self) -> OsRandom {
         OsRandom
     }
-    fn org(&self) -> Result<Org, String> {
-        let mut builder = OrgBuilder::new();
-        builder.person("alex", &[]).unwrap();
-        Ok(builder.finish().unwrap())
+    fn config(&self) -> Result<Config, String> {
+        Ok(Config::parse("schema = 2\norganisation = \"acme\"\n[people.alex]\n").unwrap())
     }
-    fn open(&self) -> Fragile {
+    fn open(&self, _config: Config) -> Fragile {
         Fragile(Catalog::contract().unwrap())
     }
 }
@@ -100,7 +103,7 @@ fn a_tool_that_panics_is_answered_and_gives_its_turn_on() {
     let issued = credential::issue(
         &mut host.store(),
         &mut OsRandom,
-        &host.org().unwrap(),
+        &host.config().unwrap().org,
         chain,
         None,
         host.now(),
