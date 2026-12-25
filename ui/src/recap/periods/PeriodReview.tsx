@@ -5,6 +5,22 @@ export interface PeriodReviewProps extends ReviewInput {
   mode?: 'draft' | 'presentation';
 }
 
+function Support({ lines, label, draft }: { lines: Citation[]; label: string; draft: boolean }) {
+  const tags = new Set(
+    lines.filter((line) => !line.contrary).map((line) => line.provenance ?? 'untagged'),
+  );
+  return (
+    <>
+      {!tags.has('stated') && (
+        <p className="text-sm text-fg-muted">Evidence · {[...tags].join(', ')}</p>
+      )}
+      {draft && (
+        <Sources key={JSON.stringify(lines.map((line) => line.loc))} label={label} lines={lines} />
+      )}
+    </>
+  );
+}
+
 function Sources({ label, lines }: { label: string; lines: Citation[] }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -50,6 +66,7 @@ export function PeriodReview({ mode = 'draft', ...input }: PeriodReviewProps) {
   const { window, highlights, metrics } = review;
   return (
     <article
+      key={JSON.stringify([input.kind, input.timeZone, window.from, window.through])}
       aria-labelledby={title}
       className="mx-auto max-w-3xl rounded-lg border border-line bg-surface text-md text-fg wrap-anywhere"
     >
@@ -76,7 +93,7 @@ export function PeriodReview({ mode = 'draft', ...input }: PeriodReviewProps) {
       {highlights.length > 0 && (
         <ol role="list" className="divide-y divide-line px-5">
           {highlights.map(({ theme, day, summary, origin, sources }, i) => (
-            <li key={theme} className="flex gap-4 py-5">
+            <li key={JSON.stringify([theme, day, origin, summary])} className="flex gap-4 py-5">
               <span aria-hidden="true" className="shrink-0 font-mono text-lg text-accent">
                 0{i + 1}
               </span>
@@ -90,7 +107,7 @@ export function PeriodReview({ mode = 'draft', ...input }: PeriodReviewProps) {
                   <p className="font-medium text-warning">Sources disagree</p>
                 )}
                 <p>{summary}</p>
-                {draft && <Sources label={themes[theme]} lines={sources} />}
+                <Support draft={draft} label={themes[theme]} lines={sources} />
               </div>
             </li>
           ))}
@@ -100,8 +117,11 @@ export function PeriodReview({ mode = 'draft', ...input }: PeriodReviewProps) {
         <section className="border-t border-line p-5">
           <h3 className="text-lg font-semibold">In context</h3>
           <div className="mt-3 grid gap-4 sm:grid-cols-2">
-            {metrics.map(({ record, previous }, index) => (
-              <div key={index} className="min-w-0 tabular-nums">
+            {metrics.map(({ record, previous }) => (
+              <div
+                key={JSON.stringify([record.measure, record.origin, record.scope])}
+                className="min-w-0 tabular-nums"
+              >
                 <p className="text-sm text-fg-muted">
                   {record.origin === 'import' ? 'Imports' : 'New work'}
                   {(!record.coverage.complete || !window.full) && ' · Partial coverage'}
@@ -109,15 +129,17 @@ export function PeriodReview({ mode = 'draft', ...input }: PeriodReviewProps) {
                 <p>
                   <strong className="text-xl">{record.value}</strong> {record.measure}
                 </p>
-                {draft && <Sources label={record.measure} lines={record.sources} />}
+                <Support draft={draft} label={record.measure} lines={record.sources} />
                 {previous && (
                   <>
                     <p className="mt-2 text-sm">
                       Previous {weekly ? 'week' : 'year'} · {previous.value} {previous.measure}
                     </p>
-                    {draft && (
-                      <Sources label={'previous ' + record.measure} lines={previous.sources} />
-                    )}
+                    <Support
+                      draft={draft}
+                      label={'previous ' + record.measure}
+                      lines={previous.sources}
+                    />
                   </>
                 )}
               </div>

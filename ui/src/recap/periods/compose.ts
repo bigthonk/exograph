@@ -25,7 +25,7 @@ export interface Evidence extends Claim {
 }
 
 export interface MetricRecord extends Claim {
-  /** Stable name including the unit. */
+  /** Stable display name including the unit and covered project(s). */
   measure: string;
   /** Identifies the viewer, covered projects, filters and counting rule. */
   scope: string;
@@ -98,24 +98,26 @@ function context(input: ReviewInput, window: Window) {
       Number.isFinite(record.value),
   );
   function forRange({ from, through }: Pick<Coverage, 'from' | 'through'>) {
-    return records
-      .filter((r) => r.coverage.from === from && r.coverage.through === through)
-      .flatMap((record) => {
-        const sources = citations(input.readSource, record.sources);
-        return sources ? [{ ...record, sources }] : [];
-      });
+    return records.filter((r) => r.coverage.from === from && r.coverage.through === through);
+  }
+  function resolve(record: MetricRecord) {
+    const sources = citations(input.readSource, record.sources);
+    return sources ? { ...record, sources } : null;
   }
   const current = forRange(window);
   const prior = window.previous ? forRange(window.previous) : [];
   return current
-    .flatMap((record) => {
-      const sameLabel = (other: (typeof current)[number]) =>
-        other.measure === record.measure && other.origin === record.origin;
+    .flatMap((candidate) => {
+      // Losing access to one side of a disagreement cannot resolve it.
+      const sameLabel = (other: MetricRecord) =>
+        other.measure === candidate.measure && other.origin === candidate.origin;
       if (current.filter(sameLabel).length !== 1) return [];
+      const record = resolve(candidate);
+      if (!record) return [];
       const matches = prior.filter((other) => sameLabel(other) && other.scope === record.scope);
       const previous =
         record.coverage.complete && matches.length === 1 && matches[0]?.coverage.complete
-          ? matches[0]
+          ? resolve(matches[0])
           : null;
       return [{ record, previous }];
     })

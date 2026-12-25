@@ -175,6 +175,36 @@ it('keeps presentation private and removes all source material and controls', ()
   expect(container).not.toHaveTextContent(/refund|handoffs/);
 });
 
+it('marks tentative evidence even in presentation', () => {
+  render(
+    <PeriodReview
+      {...week}
+      mode="presentation"
+      readSource={() => ({ excerpt: 'A possibility', provenance: 'hunch' })}
+    />,
+  );
+  expect(screen.getByText(/Evidence · hunch/)).toBeVisible();
+  expect(screen.queryByText('A possibility')).toBeNull();
+});
+
+it('keeps a disclosure local to the claim the reader opened', async () => {
+  const user = userEvent.setup();
+  const metrics = [metric, { ...metric, measure: 'hours', sources: [ledger] }];
+  const { rerender } = render(<PeriodReview {...week} metrics={metrics} />);
+  await user.click(screen.getByRole('button', { name: /for A decision/ }));
+  await user.click(screen.getByRole('button', { name: /for handoffs/ }));
+  rerender(
+    <PeriodReview
+      {...week}
+      evidence={[{ ...decision, sources: [ledger], summary: 'A different decision.' }]}
+      metrics={metrics}
+      readSource={(loc) => (loc === call ? undefined : week.readSource(loc))}
+    />,
+  );
+  expect(screen.queryByRole('button', { expanded: true })).toBeNull();
+  expect(screen.getAllByRole('button', { expanded: false })).toHaveLength(2);
+});
+
 describe('optional context', () => {
   it('sources both sides of an equivalent comparison and rechecks access independently', () => {
     const props = { ...week, evidence: [], metrics: [metric, prior] };
@@ -220,11 +250,29 @@ describe('optional context', () => {
     expect(container).not.toHaveTextContent('Previous');
     rerender(<PeriodReview {...week} metrics={[metric, { ...metric, value: 9 }]} />);
     expect(container).not.toHaveTextContent('handoffs');
+    const read = (loc: NoteLoc) => (loc === ledger ? undefined : week.readSource(loc));
+    rerender(
+      <PeriodReview
+        {...week}
+        readSource={read}
+        metrics={[metric, { ...metric, value: 9, sources: [ledger] }]}
+      />,
+    );
+    expect(container).not.toHaveTextContent('handoffs');
+    rerender(
+      <PeriodReview
+        {...week}
+        readSource={read}
+        metrics={[metric, prior, { ...prior, value: 1, sources: [call] }]}
+      />,
+    );
+    expect(container).not.toHaveTextContent('Previous');
   });
 
   it('compares complete equal-length years and separates imports from new work', () => {
     const annual = (year: number) => ({
       ...metric,
+      value: year - 2020,
       origin: 'import' as const,
       coverage: {
         from: String(year) + '-01-01',
@@ -240,7 +288,7 @@ describe('optional context', () => {
     };
     const { container, rerender } = render(<PeriodReview {...props} />);
     expect(container).toHaveTextContent('Imports');
-    expect(container).toHaveTextContent('Previous year');
+    expect(container).toHaveTextContent('Previous year · 5 handoffs');
     rerender(<PeriodReview {...props} day="2025-07-01" coverage={annual(2025).coverage} />);
     expect(container).not.toHaveTextContent('Previous year');
   });

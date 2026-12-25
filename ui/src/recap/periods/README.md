@@ -28,7 +28,10 @@ const week: ReviewInput = {
     },
   ],
   readSource: (loc) =>
-    loc === line
+    loc.vault === line.vault &&
+    loc.note === line.note &&
+    loc.checksum === line.checksum &&
+    loc.line_id === line.line_id
       ? { excerpt: 'Freight now uses Returns’ missing-label checklist.', provenance: 'stated' }
       : undefined,
 };
@@ -52,6 +55,8 @@ Keep the original effective date in the evidence if relevant.
   on access changes. Unmount while switching viewers or awaiting authorization.
   An unreadable line withholds the entire dependent claim.
 - Optional `metrics` are measured records, never extrapolated from highlights.
+  Name the unit and projects in `measure`, such as “handoffs at Harbor”.
+  The private `scope` key is used for matching and never displayed.
   Supply at most one value per measure and origin per period. The first two
   unambiguous measures with matching dates and zone are shown. A comparison
   additionally requires complete, equal-length adjacent periods with the
