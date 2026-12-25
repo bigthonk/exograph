@@ -10,6 +10,7 @@ import { SESSION } from '../../test/fixtures';
 import * as palette from '../sonification';
 import { answerFromWorld, makeFixtureWorld } from '../fixture';
 import { subscribeActivity } from './stream';
+import { codeServer, REPO } from '../code/test-server';
 import { fakePage } from '../display/testing';
 import { graphClient, quietCanvas, renderApp } from '../test-helpers';
 
@@ -136,6 +137,9 @@ it('offers a static public band only for a confirmed current selection', async (
   expect(display).toHaveTextContent('Illustration, not your graph');
   expect(display).not.toHaveTextContent('50–199');
   expect(within(display).getByRole('status')).toHaveTextContent('The size ring ended');
+  await user.click(button('Show my graph'));
+  await user.click(button('Hide my graph'));
+  expect(display).not.toHaveTextContent('The size ring ended');
 });
 
 it('rejects synthetic sound clicks on both surfaces', async () => {
@@ -318,4 +322,71 @@ it('explains a slow vault listing even when the overview is already loaded', asy
   await user.click(button('Display and sound'));
   expect(button('Atlas sound')).toBeDisabled();
   expect(screen.getByText(/Wait for Atlas to load/)).toBeVisible();
+});
+
+it('releases settings shortcuts when Back returns to a repository', async () => {
+  const server = codeServer();
+  const client = graphClient();
+  client.call = (tool, args) => Promise.resolve().then(() => server.answer(tool, args));
+  const router = renderApp(client, '/atlas?repo=' + encodeURIComponent(REPO));
+  const user = userEvent.setup();
+  await screen.findByRole('list', { name: 'In ' + REPO });
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(router.state.location.search).not.toContain('repo='));
+  await user.click(button('Display and sound'));
+  expect(screen.getByLabelText('Idle motion')).toBeVisible();
+  await act(() => router.navigate(-1));
+  await screen.findByRole('navigation', { name: 'Code path' });
+  expect(screen.queryByLabelText('Idle motion')).toBeNull();
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(router.state.location.search).not.toContain('repo='));
+  expect(screen.queryByLabelText('Idle motion')).toBeNull();
+});
+
+it('keeps the palette closed while display makes the frame inert', async () => {
+  const { user, opener } = await open();
+  const root = opener.closest('body > div');
+  if (!(root instanceof HTMLElement)) throw new Error('No app frame');
+  root.id = 'root';
+  await user.click(button('Open display'));
+  expect(root.inert).toBe(true);
+  await user.keyboard('{Control>}k{/Control}{Escape}');
+  expect(root.inert).toBe(false);
+  expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+  await waitFor(() => expect(opener).toHaveFocus());
+});
+
+it.each(['map', 'display'])('keeps late calls silent after the %s reconnects', async (where) => {
+  const play = vi.fn();
+  vi.spyOn(palette, 'createGraphSound').mockReturnValue({
+    play,
+    unlock: vi.fn().mockResolvedValue(true),
+    teardown: vi.fn(),
+    configure: vi.fn(),
+    stop: vi.fn(),
+  });
+  const { user } = await open();
+  if (where === 'display') {
+    await user.click(button('Open display'));
+    await user.click(button('Show my graph'));
+    await screen.findByText(/^Your graph · 60 notes/);
+    await user.click(button('Sound'));
+  } else {
+    await user.click(button('Atlas sound'));
+  }
+  // The agent's clock is two minutes behind the browser.
+  const now = Date.now() - 120_000;
+  const call = (seq: number, offset: number) =>
+    feed.onEvent({ ...hit, seq, t: new Date(now + offset).toISOString() });
+  act(() => call(1, 0));
+  await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+  act(() => {
+    feed.onLost();
+    const wall = vi.spyOn(Date, 'now').mockReturnValue(now + 120_000 + 600_000);
+    feed.onOpen();
+    call(2, 60_000);
+    call(3, 600_000);
+    wall.mockRestore();
+  });
+  await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
 });

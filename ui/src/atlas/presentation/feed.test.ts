@@ -52,7 +52,7 @@ it('runs eight hours of filtered calls with reduced motion and forgets the priva
     expect(play).not.toHaveBeenCalled();
     for (let minute = 0; minute < 480; minute++) {
       publishLiveEvent(search, { replayed: true });
-      publishLiveEvent({ ...search, seq: minute + 1 });
+      publishLiveEvent({ ...search, seq: minute + 1, t: new Date().toISOString() });
       vi.advanceTimersByTime(100);
       const paints = paper(moving).paints;
       vi.advanceTimersByTime(1000);

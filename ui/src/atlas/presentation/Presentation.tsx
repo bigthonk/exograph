@@ -27,6 +27,8 @@ export function Presentation(props: Props) {
   const { status } = useLiveState();
   const opener = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState(false);
+  // Back can return to code while the dialog is open, hiding its toolbar.
+  if (settings && !props.mapOpen) setSettings(false);
   useOverlay(settings);
   // The full display lives outside the app. Hide the underlying private tree
   // and trace announcements from assistive technology while it is open.
