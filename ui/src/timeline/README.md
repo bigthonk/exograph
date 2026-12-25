@@ -50,7 +50,8 @@ The scrubber excludes that line because `as_of` excludes the end date. It shows 
 replacement if the replacement's own dates include that day.
 
 A stamp that is a month or a year is held against a day only when the whole of it is
-before or after that day. Otherwise the sheet says that it does not tell.
+on or before that day, or the whole of it is after. Otherwise the sheet says that
+it does not tell.
 
 Words are marked on lines of up to 300 words whose text was read (marks of punctuation are
 compared and not counted as words, up to 600 words and runs of punctuation together); otherwise both

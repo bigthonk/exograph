@@ -248,21 +248,16 @@ function boundary(date: string): string {
 
 /** A correction can replace a line on its first day, before the day's as_of snapshot. */
 function replacedOnStart(line: Dates): boolean {
-  const { valid } = line;
+  const { valid, startOf } = line;
   if (!valid || valid.to !== valid.from) return false;
-  // Without the text, the line could have an end of its own. Check the starts we
-  // read before treating that end as the day a newer line replaced it.
-  const { startOf } = line;
-  if (line.raw === undefined && startOf) {
-    const by = line.superseded_by ?? [];
-    const starts = by.map(startOf);
-    if (starts.some((day) => day && boundary(day) < valid.from)) return false;
-    // An unread replacement could account for the end. A known undated one cannot.
-    return starts.some(
-      (day) => day === undefined || (day !== null && boundary(day) === valid.from),
-    );
-  }
-  return replacementStart(line, { raw: line.raw })?.day === valid.from;
+  if (replacementStart(line, { raw: line.raw })?.day !== valid.from) return false;
+  // Even when we have text, it may end before the line's own end date. Check
+  // whether the replacement dates we read could account for the equal end.
+  if (!startOf) return true;
+  const starts = (line.superseded_by ?? []).map(startOf);
+  if (starts.some((day) => day && boundary(day) < valid.from)) return false;
+  // An unread replacement could account for the end. A known undated one cannot.
+  return starts.some((day) => day === undefined || (day !== null && boundary(day) === valid.from));
 }
 
 /** An empty range without a same-day correction, or one ending before it starts. */

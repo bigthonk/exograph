@@ -1728,15 +1728,39 @@ it('keeps an explicitly empty range even with a replacement on the same day', as
   expect(screen.queryByRole('button', { name: /start of the earlier line/ })).toBeNull();
 });
 
-it('respects an earlier replacement when the original text is missing and dates are equal', async () => {
+it.each(['missing', 'empty', 'partial'])(
+  'respects an earlier replacement when the original text is %s and dates are equal',
+  async (text) => {
+    const unread = withFirst((line) => ({
+      loc: text === 'missing' ? without(line.loc, 'lines') : line.loc,
+      valid: { from: '2026-03-01', to: '2026-03-01' },
+    }));
+    if (text !== 'missing') {
+      unread.loc = { ...unread.loc, lines: [12, 15] };
+      unread.text = text === 'empty' ? '' : '- [decision] @effective[2026-03';
+      unread.cut = true;
+    }
+    renderApp(harborClient(unread), `/atlas?${NOTE}&compare=open`);
+    const before = await side(/^Before/);
+    expect(before.getByText('Never applied: its range holds no day')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /start of the earlier line/ })).toBeNull();
+  },
+);
+
+it('uses the stamp of a replacement without a validity range', async () => {
+  const stamped = HARBOR_READ.lines?.find((line) => line.loc.line_id === HARBOR_LINES.undated);
+  if (!stamped) throw new Error('missing stamped fixture');
   const unread = withFirst((line) => ({
     loc: without(line.loc, 'lines'),
-    valid: { from: '2026-03-01', to: '2026-03-01' },
+    valid: { from: '2026-02-05', to: '2026-02-05' },
+    superseded_by: [stamped.loc],
   }));
   renderApp(harborClient(unread), `/atlas?${NOTE}&compare=open`);
   const before = await side(/^Before/);
-  expect(before.getByText('Never applied: its range holds no day')).toBeVisible();
-  expect(screen.queryByRole('button', { name: /start of the earlier line/ })).toBeNull();
+  expect(before.getByText('Replaced on 2026-02-05, the day it started.')).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: /2026-02-05 start of the earlier line/ }),
+  ).toBeVisible();
 });
 
 it('distinguishes an undated replacement from one whose record was not read', async () => {
