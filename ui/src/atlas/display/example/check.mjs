@@ -68,11 +68,14 @@ async function visit({ open = true, ...options } = {}) {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  // From before the first load, so that nothing asked on the way is missed.
+  const asked = [];
+  page.on('request', (r) => asked.push({ url: r.url(), type: r.resourceType() }));
   await page.addInitScript(countWork);
   await page.goto(example);
   await page.getByRole('button', { name: 'Open the display' }).waitFor();
   if (open) await page.getByRole('button', { name: 'Open the display' }).click();
-  return { page, errors, press: (name) => page.getByRole('button', { name }).click() };
+  return { page, errors, asked, press: (name) => page.getByRole('button', { name }).click() };
 }
 
 /** What the page does in `seconds`, from now or once the controls have stepped aside. */
@@ -162,9 +165,10 @@ const scenarios = {
   },
 
   async 'privacy, recovery and files'() {
-    const { page, press, errors } = await visit();
-    const asked = [];
-    page.on('request', (request) => asked.push(request.url()));
+    const { page, press, errors, asked } = await visit();
+    const stats = () => page.evaluate(() => window.ambientExample.stats());
+    check('startup: the private source was not opened', (await stats()).opened === 0);
+    const loaded = asked.length;
     const invented = await pixels(page);
     if (values.shots) await page.screenshot({ path: join(values.shots, 'illustration.png') });
     await press('Show my graph');
@@ -209,7 +213,7 @@ const scenarios = {
     await page.getByRole('button', { name: 'Show my graph' }).waitFor();
     await page.keyboard.up('Space');
     await page.waitForTimeout(100);
-    check('held Space: the next viewer decides anew', !(await page.evaluate(() => window.ambientExample.stats().open))); // prettier-ignore
+    check('held Space: the next viewer decides anew', !(await stats()).open); // prettier-ignore
 
     await press('Full screen');
     await page.waitForFunction(() => document.fullscreenElement?.getAttribute('role') === 'dialog');
@@ -248,7 +252,15 @@ const scenarios = {
     }
     check('closed and opened 30 times: as many listeners', (await count()) === listeners, String(listeners)); // prettier-ignore
     check('after that: the same illustration', (await pixels(page)) === invented);
-    check('the network: nothing asked', asked.every((u) => u.startsWith('blob:')), asked.join(' ')); // prettier-ignore
+    // Loading takes the page's own files. Nothing calls an API, then or later.
+    const files = ['document', 'script', 'stylesheet', 'image', 'other'];
+    const strange = [
+      ...asked.filter(
+        (r, i) => i < loaded && !(r.url.startsWith(origin) && files.includes(r.type)),
+      ),
+      ...asked.slice(loaded).filter((r) => !r.url.startsWith('blob:')),
+    ];
+    check('the network: its own files, and nothing once open', loaded > 0 && strange.length === 0, strange.map((r) => `${r.type} ${r.url}`).join(' ')); // prettier-ignore
     check('no page error', errors.length === 0, errors.join('; '));
   },
 

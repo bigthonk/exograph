@@ -351,6 +351,20 @@ describe('full screen', () => {
   });
 });
 
+describe('two things to say', () => {
+  it('still says that the session ended after full screen was refused', async () => {
+    const { driven } = openGraph();
+    await act(async () => {
+      press('Full screen');
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    act(() => {
+      driven.last.sink.status('denied');
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(/session ended.*refused full screen/);
+  });
+});
+
 describe('sound', () => {
   it('has a control over a real graph only, and starts off', () => {
     const sound: DisplaySound = { start: vi.fn(), play: vi.fn(), stop: vi.fn() };

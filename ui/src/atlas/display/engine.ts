@@ -240,10 +240,13 @@ export class DisplayEngine {
         else if (status !== this.state.stream) this.set({ stream: status });
       },
     };
-    try {
-      source.open(sink, session.signal);
-    } catch {
+    const failed = () => {
       if (open()) this.endPrivate('failed');
+    };
+    try {
+      void Promise.resolve(source.open(sink, session.signal)).catch(failed);
+    } catch {
+      failed();
     }
   }
 

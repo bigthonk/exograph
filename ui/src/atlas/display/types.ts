@@ -49,8 +49,11 @@ export interface DisplaySink {
 export interface PrivateSource {
   /** Who is signed in. A change of viewer closes the private view. */
   viewer: string;
-  /** Called when the person asks for their graph, and again each time they do. */
-  open: (sink: DisplaySink, signal: AbortSignal) => void;
+  /**
+   * Called when the person asks for their graph, and again each time they do. If it throws or
+   * rejects, the private view closes.
+   */
+  open: (sink: DisplaySink, signal: AbortSignal) => void | Promise<void>;
 }
 
 /** Quiet sounds for real activity. The display never makes one unless it was asked to. */

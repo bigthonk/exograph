@@ -108,6 +108,9 @@ export function paintPicture(
 ) {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.globalAlpha = 1;
+  // Cleared as well as filled: over a ground that lets light through, the last picture would
+  // still be there.
+  ctx.clearRect(0, 0, view.width, view.height);
   ctx.fillStyle = ground;
   ctx.fillRect(0, 0, view.width, view.height);
   if (!picture) return;

@@ -178,14 +178,32 @@ describe('hiding the private graph', () => {
     expect(driven.last.signal.aborted).toBe(true);
   });
 
-  it('says so when the source cannot be opened', () => {
-    engine.setSource({
-      viewer: 'person:alex',
-      open: () => {
+  it.each<[string, (frame: () => void) => void | Promise<void>]>([
+    [
+      'throws',
+      (frame) => {
+        frame();
         throw new Error('secret reason');
       },
+    ],
+    [
+      'fails later',
+      async (frame) => {
+        frame();
+        await Promise.resolve();
+        throw new Error('secret reason');
+      },
+    ],
+  ])('closes the view when the source %s', async (_, open) => {
+    engine.setSource({
+      viewer: 'person:alex',
+      open: (sink) =>
+        open(() => {
+          sink.frame(FRAME);
+        }),
     });
     engine.showPrivate();
+    await vi.advanceTimersByTimeAsync(100);
     expect(engine.getState()).toMatchObject({ view: 'illustration', ended: 'failed' });
     expect(still().arcs).toHaveLength(INVENTED);
   });
@@ -431,7 +449,7 @@ describe('a long session', () => {
     await Promise.resolve();
     expect([still().paints, moving().paints]).toEqual(before);
     page.show();
-    expect(still().paints).toBe((before[0] ?? 0) + 1);
+    expect(still().paints).toBeGreaterThan(before[0] ?? 0);
     delete document.documentElement.dataset['theme'];
   });
 

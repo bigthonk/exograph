@@ -253,7 +253,8 @@ export function AmbientDisplay({
   }, []);
 
   const isPrivate = state.view === 'private';
-  const message = problem ?? (state.ended ? ENDED[state.ended] : '');
+  // Both, if there are both: an older refusal must not hide why the graph has gone.
+  const message = [state.ended && ENDED[state.ended], problem].filter(Boolean).join(' ');
   return createPortal(
     <div
       ref={root}

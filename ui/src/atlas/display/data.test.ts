@@ -4,7 +4,7 @@ import { pulseFor } from '../live/pulse';
 import { syntheticScene } from './example/synthetic';
 import { activityFromPulse, frameFromScene } from './from-atlas';
 import { illustration } from './illustration';
-import { compose, fit, MAX_PIXELS, pixelScale } from './paint';
+import { compose, fit, MAX_PIXELS, paintPicture, pixelScale } from './paint';
 import { paperCanvases } from './testing';
 import { renderWallpaper, saveWallpaper } from './wallpaper';
 
@@ -82,6 +82,19 @@ describe('a picture', () => {
     });
     expect([...picture.dots.keys()]).toEqual(['a', 'b']);
     expect(picture.links.size).toBe(1);
+  });
+
+  it('leaves nothing of the last one, whatever the ground lets through', () => {
+    const done: string[] = [];
+    const note = (name: string) => () => done.push(name);
+    const ctx = {
+      setTransform: () => undefined,
+      clearRect: note('clear'),
+      fillRect: note('fill'),
+    } as unknown as CanvasRenderingContext2D;
+    const ink = { ground: 'rgb(0 0 0 / 0.5)', ink: 'white' };
+    paintPicture(ctx, null, { width: 10, height: 10 }, 1, ink);
+    expect(done).toEqual(['clear', 'fill']);
   });
 
   it.each([
