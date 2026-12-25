@@ -1,12 +1,15 @@
-14fcb6de201ae8bf50745895964f3ccaab717e11753f381bfe05fd6183d3b294  cases.json
+0c004c1900310ea16735a8f34590815b6925e90a51881e51290c78ab5c041b9f  cases.json
 0cfcdec09a395737a4bcebd66914a5309ecabee72692a3909558c612209666a8  oracle.py
 595a42c3d7def1378ca5ca5339826f3155b868bd0bd8fbecb662681ee772e658  root/exograph.toml
 1e49db43615b96011456dd8f932865d8f21e0805ccdb14ced8aee54a5a2b11f5  root/vaults/org/policies/attendance.md
 17cb13685a828439a420e8cd4bb7567d8e4d4ec95049db09a2af821f5b584895  root/vaults/org/policies/cupboards.md
 6c5332161f941694ae7579931bf2f39a87be7bf59e113d9e37713cf0cd5604ec  root/vaults/org/policies/deliveries.md
+56cd9693da3e2d83d6fbbc0f19912a6e248c660581a7c34a460bcdc2f1ad2612  root/vaults/org/policies/equipment.md
 6e9bbfff72c2375281275e5abed648539d0a5263bb84ab788970f40d0286c1f8  root/vaults/org/policies/events.md
 999f6050070b435d5477defb85ef06530a2b028aaf0ea6d1f97b49e55039ff52  root/vaults/org/policies/flexible-location.md
+8afe635a8dc394f4003a20e56b54b2b2991f39e97e7cd83238abe9a533950203  root/vaults/org/policies/frames.md
 32f58712c58d69465094cf51ddc288f4e4b246d879fb2c9e93ce5d63c43399b7  root/vaults/org/policies/kiln.md
+e1de33522338125d7226439f53c61aa9eed749bdcff7a2c29f14201df596450e  root/vaults/org/policies/linen.md
 a43e8f1b549c06367d663649ca81a9b8d86065940c00afea662bf0fac9ab3e14  root/vaults/org/policies/opening-hours.md
 a8f618f70e1e058044053dea245051f490564f472e5ddb0c83fa0dab25609351  root/vaults/org/policies/refunds.md
 4d509468a76c02749e9193dccb57cc2f3e53516117a8b1eac737c63e3d276fa6  root/vaults/org/policies/storage.md
@@ -14,8 +17,10 @@ a8f618f70e1e058044053dea245051f490564f472e5ddb0c83fa0dab25609351  root/vaults/or
 8f2fa9401f33467a795fd9c9309cc35dba51f796f074b2e27a311375d8d2faba  root/vaults/org/policies/supplies.md
 a276395e233503944a44358de9ff680c59a9440ba8867af036662d69adc0c2d6  root/vaults/org/policies/tools.md
 af86fc7860c1cde426ace6407f2d5fb2ceef1871e45844552a41c3a139a3236f  root/vaults/org/policies/travel.md
+76fc464c8c4fd2cc18a7b1a7bff15a840615d53d6dbe0d802790762fa37146e3  root/vaults/org/policies/yarn.md
 2d391a950b892c072084d4f52c5c9ae10f860e1ddbb6473f466c6f7e03648a82  root/vaults/org/projects/booking-system.md
 d6b824872acac60135d9f3e4290415b2a2101f09b6a578f3ec2911f804d4c5f1  root/vaults/org/projects/machines.md
+15305d043afb0871ee0779f159bbace21f901afd57200620d85d0d64d4ed473d  root/vaults/org/projects/plaster.md
 d5227788f051b0218d471c6722b0d5ed5636c0257c0a5b03a69a4d43ab660b57  root/vaults/org/projects/walls.md
 84070ec920d40d64761cdd923a66c1514ef74ef0dd9a0b91202cd47c85bc44b8  root/vaults/org/sources/buying-round-2026-01-12.md
 3f45557d1889fa60a0edbebb90010510c8ee5b372f73ff1c3530f0d82dc410fa  root/vaults/org/sources/buying-round-2026-04-06.md
@@ -23,6 +28,8 @@ d5227788f051b0218d471c6722b0d5ed5636c0257c0a5b03a69a4d43ab660b57  root/vaults/or
 bf2f6cc5c554c6dbbe434656b40b78fe806129544db6fce020b19bce4e484670  root/vaults/org/sources/counter-call-2026-02-13.md
 ec3da3f628fc009e94a28f36ef994bca619c29e989525c435a43395290673485  root/vaults/org/sources/press-log-2026-04-13.md
 4e36d8db98f13724832e70c8ad481dc4b307b4f4d48ef081d8aea29eb1cb9696  root/vaults/org/sources/rehearsal-log-2026-05-18.md
+73628a7a4202ab6d82d3f09d81c1f2525a8f6c2d10fb9993187bf6299139b5d7  root/vaults/org/sources/safety-round-2026-04-03.md
+ca7aba3fedbed6840df5cac8bbe7fcb5797f05ec853a6e53e32242954e9260ed  root/vaults/org/sources/safety-round-2026-05-12.md
 7829a985f69d312ed2bd3030e18e17b6acb05e9ea0c1d6ae4c0d99ea529b6faf  root/vaults/org/sources/staff-council-2026-02-02.md
 ddab0e6507e9ddffc15da742f8e3da6359651241f65c9569c1b3a99d6b5654b5  root/vaults/org/sources/staff-council-2026-02-16.md
 251ded7e35a00d5ed5c038c45cf173daef10280d4e7b7094dfa92cc2aace3626  root/vaults/org/sources/staff-council-2026-03-03.md
@@ -36,5 +43,7 @@ c88af970c1ff3ecae620f25e4a9bb66cb8b523d974ba3f75ad873d3eb0b0a5d9  root/vaults/or
 a6bc9f5451194f38c49fb579d9379dad494826946ed4989cdd8c457677fab2bc  root/vaults/org/sources/staff-council-2026-08-03.md
 7d0bc70b764a59d7eac6a1733120114c4632fea7f0a3a8820a09880a0c1532b5  root/vaults/org/sources/studio-round-2026-03-24.md
 e9b8450b889851930634114b7aef519bf122c8eff121eb08ac18c2c17d1a6e04  root/vaults/org/sources/studio-round-2026-04-28.md
+77db91bcee3474a57dba1fbb0a7942b0db2ea16464e5aca1e94b4816d0d723fa  root/vaults/org/sources/weaving-round-2026-04-02.md
+aa28dab47e9953bb4f9a5807eb769fafe4fb5814c3ba4a62e500b4348e2adf00  root/vaults/org/sources/weaving-round-2026-04-29.md
 e3a1239acef3f1d111b68ff7f7c3d7ac5b18b420c4b8cf31c825e79c5a8fcaee  root/vaults/team/quay/projects/crew.md
 0567f0563377043e0e612c2883f75a32a6a26c2339d9cc80ee4f0fa3b163d177  root/vaults/team/quay/sources/crew-call-2026-03-17.md
