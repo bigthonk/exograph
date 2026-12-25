@@ -23,18 +23,24 @@ function preview(
 ```
 
 Keep the request local. Use the current session state and the same viewer's
-server-filtered Atlas notes. Set each row's `selected` from the person's explicit
-choice and `visible` from the current view after filtering. Confirm only once
-the data and permissions are current and the person approves this selection.
+server-filtered Atlas notes. Supply one row per (vault, path). If two rows
+disagree, leave confirmation off and rebuild the selection from the current
+view. Set each row's `selected` from the person's explicit choice and `visible`
+from the current view after filtering. Confirm only once the data and
+permissions are current and the person approves this selection.
 Leave confirmation off for stale, partial, loading or ambiguous views. Never
 take permissions, flags or notes from a share link. This pure function cannot
 authenticate a session or detect revocation on its own. Recheck before saving
 and discard the preview on changes. A null result means no artifact, with no
 fallback to a screenshot or raw data.
 
-Only selected, visible notes in `session.vaults.read` count. Count each path
-once per vault, drop vaults below ten notes, then pool the rest. The threshold
-of ten limits disclosure from small groups. It cannot guarantee anonymity.
+Only selected, visible notes in `session.vaults.read` count. A single such
+note marked `cut`, under `sources/` or with an invalid path cancels the entire
+export. Missing or ambiguous flags on a candidate also stop the export.
+
+Count each path once per vault, drop vaults below ten notes, then pool the rest.
+The threshold of ten limits disclosure from small groups. It cannot guarantee
+anonymity.
 No other groups, links (even common ones), dates, identifiers or layout data
 enter the model. All selections in the same band produce the same bytes.
 Even a band can identify a project in context. Comparing overlapping selections

@@ -179,22 +179,45 @@ describe('graph export boundary', () => {
     }
   });
 
+  it('rejects malformed read grants and unknown session versions', () => {
+    for (const read of [readable, new Set([readable]), [readable, 'team/../canary']]) {
+      const input = request(10);
+      Object.assign(input.viewer.session.vaults, { read });
+      expect(buildGraphExport(input)).toBeNull();
+    }
+    const input = request(10);
+    Object.assign(input.viewer.session, { api: 2 });
+    expect(buildGraphExport(input)).toBeNull();
+  });
+
+  it('requires affirmative flags on the records themselves', () => {
+    const input = request(10);
+    const row = at(input.selection, 0);
+    Reflect.deleteProperty(row, 'selected');
+    Object.setPrototypeOf(row, { selected: true });
+    expect(buildGraphExport(input)).toBeNull();
+  });
+
   it('fails closed on malformed data and never relays a private exception', () => {
     const input = request(10);
-    for (const patch of [
-      { confirmed: 'yes' },
-      { selection: null },
-      { viewer: null },
-      { viewer: { status: 'ready', session: { vaults: { read: readable } } } },
-    ]) {
-      expect(buildGraphExport({ ...input, ...patch } as ExportRequest)).toBeNull();
+    for (const patch of [{ confirmed: 'yes' }, { selection: null }, { viewer: null }]) {
+      const malformed = request(10);
+      Object.assign(malformed, patch);
+      expect(buildGraphExport(malformed)).toBeNull();
     }
     for (const patch of [{ selected: 1 }, { visible: 'true' }, { visible: undefined }]) {
       const malformed = request(11);
       Object.assign(at(malformed.selection, 0), patch);
       expect(buildGraphExport(malformed)).toBeNull();
     }
-    for (const patch of [{ cut: true }, { path: '' }, { path: '../canary.md' }]) {
+    for (const patch of [
+      { cut: true },
+      { path: '' },
+      { path: '../canary.md' },
+      { path: 'sources/canary.md' },
+      { path: 'folder\\canary.md' },
+      { path: 'canary\0.md' },
+    ]) {
       const malformed = request(11);
       Object.assign(at(malformed.selection, 0).note, patch);
       expect(buildGraphExport(malformed)).toBeNull();
