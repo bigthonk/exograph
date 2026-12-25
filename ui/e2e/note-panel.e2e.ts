@@ -98,10 +98,12 @@ test.describe('the panel of a note on the Atlas', () => {
       // Beside the first steps left open, the first note opens its panel by itself, and the
       // panel says what was saved.
       agent = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+      // Keep the correction on the first day even if the run crosses midnight.
+      const date = '2026-11-28';
       const first = await calls<Written>(agent, 'note_append', {
         ...AT,
         title: 'Kestrel',
-        observations: [{ ...STATED, category: 'decision', text: THURSDAY }],
+        observations: [{ ...STATED, category: 'decision', text: THURSDAY, date }],
       });
       await expect(options(page)).toHaveCount(1, SHOWN);
       await expect.poll(() => inSight(options(page).getByText(THURSDAY))).toBe(true);
@@ -120,6 +122,7 @@ test.describe('the panel of a note on the Atlas', () => {
           {
             ...STATED,
             category: 'supersedes',
+            date,
             text: `${FRIDAY} Replaces [[Kestrel#^${first.written[0]?.line_id ?? ''}]]`,
           },
         ],
@@ -143,6 +146,16 @@ test.describe('the panel of a note on the Atlas', () => {
           await expect(counts).toContainText('2 stated');
           await counts.scrollIntoViewIfNeeded();
           await expect(counts).toBeInViewport();
+
+          await options(page).getByText(THURSDAY).click();
+          const card = beside(page).getByRole('region', { name: 'Decision focus' });
+          const when = card.getByText(
+            `Current on ${date} only: a newer line replaces it that day`,
+            {
+              exact: true,
+            },
+          );
+          await expect.poll(() => inSight(when)).toBe(true);
         });
       }
     } finally {
