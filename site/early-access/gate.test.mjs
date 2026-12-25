@@ -81,6 +81,16 @@ test('the policy has to name the origin of the endpoint, and nothing more', () =
   assert.equal(problems(complete, "default-src 'none'").length, 1);
 });
 
+test('a public page never sends to the machine of its visitor', () => {
+  for (const origin of ['https://localhost:8443', 'https://127.0.0.1', 'https://127.1.2.3', 'https://[::1]:8443',
+    'https://api.localhost', 'https://localhost.', 'http://localhost']) {
+    const allows = policy.replace(/connect-src [^;]*/, `connect-src ${origin}`);
+    const setting = { ...complete, endpoint: `${origin}/interest` };
+    assert.equal(problems(setting, allows).length, 1, origin);
+    assert.deepEqual(problems(setting, allows, 'http://localhost:8758/early-access/'), [], origin);
+  }
+});
+
 test('an unencrypted endpoint works on this machine only, for a page on this machine', () => {
   const mock = { ...complete, endpoint: 'http://127.0.0.1:9/interest' };
   const allows = policy.replace(/connect-src [^;]*/, 'connect-src http://127.0.0.1:9');
@@ -93,7 +103,8 @@ test('an unencrypted endpoint works on this machine only, for a page on this mac
 test('the published scripts have nothing that stores, logs or adds to an address', () => {
   const scripts = readdirSync(new URL('.', import.meta.url)).filter(name => name.endsWith('.js'));
   assert.deepEqual(scripts.sort(), ['gate.js', 'interest.js', 'settings.js']);
-  for (const script of scripts) {
+  // The settings hold names, which may contain any word.
+  for (const script of ['gate.js', 'interest.js']) {
     assert.doesNotMatch(read(script), /console|storage|cookie|indexedDB|history|sendBeacon|searchParams|innerHTML|location\.(?!href\))/i, script);
   }
 });

@@ -12,7 +12,7 @@ export const settings = {
   deletionContact: null,
   // How many days a request is kept, 365 at most.
   keepDays: null,
-  // The day the deletion test of README.md last passed with this endpoint, as 2027-01-31.
+  // The day the retry and deletion test of README.md last passed with this endpoint, as 2027-01-31.
   deletionTested: null,
   // An amount to ask about: the currency, the number and what it is for. Null asks without one.
   priceToAskAbout: null,

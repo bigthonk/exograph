@@ -1,6 +1,7 @@
 // Whether the early-access form may open.
 const names = ['endpoint', 'operator', 'deletionContact', 'keepDays', 'deletionTested', 'priceToAskAbout'];
-const local = ['127.0.0.1', 'localhost'];
+// The machine of whoever has the page open.
+const local = url => /^(127\.[\d.]+|\[::1\]|(.+\.)?localhost\.?)$/.test(url.hostname);
 
 const phrase = value => typeof value === 'string' && value === value.trim() && value.length > 0 && value.length <= 80;
 
@@ -21,9 +22,10 @@ function destination(endpoint, page) {
   // The browser reads "https:host/path" as a path beside this page.
   if (!/^https?:\/\/[^/\\]/.test(endpoint)) return undefined;
   const url = new URL(endpoint);
-  // A preview on this machine may use a mock on this machine. Nothing else goes unencrypted.
-  const preview = [url.hostname, new URL(page).hostname].every(host => local.includes(host));
-  return url.protocol === 'https:' || (url.protocol === 'http:' && preview) ? url : undefined;
+  // Only a preview on this machine may use an endpoint on this machine, and only that one may go
+  // without encryption. A public page would send visitors to machines of their own.
+  if (local(url)) return local(new URL(page)) ? url : undefined;
+  return url.protocol === 'https:' ? url : undefined;
 }
 
 /** What the settings lack to say who keeps requests, how long, and who deletes them. */
@@ -47,7 +49,7 @@ export function problems(settings, policy, page = 'https://exograph.ai/early-acc
   const extra = Object.keys(settings).filter(name => !names.includes(name));
   if (extra.length) wrong.push(`there is no setting named ${extra.join(' or ')}`);
   const url = destination(settings.endpoint, page);
-  if (!url) wrong.push('endpoint is not an https address without a query, a fragment or a sign-in');
+  if (!url) wrong.push('endpoint is not a public https address without a query, a fragment or a sign-in');
   const allowed = policy.split(';').map(rule => rule.trim()).filter(rule => rule.startsWith('connect-src'));
   if (url && allowed.join() !== `connect-src ${url.origin}`) {
     wrong.push(`the policy in index.html does not say "connect-src ${url.origin}"`);

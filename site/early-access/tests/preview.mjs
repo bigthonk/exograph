@@ -1,6 +1,6 @@
 // Shows the open form, with an invented operator and an endpoint on this machine:
 //   node site/early-access/tests/preview.mjs
-// or with the settings and the endpoint of a file, for the deletion test of ../README.md:
+// or with the settings and the endpoint of a file, for the retry and deletion test of ../README.md:
 //   node site/early-access/tests/preview.mjs /path/to/settings.mjs
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';

@@ -42,8 +42,8 @@ The owner decides these things, and records them under [`docs/decisions/`](../..
   amount is promised to anyone;
 - that the page's words about purpose and consent are right for the places visitors live in.
 
-Then run the **deletion test** on the real endpoint, with an invented visitor in a mailbox you
-control. Copy `settings.js` to a file `settings.mjs` outside the repository, fill it in (today
+Then run the **retry and deletion test** on the real endpoint, with an invented visitor in a
+mailbox you control. Copy `settings.js` to a file `settings.mjs` outside the repository, fill it in (today
 stands in for `deletionTested`), and give it to the preview:
 
 ```sh
@@ -55,13 +55,16 @@ For the test only, the endpoint has to accept the origin `http://127.0.0.1:8758`
 1. Send a request with an answer to every question. Find every copy: the store, notification
    mails, spreadsheets and exports, the logs of the endpoint and its proxy, and backups.
    No log may hold the address or an answer.
-2. Send a second request with the same address and other answers. Both must be found under it.
-3. Ask for deletion through the published contact, from that mailbox, as a visitor would.
-4. Look in every place of step 1 again. Nothing may be left. For backups, write down the day
+2. Send the same request again with the same `id`: in the browser's developer tools, copy the
+   `POST` as a `curl` command and run it. The answer must be `duplicate`, and every store must
+   still hold one request. The page promises this to a visitor whose answer got lost.
+3. Send a second request with the same address and other answers. Both must be found under it.
+4. Ask for deletion through the published contact, from that mailbox, as a visitor would.
+5. Look in every place of step 1 again. Nothing may be left. For backups, write down the day
    they expire. It has to fall within the days the page promises.
-5. Send a new request. Let it reach the end of its days, with the clock or the limit moved for the test, and
-   check that every copy goes without anyone's help.
-6. Delete what is left of the test, and stop accepting the preview's origin.
+6. Send a new request. Let it reach the end of its days, with the clock or the limit moved for
+   the test, and check that every copy goes without anyone's help.
+7. Delete what is left of the test, and stop accepting the preview's origin.
 
 If a step fails, the form stays closed. Run the test again when the endpoint, the provider or the
 place of storage changes.
@@ -70,7 +73,7 @@ place of storage changes.
 
 One pull request, which the owner approves, does all of these:
 
-- fill in [`settings.js`](settings.js), with the day the deletion test passed;
+- fill in [`settings.js`](settings.js), with the day the retry and deletion test passed;
 - in `index.html`, replace `connect-src 'none'` with `connect-src` and the endpoint's origin,
   such as `connect-src https://interest.example.org`;
 - in `index.html`, replace the paragraph `<p id="kept">` with the one that the failing test

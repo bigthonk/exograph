@@ -110,14 +110,19 @@ describe('the early-access page', { concurrency: 8 }, () => {
 
   test('consent and answers do not come back with the page, where the terms may have changed', async t => {
     const { page, site, address } = await visit(t);
-    await answer(page);
-    await page.getByLabel('Yes').check();
-    await page.goto(`${site.origin}/`);
-    await page.goBack();
-    assert.equal(page.url(), address);
-    assert.equal(await page.getByRole('checkbox').isChecked(), false);
-    assert.ok(await page.getByLabel('I’d rather not say').isChecked());
-    assert.equal(await page.getByLabel('Email address').inputValue(), '');
+    const back = async () => {
+      await page.goto(`${site.origin}/`);
+      await page.goBack();
+    };
+    for (const way of [() => page.reload(), back]) {
+      await answer(page);
+      await page.getByLabel('Yes').check();
+      await way();
+      assert.equal(page.url(), address);
+      assert.equal(await page.getByRole('checkbox').isChecked(), false);
+      assert.ok(await page.getByLabel('I’d rather not say').isChecked());
+      assert.equal(await page.getByLabel('Email address').inputValue(), '');
+    }
   });
 
   test('half-made settings, a policy that does not fit and a missing script keep it closed', async t => {
