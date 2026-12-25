@@ -27,7 +27,7 @@ function ProjectMilestones({ loaded, links, readAt }: Props) {
       scope: loaded.scope,
       // `Loaded` of src/briefing/load.ts. Complete only when it left no gap.
       notes: { records: loaded.notes, complete: loaded.gaps.length === 0 },
-      // The `relation` edges of `links` for each of those notes, paged to the end.
+      // The `relation` edges of `links` for every note given, paged to the end.
       links: { records: links, complete: true },
     }),
     [loaded, links],
@@ -38,8 +38,8 @@ function ProjectMilestones({ loaded, links, readAt }: Props) {
 ```
 
 - `now` is when the history was read. Anything later is left out.
-- `links` says exactly which line or source a pointer means. Without it there are no connections and
-  no resolved conflicts, and the view says so.
+- `links` says exactly which line or source a pointer means. Without it there are no connections, no
+  resolved conflicts and no count of sources, and the view says so.
 - `handoffs` comes from the detector of #677. Left out, it is reported as not looked at.
 - For a folder, also give the notes outside it that its links, handoffs and corrections name. While one
   is missing, the milestones it could change stay provisional.
@@ -58,8 +58,8 @@ facts as plain data, without React.
 | `size:<n>`   | `n` notes hold a line that was new when written. Only for a viewer who ticked the box.                                                                         | When note `n` got its first such line               |
 
 **On record, never first ever.** Each milestone says how far it reaches. When something that bears on
-it was not read, a first is titled "Earliest ... found so far" and gets no card. When another
-candidate has no day the server recorded, it is the "First ... with a recorded day". `since` says where
+it and could be earlier was not read, a first is titled "Earliest ... found so far" and gets no card.
+When a rival has no day the server recorded, it is the "First ... with a recorded day". `since` says where
 a record itself begins, such as an event log started in spring.
 
 **Imports are not history.** Only a line with a `write_id` has a day, the day of its stamp: the
@@ -67,7 +67,8 @@ server wrote that stamp and logged the write. An observation date or an effectiv
 line older, so an archive of 2019 imported today counts from today. A stamp typed by hand, or copied
 in with a file, dates nothing, and the view says how many lines that leaves out. The milestones use
 those two dates for two things only. A line about something 30 days or more before it was written down
-is taken for material brought in: it makes no connection and does not count towards a size. A
+is taken for material brought in: a link in it connects nothing, and it does not count towards a size.
+A later line that links to it does connect: the material has been here since it was brought in. A
 replacement settles a conflict on the day it takes effect, if that is after it was written, and never
 if it was itself replaced before then.
 
@@ -110,5 +111,6 @@ is off until the viewer asks, and is shown to that viewer alone.
 - Two things on one day are told apart by the hour only for handoffs. Stamps are days.
 - Whether a use was observed is the detector's to say. A handoff is only checked against its two lines:
   both are readable, their authors are the two named and differ, and their days fit the time given.
-- Without all of the links, one source cited by its title and by its path counts twice. The view says so.
+- A link to a whole note cannot be placed in time while that note holds a line with no server record:
+  that line may be the last one before the link.
 - Two sources that copy each other count as two.

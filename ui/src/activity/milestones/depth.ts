@@ -33,29 +33,37 @@ export function folderTopics(notes: readonly NoteRecord[]): Topic[] {
   return [...topics.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
-function breadth(lines: Line[], index: Index, exact: boolean, part: string): Measure {
+function breadth(lines: Line[], index: Index, looked: boolean, part: string): Measure {
   const sources = new Set<string>();
   const code = new Set<string>();
   const backed: Line[] = [];
   for (const line of lines) {
-    const written = line.record.sources.filter((source) => source.resolved);
-    // The link names the source by its path; the line, by any of its names.
-    const cited = exact ? (index.cites.get(line.key) ?? []) : written.map((s) => s.target);
+    // From the links alone: they name a source by its path, and a line by any of its names.
+    const cited = index.cites.get(line.key) ?? [];
     // An anchor into code that is gone, or not here to compare, supports nothing today.
     const anchors = line.record.anchors.filter((a) => a.drift === 'none' || a.drift === 'changed');
     for (const source of cited) sources.add(source);
     for (const { anchor } of anchors) code.add(describeAnchor(anchor)?.place ?? anchor);
     if (cited.length + anchors.length > 0) backed.push(line);
   }
-  const value = sources.size + code.size;
-  const names = exact
-    ? 'A source counts once, however often and by whatever name it is cited.'
-    : 'The links to the sources were not all read, so one cited by two names counts twice.';
+  const files = plural(code.size, 'code file');
+  const evidence = backed.map((line) => line.ref);
+  if (!looked) {
+    return {
+      value: null,
+      summary: `${files}${part}, sources not looked at`,
+      explanation: `Different code files cited by lines that still hold. Which sources they cite is in the links between notes, and those were not looked at.`,
+      evidence,
+    };
+  }
+  const missing = index.linked
+    ? ''
+    : ' Not all of the links to sources were read, so there may be more.';
   return {
-    value,
-    summary: `${plural(sources.size, 'source')} and ${plural(code.size, 'code file')}${part}`,
-    explanation: `Different sources and code files cited by lines that still hold: ${String(backed.length)} of ${String(lines.length)} cite any. ${names} Two sources that copy each other cannot be told apart here.`,
-    evidence: backed.map((line) => line.ref),
+    value: sources.size + code.size,
+    summary: `${plural(sources.size, 'source')} and ${files}${index.linked ? part : ' in what was read'}`,
+    explanation: `Different sources and code files cited by lines that still hold: ${String(backed.length)} of ${String(lines.length)} cite any. A source counts once, however often and by whatever name it is cited.${missing} Two sources that copy each other cannot be told apart here.`,
+    evidence,
   };
 }
 
@@ -120,7 +128,6 @@ export function topicDepth(
 ): TopicDepth[] {
   const index = indexOf(history, options);
   const found = disputes(index);
-  const exact = history.links?.complete === true;
   // Not "at least": what was not read may settle a question as well as add one.
   const part = index.complete ? '' : ' in what was read';
   return topics.flatMap((topic) => {
@@ -137,7 +144,7 @@ export function topicDepth(
       {
         id: topic.id,
         label: topic.label,
-        breadth: breadth(standing, index, exact, part),
+        breadth: breadth(standing, index, history.links !== undefined, part),
         continuity: continuity(lines, part),
         questions: questions(
           standing,

@@ -39,8 +39,10 @@ export interface Index {
   cites: ReadonlyMap<string, readonly string[]>;
   /** The vaults the viewer reads. */
   readable: readonly string[];
-  /** The dated lines of each note, oldest first, by `noteKey`. */
-  dated: ReadonlyMap<string, readonly Dated[]>;
+  /** Whether every link was read. */
+  linked: boolean;
+  /** The lines of each note, by `noteKey`. */
+  within: ReadonlyMap<string, readonly Line[]>;
   /** The UTC day of `now`. */
   today: string;
   /** Every note was read, and no line of the scope lost a part to the server's size cap. */
@@ -93,12 +95,12 @@ export function indexOf(history: History, { readable, now }: Options): Index {
       if (!before || (before.day === undefined && line.day !== undefined)) lines.set(key, line);
     }
   }
-  const dated = new Map<string, Dated[]>();
-  for (const line of [...lines.values()].filter(isDated).sort(byDay)) {
+  const within = new Map<string, Line[]>();
+  for (const line of lines.values()) {
     const key = noteKey(line.ref);
-    const own = dated.get(key);
+    const own = within.get(key);
     if (own) own.push(line);
-    else dated.set(key, [line]);
+    else within.set(key, [line]);
   }
   const objects = new Map<string, LineRef[]>();
   const cites = new Map<string, string[]>();
@@ -112,7 +114,8 @@ export function indexOf(history: History, { readable, now }: Options): Index {
     if (name === 'src') cites.set(key, [...(cites.get(key) ?? []), to.note]);
   }
   const complete = history.notes.complete && whole;
-  return { lines, notes, dated, objects, cites, readable, today, complete };
+  const linked = history.links?.complete === true;
+  return { lines, notes, within, objects, cites, readable, linked, today, complete };
 }
 
 export const isNote = (end: Link['to']): end is NoteLoc => 'note' in end;
@@ -149,16 +152,25 @@ export function isBackfill(line: Line): boolean {
 
 // ---- disputes ----
 
+/** A line that replaced both sides of a dispute, with the day it had, null when unknown. */
+export interface Settlement {
+  claim: Line;
+  by: Line;
+  day: string | null;
+}
+
 /** An objection, and what became of it and of one line it objects to. */
-export type Dispute = {
+export interface Dispute {
   objection: Line;
-  /** A line that bears on it was not given, so an earlier end, or any, may be missing. */
-  unread: boolean;
-} & (
-  | { state: 'open' | 'unknown' }
-  /** `by` replaced both; `day` is from when, null when no server record says. */
-  | { state: 'settled'; claim: Line; by: Line; day: string | null }
-);
+  state: 'open' | 'settled' | 'unknown';
+  /** Each on its own. What later replaced a settlement settles nothing anew. */
+  settlements: Settlement[];
+  /**
+   * What a line that was not given could still add: a settlement by one of these lines, or by
+   * any line at all. Absent when nothing is missing.
+   */
+  unread?: Line[] | 'any';
+}
 
 const later = (a: string | null, b: string | null) =>
   a === null || b === null ? null : a > b ? a : b;
@@ -214,34 +226,49 @@ export function disputes(index: Index): Dispute[] {
   return [...index.lines.values()].flatMap((objection): Dispute[] => {
     const { category, pointers, superseded_by: by = [] } = objection.record;
     if (category !== 'contradiction') return [];
-    // Nothing replaced the objection, so nothing replaced both sides.
-    if (by.length === 0) return [{ objection, state: 'open', unread: false }];
-    const named = pointers.filter((p) => p.type === 'contradicts' && p.resolved);
-    const claims = (index.objects.get(objection.key) ?? []).filter(
-      (ref) => refKey(ref) !== objection.key,
-    );
     const mine = replacements(index, objection);
-    const found = claims.map((ref): Dispute => {
-      const claim = index.lines.get(refKey(ref));
-      if (!claim) return { objection, state: 'unknown', unread: true };
-      const theirs = replacements(index, claim);
-      // A line not read can have replaced both sides only if both have such a line.
-      const unread = mine.unread && theirs.unread;
-      const [end] = [...mine.found]
-        .flatMap(([key, day]) => {
-          const line = index.lines.get(key);
+    // Nothing replaced the objection, so nothing replaced both sides.
+    if (by.length === 0 || (mine.found.size === 0 && !mine.unread)) {
+      return [{ objection, state: 'open', settlements: [] }];
+    }
+    const lineOf = (key: string) => index.lines.get(key) ?? [];
+    const unread = mine.unread ? 'any' : [...mine.found.keys()].flatMap(lineOf);
+    const unknown: Dispute = { objection, state: 'unknown', settlements: [], unread };
+
+    const named = pointers.filter((p) => p.type === 'contradicts' && p.resolved);
+    const claims = new Map(
+      (index.objects.get(objection.key) ?? []).map((ref) => [refKey(ref), ref]),
+    );
+    const refs = [...claims.values()];
+    const found = refs
+      .filter((ref) => refKey(ref) !== objection.key)
+      .map((ref): Dispute => {
+        const claim = index.lines.get(refKey(ref));
+        if (!claim) return unknown;
+        const theirs = replacements(index, claim);
+        const both = [...mine.found].flatMap(([key, day]) => {
           const other = theirs.found.get(key);
-          return line && other !== undefined ? [{ line, key, day: later(day, other) }] : [];
-        })
-        .sort((a, b) =>
-          byDay({ key: a.key, day: a.day ?? '~' }, { key: b.key, day: b.day ?? '~' }),
+          if (other === undefined) return [];
+          return [lineOf(key)].flat().map((line) => ({ claim, by: line, day: later(day, other) }));
+        });
+        const followed = new Set(
+          both.flatMap(({ by }) => [...replacements(index, by).found.keys()]),
         );
-      if (!end) return { objection, state: unread ? 'unknown' : 'open', unread };
-      return { objection, state: 'settled', claim, by: end.line, day: end.day, unread };
-    });
-    // A pointer with no edge: the links that say which line it means were not given.
-    return named.every((p) => claims.some((ref) => ref.line === p.line_id))
-      ? found
-      : [...found, { objection, state: 'unknown', unread: true }];
+        const settlements = both.filter(({ by }) => !followed.has(by.key));
+        // Something not read on one side can lead to what is known, or not, on the other.
+        const more = theirs.unread || (mine.unread && theirs.found.size > 0);
+        return {
+          objection,
+          state: both.length > 0 ? 'settled' : more ? 'unknown' : 'open',
+          settlements,
+          ...(more ? { unread } : {}),
+        };
+      });
+    // Which line a pointer means is in the links. An id alone can be a line of two notes, so
+    // while links are missing each pointer needs a link of its own.
+    const covered =
+      named.every((p) => refs.some((ref) => ref.line === p.line_id)) &&
+      (index.linked || refs.length >= named.length);
+    return covered ? found : [...found, unknown];
   });
 }

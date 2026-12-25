@@ -62,7 +62,7 @@ export interface History {
    */
   notes: Feed<NoteRecord>;
   /**
-   * The edges of `links`, kind `relation`, for the notes of the scope. They say exactly which
+   * The edges of `links`, kind `relation`, for every note given. They say exactly which
    * line or source each pointer means, which its text does not: names can be shared.
    */
   links?: Feed<Link>;

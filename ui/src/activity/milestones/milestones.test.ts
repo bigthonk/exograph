@@ -27,6 +27,8 @@ function of(kind: Kind, from: History, options: Partial<Options> = {}) {
   return milestonesOf(from, { ...OPTIONS, ...options }).milestones.find((m) => m.kind === kind);
 }
 
+const NO_HANDOFFS = 'Handoffs between agents were not looked at.';
+
 describe('the example project', () => {
   it('gives dated records, oldest first, each with its lines and its bounds', () => {
     const { milestones, limits } = milestonesOf(HARBOR, OPTIONS);
@@ -120,6 +122,10 @@ describe('first verified handoff', () => {
     expect(one({}, '2026-05-31T10:00:00Z')).toBeDefined();
     expect(one({}, '2026-06-02T10:00:00Z')).toBeDefined();
     expect(one({}, '2026-06-03T10:00:00Z')).toBeUndefined();
+    // The stamp is a day somewhere between 12 hours behind UTC and 14 ahead of it.
+    expect(one({}, '2026-05-31T09:59:59Z')).toBeUndefined();
+    expect(one({}, '2026-06-02T11:59:59Z')).toBeDefined();
+    expect(one({}, '2026-06-02T12:00:00Z')).toBeUndefined();
     expect(one({ evidence: 'action' }, '2026-06-03T10:00:00Z')).toBeDefined();
     expect(one({ evidence: 'action' }, '2026-05-30T10:00:00Z')).toBeUndefined();
     const [source] = notes;
@@ -159,6 +165,12 @@ describe('first verified handoff', () => {
       title: 'First verified handoff with a recorded day',
       complete: true,
     });
+    // A later one could not have been first, whatever it lacks.
+    const after = { ...other, at: '2026-06-02T10:00:00Z' };
+    for (const more of [[], [undated]]) {
+      const from = history([...notes, ...more], { handoffs: all(good, after) });
+      expect(of('handoff', from)?.title).toBe('First verified handoff on record');
+    }
   });
 
   it('needs both lines to be readable now, and says nothing of one that is not', () => {
@@ -211,6 +223,9 @@ describe('first connection across distant periods', () => {
     const near = (date: string) => note('new.md', [line('n', '2026-12-01', { date })]);
     expect(linked([old, near('2026-11-01')])).toBeUndefined();
     expect(linked([old, near('2026-11-02')])).toBeDefined();
+    // An archive that was brought in long ago has been here since.
+    const archive = note('old.md', [line('o', '2026-01-01', { date: '2019-01-01' })]);
+    expect(linked([archive, near('2026-12-01')])).toBeDefined();
   });
 
   it('dates a link to a whole note by the last line written there before it', () => {
@@ -220,6 +235,27 @@ describe('first connection across distant periods', () => {
     expect(linked(busy, ['old.md'])).toBeUndefined();
     const since = [note('old.md', [line('o', '2026-01-01'), line('p', '2026-12-10')]), near];
     expect(linked(since, ['old.md'])?.day).toBe('2026-12-01');
+    // Nothing was there yet: no link to an earlier line, and no missing record either.
+    const later = [note('old.md', [line('p', '2026-12-10')]), near];
+    const whole = history(later, { links: all(link(['new.md', 'n'], ['old.md'])) });
+    expect(milestonesOf(whole, OPTIONS)).toEqual({ milestones: [], limits: [NO_HANDOFFS] });
+    // A typed line may be the last one before the link, so nobody can tell.
+    const typedIn = [
+      note('old.md', [line('o', '2026-01-01'), typed(line('p', '2026-11-01'))]),
+      near,
+    ];
+    expect(linked(typedIn, ['old.md'])).toBeUndefined();
+  });
+
+  it('is the same whichever of two links to one line was read first', () => {
+    const [line, whole] = [
+      link(['new.md', 'n'], ['old.md', 'o']),
+      link(['new.md', 'n'], ['old.md']),
+    ];
+    const from = (...links: ReturnType<typeof link>[]) =>
+      of('connection', history(two('2026-01-01', '2026-12-01'), { links: all(...links) }));
+    expect(from(whole, line)).toEqual(from(line, whole));
+    expect(from(whole, line)?.explanation).toContain('links to a line in another note');
   });
 
   it('says of a link to a whole note that its last line gives the day', () => {
@@ -232,7 +268,7 @@ describe('first connection across distant periods', () => {
   });
 
   it('is only the earliest found while a note it could rest on was not read', () => {
-    const ends = two('2026-01-01', '2026-12-01');
+    const ends = [...two('2026-01-01', '2026-12-01'), note('late.md', [line('l', '2026-12-02')])];
     const links = (...more: ReturnType<typeof link>[]) =>
       of(
         'connection',
@@ -245,6 +281,10 @@ describe('first connection across distant periods', () => {
     );
     const theirs = link(['new.md', 'n'], ['far.md', 'f'], { vault: PRIVATE });
     expect(links(theirs)?.title).toBe('First connection across distant periods on record');
+    expect(links(link(['lost.md', 'n'], ['old.md', 'o']))?.complete).toBe(false);
+    // A line that is gone links nothing, and a later link was not first.
+    expect(links(link(['new.md', 'gone'], ['old.md', 'o']))?.title).toContain('on record');
+    expect(links(link(['late.md', 'l'], ['far.md', 'f']))?.complete).toBe(true);
     // A line under Relations carries no stamp.
     expect(links(link(['new.md'], ['old.md']))?.title).toBe(
       'First connection across distant periods with a recorded day',
@@ -368,6 +408,42 @@ describe('first resolved conflict', () => {
       complete: true,
     });
     expect(of('conflict', both)?.bounds).toContain('one of them may have come first');
+  });
+
+  it('keeps an undated settlement beside a dated one of the same dispute', () => {
+    const ways = { superseded_by: [...by('s').superseded_by, ...by('t').superseded_by] };
+    const [copied, stamped] = [typed(end()), line('t', '2026-06-01')];
+    const sides = [claim(ways), objection(ways)];
+    expect(conflict(...sides, copied, stamped)).toMatchObject({
+      title: 'First resolved conflict with a recorded day',
+      day: '2026-06-01',
+    });
+    // One that only replaced the dated one came after it.
+    const settled = [claim(by('t')), objection(by('t')), line('t', '2026-06-01', by('s'))];
+    expect(conflict(...settled, copied)?.title).toBe('First resolved conflict on record');
+  });
+
+  it('counts what a dispute outside the folder could still settle inside it', () => {
+    const at = (path: string) => ({
+      ...HARBOR,
+      scope: { ...HARBOR.scope, folder: 'decisions' },
+      notes: all(
+        ...HARBOR.notes.records,
+        note('research/x.md', [objection(replacedBy(path, 's'))]),
+        note(path, [end()]),
+      ),
+      links: all(
+        ...(HARBOR.links?.records ?? []),
+        link(['research/x.md', 'x'], ['far.md', 'c'], { name: 'contradicts' }),
+      ),
+    });
+    expect(of('conflict', at('decisions/s.md'))?.complete).toBe(false);
+    // Settled outside, it is no milestone of the folder, whatever is missing.
+    expect(of('conflict', at('research/s.md'))?.complete).toBe(true);
+    // What replaced it was not read, so it may lie in the folder.
+    const lost = at('research/s.md');
+    const notes = all(...lost.notes.records.filter((n) => n.path !== 'research/s.md'));
+    expect(of('conflict', { ...lost, notes })?.complete).toBe(false);
   });
 
   it('is only the earliest found while a line that bears on another was not read', () => {

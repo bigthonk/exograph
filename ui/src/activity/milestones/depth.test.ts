@@ -61,12 +61,16 @@ describe('breadth', () => {
     const known = depthOf([note('n.md', lines)], { links: all(...edges) })?.breadth;
     expect(known).toMatchObject({ value: 1 });
     expect(known?.explanation).toContain('A source counts once');
-    // Without all of the links nobody can tell, and that is said.
-    for (const extra of [{}, { links: { records: edges.slice(1), complete: false } }]) {
-      const part = depthOf([note('n.md', lines)], extra)?.breadth;
-      expect(part).toMatchObject({ value: 3 });
-      expect(part?.explanation).toContain('one cited by two names counts twice');
-    }
+    // Without all of the links nobody can tell, and that is said. No name stands in for them.
+    const partial = { records: edges.slice(1), complete: false };
+    const part = depthOf([note('n.md', lines)], { links: partial })?.breadth;
+    expect(part).toMatchObject({ value: 1, summary: '1 source and 0 code files in what was read' });
+    expect(part?.explanation).toContain('there may be more');
+    expect(depthOf([note('n.md', lines)])?.breadth).toMatchObject({
+      value: null,
+      summary: '0 code files, sources not looked at',
+      evidence: [],
+    });
   });
 
   it('counts a code file once, and none that is gone or not here', () => {
@@ -79,7 +83,7 @@ describe('breadth', () => {
         anchors: [{ ...anchor('y', 'unresolved'), anchor: `${ANCHOR}y@${'b'.repeat(40)}` }],
       }),
     ];
-    expect(depthOf([note('n.md', lines)])?.breadth).toMatchObject({
+    expect(depthOf([note('n.md', lines)], { links: all() })?.breadth).toMatchObject({
       summary: '0 sources and 1 code file',
       evidence: [{ line: 'a' }],
     });
@@ -94,7 +98,11 @@ describe('breadth', () => {
         valid: { from: '2026-01-01', to: '2026-02-01' },
       }),
     ];
-    expect(depthOf([note('n.md', lines)])?.breadth.value).toBe(0);
+    const links = all(
+      link(['n.md', 'b'], ['sources/old.md'], { name: 'src' }),
+      link(['n.md', 'c'], ['sources/ended.md'], { name: 'src' }),
+    );
+    expect(depthOf([note('n.md', lines)], { links })?.breadth.value).toBe(0);
   });
 });
 
@@ -149,6 +157,39 @@ describe('open questions', () => {
     expect(twice?.questions).toMatchObject({ value: 1, summary: '1 open question' });
   });
 
+  it('is not checked while a step between a side and what replaced it was not read', () => {
+    const chained = [line('c', '2026-01-05', replacedBy('m.md', 'm')), objection(both), end];
+    const step = note('m.md', [line('m', '2026-02-20', both)]);
+    const of = (...more: NoteRecord[]) =>
+      depthOf([note('n.md', chained), ...more], { links: against('c') });
+    expect(of()?.questions.summary).toBe('None found, 1 not checked');
+    expect(of(step)?.questions.summary).toBe('None on record');
+    // The same from the objection's side.
+    const turned = [line('c', '2026-01-05', both), objection(replacedBy('m.md', 'm')), end];
+    const other = depthOf([note('n.md', turned)], { links: against('c') });
+    expect(other?.questions.summary).toBe('None found, 1 not checked');
+  });
+
+  it('needs a link for each line objected to, also when two share an id', () => {
+    const two = objection({
+      ...both,
+      pointers: [pointer('contradicts', 'n', 'c'), pointer('contradicts', 'other', 'c')],
+    });
+    const notes = [
+      note('n.md', [line('c', '2026-01-05', both), two, end]),
+      note('other.md', [line('c', '2026-01-05')]),
+    ];
+    const here = link(['n.md', 'x'], ['n.md', 'c'], { name: 'contradicts' });
+    const there = link(['n.md', 'x'], ['other.md', 'c'], { name: 'contradicts' });
+    const said = (records: History['links']) =>
+      depthOf(notes, records && { links: records })?.questions.summary;
+    // The same link given twice is still one.
+    expect(said({ records: [here, here], complete: false })).toBe('None found, 1 not checked');
+    expect(said(all(here, there))).toBe('1 open question');
+    // All of the links are here, and both names lead to the one line.
+    expect(said(all(here))).toBe('None on record');
+  });
+
   it('does not take a replaced objection for settled when a side was not read', () => {
     const of = (lines: ReturnType<typeof line>[], extra: Partial<History> = {}) =>
       depthOf([note('n.md', lines)], extra)?.questions;
@@ -163,7 +204,7 @@ describe('open questions', () => {
     expect(
       of([line('c', '2026-01-05', both), objection(both)], { links: against('c') }),
     ).toMatchObject(unchecked);
-    // What replaced both would be missing from both: here one side was read to its end.
+    // One side was read to its end and nothing stated replaced it: nothing missing settles that.
     const half = {
       superseded_by: [...both.superseded_by, ...replacedBy('n.md', 'z').superseded_by],
     };
@@ -226,11 +267,18 @@ describe('topics', () => {
       link(['b.md', 'b'], ['sources/call.md'], { name: 'src', vault: 'person/bob' }),
     );
     const topic = { id: 'b', label: 'b', vault: VAULT, notes: ['b.md'] };
-    const history = { scope: { vault: VAULT, folder: null }, notes, links };
-    expect(topicDepth([topic], history, OPTIONS)[0]).toMatchObject({
-      breadth: { value: 0 },
-      questions: { value: 0 },
-    });
+    // Nor does it come back while the links are still being read.
+    for (const complete of [true, false]) {
+      const history = {
+        scope: { vault: VAULT, folder: null },
+        notes,
+        links: { ...links, complete },
+      };
+      expect(topicDepth([topic], history, OPTIONS)[0]).toMatchObject({
+        breadth: { value: 0, evidence: [] },
+        questions: { value: 0 },
+      });
+    }
   });
 
   it('keep to the scope, whatever other notes were given', () => {
