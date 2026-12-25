@@ -1,0 +1,139 @@
+// A frame from what each vault says of a day, with every link held to one rule: a link to
+// a note of the scope is there only when that note is in the frame.
+
+import type { GraphEdge } from '../../api/generated';
+import { noteKey } from '../../atlas/layout';
+import { isSource } from '../../provenance';
+import type { Part } from './listing';
+import type {
+  Absence,
+  Gap,
+  HistoryEdge,
+  HistoryFrame,
+  HistoryNode,
+  TimeMeaning,
+  VaultCoverage,
+} from './types';
+
+/** A link of a day, before its far end is looked up. */
+export interface Link {
+  edge: GraphEdge;
+  /** A line that counts on the day carries it. */
+  dated: boolean;
+  since?: string;
+}
+
+/** One vault on one day. */
+export interface PartFrame {
+  coverage: VaultCoverage;
+  nodes: HistoryNode[];
+  links: Link[];
+  sourceDates: readonly string[];
+  absent: ReadonlyMap<string, Absence>;
+  linksUnread: ReadonlyMap<string, Gap>;
+}
+
+/** What the reader worked out about one vault for the whole range. */
+export interface PartHistory {
+  /** Days on which something of it changed, of any time. */
+  changes: readonly string[];
+  /** Whether `changes` holds all of them. */
+  changesKnown: boolean;
+  /** Nothing of the vault may be shown, its notes' places included. */
+  closed?: true;
+  frame(day: string): PartFrame;
+}
+
+/** A vault this frame says nothing of. */
+export function noneOf(part: Part, gap: Gap, total: number | null, time: TimeMeaning): PartFrame {
+  return {
+    coverage: {
+      vault: part.vault,
+      folder: part.folder,
+      state: 'none',
+      gaps: [gap],
+      total,
+      listed: 0,
+      answered: 0,
+      unplacedLines: time === 'knowledge' ? 0 : null,
+    },
+    nodes: [],
+    links: [],
+    sourceDates: [],
+    absent: new Map(),
+    linksUnread: new Map(),
+  };
+}
+
+/** The far end of a link: its note's id, or the repository. */
+export function farEnd({ from, to }: GraphEdge): string {
+  return to.note === undefined ? (to.repo ?? '') : noteKey(to.vault ?? from.vault, to.note);
+}
+
+/** A link's id: its kind, its name and both ends. */
+export function edgeId(edge: GraphEdge): string {
+  const from = noteKey(edge.from.vault, edge.from.note);
+  return JSON.stringify([edge.kind, edge.name ?? '', from, farEnd(edge)]);
+}
+
+/** Whether a note is one of the scope's. */
+export function covers(part: Part, vault: string, path: string): boolean {
+  return part.vault === vault && (part.folder === null || path.startsWith(`${part.folder}/`));
+}
+
+export function buildFrame(
+  day: string,
+  skipped: number,
+  time: TimeMeaning,
+  scope: readonly Part[],
+  parts: readonly PartFrame[],
+): HistoryFrame {
+  const nodes = parts.flatMap((p) => p.nodes).sort(byId);
+  const shown = new Set(nodes.map((n) => n.id));
+  const edges = new Map<string, HistoryEdge>();
+  const undated = new Map<string, HistoryEdge>();
+  for (const { edge, dated, since } of parts.flatMap((p) => p.links)) {
+    const { note } = edge.to;
+    const vault = edge.to.vault ?? edge.from.vault;
+    const far = farEnd(edge);
+    if (!shown.has(noteKey(edge.from.vault, edge.from.note))) continue;
+    // A line about another line of its own note is no link between notes.
+    if (far === noteKey(edge.from.vault, edge.from.note)) continue;
+    const toNote = note !== undefined && !isSource(note);
+    const outside = toNote && !scope.some((part) => covers(part, vault, note));
+    if (toNote && !outside && !shown.has(far)) continue;
+    const id = edgeId(edge);
+    const whole: HistoryEdge = {
+      ...edge,
+      id,
+      ...(outside ? { outside } : {}),
+      ...(since === undefined ? {} : { since }),
+    };
+    // Nothing read says when a note outside the scope was written down.
+    const into = dated && !(outside && time === 'knowledge') ? edges : undated;
+    const had = into.get(id);
+    if (!had || (since ?? '') < (had.since ?? '')) into.set(id, whole);
+  }
+  for (const id of edges.keys()) undated.delete(id);
+  const coverage = parts.map((p) => p.coverage);
+  return {
+    day,
+    state: coverage.every((c) => c.state === 'whole')
+      ? 'whole'
+      : coverage.every((c) => c.state === 'none')
+        ? 'missing'
+        : 'part',
+    nodes,
+    edges: [...edges.values()].sort(byId),
+    undatedEdges: [...undated.values()].sort(byId),
+    coverage,
+    sourceDates: [...new Set(parts.flatMap((p) => p.sourceDates))].sort(),
+    skipped,
+    absent: new Map(parts.flatMap((p) => [...p.absent])),
+    linksUnread: new Map(parts.flatMap((p) => [...p.linksUnread])),
+  };
+}
+
+function byId(a: { id: string }, b: { id: string }): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}

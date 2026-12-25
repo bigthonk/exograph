@@ -1,0 +1,45 @@
+// Shared by the history tests.
+
+import { HistoryReader } from './reader';
+import type { SyntheticServer } from './synthetic';
+import type { HistoryFrame, HistoryRequest } from './types';
+
+export function readerFor(
+  server: SyntheticServer,
+  read: readonly string[],
+  today = '2026-12-31',
+): HistoryReader {
+  const viewer = { vaults: { read: [...read], write: [] } };
+  return new HistoryReader(server, viewer, { today: () => today });
+}
+
+/** The frame of a day, which must be there. */
+export function on(frames: readonly HistoryFrame[], day: string): HistoryFrame {
+  const frame = frames.find((f) => f.day === day);
+  if (!frame) throw new Error(`no frame of ${day} among ${frames.map((f) => f.day).join(', ')}`);
+  return frame;
+}
+
+/** "path lines/applies" of each note of a frame. */
+export function notesOf(frame: HistoryFrame): string[] {
+  return frame.nodes.map((n) => `${n.path} ${String(n.lines)}/${String(n.applies)}`);
+}
+
+const short = (path: string | undefined) => path?.split('/').at(-1)?.replace('.md', '') ?? '';
+
+/** "from name to" of each link, by the file names. */
+export function linksOf(edges: HistoryFrame['edges']): string[] {
+  return edges
+    .map((e) => `${short(e.from.note)} ${e.name ?? e.kind} ${short(e.to.note ?? e.to.repo)}`)
+    .sort();
+}
+
+/** `count` days from `from`, `step` days apart. */
+export function daysFrom(from: string, count: number, step = 1): string[] {
+  const start = Date.parse(`${from}T00:00:00Z`);
+  return Array.from({ length: count }, (_, i) =>
+    new Date(start + i * step * 86_400_000).toISOString().slice(0, 10),
+  );
+}
+
+export const YEAR: Pick<HistoryRequest, 'from' | 'to'> = { from: '2026-01-01', to: '2026-12-31' };

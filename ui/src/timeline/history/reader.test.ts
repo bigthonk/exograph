@@ -1,0 +1,423 @@
+// The reader's budget, its cancelled loads, what it keeps, and the ways a vault can be
+// only partly known.
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '../../api/client';
+import { noteKey } from '../../atlas/layout';
+import { compareFrames } from './compare';
+import { sampleDays, skippedBefore } from './days';
+import { daysFrom, notesOf, on, readerFor, YEAR } from './testing';
+import { SyntheticServer, type SyntheticNote } from './synthetic';
+import type { HistoryRequest } from './types';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const dated = (path: string, day: string): SyntheticNote => ({
+  path,
+  lines: [{ id: path, written: day, date: day }],
+});
+/** A note written every third day of the year. */
+const BUSY = daysFrom('2026-01-02', 120, 3).map((day) => dated(`log/${day}.md`, day));
+const ENG = { scope: { vaults: ['eng'] }, ...YEAR };
+const TIMES = ['effective', 'knowledge'] as const;
+const held = () => {
+  let release = () => {};
+  const until = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { until, release };
+};
+
+/** Runs `act` once, before the first answer after `calls` requests were made. */
+function once(server: SyntheticServer, calls: number, act: () => void) {
+  let done = false;
+  server.onCall = () => {
+    if (done || server.calls.length < calls) return;
+    done = true;
+    act();
+  };
+}
+
+describe('the days sampled', () => {
+  it('are the days of change, or every so many of them', () => {
+    const days = daysFrom('2026-01-02', 100);
+    expect(sampleDays('2026-01-01', '2026-12-31', days.slice(0, 2), 5)).toEqual([
+      '2026-01-01',
+      '2026-01-02',
+      '2026-01-03',
+      '2026-12-31',
+    ]);
+    const some = sampleDays('2026-01-01', '2026-12-31', days, 11);
+    expect(some).toHaveLength(11);
+    expect(new Set(some).size).toBe(11);
+    const skipped = skippedBefore(some, days);
+    expect(skipped.reduce((a, b) => a + b, 0)).toBe(100 - 9);
+    expect(Math.max(...skipped) - Math.min(...skipped.slice(1))).toBeLessThanOrEqual(1);
+    expect(sampleDays('2026-01-01', '2026-12-31', days, 1)).toEqual(['2026-12-31']);
+    expect(sampleDays('2026-01-01', '2026-01-01', days, 9)).toEqual(['2026-01-01']);
+  });
+});
+
+describe('a year with a fixed request ceiling', () => {
+  it('samples fewer days by effect, each of them whole', async () => {
+    const server = new SyntheticServer({ eng: BUSY });
+    const history = await readerFor(server, ['eng']).load({
+      ...ENG,
+      time: 'effective',
+      maxFrames: 50,
+      maxRequests: 12,
+    });
+    expect(server.calls.length).toBeLessThanOrEqual(12);
+    expect(history.requests).toEqual({ sent: server.calls.length, max: 12 });
+    expect(server.peak).toBeLessThanOrEqual(4);
+    // One request lists the vault; the first of January is before its first date.
+    expect(history.frames).toHaveLength(11);
+    expect(history.frames.every((f) => f.state === 'whole')).toBe(true);
+    expect(history.changes).toEqual({ days: 120, known: true });
+    expect(history.frames.reduce((n, f) => n + f.skipped, 0)).toBe(120 - 9);
+    // Each frame holds what its own day holds, not what the days around it do.
+    for (const { day, nodes } of history.frames) {
+      expect(nodes).toHaveLength(BUSY.filter((n) => n.path <= `log/${day}.md`).length);
+    }
+  });
+
+  it('reads as many notes as it may by stamp, and says that the rest are not known', async () => {
+    const server = new SyntheticServer({ eng: BUSY });
+    const history = await readerFor(server, ['eng']).load({
+      ...ENG,
+      time: 'knowledge',
+      maxRequests: 41,
+    });
+    expect(server.calls.length).toBeLessThanOrEqual(41);
+    const last = on(history.frames, '2026-12-31');
+    expect(last.state).toBe('part');
+    expect(last.nodes).toHaveLength(39);
+    expect(last.coverage[0]).toMatchObject({ gaps: ['budget'], total: 120, answered: 39 });
+    expect(last.absent.get(noteKey('eng', BUSY[100]?.path ?? ''))).toBe('budget');
+    expect(history.changes.known).toBe(false);
+  });
+
+  it.each(TIMES)('goes on from what it kept when asked again, by %s', async (time) => {
+    const server = new SyntheticServer({ eng: BUSY });
+    const reader = readerFor(server, ['eng']);
+    const request: HistoryRequest = { ...ENG, time, maxFrames: 200, maxRequests: 70 };
+    const first = await reader.load(request);
+    const second = await reader.load(request);
+    expect(server.calls.length).toBeLessThanOrEqual(140);
+    expect(second.frames.length).toBeGreaterThan(first.frames.length);
+    expect(second.frames.every((f) => f.state === 'whole')).toBe(true);
+  });
+
+  it('has no frame it could not ask for', async () => {
+    const server = new SyntheticServer({ eng: BUSY });
+    const { frames } = await readerFor(server, ['eng']).load({
+      ...ENG,
+      time: 'effective',
+      maxRequests: 1,
+    });
+    expect(server.calls).toHaveLength(1);
+    expect(frames).toMatchObject([
+      { day: '2026-12-31', state: 'missing', nodes: [], edges: [], sourceDates: [] },
+    ]);
+    expect(frames[0]?.coverage[0]?.gaps).toEqual(['budget']);
+  });
+});
+
+describe('a load that is superseded', () => {
+  it('is cancelled, and its late answers are kept nowhere', async () => {
+    const server = new SyntheticServer({ eng: BUSY, ops: [dated('b.md', '2026-02-02')] });
+    const reader = readerFor(server, ['eng', 'ops']);
+    const gate = held();
+    server.onCall = (call) => (call.route === 'graph' && call.query.as_of ? gate.until : null);
+    const first = reader.load({ ...ENG, time: 'effective' });
+    const ended = expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() => {
+      expect(server.calls).toHaveLength(5);
+    });
+    server.onCall = () => null;
+    const second = await reader.load({ ...ENG, scope: { vaults: ['ops'] }, time: 'effective' });
+    await ended;
+    gate.release();
+    expect(server.cancelled).toBe(4);
+    // Nothing more was asked for the first load.
+    expect(server.calls.filter((c) => c.route === 'graph' && c.query.vault === 'eng')).toHaveLength(
+      5,
+    );
+    expect(notesOf(on(second.frames, '2026-02-02'))).toEqual(['b.md 1/1']);
+  });
+
+  it('ends when its own signal stops', async () => {
+    const reader = readerFor(new SyntheticServer({ eng: BUSY }), ['eng']);
+    const controller = new AbortController();
+    const load = reader.load({ ...ENG, time: 'knowledge' }, { signal: controller.signal });
+    controller.abort();
+    await expect(load).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(
+      reader.load({ ...ENG, time: 'knowledge' }, { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('what a reader keeps', () => {
+  const request: HistoryRequest = { ...ENG, time: 'effective' };
+  const world = { eng: [dated('a/a.md', '2026-02-02'), dated('b/b.md', '2026-03-03')] };
+
+  it.each(TIMES)('is asked for again only by its first listing, by %s', async (time) => {
+    const server = new SyntheticServer(world);
+    const reader = readerFor(server, ['eng']);
+    const first = await reader.load({ ...request, time });
+    const sent = server.calls.length;
+    const again = await reader.load({ ...request, time });
+    expect(server.calls).toHaveLength(sent + 1);
+    expect(again.frames).toEqual(first.frames);
+  });
+
+  it('is of its own viewer', async () => {
+    const server = new SyntheticServer(world);
+    await readerFor(server, ['eng']).load(request);
+    const sent = server.calls.length;
+    const other = await readerFor(server, ['ops']).load(request);
+    // Not even asked for: the session of this viewer does not list the vault.
+    expect(server.calls).toHaveLength(sent);
+    expect(other.places.size).toBe(0);
+    expect(other.frames.every((f) => f.state === 'missing')).toBe(true);
+    expect(other.frames[0]?.coverage[0]?.gaps).toEqual(['access']);
+  });
+
+  it('is of its own scope', async () => {
+    const server = new SyntheticServer(world);
+    const reader = readerFor(server, ['eng']);
+    await reader.load(request);
+    const { frames, changes } = await reader.load({
+      ...request,
+      scope: { vaults: ['eng'], folder: 'b' },
+    });
+    expect(notesOf(on(frames, '2026-12-31'))).toEqual(['b/b.md 1/1']);
+    expect(changes.days).toBe(1);
+    expect(server.calls.at(-1)).toMatchObject({ query: { folder: 'b' } });
+  });
+
+  it('goes when the vault changed, after a minute, and when it is told to', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const server = new SyntheticServer(world);
+    const reader = readerFor(server, ['eng']);
+    const cost = async () => {
+      const before = server.calls.length;
+      await reader.load(request);
+      return server.calls.length - before;
+    };
+    const whole = await cost();
+    expect(await cost()).toBe(1);
+    server.edit({ eng: [...world.eng, dated('c.md', '2026-04-04')] });
+    expect(await cost()).toBe(whole + 1);
+    expect(await cost()).toBe(1);
+    vi.setSystemTime(Date.now() + 60_000);
+    expect(await cost()).toBe(whole + 1);
+    reader.forget();
+    expect(await cost()).toBe(whole + 1);
+  });
+
+  it('goes with the access to the vault', async () => {
+    const server = new SyntheticServer(world);
+    const reader = readerFor(server, ['eng']);
+    const open = await reader.load(request);
+    server.closed.add('eng');
+    const shut = await reader.load(request);
+    expect(shut.places.size).toBe(0);
+    expect(JSON.stringify(shut)).not.toContain('a.md');
+    expect(shut.frames.map((f) => f.state)).toEqual(['missing', 'missing']);
+    server.closed.clear();
+    const sent = server.calls.length;
+    await reader.load(request);
+    expect(server.calls.length - sent).toBeGreaterThan(1);
+    // Lost to view, not removed.
+    const [before, after] = [on(open.frames, '2026-12-31'), on(shut.frames, '2026-12-31')];
+    expect(compareFrames(before, after).nodes).toMatchObject({
+      ended: [],
+      removed: [],
+      unknown: [{ why: 'access' }, { why: 'access' }],
+    });
+  });
+});
+
+describe('a vault that is only partly known', () => {
+  const request: HistoryRequest = { ...ENG, time: 'effective' };
+
+  it.each(TIMES)(
+    'closes for the whole history when access ends on the way, by %s',
+    async (time) => {
+      const server = new SyntheticServer({
+        eng: BUSY.slice(0, 9),
+        ops: [dated('o.md', '2026-02-02')],
+      });
+      once(server, 10, () => {
+        server.closed.add('eng');
+      });
+      const { frames, places } = await readerFor(server, ['eng', 'ops']).load({
+        ...request,
+        time,
+        scope: { vaults: ['eng', 'ops'] },
+      });
+      expect(frames.flatMap((f) => f.nodes).filter((n) => n.vault === 'eng')).toEqual([]);
+      expect([...places.keys()]).toEqual([noteKey('ops', 'o.md')]);
+      for (const { state, coverage } of frames) {
+        expect(state).toBe('part');
+        expect(coverage).toMatchObject([{ state: 'none', gaps: ['access'] }, { state: 'whole' }]);
+      }
+    },
+  );
+
+  it.each(TIMES)(
+    'tells a note removed on the way from one it did not read, by %s',
+    async (time) => {
+      const notes = [dated('a.md', '2026-02-02'), dated('b.md', '2026-02-02')];
+      const server = new SyntheticServer({ eng: notes });
+      once(server, 2, () => {
+        server.edit({ eng: notes.slice(0, 1) });
+      });
+      const { frames } = await readerFor(server, ['eng']).load({ ...request, time });
+      const last = on(frames, '2026-12-31');
+      expect(notesOf(last)).toEqual(['a.md 1/1']);
+      expect(last.absent.get(noteKey('eng', 'b.md'))).toBe('removed');
+      expect(last.coverage[0]?.gaps).toEqual(['changed']);
+    },
+  );
+
+  it('leaves out a note that arrived on the way', async () => {
+    const notes = [dated('a.md', '2026-02-02')];
+    const server = new SyntheticServer({ eng: notes });
+    once(server, 2, () => {
+      server.edit({ eng: [...notes, dated('b.md', '2026-02-02')] });
+    });
+    const { frames } = await readerFor(server, ['eng']).load(request);
+    const last = on(frames, '2026-12-31');
+    expect(notesOf(last)).toEqual(['a.md 1/1']);
+    expect(last.absent.get(noteKey('eng', 'b.md'))).toBe('changed');
+  });
+
+  it('lists again from the start when a cursor expires, once', async () => {
+    const server = new SyntheticServer({ eng: BUSY.slice(0, 5) });
+    server.pageNotes = 2;
+    once(server, 2, () => {
+      server.edit({ eng: BUSY.slice(0, 5) });
+    });
+    const { frames } = await readerFor(server, ['eng']).load(request);
+    expect(on(frames, '2026-12-31')).toMatchObject({ state: 'whole' });
+    expect(on(frames, '2026-12-31').nodes).toHaveLength(5);
+    server.onCall = (call) => {
+      if (call.route === 'graph' && call.query.cursor) server.edit({ eng: BUSY.slice(0, 5) });
+    };
+    const never = await readerFor(server, ['eng']).load(request);
+    expect(never.frames[0]?.coverage[0]).toMatchObject({ state: 'none', gaps: ['changed'] });
+  });
+
+  it('says that pages are missing, and takes no note past them for removed', async () => {
+    const many = Array.from({ length: 450 }, (_, i) =>
+      dated(`n${String(i).padStart(3, '0')}.md`, '2026-02-02'),
+    );
+    const server = new SyntheticServer({ eng: many });
+    const reader = readerFor(server, ['eng']);
+    const part = await reader.load({ ...request, maxRequests: 11 });
+    const last = on(part.frames, '2026-12-31');
+    expect(last.coverage[0]).toMatchObject({ gaps: ['pages'], total: 450, listed: 400 });
+    const whole = on((await reader.load(request)).frames, '2026-12-31');
+    expect(whole.nodes).toHaveLength(450);
+    const { nodes } = compareFrames(whole, last);
+    expect(nodes.removed).toEqual([]);
+    expect(nodes.unknown).toHaveLength(50);
+    expect(nodes.unknown[0]).toMatchObject({ side: 'after', why: 'pages' });
+  });
+
+  it('leaves a day out when its call fails, or answers for another day', async () => {
+    const server = new SyntheticServer({ eng: BUSY.slice(0, 3) });
+    const [first = '', second = ''] = daysFrom('2026-01-02', 3, 3);
+    server.onCall = (call) => {
+      if (call.route === 'graph' && call.query.as_of === first) {
+        throw new ApiError(500, 'internal', 'a disk failed');
+      }
+    };
+    server.rewrite = (graph, query) =>
+      query.as_of === second
+        ? { ...graph, resolved: { input: second, date: '2026-12-31' } }
+        : graph;
+    const { frames } = await readerFor(server, ['eng']).load(request);
+    for (const day of [first, second]) {
+      expect(on(frames, day)).toMatchObject({ state: 'missing', nodes: [], sourceDates: [] });
+      expect(on(frames, day).coverage[0]?.gaps).toEqual(['failed']);
+    }
+    expect(on(frames, '2026-12-31').nodes).toHaveLength(3);
+  });
+
+  it('marks a frame whose answer the server shortened', async () => {
+    const server = new SyntheticServer({ eng: BUSY.slice(0, 2) });
+    server.rewrite = (graph) => ({ ...graph, edges: [], cut: true });
+    const { frames, changes } = await readerFor(server, ['eng']).load(request);
+    const last = on(frames, '2026-12-31');
+    expect(last).toMatchObject({ state: 'part', coverage: [{ gaps: ['cut'], answered: 2 }] });
+    expect(last.linksUnread.size).toBe(2);
+    expect(changes.known).toBe(false);
+  });
+
+  it('stops asking when the server asks for time, until that has passed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const server = new SyntheticServer({ eng: BUSY });
+    const reader = readerFor(server, ['eng']);
+    once(server, 3, () => {
+      throw new ApiError(429, 'refused', 'busy', undefined, undefined, 30);
+    });
+    const busy = await reader.load({ ...request, maxFrames: 100 });
+    expect(busy.retryAfter).toBe(30);
+    expect(server.calls.length).toBeLessThanOrEqual(6);
+    expect(busy.frames.some((f) => f.coverage[0]?.gaps.includes('busy'))).toBe(true);
+    const sent = server.calls.length;
+    const early = await reader.load(request);
+    expect(server.calls).toHaveLength(sent);
+    expect(early).toMatchObject({ retryAfter: 30, requests: { sent: 0 } });
+    vi.setSystemTime(Date.now() + 30_000);
+    expect((await reader.load(request)).frames.every((f) => f.state === 'whole')).toBe(true);
+  });
+
+  it('rejects when the viewer is signed out', async () => {
+    const server = new SyntheticServer({ eng: BUSY });
+    server.onCall = () => {
+      if (server.calls.length > 1) throw new ApiError(401, 'refused', 'sign in');
+    };
+    await expect(readerFor(server, ['eng']).load(request)).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('places', () => {
+  it('are the same in every frame, and whichever days are asked for', async () => {
+    const reader = readerFor(new SyntheticServer({ eng: BUSY }), ['eng']);
+    const year = await reader.load({ ...ENG, time: 'effective' });
+    const spring = await reader.load({ ...ENG, to: '2026-04-01', time: 'effective' });
+    expect(year.places.size).toBe(BUSY.length);
+    expect(spring.places).toEqual(year.places);
+    for (const node of year.frames.flatMap((f) => f.nodes)) {
+      expect(year.places.has(node.id)).toBe(true);
+    }
+    const at = [...year.places.values()].map(({ x, y }) => `${String(x)},${String(y)}`);
+    expect(new Set(at).size).toBe(BUSY.length);
+  });
+});
+
+describe('a request that makes no sense', () => {
+  it.each([
+    { from: '2026-02-30' },
+    { to: 'yesterday' },
+    { from: '2027-01-01' },
+    { maxFrames: 0 },
+    { maxRequests: 1.5 },
+    { scope: { vaults: [] } },
+    { scope: { vaults: ['eng', 'ops'], folder: 'log' } },
+    { scope: { vaults: ['eng'], folder: '/' } },
+  ])('is refused before anything is asked: %o', async (wrong) => {
+    const server = new SyntheticServer({ eng: BUSY });
+    const load = readerFor(server, ['eng']).load({ ...ENG, time: 'effective', ...wrong });
+    await expect(load).rejects.toBeInstanceOf(RangeError);
+    expect(server.calls).toEqual([]);
+  });
+});
