@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "summary": "Mina moves the Kestrel launch from Thursday to Friday. Her assistant Scout reads the change.",
+  "nodes": [
+    {"id": "person:mina", "label": "Mina", "kind": "person"},
+    {"id": "agent:scout", "label": "Scout", "kind": "agent"},
+    {"id": "note:thursday", "label": "The launch is Thursday.", "kind": "note", "source": "projects/launch.md"},
+    {"id": "note:friday", "label": "The launch is Friday.", "kind": "note", "source": "projects/launch.md"}
+  ],
+  "edges": [
+    {"source": "person:mina", "target": "note:friday", "kind": "wrote"},
+    {"source": "note:friday", "target": "note:thursday", "kind": "replaces"}
+  ],
+  "events": [
+    {"id": "event:1", "kind": "added", "date": "2026-11-26", "nodeIds": ["note:thursday"]},
+    {"id": "event:2", "kind": "corrected", "date": "2026-11-27", "nodeIds": ["note:friday", "note:thursday"]}
+  ]
+}

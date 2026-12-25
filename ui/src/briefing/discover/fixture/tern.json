@@ -1,0 +1,4886 @@
+{
+  "about": "Answers of a real server for the root beside this file, as person:alice. Written by capture.py: do not edit.",
+  "session": {
+    "api": 1,
+    "caller": {
+      "actor": "person:alice",
+      "chain": ["person:alice"],
+      "identity_trust": "local"
+    },
+    "mode": "local",
+    "server": {
+      "name": "exograph",
+      "version": "0.1.0"
+    },
+    "tools": ["search", "read", "symbol", "map", "history", "links", "note_append", "status"],
+    "vaults": {
+      "read": ["org", "person/alice", "team/tern"],
+      "write": ["person/alice", "org", "team/tern"]
+    }
+  },
+  "calls": [
+    {
+      "route": "graph",
+      "args": {
+        "vault": "team/tern"
+      },
+      "answer": {
+        "edges": [
+          {
+            "from": {
+              "note": "crew/leave.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "crew/night-shift.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "crew/radio.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "contradicts",
+            "to": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/west-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "reefs": [],
+        "ticks": [
+          "2025-03-04",
+          "2025-06-10",
+          "2025-07-01",
+          "2025-08-01",
+          "2025-09-01",
+          "2026-04-02",
+          "2026-10-01",
+          "2026-11-20",
+          "2026-11-25",
+          "2026-12-07",
+          "2026-12-08"
+        ],
+        "vaults": [
+          {
+            "folder_index": [
+              {
+                "notes": 3,
+                "path": "crew"
+              },
+              {
+                "notes": 3,
+                "path": "quays"
+              },
+              {
+                "notes": 1,
+                "path": "questions"
+              },
+              {
+                "notes": 1,
+                "path": "safety"
+              },
+              {
+                "notes": 1,
+                "path": "timetable"
+              }
+            ],
+            "folders": [
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "crew/leave.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Crew leave",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "crew/night-shift.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Night shift",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "crew/radio.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Radio watch",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "crew"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision", "fact"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "quays/east-quay.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "East quay",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["contradiction", "decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "quays/ramp-lamps.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "Ramp lamps",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "quays/west-quay.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "West quay",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "quays"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["question"],
+                    "cites": false,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "questions/fog.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "Fog",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "questions"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "safety/fog-calls.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Fog calls",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "safety"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision", "fact"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "timetable/winter-sailings.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "Winter sailings",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "timetable"
+              }
+            ],
+            "id": "team/tern",
+            "notes": 9,
+            "sources": [
+              {
+                "path": "sources/crew-handbook.md",
+                "title": "Crew handbook"
+              },
+              {
+                "path": "sources/skippers-meeting.md",
+                "title": "Skippers meeting"
+              },
+              {
+                "path": "sources/tide-survey.md",
+                "title": "Tide survey"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "route": "graph",
+      "args": {
+        "vault": "team/tern",
+        "as_of": "2026-12-10"
+      },
+      "answer": {
+        "edges": [
+          {
+            "from": {
+              "note": "crew/leave.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "crew/night-shift.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "crew/radio.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "contradicts",
+            "to": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/west-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "reefs": [],
+        "resolved": {
+          "date": "2026-12-10",
+          "input": "2026-12-10"
+        },
+        "ticks": [
+          "2025-03-04",
+          "2025-06-10",
+          "2025-07-01",
+          "2025-08-01",
+          "2025-09-01",
+          "2026-04-02",
+          "2026-10-01",
+          "2026-11-20",
+          "2026-11-25",
+          "2026-12-07",
+          "2026-12-08"
+        ],
+        "vaults": [
+          {
+            "folder_index": [
+              {
+                "notes": 3,
+                "path": "crew"
+              },
+              {
+                "notes": 3,
+                "path": "quays"
+              },
+              {
+                "notes": 1,
+                "path": "questions"
+              },
+              {
+                "notes": 1,
+                "path": "safety"
+              },
+              {
+                "notes": 1,
+                "path": "timetable"
+              }
+            ],
+            "folders": [
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "crew/leave.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Crew leave",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "crew/night-shift.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Night shift",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "crew/radio.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Radio watch",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "crew"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision", "fact"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "quays/east-quay.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "East quay",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["contradiction", "decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "quays/ramp-lamps.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "Ramp lamps",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "quays/west-quay.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "West quay",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "quays"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["question"],
+                    "cites": false,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "questions/fog.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "Fog",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "questions"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "safety/fog-calls.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Fog calls",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "safety"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision", "fact"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "timetable/winter-sailings.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "Winter sailings",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "timetable"
+              }
+            ],
+            "id": "team/tern",
+            "notes": 9,
+            "sources": [
+              {
+                "path": "sources/crew-handbook.md",
+                "title": "Crew handbook"
+              },
+              {
+                "path": "sources/skippers-meeting.md",
+                "title": "Skippers meeting"
+              },
+              {
+                "path": "sources/tide-survey.md",
+                "title": "Tide survey"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "route": "graph",
+      "args": {
+        "vault": "team/tern",
+        "as_of": "2026-12-07"
+      },
+      "answer": {
+        "edges": [
+          {
+            "from": {
+              "note": "crew/leave.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "crew/night-shift.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "crew/radio.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "contradicts",
+            "to": {
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "quays/west-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "from": {
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "citation",
+            "to": {
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "reefs": [],
+        "resolved": {
+          "date": "2026-12-07",
+          "input": "2026-12-07"
+        },
+        "ticks": [
+          "2025-03-04",
+          "2025-06-10",
+          "2025-07-01",
+          "2025-08-01",
+          "2025-09-01",
+          "2026-04-02",
+          "2026-10-01",
+          "2026-11-20",
+          "2026-11-25",
+          "2026-12-07"
+        ],
+        "vaults": [
+          {
+            "folder_index": [
+              {
+                "notes": 3,
+                "path": "crew"
+              },
+              {
+                "notes": 3,
+                "path": "quays"
+              },
+              {
+                "notes": 1,
+                "path": "questions"
+              },
+              {
+                "notes": 1,
+                "path": "safety"
+              },
+              {
+                "notes": 1,
+                "path": "timetable"
+              }
+            ],
+            "folders": [
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "crew/leave.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Crew leave",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "crew/night-shift.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Night shift",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "crew/radio.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Radio watch",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "crew"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision", "fact"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "quays/east-quay.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "East quay",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["contradiction", "decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "quays/ramp-lamps.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "Ramp lamps",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  },
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "quays/west-quay.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "West quay",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "quays"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["question"],
+                    "cites": false,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "questions/fog.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 2
+                    },
+                    "superseded": 0,
+                    "title": "Fog",
+                    "valid_lines": 2,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "questions"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["decision"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 1,
+                    "path": "safety/fog-calls.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Fog calls",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "safety"
+              },
+              {
+                "notes": [
+                  {
+                    "anchored": false,
+                    "categories": ["fact"],
+                    "cites": true,
+                    "drifted": 0,
+                    "kinds": {
+                      "ai": 0,
+                      "human": 0
+                    },
+                    "lines": 2,
+                    "path": "timetable/winter-sailings.md",
+                    "prov": {
+                      "hunch": 0,
+                      "inferred": 0,
+                      "none": 0,
+                      "stated": 1
+                    },
+                    "superseded": 0,
+                    "title": "Winter sailings",
+                    "valid_lines": 1,
+                    "vault": "team/tern"
+                  }
+                ],
+                "path": "timetable"
+              }
+            ],
+            "id": "team/tern",
+            "notes": 9,
+            "sources": [
+              {
+                "path": "sources/crew-handbook.md",
+                "title": "Crew handbook"
+              },
+              {
+                "path": "sources/skippers-meeting.md",
+                "title": "Skippers meeting"
+              },
+              {
+                "path": "sources/tide-survey.md",
+                "title": "Tide survey"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "route": "review",
+      "args": {
+        "kind": "inference",
+        "limit": 200
+      },
+      "answer": {
+        "items": [],
+        "more": false,
+        "total": 0
+      }
+    },
+    {
+      "route": "review",
+      "args": {
+        "kind": "drift",
+        "limit": 200
+      },
+      "answer": {
+        "items": [],
+        "more": false,
+        "total": 0
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/leave.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:c82dc3b415b661ddfaaef0bec2d53e423e7cddbd0f86e38ef8115e27699d8652",
+              "line_id": "8bfcf74c02cb",
+              "lines": [13, 13],
+              "note": "crew/leave.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/leave.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/leave.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:c82dc3b415b661ddfaaef0bec2d53e423e7cddbd0f86e38ef8115e27699d8652",
+              "line_id": "8bfcf74c02cb",
+              "lines": [13, 13],
+              "note": "crew/leave.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/night-shift.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:d0fa752870eef1310de4d5814f3621752f39c919c0826ef60eba45fb29d2c45c",
+              "line_id": "48cf6aecaa71",
+              "lines": [13, 13],
+              "note": "crew/night-shift.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/night-shift.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/night-shift.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:d0fa752870eef1310de4d5814f3621752f39c919c0826ef60eba45fb29d2c45c",
+              "line_id": "48cf6aecaa71",
+              "lines": [13, 13],
+              "note": "crew/night-shift.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/radio.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:c96fc907e47a596ebdd154409badfd5798034ead75b7fbfbf4b9765cd984ecab",
+              "line_id": "3f18bb35a737",
+              "lines": [13, 13],
+              "note": "crew/radio.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/radio.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/radio.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:c96fc907e47a596ebdd154409badfd5798034ead75b7fbfbf4b9765cd984ecab",
+              "line_id": "3f18bb35a737",
+              "lines": [13, 13],
+              "note": "crew/radio.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/east-quay.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+              "line_id": "228646747bb8",
+              "lines": [13, 13],
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/east-quay.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/east-quay.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+              "line_id": "228646747bb8",
+              "lines": [13, 13],
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/ramp-lamps.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "4042e54bc84b",
+              "lines": [14, 14],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "contradicts",
+            "to": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/ramp-lamps.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "contradicts",
+            "to": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/ramp-lamps.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "4042e54bc84b",
+              "lines": [14, 14],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "contradicts",
+            "to": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/west-quay.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:ed90cdccb2db7d888b6c5526910f87aba7bc792665bcf1cd5e9e9e5edaebeff2",
+              "line_id": "506be3862086",
+              "lines": [13, 13],
+              "note": "quays/west-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/west-quay.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/west-quay.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:ed90cdccb2db7d888b6c5526910f87aba7bc792665bcf1cd5e9e9e5edaebeff2",
+              "line_id": "506be3862086",
+              "lines": [13, 13],
+              "note": "quays/west-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "questions/fog.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "4042e54bc84b",
+              "lines": [14, 14],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "f9931cc35f96",
+              "lines": [13, 13],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "questions/fog.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "4042e54bc84b",
+              "lines": [14, 14],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "f9931cc35f96",
+              "lines": [13, 13],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "questions/fog.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "safety/fog-calls.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "f9931cc35f96",
+              "lines": [13, 13],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "safety/fog-calls.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "safety/fog-calls.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "f9931cc35f96",
+              "lines": [13, 13],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "timetable/winter-sailings.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "53417304739f",
+              "lines": [13, 13],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "b32b8b392d68",
+              "lines": [14, 14],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "timetable/winter-sailings.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "timetable/winter-sailings.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "53417304739f",
+              "lines": [13, 13],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "b32b8b392d68",
+              "lines": [14, 14],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "sources/crew-handbook.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:c82dc3b415b661ddfaaef0bec2d53e423e7cddbd0f86e38ef8115e27699d8652",
+              "line_id": "8bfcf74c02cb",
+              "lines": [13, 13],
+              "note": "crew/leave.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:c96fc907e47a596ebdd154409badfd5798034ead75b7fbfbf4b9765cd984ecab",
+              "line_id": "3f18bb35a737",
+              "lines": [13, 13],
+              "note": "crew/radio.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:ed90cdccb2db7d888b6c5526910f87aba7bc792665bcf1cd5e9e9e5edaebeff2",
+              "line_id": "506be3862086",
+              "lines": [13, 13],
+              "note": "quays/west-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "b32b8b392d68",
+              "lines": [14, 14],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "sources/crew-handbook.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:c82dc3b415b661ddfaaef0bec2d53e423e7cddbd0f86e38ef8115e27699d8652",
+              "line_id": "8bfcf74c02cb",
+              "lines": [13, 13],
+              "note": "crew/leave.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:c96fc907e47a596ebdd154409badfd5798034ead75b7fbfbf4b9765cd984ecab",
+              "line_id": "3f18bb35a737",
+              "lines": [13, 13],
+              "note": "crew/radio.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:ed90cdccb2db7d888b6c5526910f87aba7bc792665bcf1cd5e9e9e5edaebeff2",
+              "line_id": "506be3862086",
+              "lines": [13, 13],
+              "note": "quays/west-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "b32b8b392d68",
+              "lines": [14, 14],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "sources/crew-handbook.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "sources/skippers-meeting.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "sources/skippers-meeting.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "sources/skippers-meeting.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "sources/tide-survey.md",
+        "kind": ["relation"],
+        "direction": "both",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:d0fa752870eef1310de4d5814f3621752f39c919c0826ef60eba45fb29d2c45c",
+              "line_id": "48cf6aecaa71",
+              "lines": [13, 13],
+              "note": "crew/night-shift.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+              "line_id": "228646747bb8",
+              "lines": [13, 13],
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "53417304739f",
+              "lines": [13, 13],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "sources/tide-survey.md",
+        "kind": ["relation"],
+        "direction": "in",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:d0fa752870eef1310de4d5814f3621752f39c919c0826ef60eba45fb29d2c45c",
+              "line_id": "48cf6aecaa71",
+              "lines": [13, 13],
+              "note": "crew/night-shift.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+              "line_id": "228646747bb8",
+              "lines": [13, 13],
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "53417304739f",
+              "lines": [13, 13],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "sources/tide-survey.md",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 100,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/leave.md",
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2025-06-10",
+            "loc": {
+              "checksum": "sha256:c82dc3b415b661ddfaaef0bec2d53e423e7cddbd0f86e38ef8115e27699d8652",
+              "line_id": "8bfcf74c02cb",
+              "lines": [13, 13],
+              "note": "crew/leave.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m1",
+                "resolved": true,
+                "target": "Crew handbook"
+              }
+            ],
+            "valid": {
+              "from": "2025-06-10"
+            },
+            "written": "2025-06-10"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:c82dc3b415b661ddfaaef0bec2d53e423e7cddbd0f86e38ef8115e27699d8652",
+          "note": "crew/leave.md",
+          "vault": "team/tern"
+        },
+        "text": "---\ntitle: Crew leave\ntype: decision\nderived: true\nauthor: alice\ncreated: 2025-06-10\n---\n\n# Crew leave\n\n## Observations\n\n- [decision] Nobody takes leave in the week of the spring tide #stated (by:alice 2025-06-10) src:[[Crew handbook]] @m1 (2025-06-10)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/leave.md",
+        "lines": [13, 13],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2025-06-10",
+            "loc": {
+              "checksum": "sha256:c82dc3b415b661ddfaaef0bec2d53e423e7cddbd0f86e38ef8115e27699d8652",
+              "line_id": "8bfcf74c02cb",
+              "lines": [13, 13],
+              "note": "crew/leave.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m1",
+                "resolved": true,
+                "target": "Crew handbook"
+              }
+            ],
+            "valid": {
+              "from": "2025-06-10"
+            },
+            "written": "2025-06-10"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:c82dc3b415b661ddfaaef0bec2d53e423e7cddbd0f86e38ef8115e27699d8652",
+          "lines": [13, 13],
+          "note": "crew/leave.md",
+          "vault": "team/tern"
+        },
+        "text": "- [decision] Nobody takes leave in the week of the spring tide #stated (by:alice 2025-06-10) src:[[Crew handbook]] @m1 (2025-06-10)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/leave.md",
+        "line_id": "8bfcf74c02cb",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:c82dc3b415b661ddfaaef0bec2d53e423e7cddbd0f86e38ef8115e27699d8652",
+              "line_id": "8bfcf74c02cb",
+              "lines": [13, 13],
+              "note": "crew/leave.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/night-shift.md",
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2025-09-01",
+            "loc": {
+              "checksum": "sha256:d0fa752870eef1310de4d5814f3621752f39c919c0826ef60eba45fb29d2c45c",
+              "line_id": "48cf6aecaa71",
+              "lines": [13, 13],
+              "note": "crew/night-shift.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m2",
+                "resolved": true,
+                "target": "Tide survey"
+              }
+            ],
+            "valid": {
+              "from": "2025-09-01"
+            },
+            "written": "2025-09-01"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:d0fa752870eef1310de4d5814f3621752f39c919c0826ef60eba45fb29d2c45c",
+          "note": "crew/night-shift.md",
+          "vault": "team/tern"
+        },
+        "text": "---\ntitle: Night shift\ntype: decision\nderived: true\nauthor: alice\ncreated: 2025-09-01\n---\n\n# Night shift\n\n## Observations\n\n- [decision] The night shift of two stays aboard at the evening high water #stated (by:alice 2025-09-01) src:[[Tide survey]] @m2 (2025-09-01)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/night-shift.md",
+        "lines": [13, 13],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2025-09-01",
+            "loc": {
+              "checksum": "sha256:d0fa752870eef1310de4d5814f3621752f39c919c0826ef60eba45fb29d2c45c",
+              "line_id": "48cf6aecaa71",
+              "lines": [13, 13],
+              "note": "crew/night-shift.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m2",
+                "resolved": true,
+                "target": "Tide survey"
+              }
+            ],
+            "valid": {
+              "from": "2025-09-01"
+            },
+            "written": "2025-09-01"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:d0fa752870eef1310de4d5814f3621752f39c919c0826ef60eba45fb29d2c45c",
+          "lines": [13, 13],
+          "note": "crew/night-shift.md",
+          "vault": "team/tern"
+        },
+        "text": "- [decision] The night shift of two stays aboard at the evening high water #stated (by:alice 2025-09-01) src:[[Tide survey]] @m2 (2025-09-01)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/night-shift.md",
+        "line_id": "48cf6aecaa71",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:d0fa752870eef1310de4d5814f3621752f39c919c0826ef60eba45fb29d2c45c",
+              "line_id": "48cf6aecaa71",
+              "lines": [13, 13],
+              "note": "crew/night-shift.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/radio.md",
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2025-07-01",
+            "loc": {
+              "checksum": "sha256:c96fc907e47a596ebdd154409badfd5798034ead75b7fbfbf4b9765cd984ecab",
+              "line_id": "3f18bb35a737",
+              "lines": [13, 13],
+              "note": "crew/radio.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m2",
+                "resolved": true,
+                "target": "Crew handbook"
+              }
+            ],
+            "valid": {
+              "from": "2025-07-01"
+            },
+            "written": "2025-07-01"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:c96fc907e47a596ebdd154409badfd5798034ead75b7fbfbf4b9765cd984ecab",
+          "note": "crew/radio.md",
+          "vault": "team/tern"
+        },
+        "text": "---\ntitle: Radio watch\ntype: decision\nderived: true\nauthor: alice\ncreated: 2025-07-01\n---\n\n# Radio watch\n\n## Observations\n\n- [decision] The deckhand keeps the radio watch #stated (by:alice 2025-07-01) src:[[Crew handbook]] @m2 (2025-07-01)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/radio.md",
+        "lines": [13, 13],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2025-07-01",
+            "loc": {
+              "checksum": "sha256:c96fc907e47a596ebdd154409badfd5798034ead75b7fbfbf4b9765cd984ecab",
+              "line_id": "3f18bb35a737",
+              "lines": [13, 13],
+              "note": "crew/radio.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m2",
+                "resolved": true,
+                "target": "Crew handbook"
+              }
+            ],
+            "valid": {
+              "from": "2025-07-01"
+            },
+            "written": "2025-07-01"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:c96fc907e47a596ebdd154409badfd5798034ead75b7fbfbf4b9765cd984ecab",
+          "lines": [13, 13],
+          "note": "crew/radio.md",
+          "vault": "team/tern"
+        },
+        "text": "- [decision] The deckhand keeps the radio watch #stated (by:alice 2025-07-01) src:[[Crew handbook]] @m2 (2025-07-01)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "crew/radio.md",
+        "line_id": "3f18bb35a737",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:c96fc907e47a596ebdd154409badfd5798034ead75b7fbfbf4b9765cd984ecab",
+              "line_id": "3f18bb35a737",
+              "lines": [13, 13],
+              "note": "crew/radio.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/east-quay.md",
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2025-03-04",
+            "loc": {
+              "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+              "line_id": "228646747bb8",
+              "lines": [13, 13],
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m1",
+                "resolved": true,
+                "target": "Tide survey"
+              }
+            ],
+            "valid": {
+              "from": "2025-03-04"
+            },
+            "written": "2025-03-04"
+          },
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "fact",
+            "date": "2025-03-04",
+            "loc": {
+              "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+              "line_id": "751315834896",
+              "lines": [14, 14],
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [],
+            "unsourced": "quay walk 2025-03-04",
+            "valid": {
+              "from": "2025-03-04"
+            },
+            "written": "2025-03-04"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+          "note": "quays/east-quay.md",
+          "vault": "team/tern"
+        },
+        "text": "---\ntitle: East quay\ntype: decision\nderived: true\nauthor: alice\ncreated: 2025-03-04\n---\n\n# East quay\n\n## Observations\n\n- [decision] No boat waits at the east quay in the two hours around low water #stated (by:alice 2025-03-04) src:[[Tide survey]] @m1 (2025-03-04)\n- [fact] The ramp was painted green #stated (by:alice 2025-03-04) (unsourced - owner fiat, quay walk 2025-03-04) (2025-03-04)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/east-quay.md",
+        "lines": [13, 13],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2025-03-04",
+            "loc": {
+              "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+              "line_id": "228646747bb8",
+              "lines": [13, 13],
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m1",
+                "resolved": true,
+                "target": "Tide survey"
+              }
+            ],
+            "valid": {
+              "from": "2025-03-04"
+            },
+            "written": "2025-03-04"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+          "lines": [13, 13],
+          "note": "quays/east-quay.md",
+          "vault": "team/tern"
+        },
+        "text": "- [decision] No boat waits at the east quay in the two hours around low water #stated (by:alice 2025-03-04) src:[[Tide survey]] @m1 (2025-03-04)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/east-quay.md",
+        "line_id": "228646747bb8",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+              "line_id": "228646747bb8",
+              "lines": [13, 13],
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/east-quay.md",
+        "lines": [14, 14],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "fact",
+            "date": "2025-03-04",
+            "loc": {
+              "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+              "line_id": "751315834896",
+              "lines": [14, 14],
+              "note": "quays/east-quay.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [],
+            "unsourced": "quay walk 2025-03-04",
+            "valid": {
+              "from": "2025-03-04"
+            },
+            "written": "2025-03-04"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:ef7bda365d955af158d7d943e088184b49fd89301e8f4650ea22716d3167974a",
+          "lines": [14, 14],
+          "note": "quays/east-quay.md",
+          "vault": "team/tern"
+        },
+        "text": "- [fact] The ramp was painted green #stated (by:alice 2025-03-04) (unsourced - owner fiat, quay walk 2025-03-04) (2025-03-04)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/east-quay.md",
+        "line_id": "751315834896",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/ramp-lamps.md",
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2026-10-01",
+            "loc": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m3",
+                "resolved": true,
+                "target": "Skippers meeting"
+              }
+            ],
+            "valid": {
+              "from": "2026-10-01"
+            },
+            "written": "2026-10-01"
+          },
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "contradiction",
+            "date": "2026-11-25",
+            "loc": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "pointers": [
+              {
+                "line_id": "06086725a2c4",
+                "resolved": true,
+                "target": "Ramp lamps",
+                "type": "contradicts"
+              }
+            ],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m4",
+                "resolved": true,
+                "target": "Skippers meeting"
+              }
+            ],
+            "valid": {
+              "from": "2026-11-25"
+            },
+            "written": "2026-11-25"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+          "note": "quays/ramp-lamps.md",
+          "vault": "team/tern"
+        },
+        "text": "---\ntitle: Ramp lamps\ntype: decision\nderived: true\nauthor: alice\ncreated: 2026-10-01\n---\n\n# Ramp lamps\n\n## Observations\n\n- [decision] The ramp gets four lamps, which answers [[Fog#^4042e54bc84b]] #stated (by:alice 2026-10-01) src:[[Skippers meeting]] @m3 (2026-10-01)\n- [contradiction] Four lamps leave the foot of the ramp dark, against [[Ramp lamps#^06086725a2c4]] #stated (by:alice 2026-11-25) src:[[Skippers meeting]] @m4 (2026-11-25)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/ramp-lamps.md",
+        "lines": [13, 13],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2026-10-01",
+            "loc": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m3",
+                "resolved": true,
+                "target": "Skippers meeting"
+              }
+            ],
+            "valid": {
+              "from": "2026-10-01"
+            },
+            "written": "2026-10-01"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+          "lines": [13, 13],
+          "note": "quays/ramp-lamps.md",
+          "vault": "team/tern"
+        },
+        "text": "- [decision] The ramp gets four lamps, which answers [[Fog#^4042e54bc84b]] #stated (by:alice 2026-10-01) src:[[Skippers meeting]] @m3 (2026-10-01)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/ramp-lamps.md",
+        "line_id": "06086725a2c4",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "4042e54bc84b",
+              "lines": [14, 14],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/ramp-lamps.md",
+        "lines": [14, 14],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "contradiction",
+            "date": "2026-11-25",
+            "loc": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "pointers": [
+              {
+                "line_id": "06086725a2c4",
+                "resolved": true,
+                "target": "Ramp lamps",
+                "type": "contradicts"
+              }
+            ],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m4",
+                "resolved": true,
+                "target": "Skippers meeting"
+              }
+            ],
+            "valid": {
+              "from": "2026-11-25"
+            },
+            "written": "2026-11-25"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+          "lines": [14, 14],
+          "note": "quays/ramp-lamps.md",
+          "vault": "team/tern"
+        },
+        "text": "- [contradiction] Four lamps leave the foot of the ramp dark, against [[Ramp lamps#^06086725a2c4]] #stated (by:alice 2026-11-25) src:[[Skippers meeting]] @m4 (2026-11-25)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/ramp-lamps.md",
+        "line_id": "668068f80a68",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "contradicts",
+            "to": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "06086725a2c4",
+              "lines": [13, 13],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:1fa6f7c430aca2db5912006f61814ec1d70ac79bc1c979b6a570c916248871a1",
+              "line_id": "668068f80a68",
+              "lines": [14, 14],
+              "note": "quays/ramp-lamps.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/west-quay.md",
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2025-08-01",
+            "loc": {
+              "checksum": "sha256:ed90cdccb2db7d888b6c5526910f87aba7bc792665bcf1cd5e9e9e5edaebeff2",
+              "line_id": "506be3862086",
+              "lines": [13, 13],
+              "note": "quays/west-quay.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m4",
+                "resolved": true,
+                "target": "Crew handbook"
+              }
+            ],
+            "valid": {
+              "from": "2025-08-01"
+            },
+            "written": "2025-08-01"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:ed90cdccb2db7d888b6c5526910f87aba7bc792665bcf1cd5e9e9e5edaebeff2",
+          "note": "quays/west-quay.md",
+          "vault": "team/tern"
+        },
+        "text": "---\ntitle: West quay\ntype: decision\nderived: true\nauthor: alice\ncreated: 2025-08-01\n---\n\n# West quay\n\n## Observations\n\n- [decision] The west quay and its ramp close in a north wind above 40 knots #stated (by:alice 2025-08-01) src:[[Crew handbook]] @m4 (2025-08-01)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/west-quay.md",
+        "lines": [13, 13],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2025-08-01",
+            "loc": {
+              "checksum": "sha256:ed90cdccb2db7d888b6c5526910f87aba7bc792665bcf1cd5e9e9e5edaebeff2",
+              "line_id": "506be3862086",
+              "lines": [13, 13],
+              "note": "quays/west-quay.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m4",
+                "resolved": true,
+                "target": "Crew handbook"
+              }
+            ],
+            "valid": {
+              "from": "2025-08-01"
+            },
+            "written": "2025-08-01"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:ed90cdccb2db7d888b6c5526910f87aba7bc792665bcf1cd5e9e9e5edaebeff2",
+          "lines": [13, 13],
+          "note": "quays/west-quay.md",
+          "vault": "team/tern"
+        },
+        "text": "- [decision] The west quay and its ramp close in a north wind above 40 knots #stated (by:alice 2025-08-01) src:[[Crew handbook]] @m4 (2025-08-01)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "quays/west-quay.md",
+        "line_id": "506be3862086",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:ed90cdccb2db7d888b6c5526910f87aba7bc792665bcf1cd5e9e9e5edaebeff2",
+              "line_id": "506be3862086",
+              "lines": [13, 13],
+              "note": "quays/west-quay.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "questions/fog.md",
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "question",
+            "date": "2026-04-02",
+            "loc": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "f9931cc35f96",
+              "lines": [13, 13],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [],
+            "unsourced": "quay walk 2026-04-02",
+            "valid": {
+              "from": "2026-04-02"
+            },
+            "written": "2026-04-02"
+          },
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "question",
+            "date": "2026-04-02",
+            "loc": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "4042e54bc84b",
+              "lines": [14, 14],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [],
+            "unsourced": "quay walk 2026-04-02",
+            "valid": {
+              "from": "2026-04-02"
+            },
+            "written": "2026-04-02"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+          "note": "questions/fog.md",
+          "vault": "team/tern"
+        },
+        "text": "---\ntitle: Fog\ntype: question\nderived: true\nauthor: alice\ncreated: 2026-04-02\n---\n\n# Fog\n\n## Observations\n\n- [question] Who may cancel a sailing in fog? #stated (by:alice 2026-04-02) (unsourced - owner fiat, quay walk 2026-04-02) (2026-04-02)\n- [question] How many lamps does the ramp need? #stated (by:alice 2026-04-02) (unsourced - owner fiat, quay walk 2026-04-02) (2026-04-02)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "questions/fog.md",
+        "lines": [13, 13],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "question",
+            "date": "2026-04-02",
+            "loc": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "f9931cc35f96",
+              "lines": [13, 13],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [],
+            "unsourced": "quay walk 2026-04-02",
+            "valid": {
+              "from": "2026-04-02"
+            },
+            "written": "2026-04-02"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+          "lines": [13, 13],
+          "note": "questions/fog.md",
+          "vault": "team/tern"
+        },
+        "text": "- [question] Who may cancel a sailing in fog? #stated (by:alice 2026-04-02) (unsourced - owner fiat, quay walk 2026-04-02) (2026-04-02)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "questions/fog.md",
+        "line_id": "f9931cc35f96",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "questions/fog.md",
+        "lines": [14, 14],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "question",
+            "date": "2026-04-02",
+            "loc": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "4042e54bc84b",
+              "lines": [14, 14],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [],
+            "unsourced": "quay walk 2026-04-02",
+            "valid": {
+              "from": "2026-04-02"
+            },
+            "written": "2026-04-02"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+          "lines": [14, 14],
+          "note": "questions/fog.md",
+          "vault": "team/tern"
+        },
+        "text": "- [question] How many lamps does the ramp need? #stated (by:alice 2026-04-02) (unsourced - owner fiat, quay walk 2026-04-02) (2026-04-02)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "questions/fog.md",
+        "line_id": "4042e54bc84b",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "safety/fog-calls.md",
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2026-11-20",
+            "loc": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m1",
+                "resolved": true,
+                "target": "Skippers meeting"
+              }
+            ],
+            "valid": {
+              "from": "2026-11-20"
+            },
+            "written": "2026-11-20"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+          "note": "safety/fog-calls.md",
+          "vault": "team/tern"
+        },
+        "text": "---\ntitle: Fog calls\ntype: decision\nderived: true\nauthor: alice\ncreated: 2026-11-20\n---\n\n# Fog calls\n\n## Observations\n\n- [decision] The skipper on duty cancels a sailing in fog, which answers [[Fog#^f9931cc35f96]] #stated (by:alice 2026-11-20) src:[[Skippers meeting]] @m1 (2026-11-20)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "safety/fog-calls.md",
+        "lines": [13, 13],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2026-11-20",
+            "loc": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m1",
+                "resolved": true,
+                "target": "Skippers meeting"
+              }
+            ],
+            "valid": {
+              "from": "2026-11-20"
+            },
+            "written": "2026-11-20"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+          "lines": [13, 13],
+          "note": "safety/fog-calls.md",
+          "vault": "team/tern"
+        },
+        "text": "- [decision] The skipper on duty cancels a sailing in fog, which answers [[Fog#^f9931cc35f96]] #stated (by:alice 2026-11-20) src:[[Skippers meeting]] @m1 (2026-11-20)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "safety/fog-calls.md",
+        "line_id": "1f2875760073",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "mentions",
+            "to": {
+              "checksum": "sha256:8f31b23fb63bcd39bb376ecd8cd8460119023517d54cd118f1c142e4b40beed0",
+              "line_id": "f9931cc35f96",
+              "lines": [13, 13],
+              "note": "questions/fog.md",
+              "vault": "team/tern"
+            }
+          },
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:e409f86d366fd0e285f2f4191980b7199af21a7ad37a2cd1767ee0d597b27b3c",
+              "line_id": "1f2875760073",
+              "lines": [13, 13],
+              "note": "safety/fog-calls.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:ff791e718bbc392d9f607c755a9d96602a03bab4c246681eddf7bfe56adb2be1",
+              "note": "sources/skippers-meeting.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "timetable/winter-sailings.md",
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2026-12-08",
+            "loc": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "53417304739f",
+              "lines": [13, 13],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m2",
+                "resolved": true,
+                "target": "Tide survey"
+              }
+            ],
+            "valid": {
+              "from": "2026-12-08"
+            },
+            "written": "2026-12-08"
+          },
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "fact",
+            "date": "2026-12-07",
+            "loc": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "b32b8b392d68",
+              "lines": [14, 14],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m3",
+                "resolved": true,
+                "target": "Crew handbook"
+              }
+            ],
+            "valid": {
+              "from": "2026-12-07"
+            },
+            "written": "2026-12-07"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+          "note": "timetable/winter-sailings.md",
+          "vault": "team/tern"
+        },
+        "text": "---\ntitle: Winter sailings\ntype: decision\nderived: true\nauthor: alice\ncreated: 2026-12-08\n---\n\n# Winter sailings\n\n## Observations\n\n- [decision] The last winter sailing leaves the east quay at 18:30 #stated (by:alice 2026-12-08) src:[[Tide survey]] @m2 (2026-12-08)\n- [fact] The new boat carries 60 passengers #stated (by:alice 2026-12-07) src:[[Crew handbook]] @m3 (2026-12-07)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "timetable/winter-sailings.md",
+        "lines": [13, 13],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "decision",
+            "date": "2026-12-08",
+            "loc": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "53417304739f",
+              "lines": [13, 13],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m2",
+                "resolved": true,
+                "target": "Tide survey"
+              }
+            ],
+            "valid": {
+              "from": "2026-12-08"
+            },
+            "written": "2026-12-08"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+          "lines": [13, 13],
+          "note": "timetable/winter-sailings.md",
+          "vault": "team/tern"
+        },
+        "text": "- [decision] The last winter sailing leaves the east quay at 18:30 #stated (by:alice 2026-12-08) src:[[Tide survey]] @m2 (2026-12-08)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "timetable/winter-sailings.md",
+        "line_id": "53417304739f",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "53417304739f",
+              "lines": [13, 13],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:51051b03d662c56adb22dad4497036492bba203b1465abad11d8b9604c362c13",
+              "note": "sources/tide-survey.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    },
+    {
+      "route": "read",
+      "args": {
+        "vault": "team/tern",
+        "note": "timetable/winter-sailings.md",
+        "lines": [14, 14],
+        "verbosity": "detailed"
+      },
+      "answer": {
+        "drift": [],
+        "lines": [
+          {
+            "anchors": [],
+            "author": {
+              "actor": "person:alice",
+              "chain": ["person:alice"],
+              "id": "ce911844",
+              "identity_trust": "local",
+              "kind": "unknown",
+              "origin": "implicit",
+              "owners": {}
+            },
+            "category": "fact",
+            "date": "2026-12-07",
+            "loc": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "b32b8b392d68",
+              "lines": [14, 14],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "pointers": [],
+            "provenance": "stated",
+            "sources": [
+              {
+                "at": "m3",
+                "resolved": true,
+                "target": "Crew handbook"
+              }
+            ],
+            "valid": {
+              "from": "2026-12-07"
+            },
+            "written": "2026-12-07"
+          }
+        ],
+        "loc": {
+          "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+          "lines": [14, 14],
+          "note": "timetable/winter-sailings.md",
+          "vault": "team/tern"
+        },
+        "text": "- [fact] The new boat carries 60 passengers #stated (by:alice 2026-12-07) src:[[Crew handbook]] @m3 (2026-12-07)\n",
+        "truncated": false,
+        "vaults": ["team/tern"]
+      }
+    },
+    {
+      "route": "links",
+      "args": {
+        "vault": "team/tern",
+        "note": "timetable/winter-sailings.md",
+        "line_id": "b32b8b392d68",
+        "kind": ["relation"],
+        "direction": "out",
+        "limit": 50,
+        "verbosity": "concise"
+      },
+      "answer": {
+        "edges": [
+          {
+            "by": {
+              "actor": "person:alice",
+              "kind": "unknown"
+            },
+            "depth": 1,
+            "from": {
+              "checksum": "sha256:0cc6c3a6e53baec03205986525bed8cb8a7ed54afb362b571444c0ba73f23245",
+              "line_id": "b32b8b392d68",
+              "lines": [14, 14],
+              "note": "timetable/winter-sailings.md",
+              "vault": "team/tern"
+            },
+            "kind": "relation",
+            "name": "src",
+            "to": {
+              "checksum": "sha256:37875cbd5ed6eca71b68a739e6fc20d9e5a09ffafcafc34d24e15e983765578d",
+              "note": "sources/crew-handbook.md",
+              "vault": "team/tern"
+            }
+          }
+        ],
+        "more": false,
+        "vaults": ["org", "person/alice", "team/tern"]
+      }
+    }
+  ]
+}

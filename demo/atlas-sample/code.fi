@@ -1,0 +1,51 @@
+# Kestrel's made-up code in two commits, as a `git fast-import` stream. The authors, the
+# dates and so the commit ids are the same every time.
+commit refs/heads/main
+mark :1
+author Theo <theo@example.test> 1793869200 +0000
+committer Theo <theo@example.test> 1793869200 +0000
+data <<END
+Save map packs before a walk
+END
+M 100644 inline kestrel/packs.py
+data <<END
+"""Map packs: the paths of one area, saved on the phone before a walk."""
+
+MAX_PACK_MB = 40
+
+
+def build_pack(area, paths, size_mb):
+    """Every path of the area, open or closed, in one file for the phone."""
+    if size_mb > MAX_PACK_MB:
+        raise ValueError("split the area into smaller packs")
+    return {"area": area, "paths": sorted(paths, key=lambda path: path["name"])}
+END
+
+commit refs/heads/main
+mark :2
+author Theo <theo@example.test> 1794301200 +0000
+committer Theo <theo@example.test> 1794301200 +0000
+data <<END
+Name closed paths and keep the newest report
+END
+from :1
+M 100644 inline kestrel/listing.py
+data <<END
+"""The list beside the map, for people who do not use the map."""
+
+
+def path_list(pack):
+    """One line for each path, with its name first and then its state."""
+    return ["%s: %s" % (path["name"], path["state"]) for path in pack["paths"]]
+END
+M 100644 inline kestrel/reports.py
+data <<END
+"""What walkers report about a path."""
+
+
+def latest_report(reports):
+    """The newest report of a path. The older ones are kept, not shown."""
+    return max(reports, key=lambda report: report["day"])
+END
+
+done
