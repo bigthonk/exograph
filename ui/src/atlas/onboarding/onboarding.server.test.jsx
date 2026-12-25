@@ -181,9 +181,10 @@ describe.skipIf(!BIN)('the first memory on a real portable server', () => {
     expect(digest(root)).toEqual([]);
 
     // What the panel says, from here to the note on the map.
-    const kinds = [];
+    const shown = () => panel()?.getAttribute('data-onboarding') ?? 'gone';
+    const kinds = [shown()];
     const watch = new MutationObserver(() => {
-      const kind = panel()?.getAttribute('data-onboarding') ?? 'gone';
+      const kind = shown();
       if (kinds.at(-1) !== kind) kinds.push(kind);
     });
     watch.observe(document.body, { subtree: true, childList: true, attributes: true });
@@ -202,7 +203,7 @@ describe.skipIf(!BIN)('the first memory on a real portable server', () => {
     });
     await screen.findByText('Fernhill picnic, in person/alice', {}, { timeout: 25_000 });
     watch.disconnect();
-    expect(kinds).toEqual(['first-write', 'gone']);
+    expect(kinds).toEqual(['empty', 'first-write', 'gone']);
     expect(found).toEqual([
       { vault: 'person/alice', note: NOTE, line: expect.stringMatching(/^[0-9a-f]{12}$/) },
     ]);

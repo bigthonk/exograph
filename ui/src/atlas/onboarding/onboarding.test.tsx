@@ -219,6 +219,15 @@ describe('what is not an empty map', () => {
     expect(screen.getByRole('region', { name: EMPTY_TITLE })).toHaveFocus();
   });
 
+  it('says that the index is still not ready, not that there is nothing new', async () => {
+    const memory = new LocalMemory();
+    memory.failure = FAILURES.starting;
+    open({}, memory);
+    await title('The index is not ready yet');
+    await userEvent.click(button('Check again'));
+    expect(await screen.findByText('Checked. Not ready yet.')).toBeVisible();
+  });
+
   it('gives no number and no vault name to someone who can read none', async () => {
     open({ session: { ...SESSION, vaults: { read: [], write: [] } } });
     await title('You can’t see this map');
@@ -377,5 +386,42 @@ describe('the first write', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(within(panel() as HTMLElement).queryByRole('link')).toBeNull();
     expect(onFirstMemory).toHaveBeenCalledOnce();
+  });
+
+  it('says the first note once, not again when an emptied map has another', async () => {
+    const { memory } = open();
+    await title(EMPTY_TITLE);
+    act(() => {
+      memory.save();
+    });
+    await waitFor(() => {
+      expect(said()).toMatch(/^The first note is on the map/);
+    });
+    const empty = vi.spyOn(memory, 'graph').mockImplementation(new LocalMemory().graph);
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await title(EMPTY_TITLE);
+    empty.mockRestore();
+    act(() => {
+      publishLiveEvent(write('person/alice', 'projects/other.md'));
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(panel()).toBeNull();
+    });
+    expect(said()).toBe('');
+  });
+
+  it('does not say it again once filters that hid the note are cleared', async () => {
+    const { memory } = open({ startFilters: { ...NO_FILTERS, drifted: true } });
+    await title(EMPTY_TITLE);
+    act(() => {
+      memory.save();
+    });
+    await title('No notes match these filters');
+    await userEvent.click(button('Clear filters'));
+    expect(panel()).toBeNull();
+    expect(said()).toBe('');
   });
 });

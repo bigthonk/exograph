@@ -92,7 +92,16 @@ function Panel({
   );
 }
 
-function CheckAgain({ reading, onCheck }: { reading: boolean; onCheck: () => void }) {
+function CheckAgain({
+  reading,
+  found = 'Nothing new yet.',
+  onCheck,
+}: {
+  reading: boolean;
+  /** What a check that changed nothing found. */
+  found?: string;
+  onCheck: () => void;
+}) {
   const [asked, setAsked] = useState(false);
   return (
     <>
@@ -105,7 +114,7 @@ function CheckAgain({ reading, onCheck }: { reading: boolean; onCheck: () => voi
         Check again
       </Button>
       <span role="status" className="text-sm">
-        {asked ? (reading ? 'Checking…' : 'Checked. Nothing new yet.') : ''}
+        {asked ? (reading ? 'Checking…' : `Checked. ${found}`) : ''}
       </span>
     </>
   );
@@ -311,7 +320,7 @@ function Body({
         <>
           <p>Exograph is still reading this memory. That usually takes a few seconds.</p>
           <div className="flex flex-wrap items-center gap-3">
-            <CheckAgain reading={reading} onCheck={props.onCheck} />
+            <CheckAgain reading={reading} found="Not ready yet." onCheck={props.onCheck} />
           </div>
         </>
       ) : (
@@ -370,7 +379,7 @@ export function Onboarding(props: OnboardingProps) {
   const { write, late } = useFirstWrite(readable);
   // An empty map at Now was shown; then notes came, and that is said once.
   const [waited, setWaited] = useState(false);
-  const [arrival, setArrival] = useState<{ first: FirstMemory | null } | null>(null);
+  const [arrival, setArrival] = useState<{ first: FirstMemory | null; told: boolean } | null>(null);
   const onMap = hasNotes(snapshot);
   // Once a note was there, a write seen before it is no longer awaited.
   const awaited = arrival === null ? write : null;
@@ -379,10 +388,13 @@ export function Onboarding(props: OnboardingProps) {
   if (onMap && arrival === null) {
     setArrival({
       first: waited && snapshot.asOf === null ? firstMemoryOf(snapshot, write) : null,
+      told: false,
     });
   } else if (!waited && (stage.kind === 'first-write' || (stage.kind === 'empty' && !stage.cut))) {
     setWaited(true);
   }
+  // Coming back from a filter, a date or an emptied map is no first note.
+  if (arrival && !arrival.told && stage.kind !== 'shown') setArrival({ ...arrival, told: true });
   const report = useRef(onFirstMemory);
   useLayoutEffect(() => {
     report.current = onFirstMemory;
@@ -404,7 +416,7 @@ export function Onboarding(props: OnboardingProps) {
 
   let said = '';
   if (stage.kind === 'first-write') said = `Saved in ${stage.write.vault}. Waiting for the map.`;
-  else if (stage.kind === 'shown' && first && readable.includes(first.vault)) {
+  else if (stage.kind === 'shown' && first && !arrival?.told && readable.includes(first.vault)) {
     said =
       first.note === undefined
         ? `The first note is on the map, in ${first.vault}.`

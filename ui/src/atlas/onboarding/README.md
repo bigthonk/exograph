@@ -49,7 +49,7 @@ What the integration has to settle:
 | State          | When                                                                                      | It offers                         |
 | -------------- | ----------------------------------------------------------------------------------------- | --------------------------------- |
 | `loading`      | No answer yet, or the index is not ready                                                  | Check again, for the index        |
-| `denied`       | The session reads no vault, or the server answered 401, 403 or `not_found`                | Try again                         |
+| `denied`       | The session reads no vault, or the server answered 401, 403 or `not_found`                | Try again, if the server refused  |
 | `disconnected` | No answer came                                                                            | Try again                         |
 | `failed`       | Any other failure. A busy server's wait is kept                                           | Try again                         |
 | `filtered`     | Filters hide every note, or the map shows a past date without one                         | Clear filters, or Back to now     |
