@@ -305,6 +305,7 @@ async function decodeAll({ look, codec, video, blocks }) {
     (await exportMovie(input, { ...look, format: 'still' })).blob,
   );
   ctx.drawImage(still, 0, 0);
+  still.close();
   const stillPixels = pixels();
 
   const differences = [];
@@ -333,6 +334,7 @@ async function decodeAll({ look, codec, video, blocks }) {
     while (decoder.decodeQueueSize > 8) await new Promise((done) => setTimeout(done, 1));
   }
   await decoder.flush();
+  decoder.close();
   if (failed) throw new Error(failed);
   return {
     differences,

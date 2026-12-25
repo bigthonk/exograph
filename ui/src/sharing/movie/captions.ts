@@ -10,7 +10,11 @@ export const MAX_CAPTION = 80;
 const REFUSED: ReadonlyArray<readonly [RegExp, string]> = [
   [/[/\\]/, 'a slash, as in an address or a path'],
   [/@/, 'an @, as in an account or an email address'],
-  [/\p{L}{2,}\.\p{L}{2,}/u, 'a dot inside a word, as in a host or a file name'],
+  // Not "3.5", "e.g." or "Ph.D.".
+  [
+    /[\p{L}\p{N}]\.\p{L}{2}|[\p{L}\p{N}]{3}\.\p{L}/u,
+    'a dot inside a word, as in a host or a file name',
+  ],
   [/[\p{L}\p{N}]_|_[\p{L}\p{N}]/u, 'an underscore, as in an identifier'],
   [/\d:\d/, 'a clock time'],
   [/\d{4}-\d{2}-\d{2}/, 'a full date'],

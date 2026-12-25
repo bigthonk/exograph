@@ -167,7 +167,7 @@ function framesOf(input: MovieInput): { shown: MovieFrame[]; from: number; to: n
   inOrder(frames, 'bad-frames', 'Frame');
   const from = period?.from ?? first.at;
   const to = period?.to ?? last.at;
-  if (!Number.isFinite(from) || !Number.isFinite(to) || (period && from >= to)) {
+  if (!Number.isFinite(to - from) || (period && from >= to)) {
     throw new MovieError('bad-period', 'The period has no start before its end.');
   }
   const next = frames.findIndex((f) => f.at > from);

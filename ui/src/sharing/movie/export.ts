@@ -78,6 +78,7 @@ export async function exportMovie(
         reason = error.reason;
       }
     }
+    signal?.throwIfAborted();
     const blob = await still(plan, canvas, ctx);
     signal?.throwIfAborted();
     return {
@@ -89,6 +90,10 @@ export async function exportMovie(
       height: plan.height,
       description: describePlan(plan, 'still'),
     };
+  } catch (error) {
+    // What a cancelled export stumbled over on its way out is not the news.
+    signal?.throwIfAborted();
+    throw error;
   } finally {
     // A canvas with no size holds no pixels, also before it is collected.
     canvas.width = 0;
@@ -177,6 +182,7 @@ async function encodeVideo(
         }
       });
       onProgress?.({ done: i + 1, total: pictures });
+      check();
       while (running.encodeQueueSize >= QUEUE) {
         await room(running, signal);
         check();

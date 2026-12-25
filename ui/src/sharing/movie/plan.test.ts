@@ -171,6 +171,8 @@ describe('what stays out', () => {
     ['bad-period', { frames: [frame(0, [A])], period: { from: 2, to: 2 } }],
     ['bad-period', { frames: [frame(9, [A])], period: { from: 0, to: 2 } }],
     ['bad-period', { frames: [frame(0, [A])], period: { from: NaN, to: 2 } }],
+    // Each time is a number, and the time between them is not.
+    ['bad-period', { frames: [frame(-1e308, [A]), frame(1e308, [A])] }],
     ['too-many', { frames: Array.from({ length: LIMITS.frames + 1 }, (_, i) => frame(i, [])) }],
     [
       'too-many',
@@ -246,6 +248,9 @@ describe('captions', () => {
     'notes/plan',
     'C:\\notes',
     'plan.md',
+    'draft1.md',
+    'a.md',
+    'main.c',
     'example.test',
     'ｅｘａｍｐｌｅ．ｔｅｓｔ',
     'mail someone@example',
@@ -269,10 +274,12 @@ describe('captions', () => {
     if (text.trim() !== '') expect(String(error)).not.toContain(text);
   });
 
-  it.each(['Week 12 of 2026: 3.5 times as many links', 'Été, 夏, лето', 'What we knew by June'])(
-    'draws %j',
-    (text) => expect(shown([{ at: 0, text }]).captions[0]?.text).toBe(text),
-  );
+  it.each([
+    'Week 12 of 2026: 3.5 times as many links',
+    'Été, 夏, лето',
+    'What we knew by June',
+    'e.g. a Ph.D. in 3.5 years',
+  ])('draws %j', (text) => expect(shown([{ at: 0, text }]).captions[0]?.text).toBe(text));
 
   it('open on the last one at or before the period, and drop the others before it', () => {
     const plan = shown(

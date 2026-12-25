@@ -1,7 +1,7 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import * as movie from '../export';
 import { fictionalProject } from '../fixture';
@@ -37,6 +37,12 @@ beforeEach(() => {
         asked.push({ options, done });
       }),
   );
+});
+
+afterEach(() => {
+  // The page lets its file go before the stand-ins do. jsdom has neither of the two.
+  cleanup();
+  for (const name of ['createObjectURL', 'revokeObjectURL']) Reflect.deleteProperty(URL, name);
 });
 
 const show = () =>

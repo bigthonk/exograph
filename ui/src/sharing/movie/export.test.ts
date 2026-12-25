@@ -267,16 +267,49 @@ describe('an end before the end', () => {
     }
   });
 
-  it('is cancelled in the still as well', async () => {
+  it('stops at once when cancelled as it tells how far it is, with the queue full', async () => {
+    behave = () => 'hang';
+    const timers = vi.spyOn(globalThis, 'setTimeout');
     const controller = new AbortController();
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => {
-      controller.abort();
-      done(new Blob([Uint8Array.from(PNG)]));
+    const ended = exportMovie(fictionalProject(), {
+      ...small,
+      signal: controller.signal,
+      onProgress: ({ done }) => {
+        if (done === 4) controller.abort();
+      },
     });
-    await expect(
-      exportMovie(fictionalProject(), { ...small, format: 'still', signal: controller.signal }),
-    ).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(ended).rejects.toMatchObject({ name: 'AbortError' });
+    expect(encoders[0]?.encodeQueueSize).toBe(4);
+    expect(timers).not.toHaveBeenCalled();
   });
+
+  it('draws no still for an export cancelled while it looked for an encoder', async () => {
+    const controller = new AbortController();
+    FakeEncoder.isConfigSupported.mockImplementation((config) => {
+      controller.abort();
+      return Promise.resolve({ supported: false, config });
+    });
+    const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob');
+    toBlob.mockClear();
+    await expect(
+      exportMovie(fictionalProject(), { ...small, signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(toBlob).not.toHaveBeenCalled();
+  });
+
+  it.each([null, new Blob([Uint8Array.from(PNG)])])(
+    'is cancelled in the still as well, whatever the canvas gives: %s',
+    async (given) => {
+      const controller = new AbortController();
+      vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => {
+        controller.abort();
+        done(given);
+      });
+      await expect(
+        exportMovie(fictionalProject(), { ...small, format: 'still', signal: controller.signal }),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+    },
+  );
 
   it('passes on what the caller throws, and does not take it for a broken encoder', async () => {
     const mine = new Error('mine');
