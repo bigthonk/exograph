@@ -318,7 +318,7 @@ export function classify(input: ResonanceInput): Resonance {
 
   // Edges by the line they start at, and the lines that point at the claim.
   const out = new Map<string, Link[]>();
-  const roles = new Map<string, { at: LineId; loc: NoteLoc; role: Reaction['role'] }>();
+  const roles = new Map<string, { at: LineId; role: Reaction['role']; loc?: NoteLoc }>();
   for (const link of input.links) {
     const from = lineOf(link.from);
     if (!from) continue;
@@ -434,14 +434,15 @@ export function classify(input: ResonanceInput): Resonance {
   const own = stepFrom(claim);
   const ownGaps = [...own.gaps];
   for (const at of own.next) {
+    const key = lineKey(at);
     const reason = stops(at);
-    if (reason) ownGaps.push({ reason, at: claim });
     const step = stepFrom(at);
-    if (step.ends.length + step.next.length + step.gaps.length === 0) {
+    if (reason) ownGaps.push({ reason, at: claim });
+    else if (roles.has(key) && step.ends.length + step.next.length + step.gaps.length === 0) {
+      // It may agree without a source, but the claim gives it as one.
       ownGaps.push({ reason: 'no-origin', at });
     }
-    const loc = held(at)?.line.loc;
-    if (loc && !roles.has(lineKey(at))) roles.set(lineKey(at), { at, loc, role: 'cited' });
+    if (!roles.has(key)) roles.set(key, { at, role: 'cited' });
   }
   const written = ({ at }: { at: LineId }) => held(at)?.line.written ?? '9999';
   const order = [...roles.values()].sort(
@@ -456,7 +457,11 @@ export function classify(input: ResonanceInput): Resonance {
     const why = lapse(at);
     if (why !== undefined) return { at, role, found: none, why };
     if (!held(at))
-      return { at, role, found: { ends: [], gaps: [{ reason: 'unread', at, to: loc }] } };
+      return {
+        at,
+        role,
+        found: { ends: [], gaps: [{ reason: 'unread', at, ...(loc ? { to: loc } : {}) }] },
+      };
     if (role === 'contradicts') return { at, role, found: none };
     const found = trace(at);
     if (role === 'cited' && found.ends.length + found.gaps.length === 0) {

@@ -108,6 +108,17 @@ describe('origins', () => {
     expect(r.reinforced).toBe(false);
   });
 
+  it('does not reach a source through what a cited line endorses', () => {
+    const r = of({
+      ...COPIED,
+      'pump.md': [{ ...CLAIM_LINE, src: ['sources/pump-log.md', 'a.md'] }],
+      'a.md': [says('b2', { endorses: says('b3', {}).id })],
+      'b.md': [says('b3', { src: ['sources/other.md'] })],
+      'sources/other.md': 'other',
+    });
+    expect([r.origins.length, state(r, 'a.md')]).toEqual([1, 'uncertain']);
+  });
+
   it('gives the same answer whatever order the answers came in', () => {
     const { reads, links } = answers(DISPUTED);
     const turned = classify({
@@ -258,6 +269,8 @@ describe('what a line does', () => {
   it.each([
     ['not-current', 'not-current', { replaced: { by: 'd19e57000001', on: '2026-11-03' } }],
     ['contradiction', 'contradicts', { contradicts: backs }],
+    ['contradiction', 'contradicts', { contradicts: backs, src: [] }],
+    ['not-current', 'not-current', { src: [], replaced: { by: 'd19e57000001', on: '2026-11-03' } }],
     ['endorsement', 'no-origin', { endorses: backs, src: [] }],
   ])('is not complete when the claim itself cites a line that is: %s', (does, reason, change) => {
     const r = of({
@@ -269,6 +282,24 @@ describe('what a line does', () => {
     expect(state(r, 'x.md')).toBe(does);
     expect(r.gaps.map((g) => g.reason)).toEqual([reason]);
     expect([r.reinforced, r.complete]).toEqual([false, false]);
+  });
+
+  it('lists a cited line that was taken out of its note', () => {
+    const memory = {
+      ...COPIED,
+      'pump.md': [{ ...CLAIM_LINE, src: ['sources/pump-log.md', 'x.md'] }],
+      'x.md': [says('f5', { src: ['sources/pump-log.md'] })],
+    };
+    const at = says('f5', {}).id;
+    const links = answers(memory).links.map((link): Link =>
+      'note' in link.to && link.to.note === 'x.md'
+        ? { ...link, to: { ...link.to, line_id: at } }
+        : link,
+    );
+    const { reads } = answers({ ...memory, 'x.md': [] });
+    const r = classify({ claim: CLAIM, reads, links });
+    expect(state(r, 'x.md')).toBe('not-current');
+    expect(r.gaps.map((g) => g.reason)).toEqual(['not-current']);
   });
 
   it('reinforces no claim that was replaced or was not read', () => {

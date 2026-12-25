@@ -120,6 +120,29 @@ describe('the ink', () => {
     expect(ink()).toBe(0);
   });
 
+  it('forgets what came once it is not shared, not true or not of the day shown', () => {
+    const { rerender } = render(page(<Resonance resonance={of(COPIED)} />));
+    const came = 'New separate evidence for this claim: night-visit.';
+    for (const after of [
+      of(REINFORCED, {}, ['sources/night-visit.md']),
+      of(COPIED),
+      of(COPIED, { asOf: '2026-11-06' }),
+    ]) {
+      rerender(page(<Resonance resonance={of(REINFORCED)} />));
+      expect(said()).toBe(came);
+      pass(INK_MS);
+      expect(said()).toBe(came);
+      rerender(page(<Resonance resonance={after} />));
+      expect(document.body.innerHTML).not.toContain('night-visit');
+      rerender(page(<Resonance resonance={of(COPIED)} />));
+    }
+    // Back from a past day, the old news is not told again.
+    rerender(page(<Resonance resonance={of(REINFORCED)} />));
+    rerender(page(<Resonance resonance={of(REINFORCED, { asOf: '2026-11-20' })} />));
+    rerender(page(<Resonance resonance={of(REINFORCED)} />));
+    expect([ink(), said()]).toEqual([0, '']);
+  });
+
   it('names an origin once when it goes and comes while the ink moves', () => {
     const third = burst({ ...REINFORCED, 'sources/new.md': 'new' }, 'sources/new.md', 1);
     const { rerender } = render(page(<Resonance resonance={of(REINFORCED)} />));

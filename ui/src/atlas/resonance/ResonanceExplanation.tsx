@@ -1,7 +1,7 @@
 // Why a claim is reinforced, without motion: each separate origin with the lines that lead
 // to it, then the lines that were not counted and why. Every line links to its note.
 
-import { Fragment, useId, useState, type ReactNode } from 'react';
+import { Fragment, useId, useState, type ReactElement } from 'react';
 import { Link } from 'react-router';
 
 import { Button } from '../../components/Button';
@@ -31,14 +31,14 @@ import {
 /** A burst can hold hundreds of lines: this many show until the rest are asked for. */
 const FIRST = 5;
 
-function Capped({ items, what }: { items: readonly ReactNode[]; what: string }) {
+function Capped({ items, what }: { items: readonly ReactElement[]; what: string }) {
   const [all, setAll] = useState(false);
   const id = useId();
   return (
     <>
       <ul id={id} className="flex flex-col gap-2">
         {items.slice(0, all ? undefined : FIRST).map((item, i) => (
-          <li key={i} className="min-w-0 break-words">
+          <li key={item.key ?? i} className="min-w-0 break-words">
             {item}
           </li>
         ))}

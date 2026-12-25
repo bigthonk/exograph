@@ -10,7 +10,7 @@ export const INK_MS = RING.ms + RING.gap * (RING.count - 1);
 export interface Arrival {
   /** Counts the times the ink was set off; 0 before the first. A key that restarts it. */
   id: number;
-  /** The origins that set it off last. */
+  /** The origins that set it off last, as long as they reinforce the claim now. */
   origins: readonly Origin[];
   /** Within `INK_MS` of that. */
   playing: boolean;
@@ -33,10 +33,14 @@ export function useArrival(resonance: Resonance, before?: Resonance): Arrival {
   let { arrival } = state;
   if (state.given !== resonance) {
     let { base } = state;
-    // A past day shows no news, and neither does a claim that lost what reinforced it.
-    if (resonance.asOf !== undefined || !resonance.reinforced) {
-      arrival = { ...arrival, playing: false };
-    }
+    // A past day shows no news. What was taken back, or is no longer shared, is forgotten.
+    const shown = new Set(
+      resonance.reinforced && resonance.asOf === undefined
+        ? resonance.origins.map(({ key }) => key)
+        : [],
+    );
+    const origins = arrival.origins.filter(({ key }) => shown.has(key));
+    arrival = { ...arrival, origins, playing: arrival.playing && origins.length > 0 };
     if (base && lineKey(base.claim) !== lineKey(resonance.claim)) {
       base = undefined;
       arrival = NONE;
@@ -47,10 +51,7 @@ export function useArrival(resonance: Resonance, before?: Resonance): Arrival {
         arrival = arrival.playing
           ? {
               ...arrival,
-              origins: [
-                ...arrival.origins.filter((o) => !fresh.some((f) => f.key === o.key)),
-                ...fresh,
-              ],
+              origins: [...arrival.origins, ...fresh],
             }
           : { id: arrival.id + 1, origins: fresh, playing: true };
       }
