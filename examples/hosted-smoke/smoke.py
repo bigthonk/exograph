@@ -27,7 +27,7 @@ import time
 import urllib.parse
 
 from local_root import CHAINS, PUBLIC_NAME, VAULT, LocalRoot
-from mcp_http import (EVENTS, Client, Endpoint, Failure, ToolError, dig, http_failure,
+from mcp_http import (EVENTS, TOKEN, Client, Endpoint, Failure, ToolError, dig, http_failure,
                       is_service_refusal, until, wrong)
 
 SCHEMA = "exograph-hosted-smoke/1"
@@ -54,7 +54,6 @@ FOREIGN_HOST = "hosted-smoke.invalid"       # .invalid is nobody's name (RFC 260
 FOLDER = "hosted-smoke/"                    # every note this script writes is under it
 WRITE_WAIT = 40         # a write may wait 30 seconds for the root's lock (contract 7.4)
 PAGES = 50              # of 200 notes: how far the look at the disposable vault goes
-TOKEN = re.compile(r"exg_([0-9a-f]{12})_[0-9a-f]{64}")
 LIKE_A_TOKEN = re.compile(r"exg_\w+")
 LINE_ID, CHECKSUM = re.compile(r"[0-9a-f]{12}"), re.compile(r"sha256:[0-9a-f]{64}")
 TEAM_VAULT = re.compile(r"team/[a-z0-9][a-z0-9-]*")
@@ -144,10 +143,10 @@ def token(reference, option):
 def endpoint(url, ca_file):
     try:
         parts = urllib.parse.urlsplit(url)
-        host, port = parts.hostname, parts.port or 443
+        host, port = parts.hostname, 443 if parts.port is None else parts.port
     except ValueError:
         raise misused("--url is not a URL") from None
-    if parts.scheme != "https" or not host or parts.username is not None or parts.password is not None \
+    if parts.scheme != "https" or not host or not port or parts.username is not None or parts.password is not None \
             or parts.query or parts.fragment or not re.fullmatch(r"[!-~]+", url):
         raise misused("--url is https://<name>[:port]/<path>, without a user, a query or a fragment")
     try:
@@ -278,12 +277,14 @@ class Run:
                         raise http_failure(answer)
             # Behind a proxy another name may lead to another site, which must not get a token.
             try:
-                with self.endpoint.post(PING, self.options.timeout, host=FOREIGN_HOST) as answer:
-                    reaches = is_service_refusal(answer)
+                answer = self.endpoint.post(PING, self.options.timeout, host=FOREIGN_HOST)
             except Failure as failure:
                 if failure.reason != "connection_lost":
                     raise
-                reaches = False
+                reaches = False         # a proxy may just hang up
+            else:
+                with answer:
+                    reaches = is_service_refusal(answer)
             if reaches:
                 with self.a_ping(FOREIGN_HOST) as answer:
                     if answer.status != 403:
@@ -317,25 +318,30 @@ class Run:
                 client.ping()
                 if not client.streamed:
                     raise wrong("not_streamed", "answers do not come as event streams")
-                try:
-                    with client.listen() as stream:
-                        self.check_standing(stream)
-                        client.ping()       # the session goes on beside its open stream
-                except Failure as failure:
-                    if failure.reason != "timeout":
-                        raise
-                    raise Failure("transport", "stream_held_back", "the standing stream did not give its first"
-                                  " event in time: does a proxy buffer answers?") from None
+                with self.standing_stream(client):
+                    client.ping()       # the session goes on beside its open stream
         return {"answers": "event-stream", "standing_stream": True}
 
     @staticmethod
-    def check_standing(stream):
-        if stream.status != 200:
-            raise http_failure(stream)
-        if stream.media_type() != EVENTS:
-            raise wrong("not_streamed", "the standing stream is not an event stream")
-        if next(stream.events(), None) is None:
-            raise Failure("transport", "stream_cut", "the standing stream ended at once")
+    def standing_stream(client):
+        """The client's standing stream, still open after its first event."""
+        stream = None
+        try:
+            stream = client.listen()
+            if stream.status != 200:
+                raise http_failure(stream)
+            if stream.media_type() != EVENTS:
+                raise wrong("not_streamed", "the standing stream is not an event stream")
+            if next(stream.events(), None) is None:
+                raise Failure("transport", "stream_cut", "the standing stream ended at once")
+            return stream
+        except BaseException as error:
+            if stream:
+                stream.close()
+            if isinstance(error, Failure) and error.reason == "timeout":
+                raise Failure("transport", "stream_held_back", "the standing stream did not give its first"
+                              " event in time: does a proxy buffer answers?") from None
+            raise
 
     def check_status(self):
         evidence = {}
@@ -417,23 +423,29 @@ class Run:
 
     def look_at_vault(self):
         """Refuses a vault with any note this script did not name. Returns how many there are."""
+        # A cursor expires when the index changes between two pages: then the look starts again.
+        count, _ = until(self.options.lag_wait, self.count_smoke_notes)
+        if count is None:
+            raise Failure("stale_index", "not_indexed", "the index was not ready, or changed all the time")
+        return count
+
+    def count_smoke_notes(self):
         prefix, count, query = self.vault + ":" + FOLDER, 0, {
             "query": ".", "mode": "regex", "scope": ["notes"], "vault": [self.vault],
             "group_by": "path", "limit": 200}
         for _ in range(PAGES):
-            page, _ = until(self.options.lag_wait, lambda: self.a.tool("search", query))
-            if page is None:
-                raise Failure("stale_index", "not_indexed", "the index was not ready in time")
-            groups = page.get("groups")
-            if not isinstance(groups, list) or not all(isinstance(dig(group, "key"), str) for group in groups):
-                raise wrong("search", "a search by path has no groups")
+            page = self.a.tool("search", query)
+            groups, more, cursor = page.get("groups"), page.get("more"), page.get("cursor")
+            if not isinstance(groups, list) or not all(isinstance(dig(group, "key"), str) for group in groups) \
+                    or not isinstance(more, bool) or more and not isinstance(cursor, str):
+                raise wrong("search", "a search by path lacks its groups or the way to the next page")
             if not all(group["key"].startswith(prefix) for group in groups):
                 raise Failure("permission", "vault_not_disposable",
                               "the vault holds notes that are not this script's; nothing was written")
             count += len(groups)
-            if page.get("more") is False:
+            if not more:
                 return count
-            query = dict(query, cursor=page.get("cursor"))
+            query = dict(query, cursor=cursor)
         raise Failure("permission", "vault_not_disposable",
                       "the vault holds too many notes to look at; nothing was written")
 

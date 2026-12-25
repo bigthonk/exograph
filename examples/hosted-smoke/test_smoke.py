@@ -71,6 +71,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "method": message.get("method"), "tool": params.get("name"), "arguments": params.get("arguments")}
         self.server.seen.append(seen)
         instead = self.server.answer(seen)
+        if instead == "hang up":
+            return self.connection.close()
         if instead:
             status, headers, body = instead
             return self.give(status, headers, body)
@@ -196,6 +198,8 @@ class Local(Case):
     def test_a_binary_that_is_missing_or_does_not_serve(self):
         self.assertFailed(self.smoke("--binary", self.folder + "/none")[1], "setup", "configuration", "no_binary")
         self.assertFailed(self.smoke("--binary", self.script("exit 3"))[1], "setup", "unavailable", "no_credential")
+        for text in ('echo \'{"token": "none"}\'', "exit 0", "echo '[]'"):
+            self.assertFailed(self.smoke("--binary", self.script(text))[1], "setup", "unavailable", "no_credential")
         broken = self.script('[ "$1" = credential ] && exec "%s" "$@"\nexit 3' % BINARY)
         _, verdict = self.smoke("--binary", broken)
         self.assertFailed(verdict, "setup", "unavailable", "server_did_not_start")
@@ -311,6 +315,15 @@ class Remote(Case):
         self.assertEqual(remove(), 0)
         del both[left]
         self.assertEqual(self.files(), both)
+        self.proxy.upstream = self.service.serve()
+        code, verdict = self.write()
+        self.assertEqual((code, self.phase(verdict, "write")["evidence"]["earlier_smoke_notes"]), (0, 1), self.output)
+        self.service.process.send_signal(signal.SIGTERM)
+        self.assertEqual(self.service.process.wait(30), 0)
+        vault = os.path.join(self.service.root, "vaults/team/smoke")
+        for command, said in (["status", "--porcelain"], ""), (["ls-files", left.split("smoke/", 1)[1]], ""):
+            done = subprocess.run(["git", "-C", vault, *command], env=self.service.env, capture_output=True, text=True)
+            self.assertEqual((done.returncode, done.stdout), (0, said))     # the service committed the removal
 
     def test_writes_stay_out_of_a_vault_with_other_notes(self):
         self.append("person:ada", "team/smoke", "rota.md")
@@ -324,15 +337,24 @@ class Remote(Case):
             if seen["tool"] == "search" and "groups" in body and "cursor" not in seen["arguments"]:
                 body.update(groups=[{"key": "team/smoke:hosted-smoke/a.md", "count": 1}], more=True, cursor="next")
 
-        def answer(seen):       # the second page holds a real note
+        expired = []
+
+        def answer(seen):       # the cursor expires once, and then the second page holds a real note
             if (seen["arguments"] or {}).get("cursor") == "next":
                 body = {"groups": [{"key": "team/smoke:rota.md", "count": 1}], "more": False}
+                if not expired:
+                    expired.append(True)
+                    body = {"error": {"code": "cursor_expired", "message": CANARY}}
                 return 200, {"Content-Type": "application/json"}, json.dumps({
                     "jsonrpc": "2.0", "id": seen["id"], "result": {
-                        "content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body}}).encode()
+                        "isError": "error" in body, "structuredContent": body,
+                        "content": [{"type": "text", "text": json.dumps(body)}]}}).encode()
 
         self.proxy.change, self.proxy.answer = change, answer
         self.assertFailed(self.write()[1], "write", "permission", "vault_not_disposable")
+        self.assertEqual(len([s for s in self.proxy.tools("search") if "cursor" in s["arguments"]]), 2)
+        self.proxy.change = lambda seen, body: seen["tool"] == "search" and "groups" in body and body.update(more=True)
+        self.assertFailed(self.write()[1], "write", "wrong_answer", "search")
         self.assertEqual(self.proxy.tools("note_append"), [])
 
     def test_what_is_asked_for_wrongly_sends_nothing(self):
@@ -348,7 +370,8 @@ class Remote(Case):
                      [self.tokens["A"]], ["--timeout", self.tokens["A"]], ["--timeout", "nan"], ["--lag-wait", "0"],
                      ["--token-a", "file:" + loose], ["--token-a", "env:SMOKE_B"], ["--token-a", "env:PATH"],
                      ["--url", plain], ["--url", self.proxy.url.replace("//", "//me:secret@")],
-                     ["--url", self.proxy.url + "?a=b"], ["--ca-file", loose], ["--expect-a", "ada"]):
+                     ["--url", self.proxy.url + "?a=b"], ["--url", "https://localhost:0/mcp"],
+                     ["--ca-file", loose], ["--expect-a", "ada"]):
             code, verdict = self.check(*args)
             self.assertEqual((code, verdict["failure"]["kind"]), (2, "configuration"), args)
             self.assertNotIn("secret", self.output)
@@ -396,13 +419,31 @@ class Remote(Case):
             code, verdict = self.check()
             self.assertEqual(code, 0, self.output)
             self.assertEqual(self.phase(verdict, "hosts")["evidence"]["foreign_refused_by"], "proxy")
+        self.proxy.answer = lambda seen: "hang up" if seen["host"] == smoke.FOREIGN_HOST else None
+        self.assertEqual(self.check()[0], 0, self.output)
         self.assertEqual({s["token"] for s in self.proxy.seen if s["host"] == smoke.FOREIGN_HOST}, {""})
+
+    def test_a_refusal_that_stalls_or_is_cut_is_no_refusal(self):
+        def stalled(seconds):
+            yield b'{"error": '
+            time.sleep(seconds)
+
+        for host, name in (smoke.FOREIGN_HOST, "hosts"), (self.proxy.url.split("/")[2], "endpoint"):
+            self.proxy.answer = lambda seen: (401, {"WWW-Authenticate": "Bearer", "Content-Length": "99"}, stalled(
+                3)) if seen["host"] == host else None
+            self.assertFailed(self.check("--timeout", "1")[1], name, "transport", "timeout")
+            self.proxy.answer = lambda seen: (401, {"WWW-Authenticate": "Bearer", "Content-Length": "99"}, stalled(
+                0)) if seen["host"] == host else None
+            self.assertFailed(self.check("--timeout", "1")[1], name, "transport", "connection_lost")
 
     def test_a_host_that_is_not_checked_and_one_that_is_not_allowed(self):
         self.proxy.host = "localhost"
         self.assertFailed(self.check()[1], "hosts", "wrong_answer", "foreign_host_served")
         self.proxy.host = "memory.elsewhere"
         self.assertFailed(self.check()[1], "hosts", "permission", "forbidden")
+        self.proxy.host = None
+        self.assertFailed(self.check(url=self.proxy.url.replace("/mcp", "/"))[1],
+                          "hosts", "wrong_answer", "path_not_served")
 
     # ---- transport and availability ----
 
@@ -451,6 +492,10 @@ class Remote(Case):
         self.proxy.hold = True
         self.assertFailed(self.check("--timeout", "1")[1], "streaming", "transport", "stream_held_back", "A")
         self.proxy.hold = False
+        self.proxy.answer = lambda seen: time.sleep(2) if seen["method"] == "ping" and any(
+            s["http"] == "GET" for s in self.proxy.seen[-2:]) else None
+        self.proxy.seen.clear()
+        self.assertFailed(self.check("--timeout", "1")[1], "streaming", "transport", "timeout", "A")
         self.proxy.answer = lambda seen: (404, {}, CANARY.encode()) \
             if seen["session"] and seen["method"] == "ping" else None
         self.assertFailed(self.check()[1], "sessions", "wrong_answer", "session_lost", "A")
@@ -552,6 +597,11 @@ class Remote(Case):
         self.assertEqual(verdict["cleanup"]["note"], "unknown")
         self.assertIn("vaults/team/smoke/" + verdict["cleanup"]["left"]["note"], self.files())
         self.assertFalse(any("git rm" in step for step in verdict["cleanup"]["steps"]))
+
+    def test_json_that_answers_another_request(self):
+        self.proxy.answer = lambda seen: (200, {"Content-Type": "application/json"}, b'{"jsonrpc": "2.0", "id": 999,'
+                                          b' "result": {}}') if seen["tool"] == "status" else None
+        self.assertFailed(self.check()[1], "status", "wrong_answer", "not_mcp", "A")
 
     def test_other_tools_and_an_identity_nobody_proved(self):
         self.proxy.change = lambda seen, body: seen["method"] == "tools/list" and body["tools"].pop()

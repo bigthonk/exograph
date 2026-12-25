@@ -19,6 +19,7 @@ PROTOCOL = "2025-11-25"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 MAX_ANSWER = 4 * 1024 * 1024
 JSON, EVENTS = "application/json", "text/event-stream"
+TOKEN = re.compile(r"exg_([0-9a-f]{12})_[0-9a-f]{64}")
 SESSION_ID = re.compile(r"[\x21-\x7e]{1,256}")
 # The error codes of docs/CONTRACT.md 3.3, and what kind of failure each one is here.
 TOOL_ERRORS = {
@@ -101,7 +102,7 @@ class Exchange:
         except Failure:
             raise
         except (OSError, http.client.HTTPException, ValueError) as error:
-            if self.expired or isinstance(error, socket.timeout):
+            if self.expired or isinstance(error, (socket.timeout, TimeoutError)):
                 raise self.timeout() from None
             raise Failure("transport", *network_reason(error)) from None
 
@@ -132,6 +133,8 @@ class Exchange:
         data = self.guard(self.response.read1, 65536)
         if self.expired:
             raise self.timeout()
+        if not data and self.response.length:       # read1 does not say that Content-Length was more
+            raise Failure("transport", "connection_lost", "the connection ended before the answer did")
         self.taken += len(data)
         if self.taken > MAX_ANSWER:
             raise wrong("answer_too_large", "the answer is larger than 4 MiB")
@@ -162,10 +165,12 @@ class Exchange:
                     data = []
 
     def error_code(self):
-        """The code of the error body of docs/CONTRACT.md 3.3, None for any other body."""
+        """The code of the error body of docs/CONTRACT.md 3.3, None for any other whole body."""
         try:
             code = dig(parse(self.body()), "error", "code")
-        except Failure:
+        except Failure as failure:
+            if failure.kind == "transport":
+                raise
             return None
         return code if isinstance(code, str) and code in TOOL_ERRORS else None
 
@@ -182,7 +187,7 @@ def network_reason(error):
         return "name_not_resolved", "the host name does not resolve"
     if isinstance(error, ssl.SSLCertVerificationError):
         return "tls_certificate", "the certificate is not valid for this name and these authorities"
-    if isinstance(error, ssl.SSLError):
+    if isinstance(error, ssl.SSLError) and not isinstance(error, (ssl.SSLEOFError, ssl.SSLZeroReturnError)):
         return "tls", "the TLS connection failed"
     if isinstance(error, ConnectionRefusedError):
         return "connection_refused", "nothing accepts connections at that address"
@@ -238,7 +243,6 @@ def is_service_refusal(answer):
 def http_failure(answer):
     """Why a status that should not be there is there."""
     status = answer.status
-    code = answer.error_code()
     if status == 401:
         return Failure("permission", "token_refused",
                        "the token is unknown, expired or revoked, or its identity left the config",
@@ -247,7 +251,7 @@ def http_failure(answer):
         return Failure("permission", "forbidden",
                        "the request was refused: is this name given to the service with --allowed-host?",
                        http_status=status)
-    if status == 429 and code == "refused" and answer.header("Retry-After"):
+    if status == 429 and answer.header("Retry-After") and answer.error_code() == "refused":
         return Failure("permission", "too_many_refused_tokens",
                        "too many wrong tokens came from this address; wait a minute", http_status=status)
     if status == 429 or status >= 500:
@@ -257,6 +261,9 @@ def http_failure(answer):
         return Failure("transport", "redirect",
                        "the endpoint redirects; give the final URL, a token is not sent on",
                        http_status=status)
+    if status == 404:
+        return wrong("path_not_served", "the service does not know this path: does --url end in /mcp?",
+                     http_status=status)
     return wrong("unexpected_status", "an MCP endpoint does not answer this request so", http_status=status)
 
 
@@ -321,7 +328,9 @@ class Client:
             if isinstance(message, dict) and message.get("jsonrpc") == "2.0" \
                     and message.get("id") == self.last_id and "method" not in message:
                 return message
-        raise Failure("transport", "stream_cut", "the event stream ended without the answer")
+        if self.streamed:
+            raise Failure("transport", "stream_cut", "the event stream ended without the answer")
+        raise wrong("not_mcp", "the JSON is not the answer to this request")
 
     def adopt(self, session):
         if not SESSION_ID.fullmatch(session):

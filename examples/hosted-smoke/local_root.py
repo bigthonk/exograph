@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from mcp_http import Endpoint, Failure
+from mcp_http import TOKEN, Endpoint, Failure
 
 VAULT = "team/smoke"
 PUBLIC_NAME = "memory.example"      # what a proxy's clients would use; given with --allowed-host
@@ -58,9 +58,12 @@ class LocalRoot:
             done = subprocess.run(
                 [self.binary, "credential", "issue", "--root", self.root, "--as", agent, "--for", person,
                  "--expires", "1h"], env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=START)
-            return json.loads(done.stdout)["token"]
+            token = json.loads(done.stdout)["token"]
+            if done.returncode == 0 and TOKEN.fullmatch(token):
+                return token
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-            raise Failure("unavailable", "no_credential", "the binary did not issue a credential") from None
+            pass
+        raise Failure("unavailable", "no_credential", "the binary did not issue a credential")
 
     def start(self):
         """Returns the endpoint and the token of each client."""
@@ -68,6 +71,9 @@ class LocalRoot:
         with open(os.path.join(self.root, "exograph.toml"), "w", encoding="utf-8") as config:
             config.write(CONFIG)
         tokens = {label: self.issue(chain) for label, chain in CHAINS.items()}
+        return self.serve(), tokens
+
+    def serve(self):
         with open(self.log, "wb") as log:
             self.process = subprocess.Popen(
                 [self.binary, "serve", "--root", self.root, "--http", "127.0.0.1:0",
@@ -79,7 +85,7 @@ class LocalRoot:
             with open(self.log, encoding="utf-8", errors="replace") as log:
                 serving = SERVING.search(log.read())
             if serving:
-                return Endpoint("127.0.0.1", int(serving.group(1)), serving.group(2), None), tokens
+                return Endpoint("127.0.0.1", int(serving.group(1)), serving.group(2), None)
             time.sleep(0.05)
         raise Failure("unavailable", "server_did_not_start",
                       "the local server did not start; run the binary's serve by hand to see why")
