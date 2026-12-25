@@ -69,6 +69,9 @@ function isNote(loc: unknown): loc is NoteLoc {
   return typeof loc === 'object' && loc !== null && 'note' in loc;
 }
 
+/** The most pages of one folder's list read for a title (200 notes each). */
+const PAGES = 10;
+
 /**
  * The titles some notes have now, by path. The vault's first page lists every source and
  * the first notes; a note that is not on it is looked for in its own folder. One that is
@@ -81,7 +84,7 @@ async function titlesNow(
   signal: AbortSignal | undefined,
 ): Promise<Map<string, string>> {
   const titles = new Map<string, string>();
-  const list = async (query: { vault: string; folder?: string }) => {
+  const list = async (query: { vault: string; folder?: string; cursor?: string }) => {
     const graph = await api.get('graph', query, signal ? { signal } : {});
     for (const one of graph.vaults) {
       if (one.id !== vault) continue;
@@ -90,14 +93,21 @@ async function titlesNow(
         if (!cut) titles.set(path, title);
       }
     }
+    return graph.more ? graph.cursor : undefined;
   };
   await list({ vault });
-  const folders = new Set(
-    paths.flatMap((path) =>
-      titles.has(path) || !path.includes('/') ? [] : [path.slice(0, path.lastIndexOf('/'))],
-    ),
+  const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+  const missing = paths.filter((path) => !titles.has(path));
+  await Promise.all(
+    [...new Set(missing.map(folderOf))].map(async (folder) => {
+      const wanted = missing.filter((path) => folderOf(path) === folder);
+      let cursor: string | undefined;
+      for (let page = 0; page < PAGES && !wanted.every((path) => titles.has(path)); page += 1) {
+        cursor = await list({ vault, ...(folder && { folder }), ...(cursor && { cursor }) });
+        if (cursor === undefined) break;
+      }
+    }),
   );
-  await Promise.all([...folders].map((folder) => list({ vault, folder })));
   return titles;
 }
 
@@ -247,7 +257,8 @@ async function look(
     const now = named(other.at);
     if (isOut(now, other.ways, titles, rules)) return [];
     // Where its links lead is known now, and no longer read from their names.
-    return recentOf([now], when.day).map((one) => ({ ...one, links: other.ways.linked }));
+    const linksTo = (note: string) => other.ways.linked.includes(note);
+    return recentOf([now], when.day).map((one) => ({ ...one, linksTo }));
   });
   const reasons = reasonsOf(at, original, { ...when, recent, uniqueTitle: titlesOf(loaded) });
   const sources = sourcesOf(at, ways, titles);
@@ -263,7 +274,7 @@ async function look(
     reasons,
     sources,
   };
-  // Whatever way a word came in, it is not shown.
+  // Whatever way a word of the notes came in, it is not shown.
   return excludesText(rules, ...textsOf(pick)) ? undefined : pick;
 }
 

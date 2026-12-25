@@ -26,8 +26,11 @@ export interface Rules {
   words: readonly string[];
 }
 
-/** Text to compare: in any case, and with any run of white space as one space. */
-const fold = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
+/**
+ * Text to compare: in any case, and with any run of white space as one space. In capitals,
+ * because the small form of a letter can depend on the ones after it (the Greek sigma).
+ */
+const fold = (text: string) => text.normalize('NFKC').toUpperCase().replace(/\s+/g, ' ');
 /** A path as notes have it: no slash at either end, no `./` before it. */
 const clean = (path: string) => path.trim().replace(/^(?:\.?\/)+|\/+$/g, '');
 /** A path that may lack its ending, as a citation may write it. */

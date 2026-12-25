@@ -1,6 +1,6 @@
-// The question this card answers, as an evaluation would ask it: "I open the briefing on a
-// day on which nobody wrote anything. Is there something of the past worth my time, and
-// why today?" The briefing as it is cannot say (the first test); the card can (the second).
+// rediscovery-1 of eval/rediscovery.md: "I open the briefing on a day on which nobody wrote
+// anything. Is there something of the past worth my time today?" The briefing as it is
+// cannot say (the first test); the card can (the second).
 
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';

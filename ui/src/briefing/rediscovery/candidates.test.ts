@@ -154,6 +154,8 @@ describe('what cannot be offered', () => {
     expect(refused(lineAt({ record: { provenance: 'hunch' } }))).toBe('not stated');
     expect(refused(lineAt({ record: { provenance: null } }))).toBe('not stated');
     expect(refused(lineAt({ record: { cut: true } }))).toBe('cut');
+    const bare = '- [decision] #stated (by:alice 2025-12-10) src:[[Talk]] @m1 (2025-12-10)';
+    expect(refused(lineAt({ raw: bare }))).toBe('empty');
     const later = { from: '2027-01-01' };
     expect(refused(lineAt({ record: { valid: later } }))).toBe('not in effect');
     const over = { from: '2026-01-01', to: TODAY };

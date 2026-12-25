@@ -38,6 +38,11 @@ export interface RediscoveryInput {
   readable: readonly string[];
   /** What the briefing read of the project (`useProject`); undefined until it has. */
   loaded: Loaded | undefined;
+  /**
+   * Why the last try to read the project again failed (`useProject`'s `error`). `loaded` is
+   * then the reading before it, so the line is looked at again by itself.
+   */
+  error?: unknown;
   /** What must never be offered, besides what the person excluded on the card. */
   exclusions?: Exclusions | undefined;
 }
@@ -68,7 +73,7 @@ function watchReturn(changed: () => void): () => void {
 const refOf = ({ at }: Candidate) => ({ note: at.note, line: at.id });
 
 export function useRediscovery(input: RediscoveryInput): Rediscovery {
-  const { api, viewer, readable, loaded, exclusions } = input;
+  const { api, viewer, readable, loaded, error, exclusions } = input;
   const handle = useRediscoveryState(viewer);
   const { state, update } = handle;
   const day = useLocalDay();
@@ -105,7 +110,12 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
   }>({ round, loaded, refs: [] });
   const refusals = refused.round === round && refused.loaded === loaded ? refused.refs : [];
 
-  const saved = shownOn(state, project, day);
+  // The line this page showed today. It stays the one of the day when Forget has removed
+  // the entry, so that no other line follows it.
+  const today = JSON.stringify([viewer, project, day]);
+  const [given, setGiven] = useState<{ today: string; ref: LineRef } | null>(null);
+  const stored = shownOn(state, project, day);
+  const saved = stored ?? (given?.today === today ? given.ref : undefined);
   const target = saved
     ? candidates.find((candidate) => sameRef(refOf(candidate), saved))
     : refusals.length < TRIES
@@ -144,6 +154,7 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
         // Nobody saw it: the page was left meanwhile. It is looked at again on return.
         if (verdict.ok && !now.saved && document.visibilityState === 'hidden') return;
         setAnswer({ key, verdict });
+        if (verdict.ok) setGiven({ today, ref: refOf(candidate) });
         if (!verdict.ok && verdict.why === 'refused' && !now.saved) {
           const ref = refOf(candidate);
           setRefused((before) =>
@@ -158,16 +169,15 @@ export function useRediscovery(input: RediscoveryInput): Rediscovery {
     return () => {
       controller.abort();
     };
-  }, [api, loaded, key, round, project, day, turn]);
+  }, [api, loaded, error, key, round, today, project, day, turn]);
 
   const verdict = key !== null && answer?.key === key ? answer.verdict : undefined;
   const pick = verdict?.ok ? verdict.pick : undefined;
-  // What is on the page is the line of the day: also right after Forget, which leaves it
-  // there, so that no other one follows when it is dismissed.
+  // What is on the page is remembered as the line of the day, also right after Forget.
   const scope = loaded?.scope;
-  const isSaved = saved !== undefined;
+  const isStored = stored !== undefined;
   useEffect(() => {
-    if (pick && scope && !isSaved) update((before) => rememberShown(before, scope, day, pick));
-  }, [pick, scope, isSaved, day, update]);
+    if (pick && scope && !isStored) update((before) => rememberShown(before, scope, day, pick));
+  }, [pick, scope, isStored, day, update]);
   return { ...handle, day, rules, pick };
 }

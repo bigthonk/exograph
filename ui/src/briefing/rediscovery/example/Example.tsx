@@ -14,9 +14,11 @@ const VIEWER = 'example';
 
 export function Example() {
   const api = useMemo(() => lanternClient(), []);
+  // The briefing has these from its `useProject`.
   const [loaded, setLoaded] = useState<Loaded>();
+  const [error, setError] = useState<unknown>();
   useEffect(() => {
-    void loadProject(api, PROJECT).then(setLoaded);
+    void loadProject(api, PROJECT).then(setLoaded, setError);
   }, [api]);
   const { vaults } = LANTERN.session;
   const { pathname, search } = useLocation();
@@ -28,6 +30,7 @@ export function Example() {
         viewer={VIEWER}
         readable={vaults.read}
         loaded={loaded}
+        error={error}
         exclusions={{ words: ['stipend'] }}
       />
       <section aria-label="Settings" className="rounded-lg border border-line p-4">

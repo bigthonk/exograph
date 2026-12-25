@@ -72,14 +72,18 @@ export function anchorLabel(anchor: string): string {
   return place ? `${place.place}${place.fragment ? `#${place.fragment}` : ''}` : anchor;
 }
 
-/** Every text of the notes that the card and its map show for a line. */
+/**
+ * Every text of the notes that the card and its map show for a line. Not the card's own
+ * words around them, nor the vault's name: excluding either would exclude every line.
+ */
 export function textsOf(pick: PickedLine): string[] {
   return [
     pick.words,
     pick.title,
     pick.note,
     pick.record.category,
-    ...pick.reasons.map((reason) => reasonText(reason, pick.original)),
+    ...pick.reasons.flatMap((reason) => ('by' in reason ? [titleOf(reason.by)] : [])),
+    ...pick.reasons.flatMap((reason) => ('source' in reason ? [reason.source] : [])),
     ...pick.sources.flatMap((source) =>
       source.kind === 'note' ? [source.title, source.note] : [anchorLabel(source.anchor)],
     ),

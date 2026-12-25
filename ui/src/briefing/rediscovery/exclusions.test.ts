@@ -49,4 +49,11 @@ describe('exclusions', () => {
     expect(a.key).toBe(b.key);
     expect(excludesCategory(rulesOf({ categories: ['Salary'] }), 'salary')).toBe(true);
   });
+
+  it('finds a word in letters whose small form depends on what follows', () => {
+    const rules = rulesOf({ words: ['ΑΣΦΑΛΙΣ', 'straße'] });
+    for (const text of ['Η ΑΣΦΑΛΙΣΗ μας', 'η ασφαλιση', 'ασφαλις', 'STRASSE 4']) {
+      expect(excludesText(rules, text), text).toBe(true);
+    }
+  });
 });

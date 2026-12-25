@@ -65,7 +65,7 @@ export function choicesOf(state: RediscoveryState, vault: string): VaultChoices 
 
 // ---- changes, as pure functions: one that changes nothing gives the same object back ----
 
-const refOf = ({ note, line }: LineRef): LineRef => ({ note, line });
+export const refOf = ({ note, line }: LineRef): LineRef => ({ note, line });
 const without = <T extends LineRef>(list: T[], ref: LineRef): T[] =>
   list.filter((other) => !sameRef(other, ref));
 
@@ -77,7 +77,10 @@ function withChoices(
   return { ...state, vaults: { ...state.vaults, [vault]: change(choicesOf(state, vault)) } };
 }
 
-/** The line a project has for `day`, if one was offered. */
+/**
+ * The line a project has for `day`, if one was offered. Two tabs that opened in the same
+ * moment may each have offered one: both then go by the first in the order of `stateOf`.
+ */
 export function shownOn(state: RediscoveryState, project: string, day: string): Shown | undefined {
   return state.shown[project]?.find((shown) => shown.day === day);
 }
@@ -176,31 +179,42 @@ export function snooze(
   }));
 }
 
-/** The snooze a line has, also one that is over: it is why the line came back. */
-export function snoozeOf(
-  state: RediscoveryState,
-  vault: string,
-  ref: LineRef,
-): Snoozed | undefined {
-  return choicesOf(state, vault).snoozed.find((s) => sameRef(s, ref));
+/** What a person decided about one line: `until` is also there when the snooze is over. */
+export interface Choice {
+  dismissed: boolean;
+  until?: string;
+}
+
+export function choiceOf(state: RediscoveryState, vault: string, ref: LineRef): Choice {
+  const { dismissed, snoozed } = choicesOf(state, vault);
+  const until = snoozed.find((s) => sameRef(s, ref))?.until;
+  return {
+    dismissed: dismissed.some((other) => sameRef(other, ref)),
+    ...(until === undefined ? {} : { until }),
+  };
 }
 
 /**
- * Takes back a dismissal or a snooze. `before` is the snooze the line had until then
- * (`snoozeOf`), which may be the only reason it was offered.
+ * Takes a dismissal or a snooze back: from what it made of the line's choice, `after`, to
+ * what that was `before`, a snooze that is over included, which may be the only reason the
+ * line was offered. Nothing when the choice has changed since, in another tab for example.
  */
-export function putBack(
+export function takeBack(
   state: RediscoveryState,
   vault: string,
   ref: LineRef,
-  before?: Snoozed,
+  before: Choice,
+  after: Choice,
 ): RediscoveryState {
+  const now = choiceOf(state, vault, ref);
+  if (now.dismissed !== after.dismissed || now.until !== after.until) return state;
+  const { until } = before;
   return withChoices(state, vault, (c) => ({
     ...c,
-    dismissed: without(c.dismissed, ref),
+    dismissed: [...without(c.dismissed, ref), ...(before.dismissed ? [refOf(ref)] : [])],
     snoozed: [
       ...without(c.snoozed, ref),
-      ...(before ? [{ ...refOf(ref), until: before.until }] : []),
+      ...(until === undefined ? [] : [{ ...refOf(ref), until }]),
     ],
   }));
 }
@@ -221,8 +235,8 @@ export function setExcluded(
 
 /** The snooze of a line that is still running on `day`. */
 export function isSnoozed(state: RediscoveryState, vault: string, day: string, ref: LineRef) {
-  const snoozed = snoozeOf(state, vault, ref);
-  return snoozed !== undefined && day < snoozed.until;
+  const { until } = choiceOf(state, vault, ref);
+  return until !== undefined && day < until;
 }
 
 /**
@@ -237,12 +251,12 @@ export function dueSince(
   day: string,
   ref: LineRef,
 ): string | undefined {
-  const snoozed = snoozeOf(state, vault, ref);
-  if (!snoozed || day < snoozed.until) return undefined;
+  const { until } = choiceOf(state, vault, ref);
+  if (until === undefined || day < until) return undefined;
   const back = (state.shown[project] ?? []).some(
-    (shown) => sameRef(shown, ref) && shown.day >= snoozed.until && shown.day < day,
+    (shown) => sameRef(shown, ref) && shown.day >= until && shown.day < day,
   );
-  return back ? undefined : snoozed.until;
+  return back ? undefined : until;
 }
 
 /**
@@ -269,7 +283,7 @@ function entriesOf(state: RediscoveryState): Entries {
   if (!state.onThisDay) entries.set(nameOf('on this day'), 'no');
   for (const [project, list] of Object.entries(state.shown)) {
     for (const { day, note, line } of list) {
-      entries.set(nameOf('shown', project, day), JSON.stringify([note, line]));
+      entries.set(nameOf('shown', project, day, note, line), 'yes');
     }
   }
   for (const [vault, choices] of Object.entries(state.vaults)) {
@@ -302,14 +316,12 @@ export function stateOf(entries: Entries): RediscoveryState {
   if (entries.size === 0) return START;
   let state = START;
   for (const [name, value] of [...entries].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    const [kind, where = '', a = '', b = '', ...more] = textsIn(name) ?? [];
-    if (more.length > 0) continue;
+    const [kind, where = '', a = '', b = '', c = '', ...more] = textsIn(name) ?? [];
+    if (more.length > 0 || (c && kind !== 'shown')) continue;
     if (kind === 'off') state = { ...state, off: value === 'yes' };
     else if (kind === 'on this day') state = { ...state, onThisDay: value !== 'no' };
-    else if (kind === 'shown' && isDay(a)) {
-      const [note, line] = textsIn(value) ?? [];
-      if (note === undefined || line === undefined) continue;
-      const list = [...(state.shown[where] ?? []), { day: a, note, line }];
+    else if (kind === 'shown' && isDay(a) && c) {
+      const list = [...(state.shown[where] ?? []), { day: a, note: b, line: c }];
       state = { ...state, shown: { ...state.shown, [where]: list } };
     } else if (kind === 'dismissed' && b) {
       state = withChoices(state, where, (c) => ({

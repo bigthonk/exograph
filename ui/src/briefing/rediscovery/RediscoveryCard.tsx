@@ -25,7 +25,15 @@ import { MapReveal } from './MapReveal';
 import type { MapStep } from './map';
 import type { Rules } from './exclusions';
 import { RediscoverySettings } from './RediscoverySettings';
-import { SNOOZE_DAYS, dismiss, putBack, setExcluded, snooze, snoozeOf } from './state';
+import {
+  SNOOZE_DAYS,
+  choiceOf,
+  dismiss,
+  setExcluded,
+  snooze,
+  takeBack,
+  type Choice,
+} from './state';
 import { useRediscovery, type RediscoveryInput } from './useRediscovery';
 import { anchorLabel, originalText, reasonText, reasonTitle } from './words';
 
@@ -254,16 +262,31 @@ export function RediscoveryCard({ onOpen, onMapStep, ...input }: RediscoveryCard
   const vault = loaded?.scope.vault;
   const here = JSON.stringify([viewer, loaded ? scopeKey(loaded.scope) : null, day]);
   // What was just done, with the way back. It belongs to one person, project and day.
-  const [done, setDone] = useState<{ here: string; text: string; undo: (() => void) | null }>({
+  const [done, setDone] = useState<{ here: string; text: string; undo: (() => boolean) | null }>({
     here,
     text: '',
     undo: null,
   });
   const notice = done.here === here ? done : null;
-  const say = (text: string, undo: (() => void) | null) => {
+  const say = (text: string, undo: (() => boolean) | null) => {
     setDone({ here, text, undo });
   };
   if (vault === undefined || !readable.includes(vault)) return null;
+  /** Makes a choice about the line, with a way back for as long as it stands. */
+  const decide = (line: PickedLine, after: Choice, text: string) => {
+    const { until } = after;
+    const before = choiceOf(state, vault, line);
+    update((s) => (until === undefined ? dismiss(s, vault, line) : snooze(s, vault, line, until)));
+    say(text, () => {
+      let undone = false;
+      update((s) => {
+        const back = takeBack(s, vault, line, before, after);
+        undone = back !== s;
+        return back;
+      });
+      return undone;
+    });
+  };
 
   return (
     <div ref={home} tabIndex={-1} data-rediscovery>
@@ -277,9 +300,9 @@ export function RediscoveryCard({ onOpen, onMapStep, ...input }: RediscoveryCard
           <Button
             variant="ghost"
             onClick={() => {
-              notice.undo?.();
+              const undone = notice.undo?.();
               focusHome();
-              say('Taken back.', null);
+              say(undone ? 'Taken back.' : 'It was changed since then, and stays as it is.', null);
             }}
           >
             Undo
@@ -315,23 +338,16 @@ export function RediscoveryCard({ onOpen, onMapStep, ...input }: RediscoveryCard
           }}
           onSnooze={() => {
             const until = addDays(day, SNOOZE_DAYS);
-            const before = snoozeOf(state, vault, pick);
-            update((s) => snooze(s, vault, pick, until));
-            say(`Snoozed. It may come back from ${until}.`, () => {
-              update((s) => putBack(s, vault, pick, before));
-            });
+            decide(pick, { dismissed: false, until }, `Snoozed. It may come back from ${until}.`);
           }}
           onDismiss={() => {
-            const before = snoozeOf(state, vault, pick);
-            update((s) => dismiss(s, vault, pick));
-            say('Dismissed. This line is not offered again.', () => {
-              update((s) => putBack(s, vault, pick, before));
-            });
+            decide(pick, { dismissed: true }, 'Dismissed. This line is not offered again.');
           }}
           onLeaveOut={(what, path) => {
             update((s) => setExcluded(s, vault, what, path, true));
             say(`Lines of ${path} are left out from now on.`, () => {
               update((s) => setExcluded(s, vault, what, path, false));
+              return true;
             });
           }}
         />

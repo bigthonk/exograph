@@ -18,13 +18,16 @@ import { RediscoveryCard, RediscoverySettings } from './rediscovery';
   viewer={session.caller.actor}
   readable={session.vaults.read}
   loaded={project.loaded}
+  error={project.error}
   exclusions={{ folders: ['people'], words: ['salary'] }}
   onOpen={(pick, to) => {}}
   onMapStep={(step) => {}}
 />;
 ```
 
-`loaded` is what `useProject` gives, and may be undefined. `exclusions`, `onOpen` and
+`loaded` and `error` are what `useProject` gives, and may be undefined. Pass both: when the
+project cannot be read again, `loaded` is still the old reading, and `error` makes the card
+ask whether its line may still be shown. `exclusions`, `onOpen` and
 `onMapStep` are optional. `example/Example.tsx` is this in full, type-checked and tested.
 
 What the page that mounts it has to do:
@@ -48,7 +51,7 @@ address, for a page that moves the real map instead.
 
 **Can it be offered?** Only if all of this holds:
 
-- it is `#stated`, and no question or contradiction;
+- it says something, is `#stated`, and is no question or contradiction;
 - it applies today, and no line replaces it, now or from a later day on;
 - no contradiction among the notes that were read disputes it, unless it is over or
   replaced today; one that opens on a later day counts already;
@@ -80,7 +83,8 @@ card says. A date that is only a month or a year has no anniversary.
 
 The day is the reader's: it changes at their midnight while the page is open, and with
 their time zone. Once a line was shown it is the line of that day for that person and
-project, whatever is read later. It does not return for 30 days. If it is dismissed,
+project, whatever is read later. When two tabs show one in the same moment, both settle
+on the same of the two. It does not return for 30 days. If it is dismissed,
 snoozed, excluded or cannot be shown any more, the rest of the day stays empty.
 
 Before a line is shown, `check.ts` reads it again with the access the person has at that
@@ -90,7 +94,8 @@ What the card says comes from those answers. The titles are asked for last, and
 exclusions are applied to them: with words excluded, a title nobody can tell excludes the
 line. That is about six calls for a line with one recent line behind it. A line that is refused, edited, replaced or
 excluded by now is not shown, nor is one the server gives no answer about. It is looked at
-again whenever the page comes back to the front or the project is read again. During that
+again whenever the page comes back to the front, and when the project is read again or
+cannot be. During that
 second look, what was on the screen stays until the answer is there.
 
 ## What the browser keeps
@@ -104,7 +109,8 @@ forgotten, for all projects, the next time the card is on a page. A line's id ch
 with its words, so an edited line that was dismissed can be offered again.
 
 Every choice is an entry of its own, and a tab writes only the entries it changes. So two
-tabs never write over each other's exclusion or opt-out. The example page uses an identity
+tabs never write over each other's exclusion or opt-out. Undo takes back only the choice
+it belongs to, and nothing once that was changed. The example page uses an identity
 no server gives, and touches nothing the app keeps.
 
 ## What it cannot tell
@@ -137,5 +143,6 @@ The example takes `?day=2027-02-28` as today. The tests and the example run over
 python3 ui/src/briefing/rediscovery/fixture/capture.py --binary <exograph> --check
 ```
 
-`example/Example.test.tsx` holds the question this answers: the briefing alone has nothing
-to say on a day without changes, and the card has.
+`eval/rediscovery.md` has the questions this answers, and `example/Example.test.tsx` the
+first of them: the briefing alone has nothing to say on a day without changes, and the card
+has.

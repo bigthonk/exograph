@@ -192,12 +192,16 @@ describe('the last look before a line is shown', () => {
   });
 
   it('gives a link as a reason only when it leads to this very note', async () => {
+    // Not even when this note has the other one's path for its title.
+    const elsewhere = 'sources/another-lantern-lending.md';
     const links = structuredClone(LANTERN.links[`${EVENINGS}\n${LINE.evening}`] as LinksResult);
     for (const { name, to } of links.edges ?? []) {
-      if (name === 'mentions') (to as NoteLoc).note = 'sources/another-lantern-lending.md';
+      if (name === 'mentions') (to as NoteLoc).note = elsewhere;
     }
     const { verdict } = await check((call) =>
-      call.route === 'links' && (call.args as LinksArgs).note === EVENINGS ? links : undefined,
+      call.route === 'links' && (call.args as LinksArgs).note === EVENINGS
+        ? links
+        : titled({ [LENDING]: elsewhere })(call),
     );
     if (!verdict.ok) throw new Error(verdict.why);
     expect(verdict.pick.reasons.map((r) => r.kind)).toEqual(['on-this-day', 'in-force']);
@@ -253,6 +257,38 @@ describe('the last look before a line is shown', () => {
     if (!verdict.ok) throw new Error(verdict.why);
     expect(verdict.pick.title).toBe('Lantern lending');
     expect(calls.at(-1)).toEqual({ route: 'graph', args: { vault: VAULT, folder: 'decisions' } });
+  });
+
+  it('reads on in a long folder until it has the title, and no further', async () => {
+    const pages = [{ cursor: 'two' }, { cursor: 'three' }, {}];
+    let asked = 0;
+    const answer = (last: string | null) => (call: Call) => {
+      if (call.route !== 'graph') return undefined;
+      const { folder, cursor } = call.args as { folder?: string; cursor?: string };
+      if (folder === undefined) return titled({ [LENDING]: null })(call);
+      expect(cursor).toBe([undefined, 'two', 'three'][asked]);
+      const page = pages[asked];
+      asked += 1;
+      const graph = titled({ [LENDING]: asked === 2 ? last : null })(call) as Graph;
+      return { ...graph, ...page, more: asked < 3 };
+    };
+    const found = await check(answer('Lending, second page'));
+    if (!found.verdict.ok) throw new Error(found.verdict.why);
+    expect(found.verdict.pick.title).toBe('Lending, second page');
+    expect(asked).toBe(2);
+    asked = 0;
+    const lost = await check(answer(null));
+    if (!lost.verdict.ok) throw new Error(lost.verdict.why);
+    expect(lost.verdict.pick.title).toBe('');
+    expect(asked).toBe(3);
+  });
+
+  it('does not take the card’s own words for those of a note', async () => {
+    for (const word of ['applied', 'message', 'team/lantern']) {
+      expect((await check(undefined, { exclusions: { words: [word] } })).verdict.ok, word).toBe(
+        true,
+      );
+    }
   });
 
   it('takes a title nobody can tell for one that may hold an excluded word', async () => {

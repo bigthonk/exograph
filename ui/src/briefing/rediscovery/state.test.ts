@@ -5,6 +5,7 @@ import {
   REDISCOVERY_KEY,
   REST_DAYS,
   START,
+  choiceOf,
   choicesOf,
   dismiss,
   dueSince,
@@ -13,14 +14,13 @@ import {
   isResting,
   isSnoozed,
   notesToRead,
-  putBack,
   rememberShown,
   resetRediscovery,
   setExcluded,
   shownOn,
   snooze,
-  snoozeOf,
   stateOf,
+  takeBack,
   updateRediscovery,
   type RediscoveryState,
 } from './state';
@@ -138,21 +138,28 @@ describe('what a person decides', () => {
     expect(forgetOld(decided, '2028-01-01').vaults).toEqual(decided.vaults);
   });
 
-  it('gives a line back the snooze it had, which may be all that speaks for it', () => {
-    const due = snooze(START, V, A, '2026-12-10');
-    const before = snoozeOf(due, V, A);
-    for (const changed of [dismiss(due, V, A), snooze(due, V, A, '2026-12-20')]) {
-      const back = putBack(changed, V, A, before);
-      expect(choicesOf(back, V)).toEqual(choicesOf(due, V));
-      expect(dueSince(back, V, P, '2026-12-13', A)).toBe('2026-12-10');
+  it('takes a choice back to the one before, a snooze that is over included', () => {
+    // That snooze may be all that speaks for the line.
+    for (const start of [snooze(START, V, A, '2026-12-10'), dismiss(START, V, B)]) {
+      const before = choiceOf(start, V, A);
+      for (const changed of [dismiss(start, V, A), snooze(start, V, A, '2026-12-20')]) {
+        const back = takeBack(changed, V, A, before, choiceOf(changed, V, A));
+        expect(choicesOf(back, V)).toEqual(choicesOf(start, V));
+      }
     }
+    const due = snooze(START, V, A, '2026-12-10');
+    expect(dueSince(due, V, P, '2026-12-13', A)).toBe('2026-12-10');
   });
 
-  it('takes a dismissal and a snooze back', () => {
-    let state = dismiss(snooze(START, V, A, '2026-12-17'), V, A);
-    expect(choicesOf(state, V)).toMatchObject({ dismissed: [A], snoozed: [] });
-    state = putBack(dismiss(state, V, B), V, A);
-    expect(choicesOf(state, V).dismissed).toEqual([B]);
+  it('takes nothing back once the line has another choice', () => {
+    const snoozed = snooze(START, V, A, '2026-12-17');
+    const after = choiceOf(snoozed, V, A);
+    for (const later of [dismiss(snoozed, V, A), snooze(snoozed, V, A, '2026-12-24'), START]) {
+      expect(takeBack(later, V, A, { dismissed: false }, after)).toBe(later);
+    }
+    // A dismissal that Forget took along: the snooze before it does not return either.
+    const before = { dismissed: false, until: '2026-12-10' };
+    expect(takeBack(START, V, A, before, { dismissed: true })).toBe(START);
   });
 
   it('leaves notes and folders out, each once, per vault', () => {
@@ -179,7 +186,7 @@ describe('what the browser keeps', () => {
     const bob = { [nameOf(BOB, 'off')]: 'yes' };
     expect(stored()).toEqual({
       [nameOf(ALICE, 'on this day')]: 'no',
-      [nameOf(ALICE, 'shown', P, '2026-12-10')]: '["a.md","aaaaaaaaaaaa"]',
+      [nameOf(ALICE, 'shown', P, '2026-12-10', 'a.md', 'aaaaaaaaaaaa')]: 'yes',
       [nameOf(ALICE, 'dismissed', V, 'a.md', 'aaaaaaaaaaaa')]: 'yes',
       [nameOf(ALICE, 'snoozed', V, 'b.md', 'bbbbbbbbbbbb')]: '2026-12-17',
       [nameOf(ALICE, 'folder', V, 'people')]: 'out',
@@ -222,9 +229,10 @@ describe('what the browser keeps', () => {
       ['{', 'yes'],
       ['["off",1]', 'yes'],
       entry('maybe', 'off'),
-      entry('["a.md"]', 'shown', P, '2026-12-10'),
-      entry('["a.md","x"]', 'shown', P, '2026-02-30'),
-      entry('{', 'shown', P, '2026-12-11'),
+      entry('yes', 'shown', P, '2026-12-10'),
+      entry('yes', 'shown', P, '2026-12-10', 'a.md'),
+      entry('yes', 'shown', P, '2026-02-30', 'a.md', 'x'),
+      entry('yes', 'shown', P, '2026-12-10', 'a.md', 'x', 'y'),
       entry('yes', 'dismissed', V, 'a.md'),
       entry('soon', 'snoozed', V, 'a.md', 'x'),
       entry('out', 'folder', V),
@@ -250,6 +258,23 @@ describe('what the browser keeps', () => {
     });
     expect(seenBy(ALICE)).toMatchObject({ off: true, shown: { [P]: [B] } });
     expect(choicesOf(seenBy(ALICE), V)).toMatchObject({ folders: ['people'], dismissed: [A] });
+  });
+
+  it('gives a day one line when two tabs offer one in the same moment, whoever wrote last', () => {
+    const seen = [A, B].map((theirs) => {
+      window.localStorage.clear();
+      updateRediscovery(ALICE, (s) => {
+        const ours = theirs === A ? B : A;
+        put(ALICE, ['shown', P, '2026-12-10', theirs.note, theirs.line], 'yes');
+        return rememberShown(s, SCOPE, '2026-12-10', ours);
+      });
+      // Both were seen, so both rest.
+      expect(isResting(seenBy(ALICE), P, '2026-12-11', A)).toBe(true);
+      expect(isResting(seenBy(ALICE), P, '2026-12-11', B)).toBe(true);
+      return shownOn(seenBy(ALICE), P, '2026-12-10');
+    });
+    expect(seen[0]).toEqual({ day: '2026-12-10', ...A });
+    expect(seen[1]).toEqual(seen[0]);
   });
 
   it('holds for the page when the browser refuses to store it', () => {

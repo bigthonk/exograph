@@ -12,7 +12,13 @@ import type { LinksArgs, ReadArgs, ReadResult } from '../../api/generated';
 import { loadProject, type Loaded } from '../load';
 import { RediscoveryCard, type RediscoveryCardProps } from './RediscoveryCard';
 import { RediscoverySettings } from './RediscoverySettings';
-import { REDISCOVERY_KEY, rememberShown, resetRediscovery, updateRediscovery } from './state';
+import {
+  REDISCOVERY_KEY,
+  dismiss,
+  rememberShown,
+  resetRediscovery,
+  updateRediscovery,
+} from './state';
 import {
   ALICE,
   EVENINGS,
@@ -62,7 +68,7 @@ function card(props: Partial<RediscoveryCardProps> = {}) {
   );
 }
 
-const shown = (words: string) => screen.findByRole('heading', { name: words, level: 3 });
+const shown = (words: string | RegExp) => screen.findByRole('heading', { name: words, level: 3 });
 const memory = () => screen.queryByRole('region', { name: 'A memory for today' });
 /** Lets every answer on its way arrive. */
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
@@ -271,6 +277,20 @@ describe('who may see it', () => {
     expect(kept()).toContain(LENDING);
   });
 
+  it('looks again when the project could not be read again, and keeps no line it is refused', async () => {
+    const now: { refusal?: ApiError } = {};
+    const api = lanternClient({
+      override: () => (now.refusal ? Promise.reject(now.refusal) : undefined),
+    });
+    // What useProject gives after a failure: the reading before it, and the error.
+    const { rerender, container } = render(card({ api, error: undefined }));
+    await shown(LOANS);
+    now.refusal = new ApiError(403, 'not_found', 'no');
+    rerender(card({ api, error: now.refusal }));
+    await settle();
+    expect(container).toHaveTextContent('');
+  });
+
   it('shows nothing of a vault the session no longer reads, and asks for nothing', async () => {
     const api = lanternClient();
     const { container } = render(card({ api, readable: ['org'] }));
@@ -377,6 +397,47 @@ describe('what a person can do with it', () => {
     // A year on it is two years old to the day, and stays away.
     await comeBack(new Date('2027-12-10T08:00:00Z'));
     expect(screen.queryByText(LOANS)).not.toBeInTheDocument();
+  });
+
+  it('takes back only what it did, and says so when that is gone', async () => {
+    const user = userEvent.setup();
+    render(card());
+    await shown(LOANS);
+    await user.click(screen.getByRole('button', { name: 'Snooze for a week' }));
+    // In another tab the line is dismissed for good.
+    act(() => {
+      updateRediscovery(ALICE, (s) => dismiss(s, VAULT, { note: LENDING, line: LINE.loans }));
+    });
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.getByRole('status')).toHaveTextContent('It was changed since then');
+    await settle();
+    expect(memory()).toBeNull();
+  });
+
+  it('stays the line of the day after Forget, also when another would come first', async () => {
+    const user = userEvent.setup();
+    vi.setSystemTime(new Date('2026-12-09T08:00:00Z'));
+    render(
+      <>
+        {card()}
+        <RediscoverySettings viewer={ALICE} vault={VAULT} />
+      </>,
+    );
+    await shown(CLOSING);
+    await comeBack(new Date('2026-12-11T08:00:00Z'));
+    const price = /^A lost book costs its price in the shop/;
+    await shown(price);
+    // The closing time no longer rests, and has the stronger reason.
+    const forget = screen.getAllByRole('button', { name: /Forget all of it/ }).at(-1);
+    if (!forget) throw new Error('no Forget');
+    await user.click(forget);
+    await settle();
+    expect(kept()).toContain(LENDING);
+    await comeBack();
+    expect(screen.getByRole('heading', { name: price, level: 3 })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await settle();
+    expect(memory()).toBeNull();
   });
 
   it('snoozes it for a week', async () => {

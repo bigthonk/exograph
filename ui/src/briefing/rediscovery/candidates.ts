@@ -99,6 +99,7 @@ export interface Candidate {
 export type Refusal =
   | 'cut'
   | 'excluded'
+  | 'empty'
   | 'not a claim'
   | 'not stated'
   | 'replaced'
@@ -151,6 +152,8 @@ export function refusalOf(at: LineAt, day: string, rules: Rules): Refusal | unde
   const { record } = at;
   if (isCut(record)) return 'cut';
   if (isExcluded(at, rules)) return 'excluded';
+  // Nothing but tokens: there would be nothing to show.
+  if (parseLine(at.raw).body.trim() === '') return 'empty';
   if (OPEN_ENDS.includes(record.category)) return 'not a claim';
   if (record.provenance !== 'stated') return 'not stated';
   // Also one that is to be replaced on a later day: that is a change, not a memory.
@@ -189,11 +192,12 @@ function names(name: string, path: string, title: string, unique: boolean): bool
   return name === path || `${name}.md` === path || (unique && name === title);
 }
 
-/** A line written down lately, with what it links to. */
+/** A line written down lately. */
 export interface Recent {
   at: LineAt;
   trail: Trail;
-  links: readonly string[];
+  /** Whether its words link to a note; `unique` when no other note has that title. */
+  linksTo: (note: string, title: string, unique: boolean) => boolean;
 }
 
 /** The lines among `others` written down in the last `RECENT_DAYS`, the newest first. */
@@ -202,15 +206,15 @@ export function recentOf(others: readonly LineAt[], day: string): Recent[] {
   return others
     .flatMap((at): Recent[] => {
       const { written } = at.record;
-      return written !== undefined && isDay(written) && written >= oldest && written <= day
-        ? [
-            {
-              at,
-              trail: { note: at.note, title: at.title, line: at.id, written },
-              links: linkedNames(at.raw),
-            },
-          ]
-        : [];
+      if (written === undefined || !isDay(written) || written < oldest || written > day) return [];
+      const links = linkedNames(at.raw);
+      return [
+        {
+          at,
+          trail: { note: at.note, title: at.title, line: at.id, written },
+          linksTo: (note, title, unique) => links.some((name) => names(name, note, title, unique)),
+        },
+      ];
     })
     .sort(
       (a, b) =>
@@ -261,10 +265,8 @@ export function reasonsOf(at: LineAt, original: Original, ground: Ground): Reaso
   if (endorsed) reasons.push({ kind: 'endorsed', by: endorsed.trail });
   // A link inside a note to itself says nothing new.
   const linked = recent.find(
-    ({ at: other, links }) =>
-      other !== endorsed?.at &&
-      other.note !== at.note &&
-      links.some((name) => names(name, at.note, at.title, unique)),
+    ({ at: other, linksTo }) =>
+      other !== endorsed?.at && other.note !== at.note && linksTo(at.note, at.title, unique),
   );
   if (linked) reasons.push({ kind: 'linked', by: linked.trail });
   const cited = new Set(record.sources.flatMap((s) => (s.resolved ? [s.target] : [])));
