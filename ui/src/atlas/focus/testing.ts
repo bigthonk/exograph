@@ -30,6 +30,8 @@ export interface FakeLine {
   to?: string;
   /** Replacement line indices, reported on the search hit. */
   replacedBy?: Array<{ title?: string; index: number; cut?: true }>;
+  /** The server shortened the hit. */
+  cut?: true;
   provenance?: 'stated' | 'inferred' | 'hunch';
 }
 
@@ -200,6 +202,7 @@ export class FakeMemory {
             scope: 'notes',
             score: 1,
             line: parsed,
+            ...(line.cut ? { cut: true } : {}),
             ...(line.replacedBy === undefined
               ? {}
               : {

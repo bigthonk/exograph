@@ -58,11 +58,13 @@ export interface MatchLine {
   raw: string;
   line: ObsLine | undefined;
   replacements: NoteLoc[];
+  /** The byte cap may have removed other replacements. */
+  cut: boolean;
 }
 
 /** A direct link is possible only when there is one identifiable replacement. */
 export function linkedReplacement(line: MatchLine): NoteLoc | undefined {
-  const by = line.replacements.length === 1 ? line.replacements[0] : undefined;
+  const by = !line.cut && line.replacements.length === 1 ? line.replacements[0] : undefined;
   return by?.line_id && !by.cut ? by : undefined;
 }
 
@@ -356,6 +358,7 @@ class Reading {
       raw: (hit.text ?? []).join('\n'),
       line: hit.line,
       replacements: hitReplacements(hit),
+      cut: Boolean(hit.cut || hit.line?.cut),
     });
   }
 

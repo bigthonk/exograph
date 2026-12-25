@@ -372,7 +372,11 @@ function Excerpt({ line, state }: { line: MatchLine; state: SearchState }) {
       {line.line || line.replacements.length > 0 ? (
         <span className="mt-1 flex flex-wrap items-center gap-2">
           {line.replacements.length > 0 ? (
-            <SupersededMark count={line.replacements.length} />
+            line.cut ? (
+              <SupersededMark />
+            ) : (
+              <SupersededMark count={line.replacements.length} />
+            )
           ) : null}
           {line.line ? (
             <>

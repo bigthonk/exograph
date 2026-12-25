@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Hit, ObsLine } from '../api/generated';
-import { filterHits, hitMatches } from './filters';
+import { filterHits, hitMatches, hitReplacements } from './filters';
 import { EMPTY_STATE } from './grammar';
 
 const line = (over: Partial<ObsLine> = {}): ObsLine => ({
@@ -74,6 +74,16 @@ describe('client filters', () => {
     const defect = hit({}, { provenance: null, sources: [] });
     expect(hitMatches(defect, { ...EMPTY_STATE, q: 'refund', defect: true })).toBe(true);
     expect(hitMatches(hit(), { ...EMPTY_STATE, q: 'refund', defect: true })).toBe(false);
+  });
+
+  it('uses the longer replacement list once if the byte cap shortened the other', () => {
+    const first = { ...line().loc, line_id: 'bbbbbbbbbbbb' };
+    const both = [first, { ...first, line_id: 'cccccccccccc' }];
+    const short = { cut: true as const, superseded_by: [first] };
+    const full = { superseded_by: both };
+    expect(hitReplacements(hit(short, full))).toEqual(both);
+    expect(hitReplacements(hit(full, short))).toEqual(both);
+    expect(hitReplacements(hit(full, full))).toEqual(both);
   });
 
   it('keeps a superseded note hit that has no line', () => {

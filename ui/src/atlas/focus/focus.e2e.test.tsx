@@ -84,7 +84,12 @@ describe('replaced lines on the map', () => {
     path: 'orchid.md',
     title: 'Orchid',
     lines: [
-      { text: 'Orchid opens on Monday.', from: '2026-10-01', replacedBy: [{ index: 1 }] },
+      {
+        text: '@effective[2026-10-01,2026-12-31) Orchid opens on Monday.',
+        from: '2026-10-01',
+        to: '2026-12-31',
+        replacedBy: [{ index: 1 }],
+      },
       { text: 'Orchid opens on Tuesday.', from: '2026-10-20' },
     ],
   };
@@ -134,6 +139,25 @@ describe('replaced lines on the map', () => {
       'href',
       '/inspect?vault=org&note=orchid.md&line=orchid.md%3A1&as_of=2026-10-20',
     );
+  });
+
+  it('marks shortened hits without assuming the replacement list is complete', async () => {
+    const { user } = open('/atlas?q=Monday', [
+      {
+        ...orchid,
+        lines: [
+          { text: 'Monday morning', cut: true, replacedBy: [{ index: 2 }] },
+          { text: 'Monday evening', cut: true, replacedBy: [{ index: 2 }, { index: 3 }] },
+          { text: 'Tuesday' },
+          { text: 'Wednesday' },
+        ],
+      },
+    ]);
+    await section(/^Matching notes/);
+    await user.click(row(/^Orchid/));
+    const lines = within(screen.getByRole('list', { name: 'Matching lines' }));
+    expect(lines.getAllByText('superseded')).toHaveLength(2);
+    expect(lines.queryByRole('link')).toBeNull();
   });
 
   it('drops an earlier answer when a linked replacement outside the map is gone', async () => {

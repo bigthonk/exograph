@@ -19,11 +19,14 @@ function isDrifted(hit: Hit): boolean {
   return (hit.line?.anchors ?? []).some((anchor) => anchor.drift !== 'none');
 }
 
-/** Detailed hits can repeat the same replacements on the observation line. */
+/** The same list can occur twice on a detailed hit. A byte cap can shorten either copy. */
 export function hitReplacements(hit: Hit): NoteLoc[] {
-  return hit.superseded_by?.length ? hit.superseded_by : (hit.line?.superseded_by ?? []);
+  const by = hit.superseded_by ?? [];
+  const onLine = hit.line?.superseded_by ?? [];
+  return by.length >= onLine.length ? by : onLine;
 }
 
+/** Search facets reflect the recorded replacements. A dated view can mark fewer of them. */
 function isSuperseded(hit: Hit): boolean {
   return hitReplacements(hit).length > 0;
 }
