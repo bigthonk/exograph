@@ -1,0 +1,218 @@
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { publishLiveEvent } from '../../live/bus';
+import * as source from '../../live/source';
+import type { StreamHandlers } from '../../live/types';
+import { SESSION } from '../../test/fixtures';
+import * as palette from '../sonification';
+import { answerFromWorld, makeFixtureWorld } from '../fixture';
+import { activity, replay } from './stream';
+import { fakePage } from '../display/testing';
+import { graphClient, quietCanvas, renderApp } from '../test-helpers';
+
+const world = makeFixtureWorld(['team/orchard'], 60);
+const hit = {
+  tool: 'search',
+  ok: true,
+  t: '2026-12-01T00:00:00Z',
+  seq: 1,
+  session: 'orchard',
+  ms: 1,
+  touched: [{ kind: 'note', vault: 'team/orchard', note: world.vaults[0]?.notes[0]?.path ?? '' }],
+};
+const button = (name: string) => screen.getByRole('button', { name });
+let feed: StreamHandlers;
+let page: ReturnType<typeof fakePage>;
+const streams = new Set<AbortSignal>();
+beforeEach(() => {
+  quietCanvas();
+  page = fakePage();
+  vi.spyOn(source, 'resolveLiveSource').mockReturnValue({
+    start(handlers, signal) {
+      feed = handlers;
+      streams.add(signal);
+      signal.addEventListener('abort', () => streams.delete(signal));
+      handlers.onOpen();
+    },
+  });
+});
+afterEach(() => {
+  cleanup();
+  streams.clear();
+  vi.restoreAllMocks();
+});
+
+async function open(cut = false) {
+  const client = graphClient({
+    answer: (query) => {
+      const graph = answerFromWorld(world, query);
+      return cut && query.vault ? { ...graph, cut: true as const } : graph;
+    },
+    session: { ...SESSION, vaults: { read: ['team/orchard'], write: [] } },
+  });
+  const router = renderApp(client, '/atlas?vault=team%2Forchard');
+  const user = userEvent.setup();
+  const opener = await screen.findByRole('button', { name: 'Display and sound' });
+  opener.focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() =>
+    expect(document.querySelector('[data-atlas-held]')).toHaveAttribute('data-atlas-held', '60'),
+  );
+  return { user, router, opener };
+}
+
+it('returns to the same Atlas view after a quiet keyboard presentation', async () => {
+  const { user, router, opener } = await open();
+  const original = router.state.location;
+  expect(screen.queryByText(/Preview growth/)).toBeNull();
+  expect(screen.queryByTestId('atlas-ambient')).toBeNull();
+  expect(button('Atlas sound')).toHaveAttribute('aria-pressed', 'false');
+  await user.click(screen.getByLabelText('Idle motion'));
+  await user.click(button('Open display'));
+  const display = within(screen.getByRole('dialog', { name: 'Graph display' }));
+  expect(display.getByText('Illustration, not your graph')).toBeVisible();
+  expect(screen.queryByTestId('atlas-ambient')).toBeNull();
+  expect(display.getByRole('button', { name: /wallpaper/ })).toBeVisible();
+  expect(display.queryByRole('button', { name: 'Sound' })).toBeNull();
+  await user.keyboard('f');
+  expect(display.getByRole('status')).toHaveTextContent('refused full screen');
+  await user.click(button('Show my graph'));
+  expect(button('Sound')).toHaveAttribute('aria-pressed', 'false');
+  expect(display.queryByRole('button', { name: /wallpaper/ })).toBeNull();
+  await waitFor(() => expect(display.getByText(/^Your graph · 60 notes/)).toBeVisible());
+  act(() => feed.onLost());
+  expect(display.getByText(/disconnected/)).toBeVisible();
+  act(() => feed.onOpen());
+  expect(display.queryByText(/disconnected/)).toBeNull();
+  expect(streams.size).toBe(1);
+  await user.keyboard('c{Escape}');
+  expect(button('Uncover')).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(display.getByText('Illustration, not your graph')).toBeVisible();
+  await user.click(button('Show my graph'));
+  act(() => page.hide());
+  act(() => page.show());
+  expect(display.getByText('Illustration, not your graph')).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(opener).toHaveFocus();
+  expect(screen.getByTestId('atlas-ambient')).toBeInTheDocument();
+  expect(router.state.location).toBe(original);
+  fireEvent.click(opener);
+  await user.click(screen.getByLabelText('Idle motion'));
+  expect(screen.queryByTestId('atlas-ambient')).toBeNull();
+});
+
+it('offers a static public band only for a confirmed current selection', async () => {
+  const { user } = await open();
+  await user.click(button('Show anonymous size ring'));
+  const display = screen.getByRole('dialog', { name: 'Graph display' });
+  expect(display).toHaveTextContent('50–199 selected notes');
+  expect(display).toHaveTextContent('Size and changes between exports');
+  expect(display.innerHTML).not.toContain('orchard');
+  expect(within(display).queryByRole('button', { name: 'Show my graph' })).toBeNull();
+  act(() => feed.onLost());
+  act(() => feed.onOpen());
+  expect(display).toHaveTextContent('Illustration, not your graph');
+  expect(display).not.toHaveTextContent('50–199');
+});
+
+it('rejects synthetic sound clicks on both surfaces', async () => {
+  const { user } = await open();
+  const audio = vi.fn();
+  vi.stubGlobal('AudioContext', audio);
+  try {
+    await user.click(button('Atlas sound'));
+    expect(button('Atlas sound')).toHaveAttribute('aria-pressed', 'false');
+    await user.click(button('Open display'));
+    await user.click(button('Show my graph'));
+    await user.click(button('Sound'));
+    expect(button('Sound')).toHaveAttribute('aria-pressed', 'false');
+    expect(audio).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses one sound path across a burst, replay, a private view and teardown', async () => {
+  const play = vi.fn();
+  const teardown = vi.fn();
+  const configure = vi.fn();
+  const unlock = vi.fn<(event: MouseEvent) => Promise<boolean>>().mockResolvedValue(true);
+  vi.spyOn(palette, 'createGraphSound').mockReturnValue({
+    play,
+    unlock,
+    teardown,
+    configure,
+    stop: vi.fn(),
+  });
+  const { user } = await open();
+  act(() => feed.onEvent(hit));
+  expect(play).not.toHaveBeenCalled();
+  await user.click(button('Atlas sound'));
+  expect(unlock).toHaveBeenCalledWith(expect.any(MouseEvent));
+  await user.click(screen.getByLabelText('Quiet mode'));
+  expect(configure).toHaveBeenCalledWith({ quiet: true });
+  expect(screen.getByLabelText('Layer busy moments')).toBeDisabled();
+  act(() => {
+    feed.onEvent({ ...hit, seq: 2 });
+    feed.onEvent({ ...hit, seq: 2 });
+    publishLiveEvent(hit, { replayed: true });
+    feed.onEvent({
+      ...hit,
+      seq: 3,
+      touched: [{ kind: 'note', vault: 'team/hidden', note: 'secret.md' }],
+    });
+    page.hide();
+    publishLiveEvent(hit);
+    page.show();
+  });
+  expect(play.mock.calls).toEqual([[{ kind: 'discovery', replayed: false }]]);
+  await user.click(button('Open display'));
+  expect(teardown).toHaveBeenCalledTimes(1);
+  await user.click(button('Show my graph'));
+  await screen.findByText(/^Your graph · 60 notes/);
+  await user.click(button('Sound'));
+  expect(unlock).toHaveBeenCalledTimes(2);
+  act(() => {
+    for (let seq = 4; seq < 104; seq++) feed.onEvent({ ...hit, seq });
+  });
+  await waitFor(() => expect(play).toHaveBeenCalledTimes(4));
+  expect(streams.size).toBe(1);
+  await user.keyboard('c');
+  expect(teardown).toHaveBeenCalledTimes(2);
+  act(() => publishLiveEvent(hit));
+  expect(play).toHaveBeenCalledTimes(4);
+});
+
+it('reports activity before filtering without forwarding a hidden call', async () => {
+  const { user } = await open();
+  const poke = vi.fn();
+  const stop = activity.subscribe(poke);
+  const states: boolean[] = [];
+  const release = replay.subscribe(() => states.push(replay.get()));
+  try {
+    await user.click(button('Done'));
+    act(() => feed.onEvent({ ...hit, chain: ['person:alice'], via: 'ui' }));
+    expect(poke).toHaveBeenCalledTimes(1);
+    act(() => feed.onEvent({ ...hit, seq: 2 }));
+    await user.click(document.querySelector('[data-trace-drawer] button') as HTMLButtonElement);
+    await user.click(screen.getByRole('button', { name: /^Replay/ }));
+    expect(replay.get()).toBe(true);
+    await waitFor(() => expect(states.slice(-2)).toEqual([true, false]));
+  } finally {
+    stop();
+    release();
+  }
+});
+
+it('refuses a size ring for a partial or stale vault', async () => {
+  const { user } = await open(true);
+  act(() => feed.onLost());
+  expect(button('Show anonymous size ring')).toBeDisabled();
+  act(() => feed.onOpen());
+  await user.click(button('Show anonymous size ring'));
+  expect(screen.getByText('No size ring available for this selection.')).toBeVisible();
+  expect(screen.queryByRole('dialog', { name: 'Graph display' })).toBeNull();
+});

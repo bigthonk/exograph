@@ -62,7 +62,7 @@ export interface PrivateSource {
 /** Quiet sounds for real activity. The display never makes one unless it was asked to. */
 export interface DisplaySound {
   /** Called from the press that turns sound on, so a browser lets audio start. */
-  start: () => void | Promise<void>;
+  start: (event?: MouseEvent) => void | Promise<void>;
   /** One short sound. Called at most three times a second. */
   play: (kind: DisplayActivity['kind']) => void;
   /** Silence now. The person has turned sound off, paused, or left their graph. */

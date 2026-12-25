@@ -27,6 +27,7 @@ import type { NoteLoc } from '../api/generated';
 import { AtlasCanvas, type AtlasCanvasHandle, type ViewInfo } from './AtlasCanvas';
 import { AtlasFilters, FilterSummary } from './AtlasFilters';
 import { AtlasToolbar } from './AtlasToolbar';
+import { Presentation } from './presentation/Presentation';
 import { AtlasTree } from './AtlasTree';
 import { ZOOM_STEP, type Camera } from './camera';
 import { Mentions, useMentions } from './code/mentions';
@@ -787,7 +788,9 @@ function LiveAtlas({
   // While on, events paint on the map. Until M4's routes are served, Live is hidden.
   const liveServed = liveBackendServed();
   const live = liveServed && loc.live;
-  useLiveFiring(live, api);
+  const [idleMotion, setIdleMotion] = useState(false);
+  const [display, setDisplay] = useState(false);
+  useLiveFiring(live && !display, api);
   const toggleLive = useCallback(() => {
     update({ live: !locRef.current.live });
   }, [update]);
@@ -1463,7 +1466,7 @@ function LiveAtlas({
           : `The notes of ${only} by folder. Choose a group to see its notes and how they connect, or a repository to explore its code.`
       }
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2">
           <button
             ref={vaultButton}
             type="button"
@@ -1492,19 +1495,21 @@ function LiveAtlas({
           >
             Repositories
           </button>
-          {code === null && (
-            <button
-              type="button"
-              disabled={!scene.notes.size}
-              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-full bg-map-ink px-4 text-sm font-medium text-map enabled:hover:bg-map-ink-muted disabled:bg-surface-2 disabled:text-fg-subtle"
-              onClick={() => canvas.current?.previewGrowth?.()}
-            >
-              <span aria-hidden="true">▶</span> Preview growth
-            </button>
-          )}
           {/* It moves the map, so it is out of reach while code covers that. */}
           <div inert={code !== null} className={code !== null ? 'invisible' : ''}>
             <AtlasToolbar
+              presentation={
+                <Presentation
+                  scene={scene}
+                  snapshot={snapshot}
+                  filters={filters}
+                  focusedVault={focusedVault}
+                  idleMotion={idleMotion}
+                  setIdleMotion={setIdleMotion}
+                  display={display}
+                  setDisplay={setDisplay}
+                />
+              }
               zoom={view.zoom}
               filtersOpen={filtersOpen}
               filterCount={filterCount}
@@ -1643,6 +1648,7 @@ function LiveAtlas({
                   />
                 ) : null}
                 <AtlasCanvas
+                  idleMotion={idleMotion && !display && code === null}
                   ref={canvas}
                   scene={scene}
                   selected={selected ? selected.key : null}

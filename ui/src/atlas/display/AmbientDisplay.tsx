@@ -12,6 +12,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import type { GraphExport } from '../../sharing/privacy';
+import { ringFrame } from '../presentation/ring';
 import { Button } from '../../components/Button';
 import { KeyboardContext } from '../../keyboard/context';
 import { isCharacterKey } from '../../keyboard/keys';
@@ -65,6 +67,7 @@ export interface AmbientDisplayProps {
    * `open` for the same viewer is used the next time they ask.
    */
   privateSource?: PrivateSource | null;
+  ring?: GraphExport | null;
   /** Without it there is no sound control. */
   sound?: DisplaySound | null;
 }
@@ -72,6 +75,7 @@ export interface AmbientDisplayProps {
 export function AmbientDisplay({
   onExit,
   privateSource = null,
+  ring = null,
   sound = null,
 }: AmbientDisplayProps) {
   const viewer = privateSource?.viewer;
@@ -89,6 +93,10 @@ export function AmbientDisplay({
   const keyboard = useContext(KeyboardContext);
   const registerOverlay = keyboard?.registerOverlay;
   const characterKeys = keyboard?.characterKeys ?? true;
+
+  useLayoutEffect(() => {
+    engine.setRing(ring && ringFrame(ring));
+  }, [engine, ring]);
 
   // Before the paint, so that a viewer who has changed never sees the last one's graph.
   useLayoutEffect(() => {
@@ -282,7 +290,9 @@ export function AmbientDisplay({
       ) : (
         <>
           <p className="absolute top-4 left-4 rounded-sm bg-bg px-2 py-1 text-sm text-fg-muted tabular-nums">
-            {caption(state)}
+            {ring && !isPrivate
+              ? `${ring.summary} ${ring.warning}${state.paused ? ' · paused' : ''}`
+              : caption(state)}
           </p>
           <div
             ref={bar}
@@ -328,14 +338,14 @@ export function AmbientDisplay({
             {isPrivate && sound ? (
               <Button
                 aria-pressed={state.sound}
-                onClick={() => {
-                  engine.toggleSound();
+                onClick={(event) => {
+                  engine.toggleSound(event.nativeEvent);
                 }}
               >
                 Sound
               </Button>
             ) : null}
-            {isPrivate ? null : (
+            {isPrivate || ring ? null : (
               <Button
                 onClick={() => {
                   setProblem(null);

@@ -3,8 +3,18 @@
 // every keyboard path, and this canvas draws the tree's focus as a ring. The engine
 // (engine.ts) owns the camera and the frame loop; this component only mounts it.
 
-import { useState, useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
+import {
+  useSyncExternalStore,
+  useState,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  type Ref,
+} from 'react';
 
+import { AmbientCanvas, engineView, type AmbientHandle } from './ambient';
+import { activity, replay } from './presentation/stream';
 import { SelectionGraph } from './SelectionGraph';
 import { AtlasEngine, type EngineInputs } from './engine';
 import type { ShelfCell } from './layout';
@@ -12,7 +22,6 @@ import type { ShelfCell } from './layout';
 export type { ViewInfo } from './engine';
 
 export interface AtlasCanvasHandle {
-  previewGrowth?: () => void;
   dismissGraph?: (done: () => void) => boolean;
   fit: () => void;
   zoomBy: (factor: number) => void;
@@ -29,7 +38,16 @@ export interface AtlasCanvasHandle {
   frameFolder: (vault: string, folder: string) => void;
 }
 
-export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<AtlasCanvasHandle> }) {
+export function AtlasCanvas({
+  ref,
+  idleMotion = false,
+  ...inputs
+}: EngineInputs & { ref?: Ref<AtlasCanvasHandle>; idleMotion?: boolean }) {
+  const ambient = useRef<AmbientHandle>(null);
+  const replaying = useSyncExternalStore(replay.subscribe, replay.get);
+  useLayoutEffect(() => {
+    if (idleMotion) return activity.subscribe(() => ambient.current?.activity());
+  }, [idleMotion]);
   const [traceOnly, setTraceOnly] = useState(false);
   const [legend, setLegend] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -66,6 +84,10 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
       ...inputs,
       ...(selected ? { selected: null, treeFocus: null, neighbourhood: null, extraEdges: [] } : {}),
       traceOnly,
+      onCamera: (camera) => {
+        ambient.current?.activity();
+        inputs.onCamera?.(camera);
+      },
       onSelectNote: choose,
     };
     engine.current?.update(latest.current);
@@ -86,10 +108,6 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
   useImperativeHandle(
     ref,
     () => ({
-      previewGrowth: () => {
-        engine.current?.previewGrowth();
-        setLegend(false);
-      },
       dismissGraph: (done) => {
         if (!dismiss.current) return false;
         dismiss.current(done);
@@ -117,6 +135,13 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
         aria-hidden="true"
         data-testid="atlas-canvas"
         className="block cursor-grab touch-none select-none"
+      />
+      <AmbientCanvas
+        {...inputs}
+        ref={ambient}
+        enabled={idleMotion}
+        replaying={replaying}
+        view={() => engineView(engine.current, canvasRef.current)}
       />
       <div
         hidden={!!selected}
@@ -146,15 +171,6 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
         )}
         {legend && (
           <div className="absolute right-0 bottom-10 w-60 rounded-lg border border-map-line bg-map p-4 text-left leading-6 shadow-sm">
-            <button
-              type="button"
-              className="mb-2 rounded-full bg-map-ink px-3 text-map hover:bg-map-ink-muted"
-              onClick={() => {
-                if (engine.current?.previewGrowth()) setLegend(false);
-              }}
-            >
-              Preview growth ↗
-            </button>
             <p>● &nbsp; Note with observations</p>
             <p>○ &nbsp; No observations shown</p>
             <p>◎ &nbsp; Selected or hovered note</p>

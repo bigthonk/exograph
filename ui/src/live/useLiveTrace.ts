@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { activity, connection, replay as traceReplay } from '../atlas/presentation/stream';
 import { isEvidenceLookup } from '../atlas/live/evidence';
 import { publishLiveEvent } from './bus';
 import { publishMemoryChange, WRITE_SETTLE_MS } from './changes';
@@ -210,6 +211,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     const controller = new AbortController();
     let cancelled = false;
     opened.current = false;
+    connection.publish('connecting');
     const source = resolveLiveSource(injected, showOwn);
     source.start(
       {
@@ -220,12 +222,14 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             // write it could not resume over is read by looking again (changes.ts).
             if (lostSince.current) publishMemoryChange('look');
             lostSince.current = false;
+            connection.publish('live');
             setStatus('live');
             setAssertive('');
           }
         },
         onEvent: (event) => {
           if (cancelled) return;
+          activity.publish(undefined);
           const key = `${event.session}-${String(event.seq)}`;
           if (seen.current.has(key)) return;
           seen.current.add(key);
@@ -306,6 +310,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         onLost: (message) => {
           if (cancelled) return;
           lostSince.current = true;
+          connection.publish('lost');
           setStatus('lost');
           setLostMessage(message ?? 'Live connection lost');
           setAssertive(message ?? 'Live connection lost');
@@ -313,6 +318,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         onDenied: (_message, token) => {
           if (cancelled) return;
           setDeniedToken(token ?? null);
+          connection.publish('denied');
           setStatus('denied');
           setAssertive('Live connection lost');
         },
@@ -322,6 +328,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     return () => {
       cancelled = true;
       controller.abort();
+      connection.publish('connecting');
     };
   }, [injected, generation, showOwn, follow]);
 
@@ -390,6 +397,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       replayTimer.current = null;
     }
     replayingRef.current = false;
+    traceReplay.publish(false);
     setReplaying(false);
     setReplayed(null);
   }, []);
@@ -399,6 +407,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     const steps = visibleOf(events, showOwn, session, viewerRef.current);
     if (steps.length === 0) return;
     replayingRef.current = true;
+    traceReplay.publish(true);
     setReplaying(true);
     setReplayed([]);
     let i = 0;
@@ -406,6 +415,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       const step = steps[i];
       if (!step) {
         replayingRef.current = false;
+        traceReplay.publish(false);
         setReplaying(false);
         setReplayed(null);
         replayTimer.current = null;

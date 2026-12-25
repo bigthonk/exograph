@@ -1,0 +1,167 @@
+// Run from ui/ with EXOGRAPH_BIN set to the portable UI build. Only invented notes.
+import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { chromium, expect } from '@playwright/test';
+import {
+  makeFixtureRoot,
+  removeRoot,
+  startUi,
+  StdioAgent,
+  answered,
+} from '../../../e2e/support/exograph.ts';
+
+const seconds = Number(process.argv[2] ?? 10);
+assert(Number.isFinite(seconds) && seconds >= 5);
+const root = makeFixtureRoot('presentation');
+let browser, server, agent;
+try {
+  server = await startUi(root, 'person:alice');
+  agent = await StdioAgent.start(root, 'agent:alice-assistant', 'person:alice');
+  browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  let streams = 0;
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/events') streams++;
+  });
+  await page.addInitScript(() => {
+    window.voices = 0;
+    window.contexts = [];
+    window.AudioContext = class extends AudioContext {
+      constructor(...args) {
+        super(...args);
+        window.contexts.push(this);
+      }
+      createOscillator() {
+        window.voices++;
+        return super.createOscillator();
+      }
+    };
+    // Simulate a browser refusing fullscreen.
+    Element.prototype.requestFullscreen = () => Promise.reject(new Error());
+  });
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const settings = button('Display and sound');
+  const open = async () => {
+    await settings.click();
+    await button('Open display').click();
+  };
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  async function metric(name) {
+    const { metrics } = await cdp.send('Performance.getMetrics');
+    return metrics.find((entry) => entry.name === name).value;
+  }
+  async function measure(label) {
+    const from = await metric('TaskDuration');
+    await sleep(seconds * 1000);
+    const cpu = (100 * ((await metric('TaskDuration')) - from)) / seconds;
+    console.log(label, cpu.toFixed(2) + '% renderer main thread over ' + seconds + ' s');
+  }
+  const search = async () => {
+    const result = await agent.call('search', { query: 'platformword', scope: ['notes'] });
+    assert(answered(result));
+  };
+  await page.goto(server.link('/atlas?vault=team%2Fplatform'));
+  await page.waitForFunction(
+    () => Number(document.querySelector('[data-atlas-held]')?.dataset.atlasHeld) >= 1200,
+  );
+  await expect(settings).toBeVisible();
+  // Islands at the fit zoom can have no individual discs to animate.
+  await page.getByRole('treeitem', { name: /^team\/platform,/ }).click();
+  await sleep(500);
+  for (let i = 0; i < 9; i++) {
+    await button('Zoom in').click();
+    await sleep(350);
+  }
+  await settings.focus();
+  await page.keyboard.press('Enter');
+  await page.getByLabel('Idle motion').check();
+  await button('Done').click();
+  await page.mouse.move(1, 1);
+  const idle = page.getByTestId('atlas-ambient');
+  await expect(idle).toBeAttached();
+  await sleep(5000);
+  await expect.poll(() => idle.evaluate((c) => c.width), { timeout: 6000 }).toBeGreaterThan(300);
+  await measure('Idle motion');
+  await open();
+  await expect(idle).toHaveCount(0);
+  await page.keyboard.press('f');
+  await expect(page.getByText(/browser refused full screen/)).toBeVisible();
+  const file = page.waitForEvent('download');
+  await button('Save illustration as wallpaper').click();
+  assert.equal((await file).suggestedFilename(), 'exograph-wallpaper.png');
+  await button('Show my graph').click();
+  await expect(page.getByText(/^Your graph · [\d,]+ notes/)).toBeVisible();
+  await search();
+  await sleep(1200);
+  assert.equal(await page.evaluate(() => window.contexts.length), 0);
+  await button('Sound').focus();
+  await page.keyboard.press('Enter');
+  await expect(button('Sound')).toHaveAttribute('aria-pressed', 'true');
+  await search();
+  await page.waitForFunction(() => window.voices > 0);
+  await sleep(300);
+  assert.equal(await page.evaluate(() => window.voices), 1);
+  await sleep(2000);
+  await measure('Private display at rest');
+  await page.keyboard.press('c');
+  await expect(button('Uncover')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(button('Uncover')).toBeVisible();
+  await button('Uncover').click();
+  await expect(page.getByText('Illustration, not your graph')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings).toBeFocused();
+  await page.waitForFunction(() => window.contexts.every((ctx) => ctx.state === 'closed'));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await settings.click();
+  await button('Show anonymous size ring').click();
+  await expect(page.getByText(/200\+ selected notes/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await open();
+  await measure('Reduced motion');
+  await button('Show my graph').press('Enter');
+  // A headless tab remains visible. Send the same visibility changes as a browser.
+  const hide = (hidden) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: value ? 'hidden' : 'visible',
+      });
+      Object.defineProperty(document, 'hidden', { configurable: true, value });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+  await hide(true);
+  await measure('Simulated hidden tab');
+  await hide(false);
+  await expect(page.getByText('Illustration, not your graph')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await settings.click();
+  await page.getByLabel('Idle motion').uncheck();
+  await button('Done').click();
+  const listeners = async () => {
+    await sleep(500);
+    await cdp.send('HeapProfiler.collectGarbage');
+    return metric('JSEventListeners');
+  };
+  const before = await listeners();
+  for (let i = 0; i < 15; i++) {
+    await open();
+    await button('Show my graph').click();
+    await button('Close').click();
+  }
+  const after = await listeners();
+  console.log('Listeners before/after 15 cycles', before, after);
+  assert(after <= before);
+  assert.equal(streams, 1);
+  assert.deepEqual(errors, []);
+  await expect(idle).toHaveCount(0);
+  await measure('After exit');
+} finally {
+  await browser?.close();
+  await agent?.stop();
+  await server?.stop();
+  removeRoot(root);
+}
