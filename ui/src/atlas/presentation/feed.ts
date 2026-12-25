@@ -15,6 +15,10 @@ import { LATE_MS } from '../liveOverlay/story';
 import { passes } from '../model';
 import type { MapView } from './ring';
 
+// The live delivery budget (DESIGN 8.6). Two samples taken while catching
+// up must agree this closely before we trust their clock offset.
+const DELIVERY_MS = 500;
+
 // Never open a second stream. The frame has already applied viewer and trace filters.
 function follow(send: (event: LiveEvent) => void) {
   let quickest = Infinity;
@@ -33,14 +37,20 @@ function follow(send: (event: LiveEvent) => void) {
     const now = Date.now();
     const lag = now - Date.parse(event.t);
     if (!Number.isFinite(lag)) return;
+    // A baseline learned after a loss may itself have come from a stalled
+    // backlog. A much faster burst invalidates that estimate.
+    if (sample && quickest - lag > LATE_MS) learning = true;
     quickest = Math.min(quickest, lag);
-    if (lag - quickest > LATE_MS) return;
+    if (lag - quickest > LATE_MS) {
+      if (learning) sample = null;
+      return;
+    }
 
     // Without a pre-loss sample, every call in an oldest-first backlog can
-    // look quicker than the last. Wait for the lag to hold within the live
-    // tolerance for one window. Never play the calls used to catch up.
+    // look quicker than the last. Wait for consistent lag over a full
+    // window. Never play the calls used to catch up.
     if (learning) {
-      if (!sample || sample.lag - lag > LATE_MS) sample = { at: now, lag };
+      if (!sample || Math.abs(sample.lag - lag) > DELIVERY_MS) sample = { at: now, lag };
       if (now - sample.at < LATE_MS) return;
       learning = false;
     }

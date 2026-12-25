@@ -2,8 +2,8 @@
 // doing anything. The map's canvas, camera, hit tests and listeners are left alone.
 //
 // It is in one of three states, and holds at most one timer or one frame at a time:
-//   off      nothing scheduled: hidden tab, reduced motion, printing, a selection, a date
-//            in the past, a pressed pointer, or nothing on the map that could breathe
+//   off      nothing scheduled: hidden tab, reduced motion, printing, a selection, a live
+//            trail, a date in the past, a pressed pointer, or nothing that could breathe
 //   waiting  one timer, for the moment the person has been still for IDLE_MS
 //   on       a frame, then a timer for the next one, in turn
 // Any activity takes the picture off the canvas inside the event that brought it.

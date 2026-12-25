@@ -81,6 +81,42 @@ it('learns the clock silently after a loss with no previous live call', () => {
   }
 });
 
+it('keeps learning across a stall between two bursts of missed calls', () => {
+  publishLiveState({ status: 'live' });
+  const play = vi.fn();
+  const { unmount } = renderHook(() => useFeed(inputs, session, play));
+  const start = Date.now();
+  const wall = vi.spyOn(Date, 'now').mockReturnValue(start);
+  const call = (lag: number) =>
+    publishLiveEvent({ ...hit, t: new Date(Date.now() - lag).toISOString() });
+  try {
+    publishLiveState({ status: 'lost' });
+    publishLiveState({ status: 'live' });
+    call(306_000);
+    call(303_000);
+    call(300_000);
+    // Nine seconds pass, but the next call was only three seconds later.
+    wall.mockReturnValue(start + 9000);
+    call(306_000);
+    call(303_000);
+    expect(play).not.toHaveBeenCalled();
+    // Even if the next two samples look live, another jump invalidates them.
+    wall.mockReturnValue(start + 18_000);
+    call(303_000);
+    expect(play).toHaveBeenCalledOnce();
+    call(200_000);
+    call(120_000);
+    expect(play).toHaveBeenCalledOnce();
+    wall.mockReturnValue(start + 27_000);
+    call(120_000);
+    expect(play).toHaveBeenCalledTimes(2);
+  } finally {
+    wall.mockRestore();
+    unmount();
+    resetLiveState();
+  }
+});
+
 it('runs eight hours of filtered calls with reduced motion and forgets the private source on denial', () => {
   const scene = ambientScene(['org', 'team/hidden'], 1200);
   const notes = [...scene.notes.values()].filter((placed) => placed.note.vault === 'org');
