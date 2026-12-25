@@ -191,6 +191,25 @@ class Checker(unittest.TestCase):
         self.assertEqual(of(refusal("person/bob")), {"wording"})
         self.assertEqual(of(never), set())
 
+    def test_refusals_that_are_alike_may_still_say_too_much(self):
+        for extra in ({"message": 'no vault "%s"; there are org, person/zed'},
+                      {"message": 'no vault "%s"', "vaults": ["person/zed"]}):
+            def alike(vault):
+                return checker.Refusal(404, {"error": {
+                    "code": "not_found", **extra, "message": extra["message"] % vault}})
+
+            for vault in ("person/bob", fixtures.NEVER):
+                self.assertEqual(kinds(checker.check_listing(
+                    fixtures.MIXED, "alice", vault, alike(vault), alike(fixtures.NEVER))), {"wording"})
+
+    def test_the_search_controls_work_whatever_the_page_sizes(self):
+        one = search(PAGED, "alice", 199)
+        one[0:1] = [{**one[0], "hits": one[0]["hits"][:1]}, {**one[0], "hits": one[0]["hits"][1:]}]
+        for _, pages, wanted in checker.search_controls(PAGED, "alice", one, "person/bob"):
+            self.assertEqual(kinds(checker.check_search(PAGED, "alice", pages)), wanted)
+        one[0] = {**one[0], "vaults": one[0]["vaults"] + ["org"]}
+        self.assertEqual(kinds(checker.check_search(PAGED, "alice", one)), {"repeated"})
+
     def test_a_listing_in_another_vaults_name_is_still_read(self):
         root = fixtures.MIXED
         got = checker.check_listing(root, "alice", "org", listing(root, "bob", "person/bob"))
@@ -270,6 +289,13 @@ class Runner(unittest.TestCase):
             clause, _ = self.report(root, fault)
             self.assertEqual({c for c, line in clause.items() if "Not shown" in line},
                              {c.id for c in shown if operation in c.shown_by})
+
+    def test_a_given_file_is_not_called_a_cargo_build(self):
+        asked = {r.name: run.judge(r, self.answers(r)) for r in fixtures.ROOTS}
+        self.assertIn("which Cargo built", run.report({}, asked, [], [])[0])
+        text, _ = run.report({}, asked, [], [], built=False)
+        self.assertNotIn("which Cargo built", text)
+        self.assertIn("Nothing below says what built it", text)
 
     def test_the_report_counts_what_was_given(self):
         self.assertIn("| 98 (98) | 52 | 98 (98) |", self.report(fixtures.MIXED, lambda a: None)[1])

@@ -81,6 +81,8 @@ class Clause:
     proved: str  # of the native Gate::notes
     shown_by: tuple  # of OPERATIONS, of the Cargo binary. Empty: nothing public shows it
     gap: str
+    # Whether an empty listing is an example of it. Of the other clauses it is a trivial one.
+    empty: bool = False
 
     @property
     def operation(self):
@@ -99,15 +101,16 @@ CLAUSES = (
            "`search` names no vault, so it shows only a row of a vault that is not the "
            "caller's, and not whether this clause or the next let it out"),
     Clause("unnamed: `Visible g v`",
-           "The read list admits the vault asked for",
+           "If a row is returned, the read list admits the vault asked for. An empty result says "
+           "nothing of the vault",
            ("listing", "search"),
            "Only `search` can show it, and it adds matching and ranking of its own. "
            "`GET /api/graph` refuses the vault's name with `404` before it asks the gate. In "
-           "the Cargo code the gate decides when it gives the handle, not again in `notes`"),
+           "`rattle/rust` the gate decides when it gives the handle, not again in `notes`"),
     Clause("`complete`: which rows",
            "For an admitted vault, the result is exactly the rows of that vault, each once",
            ("listing", "overview", "search"),
-           "The route splits, groups and pages the list. No clause covers that code"),
+           "The route splits, groups and pages the list. No clause covers that code", empty=True),
     Clause("`complete`: their order",
            "The rows are in table order", ("listing",),
            "Seen among the sources, inside a folder of a page, and from page to page. Not "

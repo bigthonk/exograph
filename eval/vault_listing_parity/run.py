@@ -327,8 +327,8 @@ def shown(clause, problems, seen):
             wrong.setdefault(operation, set()).add(kind)
     if wrong:
         return "**Not shown.** " + "; ".join(f"{o}: {words(kinds)}" for o, kinds in sorted(wrong.items()))
-    counts = {"listing": f"{seen['notes']} notes in {seen['listings'] - seen['empty']} listings, "
-                         f"and {seen['empty']} empty listings",
+    counts = {"listing": f"{seen['notes']} notes in {seen['listings'] - seen['empty']} listings"
+                         + f", and {seen['empty']} empty listings" * clause.empty,
               "overview": f"{seen['overviews']} overviews",
               "search": f"{seen['hits']} hits in {seen['searches']} searches"}
     return "Held for " + "; ".join(counts[o] for o in clause.shown_by)
@@ -338,7 +338,7 @@ def words(kinds):
     return ", ".join(sorted(kinds)) or "nothing"
 
 
-def report(record, asked, planted, faults):
+def report(record, asked, planted, faults, built=True):
     seen = sum((s for s, _ in asked.values()), Counter())
     problems = [p for _, found in asked.values() for p in found]
     missed = [what for _, what, wanted, got in planted if got != wanted]
@@ -347,14 +347,17 @@ def report(record, asked, planted, faults):
     parts = [
         "# Vault listing: proved, seen and not shown",
         "Written by `run.py`. [README.md](README.md) says how to read it.",
-        "**No proof covers the Cargo binary.** \"Proved\" is about the native `Gate::notes`. "
-        "\"Seen\" is what one Cargo binary answered on three synthetic roots.",
+        ("**No proof covers this binary, which Cargo built.** " if built else
+         "**This file was given, not built here. Nothing below says what built it, or whether a "
+         "proof covers it.** ")
+        + "\"Proved\" is about the native `Gate::notes`. \"Seen\" is what this one binary answered on "
+          "three synthetic roots.",
         "## The binary", table(["", ""], record.items()),
         "## The proof", proof_record()
         + " The run found every text that `clauses.py` quotes: the contract, the definitions it "
           "names and the names of its proofs. It read no proof body and ran no proof.",
         "## Clause by clause",
-        table(["Clause of `Gate::notes`", "Proved (native)", "Public operation (Cargo)",
+        table(["Clause of `Gate::notes`", "Proved (native)", "Public operation",
                "Seen (finite examples)", "Gap"],
               [(c.id, c.proved, c.operation, shown(c, problems, seen), c.gap)
                for c in clauses.CLAUSES]),
@@ -402,7 +405,7 @@ def report(record, asked, planted, faults):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--binary", type=Path,
-                        help="judge this file instead of building one; its revision stays unknown")
+                        help="judge this file instead of building one; what built it stays unknown")
     parser.add_argument("--faults", action="store_true",
                         help="also build and judge five copies of the sources, four of them faulty")
     args = parser.parse_args()
@@ -413,7 +416,7 @@ def main():
         return 1
     if args.binary:
         binary = str(args.binary.resolve(strict=True))
-        made = {"Source revision": "**unknown**: the file was given with `--binary`"}
+        made = {"Source revision": "**unknown**, as is what built it: the file was given with `--binary`"}
     else:
         binary, made = build()
     digest = hashlib.sha256(Path(binary).read_bytes()).hexdigest()
@@ -431,7 +434,8 @@ def main():
                   '"limit": 200[, "cursor": C]}' % fixtures.PHRASE))}
     # An answer that is wrong already cannot carry a planted fault.
     planted = [] if asked["paged"][1] else run_controls(paged)
-    text, passed = report(record, asked, planted, run_faults() if args.faults else [])
+    text, passed = report(record, asked, planted, run_faults() if args.faults else [],
+                          built=not args.binary)
     print(text, end="")
     print("PASS" if passed else "FAIL", file=sys.stderr)
     return 0 if passed else 1

@@ -63,7 +63,8 @@ python3 eval/vault_listing_parity/run.py --binary FILE    # judge a file as it i
 
 The report goes to standard output, `PASS` or `FAIL` to standard error. A failure exits 1,
 and so does an error of the run itself, with Python's message in place of `FAIL`. With
-`--binary` the source revision is reported as unknown, since `--version` does not tell it.
+`--binary` the report says that the source revision, and what built the file, are unknown:
+`--version` does not tell them.
 The build leaves out `RUSTC`, `RUSTFLAGS`, `CARGO_PROFILE_*` and their like, so that the
 recorded command and compiler are the ones used.
 To record a run, commit the sources first and save the output of `--faults` as `report.md`.

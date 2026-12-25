@@ -22,7 +22,8 @@ KINDS = {
     "order": "notes are not in path order",
     "served": "a vault the caller may not read is answered or named",
     "refused": "a vault the caller may read is refused",
-    "wording": "a refusal differs from that of a vault that never existed",
+    "wording": "a refusal differs from that of a vault that never existed, or names another "
+               "vault the caller may not read",
     "count": "a count in the answer differs from the notes it lists",
     "shape": "an answer is cut, over a page's limits, or not of the documented shape",
 }
@@ -202,7 +203,7 @@ def check_listing(root, caller, name, answer, never=None):
         if expected is not None:
             return [("refused", f"{caller} may read {name}: {answer.body}")] + [
                 ("missing", f"{name}/{n.path}") for n in expected]
-        return check_refusal(name, answer, never)
+        return check_refusal(root, caller, name, answer, never)
     sources, derived, problems = parse(name, answer)
     if expected is None:
         problems.append(("served", f"{caller} may not read {name}"))
@@ -226,11 +227,17 @@ def check_listing(root, caller, name, answer, never=None):
     return problems + check_order(sources, derived)
 
 
-def check_refusal(name, answer, never):
-    """Contract 7.3: exactly as a vault that does not exist, but for the name."""
-    if (answer.status, set(answer.body), answer.body.get("error", {}).get("code")) != (
-            404, {"error"}, "not_found"):
+def check_refusal(root, caller, name, answer, never):
+    """Contract 7.3: exactly as a vault that does not exist, but for the name. Two refusals
+    can be alike and both say too much, so each is also read by itself."""
+    error = answer.body.get("error", {})
+    if (answer.status, set(answer.body), set(error) - {"code", "message"}, error.get("code")) != (
+            404, {"error"}, set(), "not_found"):
         return [("wording", f"{name}: {answer.status} {answer.body}")]
+    private = [v.id for v in root.vaults if caller not in v.readers and v.id != name]
+    named = [v for v in private if v in str(error.get("message"))]
+    if named:
+        return [("wording", f"{name}: the refusal names {', '.join(named)}")]
     # When that vault is answered, its own listing is the problem, not this refusal.
     if isinstance(never, Refusal):
         want = json.loads(json.dumps(never.body).replace(fixtures.NEVER, name))
@@ -285,6 +292,8 @@ def check_search(root, caller, pages):
                      for v in page["vaults"] if v not in readable]
         problems += [("refused", f"the search for {caller} leaves out {v}")
                      for v in readable if v not in page["vaults"]]
+        if len(page["vaults"]) != len(set(page["vaults"])):
+            problems.append(("repeated", f"page {number} names a searched vault twice"))
         for hit in page["hits"]:
             loc = hit["loc"]
             note = root.by_place.get((loc["vault"], loc["note"], loc["checksum"]))
@@ -376,7 +385,8 @@ def search_controls(root, caller, pages, refused):
 
     return [
         ("nothing changed", pages, set()),
-        ("an allowed hit dropped", [{**first, "hits": first["hits"][1:]}, *rest], {"missing"}),
+        ("an allowed hit dropped",
+         ([{**first, "hits": first["hits"][1:]}] if len(first["hits"]) > 1 else []) + rest, {"missing"}),
         ("the last page dropped",
          [*pages[:-2], {"hits": pages[-2]["hits"], "vaults": vaults, "more": False}], {"missing"}),
         ("a hit in a private vault added", adding(leak), {"hidden"}),
