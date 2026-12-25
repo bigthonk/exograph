@@ -125,13 +125,12 @@ fn walk(node: &Value, value: &mut Value, see: See) {
     } else if let [arg] = items(node, "run")
         && matches!(arg.as_str(), Some("--version" | "-V"))
     {
-        // Its first line, which is a list's first when the output ends in a line feed.
-        let first = match value.get_mut("stdout") {
-            Some(Value::Array(lines)) => lines.first_mut(),
-            line => line,
-        };
-        if let Some(line) = first {
-            visit(line, "exograph ", Field::Version, see);
+        // One line, and a list of lines when it ends in a line feed.
+        let mut print = |line: &mut Value| visit(line, "exograph ", Field::Version, see);
+        match value.get_mut("stdout") {
+            Some(Value::Array(lines)) => lines.iter_mut().for_each(print),
+            Some(line) => print(line),
+            None => {}
         }
     } else if node.get("git").is_none() {
         shown(value, see);
@@ -149,7 +148,7 @@ fn shown(value: &mut Value, see: See) {
                     answer(body, see);
                 }
             }
-            for key in ["opened", "body"] {
+            for key in ["opened", "body", "line"] {
                 if let Some(lines) = map.get_mut(key) {
                     shown(lines, see);
                 }
@@ -237,7 +236,7 @@ fn files(tree: &mut Value, see: See) {
             if made {
                 for line in lines {
                     visit(line, &format!("harness: {UI}"), Field::Version, see);
-                    visit(line, "id: ", Field::Author, see);
+                    record_id(line, see);
                 }
                 if let Some((id, after)) = record.split_once(".md")
                     && let Some(id) = see(Field::Author, id)
@@ -246,7 +245,8 @@ fn files(tree: &mut Value, see: See) {
                     renamed = true;
                 }
             }
-        } else if name.contains(".exograph/writes/") {
+        } else if name.contains(".exograph/writes/") && name.contains("/{session") {
+            // The log of a session of this run.
             for line in lines {
                 let changed = line.as_str().and_then(|text| {
                     within(text, |write| {
@@ -266,6 +266,17 @@ fn files(tree: &mut Value, see: See) {
     *map = exo_json::Map::from_entries(entries);
     if renamed {
         map.sort_keys();
+    }
+}
+
+/// The id in an author's record, which is YAML: one that reads as a number, such as
+/// `11689252` or `1234e567`, is in quotes.
+fn record_id(line: &mut Value, see: See) {
+    if let Some(id) = line.as_str().and_then(|line| line.strip_prefix("id: "))
+        && let Some(id) = see(Field::Author, id.trim_matches('"'))
+    {
+        let quote = if id.parse::<f64>().is_ok() { "\"" } else { "" };
+        *line = Value::from(format!("id: {quote}{id}{quote}"));
     }
 }
 
@@ -303,16 +314,14 @@ fn each(value: &mut Value, key: &str, one: &mut dyn FnMut(&mut Value)) {
     list.into_iter().flatten().for_each(one);
 }
 
-/// The JSON in `text` after `edit`, when that changed it. Text that the program would
-/// not write so is no JSON of its own, and stays.
+/// The JSON in `text` after `edit`, when that changed it. It is shown any JSON, and text
+/// that the program would not write so stays.
 fn within(text: &str, edit: impl FnOnce(&mut Value)) -> Option<String> {
     let mut value = exo_json::parse(text).ok()?;
-    if exo_json::to_string(&value) != text {
-        return None;
-    }
+    let whole = exo_json::to_string(&value) == text;
     edit(&mut value);
     let new = exo_json::to_string(&value);
-    (new != text).then_some(new)
+    (whole && new != text).then_some(new)
 }
 
 /// The id of the web UI's `author` at `version`, from the fields of its record (contract
@@ -560,7 +569,7 @@ mod tests {
                 format!("{other},{record}")
             };
             format!(
-                r#"{{{records},".exograph/writes/{{month}}/{{session1}}.jsonl":[{},""],"a.md":["- [fact] x (by:alex@{id} {{today}})",""],"plain.txt":["{OLD}","- [fact] x (by:alex@{OLD} {{today}})"],"prose.md":["See @{OLD} and authors/{OLD}.md","id: {OLD}","- [example] literal (by:alex@{OLD} in documentation","- [fact] old (by:alex@{OLD} 2026-01-10)",""]}}"#,
+                r#"{{{records},".exograph/writes/{{month}}/{{session1}}.jsonl":[{},""],"a.md":["- [fact] x (by:alex@{id} {{today}})",""],"b/.exograph/writes/2026-01/d4d4d4d4d4d4.jsonl":["{{\"author\":\"{OLD}\",\"lines\":[]}}",""],"plain.txt":["{OLD}","- [fact] x (by:alex@{OLD} {{today}})"],"prose.md":["See @{OLD} and authors/{OLD}.md","id: {OLD}","- [example] literal (by:alex@{OLD} in documentation","- [fact] old (by:alex@{OLD} 2026-01-10)",""]}}"#,
                 Value::from(log)
             )
         };
@@ -643,17 +652,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_id_that_reads_as_a_number_is_in_quotes_in_the_record() {
+        for (id, written) in [
+            ("11689252", "id: \"11689252\""),
+            ("1234e567", "id: \"1234e567\""),
+            ("1234f567", "id: 1234f567"),
+        ] {
+            let mut line = Value::from(format!("id: {OLD}"));
+            record_id(&mut line, &mut |_, said| (said == OLD).then(|| id.into()));
+            assert_eq!(line.as_str(), Some(written));
+            record_id(&mut line, &mut |_, said| (said == id).then(|| OLD.into()));
+            assert_eq!(line, Value::from(format!("id: {OLD}")));
+        }
+        // As the web UI's author in ui-tools.json has it at 0.2.0.
+        let tree = shown(&load("ui-tools.json"), "0.2.0").pop().unwrap().1;
+        let record = &tree["person/alice/.exograph/authors/11689252.md (private)"];
+        assert_eq!(record.at(2), Some(&Value::from("id: \"11689252\"")));
+    }
+
     /// `mark` asks this before it writes anything down.
     #[test]
     fn a_version_is_seen_however_it_is_printed() {
         let node = json(r#"{"run":["--version"]}"#);
         for stdout in [
+            r#"["a warning","exograph 0.2.1",""]"#,
             r#""exograph 0.2.1""#,
             r#"["exograph 0.2.1",""]"#,
             r#"["exograph 0.2.1","x",""]"#,
         ] {
             let shown = json(&format!(r#"{{"exit":0,"stdout":{stdout}}}"#));
             assert_eq!(said(&node, &shown), ["0.2.1"], "{stdout}");
+        }
+        // JSON with a space, and an envelope whose two copies of the answer differ.
+        let node = json(r#"{"call":"status","args":{}}"#);
+        let opened = r#"{"id":1, "result":{"serverInfo":{"version":"0.2.1"}}}"#;
+        let copies = r#"{"result":{"content":[{"text":"{\"server\":{\"version\":\"0.2.1\"}}"}],"structuredContent":{"server":{"version":"0.2.0"}}}}"#;
+        for (key, line, versions) in [
+            ("opened", opened, vec!["0.2.1"]),
+            ("line", copies, vec!["0.2.0", "0.2.1"]),
+        ] {
+            let shown = json(&format!(r#"{{"{key}":{}}}"#, Value::from(line)));
+            assert_eq!(said(&node, &shown), versions, "{key}");
         }
     }
 

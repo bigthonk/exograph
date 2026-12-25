@@ -26,7 +26,7 @@
 mod generate;
 
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use exo_compat::version::{BUILT, Change, said};
 use exo_compat::{Program, compare, describe, fixtures, load, manifest, marks, places, play};
@@ -148,6 +148,14 @@ fn record(binary: &Path, mut fixtures: Vec<(String, Value)>) {
 }
 
 fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
+    // A mark would make another version the expected one.
+    let output = Command::new(binary).arg("--version").output();
+    let says = output.expect("run it with --version").stdout;
+    assert_eq!(
+        String::from_utf8_lossy(&says),
+        format!("exograph {BUILT}\n"),
+        "it is not of this checkout"
+    );
     assert!(
         load("differences.json")["differences"].get(why).is_some(),
         "differences.json has no {why:?}"
