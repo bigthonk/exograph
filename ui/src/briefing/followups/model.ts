@@ -1,0 +1,199 @@
+import type { ObsLine } from '../../api/generated';
+import { parseLine } from '../../provenance';
+import type { Item } from '../digest';
+import type { Loaded } from '../load';
+import { inScope } from '../scope';
+import { daysOf, isDay } from '../time';
+
+export type Reference = Pick<Item, 'vault' | 'note' | 'line'>;
+
+/** Supplied relationships, scoped to one original. Never guess intent from age or wording. */
+export interface Unfinished {
+  original: Reference;
+  kind: 'question' | 'paused-proposal' | 'unfinished-decision';
+  answers: readonly {
+    ref: Reference;
+    /** Equal for the same answer. Different values mean mutually exclusive alternatives. */
+    position: string;
+    /** Only when this observation explicitly records a resolution of this work. */
+    resolves?: true;
+  }[];
+}
+
+export interface FollowupInput {
+  /** A fresh reading with this viewer's access, including all available replacements. */
+  project: Pick<Loaded, 'scope' | 'notes' | 'gaps'>;
+  asOf: string;
+  work: readonly Unfinished[];
+}
+
+interface Passage extends Reference {
+  words: string;
+  written: string;
+  from: string | undefined;
+  provenance: ObsLine['provenance'];
+}
+
+export interface Evidence extends Passage {
+  daysLater: number;
+  role: 'candidate' | 'resolution' | 'withdrawn' | 'unchecked';
+  caution?: string;
+}
+
+export interface Followup {
+  original: Passage;
+  kind: Unfinished['kind'];
+  asOf: string;
+  status: 'open' | 'candidate' | 'resolution' | 'conflict';
+  evidence: Evidence[];
+}
+
+export const refKey = ({ vault, note, line }: Reference) => JSON.stringify([vault, note, line]);
+
+interface Entry {
+  line: ObsLine;
+  raw: string;
+}
+
+// Gate all three clocks before pairing. In particular a backdated answer was not known
+// until its stamp. A month or year alone can't give the gap between the two writings.
+function timing(line: ObsLine, day: string) {
+  const written = line.written === undefined ? undefined : daysOf(line.written);
+  const observed = line.date === undefined ? undefined : daysOf(line.date);
+  if (
+    (written && written.first > day) ||
+    (observed && observed.first > day) ||
+    (line.valid && line.valid.from > day)
+  ) {
+    return 'future';
+  }
+  if (
+    line.cut ||
+    line.loc.cut ||
+    line.valid?.cut ||
+    !written ||
+    written.first !== written.last ||
+    (line.date !== undefined && (!observed || observed.last > day)) ||
+    (line.valid && !isDay(line.valid.from))
+  ) {
+    return 'unknown';
+  }
+  return 'visible';
+}
+
+function passage(ref: Reference, entry: Entry): Passage {
+  const { line, raw } = entry;
+  // Project only these fields. A digest item may also carry current links and private text.
+  return {
+    vault: ref.vault,
+    note: ref.note,
+    line: ref.line,
+    words: parseLine(raw).body,
+    written: line.written ?? '',
+    from: line.valid?.from,
+    provenance: line.provenance,
+  };
+}
+
+// Ignore trivial rewordings of the prompt without erasing a sign, decimal or other
+// punctuation that might distinguish two answers.
+const wording = (text: string) => text.toLowerCase().replace(/[.?!\s]+$/u, '');
+
+function caution(line: ObsLine): string | undefined {
+  if (line.sources.some((s) => !s.resolved || s.cut)) return 'A citation is unavailable.';
+  if (line.anchors.some((a) => a.drift !== 'none' || a.cut)) return 'Check the cited code.';
+  if (!line.sources.length && !line.anchors.length) return 'No citation to check.';
+  if (line.provenance !== 'stated') return 'This is not a stated answer.';
+  return undefined;
+}
+
+/** Review suggestions only. No state, writes, or choice of a winner by recency. */
+export function buildFollowups({ project, asOf, work }: FollowupInput): Followup[] {
+  if (!isDay(asOf)) return [];
+  const entries = new Map<string, Entry>();
+  for (const note of project.notes) {
+    if (!inScope(project.scope, note.vault, note.path)) continue;
+    for (const line of note.lines) {
+      const loc = line.loc;
+      if (loc.vault !== note.vault || loc.note !== note.path || !loc.line_id || !loc.lines) {
+        continue;
+      }
+      const raw = note.text.get(loc.lines[0]);
+      if (!raw) continue;
+      const key = refKey({ vault: note.vault, note: note.path, line: loc.line_id });
+      entries.set(key, { line, raw });
+    }
+  }
+
+  function standing({ line, raw }: Entry) {
+    const by = line.superseded_by ?? [];
+    // valid.to can be derived from a *later writing*, even one backdated into
+    // this view. Only an explicit end on the original is independent of that writing.
+    if (line.valid?.to && line.valid.to <= asOf && (!by.length || parseLine(raw).effective?.to)) {
+      return 'withdrawn';
+    }
+    let unknown = false;
+    for (const loc of by) {
+      const replacement =
+        loc.line_id && entries.get(refKey({ vault: loc.vault, note: loc.note, line: loc.line_id }));
+      if (!replacement || loc.cut || replacement.line.loc.checksum !== loc.checksum) {
+        unknown = true;
+        continue;
+      }
+      const when = timing(replacement.line, asOf);
+      if (when === 'visible') return 'withdrawn';
+      if (when === 'unknown') unknown = true;
+    }
+    return unknown ? 'unchecked' : 'current';
+  }
+
+  const followups: Followup[] = [];
+  for (const item of work) {
+    const source = entries.get(refKey(item.original));
+    if (!source || timing(source.line, asOf) !== 'visible') continue;
+    const original = passage(item.original, source);
+    if (!original.words) continue;
+    const evidence: Evidence[] = [];
+    const positions = new Set<string>();
+    const seen = new Set<string>();
+    for (const { ref, position, resolves } of item.answers) {
+      const key = refKey(ref);
+      const entry = entries.get(key);
+      if (!entry || seen.has(key) || timing(entry.line, asOf) !== 'visible') continue;
+      seen.add(key);
+      const answer = passage(ref, entry);
+      if (
+        !answer.words ||
+        answer.written <= original.written ||
+        entry.line.category === 'question' ||
+        wording(answer.words) === wording(original.words)
+      ) {
+        continue;
+      }
+      const state = standing(entry);
+      const warning = caution(entry.line);
+      if (state === 'current') positions.add(position);
+      evidence.push({
+        ...answer,
+        daysLater: (Date.parse(answer.written) - Date.parse(original.written)) / 86400000,
+        role: state !== 'current' ? state : resolves && !warning ? 'resolution' : 'candidate',
+        ...(warning ? { caution: warning } : {}),
+      });
+    }
+    // Keep the original for comparison with later answers, even if one replaced
+    // it. Never present an expired or replaced prompt as still open.
+    if (!positions.size && standing(source) !== 'current') continue;
+    let status: Followup['status'] = 'open';
+    if (positions.size > 1) status = 'conflict';
+    else if (evidence.some((e) => e.role === 'resolution')) status = 'resolution';
+    else if (positions.size) status = 'candidate';
+    followups.push({
+      original,
+      kind: item.kind,
+      asOf,
+      evidence,
+      status,
+    });
+  }
+  return followups;
+}
