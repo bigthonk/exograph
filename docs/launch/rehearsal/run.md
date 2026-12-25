@@ -1,0 +1,67 @@
+# Repeat the rehearsal
+
+Use a clean checkout on Linux x86-64 with Git, curl, Python 3.11+, Node 24,
+npm and GitHub CLI signed in for Actions artifacts. Work from the repository
+root. Keep the staging directory, browser logs and sign-in links private.
+
+## Stage fresh downloads
+
+Run in one shell. The public fetch uses the homepage’s latest route without
+credentials. Stop if it has changed. The Actions artifact is the one from
+[release review](../release-review/README.md) and expires in March 2027.
+If missing, leave that comparison unverified. Never substitute a local build.
+
+```sh
+set -eu
+REHEARSAL=$(mktemp -d)
+export REHEARSAL
+mkdir "$REHEARSAL/public"
+for file in SHA256SUMS install.sh \
+  exograph-v0.1.0-x86_64-unknown-linux-musl.tar.gz exograph-v0.1.0-aarch64-unknown-linux-musl.tar.gz \
+  exograph-v0.1.0-x86_64-apple-darwin.tar.gz exograph-v0.1.0-aarch64-apple-darwin.tar.gz
+do
+  curl -fsSL "https://github.com/bigthonk/exograph/releases/latest/download/$file" \
+    -o "$REHEARSAL/public/$file"
+done
+curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.1.0/install.sh \
+  -o "$REHEARSAL/quickstart.sh"
+cmp "$REHEARSAL/quickstart.sh" "$REHEARSAL/public/install.sh"
+gh run download 51800171041 -R bigthonk/exograph -n exograph-release -D "$REHEARSAL/candidate"
+(cd ui && npm ci && npx playwright install chromium-headless-shell)
+```
+
+## Check offline
+
+```sh
+here=docs/launch/rehearsal
+python3 scripts/pages/pages.py export HEAD "$REHEARSAL/site"
+python3 scripts/pages/pages.py check "$REHEARSAL/site"
+node --test "$here/journey.test.mjs"
+python3 -B "$here/downloads_test.py"
+python3 docs/launch/release-review/review.py decide
+python3 docs/launch/community/check.py
+node --test demo/atlas-film/exports/cut.test.mjs
+python3 eval/launch_metrics/scorecard.py eval/launch_metrics/fixture --as-of 2027-03-30
+```
+
+Expect four browser passes and two download passes. Before each install the
+tests check that build's manifest, all four archives and installer against
+pinned hashes. Only the native archive runs. A pass reproduces the [hold](README.md).
+The release table should show four holds. The film bytes test skips without
+private media. Compare the synthetic counts with the [fixture](../../../eval/launch_metrics/fixture/report.md).
+
+## Check privacy separately
+
+```sh
+ATLAS_CAPTURE=1 node --test site/atlas/*.test.mjs
+set +e
+python3 scripts/launch-privacy/preflight.py check site/atlas/tests/manifest.json target/atlas
+echo "Atlas exit $?"
+python3 scripts/launch-privacy/preflight.py check "$here/social.json" "$REHEARSAL/site/social"
+echo "Card exit $?"
+set -e
+```
+
+Run both preflights independently. Each returned 3 here, pending human review.
+Only 0 clears a folder. See the [review instructions](../../../scripts/launch-privacy/README.md).
+Repeat on any changed input. These manual tests do not run in CI.
