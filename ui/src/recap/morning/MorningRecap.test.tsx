@@ -161,7 +161,7 @@ describe('while you were away', () => {
     const stored = JSON.stringify(window.localStorage);
     const { unmount } = visit(memory);
     await userEvent.click(await find('Watch your brain grow'));
-    expect(button('Pause')).toBeVisible();
+    expect(await find('Pause')).toBeVisible();
     unmount();
     expect(JSON.stringify(window.localStorage)).toBe(stored);
     visit(memory, MORNING + 60_000);
@@ -191,12 +191,14 @@ describe('while you were away', () => {
     expect(screen.queryByRole('slider')).not.toBeInTheDocument();
     watch.focus();
     await userEvent.keyboard('{Enter}');
-    expect(button('Pause')).toBeVisible();
+    expect(await find('Pause')).toBeVisible();
     expect(button('Replay')).toHaveFocus();
     await userEvent.click(button('Skip to end'));
     expect(screen.getByText('After the changes')).toBeVisible();
     await userEvent.click(button('Replay'));
-    expect(screen.queryByText('After the changes')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText('After the changes')).not.toBeInTheDocument();
+    });
     expect(button('Pause')).toBeVisible();
     await userEvent.click(button('Skip the replay'));
     expect(screen.queryByRole('slider')).not.toBeInTheDocument();
@@ -209,7 +211,7 @@ describe('while you were away', () => {
     await sleep(memory);
     visit(memory);
     await userEvent.click(await find('Watch your brain grow'));
-    expect(screen.getByText('After the changes')).toBeVisible();
+    expect(await screen.findByText('After the changes')).toBeVisible();
     expect(button('Play')).toBeVisible();
     expect(screen.getByRole('heading', { name: 'In words' })).toBeVisible();
   });
@@ -249,7 +251,63 @@ describe('while you were away', () => {
   });
 });
 
+describe('a replay and the readings after it', () => {
+  it('starts closed with each reading, also after one with nothing to play', async () => {
+    const memory = eveningMemory();
+    await sleep(memory);
+    visit(memory);
+    await userEvent.click(await find('Watch your brain grow'));
+    expect(await find('Pause')).toBeVisible();
+    await userEvent.click(button('Mark as seen'));
+    vi.setSystemTime(MORNING + 60_000);
+    await userEvent.click(button('Read the recap again'));
+    expect(await screen.findByText('Nothing changed while you were away.')).toBeVisible();
+    memory.writes.push(written('w9', '2026-12-25T07:31:30Z', SCOUT, 'tides.md', ['High at noon']));
+    vi.setSystemTime(MORNING + 120_000);
+    await userEvent.click(button('Read the recap again'));
+    expect(await find('Watch your brain grow')).toBeVisible();
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+  });
+
+  it('forgets a press when Skip follows before the answer', async () => {
+    const memory = eveningMemory();
+    await sleep(memory);
+    visit(memory);
+    await userEvent.click(await find('Watch your brain grow'));
+    await find('Pause');
+    let answer = () => {};
+    memory.session = () =>
+      new Promise((resolve) => {
+        answer = () => {
+          resolve(memory.viewer);
+        };
+      });
+    await userEvent.click(button('Replay'));
+    await userEvent.click(button('Skip the replay'));
+    await act(async () => {
+      answer();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+    expect(button('Watch your brain grow')).toHaveFocus();
+  });
+});
+
 describe('a recap that could not be read whole', () => {
+  it('says why the lines are unknown when a write has none left', async () => {
+    const memory = eveningMemory();
+    await sleep(memory);
+    memory.writes.push(written('gone', '2026-12-25T03:00:00Z', SCOUT, 'tides.md', []));
+    visit(memory);
+    expect(
+      await screen.findByText(/^Observations are unknown: lines of at least one/),
+    ).toBeVisible();
+    expect(counts()).toEqual(['1', 'Unknown', '2', '2']);
+    const write = screen.getByRole('article', { name: `${SCOUT} wrote to Tide table` });
+    expect(write).toHaveTextContent('The note no longer holds what this write added.');
+    expect(write.querySelector('ul')).toBeNull();
+  });
+
   it('shows what it found as a part, and cannot be marked as seen', async () => {
     const memory = eveningMemory();
     await sleep(memory);
@@ -353,15 +411,43 @@ describe('access that is taken away', () => {
     expect(seenAt()).toBe(EVENING);
   });
 
-  it('asks before a replay, too', async () => {
+  it('plays nothing before the server said that the access still stands', async () => {
     const memory = await withPrivate();
     visit(memory);
     const watch = await find('Watch your brain grow');
+    const answers: (() => void)[] = [];
+    memory.session = () =>
+      new Promise((resolve) => {
+        answers.push(() => {
+          resolve(memory.viewer);
+        });
+      });
     memory.viewer = { ...ALICE, vaults: { read: [HARBOR], write: [] } };
     await userEvent.click(watch);
+    expect(answers).toHaveLength(1);
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+    act(() => {
+      answers[0]?.();
+    });
     await waitFor(() => {
       expect(text()).not.toContain('A private thought');
     });
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+  });
+
+  it('does not play when the access cannot be checked, and says so until it can', async () => {
+    const memory = await withPrivate();
+    visit(memory);
+    const watch = await find('Watch your brain grow');
+    const { session } = memory;
+    memory.session = () => Promise.reject(new ApiError(503, 'network', 'busy'));
+    await userEvent.click(watch);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The replay did not start');
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+    memory.session = session;
+    await userEvent.click(watch);
+    expect(await find('Pause')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('starts again for the access of now when it changes during a reading', async () => {

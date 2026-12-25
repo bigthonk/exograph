@@ -25,8 +25,11 @@ export interface Morning {
   reload: () => void;
   /** Reads again with more pages, when a limit cut the reading short. */
   readFurther: () => void;
-  /** Asks the server what the viewer may read now. */
-  checkAccess: () => void;
+  /**
+   * Asks the server what the viewer may read now. True when that is what `session` says;
+   * otherwise the access changed, or the server did not answer.
+   */
+  checkAccess: () => Promise<boolean>;
 }
 
 const accessOf = (session: Session) => JSON.stringify([viewerOf(session), session.vaults.read]);
@@ -37,27 +40,37 @@ function useAccess() {
   const api = useApi();
   const [session, setSession] = useState(tab);
   const asked = useRef(0);
-  const landed = useRef(0);
-  const checkAccess = useCallback(() => {
+  /** The latest question that was answered, and the access it told. */
+  const landed = useRef({ turn: 0, access: '' });
+  /** The access as the server told it last, or null when it did not answer this time. */
+  const ask = useCallback((): Promise<string | null> => {
     const turn = ++asked.current;
-    api.session().then(
+    return api.session().then(
       (next) => {
         // Another viewer's answer is for a tab that is signing in again.
-        if (turn < landed.current || viewerOf(next) !== viewerOf(tab)) return;
-        landed.current = turn;
-        setSession((now) => (accessOf(now) === accessOf(next) ? now : next));
+        if (viewerOf(next) !== viewerOf(tab)) return null;
+        if (turn > landed.current.turn) {
+          landed.current = { turn, access: accessOf(next) };
+          setSession((now) => (accessOf(now) === accessOf(next) ? now : next));
+        }
+        return landed.current.access;
       },
       // A 401 signs the tab out (session.tsx). Any other failure says nothing about access.
-      quietFailure,
+      (error: unknown) => {
+        quietFailure(error);
+        return null;
+      },
     );
   }, [api, tab]);
-  useMemoryRefresh(checkAccess);
-  return { session, checkAccess };
+  useMemoryRefresh(() => {
+    void ask();
+  });
+  return { session, ask };
 }
 
 export function useMorning(): Morning {
   const api = useApi();
-  const { session, checkAccess } = useAccess();
+  const { session, ask: askAccess } = useAccess();
   const access = accessOf(session);
   const [ask, setAsk] = useState({ turn: 0, further: 1 });
   const request = JSON.stringify([access, ask]);
@@ -81,22 +94,23 @@ export function useMorning(): Morning {
         if (signal.aborted) return;
         setGood({ access, reading });
         setSettled({ request });
-        if (reading.window.coverage.graph === 'denied') checkAccess();
+        if (reading.window.coverage.graph === 'denied') void askAccess();
       },
       (error: unknown) => {
         if (signal.aborted) return;
         setSettled({ request, error: error instanceof Error ? error : new Error(String(error)) });
         // The reader refuses a reading when the access changed under it.
-        checkAccess();
+        void askAccess();
       },
     );
     return () => {
       controller.abort();
     };
-  }, [api, session, access, ask, request, checkAccess]);
+  }, [api, session, access, ask, request, askAccess]);
 
+  const checkAccess = async () => (await askAccess()) === access;
   const reload = () => {
-    checkAccess();
+    void askAccess();
     setAsk({ ...ask, turn: ask.turn + 1 });
   };
   const readFurther = () => {

@@ -64,8 +64,13 @@ describe('the last recap marked as seen', () => {
       markSeen('alice', visit(20));
     });
     expect(result.current).toEqual({ until: 20, kept: false });
-    resetSeen();
-    expect(readSeen('alice')?.at).toBe(10);
+    // Another tab, with room again, stores a later one: that one does last.
+    vi.restoreAllMocks();
+    act(() => {
+      window.localStorage.setItem(`${SEEN_KEY}:alice`, JSON.stringify(visit(30)));
+      window.dispatchEvent(new StorageEvent('storage', { key: `${SEEN_KEY}:alice` }));
+    });
+    expect(result.current).toEqual({ until: 30, kept: true });
   });
 
   it('follows what another tab marks or forgets', () => {

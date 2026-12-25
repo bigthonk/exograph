@@ -117,7 +117,8 @@ function Rows<T>({
   return (
     <section aria-labelledby={heading} className="mt-6">
       <h3 id={heading} className="text-md font-semibold text-fg">
-        {title} <span className="text-fg-muted tabular-nums">{items.length}</span>
+        {title}{' '}
+        <span className="text-fg-muted tabular-nums">{items.length.toLocaleString('en')}</span>
       </h3>
       {about ? <p className="mt-1 text-sm text-fg-muted">{about}</p> : null}
       <ul ref={list} aria-labelledby={heading} className="mt-3 flex flex-col gap-3">
@@ -185,22 +186,23 @@ function Write({ write, reading }: { write: WriteChange; reading: Reading }) {
           {write.on === 'new' ? ', a new note' : ''} ({write.vault})
         </span>
       </p>
-      <ul className="mt-2 flex flex-col gap-2">
-        {(row?.lines ?? []).map((line) => {
-          const words = parseLine(line.text).body || line.text;
-          return (
-            <li key={line.line_id} className="flex min-w-0 flex-wrap items-center gap-2">
-              <CategoryTag category={line.category} />
-              <ProvenanceChip provenance={line.provenance} />
-              <Source of={words} vault={write.vault} note={write.note} line={line.line_id} />
-              <span className="min-w-0 basis-full">
-                <LineText text={words} />
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      {row?.lines.length ? null : (
+      {row?.lines.length ? (
+        <ul className="mt-2 flex flex-col gap-2">
+          {row.lines.map((line) => {
+            const words = parseLine(line.text).body || line.text;
+            return (
+              <li key={line.line_id} className="flex min-w-0 flex-wrap items-center gap-2">
+                <CategoryTag category={line.category} />
+                <ProvenanceChip provenance={line.provenance} />
+                <Source of={words} vault={write.vault} note={write.note} line={line.line_id} />
+                <span className="min-w-0 basis-full">
+                  <LineText text={words} />
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
         <p className="mt-2 text-sm text-fg-muted">
           The note no longer holds what this write added.{' '}
           <Source of={title} vault={write.vault} note={write.note} />
@@ -301,7 +303,12 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
   const viewer = viewerOf(session);
   const seen = useSeen(viewer);
   const marked = candidate !== null && seen.until !== null && seen.until >= candidate.at;
-  const [open, setOpen] = useState(false);
+  // A replay is of one reading: the next one starts with none open.
+  const [openedFor, setOpenedFor] = useState<Reading | null>(null);
+  const open = openedFor === reading;
+  const [refusedFor, setRefusedFor] = useState<Reading | null>(null);
+  // Only the last press counts, and none once the person said Skip.
+  const presses = useRef(0);
   const watch = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const said = useRef<HTMLParagraphElement>(null);
@@ -334,8 +341,9 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
       >
         {gaps.length === 0 ? (
           <p>
-            Complete: every agent write and every note of the{' '}
-            {plural(session.vaults.read.length, 'vault')} you can read.
+            {session.vaults.read.length === 0
+              ? 'There is no vault you can read.'
+              : `Complete: every agent write and every note of the ${plural(session.vaults.read.length, 'vault')} you can read.`}
           </p>
         ) : (
           <div className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-fg">
@@ -354,6 +362,12 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
             ) : null}
           </div>
         )}
+        {counts.observations === null && coverage.activity === 'complete' ? (
+          <p className="mt-1">
+            Observations are unknown: lines of at least one write have been edited or removed since,
+            and nothing says how many.
+          </p>
+        ) : null}
         {first ? (
           <p className="mt-1">
             New notes and connections are known once there is a recap to compare with. Mark this one
@@ -373,10 +387,16 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
             ref={watch}
             variant="primary"
             onClick={() => {
-              // What it shows has to be the viewer's to see now, not when it was read.
-              morning.checkAccess();
-              if (open) press(box, 'Restart');
-              else setOpen(true);
+              // What it plays has to be the viewer's to see now, not when it was read. When
+              // the access changed, this reading leaves the page with the answer.
+              const turn = ++presses.current;
+              setRefusedFor(null);
+              void morning.checkAccess().then((same) => {
+                if (turn !== presses.current) return;
+                if (!same) setRefusedFor(reading);
+                else if (open) press(box, 'Restart');
+                else setOpenedFor(reading);
+              });
             }}
           >
             {open ? 'Replay' : 'Watch your brain grow'}
@@ -385,7 +405,8 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
         {play && open ? (
           <Button
             onClick={() => {
-              setOpen(false);
+              presses.current++;
+              setOpenedFor(null);
               watch.current?.focus();
             }}
           >
@@ -419,6 +440,11 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
             : 'It cannot be marked as seen, because not everything was read. The next recap starts at the same time as this one.'}
       </p>
 
+      {refusedFor === reading ? (
+        <p role="alert" className="mt-2 text-md text-fg">
+          The replay did not start: the server did not say what you can read now. Try again.
+        </p>
+      ) : null}
       {play && open ? (
         <div ref={box} className="mt-4">
           <Replay play={play} />

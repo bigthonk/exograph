@@ -79,9 +79,14 @@ function stored(viewer: string): Visit | null {
 
 /** The last recap `viewer` marked as seen here. */
 export function readSeen(viewer: string): Visit | null {
+  return onlyHere(viewer) ?? stored(viewer);
+}
+
+/** The one storage refused, unless another tab has stored a later one since. */
+function onlyHere(viewer: string): Visit | null {
   const here = unsaved.get(viewer);
   const kept = stored(viewer);
-  return here && !(kept && kept.at >= here.at) ? here : kept;
+  return here && !(kept && kept.at >= here.at) ? here : null;
 }
 
 /** Keeps `visit`, unless a later one is kept already, as by another tab. */
@@ -133,7 +138,7 @@ export function useSeen(viewer: string): { until: number | null; kept: boolean }
   );
   const kept = useSyncExternalStore(
     subscribe,
-    useCallback(() => !unsaved.has(viewer), [viewer]),
+    useCallback(() => onlyHere(viewer) === null, [viewer]),
   );
   return { until, kept };
 }
