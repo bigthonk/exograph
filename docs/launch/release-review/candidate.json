@@ -1,7 +1,7 @@
 {
- "name": "v0.1.0-dev.d4fd6344209d",
- "revision": "d4fd6344209d15e647f315f976723db19cc7b81f",
- "release_run": 51800171041,
+ "name": "v0.2.0-rc.1-dev.d9de4a653755",
+ "revision": "d9de4a6537552decf4756c25b22989a421283b82",
+ "release_run": 51855550186,
  "ci_run": 51800166853,
  "web_run": 51800166854,
  "installed": [
@@ -11,14 +11,6 @@
   "x86_64-apple-darwin"
  ],
  "holds": [
-  {
-   "id": "VERSION",
-   "holds": "distribution",
-   "targets": "all",
-   "owner": "Release owner",
-   "why": "The archives call themselves 0.1.0, which is already public and is another program.",
-   "next": "Step 1 of [To a release](#to-a-release), which [#838](https://github.com/bigthonk/exograph/pull/838) has ready for 0.2.0-rc.1. Then a new candidate."
-  },
   {
    "id": "#571",
    "holds": "retirement",
