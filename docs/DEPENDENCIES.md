@@ -286,8 +286,9 @@ and `windows-sys` and `windows-link` (both MIT OR Apache-2.0 by their manifests)
 | `libc` | 0.2.192 | MIT OR Apache-2.0 | the package's manifest and licence files | through the three above |
 
 Installing a signal handler needs `unsafe` inside the dependency; the workspace's
-`forbid(unsafe_code)` is not affected. At the time, CI ran `cargo deny` only on the
-root workspace. Since #839 it checks both workspaces against the same `deny.toml`.
+`forbid(unsafe_code)` is not affected. When these crates were added, `cargo deny` was
+not run on the rewrite. CI checked only the root workspace then. Since #839 it checks
+both workspaces against the same `deny.toml`.
 
 ## Transitive licences
 
