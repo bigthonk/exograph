@@ -147,8 +147,9 @@ The owner releases; the steps are in the workflows' headers.
 1. Raise the version, merge, and push the tag `v<version>`. The version is
    `[workspace.package] version` in `rattle/rust/Cargo.toml`. cargo stops at any line below
    it that still has the old one, and `cargo test -p exo_cli --test version` in
-   `rattle/rust/` names the two copies that Bazel needs. `cargo update --workspace` there
-   brings `Cargo.lock` along. `.github/workflows/release.yml` builds the four archives from
+   `rattle/rust/` names the three copies that Bazel needs. `cargo update --workspace` there
+   brings `Cargo.lock` along. The compatibility fixtures keep the version they were
+   recorded with. `.github/workflows/release.yml` builds the four archives from
    `rattle/rust/`, writes `SHA256SUMS` and the release's `install.sh`, installs them on
    each platform, and drafts a GitHub Release. Run by hand, it does all but the draft.
 2. Check the draft and publish it. Publishing runs `.github/workflows/publish.yml`,

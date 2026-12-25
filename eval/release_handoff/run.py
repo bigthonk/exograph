@@ -479,6 +479,17 @@ def check_target(machine, target):
         require(info.startswith("Mach-O ") and arch in info, f"{target}: {info}")
 
 
+def version_of(name):
+    """The version that the program of release `name` has to report, the tag's.
+
+    A tag is vX.Y.Z or vX.Y.Z-rc.N. A build between tags has its commit after the
+    version: packaging/version.sh --name."""
+    number = "(?:0|[1-9][0-9]*)"
+    found = re.fullmatch(rf"v({number}\.{number}\.{number}(?:-rc\.{number})?)(?:-dev\.[0-9a-f]{{12}})?", name)
+    require(found, "expected vX.Y.Z or vX.Y.Z-rc.N, for a build between tags with -dev.<12 hex digits> after it")
+    return found[1]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--release", type=Path, required=True, help="directory with archive, install.sh and SHA256SUMS")
@@ -490,12 +501,11 @@ def main():
     story = replay(REPLAY)
     # The producing job supplies its release name. Check the installed
     # executable against that version, independent of the workspace layout.
-    version = re.fullmatch(r"v([0-9]+\.[0-9]+\.[0-9]+)(?:-dev\.[0-9a-f]{12})?", args.name)
-    require(version, "expected vX.Y.Z or vX.Y.Z-dev.<12 hex digits>")
+    version = version_of(args.name)
     with tempfile.TemporaryDirectory(prefix="release-handoff-") as tmp:
         base = Path(tmp).resolve()
         old = install.original_release(base / "old", args.original)
-        new = install.Release(base / "new", args.name, version[1])
+        new = install.Release(base / "new", args.name, version)
         new.files.mkdir(parents=True)
         for name in [new.archive, "install.sh", "SHA256SUMS"]:
             shutil.copyfile(args.release / name, new.files / name)

@@ -80,6 +80,20 @@ The rewrite has to do exactly what a mark says. When it comes to do what the ori
 does, the test fails until the mark is taken away; anything else that differs is a
 regression. When a server is marked as not starting, the requests to it are not compared.
 
+## The version
+
+The original said `0.1.0`, and the fixtures keep that when the version is raised. The
+rewrite has to say the version it was built with, in the fields that carry one:
+
+- `exograph --version`
+- `server.version` of `status` and of the web UI's session, and `serverInfo` over MCP
+- the name `exograph-ui 0.1.0`, which the web UI's own writes and events go under
+
+The id of an author who wrote through the web UI is a hash that takes in that name, so
+it is worked out for the built version. `0.1.0` in any other text, such as a note or a
+tag, has to stay. `rattle/rust/compat/src/version.rs` has the fields, and its tests go
+through every fixture. `mark` writes `0.1.0` in those fields too.
+
 ## Recording
 
 The tool is the crate `rattle/rust/compat/`; the top of its `src/main.rs` lists

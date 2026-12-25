@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "exo_compat"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "exo_hash",
  "exo_json",

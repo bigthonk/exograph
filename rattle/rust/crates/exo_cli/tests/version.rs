@@ -1,7 +1,8 @@
 //! The version is written once, under `[workspace.package]` in `rust/Cargo.toml`. Cargo
 //! hands it to the program; Bazel cannot read that file, and a native crate's
-//! `BUILD.bazel` may load nothing but rules, so the two builds each keep a copy. This
-//! compares the copies with it. Cargo only: it reads files outside `src/`.
+//! `BUILD.bazel` may load nothing but rules, so the two builds each keep a copy, and the
+//! native one a second in the spec of what `--version` prints. This compares the copies
+//! with it. Cargo only: it reads files outside `src/`.
 
 use std::path::Path;
 
@@ -24,7 +25,7 @@ fn between(file: &str, before: &str, after: &str) -> String {
 fn every_copy_of_the_version_is_the_workspaces() {
     let version = env!("CARGO_PKG_VERSION");
     assert_eq!(exo_cli::VERSION, version);
-    for (file, before, after) in [
+    let copies = [
         (
             "rust/Cargo.toml",
             "[workspace.package]\nversion = \"",
@@ -40,11 +41,21 @@ fn every_copy_of_the_version_is_the_workspaces() {
             "\npub const VERSION: &str = \"",
             "\";\n",
         ),
-    ] {
-        assert_eq!(
-            between(file, before, after),
-            version,
-            "{file} should have the version of rust/Cargo.toml"
-        );
-    }
+        (
+            "rt/crates/exo_cli/specs/Texts.antt",
+            "\nversion_line = bytes \"exograph ",
+            "\" ++ nl\n",
+        ),
+    ];
+    let old: Vec<String> = copies
+        .iter()
+        .map(|(file, before, after)| (file, between(file, before, after)))
+        .filter(|(_, copy)| copy != version)
+        .map(|(file, copy)| format!("{file} has {copy}"))
+        .collect();
+    assert!(
+        old.is_empty(),
+        "rust/Cargo.toml has version {version}, and {}",
+        old.join(", ")
+    );
 }
