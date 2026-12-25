@@ -31,28 +31,29 @@ version, the mode and the window. The Atlas journeys also leave `steps.png` and
 
 ## What each journey shows
 
-| Journey                                             | Shows                                                                                                                                                                                                                                                                                                                                                                               |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the published quickstart, from an empty root        | The page's commands are run as printed. The client is started from what they registered. Thursday is recorded, Friday replaces it, and a new process that is told neither date cites both lines, 12 and 13, with whom they are from. The Atlas then finds the one note, without a welcome or first steps. `local` alone, as the page uses `exograph ui`                             |
-| the Atlas of a new memory, on a desktop and a phone | By keyboard: the welcome page, **Open Atlas**, the steps, **Check again**. A note is saved and the panel goes `empty`, `first-write`, gone, with no reload. The focus goes to the heading. On the desktop the note is selected, and the correction shows beside the map. On the phone the map stays uncovered until the note is chosen. Opened again, it is a memory like any other |
-| a memory that has notes, on a desktop and a phone   | The panel never appears on its Atlas, on a past date or in a search that finds nothing. With every note filtered out it says so and offers to clear the filters, never to save a note. The vault files stay as they were                                                                                                                                                            |
+| Journey                                             | Shows                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the published quickstart, from an empty root        | The page's commands are run as printed. The client is started from what they registered. Thursday is recorded, Friday replaces it, and both lines are read back. A new process that is told neither date nor place finds the note by searching and cites both lines, 12 and 13, with whom they are from. The Atlas then finds the one note, without a welcome or first steps. `local` alone, as the page uses `exograph ui` |
+| the Atlas of a new memory, on a desktop and a phone | By keyboard: the welcome page, **Open Atlas**, the steps, **Check again**. A note is saved and the panel goes `empty`, `first-write`, gone, with no reload. The focus goes to the heading. On the desktop the note is selected, and the correction shows beside the map. On the phone the map stays uncovered until the note is chosen. Opened again, it is a memory like any other                                         |
+| a memory that has notes, on a desktop and a phone   | The panel never appears on its Atlas, on a past date or in a search that finds nothing. With every note filtered out it says so and offers to clear the filters, never to save a note. The vault files stay as they were                                                                                                                                                                                                    |
 
 ## Measured
 
-One run on 2026-12-25, on Linux x64 (kernel 7.0.0, Ubuntu 24.04), at revision `d645c1c2e`,
-`exograph 0.1.0` built as above. Milliseconds, `local` / `hosted`.
+One run on 2026-12-25, on Linux x64 (kernel 7.0.0, Ubuntu 24.04), at revision `68ff2afc7`,
+`exograph 0.1.0` built as above, with the other journeys running beside it. Milliseconds,
+`local` / `hosted`. On the map means drawn, not only counted.
 
 | Step                                    | Done by          |      Time |
 | --------------------------------------- | ---------------- | --------: |
-| Quickstart: connect                     | guide commands   |        45 |
-| Quickstart: record                      | simulated client |        82 |
-| Quickstart: correct                     | simulated client |        15 |
-| Quickstart: restart and cited recall    | simulated client |        63 |
-| Quickstart: start the UI, find the note | browser          |       337 |
-| Desktop: from the link to the steps     | browser          | 636 / 633 |
-| Desktop: record, until it is on the map | simulated client | 306 / 320 |
-| Phone: from the link to the steps       | browser          | 564 / 581 |
-| Phone: record, until it is on the map   | simulated client | 809 / 303 |
+| Quickstart: connect                     | guide commands   |       101 |
+| Quickstart: record                      | simulated client |       100 |
+| Quickstart: correct                     | simulated client |        18 |
+| Quickstart: restart and cited recall    | simulated client |        76 |
+| Quickstart: start the UI, find the note | browser          |       424 |
+| Desktop: from the link to the steps     | browser          | 660 / 768 |
+| Desktop: record, until it is on the map | simulated client | 360 / 359 |
+| Phone: from the link to the steps       | browser          | 629 / 610 |
+| Phone: record, until it is on the map   | simulated client | 834 / 324 |
 
 These are the program's times. They leave out the build, reading, typing, approving tool
 requests and every answer of a model, which are most of a person's five minutes. Whether a
