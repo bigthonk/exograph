@@ -20,7 +20,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { revisionsOf, tripleOf } from '../../ui/scripts/parity/judge.mjs';
+import { playwrightEnv, revisionsOf, tripleOf } from '../../ui/scripts/parity/judge.mjs';
 import { expectBuiltUi } from '../../ui/e2e/support/assets.ts';
 
 const repo = resolve(import.meta.dirname, '../..');
@@ -198,6 +198,14 @@ async function visit(bin, env, dist, step, previous) {
       external++;
       return route.abort();
     });
+    await page.routeWebSocket('**/*', (socket) => {
+      if (new URL(socket.url()).host === link.host) {
+        socket.connectToServer();
+        return;
+      }
+      external++;
+      return socket.close();
+    });
     const [answer] = await Promise.all([page.waitForResponse(session), page.goto(link.href)]);
     assert.equal(answer.status(), 200);
     assert.equal((await answer.json()).caller.actor, 'person:alice');
@@ -295,14 +303,14 @@ export async function run(args, dist = join(repo, 'ui/dist')) {
     step('cleanup');
     try {
       if (busy.listening) await new Promise((done) => busy.close(done));
-      if (home) rmSync(home, { recursive: true, force: true });
+      if (home) rmSync(home, { recursive: true, force: true, maxRetries: 3 });
       report.cleanup = !home || !existsSync(home);
     } catch {
       report.cleanup = false;
     }
     if (!report.cleanup) {
       report.result = 'FAIL';
-      report.failed = 'cleanup';
+      report.failed ??= 'cleanup';
     }
     step(null);
     report.total_ms = Math.round(performance.now() - start);
@@ -320,8 +328,9 @@ export function inputs() {
 }
 
 if (process.argv[1] && import.meta.filename === realpathSync(process.argv[1])) {
+  // Playwright reads remote browser settings from Node's own environment.
+  process.env = playwrightEnv(process.env);
   delete process.env.DEBUG;
-  delete process.env.PWDEBUG;
   const report = await run(inputs());
   console.log(JSON.stringify(report));
   if (report.result !== 'PASS') process.exitCode = 1;

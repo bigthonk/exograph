@@ -27,6 +27,9 @@ afresh from the clean candidate checkout before going offline.
 (cd ui && npm ci && npx playwright install chromium-headless-shell && npm run build)
 ```
 
+On Linux, add `--with-deps` to the Playwright install command if the runner
+lacks Chromium's system libraries.
+
 Run only the matching command from the repository root. Replace `dist` with
 the location of the staged files. For the focused tests, substitute `test.mjs`
 for `run.mjs` with the same arguments. They require a real pass and reject a
@@ -69,4 +72,6 @@ restart with port 4747 occupied. The old token must fail.
 
 The runner closes its browser and servers and removes the home. Keep only
 the JSON. Raw browser and server diagnostics can contain sign-in links.
+If interrupted before it prints a result, discard that run and check for
+leftover processes and the temporary `Atlas clean install ` directory.
 This manual check complements [the offline handoff](../release_handoff/README.md).

@@ -34,7 +34,13 @@ function check(expected, failure) {
     {
       encoding: 'utf8',
       timeout: 240000,
-      env: { ...process.env, TMPDIR: scratch, EXOGRAPH_BIN: 'canary', DEBUG: 'pw:api' },
+      env: {
+        ...process.env,
+        TMPDIR: scratch,
+        EXOGRAPH_BIN: 'canary',
+        DEBUG: 'pw:api',
+        SELENIUM_REMOTE_URL: 'invalid:',
+      },
     },
   );
   // Never echo captured output on assertion failure.
