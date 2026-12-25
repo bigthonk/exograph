@@ -24,11 +24,8 @@ export interface Repositories {
   total: number;
   /** The notes the caller may read, sources among them; undefined until it is known. */
   notes: number | undefined;
-  /**
-   * The server counted nothing at all: no note, no source, no file it could not read, no
-   * repository. False until that is known.
-   */
-  bare: boolean;
+  /** What the server counted; undefined until it is known. */
+  counts: Counts | undefined;
   /** False until the server may be asked. */
   asked: boolean;
   /** It was asked, and there is no answer yet. */
@@ -36,6 +33,25 @@ export interface Repositories {
   error: ApiError | undefined;
   reload: () => void;
   refresh: () => void;
+}
+
+/** What tells a memory without a first note from one that holds something already. */
+export interface Counts {
+  /** No note, no source and no file that it could not read. There may be repositories. */
+  noteless: boolean;
+  repositories: number;
+}
+
+export function countsOf({
+  vault,
+  totals,
+  repos,
+}: Pick<StatusResult, 'vault' | 'totals' | 'repos'>): Counts {
+  const { unreadable, oversize } = vault.skipped;
+  return {
+    noteless: vault.notes + unreadable + oversize === 0,
+    repositories: Math.max(totals.repos, new Set(repos.map(({ repo }) => repo)).size),
+  };
 }
 
 /** One entry per repository, in id order; `status` has one per tracked ref. */
@@ -65,14 +81,11 @@ export function useRepositories(ready: boolean): Repositories {
     ready ? { verbosity: 'detailed' } : null,
   );
   const list = useMemo(() => (data ? repositoriesOf(data) : NONE), [data]);
-  const { unreadable, oversize } = data?.vault.skipped ?? { unreadable: 0, oversize: 0 };
+  const counts = useMemo(() => (data ? countsOf(data) : undefined), [data]);
   return {
     list,
-    bare:
-      data !== undefined &&
-      data.vault.notes + unreadable + oversize === 0 &&
-      Math.max(data.totals.repos, list.length) === 0,
-    total: Math.max(data?.totals.repos ?? 0, list.length),
+    counts,
+    total: counts?.repositories ?? 0,
     notes: data?.vault.notes,
     asked: ready,
     loading: ready && data === undefined && error === undefined,

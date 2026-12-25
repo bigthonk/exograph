@@ -161,6 +161,11 @@
     },
     {
       "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "the Atlas of a new memory on a desktop › made with a repository, it has the steps beside the code, until the first note",
+      "areas": ["graph", "live activity", "accessibility"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
       "title": "the Atlas of a new memory on a desktop › a memory that has notes is left as it is, and hidden notes never ask for a first one",
       "areas": ["graph", "accessibility"]
     },
@@ -168,6 +173,11 @@
       "file": "first-five-minutes/first-five-minutes.e2e.ts",
       "title": "the Atlas of a new memory on a phone › by keyboard alone, the first note takes the place of the steps, with no reload",
       "areas": ["graph", "live activity", "keyboard", "accessibility"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "the Atlas of a new memory on a phone › made with a repository, it has the steps beside the code, until the first note",
+      "areas": ["graph", "live activity", "accessibility"]
     },
     {
       "file": "first-five-minutes/first-five-minutes.e2e.ts",

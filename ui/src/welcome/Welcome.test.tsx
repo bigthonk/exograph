@@ -69,7 +69,7 @@ it('welcome-1: offers three ways to start and a keyboard path back to the Atlas'
 
 it.each([
   ['source notes', { ...fresh, vault: STATUS.vault }, '7 notes in sources/ are ready to search.'],
-  ['a repository', { ...fresh, totals: STATUS.totals }, 'No notes you can read yet.'],
+  ['a repository', { ...fresh, totals: STATUS.totals }, 'No notes on the map yet'],
   [
     'unreadable files',
     { ...fresh, vault: { ...fresh.vault, skipped: { unreadable: 1, oversize: 0 } } },
@@ -235,14 +235,14 @@ it('keeps focus on Live firing when toggling it on a repository-only Atlas', asy
     tools: { status: { ...fresh, totals: STATUS.totals } },
   });
   const router = renderApp(client);
-  await screen.findByText('No notes you can read yet.');
+  await screen.findByText('No notes on the map yet');
   const toggle = screen.getByRole('button', { name: 'Live firing' });
   toggle.focus();
   await userEvent.keyboard('{Enter}');
   expect(router.state.location.search).toBe('?live=1');
   expect(toggle).toHaveFocus();
   await userEvent.keyboard('{Enter}');
-  await screen.findByText('No notes you can read yet.');
+  await screen.findByText('No notes on the map yet');
   expect(toggle).toHaveFocus();
 });
 

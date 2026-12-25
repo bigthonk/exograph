@@ -89,7 +89,7 @@ import { liveBackendServed } from '../live/source';
 import { COMPARE_OPEN } from '../timeline';
 import { isTraceStepState } from './live/pulse';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
-import { Onboarding, type FirstMemory } from './onboarding';
+import { MAP_BESIDE_PANEL, Onboarding, type FirstMemory } from './onboarding';
 import { hasNotes } from './onboarding/stage';
 import { useFirstWrite } from './onboarding/useFirstWrite';
 import { AsOfBanner, Scrubber } from './Scrubber';
@@ -170,16 +170,16 @@ const HEADING: RefObject<HTMLElement | null> = {
 
 /**
  * How long the server may count something the map does not have, before it is taken for a
- * source or a repository and not for the first note on its way.
+ * source and not for the first note on its way.
  */
 const COUNT_AHEAD_MS = 3000;
 
 /**
  * Said when the map has no note to draw, and the memory is not known to be new: the
- * caller can read only sources, which are drawn where a note cites them, or there are
- * repositories, or files that cannot be read, or the server has not counted. It leaves the
- * map in sight and in reach, for the repositories around the vaults. A memory with nothing
- * in it has the first steps instead (onboarding/).
+ * caller can read only sources, which are drawn where a note cites them, or there are files
+ * that cannot be read, or the server has not counted. It leaves the map in sight and in
+ * reach, for the repositories around the vaults. A memory without any of those has the first
+ * steps instead (onboarding/), also with repositories.
  */
 function NoNotes({
   sources,
@@ -1233,21 +1233,32 @@ function LiveAtlas({
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
   );
-  // The first steps (onboarding/) are for a memory the server has counted nothing in.
+  // The first steps (onboarding/) are for a memory the server has counted no note, source or
+  // unreadable file in. Its repositories say nothing of that: `exograph init --repo .` makes
+  // a new memory with one. The first run may have asked already, for the same counts. The
+  // last ones hold while either asks again, so that nothing jumps.
+  const latest = repositories.counts ?? firstRun.counts;
+  const [known, setKnown] = useState(latest);
+  if (latest && latest !== known) setKnown(latest);
+  const counted = latest ?? known;
+  const noteless = counted?.noteless === true;
+  const hasCode = counted !== undefined && counted.repositories > 0;
   const [begun, setBegun] = useState(false);
   // Whether this memory is new is being asked, or could not be.
   const asking = firstRun.loading || (firstRun.check && firstRun.error !== undefined);
-  if (!begun && readyEmpty && asOf === null && !overview.cut && !asking && repositories.bare)
-    setBegun(true);
+  if (!begun && readyEmpty && asOf === null && !overview.cut && !asking && noteless) setBegun(true);
+  // It never has the welcome page, and asking about that at each reading would put the steps
+  // away and bring them back afresh.
+  if (begun && hasCode && !firstRun.dismissed) firstRun.dismiss();
   // A count can be ahead of the map, so the first note is not taken for a source at once,
-  // nor at all when its write was seen. What stays off the map is one, or a repository.
+  // nor at all when its write was seen. What stays off the map is one.
   // Watched from here, so that the panel knows of a write from before it was shown.
   const seenWrite = useFirstWrite(readable);
   // The welcome page waits for the first note as well, which may be on the map before the
   // steps are ever opened.
   const [welcomed, setWelcomed] = useState(false);
-  // Only a memory that was seen with nothing in it has a first note. In any other, a write is
-  // like all the writes before it, also while a filter has the panel over the map.
+  // Only a memory that was seen without a note or a source has a first note. In any other, a
+  // write is like all the writes before it, also while a filter has the panel over the map.
   const isNew = begun || welcomed;
   const onMap = hasNotes(snapshot);
   const [hadNotes, setHadNotes] = useState(false);
@@ -1261,12 +1272,7 @@ function LiveAtlas({
   if (firstWrite && !cameFrom) setCameFrom({ vault: loc.vault, folder: loc.folder });
   // Each reading leaves this as it is, so that asking again never starts the wait over.
   const outgrown =
-    isNew &&
-    !onMap &&
-    asOf === null &&
-    firstWrite === null &&
-    repositories.notes !== undefined &&
-    !repositories.bare;
+    isNew && !onMap && asOf === null && firstWrite === null && counted !== undefined && !noteless;
   useEffect(() => {
     if (!outgrown) return;
     const timer = window.setTimeout(() => {
@@ -1333,16 +1339,18 @@ function LiveAtlas({
   const unread = onMap ? null : longestWait(snapshot.error, vaultError);
   const notReady = unread?.code === 'not_indexed';
   const failure = notReady || code !== null ? null : unread;
-  // The steps, and the way back from a past date, are for a memory with nothing in it. Any
-  // other keeps its box on a past date too, with its sources and repositories.
+  // The steps, and the way back from a past date, are for a memory without a note or a
+  // source. Any other keeps its box on a past date too, with its sources and repositories.
   const notNew =
     empty &&
     filterCount === 0 &&
     unread === null &&
     readable.length > 0 &&
-    (asOf === null ? !begun : !repositories.bare);
+    (asOf === null ? !begun : !noteless);
   const onboarding =
     failure !== null || (overview !== null && unread === null && !asking && !notNew);
+  // With code to explore, the map keeps a place of its own beside the panel.
+  const besideMap = onboarding && !onMap && (isNew || noteless) && hasCode;
   const onFirstMemory = ({ vault, note }: FirstMemory) => {
     setWelcomed(false);
     if (note === undefined) return;
@@ -1785,50 +1793,52 @@ function LiveAtlas({
                     }}
                   />
                 ) : null}
-                <AtlasCanvas
-                  idleMotion={idleMotion && !display && code === null}
-                  ref={canvas}
-                  scene={scene}
-                  selected={selected ? selected.key : null}
-                  focusedVault={focusedVault}
-                  completeVaults={completeVaults}
-                  neighbourhood={citing ?? hood ?? context?.keys ?? null}
-                  filters={filters}
-                  asOf={asOf}
-                  treeFocus={treeFocus}
-                  lineMarks={lineMarks}
-                  extraEdges={chosenSource ? chosenSource.citations : extraEdges}
-                  openGroup={openGroup}
-                  onFocusFolder={focusFolder}
-                  counts={counts}
-                  onSelectNote={select}
-                  onOpenRepo={openRepository}
-                  onPreviewRepo={setPreviewId}
-                  projectMatches={bridges}
-                  previewItems={preview.data?.children}
-                  repoName={names.of}
-                  onFocusVault={(id) => {
-                    setFocusId(vaultRowId(id));
-                    update({ vault: id, note: null, line: null });
-                  }}
-                  onFocusNote={(vault, path) => {
-                    // A note not loaded yet, from a trace step: the address names it, its
-                    // vault loads, and it is selected once there (one history entry).
-                    const folder = path.includes('/') ? (path.split('/')[0] ?? '') : '';
-                    setExpanded((open) => new Set([...open, ...pathTo(vault, folder)]));
-                    setFocusId(noteRowId(noteKey(vault, path)));
-                    update(
-                      { vault, folder: folder || null, note: path, line: null },
-                      openedForStep.current ? 'replace' : 'push',
-                    );
-                  }}
-                  onOpenNote={open}
-                  onView={onView}
-                  start={kept?.camera ?? null}
-                  onCamera={onCamera}
-                  live={live}
-                  displayOpen={display}
-                />
+                <div className={`absolute inset-0 ${besideMap ? MAP_BESIDE_PANEL : ''}`}>
+                  <AtlasCanvas
+                    idleMotion={idleMotion && !display && code === null}
+                    ref={canvas}
+                    scene={scene}
+                    selected={selected ? selected.key : null}
+                    focusedVault={focusedVault}
+                    completeVaults={completeVaults}
+                    neighbourhood={citing ?? hood ?? context?.keys ?? null}
+                    filters={filters}
+                    asOf={asOf}
+                    treeFocus={treeFocus}
+                    lineMarks={lineMarks}
+                    extraEdges={chosenSource ? chosenSource.citations : extraEdges}
+                    openGroup={openGroup}
+                    onFocusFolder={focusFolder}
+                    counts={counts}
+                    onSelectNote={select}
+                    onOpenRepo={openRepository}
+                    onPreviewRepo={setPreviewId}
+                    projectMatches={bridges}
+                    previewItems={preview.data?.children}
+                    repoName={names.of}
+                    onFocusVault={(id) => {
+                      setFocusId(vaultRowId(id));
+                      update({ vault: id, note: null, line: null });
+                    }}
+                    onFocusNote={(vault, path) => {
+                      // A note not loaded yet, from a trace step: the address names it, its
+                      // vault loads, and it is selected once there (one history entry).
+                      const folder = path.includes('/') ? (path.split('/')[0] ?? '') : '';
+                      setExpanded((open) => new Set([...open, ...pathTo(vault, folder)]));
+                      setFocusId(noteRowId(noteKey(vault, path)));
+                      update(
+                        { vault, folder: folder || null, note: path, line: null },
+                        openedForStep.current ? 'replace' : 'push',
+                      );
+                    }}
+                    onOpenNote={open}
+                    onView={onView}
+                    start={kept?.camera ?? null}
+                    onCamera={onCamera}
+                    live={live}
+                    displayOpen={display}
+                  />
+                </div>
                 {(snapshot.status === 'loading' && !overview && failure === null) ||
                 (groups === null && focusedState?.status === 'loading' && only !== null) ||
                 firstRun.loading ? (
@@ -1852,6 +1862,7 @@ function LiveAtlas({
                 ) : null}
                 {onboarding ? (
                   <Onboarding
+                    besideMap={besideMap}
                     session={session}
                     snapshot={failure ? { ...snapshot, error: failure } : snapshot}
                     // Not while a vault with notes is being listed: they may match.

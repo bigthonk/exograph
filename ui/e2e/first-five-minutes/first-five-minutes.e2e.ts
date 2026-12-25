@@ -1,6 +1,7 @@
 // The first five minutes (issue 766). First the published quickstart, in a clean profile:
 // record, correct, restart and a cited recall, then the Atlas. Then the Atlas open from the
 // start: its panel for an empty memory goes when the first note is saved, with no reload.
+// The same for a memory made with a repository, which stays in reach beside that panel.
 // Last, memories that are there already: nothing on their Atlas asks for a first note.
 //
 // The server, its files and the browser are real. No model runs: a step marked "simulated
@@ -16,10 +17,12 @@ import {
   run,
   startLocal,
   startUi,
+  syncWithRepositories,
   tempRoot,
   type UiServer,
 } from '../support/exograph.ts';
 import { expect, expectAccessible, open, test } from '../support/test.ts';
+import { makeRepository } from '../support/tidepool.ts';
 import { PROMPTS, Profile, command } from './guide.ts';
 import { Splits } from './splits.ts';
 
@@ -437,6 +440,80 @@ for (const [device, viewport] of [
         await client?.stop();
         await ui?.stop();
         await splits.attach(info, page);
+        removeRoot(root);
+      }
+    });
+
+    test('made with a repository, it has the steps beside the code, until the first note', async ({
+      page,
+    }, info) => {
+      const root = tempRoot('first-code');
+      let client: StdioAgent | undefined;
+      let ui: UiServer | undefined;
+      try {
+        const repository = makeRepository(root);
+        run(['init', '--root', root, '--name', 'alice', '--no-clients', '--repo', repository]);
+        syncWithRepositories(root);
+        ui = await startUi(root, 'person:alice');
+        const seen = await watchPanel(page);
+        await watchCanvas(page);
+        const listening = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/events');
+        await open(page, ui, '/');
+        await expect(heading(page, EMPTY)).toBeVisible();
+        await listening;
+        const stayed = forbidReload(page);
+        await expect(panel(page).getByRole('button', { name: 'Copy prompt' })).toBeVisible();
+        // Hosted, whoever runs the server connects an assistant.
+        if (info.project.name === 'local')
+          await expect(panel(page).getByRole('link', { name: 'Open Setup' })).toBeVisible();
+        await expect(
+          panel(page).getByRole('link', { name: 'See a sample decision' }),
+        ).toBeVisible();
+        await expectAccessible(page, `the first steps beside a repository on ${device}`);
+        await expectPanelFits(page);
+        await page.screenshot({ path: info.outputPath('steps-with-code.png') });
+
+        const phone = viewport.width < 768;
+        if (!phone) {
+          // The whole map is beside the steps, with the repository drawn on it.
+          const box = async (at: Locator) => {
+            const { x = 0, width = 0 } = (await at.boundingBox()) ?? {};
+            return { left: x, right: x + width };
+          };
+          const map = await box(page.getByTestId('atlas-canvas'));
+          const steps = await box(panel(page).locator('section').first());
+          expect(map.right - map.left).toBeGreaterThan(300);
+          expect(map.right).toBeLessThanOrEqual(steps.left + 1);
+          await expect.poll(() => drawnTitles(page), SHOWN).toContain('tidepool');
+        }
+
+        // Its code opens from the list, and the steps are as they were on the way back.
+        await panel(page).getByRole('button', { name: 'Hide the steps' }).click();
+        if (phone) await page.getByRole('button', { name: 'Repositories' }).click();
+        const entry = page.getByRole('list', { name: /^Repositories/ }).getByRole('button');
+        await entry.click();
+        await expect(page.getByRole('navigation', { name: 'Code path' })).toBeVisible();
+        await page.goBack();
+        await expect(page.getByRole('navigation', { name: 'Code path' })).toBeHidden();
+        const show = panel(page).getByRole('button', { name: 'Show how to save the first one' });
+        await show.click();
+        await expect(panel(page).getByRole('button', { name: 'Copy prompt' })).toBeVisible();
+        expect(vaultDigest(root)).toEqual({});
+
+        client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+        await record(client);
+        await expect(panel(page)).toHaveCount(0, SHOWN);
+        // With the repository in it, a phone's map is too far out for the titles of notes.
+        await expect.poll(() => drawnTitles(page), SHOWN).toContain(phone ? '1 note' : 'Kestrel');
+        expect((await seen()).slice(1)).toEqual(['empty', 'first-write', 'none']);
+        const beside = page.getByRole('complementary', { name: 'Kestrel' });
+        if (phone) await expect(beside).toHaveCount(0);
+        else await expect(beside).toContainText(THURSDAY, SHOWN);
+        await page.screenshot({ path: info.outputPath('first-note-with-code.png') });
+        stayed();
+      } finally {
+        await client?.stop();
+        await ui?.stop();
         removeRoot(root);
       }
     });

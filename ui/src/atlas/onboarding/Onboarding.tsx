@@ -34,6 +34,11 @@ export interface OnboardingProps {
   filteredOut: boolean;
   /** The live stream's status, when the page knows it. */
   stream?: StreamStatus;
+  /**
+   * There are repositories on the map, which stays in reach: the panel stands beside it, in
+   * the room that `MAP_BESIDE_PANEL` leaves, and in a narrow window at its foot.
+   */
+  besideMap?: boolean;
   /** Reads the map again, as the person asked. */
   onCheck: () => void;
   onClearFilters: () => void;
@@ -64,6 +69,11 @@ const FIND_PROMPT = 'What did I decide? Check Exograph.';
 /** Invented notes on a page of their own. It reads and writes no vault. */
 const SAMPLE = '/atlas/fixture/map';
 
+/** What the map's box gives up for the panel beside it. As wide as `BESIDE`. */
+export const MAP_BESIDE_PANEL = 'min-[1100px]:right-96';
+const BESIDE =
+  'items-end min-[1100px]:left-auto min-[1100px]:w-96 min-[1100px]:items-stretch min-[1100px]:p-0';
+
 const LINK = 'text-accent underline underline-offset-2';
 
 /**
@@ -74,11 +84,13 @@ function Panel({
   panel,
   held,
   title,
+  besideMap,
   children,
 }: {
   panel: RefObject<HTMLElement | null>;
   held: RefObject<boolean>;
   title: string;
+  besideMap: boolean;
   children?: ReactNode;
 }) {
   const id = useId();
@@ -93,7 +105,11 @@ function Panel({
       ref={panel}
       tabIndex={-1}
       aria-labelledby={id}
-      className="pointer-events-auto max-h-full w-full max-w-xl space-y-4 overflow-y-auto rounded-lg border border-line bg-surface p-5 text-md wrap-anywhere text-fg-muted shadow-md"
+      className={`pointer-events-auto max-h-full w-full max-w-xl space-y-4 overflow-y-auto rounded-lg border border-line bg-surface p-5 text-md wrap-anywhere text-fg-muted shadow-md ${
+        besideMap
+          ? 'min-[1100px]:space-y-3 min-[1100px]:rounded-none min-[1100px]:border-0 min-[1100px]:border-l min-[1100px]:p-4 min-[1100px]:shadow-none'
+          : ''
+      }`}
     >
       <h2 id={id} className="text-xl text-fg">
         {title}
@@ -202,7 +218,7 @@ function Steps({
 
 function Empty({
   stage,
-  props: { session, snapshot, stream, onCheck, onAdd },
+  props: { session, snapshot, stream, onCheck, onAdd, besideMap },
   guide,
 }: {
   stage: Extract<Stage, { kind: 'empty' }>;
@@ -250,6 +266,7 @@ function Empty({
         ) : null}
         <CheckAgain reading={snapshot.pendingAsOf !== undefined} onCheck={onCheck} />
       </div>
+      {besideMap ? <p className="text-sm">Choose a repository to explore its code.</p> : null}
       {teach ? (
         <p className="text-sm">
           Curious first?{' '}
@@ -389,7 +406,7 @@ function keyOf(stage: Stage): string {
 }
 
 export function Onboarding(props: OnboardingProps) {
-  const { session, snapshot, filteredOut, onFirstMemory, returnFocus } = props;
+  const { session, snapshot, filteredOut, onFirstMemory, returnFocus, besideMap = false } = props;
   const readable = session.vaults.read;
   const seen = useFirstWrite(readable);
   const { write, late } = props.firstWrite ?? seen;
@@ -457,9 +474,11 @@ export function Onboarding(props: OnboardingProps) {
       {stage.kind === 'shown' ? null : (
         <div
           data-onboarding={stage.kind}
-          className="pointer-events-none absolute inset-0 flex items-center justify-center p-4"
+          className={`pointer-events-none absolute inset-0 flex justify-center p-4 ${
+            besideMap ? BESIDE : 'items-center'
+          }`}
         >
-          <Panel key={key} panel={panel} held={held} title={titleOf(stage)}>
+          <Panel key={key} panel={panel} held={held} title={titleOf(stage)} besideMap={besideMap}>
             <Body stage={stage} props={props} guide={arrival === null} late={late} />
           </Panel>
         </div>

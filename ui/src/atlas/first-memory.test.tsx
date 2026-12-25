@@ -20,6 +20,8 @@ const NOTHING = {
   totals: { ...STATUS.totals, repos: 0 },
   repos: [],
 };
+/** The same, made with `exograph init --repo`. */
+const WITH_CODE = { ...NOTHING, totals: STATUS.totals, repos: STATUS.repos };
 const STEPS = 'No notes on the map yet';
 const SEEDING = /Ask your assistant to save one|Copy prompt|See a sample decision/;
 
@@ -523,10 +525,165 @@ describe('a memory with nothing in it', () => {
   });
 });
 
+describe('a memory with a repository and nothing else', () => {
+  /** Beside the map, and not over it. */
+  const beside = () => panel()?.className.includes('min-[1100px]:w-96');
+
+  it.each(['/', '/atlas?live=1'])(
+    'has the steps on its Atlas at once, beside the map, opened at %s',
+    async (path) => {
+      open(path, () => Promise.resolve(EMPTY), WITH_CODE);
+      expect(await screen.findByRole('heading', { name: STEPS })).toBeVisible();
+      expect(screen.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
+      const steps = within(panel() as HTMLElement);
+      expect(steps.getByRole('textbox', { name: 'Prompt for your assistant' })).toBeVisible();
+      expect(steps.getByRole('button', { name: 'Copy prompt' })).toBeVisible();
+      expect(steps.getByRole('link', { name: 'Open Setup' })).toHaveAttribute('href', '/setup');
+      expect(steps.getByRole('link', { name: 'See a sample decision' })).toBeVisible();
+      expect(steps.getByText('Choose a repository to explore its code.')).toBeVisible();
+      expect(beside()).toBe(true);
+      expect(screen.getByTestId('atlas-canvas').closest('.min-\\[1100px\\]\\:right-96')).not.toBe(
+        null,
+      );
+      expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
+    },
+  );
+
+  it('goes from loading to the steps with nothing else said, and stays beside the map', async () => {
+    const seen = new Set<string>();
+    const watch = new MutationObserver(() => {
+      for (const { textContent } of document.querySelectorAll('h2'))
+        if (/^No notes/.test(textContent)) seen.add(`${textContent} ${String(beside())}`);
+    });
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+    open('/', () => Promise.resolve(EMPTY), WITH_CODE);
+    await screen.findByRole('heading', { name: STEPS });
+    await pause(100);
+    watch.disconnect();
+    expect([...seen]).toEqual([`${STEPS} true`]);
+  });
+
+  it('selects the first note once it lands, as in any new memory', async () => {
+    const memory = new LocalMemory();
+    const { router } = open('/', memory.graph, WITH_CODE);
+    await screen.findByRole('heading', { name: STEPS });
+    act(() => {
+      memory.save(300);
+    });
+    expect(await screen.findByRole('heading', { name: 'Saved in person/alice' })).toBeVisible();
+    expect(beside()).toBe(true);
+    await waitFor(
+      () => {
+        expect(new URLSearchParams(router.state.location.search).get('note')).toBe(NOTE);
+      },
+      { timeout: 5000 },
+    );
+    expect(panel()).toBeNull();
+    expect(screen.getByText(/The first note is on the map/)).toBeInTheDocument();
+    expect(await screen.findByRole('complementary', { name: 'Fernhill picnic' })).toBeVisible();
+  });
+
+  it('stays beside the map while the count has the first note and the map does not', async () => {
+    let notes = 0;
+    const { client } = open('/', () => Promise.resolve(EMPTY), WITH_CODE);
+    const call = client.call.bind(client);
+    let counted = 0;
+    client.call = (async (tool: string, ...rest: [never]) => {
+      if (tool !== 'status') return call(tool as never, ...rest);
+      await Promise.resolve();
+      counted = notes;
+      return { ...WITH_CODE, vault: { ...NOTHING.vault, notes } };
+    }) as typeof client.call;
+    await screen.findByRole('heading', { name: STEPS });
+    notes = 1;
+    act(() => {
+      publishLiveEvent(WRITTEN);
+      publishMemoryChange('write');
+    });
+    await waitFor(() => expect(counted).toBe(1), { timeout: 5000 });
+    await pause(50);
+    expect(screen.getByRole('heading', { name: 'Saved in person/alice' })).toBeVisible();
+    expect(beside()).toBe(true);
+  });
+
+  it('keeps the steps as they were left when it reads again, and on the way back', async () => {
+    const user = userEvent.setup();
+    const { client, router } = open('/', () => Promise.resolve(EMPTY), WITH_CODE);
+    await user.click(await screen.findByRole('button', { name: 'Hide the steps' }));
+    const check = screen.getByRole('button', { name: 'Check again' });
+    await user.click(check);
+    expect(await screen.findByText('Checked. Nothing new yet.')).toBeVisible();
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await pause(300);
+    expect(check).toBeInTheDocument();
+    expect(check).toHaveFocus();
+    await user.click(within(screen.getByRole('tree')).getByText('org'));
+    expect(router.state.location.search).not.toBe('');
+    await act(() => router.navigate(-1));
+    await pause(50);
+    expect(router.state.location.search).toBe('');
+    expect(check).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show how to save the first one' })).toBeVisible();
+    const asked = client.calls.filter(
+      ({ tool, args }) => tool === 'status' && !('verbosity' in (args as object)),
+    );
+    expect(asked).toHaveLength(1);
+  });
+
+  it('leaves the person in the code they opened when the first note lands', async () => {
+    const memory = new LocalMemory();
+    const { router } = open('/', memory.graph, WITH_CODE);
+    await screen.findByRole('heading', { name: STEPS });
+    const list = screen.getByRole('list', { name: /^Repositories/ });
+    await userEvent.click(within(list).getAllByRole('button')[0] as HTMLElement);
+    const place = router.state.location.search;
+    expect(new URLSearchParams(place).has('repo')).toBe(true);
+    act(() => {
+      memory.save();
+    });
+    await screen.findByRole('treeitem', { name: /^person\/alice, 1 note/ }, { timeout: 5000 });
+    await drawn();
+    expect(router.state.location.search).toBe(place);
+  });
+
+  it('has the way back from a past date, and gives way to sources', async () => {
+    const user = userEvent.setup();
+    let notes = 0;
+    const { client } = open('/atlas?as_of=2026-01-01', () => Promise.resolve(EMPTY), WITH_CODE);
+    const call = client.call.bind(client);
+    client.call = (async (tool: string, ...rest: [never]) =>
+      tool === 'status'
+        ? { ...WITH_CODE, vault: { ...NOTHING.vault, notes } }
+        : call(tool as never, ...rest)) as typeof client.call;
+    const past = 'No notes on the map at this date';
+    expect(await screen.findByRole('heading', { name: past })).toBeVisible();
+    expect(document.body).not.toHaveTextContent(SEEDING);
+    await user.click(screen.getByRole('button', { name: 'Back to now' }));
+    expect(await screen.findByRole('heading', { name: STEPS })).toBeVisible();
+    notes = 2;
+    await user.click(screen.getByRole('button', { name: 'Check again' }));
+    const words = '2 notes in sources/ are ready to search.';
+    expect(await screen.findByRole('heading', { name: words }, { timeout: 6000 })).toBeVisible();
+    expect(screen.getByText(/Choose a repository to explore its code\./)).toBeVisible();
+    expect(panel()).toBeNull();
+  }, 10_000);
+
+  it('asks someone who can only read for no note', async () => {
+    const reader = { ...SESSION, vaults: { ...SESSION.vaults, write: [] } };
+    open('/', () => Promise.resolve(EMPTY), WITH_CODE, reader);
+    expect(await screen.findByRole('heading', { name: STEPS })).toBeVisible();
+    expect(panel()).toHaveTextContent('You can read here but not write.');
+    expect(panel()).toHaveTextContent('Choose a repository to explore its code.');
+    expect(screen.queryByRole('button', { name: 'Copy prompt' })).toBeNull();
+  });
+});
+
 describe('a memory that was there before', () => {
   it.each([
     ['sources', { ...NOTHING, vault: { ...NOTHING.vault, notes: 3 } }],
-    ['a repository', { ...NOTHING, totals: STATUS.totals, repos: STATUS.repos }],
+    ['sources and a repository', { ...WITH_CODE, vault: { ...NOTHING.vault, notes: 3 } }],
     [
       'a file that cannot be read',
       { ...NOTHING, vault: { ...NOTHING.vault, skipped: { unreadable: 1, oversize: 0 } } },
@@ -548,7 +705,7 @@ describe('a memory that was there before', () => {
 
   it.each([
     ['sources', { ...NOTHING, vault: { ...NOTHING.vault, notes: 3 } }],
-    ['a repository', { ...NOTHING, totals: STATUS.totals, repos: STATUS.repos }],
+    ['sources and a repository', { ...WITH_CODE, vault: { ...NOTHING.vault, notes: 3 } }],
   ])('has no first note with only %s, also under a filter that shows it', async (_, status) => {
     const user = userEvent.setup();
     const memory = new LocalMemory();
@@ -609,9 +766,7 @@ describe('a memory that was there before', () => {
     memory.failure = new ApiError(0, 'network', 'The Exograph server could not be reached.');
     const repo = STATUS.repos[0]?.repo ?? '';
     open(`/atlas?repo=${encodeURIComponent(repo)}`, memory.graph, {
-      ...NOTHING,
-      totals: STATUS.totals,
-      repos: STATUS.repos,
+      ...WITH_CODE,
     });
     const words = await screen.findByText(/The Exograph server could not be reached/);
     const alert = words.closest<HTMLElement>('[role=alert]');

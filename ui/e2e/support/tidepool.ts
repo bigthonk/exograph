@@ -72,11 +72,8 @@ export function manyFiles(count: number): Record<string, string> {
   );
 }
 
-/**
- * Writes a repository beside `root`, adds it to the root's configuration as `id`, and
- * returns the commit it is at. The index has it after a `sync`.
- */
-export function addRepository(
+/** Writes a repository beside `root`, as anyone's own checkout; the folder it is in. */
+export function makeRepository(
   root: string,
   { id = TIDEPOOL, more = {} }: { id?: string; more?: Record<string, string> } = {},
 ): string {
@@ -89,8 +86,20 @@ export function addRepository(
   git('init', '--quiet', '--initial-branch=main');
   git('add', '.');
   git('commit', '--quiet', '-m', 'Open the shop');
+  return dir;
+}
+
+/**
+ * Writes a repository beside `root`, adds it to the root's configuration as `id`, and
+ * returns the commit it is at. The index has it after a `sync`.
+ */
+export function addRepository(
+  root: string,
+  { id = TIDEPOOL, more = {} }: { id?: string; more?: Record<string, string> } = {},
+): string {
+  const dir = makeRepository(root, { id, more });
   appendFileSync(join(root, 'exograph.toml'), `\n[[repo]]\nid = "${id}"\nurl = "${dir}"\n`);
-  return git('rev-parse', 'HEAD');
+  return gitIn(dir)('rev-parse', 'HEAD');
 }
 
 /** Advance the branch so a read of the first commit differs from a read of HEAD. */

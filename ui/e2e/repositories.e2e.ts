@@ -423,7 +423,7 @@ test.describe('exploring a repository on the Atlas', () => {
       await open(page, alice);
       const entry = list(page).getByRole('button', { name: TIDEPOOL });
       await expect(entry).toBeVisible();
-      await expect(page.getByText('No notes you can read yet.')).toBeVisible();
+      await expect(heading(page, 'No notes on the map yet')).toBeVisible();
       await expectAccessible(page, 'the Atlas of a repository without notes');
       await page.screenshot({ path: test.info().outputPath('zero-anchor-overview.png') });
 

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { ApiError } from '../api/client';
 import { useToolQuery } from '../api/hooks';
 import { useReadySession } from '../app/session-context';
+import { countsOf } from '../atlas/code/repositories';
 import type { AtlasSnapshot, AtlasStore } from '../atlas/data';
 
 const STARTUP_DELAYS = [250, 750, 2000];
@@ -66,15 +67,17 @@ export function useFirstRun(
   const preparing =
     (starting && attempt === 0) ||
     (!overview && snapshot.status === 'loading' && error?.code === 'not_indexed');
+  const answer = check && !loading ? data : undefined;
+  const counts = useMemo(() => (answer ? countsOf(answer) : undefined), [answer]);
   return {
-    show:
-      enabled &&
-      check &&
-      !loading &&
-      data?.vault.notes === 0 &&
-      data.vault.skipped.unreadable === 0 &&
-      data.vault.skipped.oversize === 0 &&
-      data.totals.repos === 0,
+    show: enabled && counts?.noteless === true && counts.repositories === 0,
+    /** What `status` counted, while it is asked here. */
+    counts,
+    dismissed,
+    /** The Atlas has its own words for this memory: the welcome page is not asked for again. */
+    dismiss: () => {
+      setDismissed(true);
+    },
     openAtlas: () => {
       setDismissed(true);
       void store.load();

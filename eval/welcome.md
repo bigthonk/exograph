@@ -21,5 +21,9 @@ Run `cd ui && npm test -- src/atlas/first-memory.test.tsx` and
 second fail: a new root's Atlas did not say how to have a first note saved, nor that one had
 arrived. The journey of the published quickstart passed already. It runs the commands of
 `site/start/` in a clean profile, and the tests make an assistant's tool calls themselves. No
-model runs. A root with anything in it keeps the Atlas it had, and hidden notes never ask for
-a first one.
+model runs. A root with notes, sources or unreadable files keeps the Atlas it had, and hidden
+notes never ask for a first one.
+
+A root made with `exograph init --repo .` is a new root too (#809). Before that issue its
+Atlas had no prompt, no way to Setup and no sample, so the tests of "a memory with a repository
+and nothing else" and the journeys "made with a repository" fail there.
