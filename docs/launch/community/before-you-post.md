@@ -87,9 +87,9 @@ the folder.
 1. **Make it useless first.** Replace a leaked key where you got it. For a hosted Exograph
    token run `exograph credential revoke --root <folder> <id>`, with the id from
    `exograph credential list --root <folder>`. Stop `exograph ui` to end the link it printed.
-2. **Then take it down.** Delete your comment. You can't delete an issue yourself, so edit
-   it and then
+2. **Then take it down.** Delete your comment. You can't delete an issue yourself, so
+   change its title if that gave anything away, and edit the text or picture out. Then
    [delete the old revision](https://docs.github.com/en/communities/moderating-comments-and-conversations/tracking-changes-in-a-comment)
-   from its edit history, or anyone can still read it there. If the title or a picture gave
-   it away, reply and ask for the issue to be deleted, without repeating what leaked.
+   from its edit history, or anyone can still read it there. If it was in the title or a
+   picture, now reply and ask for the issue to be deleted. Don't repeat what leaked.
 3. **Assume it was seen.** Emails already sent can't be recalled.

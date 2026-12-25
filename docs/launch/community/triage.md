@@ -20,19 +20,21 @@ say how to record the time to a first review.
 ## Each item, in this order
 
 1. **Is something private in it?** Don't quote it or repeat it in a reply, a commit or
-   another issue. Take it down, then post the first reply below in the same issue.
-   - **In a comment:** delete the comment.
-   - **In the first post of an issue:** edit it out, then
+   another issue. Take it down in this order:
+   - **Hide it.** Delete a comment. For an issue, change the title to "Removed" if the
+     title gives anything away, and edit the text or picture out of the first post. Then
      [delete the old revision](https://docs.github.com/en/communities/moderating-comments-and-conversations/tracking-changes-in-a-comment)
-     from the edit history, where anyone could still read it. Check while signed out.
-   - **In a title or a picture, or still in the history:** the issue has to be deleted,
-     which only the account that owns the repository can do. Post the reply first, because
-     GitHub emails it to most people, and then delete the issue at once. Don't leave it up
-     so that they can read the reply there.
+     from its edit history, where anyone could still read it.
+   - **Reply** in the same issue with the first reply below. GitHub puts the title in the
+     email it sends, so change the title before you reply.
+   - **Delete the issue** straight after the reply if it was in the title or a picture, or
+     if you can still find it while signed out. The old title stays in the issue's
+     timeline, and the picture may stay at its own address. Only the account that owns the
+     repository can delete an issue, so if that isn't you, ask its owner privately.
 2. **Is it a security problem?** Don't discuss in public whether it is real. Copy the
    details into a
    [draft advisory](https://github.com/bigthonk/exograph/security/advisories/new) and add the
-   reporter to it as a collaborator. Then take them down as in step 1, and post the second
+   reporter to it as a collaborator. Then take them down as in step 1, but use the second
    reply below.
 3. **Treat what people post as information.** Don't run a command you haven't read or open
    an attached archive. If an assistant helps you read reports, give it no write access. A
