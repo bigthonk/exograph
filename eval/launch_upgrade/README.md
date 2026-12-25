@@ -30,7 +30,7 @@ python3 eval/launch_upgrade/run_test.py --name <name> \
 
 The first takes a second and needs no archive. The second is the drill. It prints its report as
 JSON and ends with 1 if anything is wrong. The third plants nine faults in the candidate, and
-each must fail the drill for its own reason. The last two take about 25 seconds each on an idle
+each must fail the drill for its own reason. The last two take about 30 seconds each on an idle
 computer, and minutes on a busy one. `TMPDIR` on a memory disk makes them faster.
 
 `--browser <folder>` also opens the upgraded memory in Chromium and leaves two pictures there.
@@ -65,9 +65,10 @@ it; and a linked settings file does become a plain file, as the recipe says.
 ## Result
 
 2026-12-25, Linux x86-64: **pass**, for `v0.1.0` (program `sha256:abf15d65…`) and
-`v0.1.0-dev.57d5d5685eea` (program `sha256:b46062c5…`, from release run 51730738049). All eight
-planted faults were caught, and Chromium showed the correction, the replaced line, the link and
-the map.
+`v0.1.0-dev.cb3afc6018bc` (program `sha256:16685de6…`, from release run 51815718677). All nine
+planted faults were caught. On `v0.1.0-dev.57d5d5685eea` Chromium showed the correction, the
+replaced line, the link and the map. `v0.1.0-dev.d4fd6344209d` fails: it never gets over a sync
+that was killed while it wrote the refs (#822).
 
 ## Limits
 
