@@ -88,8 +88,9 @@ export function NotePanel(props: NotePanelProps) {
   // On a phone the map can be lower than the heading and the buttons are together, so there
   // the whole panel scrolls, and not the part between them. Another note starts at its top.
   const panel = useRef<HTMLElement>(null);
+  const contents = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (panel.current) panel.current.scrollTop = 0;
+    for (const box of [panel.current, contents.current]) if (box) box.scrollTop = 0;
   }, [placed.key]);
   return (
     <aside
@@ -119,7 +120,10 @@ export function NotePanel(props: NotePanelProps) {
           <span className="sr-only">Clear the selection</span>
         </button>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 max-md:flex-none max-md:overflow-visible">
+      <div
+        ref={contents}
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 max-md:flex-none max-md:overflow-visible"
+      >
         <dl className={props.lineFocused ? 'hidden' : 'flex flex-col gap-4'}>
           <Row label={asOf === null ? 'Lines' : `Lines valid on ${asOf}`}>
             <span className="tabular-nums">

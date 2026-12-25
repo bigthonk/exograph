@@ -43,11 +43,16 @@ it('starts another note at its top, and leaves the same note where it was scroll
   );
   const { rerender } = render(panel(placed('a.md', 'First')));
   const box = screen.getByRole('complementary', { name: 'First' });
+  // On a phone the panel scrolls, in a wider window its contents do.
+  const contents = box.querySelector('dl')?.parentElement;
+  if (!contents) throw new Error('no contents');
+  const at = () => [box.scrollTop, contents.scrollTop];
   box.scrollTop = 120;
+  contents.scrollTop = 90;
   // Read again: the same note in a new object.
   rerender(panel(placed('a.md', 'First'), true));
-  expect(box.scrollTop).toBe(120);
+  expect(at()).toEqual([120, 90]);
   rerender(panel(placed('b.md', 'Second')));
   expect(screen.getByRole('complementary', { name: 'Second' })).toBe(box);
-  expect(box.scrollTop).toBe(0);
+  expect(at()).toEqual([0, 0]);
 });

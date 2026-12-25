@@ -555,7 +555,7 @@ describe('the bars around the map', () => {
       expect(new URLSearchParams(router.state.location.search).get('note')).toBe(NOTE);
     });
     // The note is gone again. No first note is waited for any more.
-    await act(() => router.navigate('/atlas?live=1'));
+    await act(() => router.navigate('/atlas?vault=org'));
     memory.indexed = Infinity;
     act(() => {
       publishMemoryChange('write');
@@ -567,7 +567,7 @@ describe('the bars around the map', () => {
   it('stay away through a failure, and are there under a filter and on a past date', async () => {
     const user = userEvent.setup();
     const memory = new LocalMemory();
-    const { router } = open('/atlas?live=1', memory.graph);
+    const { router } = open('/atlas?vault=org', memory.graph);
     await screen.findByRole('heading', { name: STEPS });
     expect(bars()).toEqual(NONE);
     const filters = screen.getByRole('region', { name: 'Atlas filters' });
@@ -597,7 +597,7 @@ describe('the bars around the map', () => {
     ['open code', '/atlas?repo=example.test%2Fkestrel', /kestrel/],
   ])('are there with %s in a new memory', async (_, address, words) => {
     const memory = new LocalMemory();
-    const { router } = open('/atlas?live=1', (query) =>
+    const { router } = open('/atlas?vault=org', (query) =>
       query.as_of === '2026-01-02'
         ? Promise.reject(new ApiError(400, 'invalid_argument', 'That is no date here.'))
         : memory.graph(query),
@@ -607,6 +607,15 @@ describe('the bars around the map', () => {
     await act(() => router.navigate(address));
     await screen.findAllByText(words);
     await waitFor(() => expect(bars().dates).toBe(true));
+  });
+
+  it('stay while Live firing is on, which is turned off there', async () => {
+    const { router } = open('/atlas?vault=org&live=1', () => Promise.resolve(EMPTY));
+    await screen.findByRole('heading', { name: STEPS });
+    expect(bars()).toEqual(ALL);
+    await userEvent.click(screen.getByRole('button', { name: 'Live firing' }));
+    expect(router.state.location.search).toBe('?vault=org');
+    expect(screen.getByRole('button', { name: 'Live firing' })).toHaveFocus();
   });
 
   it('are there over the list of sources, which a link to one opens', async () => {
@@ -621,7 +630,7 @@ describe('the bars around the map', () => {
 
   it('are back when the server has left some of the map out', async () => {
     let cut = false;
-    open('/atlas?live=1', () => Promise.resolve(cut ? { ...EMPTY, cut } : EMPTY));
+    open('/atlas?vault=org', () => Promise.resolve(cut ? { ...EMPTY, cut } : EMPTY));
     await screen.findByRole('heading', { name: STEPS });
     expect(bars()).toEqual(NONE);
     cut = true;
@@ -636,7 +645,7 @@ describe('the bars around the map', () => {
     const counted = new Promise<void>((resolve) => {
       count = resolve;
     });
-    const { client } = open('/atlas?live=1', () => Promise.resolve(EMPTY));
+    const { client } = open('/atlas?vault=org', () => Promise.resolve(EMPTY));
     const call = client.call.bind(client);
     client.call = async (tool: string, ...rest: [never]) => {
       if (tool === 'status') await counted;
@@ -672,7 +681,7 @@ describe('the bars around the map', () => {
 
   it('stay in a memory that has only sources', async () => {
     const status = { ...NOTHING, vault: { ...NOTHING.vault, notes: 3 } };
-    open('/atlas?live=1', () => Promise.resolve(EMPTY), status);
+    open('/atlas?vault=org', () => Promise.resolve(EMPTY), status);
     await screen.findByRole('heading', { name: '3 notes in sources/ are ready to search.' });
     expect(bars()).toEqual(ALL);
   });

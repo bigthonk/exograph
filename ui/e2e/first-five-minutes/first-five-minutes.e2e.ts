@@ -348,8 +348,11 @@ const inSight = (target: Locator) =>
         ({ left, top, bottom, width, height }) =>
           height > 0 &&
           bottom <= more.top &&
+          // From edge to edge both ways; 8 pixels in, past the rounded corners.
           [1, height / 4, height / 2, (3 * height) / 4, height - 1].every((y) =>
-            node.contains(document.elementFromPoint(left + width / 2, top + y)),
+            [8, width / 4, width / 2, (3 * width) / 4, width - 8].every((x) =>
+              node.contains(document.elementFromPoint(left + x, top + y)),
+            ),
           ),
       )
     );

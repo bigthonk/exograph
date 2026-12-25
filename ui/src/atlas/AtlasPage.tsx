@@ -1295,8 +1295,9 @@ function LiveAtlas({
   if (mayAsk && !codeReady) setCodeReady(true);
   // In a memory still waiting for its first note there is nothing to move, search or go back
   // to. The room of the bars for that goes to the first steps, also while a failure is told in
-  // their place. The bars are back with the note, or a filter. One the person has been in is
-  // not taken from them, unless the welcome page did.
+  // their place. The bars are back with the note, or a filter, and stay while Live is on, which
+  // is turned off there. One the person has been in is not taken from them, unless the welcome
+  // page did.
   const [barsUsed, setBarsUsed] = useState(resumed);
   if (firstRun.show && barsUsed) setBarsUsed(false);
   const barsAway =
@@ -1310,6 +1311,7 @@ function LiveAtlas({
     loc.note === null &&
     code === null &&
     filterCount === 0 &&
+    !live &&
     !sourcesOpen &&
     !barsUsed;
   const bar = {
