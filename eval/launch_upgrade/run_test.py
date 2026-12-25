@@ -233,7 +233,7 @@ new="$HOME/exograph/index/rattle-v1"
 FAULTS = {
     "loses a line when it first indexes":
         ('[ "$1" != sync ] || { grep -v "ferry sails at nine" "$ferry" > "$ferry.x"; mv "$ferry.x" "$ferry"; }',
-         [], "step 3 ended with 1"),
+         [], "changed, and should not have: ['exograph/vaults/person/alice/projects/ferry.md'"),
     "doubles a line when a client starts it":
         ('[ "$1" != serve ] || grep -m1 "^- .fact" "$ferry" >> "$ferry"', [], "other answers"),
     "touches a note's mode when a client starts it":

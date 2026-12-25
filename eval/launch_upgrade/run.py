@@ -256,8 +256,10 @@ class Drill:
 
         self.home.load("installed")
         follow(self.home, 2)
-        said = follow(self.home, 3)
         self.unchanged(home, PROGRAM, NEW_INDEX, r"exograph/index")
+        home = tree(self.home.home)
+        said = follow(self.home, 3)
+        self.unchanged(home)
         require(clients.registrations(self.home.home) == self.registered, "a registration changed")
         with self.home.client("codex") as codex:
             same("after the recipe", settle(codex, self.asked), self.answers)
@@ -474,6 +476,7 @@ class Drill:
                        % (broken, shutil.which("git", path=self.home.env["PATH"])), encoding="utf-8")
         git.chmod(0o755)
         broken.touch()
+        known = len(RETRIED)
         try:
             with self.home.client("codex") as codex:
                 until = time.monotonic() + DEADLINE
@@ -488,7 +491,7 @@ class Drill:
                 same("after a sync that failed", settle(codex, self.asked), self.answers)
         finally:
             git.unlink()
-            RETRIED.clear()             # planted, so no news for the report
+            del RETRIED[known:]         # planted, so no news for the report
         self.report["a sync that failed"] = "the recipe's command said why; the open client tried again"
 
     def stage(self):
@@ -662,6 +665,11 @@ class Drill:
         start = tree(self.home.home)
         require("set-aside away first" in follow(self.home, 5, ok=False), "step 5 twice does not say what is in the way")
         self.unchanged(start, SIDECARS)
+        self.home.load("upgraded")
+        ferry = self.root / "vaults" / VAULT / FERRY
+        ferry.write_text("".join(x for x in ferry.read_text(encoding="utf-8").splitlines(True)
+                                 if "ferry sails at nine" not in x), encoding="utf-8")
+        require("< - [decision]" in follow(self.home, 3, ok=False), "step 3 does not show a line that was lost")
         self.report["recipe out of order"] = "stopped, and nothing changed"
 
     def linked_memory(self):
