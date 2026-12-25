@@ -3,6 +3,7 @@
 
 import { act, render, renderHook, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { flushSync } from 'react-dom';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,7 +31,7 @@ import {
 import { TrailOverlay } from './TrailOverlay';
 import { TrailText } from './TrailText';
 import { evidenceOf, handClock, stepOf } from './testing';
-import type { Project } from './types';
+import type { Project, TrailStep } from './types';
 import { MAX_STEPS, useTrails } from './useTrails';
 
 beforeEach(() => {
@@ -365,4 +366,40 @@ describe('the text', () => {
     await userEvent.keyboard('{Enter}');
     expect(onClear).toHaveBeenCalledTimes(1);
   });
+});
+
+it('goes on as one drawing when new steps arrive within a frame', () => {
+  const { clock, pass, waiting } = handClock();
+  let arrive: (() => void) | undefined;
+  // The steps change after the frame has begun, before what it drew is shown.
+  const midway = {
+    ...clock,
+    now: () => {
+      const run = arrive;
+      arrive = undefined;
+      run?.();
+      return clock.now();
+    },
+  };
+  const overlay = (steps: TrailStep[]) => (
+    <TrailOverlay
+      steps={steps}
+      project={projectOnMap()}
+      linked={linkedOnMap}
+      still={false}
+      clock={midway}
+    />
+  );
+  const view = render(overlay([stepOf(READ, 1000, 'a')]));
+  arrive = () => {
+    flushSync(() => {
+      view.rerender(overlay([stepOf(READ, 1000, 'a'), stepOf(WRITE, 1000, 'b')]));
+    });
+  };
+  act(() => {
+    pass(16);
+  });
+  expect(waiting()).toBe(1);
+  view.unmount();
+  expect(waiting()).toBe(0);
 });

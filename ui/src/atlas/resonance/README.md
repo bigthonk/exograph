@@ -6,7 +6,8 @@ spokes (`../growth.ts`); a reinforced claim gets concentric rings and keeps one 
 each separate origin, up to four.
 
 Nothing here calls the server, writes a note or changes a claim's `#stated`, `#inferred` or
-`#hunch`. No view uses it yet.
+`#hunch`. `../liveOverlay/` uses it for live
+writes.
 
 ## Use it
 

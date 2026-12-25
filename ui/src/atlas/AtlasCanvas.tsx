@@ -8,11 +8,11 @@ import { useState, useEffect, useImperativeHandle, useLayoutEffect, useRef, type
 import { SelectionGraph } from './SelectionGraph';
 import { AtlasEngine, type EngineInputs } from './engine';
 import type { ShelfCell } from './layout';
+import { LiveOverlay, LiveStory } from './liveOverlay';
 
 export type { ViewInfo } from './engine';
 
 export interface AtlasCanvasHandle {
-  previewGrowth?: () => void;
   dismissGraph?: (done: () => void) => boolean;
   fit: () => void;
   zoomBy: (factor: number) => void;
@@ -29,13 +29,33 @@ export interface AtlasCanvasHandle {
   frameFolder: (vault: string, folder: string) => void;
 }
 
-export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<AtlasCanvasHandle> }) {
+/** Where everything is until there is an engine to ask. */
+const OFF_MAP = { x: -10_000, y: -10_000 };
+
+export function AtlasCanvas({
+  ref,
+  live = false,
+  ...inputs
+}: EngineInputs & {
+  ref?: Ref<AtlasCanvasHandle>;
+  /** Tell over the map what each live call does (liveOverlay/). */
+  live?: boolean;
+}) {
   const [traceOnly, setTraceOnly] = useState(false);
   const [legend, setLegend] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const engine = useRef<AtlasEngine | null>(null);
   const latest = useRef(inputs);
+  const [story] = useState(() => new LiveStory());
+  const [camera] = useState(() => ({
+    project: (point: { x: number; y: number }) => engine.current?.project(point) ?? OFF_MAP,
+    get zoom() {
+      return engine.current?.zoom ?? 1;
+    },
+    revealNote: (key: string) => engine.current?.revealNote(key),
+    revealVault: (id: string) => engine.current?.revealVault(id),
+  }));
   const [previousSelection, setPreviousSelection] = useState(inputs.selected);
   const [detail, setDetail] = useState<string | null>(null);
   const dismiss = useRef<((done: () => void) => void) | null>(null);
@@ -67,6 +87,7 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
       ...(selected ? { selected: null, treeFocus: null, neighbourhood: null, extraEdges: [] } : {}),
       traceOnly,
       onSelectNote: choose,
+      ...(live ? { onGrowth: story.grew } : {}),
     };
     engine.current?.update(latest.current);
   });
@@ -86,10 +107,6 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
   useImperativeHandle(
     ref,
     () => ({
-      previewGrowth: () => {
-        engine.current?.previewGrowth();
-        setLegend(false);
-      },
       dismissGraph: (done) => {
         if (!dismiss.current) return false;
         dismiss.current(done);
@@ -118,6 +135,17 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
         data-testid="atlas-canvas"
         className="block cursor-grab touch-none select-none"
       />
+      {live && (
+        <LiveOverlay
+          story={story}
+          scene={inputs.scene}
+          filters={inputs.filters}
+          focusedVault={inputs.focusedVault}
+          asOf={inputs.asOf}
+          camera={camera}
+          covered={!!selected}
+        />
+      )}
       <div
         hidden={!!selected}
         className="absolute right-3 bottom-3 flex items-center gap-1 rounded-full border border-map-line bg-map px-2 py-1 text-xs text-map-ink"
@@ -146,15 +174,6 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
         )}
         {legend && (
           <div className="absolute right-0 bottom-10 w-60 rounded-lg border border-map-line bg-map p-4 text-left leading-6 shadow-sm">
-            <button
-              type="button"
-              className="mb-2 rounded-full bg-map-ink px-3 text-map hover:bg-map-ink-muted"
-              onClick={() => {
-                if (engine.current?.previewGrowth()) setLegend(false);
-              }}
-            >
-              Preview growth ↗
-            </button>
             <p>● &nbsp; Note with observations</p>
             <p>○ &nbsp; No observations shown</p>
             <p>◎ &nbsp; Selected or hovered note</p>
