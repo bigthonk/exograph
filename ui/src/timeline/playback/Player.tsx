@@ -1,0 +1,551 @@
+// The days of a history, played on the shared recap clock: the map, its controls, what
+// changed on the day shown, and every day in words. Nothing plays until it is asked to, and
+// playing asks the server nothing: only opening a note's evidence does.
+
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
+
+import { Button } from '../../components/Button';
+import { RecapClock, SPEEDS, type Speed } from '../../recap/player';
+import { useTheme } from '../../theme/theme-context';
+import { compareFrames, type FrameChanges, type GraphHistory } from '../history';
+import { linkedWith, type EvidenceNote } from './evidence';
+import { EvidenceView } from './EvidenceView';
+import { PlaybackMap } from './PlaybackMap';
+import { landedAt, pictureAt, stageOf, stepAt, type Stage, type Step } from './stage';
+import {
+  changedNotes,
+  changesText,
+  count,
+  firstNotes,
+  gapsOf,
+  linkText,
+  skippedText,
+  stepText,
+  totalsText,
+} from './words';
+
+/** Changed notes and links listed before the rest are asked for. */
+const FEW = 12;
+/** Names in one row of the list of every day. */
+const NAMES = 3;
+
+const HEADING = 'text-md font-semibold text-fg';
+
+interface Opened {
+  note: EvidenceNote;
+  linked: readonly string[];
+  day: string;
+  /** What the focus goes back to. */
+  from: HTMLElement | null;
+}
+
+export interface PlayerProps {
+  history: GraphHistory;
+  /** Moves the scrubber to a day, and closes the timelapse; null when no day can be shown there. */
+  onDay: ((day: string) => void) | null;
+  /** The last day the map can be opened on. */
+  today: string;
+  /** Told of the evidence that is open, so that Escape can close it first. */
+  onEvidence: (close: (() => void) | null) => void;
+  /** Told that the evidence could not be read: the viewer may have lost the vault. */
+  onFailed: () => void;
+  /** What there is to know of the whole range, under the map. */
+  children: ReactNode;
+}
+
+export function Player({ history, onDay, today, onEvidence, onFailed, children }: PlayerProps) {
+  const stage = useMemo(() => stageOf(history), [history]);
+  const [clock] = useState(() => new RecapClock(stage.duration));
+  const [opened, setOpened] = useState<Opened | null>(null);
+  useEffect(
+    () => () => {
+      clock.pause();
+    },
+    [clock],
+  );
+
+  const close = useCallback(() => {
+    setOpened(null);
+  }, []);
+  // The days come back into view first: what is hidden takes no focus.
+  const back = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    onEvidence(opened ? close : null);
+    if (opened) back.current = opened.from;
+    else {
+      back.current?.focus();
+      back.current = null;
+    }
+  }, [opened, close, onEvidence]);
+
+  const open = (note: EvidenceNote, day: string, from: HTMLElement) => {
+    clock.pause();
+    setOpened({ note, linked: linkedWith(history, note), day, from });
+  };
+  return (
+    <>
+      <div hidden={opened !== null} className={opened ? '' : 'flex flex-col gap-4'}>
+        <Days
+          stage={stage}
+          history={history}
+          clock={clock}
+          onDay={onDay}
+          today={today}
+          onEvidence={open}
+        >
+          {children}
+        </Days>
+      </div>
+      {opened ? (
+        <EvidenceView
+          note={opened.note}
+          linked={opened.linked}
+          day={opened.day}
+          onFailed={onFailed}
+          onBack={close}
+        />
+      ) : null}
+    </>
+  );
+}
+
+type OpenEvidence = (note: EvidenceNote, day: string, from: HTMLElement) => void;
+
+function Days({
+  stage,
+  history,
+  clock,
+  onDay,
+  today,
+  onEvidence,
+  children,
+}: {
+  children: ReactNode;
+  stage: Stage;
+  history: GraphHistory;
+  clock: RecapClock;
+  onDay: PlayerProps['onDay'];
+  today: string;
+  onEvidence: OpenEvidence;
+}) {
+  // Not the moment itself: only the map follows that, many times a second.
+  const index = useSyncExternalStore(clock.subscribe, () => stepAt(stage, clock.getSnapshot().ms));
+  const playing = useSyncExternalStore(clock.subscribe, () => clock.getSnapshot().playing);
+  const speed = useSyncExternalStore(clock.subscribe, () => clock.getSnapshot().speed);
+  const [since, setSince] = useState<Since>('before');
+  const { steps } = stage;
+  const step = steps[index];
+  const go = useCallback(
+    (to: number) => {
+      clock.pause();
+      // With its changes landed: stopping halfway would show a link that leads nowhere.
+      clock.seek(landedAt(Math.max(0, Math.min(steps.length - 1, to))));
+    },
+    [clock, steps.length],
+  );
+  if (!step) return null;
+  const { frame, changes } = step;
+  const last = steps.length - 1;
+  const several = last > 0;
+  const words = stepText(frame, changes);
+  return (
+    <>
+      <div className="grid items-start gap-4 lg:grid-cols-[3fr_2fr]">
+        {/* The map and its controls stay in view beside a long list. */}
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-surface lg:sticky lg:top-0">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2">
+            <p className="text-xl font-semibold text-fg tabular-nums" data-testid="timelapse-day">
+              {frame.day}
+            </p>
+            <p className="text-md text-fg-muted">{totalsText(frame)}</p>
+            {several ? (
+              <p className="ml-auto text-sm text-fg-muted tabular-nums">
+                Day {index + 1} of {steps.length}
+              </p>
+            ) : null}
+          </div>
+          <div className="relative border-t border-line">
+            <Moment stage={stage} clock={clock} label={`Map of ${words}`} />
+            {frame.state === 'missing' ? (
+              <p className="absolute inset-x-0 top-1/2 -translate-y-1/2 px-4 text-center text-md text-fg-muted">
+                What the map held on this day is not known.
+              </p>
+            ) : null}
+          </div>
+          {several ? (
+            // None is ever disabled: a button that is loses the keyboard's focus.
+            <div className="flex flex-wrap items-center gap-2 border-t border-line p-2">
+              <input
+                type="range"
+                min={0}
+                max={last}
+                step={1}
+                value={index}
+                aria-label="Day of the timelapse"
+                aria-valuetext={`${frame.day}, ${totalsText(frame)}`}
+                onChange={(event) => {
+                  go(Number(event.target.value));
+                }}
+                className="h-6 w-full cursor-pointer accent-fg"
+              />
+              <Button
+                className="h-8 w-20"
+                onClick={() => {
+                  if (playing) go(index);
+                  else clock.play();
+                }}
+              >
+                {playing ? 'Pause' : 'Play'}
+              </Button>
+              <Button
+                className="h-8"
+                onClick={() => {
+                  go(index - 1);
+                }}
+              >
+                Previous day
+              </Button>
+              <Button
+                className="h-8"
+                onClick={() => {
+                  go(index + 1);
+                }}
+              >
+                Next day
+              </Button>
+              <label className="ml-auto flex items-center gap-2 text-sm text-fg-muted">
+                Speed
+                <select
+                  value={speed}
+                  onChange={(event) => {
+                    clock.setSpeed(Number(event.target.value) as Speed);
+                  }}
+                  className="h-8 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg"
+                >
+                  {SPEEDS.map((choice) => (
+                    <option key={choice} value={choice}>
+                      {choice}×
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ) : null}
+        </div>
+        <Changed
+          // A longer list was asked for on one day, not on the next.
+          key={index}
+          stage={stage}
+          index={index}
+          history={history}
+          since={since}
+          onSince={setSince}
+          onReach={() => {
+            if (playing) go(index);
+          }}
+          onEvidence={onEvidence}
+          onDay={onDay !== null && frame.day <= today ? onDay : null}
+        />
+      </div>
+      {/* Said when the reader stops on a day or steps to one, and not while it plays. */}
+      <p role="status" className="sr-only">
+        {playing ? '' : words}
+      </p>
+      {children}
+      <EveryDay stage={stage} history={history} onGo={go} />
+    </>
+  );
+}
+
+/** The map as the clock has it. */
+function Moment({ stage, clock, label }: { stage: Stage; clock: RecapClock; label: string }) {
+  const { reducedMotion: still } = useTheme();
+  const { ms } = useSyncExternalStore(clock.subscribe, clock.getSnapshot);
+  // Without motion a day is one picture from its start to its end.
+  const at = still ? landedAt(stepAt(stage, ms)) : ms;
+  const picture = useMemo(() => pictureAt(stage, at, still), [stage, at, still]);
+  return <PlaybackMap picture={picture} bounds={stage.bounds} label={label} />;
+}
+
+type Since = 'before' | 'first';
+
+/** What changed on the day shown, with a way to the evidence of each note. */
+function Changed({
+  stage: { steps },
+  index,
+  history,
+  since,
+  onSince,
+  onReach,
+  onEvidence,
+  onDay,
+}: {
+  stage: Stage;
+  index: number;
+  history: GraphHistory;
+  since: Since;
+  onSince: (since: Since) => void;
+  /** The reader reached for something in here: the next day would take it from them. */
+  onReach: () => void;
+  onEvidence: OpenEvidence;
+  onDay: ((day: string) => void) | null;
+}) {
+  const heading = useId();
+  const [first, step] = [steps[0], steps[index]];
+  const changes = useMemo<FrameChanges | null>(
+    () =>
+      since === 'first' && first && step && index > 1
+        ? compareFrames(first.frame, step.frame)
+        : (step?.changes ?? null),
+    [since, first, step, index],
+  );
+  const notes = useMemo(
+    () => (changes ? changedNotes(changes) : step ? firstNotes(step.frame) : []),
+    [changes, step],
+  );
+  if (!step) return null;
+  const { frame } = step;
+  const skipped = since === 'first' && index > 1 ? null : skippedText(frame, history.time);
+  const titles = titlesOf(steps, index);
+  const links = changes
+    ? [
+        ...changes.edges.entered.map((edge) => ({ edge, says: 'came' })),
+        ...changes.edges.ended.map((edge) => ({ edge, says: 'ended' })),
+        ...changes.edges.removed.map((edge) => ({ edge, says: 'removed' })),
+      ]
+    : [];
+  return (
+    <section
+      aria-labelledby={heading}
+      onFocus={onReach}
+      onPointerDown={onReach}
+      className="flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-surface p-3"
+    >
+      <h2 id={heading} className={HEADING}>
+        {changes ? `Changed by ${frame.day}` : `On ${frame.day}`}
+      </h2>
+      {index > 1 ? (
+        <label className="flex flex-wrap items-center gap-2 text-fg-muted">
+          Compared with
+          <select
+            value={since}
+            onChange={(event) => {
+              onSince(event.target.value as Since);
+            }}
+            className="h-8 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg"
+          >
+            <option value="before">the day before it here, {steps[index - 1]?.frame.day}</option>
+            <option value="first">the first day, {first?.frame.day}</option>
+          </select>
+        </label>
+      ) : null}
+      <p className="text-md text-fg">
+        {changes
+          ? `${changesText(changes)}.`
+          : frame.state === 'missing'
+            ? 'The timelapse starts here, with a day that is not known.'
+            : frame.nodes.length === 0
+              ? 'The timelapse starts here, with no note yet.'
+              : `The timelapse starts here, with ${totalsText(frame)}.`}
+        {skipped ? ` ${skipped}` : ''}
+      </p>
+      {gapsOf(frame, step.unplaced).map((gap) => (
+        <p key={gap} className="text-fg-muted">
+          {gap}
+        </p>
+      ))}
+      <Some
+        items={notes}
+        label={changes ? 'Notes that changed' : 'Notes of the first day'}
+        more={(n) => `Show ${count(n, 'more note')}`}
+        keyOf={({ node }) => node.id}
+      >
+        {({ node, says, tags }) => (
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="text-md font-medium text-fg">
+                {node.title}
+                {tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="ml-2 rounded-sm border border-line px-1 text-xs font-normal text-fg-muted"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </p>
+              <p className="text-fg-muted">{says}.</p>
+            </div>
+            <Button
+              className="h-7 shrink-0 text-sm"
+              aria-label={`Evidence: ${node.title}`}
+              onClick={(event) => {
+                const { vault, path, title } = node;
+                onEvidence({ vault, path, title }, frame.day, event.currentTarget);
+              }}
+            >
+              Evidence
+            </Button>
+          </div>
+        )}
+      </Some>
+      <Some
+        items={links}
+        label="Links that changed"
+        more={(n) => `Show ${count(n, 'more link')}`}
+        keyOf={({ edge }) => edge.id}
+      >
+        {({ edge, says }) => (
+          <p className="text-fg-muted">
+            {linkText(edge, titles)}
+            {says === 'came' ? '' : `, ${says}`}
+          </p>
+        )}
+      </Some>
+      {onDay && frame.state !== 'missing' ? (
+        <p>
+          <Button
+            className="h-8 text-sm"
+            onClick={() => {
+              onDay(frame.day);
+            }}
+          >
+            Open the map on this day
+          </Button>
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** Titles of the notes that the days up to `index` show. A later one is nobody's to see yet. */
+function titlesOf(steps: readonly Step[], index: number): ReadonlyMap<string, string> {
+  return new Map(
+    steps.slice(0, index + 1).flatMap(({ frame }) => frame.nodes.map((n) => [n.id, n.title])),
+  );
+}
+
+/** A list that begins with a few of its items. */
+function Some<T>({
+  items,
+  label,
+  more,
+  keyOf,
+  children,
+}: {
+  items: readonly T[];
+  label: string;
+  more: (rest: number) => string;
+  keyOf: (item: T) => string;
+  children: (item: T) => ReactNode;
+}) {
+  const [shown, setShown] = useState(FEW);
+  const list = useRef<HTMLUListElement>(null);
+  /** The item to go to once it is there: the button may have gone with the last of them. */
+  const next = useRef<number | null>(null);
+  useEffect(() => {
+    if (next.current === null) return;
+    const item = list.current?.children[next.current];
+    next.current = null;
+    if (item instanceof HTMLElement) item.focus();
+  }, [shown]);
+  if (items.length === 0) return null;
+  const rest = items.length - shown;
+  return (
+    <>
+      <ul ref={list} aria-label={label} className="flex flex-col gap-2">
+        {items.slice(0, shown).map((item) => (
+          <li key={keyOf(item)} tabIndex={-1}>
+            {children(item)}
+          </li>
+        ))}
+      </ul>
+      {rest > 0 ? (
+        <p>
+          <Button
+            className="h-7 text-sm"
+            onClick={() => {
+              next.current = shown;
+              setShown(shown + Math.min(rest, FEW * 4));
+            }}
+          >
+            {more(Math.min(rest, FEW * 4))}
+          </Button>
+          {rest > FEW * 4 ? (
+            <span className="ml-2 text-fg-muted">{count(rest, 'is', 'are')} not shown</span>
+          ) : null}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** The whole timelapse for reading: it stays as it is while the map plays. */
+const EveryDay = memo(function EveryDay({
+  stage: { steps },
+  history,
+  onGo,
+}: {
+  stage: Stage;
+  history: GraphHistory;
+  onGo: (index: number) => void;
+}) {
+  const heading = useId();
+  return (
+    <section
+      aria-labelledby={heading}
+      className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-3"
+    >
+      <h2 id={heading} className={HEADING}>
+        Every day in words
+      </h2>
+      <ol className="flex flex-col gap-3">
+        {steps.map(({ frame, changes }, i) => {
+          const names = changes ? changedNotes(changes).map(({ node }) => node.title) : [];
+          const rest = names.length - NAMES;
+          return (
+            <li key={frame.day} className="flex items-start gap-3">
+              <Button
+                className="h-7 shrink-0 text-sm tabular-nums"
+                aria-label={`Show ${frame.day}`}
+                onClick={() => {
+                  onGo(i);
+                }}
+              >
+                {frame.day}
+              </Button>
+              <div className="min-w-0 flex-1">
+                <p className="text-fg">
+                  {totalsText(frame)}.{changes ? ` ${changesText(changes)}.` : ''}
+                </p>
+                {names.length > 0 ? (
+                  <p className="text-fg-muted">
+                    {names.slice(0, NAMES).join(', ')}
+                    {rest > 0 ? ` and ${count(rest, 'more', 'more')}` : ''}
+                  </p>
+                ) : null}
+                {[skippedText(frame, history.time), ...gapsOf(frame, 0)].map((text) =>
+                  text === null ? null : (
+                    <p key={text} className="text-fg-muted">
+                      {text}
+                    </p>
+                  ),
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+});

@@ -8,6 +8,8 @@ import type { ApiError } from '../api/client';
 import { Button } from '../components/Button';
 import { AlertIcon } from '../components/icons';
 import { CompareToggle, ComparisonPanel } from '../timeline';
+import { TimelapseSheet, TimelapseToggle, useTimelapse } from '../timeline/playback';
+import { asOfDay } from './day';
 import { tickIndex } from './scrub';
 
 export interface ScrubberProps {
@@ -44,6 +46,7 @@ export function Scrubber(props: ScrubberProps) {
   const committed = tickIndex(ticks, asOf);
   const [preview, setPreview] = useState<number | null>(null);
   const timer = useRef(0);
+  const timelapse = useTimelapse();
   const position = preview ?? committed;
   const previewDate = position >= ticks.length ? null : (ticks[position] ?? null);
   const label =
@@ -70,6 +73,14 @@ export function Scrubber(props: ScrubberProps) {
     props.onChange(date);
   };
 
+  // A step still settling is not a day yet: the timelapse opens on the one shown, and the
+  // map under it does not move once it is open.
+  const play = () => {
+    clearTimeout(timer.current);
+    setPreview(null);
+    timelapse.start();
+  };
+
   return (
     <div className="relative shrink-0 border-t border-line bg-surface">
       {props.error ? (
@@ -90,9 +101,12 @@ export function Scrubber(props: ScrubberProps) {
         </div>
       ) : null}
       {/* The before and after of one change, on the day shown: a sheet above this bar. */}
-      <ComparisonPanel asOf={asOf} resolved={resolved} onChange={jump} />
-      {/* 48px tall; below 768px the controls take a second row, so none is cut off. */}
-      <div className="flex min-h-12 items-center gap-x-4 gap-y-2 px-4 max-md:flex-wrap max-md:py-2 md:h-12">
+      {timelapse.open ? null : <ComparisonPanel asOf={asOf} resolved={resolved} onChange={jump} />}
+      {/* 48px tall; below 1024px the controls take a second row, so none is cut off. */}
+      <div
+        inert={timelapse.open}
+        className="flex min-h-12 items-center gap-x-4 gap-y-2 px-4 max-lg:flex-wrap max-lg:py-2 lg:h-12"
+      >
         <p className="flex w-44 shrink-0 items-baseline gap-2 whitespace-nowrap">
           <span className="text-xs text-fg-subtle uppercase">As of</span>
           <span
@@ -102,7 +116,7 @@ export function Scrubber(props: ScrubberProps) {
             {label}
           </span>
         </p>
-        <div className="relative flex min-w-0 flex-1 items-center max-md:min-w-24">
+        <div className="relative flex min-w-0 flex-1 items-center max-lg:min-w-24">
           <input
             type="range"
             min={0}
@@ -148,8 +162,9 @@ export function Scrubber(props: ScrubberProps) {
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-2 max-md:w-full max-md:justify-end">
+        <div className="flex shrink-0 items-center gap-2 max-lg:w-full max-lg:flex-wrap max-lg:justify-end">
           <CompareToggle />
+          <TimelapseToggle timelapse={{ ...timelapse, start: play }} />
           <DateField key={asOf ?? 'now'} asOf={asOf} onChange={props.onChange} />
           <Button
             variant={asOf === null ? 'secondary' : 'primary'}
@@ -164,6 +179,18 @@ export function Scrubber(props: ScrubberProps) {
           </Button>
         </div>
       </div>
+      {/* Over the map and this bar. It is no part of the address, and changes neither. */}
+      {timelapse.open ? (
+        <TimelapseSheet
+          ticks={ticks}
+          day={asOf === null ? null : asOfDay(resolved ?? asOf)}
+          onDay={(day) => {
+            timelapse.stop();
+            jump(day);
+          }}
+          onClose={timelapse.stop}
+        />
+      ) : null}
     </div>
   );
 }

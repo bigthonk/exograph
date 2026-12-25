@@ -961,6 +961,18 @@ alone for the line in view, which stands for its change or for itself), and
 restore both. The sheet reads today's lines and claims nothing about what a
 note said on an earlier day (`ui/src/timeline/README.md`).
 
+**Timelapse** (#696), beside Compare, opens a sheet over the map and the
+scrubber. The reader chooses two days, a scope, and how to read time: by when
+lines apply, which is the scrubber's `as_of`, or by when they were written
+down, which goes by stamps. The days with a change are then played on a small
+map, or stepped through. Nothing plays until it is asked to, a pause settles on
+a whole day, and reduced motion shows whole days only. Beside the map stands
+what changed, with a way to the evidence of each note. Below it every day is
+told in words. The sheet is no part of the address and writes no history entry:
+closing it gives back the same map, selection, day and comparison. The rows of
+the scrubber wrap below 1024px, so that none of its controls is cut off
+(`ui/src/timeline/playback/README.md`).
+
 **Loading the graph**
 
 `search` requires a query and returns lines, not empty notes or folders,

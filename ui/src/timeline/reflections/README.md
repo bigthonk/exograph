@@ -3,8 +3,8 @@
 **Evaluation question (#688).** When did a position change, on what evidence, and what came of
 what was predicted?
 
-`reflect` works out cards from `read` answers, and `ReflectionCards` shows them. Nothing mounts
-them yet: #696 wires them into the timeline.
+`reflect` works out cards from `read` answers, and `ReflectionCards` shows them. The
+timelapse ([`../playback`](../playback/README.md)) mounts them.
 
 ```tsx
 import { currentDay } from '../provenance';

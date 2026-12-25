@@ -1,0 +1,71 @@
+# The scrubber's timelapse
+
+**Evaluation question (#696).** What did the notes give for a day, and when did they learn
+otherwise? The case is `known-feb-20` of
+[`eval/time_axes`](../../../../eval/time_axes/README.md): a refund limit of 50 euros from 2
+February 2026, raised to 80 from the 16th, and written down only on 10 March. The Atlas at
+20 February shows 80. Read by when lines apply, the timelapse has the change on 16 February.
+Read by when they were written down, it has it on 10 March.
+
+```sh
+cd ui && npm test -- src/timeline/playback
+```
+
+**Timelapse**, in the scrubber, opens a sheet over the map. It reads the days of a range
+with [`../history`](../history/README.md), plays them on the clock and the painter of
+[`../../recap/player`](../../recap/player/README.md), and opens the evidence of a note as the
+cards of [`../reflections`](../reflections/README.md). This folder is the adapter between the
+three. It keeps no copy of their rules.
+
+| File                                   | Holds                                                                       |
+| -------------------------------------- | --------------------------------------------------------------------------- |
+| `Timelapse.tsx`, `TimelapseToggle.tsx` | The sheet with its form, and the button. The sheet's code loads when opened |
+| `useTimelapse.ts`                      | Whether it is open, for one history entry                                   |
+| `useHistory.ts`                        | One question at a time: a newer one cancels an older one                    |
+| `range.ts`                             | The scopes and the range it opens with                                      |
+| `stage.ts`, `paint.ts`                 | The picture at any moment, from the frames alone                            |
+| `Player.tsx`, `PlaybackMap.tsx`        | The map, its controls, what changed, and every day in words                 |
+| `words.ts`                             | All that is said of a day                                                   |
+| `evidence.ts`, `EvidenceView.tsx`      | The `read` calls for one note's reversals and predictions, and their cards  |
+
+## What it does
+
+- It opens on the vault in view, else on all that the viewer can read, from the day in view,
+  else from the first date of the map, to today. **Show** asks for another range.
+- **Read time by** keeps the two meanings of a day apart. "When lines apply" is the
+  scrubber's own `as_of`. "When written down" goes by stamps. The sheet says what the chosen
+  one shows, and that a stamp does not prove when a vault first held a line. Only a day of
+  the first kind can be opened on the map.
+- Nothing plays until it is asked to. A pause settles on a whole day, and so does reaching
+  for something in the list of changes. Under reduced motion a day is always whole.
+- **Every day in words** has all of the days without the map or the motion, and each of them
+  goes to its day. A screen reader is told of a day when the reader stops on it, and not
+  while it plays.
+
+## What stays as it was
+
+The timelapse is no part of the address. It writes no history entry, moves no camera and
+publishes nothing on the live feed. The page under it is inert and its keys rest, so a close
+gives back the same map, selection, day and comparison. Going to another page or entry
+closes it.
+
+The reads go to the server as the viewer's own. By stamps, and for evidence, they are `read`
+and `links` calls, which the live feed leaves out unless it shows the viewer's own calls.
+
+## Access
+
+Everything is read with the viewer's session, and every open of the sheet reads again. When
+the memory changes, or evidence cannot be read, the session is asked for again: if a vault
+of the range has closed, all of its days leave the screen, and the sheet names that vault.
+`absent` and `places` of a history hold names that no day shows yet. They are never shown.
+
+## Limits
+
+- It shows today's notes on earlier days, not the notes as they stood. An edited line reads
+  as it does now.
+- A history has at most 24 days and 120 requests. What is left out is counted on the day it
+  precedes and over the whole range.
+- By effect, a link between notes has no date of its own. It is dashed on the map and in no
+  count. Citations and code links are counted and listed, and not drawn.
+- Evidence is read from the note and at most eight notes linked with it, in its vault. The
+  sheet says how many it did not read.
