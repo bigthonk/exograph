@@ -1,0 +1,13 @@
+diff --git a/rattle/rt/crates/exo_notes_gate/src/gate.rt b/rattle/rt/crates/exo_notes_gate/src/gate.rt
+index 53914e020..b83008918 100644
+--- a/rattle/rt/crates/exo_notes_gate/src/gate.rt
++++ b/rattle/rt/crates/exo_notes_gate/src/gate.rt
+@@ -478,7 +478,7 @@ impl Gate {
+         }
+         let mut i = 0;
+         while i < p.notes.len() {
+-            if p.notes[i].vault == vault.v {
++            if out.is_empty() && p.notes[i].vault == vault.v {
+                 out.push(VNote { id: i as u32 });
+             }
+             i += 1;
