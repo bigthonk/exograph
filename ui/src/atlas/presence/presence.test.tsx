@@ -234,6 +234,63 @@ it('bounds clock skew and rejects invalid times', () => {
   expect(markers()).toHaveLength(0);
 });
 
+it('keeps empty rows stable and does not extend activity when the clock moves back', () => {
+  const { result, rerender } = renderHook(() => useAgentPresence('live', scope));
+  const empty = result.current;
+  rerender();
+  expect(result.current).toBe(empty);
+  send(write(1));
+  expect(result.current).toHaveLength(1);
+  vi.setSystemTime(Date.now() - 3600_000);
+  act(() => {
+    vi.advanceTimersByTime(PRESENCE_MS);
+  });
+  expect(result.current).toBe(empty);
+});
+
+it('expires a delayed call from completion, keeping the list available off screen', () => {
+  function OffScreen() {
+    const rows = useAgentPresence('live', scope);
+    return (
+      <>
+        <PresenceOverlay rows={rows} project={() => null} />
+        <PresenceOverlay rows={rows} project={() => ({ x: NaN, y: 0 })} />
+        <PresenceList status="live" rows={rows} />
+      </>
+    );
+  }
+  render(<OffScreen />);
+  send(write(1, { t: new Date(Date.now() - 5000).toISOString() }));
+  act(() => {
+    vi.advanceTimersByTime(2999);
+  });
+  expect(screen.getByRole('listitem')).toHaveTextContent(note.note);
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(markers()).toHaveLength(0);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(screen.queryByRole('listitem')).toBeNull();
+});
+
+it('keeps the full lifetime of a second skewed call without moving to an earlier target', () => {
+  render(<MapView />);
+  const now = Date.now();
+  send(write(1, { t: new Date(now + 5000).toISOString() }));
+  act(() => {
+    vi.advanceTimersByTime(3000);
+  });
+  send(write(2, { t: new Date(now + 4000).toISOString(), write: { ...other, line_ids: [] } }));
+  act(() => {
+    vi.advanceTimersByTime(PRESENCE_MS - 1);
+  });
+  expect(screen.getByRole('listitem')).toHaveTextContent(note.note);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(markers()).toHaveLength(0);
+});
+
 it('counts calls arriving out of time order without moving back, then accepts a new epoch', () => {
   render(<MapView />);
   const late = write(12, {

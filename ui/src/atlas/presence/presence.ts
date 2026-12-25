@@ -37,6 +37,7 @@ export interface PresenceRow extends PresenceCall {
 
 const AGENT = /^agent:[a-z0-9][a-zA-Z0-9-]*$/;
 const PERSON = /^person:[a-z0-9][a-zA-Z0-9-]*$/;
+const EMPTY: readonly PresenceRow[] = [];
 
 /** Adapt one viewer-filtered bus call. Never retain the payload or infer a caller from client. */
 export function presenceCall(
@@ -93,8 +94,13 @@ function update(
   if (action.type === 'call' && action.scope !== scope) return state;
   // A new event file restarts seq. The first live call after reset belongs to it.
   const reset = action.type === 'call' && action.call.epoch !== state?.rows[0]?.epoch;
+  // A deadline more than one lifetime ahead means the local clock moved back.
   const rows =
-    !reset && state?.scope === scope ? state.rows.filter((row) => row.expires > action.now) : [];
+    !reset && state?.scope === scope
+      ? state.rows.filter(
+          (row) => row.expires > action.now && row.expires <= action.now + PRESENCE_MS,
+        )
+      : [];
   if (action.type === 'expire') return state && rows.length ? { ...state, rows } : null;
 
   const { call } = action;
@@ -108,7 +114,13 @@ function update(
   if (call.seq <= previous.seq) return state;
   // File order counts calls. Completion time determines the most recent target.
   const latest = call.finished < previous.finished ? previous : call;
-  rows[index] = { ...latest, seq: call.seq, badge: previous.badge, calls: previous.calls + 1 };
+  rows[index] = {
+    ...latest,
+    seq: call.seq,
+    expires: Math.max(previous.expires, call.expires),
+    badge: previous.badge,
+    calls: previous.calls + 1,
+  };
   return { ...state, rows };
 }
 
@@ -145,7 +157,7 @@ export function useAgentPresence(status: StreamStatus, scope: PresenceScope) {
   // Clear before either view can paint an old viewer's activity.
   if (state && (status !== 'live' || scope !== state.scope)) {
     dispatch({ type: 'clear' });
-    return [];
+    return EMPTY;
   }
-  return state?.rows ?? [];
+  return state?.rows ?? EMPTY;
 }
