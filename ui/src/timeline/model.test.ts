@@ -313,6 +313,9 @@ describe('a line’s stamp, against the start of its range', () => {
     expect(neverApplied(line)).toBe(false);
     expect(neverApplied({ ...line, startOf: () => undefined })).toBe(false);
     expect(neverApplied({ ...line, startOf: () => null })).toBe(true);
+    // The server may have cut the first replacement out of the list.
+    expect(neverApplied({ ...line, cut: true, startOf: () => '2026-02-20' })).toBe(false);
+    expect(neverApplied({ ...line, cut: true, startOf: () => '2026-02-10' })).toBe(true);
     expect(effectOn(line, '2026-02-15')).toBe('not-yet');
     expect(effectOn(line, '2026-02-16')).toBe('ended');
     expect(effectOn(line, '2026-02-17')).toBe('ended');

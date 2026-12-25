@@ -873,7 +873,8 @@ function OpenComparison({
       const found =
         lines.find((side) => sameLine(side.line.loc, loc)) ?? elsewhere.got.get(locKey(loc))?.side;
       if (!found) return undefined;
-      return found.line.valid?.from ?? (found.line.cut ? undefined : (found.line.written ?? null));
+      // The byte cap can shorten a list on the replacement, but keeps its dates.
+      return found.line.valid?.from ?? found.line.written ?? null;
     };
     return { ...line, raw, startOf };
   }

@@ -1719,6 +1719,41 @@ it('shows a line corrected on its first day as current only that day and since r
   expect((await side(/^After/)).getByText('Applies on 2026-02-16')).toBeVisible();
 });
 
+it('shows a backdated replacement that was itself corrected on its first day', async () => {
+  const late = HARBOR_READ.lines?.find((line) => line.loc.line_id === HARBOR_LINES.late);
+  if (!late) throw new Error('missing backdated fixture');
+  const next = {
+    ...late,
+    loc: { ...late.loc, line_id: '111111111111', lines: [16, 16] as [number, number] },
+    pointers: late.pointers.map((p) => ({ ...p, line_id: HARBOR_LINES.late })),
+  };
+  const chain = {
+    ...HARBOR_READ,
+    text:
+      HARBOR_READ.text +
+      `- [supersedes] @effective:2026-02-16 Limit is 90 euros, replacing [[Harbor refunds#^${HARBOR_LINES.late}]] #stated (by:alice 2026-03-10) src:[[Harbor call 2026-02-13]] @m1 (2026-02-13)\n`,
+    lines: (HARBOR_READ.lines ?? [])
+      .map((line) =>
+        line === late
+          ? { ...line, valid: { from: '2026-02-16', to: '2026-02-16' }, superseded_by: [next.loc] }
+          : line,
+      )
+      .concat(next),
+  };
+  renderApp(harborClient(chain), `/atlas?${NOTE}&compare=${PAIR}&as_of=2026-02-16`);
+  const after = await side(/^After/);
+  expect(after.getByText(/on 2026-02-16 only: a newer line replaces it that day/)).toBeVisible();
+  expect(after.getByText('Replaced on 2026-02-16, the day it started.')).toBeVisible();
+  expect(after.getByText('Backdated')).toBeVisible();
+  expect(after.getByText('2026-03-10, 22 days after its range starts')).toBeVisible();
+  expect(
+    screen.getByText(
+      'The replacement applies on 2026-02-16 only and is stamped 2026-03-10, 22 days later.',
+    ),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: '2026-02-16 start of the replacement' })).toBeVisible();
+});
+
 it('keeps an explicitly empty range even with a replacement on the same day', async () => {
   const empty = withFirst(() => ({ valid: { from: '2026-02-16', to: '2026-02-16' } }));
   empty.text = empty.text.replace('[decision]', '[decision] @effective[2026-02-16,2026-02-16)');
@@ -1761,6 +1796,24 @@ it('uses the stamp of a replacement without a validity range', async () => {
   expect(
     screen.getByRole('button', { name: /2026-02-05 start of the earlier line/ }),
   ).toBeVisible();
+});
+
+it('uses an earlier stamp even when the replacement’s evidence was cut', async () => {
+  const stamped = HARBOR_READ.lines?.find((line) => line.loc.line_id === HARBOR_LINES.undated);
+  if (!stamped) throw new Error('missing stamped fixture');
+  const unread = withFirst((line) => ({
+    loc: without(line.loc, 'lines'),
+    valid: { from: '2026-03-01', to: '2026-03-01' },
+    superseded_by: [stamped.loc],
+  }));
+  unread.cut = true;
+  unread.lines = (unread.lines ?? []).map((line) =>
+    line === stamped ? { ...line, cut: true } : line,
+  );
+  renderApp(harborClient(unread), `/atlas?${NOTE}&compare=open`);
+  const before = await side(/^Before/);
+  expect(before.getByText('Never applied: its range holds no day')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /start of the earlier line/ })).toBeNull();
 });
 
 it('distinguishes an undated replacement from one whose record was not read', async () => {
