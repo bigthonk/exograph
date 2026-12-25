@@ -132,8 +132,10 @@ export function gatherFacts(input: TransferInput): Facts {
   // The trace has a write to the millisecond, which tells it from a read in the same second.
   // Only the first call of the line's own session in the second that the write log has is its
   // write: an old line written again leaves a later call that did not make it. Without the write
-  // log no call is known to be the one, and the line keeps the day of its stamp.
-  for (const call of calls.values()) {
+  // log no call is known to be the one, and the line keeps the day of its stamp. Both records
+  // hold, so the line was written in the time that they share.
+  const inOrder = [...calls.values()].sort((a, b) => a.t.localeCompare(b.t) || a.seq - b.seq);
+  for (const call of inOrder) {
     const when = whenOfCall(call);
     if (!call.ok || !call.write || !when) continue;
     for (const line_id of call.write.line_ids) {
@@ -141,9 +143,10 @@ export function gatherFacts(input: TransferInput): Facts {
       const [line, second] = [lines.get(key), logged.get(key)];
       if (!second || line?.write_id?.split('.')[0] !== call.session) continue;
       if (second.from > when.to || when.from > second.to) continue;
-      if (line.time?.basis === 'trace' && line.time.at <= call.t) continue;
-      line.when = when;
-      line.time = { at: call.t, basis: 'trace' };
+      if (line.time?.basis === 'trace') continue; // not the first
+      const to = Math.min(second.to, when.to);
+      line.when = { ...when, from: Math.max(second.from, when.from), to };
+      line.time = { at: new Date(to).toISOString(), basis: 'trace' };
     }
   }
 

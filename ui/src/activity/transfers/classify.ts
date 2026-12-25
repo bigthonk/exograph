@@ -225,10 +225,7 @@ export function classifyTransfers(
     const [best] = same
       .filter((pointing) => pointing.from === from)
       .map(evidenceOf)
-      .sort(
-        (a, b) =>
-          STRENGTHS.indexOf(b.strength) - STRENGTHS.indexOf(a.strength) || byRef(a.to, b.to),
-      );
+      .sort((a, b) => STRENGTHS.indexOf(b.strength) - STRENGTHS.indexOf(a.strength));
     if (!best) continue;
     const { to, name, support, strength } = best;
     transfers.push({
@@ -586,7 +583,10 @@ function findPointings(context: Context): Map<string, Pointing[]> {
   }
   for (const pointings of same.values()) {
     pointings.sort(
-      (a, b) => (a.from.when?.to ?? 0) - (b.from.when?.to ?? 0) || byRef(a.from, b.from),
+      (a, b) =>
+        (a.from.when?.to ?? 0) - (b.from.when?.to ?? 0) ||
+        byRef(a.from, b.from) ||
+        byRef(a.to, b.to),
     );
   }
   return same;

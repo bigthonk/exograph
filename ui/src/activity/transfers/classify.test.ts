@@ -525,6 +525,12 @@ describe('counted once', () => {
       ]);
     });
 
+    it('names the same writing in any order of the links when the evidence is equal', () => {
+      const [one, other] = [run([source, copy, both([A, A2])]), run([source, copy, both([A2, A])])];
+      expect(one.transfers).toMatchObject([{ source: { line_id: A }, strength: 'named' }]);
+      expect(other).toEqual(one);
+    });
+
     it('counts a second such line as one more', () => {
       const again = both([A2, A], { id: B2, t: '2026-12-01T11:00:00Z' });
       for (const lines of [
@@ -911,6 +917,48 @@ describe('partial history', () => {
         { time: { at: '2026-12-01T10:00:00.300Z', basis: 'trace' } },
       ]);
     }
+  });
+
+  it('holds a write that ran into the next second to the second it was logged in', () => {
+    const next = { ...source, id: A2, text: 'Use spaces', category: 'supersedes' };
+    const input = story([
+      source,
+      cites,
+      { ...next, t: '2026-12-01T10:00:01Z', points: [{ name: 'supersedes', to: A }] },
+    ]);
+    const writes = input.writes ?? [];
+    const session = writes.find((write) => write.note === LOG)?.write_id.split('.')[0] ?? '';
+    const append = (t: string, ms: number) => ({
+      seq: 1,
+      t,
+      session,
+      tool: 'note_append',
+      ok: true,
+      ms,
+      write: { vault: VAULT, note: LOG, line_ids: [B] },
+    });
+    const at = (calls: ReturnType<typeof append>[], asOf?: string) =>
+      classifyTransfers({ ...input, calls }, { asOf });
+    // Logged at 10:00:00, finished ten milliseconds into the next second.
+    const late = [append('2026-12-01T10:00:01.010Z', 30)];
+    const cited = { kind: 'citation', time: { at: '2026-12-01T10:00:00.999Z', basis: 'trace' } };
+    // The trace takes nothing from what the write log shows alone.
+    for (const calls of [[], late]) {
+      const { transfers, gaps } = at(calls, '2026-12-01T10:00:00.999Z');
+      expect(transfers).toHaveLength(1);
+      expect(gaps).toEqual([]);
+    }
+    expect(at(late, '2026-12-01T10:00:00.999Z').transfers).toMatchObject([cited]);
+    // Nor the order with what came in the next second.
+    expect(at(late).transfers).toMatchObject([{ ...cited, source: { replaced: 'after' } }]);
+
+    // One that began in the second before is held to its start.
+    const early = [append('2026-12-01T10:00:00.010Z', 30)];
+    expect(at(early, '2026-12-01T10:00:00.010Z').transfers).toMatchObject([
+      { time: { at: '2026-12-01T10:00:00.010Z' } },
+    ]);
+    expect(at(early, '2026-11-30').transfers).toEqual([]);
+    expect(at(early, '2026-12-01T09:59:59.999Z')).toEqual(at([], '2026-12-01T09:59:59.999Z'));
   });
 
   it('does not say that a line names nothing when the line it names has no record', () => {
