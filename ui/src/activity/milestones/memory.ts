@@ -111,20 +111,34 @@ export function readMemory(viewer: string): Memory {
   return memoryOf(parse(text())[viewer]);
 }
 
+/** Stores the parts of all viewers; without any, nothing is kept at all. */
+function write(viewers: Record<string, unknown>): void {
+  const none = Object.keys(viewers).length === 0;
+  const next = JSON.stringify({ v: 1, viewers });
+  try {
+    if (none) window.localStorage.removeItem(STORAGE_KEY);
+    else window.localStorage.setItem(STORAGE_KEY, next);
+    unsaved = null;
+  } catch {
+    unsaved = next;
+  }
+  for (const listener of listeners) listener();
+}
+
 /** Changes one viewer's part of what is stored now, so another tab's choice is not undone. */
 export function updateMemory(viewer: string, change: (memory: Memory) => Memory): void {
   const viewers = parse(text());
   const before = memoryOf(viewers[viewer]);
   const after = change(before);
   if (after === before) return;
-  const next = JSON.stringify({ v: 1, viewers: { ...viewers, [viewer]: after } });
-  try {
-    window.localStorage.setItem(STORAGE_KEY, next);
-    unsaved = null;
-  } catch {
-    unsaved = next;
-  }
-  for (const listener of listeners) listener();
+  write({ ...viewers, [viewer]: after });
+}
+
+/** Removes everything kept for a viewer, both choices included. */
+export function forgetMilestones(viewer: string): void {
+  const { [viewer]: before, ...others } = parse(text());
+  if (before === undefined) return;
+  write(others);
 }
 
 /** For tests: drops what only the page holds. */

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HARBOR, OPTIONS, SESSION } from './fixture';
 import {
   EMPTY,
+  forgetMilestones,
   isNew,
   readMemory,
   resetMemory,
@@ -79,6 +80,16 @@ describe('the store', () => {
       shown: { '["team/harbor",null]': { years: 1 } },
     });
     expect(readMemory('other').off).toBe(true);
+  });
+
+  it('forgets one viewer, and keeps nothing once nobody is left', () => {
+    updateMemory(ALICE, (m) => ({ ...m, off: true }));
+    updateMemory('other', (m) => ({ ...m, sizes: true }));
+    forgetMilestones(ALICE);
+    expect(readMemory(ALICE)).toEqual(EMPTY);
+    expect(readMemory('other').sizes).toBe(true);
+    forgetMilestones('other');
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 
   it('starts from nothing when something else is there', () => {

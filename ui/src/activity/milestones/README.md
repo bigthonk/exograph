@@ -11,7 +11,8 @@ goes, and a count of notes says nothing about what they rest on.
 cd ui && npm ci && npx vitest run src/activity/milestones
 ```
 
-The folder is not wired into the app yet: a separate task does that. It asks the server for
+The app shows it in the private recap of the Briefing (`../../recap/review`), without the feeds
+of links and handoffs. It asks the server for
 nothing and writes no note.
 
 ## Use it

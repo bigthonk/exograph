@@ -20,6 +20,14 @@ was without searching for it again?
 first page show what changed in the whole memory, by whom, and how much of it was read? And
 is it all still there when I leave in the middle and come back?
 
+**briefing-6** (#702). Can I get from the briefing to an older line of the project that
+bears on what was just decided, see it on the map, and come back to it? And does a day
+without one leave me alone?
+
+**briefing-7** (#702). Can I look back on the project's week and year from the briefing, see
+what each claim rests on, and look at a public picture of it without saving or sending
+anything?
+
 ## The root
 
 `root/` is an invented organisation, Harbor Works, with one person, Alice, and her agent,
@@ -65,6 +73,10 @@ day, and only decisions and replacements among its changes: no count of the nigh
 notes, connections or contributors, and no view of all vaults at once. It was also not
 reachable from the app.
 
+For briefing-6 and briefing-7, `badce9a65` has the parts but no way to them: nothing in the
+app opens the discovery panel or the private recap. The tests of both questions fail there,
+because the briefing has no such button.
+
 ## After: the briefing
 
 `ui/src/briefing/BriefingPage.test.tsx` has one test for each of the first four questions,
@@ -75,6 +87,11 @@ briefing-5 needs agent writes, which this root does not have. Its test in
 `ui/src/recap/morning/MorningRecap.test.tsx` runs over an invented night, and
 `ui/e2e/briefing.e2e.ts` asks it of a real server and browser: two agents write through the
 server into two vaults, and alice comes back ten hours later.
+
+briefing-6 and briefing-7 run over the ferry of `ui/src/briefing/discover/fixture/root`, on
+10 December 2026. `LookBack.test.tsx` and `home.test.tsx` ask them of captured answers, and
+`ui/e2e/briefing.e2e.ts` of a real server and browser, with the way to the Atlas and back, a
+preview that is discarded, and a vault that is taken away.
 
 ```sh
 cd ui && npm test -- src/briefing src/recap  # a few seconds; no server, no network

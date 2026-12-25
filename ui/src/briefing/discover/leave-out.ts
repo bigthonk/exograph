@@ -28,7 +28,10 @@ type Places = NonNullable<LeftOut['places']>;
 const indexes = new WeakMap<Places, Map<string, Array<[path: string, title: string]>>>();
 
 /** What a citation can mean: every path that has this title or is written so. */
-function placesOf(places: Places, target: string): ReadonlyArray<[path: string, title: string]> {
+export function placesOf(
+  places: Places,
+  target: string,
+): ReadonlyArray<[path: string, title: string]> {
   let index = indexes.get(places);
   if (!index) {
     index = new Map();
