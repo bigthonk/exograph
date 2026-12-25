@@ -54,6 +54,8 @@ test('a story that cannot be filmed or read is refused', () => {
   const refused = (bad, why) => assert.throws(() => timeline(bad), why);
   refused({ ...story, scenes: story.scenes.toReversed() }, /in that order/);
   refused({ ...story, scenes: story.scenes.slice(1) }, /in that order/);
+  const joined = story.scenes.with(1, { ...story.scenes[1], id: 'overview,link' }).slice(1);
+  refused({ ...story, scenes: joined }, /in that order/);
   refused(changed('link', { seconds: '5' }), /length in seconds/);
   refused(changed('link', { seconds: 0 }), /length in seconds/);
   // Its still is taken two seconds in, and its line has to finish growing.
@@ -85,6 +87,8 @@ test('the transcript has the picture and the words of every scene', () => {
   const scenes = timeline(story);
   const page = transcript(story, scenes, 'vertical');
   assert.ok(page.includes(story.label));
+  const odd = { ...scenes[0], shows: 'Two [plan] lines.' };
+  assert.ok(transcript(story, [odd], 'vertical').includes('![Two \\[plan\\] lines.]('));
   scenes.forEach((scene, i) => {
     assert.ok(page.includes(`## ${i + 1}. ${scene.caption}`));
     assert.ok(page.includes(`![${scene.shows}](${still('vertical', scene, i)})`));

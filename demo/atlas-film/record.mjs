@@ -53,8 +53,8 @@ const WINDOW = { width: 1400, height: 1000 };
 /** How fast the camera closes in on what it should show: most of the way in half a second. */
 const CAMERA_RATE = 5;
 const POINTER_S = 0.7;
-/** Closer than this, the map leaves out links between groups (lodFor in ui/src/atlas/lod.ts). */
-const LINKS_ZOOM = 1.2;
+/** Closer than this, the map leaves out links between groups (drawFrame in ui/src/atlas/render.ts). */
+const LINKS_ZOOM = 1.15;
 
 const ease = (t) => t * t * (3 - 2 * t);
 const clamp = (t) => Math.max(0, Math.min(1, t));
@@ -182,7 +182,7 @@ class Film {
    * for them, so this asks the map's engine through React's own record of the component.
    */
   async drawn() {
-    const map = await this.app.evaluate(() => {
+    const map = await this.app.evaluate((closest) => {
       const canvas = document.querySelector('[data-testid="atlas-canvas"]');
       const { x, y } = canvas.getBoundingClientRect();
       const key = Object.keys(canvas).find((name) => name.startsWith('__reactFiber$'));
@@ -196,15 +196,17 @@ class Film {
               const at = engine.project(note);
               return { title: note.note.title, at: { x: x + at.x, y: y + at.y } };
             }),
-            zoom: engine.camera.zoom,
-            links: edges.flatMap((edge) =>
-              edge.toNote ? [`${edge.from.note.title} > ${edge.toNote.note.title}`] : [],
-            ),
+            links: edges
+              .filter((edge) => edge.toNote)
+              .map(({ from, toNote }) => ({
+                name: `${from.note.title} > ${toNote.note.title}`,
+                drawn: from.folder === toNote.folder || engine.camera.zoom <= closest,
+              })),
           };
         }
       }
       return null;
-    });
+    }, LINKS_ZOOM);
     if (!map) throw new Error('the map has no engine to ask: has AtlasCanvas changed?');
     return map;
   }
@@ -485,9 +487,13 @@ class Film {
     };
   }
 
+  frames() {
+    return Math.round(this.scenes.at(-1).end * this.fps);
+  }
+
   async run() {
     const script = this.script();
-    const total = Math.round(this.scenes.at(-1).end * this.fps);
+    const total = this.frames();
     for (let f = 0, i = 0; f < total; f++) {
       const now = f / this.fps;
       if (now >= this.scenes[i].end - 1e-9) i += 1;
@@ -549,7 +555,7 @@ class Film {
         box.y + box.height <= part.y + part.height + 1;
       const camera = { x: x - width / 2, y: y - height / 2, width, height };
       // Lines scrolled out of the note are in the camera's part of the window, but not drawn.
-      const inside = holds(camera) && (this.shot !== 'lines' || holds(seen.lines));
+      const inside = holds(camera) && (this.shot !== 'lines' || (seen.lines && holds(seen.lines)));
       if (!inside) {
         const places = JSON.stringify({ box, camera, lines: seen.lines });
         throw new Error(`${scene.id}: not in the picture: ${locator} ${places}`);
@@ -561,11 +567,10 @@ class Film {
     for (const locator of gone) {
       if (await locator.count()) throw new Error(`${scene.id}: still on the page: ${locator}`);
     }
-    const { links, zoom } = await this.drawn();
-    if (joined && !links.includes(joined)) throw new Error(`${scene.id}: no link ${joined}`);
-    if (joined && !(zoom <= LINKS_ZOOM))
-      throw new Error(`${scene.id}: too close to draw ${joined}`);
-    if (apart && links.includes(apart)) throw new Error(`${scene.id}: already linked: ${apart}`);
+    const { links } = await this.drawn();
+    const link = (name) => links.find((l) => l.name === name);
+    if (joined && !link(joined)?.drawn) throw new Error(`${scene.id}: does not draw ${joined}`);
+    if (apart && link(apart)) throw new Error(`${scene.id}: already linked: ${apart}`);
     const spill = await this.stage.evaluate(() => {
       const box = document.getElementById('words');
       return box.scrollHeight > box.clientHeight || box.scrollWidth > box.clientWidth;
@@ -616,7 +621,9 @@ function encoder(ffmpeg, bundled, fps, file) {
   child.stderr.on('data', (data) => (said += data));
   const ended = new Promise((done, fail) => {
     child.on('error', fail);
-    child.on('close', (code) => (code === 0 ? done() : fail(new Error(`ffmpeg: ${said || code}`))));
+    child.on('close', (code, signal) =>
+      code === 0 ? done() : fail(new Error(`ffmpeg: ${said || (signal ?? code)}`)),
+    );
   });
   ended.catch(() => {});
   child.stdin.on('error', () => {});
@@ -748,7 +755,7 @@ export async function record({
       }
       if (encode) {
         await encode.end();
-        probe(tool, join(out, video), FRAMINGS[framing].size, scenes.at(-1).end);
+        probe(tool, join(out, video), FRAMINGS[framing].size, one.frames() / fps);
         made.push(video);
       }
     } catch (first) {

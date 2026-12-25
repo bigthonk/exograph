@@ -63,7 +63,7 @@ a screen reader needs the text, or viewers see each caption twice.
 
 `record.mjs` fails when a scene does not show what its caption says, a caption does not fit, or
 the video has the wrong size or length or a sound track. When a scene fails, it also saves a
-picture of the app then, `failed-<framing>.png`. The rest needs eyes:
+picture of the app then, `failed-<framing>.png`, or `failed-<framing>-still.png` for the stills. The rest needs eyes:
 
 1. Play each film once at full size and once at the width of a phone, without sound. Read
    every caption before it changes.

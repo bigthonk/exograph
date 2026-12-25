@@ -11,7 +11,7 @@ export const LENGTH = { least: 15, most: 30 };
 export function timeline(story) {
   const ids = story.scenes.map((scene) => scene.id);
   const known = Object.keys(SCENES);
-  if (ids.join() !== known.join()) {
+  if (ids.length !== known.length || ids.some((id, i) => id !== known[i])) {
     throw new Error(`story.json: the scenes are ${known.join(', ')}, in that order`);
   }
   if (!ids.includes(story.poster)) throw new Error('story.json: the poster is the id of a scene');
@@ -62,7 +62,7 @@ export function captions(scenes) {
 export function transcript(story, scenes, framing) {
   const parts = scenes.map(
     (scene, i) =>
-      `## ${i + 1}. ${scene.caption}\n\n${stamp(scene.start).slice(3, 8)} to ${stamp(scene.end).slice(3, 8)}\n\n![${scene.shows}](${still(framing, scene, i)})\n\n${scene.shows}\n`,
+      `## ${i + 1}. ${scene.caption}\n\n${stamp(scene.start).slice(3, 8)} to ${stamp(scene.end).slice(3, 8)}\n\n![${scene.shows.replace(/[[\]\\]/g, '\\$&')}](${still(framing, scene, i)})\n\n${scene.shows}\n`,
   );
   return `# ${story.title}\n\n${story.label}. The film is silent. This page tells the same story without motion.\n\n${parts.join('\n')}`;
 }
