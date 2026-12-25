@@ -58,9 +58,10 @@ def stamp(archive, stem):
     return {s.decode() for s in re.findall(rb"exograph-revision=([0-9a-f]{40});", binary)}
 
 
-def added(patch):
-    """The lines that a patch adds."""
-    return [line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++")]
+def changed(patch, sign):
+    """The lines that a patch adds (+) or takes out (-), without blank ones."""
+    return [line[1:] for line in patch.splitlines()
+            if line.startswith(sign) and not line.startswith(sign * 3) and line[1:].strip()]
 
 
 def checks(tag, revision, sums, notes, patch, crate, get):
@@ -98,8 +99,10 @@ def checks(tag, revision, sums, notes, patch, crate, get):
     held += [d is not None and d in formula for d in digests]
     if stable:
         readme = set(get(RAW + "%s/%s/README.md" % (REPO, tag)).decode().splitlines())
-        missing = [line for line in added(patch) if line not in readme]
-        yield "the tag's README has the patch", not missing, "lacks %d lines of it" % len(missing)
+        lacks = [line for line in changed(patch, "+") if line not in readme]
+        stale = [line for line in changed(patch, "-") if line in readme]
+        yield ("the tag's README has the patch", not lacks and not stale,
+               "it lacks %d new lines and still has %d old ones" % (len(lacks), len(stale)))
         yield "it is the latest release", latest == tag, "latest is " + latest
         yield ("the README's command gets this installer",
                get(DOWNLOAD + "latest/download/install.sh") == script, "it gets another")

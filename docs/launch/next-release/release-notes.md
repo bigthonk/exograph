@@ -20,14 +20,21 @@ curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.2.0/install
 
 Or `brew install bigthonk/tap/exograph`, then `exograph init`. `cargo install exograph` still builds 0.1.0.
 
-To check a download by hand, put it in one folder with `SHA256SUMS` and run `sha256sum -c SHA256SUMS --ignore-missing` there. On macOS, use `shasum -a 256` in place of `sha256sum`.
+The installer checks the archive it downloads. To check and read the installer first, run this in an empty folder. On macOS, write `shasum -a 256` in place of `sha256sum`.
+
+```sh
+curl -fsSL -O https://github.com/bigthonk/exograph/releases/download/v0.2.0/install.sh -O https://github.com/bigthonk/exograph/releases/download/v0.2.0/SHA256SUMS
+grep ' install.sh$' SHA256SUMS | sha256sum -c -
+less install.sh
+sh install.sh
+```
 
 ## Upgrade from 0.1.0
 
 1. Quit every assistant that uses Exograph, and any server you started yourself.
 2. Copy your memory: `cp -Rp ~/exograph ~/exograph-before-0.2.0`. Use your own folder if it is elsewhere. A Git remote is no substitute, because Exograph does not commit local notes.
-3. Run the install command above. If you used Homebrew, run `brew update && brew upgrade bigthonk/tap/exograph` instead.
-4. Check that `exograph --version` says 0.2.0, then start your assistants again. You don't need to run `init` again.
+3. Run the `curl` line above. If you used Homebrew, run `brew update && brew upgrade bigthonk/tap/exograph` instead.
+4. Check that `exograph --version` says 0.2.0 (`~/.local/bin/exograph --version` if the command is not found), then start your assistants again. You don't need to run `init` again.
 
 Your notes and settings are used as they are. Notes can be searched at once, and code once a server has indexed it again.
 

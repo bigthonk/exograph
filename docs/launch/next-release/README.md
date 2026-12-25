@@ -107,14 +107,15 @@ must hold these commits:
 `releases/latest` and Homebrew stay at 0.1.0. The handoff check does not take such a version
 yet ([ledger](../candidate/README.md#owner-release-and-recovery)), and has to first. In the
 notes, write `v0.2.0-rc.1` in the links, and put this in place of "Install" and "Upgrade from
-0.1.0":
+0.1.0". Give the edited notes to `post_publish.py` with `--notes`.
 
 ````markdown
 ## Try this prerelease
 
-The usual install command and Homebrew still give you 0.1.0. Quit your assistants, then run
-these lines. They try the prerelease on a copy of your memory, in a folder of its own, and
-your assistants stay on 0.1.0. Skip the `exograph init` that the installer suggests.
+For macOS or Linux, on 64-bit Intel, AMD or Arm, with `git`. The usual install command and
+Homebrew still give you 0.1.0. Quit your assistants, then run these lines. They try the
+prerelease on a copy of your memory, in a folder of its own, and your assistants stay on
+0.1.0. Skip the `exograph init` that the installer suggests.
 
 ```sh
 mkdir ~/exograph-rc
@@ -122,6 +123,10 @@ curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.2.0-rc.1/in
 cp -Rp ~/exograph ~/exograph-rc/memory
 ~/exograph-rc/bin/exograph ui --root ~/exograph-rc/memory --open
 ```
+
+If you have no memory yet, run
+`~/exograph-rc/bin/exograph init --root ~/exograph-rc/memory --no-clients` in place of the
+`cp` line. `SHA256SUMS` below has the checksum of every file.
 
 Delete `~/exograph-rc` when you are done. What you write there is not in your own memory.
 ````

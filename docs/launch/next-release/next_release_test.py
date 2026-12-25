@@ -190,7 +190,7 @@ class Published:
         self.commit = {"sha": self.REVISION}
         self.latest = {"tag_name": tag if stable else "v0.1.0"}
         self.latest_script = self.files["install.sh"] if stable else b"0.1.0's"
-        self.readme = "\n".join(post_publish.added(PATCH)).encode() if stable else b"# Exograph\n"
+        self.readme = patched_readme().encode() if stable else b"# Exograph\n"
         self.formula = 'version "%s"\n%s' % (tag[1:] if stable else "0.1.0", self.sums.decode() if stable else "")
         self.crate = {"crate": {"max_version": "0.1.0"}}
 
@@ -232,6 +232,8 @@ class PostPublish(unittest.TestCase):
         self.damaged(["the notes are the reviewed ones"], release={"body": NOTES.replace("pre-alpha", "stable")})
         self.damaged(["the notes are the reviewed ones"], release={"body": None})
         self.damaged(["the tag's README has the patch"], readme=b"# Exograph\n")
+        old = post_publish.changed(PATCH, "-")[0]
+        self.damaged(["the tag's README has the patch"], readme=(patched_readme() + old + "\n").encode())
         self.damaged(["it is the latest release"], latest={"tag_name": "v0.1.0"})
         self.damaged(["the README's command gets this installer"], latest_script=b"another")
         self.damaged(["the Homebrew tap has it"], formula='version "0.1.0"')
