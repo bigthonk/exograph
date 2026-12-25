@@ -215,6 +215,7 @@ test.describe('on a narrow display', () => {
       ['c', 'Setup'],
       ['t', 'Status'],
       ['a', 'Atlas'],
+      ['b', 'Briefing'],
       ['r', 'Review'],
       ['s', 'Search'],
       ['y', 'Activity'],
@@ -227,7 +228,7 @@ test.describe('on a narrow display', () => {
       const tab = tabs.getByRole('link', { name: title });
       await expect(tab).toHaveAttribute('aria-current', 'page');
       await expect(tab, `the ${title} tab is in sight`).toBeInViewport({ ratio: 0.95 });
-      // The bar says where it goes on: seven tabs do not fit, so some side always fades.
+      // The bar says where it goes on: eight tabs do not fit, so some side always fades.
       await expect
         .poll(() => tabBarProblems(tabs), { message: `the tab bar on ${title}` })
         .toEqual([]);

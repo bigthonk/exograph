@@ -42,7 +42,15 @@ test.describe('reduced motion', () => {
   }) => {
     const context = await newContext(browser, { reducedMotion: 'reduce' });
     const page = await context.newPage();
-    for (const path of ['/atlas', '/search', '/inspect', '/activity', '/review', '/status']) {
+    for (const path of [
+      '/atlas',
+      '/briefing',
+      '/search',
+      '/inspect',
+      '/activity',
+      '/review',
+      '/status',
+    ]) {
       await open(page, world.alice, path);
       await page.waitForTimeout(400);
       expect(await durations(page)).toEqual([0, 0, 0, 0]);
@@ -90,6 +98,7 @@ test.describe('axe-core, WCAG 2.2 AA', () => {
       const page = await context.newPage();
       for (const [path, heading] of [
         ['/atlas', 'Atlas'],
+        ['/briefing', 'Briefing'],
         ['/search', 'Search'],
         ['/inspect', 'Inspector'],
         ['/activity', 'Activity'],

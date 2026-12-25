@@ -122,7 +122,7 @@ function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
       observer.disconnect();
     };
   }, [key]);
-  // A side with tabs out of sight fades out, so the bar is seen to go on: with seven
+  // A side with tabs out of sight fades out, so the bar is seen to go on: with eight
   // views a phone shows about four. A side where the tabs end stays sharp.
   const [hidden, setHidden] = useState({ left: false, right: false });
   useEffect(() => {

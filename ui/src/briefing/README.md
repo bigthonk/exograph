@@ -1,5 +1,9 @@
 # Briefing
 
+The page opens with the recap of the whole memory, "While you were away"
+([`../recap/morning`](../recap/morning/README.md)). The rest of it, and of this file, is
+about one project.
+
 What needs my attention since my last visit? For one project (a vault, or one folder of
 it) the page lists:
 
@@ -16,31 +20,15 @@ was read. The evaluation is `eval/briefing/README.md`.
 It only reads: `GET /api/graph`, `read` and `GET /api/review`. Endorsing or correcting an
 item is done where the item leads, in the Inspector or the Review inbox.
 
-## For the shell (#387)
+## In the app
 
-The view is exported and not registered: `src/app/` belongs to the shell. To register it,
-in `src/app/features.ts`:
-
-```ts
-import { briefing } from '../briefing';
-
-export const FEATURES: readonly Feature[] = [
-  briefing,
-  atlas,
-  search,
-  inspector,
-  activity,
-  review,
-  status,
-  setup,
-];
-```
-
-and, to make it Home, `export const HOME = briefing.path;`. Nothing else is needed: the
-chord is `g b` (unused today), the palette command is `briefing.open`, and with no query
-the page opens the project it showed last, or asks which. `home.test.tsx` runs the whole
-app with exactly these two changes. No test here depends on where `/` leads:
+`src/app/features.ts` lists the view beside the Atlas, which stays Home (#695). Its chord is
+`g b` and its palette command `briefing.open`. With no query the page opens the project it
+showed last, or asks which. `home.test.tsx` runs the whole app with it, and
 `baseline.test.tsx` opens the Atlas by its own address.
+
+`BriefingPage` takes an optional `discovery` card, shown under the recap once a project is
+chosen (`DiscoveryCard` in `../recap/morning/slot.ts`). Nothing is mounted there yet (#702).
 
 A link to a briefing is `briefingHref(scope, since)` from `scope.ts`:
 `/briefing?vault=<id>&folder=<path>&since=<YYYY-MM-DD>`.
