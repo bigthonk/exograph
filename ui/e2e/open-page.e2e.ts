@@ -88,6 +88,36 @@ function forbidReload(page: Page) {
 }
 
 test.describe('a page left open while an assistant writes', () => {
+  test('Atlas marks a newly indexed note after an assistant write', async ({ page }) => {
+    await withAssistant(async (ui, agent) => {
+      await append(agent, FIRST);
+      await checksum(agent);
+      await page.addInitScript(() => {
+        const proto = CanvasRenderingContext2D.prototype;
+        // The proxy forwards the original canvas receiver through Reflect.apply.
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+        proto.fillText = new Proxy(proto.fillText, {
+          apply(
+            target,
+            context: CanvasRenderingContext2D,
+            args: Parameters<CanvasRenderingContext2D['fillText']>,
+          ) {
+            if (args[0].includes('+1 note')) context.canvas.dataset['growth'] = args[0];
+            Reflect.apply(target, context, args);
+          },
+        });
+      });
+      await open(page, ui, '/atlas');
+      await expect(page.getByRole('treeitem', { name: /^person\/alice, 1 note/ })).toBeVisible(
+        SHOWN,
+      );
+      const canvas = page.getByTestId('atlas-canvas');
+      await expect(canvas).toBeVisible();
+      await expect(canvas).not.toHaveAttribute('data-growth');
+      await append(agent, { ...FIRST, title: 'Merlin', note: 'merlin.md' });
+      await expect(canvas).toHaveAttribute('data-growth', /\+1 note/, SHOWN);
+    });
+  });
   test('the welcome page gives way to the first note an assistant saves', async ({ page }) => {
     await withAssistant(async (ui, agent) => {
       await open(page, ui, '/');

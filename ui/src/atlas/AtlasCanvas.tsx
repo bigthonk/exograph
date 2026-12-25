@@ -12,6 +12,7 @@ import type { ShelfCell } from './layout';
 export type { ViewInfo } from './engine';
 
 export interface AtlasCanvasHandle {
+  previewGrowth?: () => void;
   dismissGraph?: (done: () => void) => boolean;
   fit: () => void;
   zoomBy: (factor: number) => void;
@@ -85,6 +86,10 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
   useImperativeHandle(
     ref,
     () => ({
+      previewGrowth: () => {
+        engine.current?.previewGrowth();
+        setLegend(false);
+      },
       dismissGraph: (done) => {
         if (!dismiss.current) return false;
         dismiss.current(done);
@@ -141,6 +146,15 @@ export function AtlasCanvas({ ref, ...inputs }: EngineInputs & { ref?: Ref<Atlas
         )}
         {legend && (
           <div className="absolute right-0 bottom-10 w-60 rounded-lg border border-neutral-200 bg-white p-4 text-left leading-6 shadow-sm">
+            <button
+              type="button"
+              className="mb-2 rounded-full bg-black px-3 text-white"
+              onClick={() => {
+                if (engine.current?.previewGrowth()) setLegend(false);
+              }}
+            >
+              Preview growth ↗
+            </button>
             <p>● &nbsp; Note with observations</p>
             <p>○ &nbsp; No observations shown</p>
             <p>◎ &nbsp; Selected or hovered note</p>
