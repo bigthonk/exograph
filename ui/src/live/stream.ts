@@ -1,6 +1,7 @@
 // GET /api/events as a fetch stream (design spec 8.6 and 14). EventSource cannot send
 // Authorization, so the page reads the body itself. A drop retries with backoff of
 // 1s, 2s, 4s, up to 15s, and Last-Event-ID resumes from the last cursor.
+// Visible tabs without a stream read finite GET /api/trace pages instead.
 
 import { readToken } from '../api/token';
 import { createSseParser, deniedMessage, parseLiveEvent } from './parse';

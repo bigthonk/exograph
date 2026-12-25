@@ -95,6 +95,9 @@ it('learns the clock after a loss even when calls land at opposite ends of the p
       publishLiveEvent({ ...hit, t: new Date(start + elapsed - lag).toISOString() });
     }
     expect(play).toHaveBeenCalledOnce();
+    publishLiveState({ polling: false });
+    publishLiveEvent({ ...hit, t: new Date(Date.now() - 20).toISOString() });
+    expect(play).toHaveBeenCalledTimes(2);
   } finally {
     wall.mockRestore();
     unmount();

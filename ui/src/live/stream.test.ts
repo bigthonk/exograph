@@ -194,6 +194,7 @@ describe('the events stream', () => {
       .mockResolvedValueOnce(tracePage('ab-4', 4));
     const controller = new AbortController();
     const onEvent = vi.fn();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     try {
       createEventStream({ fetch, coordinateTabs: true, from: 'ab-2' }).start(
         {
@@ -207,7 +208,7 @@ describe('the events stream', () => {
         controller.signal,
       );
       await vi.advanceTimersByTimeAsync(0);
-      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      visibility.mockReturnValue('hidden');
       document.dispatchEvent(new Event('visibilitychange'));
       visibility.mockReturnValue('visible');
       document.dispatchEvent(new Event('visibilitychange'));
@@ -216,6 +217,7 @@ describe('the events stream', () => {
       expect(onEvent).toHaveBeenNthCalledWith(2, expect.objectContaining({ seq: 4 }), true);
     } finally {
       controller.abort();
+      visibility.mockRestore();
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }

@@ -23,7 +23,7 @@ const DELIVERY_MS = 500;
 function follow(send: (event: LiveEvent) => void) {
   let quickest = Infinity;
   let learning = readLiveState().status === 'lost';
-  let sample: { at: number; lag: number } | null = null;
+  let sample: { at: number; lag: number; polling: boolean } | null = null;
   const stopStatus = subscribeLiveState(({ status }) => {
     if (status === 'lost' && (learning || quickest === Infinity)) {
       learning = true;
@@ -37,8 +37,10 @@ function follow(send: (event: LiveEvent) => void) {
     const now = Date.now();
     const lag = now - Date.parse(event.t);
     if (!Number.isFinite(lag)) return;
-    // A call can arrive anywhere in the interval between two trace pages.
-    const tolerance = DELIVERY_MS + (readLiveState().polling ? 1000 : 0);
+    // Either sample may include a wait for the next trace page, even
+    // when the newer call came in on a stream.
+    const { polling, status, replaying } = readLiveState();
+    const tolerance = DELIVERY_MS + (polling || sample?.polling ? 1000 : 0);
     // A stalled backlog can mimic live delivery. Compare with the learned
     // offset so even a series of small improvements invalidates it.
     if (sample && sample.lag - lag > tolerance) learning = true;
@@ -52,11 +54,11 @@ function follow(send: (event: LiveEvent) => void) {
     // look quicker than the last. Wait for consistent lag over a full
     // window. Never play the calls used to catch up.
     if (learning) {
-      if (!sample || Math.abs(sample.lag - lag) > tolerance) sample = { at: now, lag };
+      if (!sample || Math.abs(sample.lag - lag) > tolerance) sample = { at: now, lag, polling };
       if (now - sample.at < LATE_MS) return;
       learning = false;
     }
-    const { status, replaying } = readLiveState();
+    if (sample?.polling && !polling && lag <= sample.lag) sample = { at: now, lag, polling };
     if (!replaying && document.visibilityState !== 'hidden' && status === 'live') send(event);
   });
   return () => {
