@@ -1246,7 +1246,9 @@ function LiveAtlas({
   const [begun, setBegun] = useState(false);
   // Whether this memory is new is being asked, or could not be.
   const asking = firstRun.loading || (firstRun.check && firstRun.error !== undefined);
-  if (!begun && readyEmpty && asOf === null && !overview.cut && !asking && noteless) setBegun(true);
+  // Not behind the welcome page, or they would show for a moment whenever that gives way.
+  const starts = readyEmpty && asOf === null && !overview.cut && !asking && noteless;
+  if (!begun && starts && !firstRun.show) setBegun(true);
   // It never has the welcome page, and asking about that at each reading would put the steps
   // away and bring them back afresh.
   if (begun && hasCode && !firstRun.dismissed) firstRun.dismiss();

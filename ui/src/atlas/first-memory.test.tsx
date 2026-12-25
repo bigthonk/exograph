@@ -254,6 +254,22 @@ describe('a memory with nothing in it', () => {
     expect(panel()).toBeNull();
   });
 
+  it('shows no step when the welcome page gives way by itself', async () => {
+    let cut = false;
+    open('/', () => Promise.resolve(cut ? { ...EMPTY, cut } : EMPTY));
+    await screen.findByRole('button', { name: 'Open Atlas' });
+    const kinds = new Set<string | undefined>();
+    const watch = new MutationObserver(() => kinds.add(kind()));
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+    cut = true;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await screen.findByRole('heading', { name: 'No notes on the map yet.' }, { timeout: 5000 });
+    watch.disconnect();
+    expect([...kinds]).toEqual([undefined]);
+  });
+
   it('stays where the person went before the first note was counted', async () => {
     const memory = new LocalMemory();
     const { client, router } = open('/atlas?live=1', memory.graph);
