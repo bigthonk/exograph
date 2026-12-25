@@ -115,6 +115,11 @@
     },
     {
       "file": "briefing.e2e.ts",
+      "title": "a decision corrected while the person was away says so, with the correction beside it",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "briefing.e2e.ts",
       "title": "looking further back from the briefing › goes from the sidebar through a discovery into the map and back, and leaves no card on another vault",
       "areas": ["attribution"]
     },

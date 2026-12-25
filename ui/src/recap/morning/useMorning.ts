@@ -8,7 +8,7 @@ import type { Session } from '../../api/generated';
 import { useApi, useReadySession } from '../../app/session-context';
 import { quietFailure } from '../../live/changes';
 import { useMemoryRefresh } from '../../live/useMemoryRefresh';
-import { readMorning, type Reading } from './read';
+import { accessOf, readMorning, type Reading } from './read';
 import { readSeen, viewerOf } from './seen';
 
 export interface Morning {
@@ -32,13 +32,6 @@ export interface Morning {
    */
   checkAccess: () => Promise<boolean>;
 }
-
-/** Whether the server shortened its answer: then it does not say all the viewer may read. */
-export const isCut = ({ cut, caller, vaults }: Session) =>
-  [cut, caller.cut, vaults.cut].includes(true);
-
-const accessOf = (session: Session) =>
-  JSON.stringify([viewerOf(session), [...session.vaults.read].sort(), isCut(session)]);
 
 /** The viewer's access, asked for again whenever the memory may have changed. */
 function useAccess() {

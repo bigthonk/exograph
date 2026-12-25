@@ -1,6 +1,6 @@
 // An invented memory that agents write to while the person is away, for the tests of the
-// recap. It answers the three read routes the recap uses, as the contract shapes them, and
-// a test changes it between two readings. Imported by tests only.
+// recap. It answers the read routes the recap uses and `read`, as the contract shapes them,
+// and a test changes it between two readings. Imported by tests only.
 
 import { ApiError, type ApiClient } from '../../api/client';
 import type {
@@ -11,6 +11,10 @@ import type {
   Graph,
   GraphEdge,
   GraphNote,
+  NoteLoc,
+  ObsLine,
+  ReadArgs,
+  ReadResult,
   Session,
 } from '../../api/generated';
 import { SESSION, fakeClient } from '../../test/fixtures';
@@ -72,7 +76,7 @@ export function relation(from: string, to: string, name = 'relates_to', vault = 
   return { kind: 'relation', name, from: { vault, note: from }, to: { vault, note: to } };
 }
 
-function noteOf(vault: string, path: string, title: string): GraphNote {
+function noteOf(vault: string, path: string, title: string, superseded: number): GraphNote {
   return {
     vault,
     path,
@@ -84,7 +88,7 @@ function noteOf(vault: string, path: string, title: string): GraphNote {
     prov: { stated: 2, inferred: 0, hunch: 0, none: 0 },
     kinds: { human: 1, ai: 1 },
     drifted: 0,
-    superseded: 0,
+    superseded,
     categories: ['decision'],
   };
 }
@@ -94,6 +98,14 @@ export interface NightMemory extends ApiClient {
   session: ApiClient['session'];
   vaults: Record<string, Vault>;
   writes: ActivityWrite[];
+  /** Lines a person wrote: notes hold them, and Activity does not list them. */
+  byHand: ActivityWrite[];
+  /** The lines that replace a line, by its id. */
+  replacedBy: Record<string, string[]>;
+  /** What differs in a line's record from the plain one, by its id. */
+  records: Record<string, Partial<ObsLine>>;
+  /** Lines of a note in one answer of `read`. */
+  span: number;
   /** What the server says of the viewer now: change `vaults.read` to take one away. */
   viewer: Session;
   /** Answers instead of the memory's own, or an error to throw; undefined falls through. */
@@ -117,7 +129,19 @@ export function eveningMemory(): NightMemory {
       [PRIVATE]: { notes: { 'diary.md': 'Private diary' }, edges: [] },
     },
     writes: [],
+    byHand: [],
+    replacedBy: {},
+    records: {},
+    span: 400,
     viewer: ALICE,
+    call: async (tool, args, options) => {
+      memory.calls.push({ tool, args });
+      await Promise.resolve();
+      if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const other = memory.override?.(tool, { ...args });
+      if (other instanceof Error) throw other;
+      return (other ?? readOf(memory, args as ReadArgs)) as never;
+    },
     session: () => Promise.resolve(memory.viewer),
     get: async (route, query, options) => {
       memory.calls.push({ tool: route, args: query });
@@ -147,15 +171,73 @@ function activityOf(memory: NightMemory, { since, until }: GetQuery['activity'])
   };
 }
 
+/** The lines of a note in the order they were written, one to a line of its file. */
+function linesOf(memory: NightMemory, vault: string, note: string) {
+  return [...memory.writes, ...memory.byHand]
+    .filter((write) => write.vault === vault && write.note === note)
+    .sort((a, b) => Date.parse(a.t) - Date.parse(b.t))
+    .flatMap((write) => write.lines.map((line) => ({ ...line, write })));
+}
+
+function placeOf(memory: NightMemory, lineId: string): NoteLoc {
+  for (const { vault, note } of [...memory.writes, ...memory.byHand]) {
+    const at = linesOf(memory, vault, note).findIndex(({ line_id }) => line_id === lineId) + 1;
+    if (at > 0) return { vault, note, checksum: 'sha256:0', lines: [at, at], line_id: lineId };
+  }
+  throw new Error(`no line ${lineId}`);
+}
+
+/** `read` of a note at `detailed`, a span at a time. */
+export function readOf(
+  memory: NightMemory,
+  { vault = '', note = '', lines }: ReadArgs,
+): ReadResult {
+  const all = linesOf(memory, vault, note);
+  if (all.length === 0 || !memory.viewer.vaults.read.includes(vault))
+    throw new ApiError(404, 'not_found', `no note ${note}`);
+  const [first, wanted] = (lines as [number, number] | undefined) ?? [1, all.length];
+  const last = Math.min(wanted, first + memory.span - 1);
+  return {
+    loc: { vault: vault, note, checksum: 'sha256:0', lines: [first, last] },
+    text: all
+      .slice(first - 1, last)
+      .map(({ text }) => `${text}\n`)
+      .join(''),
+    truncated: last < wanted,
+    ...(last < wanted ? { next: [last + 1, wanted] as [number, number] } : {}),
+    lines: all.slice(first - 1, last).map(({ line_id, category, provenance, write }) => {
+      const by = (memory.replacedBy[line_id] ?? []).map((id) => placeOf(memory, id));
+      return {
+        loc: placeOf(memory, line_id),
+        category,
+        provenance,
+        author: write.author,
+        written: write.t.slice(0, 10),
+        valid: { from: write.t.slice(0, 10) },
+        sources: [],
+        pointers: [],
+        anchors: [],
+        ...(by.length > 0 ? { superseded_by: by } : {}),
+        ...memory.records[line_id],
+      };
+    }),
+  };
+}
+
 export function graphOf(memory: NightMemory, { vault: id = '' }: GetQuery['graph']): Graph {
   const vault = memory.vaults[id];
   if (!vault || !memory.viewer.vaults.read.includes(id)) {
     throw new ApiError(404, 'not_found', `no vault ${id} that you can read`);
   }
+  const replacedIn = (path: string) =>
+    linesOf(memory, id, path).filter(({ line_id }) => memory.replacedBy[line_id]?.length).length;
   const folders = new Map<string, GraphNote[]>();
   for (const [path, title] of Object.entries(vault.notes)) {
     const folder = path.includes('/') ? (path.split('/')[0] ?? '') : '';
-    folders.set(folder, [...(folders.get(folder) ?? []), noteOf(id, path, title)]);
+    folders.set(folder, [
+      ...(folders.get(folder) ?? []),
+      noteOf(id, path, title, replacedIn(path)),
+    ]);
   }
   return {
     vaults: [
@@ -202,4 +284,22 @@ export function overnight(memory: NightMemory): void {
       to: { vault: HARBOR, note: 'sources/pilot-call.md' },
     },
   ];
+}
+
+export const THURSDAY = 'Kestrel launches on Thursday 2027-06-03.';
+export const FRIDAY = 'Kestrel launches on Friday 2027-06-04.';
+
+/** A launch day that an agent wrote down first, and corrected `later` writes after. */
+export function corrected(memory: NightMemory, later: number): void {
+  const harbor = memory.vaults[HARBOR];
+  if (!harbor) throw new Error('no harbour');
+  harbor.notes['kestrel.md'] = 'Kestrel';
+  memory.writes.push(
+    written('old', '2026-12-25T01:00:00Z', SCOUT, 'kestrel.md', [THURSDAY]),
+    ...Array.from({ length: later }, (_, i) =>
+      written(`t${String(i)}`, '2026-12-25T02:00:00Z', SCOUT, 'tides.md', [`Tide ${String(i)}`]),
+    ),
+    written('new', '2026-12-25T03:00:00Z', SCOUT, 'kestrel.md', [FRIDAY]),
+  );
+  memory.replacedBy['old-0'] = ['new-0'];
 }

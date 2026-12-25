@@ -19,6 +19,8 @@ import {
   makeFixtureRoot,
   REPO,
   removeRoot,
+  run,
+  startUi,
   startUis,
   sync,
   tempRoot,
@@ -363,6 +365,117 @@ test.describe('the briefing after a night of agent work', () => {
       expect(await counts(page)).toEqual(['Unknown', '4', 'Unknown', '2']);
     });
   });
+});
+
+const THURSDAY = 'Kestrel launches on Thursday 2027-06-03.';
+const FRIDAY = 'Kestrel launches on Friday 2027-06-04.';
+const TWELVE = 'Kestrel carries twelve passengers.';
+const TEN = 'Kestrel carries ten passengers.';
+
+test('a decision corrected while the person was away says so, with the correction beside it', async ({
+  page,
+}) => {
+  const root = tempRoot('briefing-corrected');
+  let ui: UiServer | undefined;
+  let agent: StdioAgent | undefined;
+  try {
+    run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+    ui = await startUi(root, 'person:alice');
+    const server = ui;
+    agent = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+    const said = { provenance: 'stated', unsourced: 'launch call' };
+    const vault = 'person/alice';
+    const read = async (note: string) =>
+      (await server.api('read', { vault, note, verbosity: 'detailed' })).body as {
+        loc: { checksum: string };
+        text: string;
+        lines: { loc: { line_id: string; lines: [number, number] } }[];
+      };
+    /** The id of the line of `note` that holds `words`, once the server has indexed it. */
+    const idOf = async (note: string, words: string) => {
+      let id: string | undefined;
+      await expect(async () => {
+        const { text, lines } = await read(note);
+        const number = text.split('\n').findIndex((raw) => raw.includes(words)) + 1;
+        id = lines.find(({ loc }) => loc.lines[0] === number)?.loc.line_id;
+        expect(id).toBeDefined();
+      }).toPass({ timeout: 60_000 });
+      return id ?? '';
+    };
+    const append = async (args: Record<string, unknown>) => {
+      const answer = await agent?.call('note_append', { vault, ...args });
+      expect(answered(answer), JSON.stringify(answer)).toBe(true);
+    };
+
+    // The assistant writes a decision, four other notes, and then its correction.
+    await append({
+      note: 'kestrel.md',
+      title: 'Kestrel',
+      observations: [
+        { ...said, category: 'decision', text: THURSDAY },
+        { ...said, category: 'decision', text: TWELVE },
+      ],
+    });
+    for (const other of ['Osprey', 'Heron', 'Plover', 'Curlew'])
+      await append({
+        note: `${other.toLowerCase()}.md`,
+        title: other,
+        observations: [{ ...said, category: 'fact', text: `${other} is in the dock.` }],
+      });
+    const [thursday, twelve] = [
+      await idOf('kestrel.md', THURSDAY),
+      await idOf('kestrel.md', TWELVE),
+    ];
+    const replacing = async (text: string, id: string) => ({
+      note: 'kestrel.md',
+      expected_checksum: (await read('kestrel.md')).loc.checksum,
+      observations: [
+        { ...said, category: 'supersedes', text: `${text} Replaces [[Kestrel#^${id}]]` },
+      ],
+    });
+    await append(await replacing(FRIDAY, thursday));
+    const friday = await idOf('kestrel.md', FRIDAY);
+    // Alice corrects the other line herself: no agent wrote that, so no write lists it.
+    const hers = await server.api('note_append', {
+      vault,
+      ...(await replacing(TEN, twelve)),
+    });
+    expect(hers.status, JSON.stringify(hers.body)).toBe(200);
+    await idOf('kestrel.md', TEN);
+
+    for (const [width, height] of [
+      [1440, 900],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await open(page, server, '/briefing');
+      const writes = recap(page).getByRole('article');
+      await expect(writes).toHaveCount(5);
+      await expect(button(page, 'Show 1 more: Agent writes')).toBeVisible();
+      const first = writes.first();
+      for (const [old, now] of [
+        [THURSDAY, FRIDAY],
+        [TWELVE, TEN],
+      ] as const) {
+        const row = first
+          .getByRole('listitem')
+          .filter({ has: page.getByRole('link', { name: `Inspect source: ${old}` }) });
+        await expect(row.getByText('superseded', { exact: true })).toBeVisible();
+        await expect(row.getByText(now)).toBeVisible();
+      }
+      // The four lines that still hold carry no mark.
+      await expect(recap(page).locator('[data-mark="superseded"]')).toHaveCount(2);
+      expect(await spills(page), `nothing spills at ${String(width)}`).toBe(false);
+      await expectAccessible(page, `/briefing with a replaced line (${String(width)})`);
+      await first.getByRole('link', { name: `Open replacement: ${FRIDAY}` }).click();
+      await expect(page).toHaveURL(new RegExp(`/inspect\\?.*note=kestrel\\.md&line=${friday}$`));
+      await expect(page.getByRole('option', { selected: true })).toContainText(FRIDAY);
+    }
+  } finally {
+    await agent?.stop();
+    await ui?.stop();
+    removeRoot(root);
+  }
 });
 
 const FERRY = join(REPO, 'ui/src/briefing/discover/fixture/root');
