@@ -1,11 +1,13 @@
 """Find a proposal by its own words, even before it belongs to a decision."""
 
+from collections import defaultdict, deque
 import re
 
 import record
 
 MAX_MATCHES = 5
 MAX_BYTES = 64 * 1024
+CATEGORIES = record.CATEGORIES + ["contradiction"]
 VAULT = re.compile(r"org|(?:team|person|agent)/[a-z0-9][a-z0-9-]*")
 DIRECTORY = re.compile(r"[\w-][\w.-]*(/[\w-][\w.-]*)*")
 
@@ -16,7 +18,7 @@ def project_notes(client, vault, project):
     if not VAULT.fullmatch(vault) or not DIRECTORY.fullmatch(project) or project.split("/")[0] == "sources":
         raise record.Stop("expected a vault and a project directory")
     body = client.must("search", scope=["notes"], vault=[vault], path=project, mode="regex",
-                       query=".", kind=record.CATEGORIES, limit=200)
+                       query=".", kind=CATEGORIES, limit=200)
     if record.was_cut(body) or body.get("partial") or body.get("unindexed") or body.get("more"):
         raise record.Stop("incomplete project")
     notes = {}
@@ -44,20 +46,25 @@ class Project(record.Memory):
             if not note or note["note"] != path or note["vault"] != vault or note["checksum"] != checksum:
                 raise record.Stop("the project changed during lookup")
             for line in note["by_id"].values():
-                if line["category"] in record.CATEGORIES:
+                if line["category"] in CATEGORIES:
                     self.lines[record.key_of(line)] = line
 
-        # Map every version to the part it belongs to. A correction of two
-        # unrelated parts would make the role of the new words ambiguous.
+        # Follow replacements in the project, oldest first. Check for
+        # missing or ambiguous versions only in histories we actually show.
         self.parts = {}
-        self.owner = {}
+        self.owners = defaultdict(set)
         for key, line in self.lines.items():
             if line["category"] == "supersedes":
                 continue
-            self.parts[key] = self.chain(line)
-            for version in self.parts[key]:
-                if self.owner.setdefault(record.key_of(version), key) != key:
-                    raise record.Stop("ambiguous correction")
+            self.parts[key] = []
+            todo = deque([key])
+            while todo:
+                current = todo.popleft()
+                if current not in self.lines or key in self.owners[current]:
+                    continue
+                self.owners[current].add(key)
+                self.parts[key].append(self.lines[current])
+                todo.extend(self.lines[current]["replaced_by"])
 
     def line(self, key):
         # A correction may be about a fact in a note with no decision
@@ -68,10 +75,23 @@ class Project(record.Memory):
 
     def linked(self, versions, category):
         """A pointer in either direction, to or from any version of this part."""
-        roots = {self.owner.get(record.key_of(other)) for version in versions for other in self.tied(version)}
+        roots = {key for version in versions for other in self.tied(version)
+                 for key in self.owners.get(record.key_of(other), ())}
         return [part for key, part in self.parts.items() if key in roots and part[0]["category"] == category]
 
     def describe(self, line, reason=False):
+        out = self.evidence(line, reason)
+        # A contradiction disputes this version without replacing it. Do
+        # not recursively follow disputes of disputes.
+        objections = [self.evidence(v) for part in self.linked([line], "contradiction")
+                      if self.points_at(part[0], line) for v in part]
+        if objections:
+            out["contradictions"] = objections
+        return out
+
+    def evidence(self, line, reason=False):
+        if len(self.owners[record.key_of(line)]) != 1 or any(k not in self.lines for k in line["replaced_by"]):
+            raise record.Stop("ambiguous or incomplete correction")
         self.remaining -= 1
         if self.remaining < 0:
             raise record.Stop("too many lines to show")
@@ -84,12 +104,12 @@ class Project(record.Memory):
             if record.not_borne_out(entry) or (entry["unsourced"] and entry["cites"]):
                 return dict(out, status="unverified")
             out["status"] = "direct" if entry["unsourced"] else "cited"
-            if entry["unsourced"]:
-                out["unsourced"] = entry["unsourced"]
+        if entry["unsourced"]:
+            out["unsourced"] = entry["unsourced"]
         out["text"] = entry["words"]
         out["sources"] = [{k: c[k] for k in ("target", "at") if k in c} for c in entry["cites"]
                           if c["resolved"] and c["source"] and c["says"] and not c["twice"]]
-        if len(out["sources"]) != len(entry["cites"]):
+        if len(out["sources"]) != len(entry["cites"]) or not (entry["cites"] or entry["unsourced"]):
             out["missing_source"] = True
         return out
 
@@ -139,11 +159,11 @@ def lookup(client, vault, project, words):
         if line["category"] not in ("alternative", "rejected", "supersedes"):
             continue
         if asked <= set(record.question_words.words_of(record.fold(line["words"]))):
-            if key not in memory.owner:
-                if memory.start(line)["category"] not in record.CATEGORIES:
+            if key not in memory.owners:
+                if memory.start(line)["category"] not in CATEGORIES:
                     continue
                 raise record.Stop("no original for this correction")
-            found.add(memory.owner[key])
+            found.update(memory.owners[key])
     options = [part for key, part in memory.parts.items()
                if key in found and part[0]["category"] in ("alternative", "rejected")]
     options.sort(key=lambda part: recorded_as(part[0]) != "rejected")

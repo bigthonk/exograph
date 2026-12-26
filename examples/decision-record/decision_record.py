@@ -167,7 +167,7 @@ def main():
         try:
             with record.Client(record.find_binary(args.binary), root, args.chain + [args.actor]) as client:
                 answer = alternative.lookup(client, args.vault, args.project, args.words)
-        except (record.Stop, RuntimeError, OSError, SystemExit):  # find_binary exits if there is no binary
+        except (record.Stop, RuntimeError, OSError, ValueError, SystemExit):  # find_binary exits without a binary
             print(record.dump({"status": "unavailable"}))
             return 2
         print(record.dump(answer))

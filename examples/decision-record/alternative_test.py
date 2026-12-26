@@ -199,20 +199,56 @@ class Alternative(unittest.TestCase):
         self.note("plans/plan.md", "Plan", old)
         self.note("outside/update.md", "Update",
                   "- [supersedes] Secret [[Plan#^%s]] #stated (2026-12-02)" % record.line_id(old))
+        for project in ("decisions", "plans"):
+            self.note(project + "/days.md", "Days", "- [rejected] Wednesday #stated (2026-12-01)")
         run.sync(BINARY, self.root)
         for project in ("decisions", "plans"):
             self.assertEqual(self.lookup("overnight", project=project, code=2), {"status": "unavailable"})
+            self.assertEqual(self.lookup("Wednesday", project=project)["status"], "found")
+
+    def test_direct_statement_and_absent_evidence_on_options_and_decisions(self):
+        run.seed(BINARY, self.root, self.scenario)
+        for title, marker in (("Direct", " (unsourced - owner fiat, call with Alice)"), ("Bare", "")):
+            option = "- [rejected] Weekend #stated%s (2026-12-01)" % marker
+            decision = "- [decision] Monday [[%s#^%s]] #stated%s (2026-12-01)" % (
+                title, record.line_id(option), marker)
+            self.note("decisions/" + title + ".md", title, option, decision)
+        run.sync(BINARY, self.root)
+        bare, direct = self.lookup("Weekend")["matches"]
+        for line in (bare["option"][0], bare["decisions"][0]["versions"][0]):
+            self.assertTrue(line["missing_source"])
+            self.assertNotIn("unsourced", line)
+        for line in (direct["option"][0], direct["decisions"][0]["versions"][0]):
+            self.assertEqual(line["unsourced"], "call with Alice")
+            self.assertNotIn("missing_source", line)
+
+    def test_an_objection_to_the_reason_does_not_replace_it(self):
+        run.seed(BINARY, self.root, self.scenario)
+        option = "- [rejected] Split release #stated (2026-12-01)"
+        reason = ("- [reason] Support covers one region at a time [[Options#^%s]] "
+                  "#stated src:[[Juniper sync 2026-12-01]] @m4 (2026-12-01)") % record.line_id(option)
+        self.note("decisions/options.md", "Options", option, reason)
+        self.note("decisions/changes.md", "Changes",
+                  "- [contradiction] Support now covers all regions [[Options#^%s]] #stated (2026-12-03)"
+                  % record.line_id(reason))
+        run.sync(BINARY, self.root)
+        found, = self.lookup("split release")["matches"][0]["option"][0]["reasons"]
+        self.assertTrue(found["latest"])
+        self.assertEqual(found["status"], "cited")
+        self.assertEqual(found["contradictions"][0]["text"], "Support now covers all regions")
 
     def test_large_answers_are_incomplete(self):
         run.seed(BINARY, self.root, self.scenario)
-        self.note("large/option.md", "Large", "- [alternative] Huge " + "a" * 65200 + " #stated (2026-12-01)")
         option = "- [alternative] Huge #stated (2026-12-01)"
-        self.note("many/option.md", "Many", option, *[
-            "- [reason] Reason %d [[Many#^%s]] #hunch (2026-12-01)" % (n, record.line_id(option))
-            for n in range(100)])
-        run.sync(BINARY, self.root)
-        for project in ("large", "many"):
-            self.assertEqual(self.lookup("huge", project=project, code=2), {"status": "unavailable"})
+        for size, count, code in ((64000, 99, 0), (65200, 100, 2)):
+            self.note("large/option.md", "Large", "- [alternative] Huge " + "a" * size + " #stated (2026-12-01)")
+            self.note("many/option.md", "Many", option, *[
+                "- [reason] Reason %d [[Many#^%s]] #hunch (2026-12-01)" % (n, record.line_id(option))
+                for n in range(count)])
+            run.sync(BINARY, self.root)
+            for project in ("large", "many"):
+                answer = self.lookup("huge", project=project, code=code)
+                self.assertEqual(answer["status"], "unavailable" if code else "found")
 
     def test_review_condition_and_corrected_reason_follow_their_own_pointers(self):
         run.seed(BINARY, self.root, self.scenario)

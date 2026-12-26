@@ -133,7 +133,8 @@ alone creates only the sources and configuration.
 - A project here is one directory tree in one vault. Keep separate projects in separate
   directories, for example `decisions/juniper` and `decisions/spruce`. Use letters, digits,
   underscores, hyphens and internal dots in directory names. Omit spaces, globs and
-  the trailing slash. The vault controls access. The directory narrows the results
+  the trailing slash. For notes at the vault root use `show --find`. The vault
+  controls access. The directory narrows the results
   within it. The command calls only `search`, `read` and `links` as the named caller.
   The server still indexes and logs those reads.
 - All the words must occur together in one version of an option, in any order, ignoring
@@ -144,24 +145,29 @@ alone creates only the sources and configuration.
   Read the later versions too. Record a reopening or changed premise by correcting the
   affected line, or a condition for reconsidering it as a `[next]` pointing at the
   decision. `latest` means nothing replaced that line. Check `valid` for when it holds.
-  The reader shows the words and dates without deciding whether the tradeoff still applies.
+  A `[contradiction]` pointing at a displayed line appears under `contradictions`,
+  including corrections of that objection. It disputes the line without replacing it.
+  The lookup stops there, without following objections to objections.
 - Only pointers connect the option to a decision. Questions and next steps can also
   point directly to the option. Check `related_options` for a directly linked option,
   such as a later rejection of a proposal that was originally just discussed. The
   lookup follows these links one hop and keeps each option's classification separate.
-- Each version keeps its own reasons.
+- A reason must point at the version it explains. A pointer the other way gives
+  that version no reason.
   `cited` requires the stated words at every cited message. `direct` gives the owner's
   unsourced statement and where it was given. `guess` and `unverified` withhold the
   explanation, including when a source cannot be read. For other lines, `sources` lists
-  readable message references without checking the wording, and `missing_source` flags
-  any that could not be checked. Empty lists mean no such visible link **within this
-  project**. Other directories may hold related records. A replacement outside the
-  project leaves the history incomplete and the lookup unavailable. Older inline
-  explanations stay in the option text.
+  readable message references without checking the wording. `unsourced` gives the
+  place of a direct statement. `missing_source` flags an unreadable message or the
+  absence of both a message and a direct statement marker. This view omits code pins.
+  Empty lists mean no qualifying item **within this project**. Other directories may
+  hold related records. Older inline explanations stay in the option text.
 - JSON `found` (exit 0) returns up to five matches, stated rejections first, then in
   path and line order. `more` means narrow the words. `no_match` (exit 1) means none in
   the visible records matched. `unavailable` (exit 2) covers missing or inaccessible
-  records, incomplete searches, ambiguous corrections and exceeded limits. Check the
+  records, incomplete searches, ambiguous source titles and exceeded limits. It also
+  covers a history in the answer that has a replacement outside the project or a
+  correction of two distinct parts. Unrelated histories can still be read. Check the
   identity, vault and directory or try a smaller project. The lookup is for small
   projects with up to 200 record search hits, 100 lines shown and 64 KiB of output.
 
