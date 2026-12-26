@@ -28,7 +28,7 @@ Select the root, binary, date and caller in the trusted job. Use the same
 Only the JSON on stdin comes from the answer. Omit `--on` for today in UTC.
 
 ```sh
-python3 scripts/verify-citations/verify.py --root "$ROOT" \
+python3 scripts/verify-citations/verify.py --binary "$EXOGRAPH" --root "$ROOT" \
   --as agent:reader --for person:alex < citations.json > verdict.json || exit 1
 # Continue with the job's other checks here.
 ```
@@ -58,7 +58,8 @@ Stdout is one JSON object with `check: "structure"`, `ok`, the day `on` and
   An incomplete check cannot establish an answer. Missing and inaccessible
   notes give the same result. Other causes include tool failure, a cut reply,
   any skipped file in the caller's reach, an unresolved source or review
-  pointer, missing dates, cycles or a traversal limit.
+  pointer, a successor with an unsupported path, missing dates, cycles or
+  a traversal limit.
 - **2** means malformed arguments or input. The response has `ok: false`
   and `error: "invalid_input"` without per-entry results.
 

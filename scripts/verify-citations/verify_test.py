@@ -199,6 +199,23 @@ class Citations(unittest.TestCase):
             f.write(f"- [supersedes] Undated [[Operations#^{first['line_id']}]] #stated\n")
         self.check([first], "incomplete", day="2026-01-31")
 
+    def test_branches_join_after_sync(self):
+        first = self.loc(12)
+        subprocess.run([BINARY, "sync", "--no-fetch", "--root", self.root],
+                       check=True, env=self.env, stdout=subprocess.DEVNULL)
+        self.check([first], "verified")
+        # Only the other note changes. No sync between the edit and the check.
+        with (self.org / "revisions.md").open("a") as f:
+            for plan in ("A", "B"):
+                f.write(f"- [supersedes] Plan {plan} [[Operations#^{first['line_id']}]] "
+                        "#stated (2026-02-01)\n")
+        a, b = (self.loc(i, "revisions.md")["line_id"] for i in (11, 12))
+        with (self.org / "revisions.md").open("a") as f:
+            f.write(f"- [supersedes] Joint [[Revisions#^{a}]] [[Revisions#^{b}]] "
+                    "#stated (2026-03-01)\n")
+        result, = self.check([first], "invalid")
+        self.assertEqual(result["effective"], [self.loc(13, "revisions.md")])
+
     def test_overlapping_validity(self):
         with (self.org / "operations.md").open("a") as f:
             f.write("- [rule] @effective[2026,2027) Original #stated (2026-01-01)\n")
