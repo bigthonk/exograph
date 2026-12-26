@@ -65,6 +65,7 @@ import { DecisionFocus } from './DecisionFocus';
 import { layoutGroups, noteKey } from './layout';
 import { evidenceOf, replacedLaterThan, supersedesAt } from './links';
 import { NotePanel } from './NotePanel';
+import { PathFinder } from './paths/PathFinder';
 import { HadRead, LineList, Replacements } from './NoteLines';
 import { currentFirst } from './lineOrder';
 import { lineMarksFromRead } from './marks';
@@ -441,9 +442,15 @@ function LiveAtlas({
   const selected = selectedKey ? (scene.notes.get(selectedKey) ?? null) : null;
 
   // A folder filter belongs to the vault it was chosen in: focusing another lets it go.
-  const [chosen, setChosen] = useState<{ filters: Filters; vault: string | null }>({
-    filters: kept?.filters ?? restored?.filters ?? NO_FILTERS,
-    vault: kept ? kept.vault : (restored?.loc.vault ?? null),
+  const [chosen, setChosen] = useState<{ filters: Filters; vault: string | null }>(() => {
+    // Back from inspecting a step restores this entry's filters. The listings
+    // and paths themselves are rebuilt against the current session.
+    const prior =
+      kept ?? (navigationType === NavigationType.Pop ? memory.overviewOf(location.key) : null);
+    return {
+      filters: prior?.filters ?? restored?.filters ?? NO_FILTERS,
+      vault: prior ? prior.vault : (restored?.loc.vault ?? null),
+    };
   });
   const filters = useMemo(
     () =>
@@ -2065,6 +2072,19 @@ function LiveAtlas({
                   }}
                 />
               ) : null}
+              <PathFinder
+                key={selected.key}
+                start={selected}
+                scene={scene}
+                snapshot={snapshot}
+                filters={filters}
+                evidence={evidence?.edges}
+                evidencePartial={
+                  selectedLine !== null &&
+                  (!evidenceData || evidenceData.more || !!evidenceData.cut)
+                }
+                line={selectedLine}
+              />
               {evidence ? (
                 <HadRead
                   items={evidence.items}

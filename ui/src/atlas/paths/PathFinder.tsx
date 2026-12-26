@@ -1,0 +1,155 @@
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router';
+
+import { Button } from '../../components/Button';
+import { inspectHref } from '../../provenance';
+import type { AtlasSnapshot } from '../data';
+import type { PlacedNote } from '../layout';
+import type { Filters, Scene, SceneEdge } from '../model';
+import { findPath, MAX_HOPS, pathGraph } from './path';
+
+interface Props {
+  start: PlacedNote;
+  scene: Scene;
+  snapshot: AtlasSnapshot;
+  filters: Filters;
+  evidence: readonly SceneEdge[] | undefined;
+  evidencePartial: boolean;
+  line: string | null;
+}
+
+export function PathFinder(props: Props) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section
+      aria-label="Connections"
+      className="flex shrink-0 flex-col gap-2 text-sm text-fg-muted"
+    >
+      <Button aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? 'Close path finder' : 'Find a path'}
+      </Button>
+      {open && <Connections {...props} />}
+    </section>
+  );
+}
+
+function Connections({ start, scene, snapshot, filters, evidence, evidencePartial, line }: Props) {
+  const [destination, setDestination] = useState('');
+  const vault = start.note.vault;
+  const graph = useMemo(
+    () => pathGraph(scene, snapshot, filters, vault, evidence),
+    [scene, snapshot, filters, vault, evidence],
+  );
+  const { records } = graph;
+  if (!records.has(start.key)) {
+    return <p role="status">Choose a visible note with a current listing for this date.</p>;
+  }
+  const chosen = records.has(destination) ? destination : '';
+  const result = chosen ? findPath(graph, start.key, chosen) : null;
+  const partialReadSet = snapshot.asOf === null && evidencePartial;
+  const incomplete = graph.incomplete || graph.limited || result?.truncated || partialReadSet;
+  const steps = result?.steps;
+
+  return (
+    <>
+      <label className="flex flex-col gap-1 text-fg">
+        Destination
+        <select
+          className="h-9 min-w-0 rounded-md border border-line-control bg-surface-2 px-2"
+          value={chosen}
+          onChange={(event) => setDestination(event.target.value)}
+        >
+          <option value="">Choose a note or source</option>
+          {[...records].map(
+            ([key, item]) =>
+              key !== start.key && (
+                <option key={key} value={key}>
+                  {item.title} · {item.vault} / {item.path}
+                </option>
+              ),
+          )}
+        </select>
+      </label>
+      <p>
+        Up to {MAX_HOPS} links between visible notes and sources. A citation names evidence.
+        References and shared sources do not prove cause.
+      </p>
+      <p>
+        {snapshot.asOf !== null
+          ? 'Only relations and citations are available on past dates.'
+          : line
+            ? 'Includes records served to the selected line’s writer. A search hit alone counts, even if never used.'
+            : 'Select an observation to include records served to its writer, even across vaults.'}
+      </p>
+      <div role="status" className="flex flex-col gap-1">
+        {graph.incomplete && (
+          <p>
+            Coverage is incomplete. Open other vaults in the tree or check for missing listings.
+          </p>
+        )}
+        {graph.limited && <p>Search limit reached. Some sources or links were skipped.</p>}
+        {partialReadSet && <p>The selected line’s evidence may be incomplete.</p>}
+        {result?.truncated && <p>Search stopped at {MAX_HOPS} links.</p>}
+        {records.size === 1 && <p>No other visible records loaded.</p>}
+        {result &&
+          (steps ? (
+            <p>
+              Found a path in {steps.length} {steps.length === 1 ? 'step' : 'steps'}.
+            </p>
+          ) : (
+            <p>
+              {incomplete
+                ? 'No path found so far. A connection may be missing.'
+                : 'No path among visible notes and sources with these filters.'}
+            </p>
+          ))}
+      </div>
+      {steps && (
+        <ol
+          aria-label="Connection path"
+          className="list-decimal space-y-3 pl-5 text-fg [overflow-wrap:anywhere]"
+        >
+          {[null, ...steps].map((step) => {
+            const key = step?.key ?? start.key;
+            const record = records.get(key);
+            if (!record) return null;
+            return (
+              <li key={key}>
+                {step && (
+                  <p className="text-fg-muted">
+                    {step.kind === 'citation'
+                      ? 'Citation'
+                      : step.kind === 'served'
+                        ? 'Served to writer'
+                        : step.name === 'mentions'
+                          ? 'Reference'
+                          : 'Relation'}{' '}
+                    · <strong>{step.name}</strong>
+                    <br />
+                    {step.reverse
+                      ? 'From this record to the previous one'
+                      : 'From the previous record to this one'}
+                  </p>
+                )}
+                <Link
+                  className="text-accent underline"
+                  to={inspectHref({
+                    vault: record.vault,
+                    note: record.path,
+                    as_of: snapshot.asOf ?? undefined,
+                    line: step ? undefined : (line ?? undefined),
+                  })}
+                >
+                  {record.title}{' '}
+                  <span className="block text-xs">
+                    {record.vault} / {record.path}
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </>
+  );
+}
