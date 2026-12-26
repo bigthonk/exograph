@@ -72,6 +72,75 @@ PASS
 Omar is not in the sample. The run adds them by hand, as a person who has a credential and
 is not in the team, to show where the team ends.
 
+## Preview what an incoming teammate can check
+
+After the release build above, try the preview before assigning the review.
+
+```sh
+python3 examples/hosted-team/preview.py
+```
+
+For an installed portable release, add `--binary "$(command -v exograph)"`. The preview
+uses the same sample, credential and loopback client helpers as `run.py`. It creates its
+own temporary home, root and local Git repository. It accepts no root, endpoint, token
+or `--keep`. The writes, membership change and revocation affect only this example.
+
+Dana reads a private note and an organization notice, then writes the team's queue
+decision in the same MCP session. **Omar can read that decision and check the notice.
+Only Dana can check the private input.** If a review depends on that input, ask Dana to
+review it or provide a source approved for the team. A reviewer label or a client adapter
+that hides write tools does nothing to reduce the credential's server rights.
+
+```text
+Configured intent for selected vaults (sample with Omar joining, then leaving)
+caller                           Dana Omar One  Two  Team Org
+person:dana                      RW   --   R-   R-   RW   RW
+agent:builder-one                --   --   RW   --   RW   RW
+agent:builder-two                --   --   --   RW   RW   RW
+agent:reviewer                   --   --   --   --   RW   RW
+person:dana > agent:reviewer     --   --   --   --   RW   RW
+person:omar                      --   RW   R-   R-   RW   RW
+person:omar after removal        --   RW   --   --   --   RW
+
+Observed with credentials (read / write)
+caller                           Dana Omar One  Two  Team Org evidence    code
+person:dana                      RW   --   R-   R-   RW   RW  org+private yes
+agent:builder-one                --   --   RW   --   RW   RW  org         yes
+agent:builder-two                --   --   --   RW   RW   RW  org         yes
+agent:reviewer                   --   --   --   --   RW   RW  org         yes
+person:dana > agent:reviewer     --   --   --   --   RW   RW  org         yes
+person:omar                      --   RW   R-   R-   RW   RW  org         yes
+person:omar after removal        --   RW   --   --   --   RW  n/a         yes
+person:omar after revocation  HTTP 401
+
+PASS
+```
+
+- **Dana and Omar** are personal vaults. **One and Two** are the builders' own vaults.
+  Both builders have the same team owner and separate credentials. People in the team
+  can read both vaults. Each builder can read and write only its own of the two.
+- **Team** holds the decision and **Org** holds the notice. The first table is what we
+  expect from the sample and the membership change. The second uses real calls after
+  checking the credential chain and comparing hosted `status` with those expectations.
+  `R` means the known note and checksum came back. `W` means a separate scratch
+  `note_append` succeeded and the same caller read it back. A dash in the first position
+  means the seeded note was out of view (`not_found`). A second-position dash means
+  the server refused the write.
+- **Evidence** checks the decision line's outgoing `links` of kind `evidence` against the
+  exact versions that caller could read. These record what the writer read, without
+  proving it supports the decision. `org` reports just the visible notice. `n/a` means
+  the decision itself was out of view. **Code** is a separate read of a small file
+  indexed from local Git. Even a nonmember with a valid credential can read it.
+- The final two rows reuse Omar's open session. Removing team membership leaves the
+  personal and organization vaults available. Revoking the credential then produces
+  HTTP 401. In general that response alone cannot tell you why authentication failed.
+
+The preview exits nonzero on a mismatch or incomplete check. `?` marks an inconclusive
+probe, such as a missing expected link or an unavailable code file. It prints no note
+contents, paths, tokens or raw server errors. On a real root a hidden and a missing note
+give the same answer. An absent link cannot establish that no other evidence exists.
+This rehearsal covers only the invented fixtures. It cannot assess a deployment.
+
 ## Make your own root
 
 Copy [exograph.toml](exograph.toml), put your names in it, and give it to the script. Run it on
@@ -182,6 +251,7 @@ must answer as if it did not exist.
 
 ```sh
 python3 examples/hosted-team/test_hosted_team.py
+python3 examples/hosted-team/test_preview.py
 ```
 
 The tests break one thing at a time, such as an agent without its ceiling or two agents with one
@@ -189,5 +259,5 @@ credential, and expect the run to name it. They also check the output above, tha
 exists is left alone, and what this page says of code, `org` and exchanged tokens. CI does not
 run them.
 
-Not covered: the TLS proxy, a real client, expiry and revocation, writers that race, and moving
+Not covered: the TLS proxy, a real client, expiry, writers that race, and moving
 notes in from elsewhere.
