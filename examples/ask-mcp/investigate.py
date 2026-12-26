@@ -40,6 +40,12 @@ STATUS = {
                      "data. It does not mean that the answer is no.",
     "not_checked": "The question could not be checked to the end. Nothing follows, not even that a record is missing.",
 }
+WHY = {   # the resolver's reasons, without the names of its options
+    **REASONS,
+    "same_name": "several notes have this name; ask again with the vault and project of one of the choices",
+    "no_vault": "this reader can read no such vault",
+    "leads_only": "what matches is no answer by itself",
+}
 LIMITS = (
     "The rules compare words, dates and recorded links. They do not understand the text or judge what is true.",
     "What this reader may not read is left out without a word. It can hold more, or something else.",
@@ -275,24 +281,34 @@ def standing(client, record, day):
             tied.add(key)
             todo += [other for other, (_, r) in lines.items() if key in r["replaces"] + r["replaced_by"] + r["contradicts"]]
             todo += [other for name in ("replaces", "replaced_by", "contradicts") for other in lines[key][1][name]]
-    name, receipt = lines[record.key]
-    after, todo = set(), list(receipt["replaced_by"])
-    while todo:   # what replaced it, and what replaced that
-        key = todo.pop()
-        if key in lines and key not in after:
-            after.add(key)
-            todo += lines[key][1]["replaced_by"]
     others = [key for key in lines if key in tied and key != record.key]
+    name, receipt = lines[record.key]
     if name == "previous":
         state = {"ended": "ended", "unconfirmed replacement": "unsettled"}.get(receipt["ended"]["how"], "replaced")
-    elif name == "current" and found["state"] in ("current", "disputed"):
-        state = "disputed" if any(lines[key][0] == "current" for key in others) and found["state"] == "disputed" else "holds"
+    elif name == "current":
+        # `current` is the resolver's word on all lines found. Any other word can be about lines that
+        # only share the words, so then those tied to this one decide.
+        doubt = any(lines[k][0] == "undated" or lines[k][1].get("ended", {}).get("how") == "unconfirmed replacement" for k in others)
+        state = ("holds" if found["state"] == "current" else "disputed" if any(lines[k][0] == "current" for k in others)
+                 else "unsettled" if doubt else "holds")
     elif name == "unconfirmed":
-        objects = any(record.key in lines[key][1]["contradicts"] and lines[key][0] in ("current", "unconfirmed") for key in others)
+        objects = any(record.key in lines[k][1]["contradicts"] and lines[k][0] in ("current", "unconfirmed") for k in others)
         state = "disputed" if objects else "unconfirmed"
     else:
         state = "unsettled"
-    return state, [receipt] + [lines[key][1] for key in others if key in after or lines[key][0] != "previous"]
+    seeds = [record.key] + [key for key in others if lines[key][0] != "previous"]
+    return state, [lines[key][1] for key in bearing(seeds, {key: r for key, (_, r) in lines.items()})]
+
+
+def bearing(keys, receipts):
+    """These lines, what replaces them, what they object to and what replaced that, and so on."""
+    out, todo = [], list(keys)
+    while todo:
+        key = todo.pop(0)
+        if key in receipts and key not in out:
+            out.append(key)
+            todo += receipts[key]["replaced_by"] + receipts[key]["contradicts"]
+    return out
 
 
 # ---- the answer ----
@@ -327,11 +343,6 @@ class Evidence:
         return out
 
 
-def shared(lines):
-    """Whether these lines, as `origins` lists them, lead to one origin in more than one way."""
-    return len(lines) > 1 or any(x["converges"] for x in lines)
-
-
 def names(ids):
     return ", ".join(ids) or "none"
 
@@ -341,7 +352,9 @@ def nearest(client, leads, words):
     out = []
     for loc in [x for x in leads if "lines" in x][:MAX_NEAREST]:
         ok, body = client.call("read", {"vault": loc["vault"], "note": loc["note"], "lines": loc["lines"]})
-        if ok and not cut(body):
+        if not ok:
+            raise ToolError("read", body)
+        if not cut(body):
             text = body["text"].rstrip("\n")
             out.append({"at": "%s line %d" % (note_of(loc), loc["lines"][0]), "quote": text,
                         "without": [w for w in words if w.casefold() not in text.casefold()]})
@@ -351,7 +364,7 @@ def nearest(client, leads, words):
 def empty(question, day, status, reason):
     """An answer without evidence."""
     return {"question": question, "day": day, "status": status, "reason": reason,
-            "says": STATUS[status] + (" Reason: %s." % REASONS[reason] if reason in REASONS else ""),
+            "says": STATUS[status] + (" Reason: %s." % WHY[reason] if reason in WHY else ""),
             "follows": [], "cites": [], "evidence": [], "contrary": [], "basis": [], "origins": [],
             "gaps": [], "nearest": [], "choices": [], "steps": [], "coverage": None, "limits": list(LIMITS)}
 
@@ -397,7 +410,8 @@ def once(client, args, day):
         for receipt in about[key]:
             evidence.add(receipt, "basis" if receipt["id"] == key else "basis_correction")
     # What may hold on the day, and all that bears on it. Without one of these the rest can mislead.
-    for key in [r["id"] for name in ("current", "unconfirmed", "undated") for r in found[name]]:
+    may_hold = [r["id"] for name in ("current", "unconfirmed", "undated") for r in found[name]]
+    for key in bearing(may_hold, {r["id"]: r for r in receipts}):
         evidence.need(key)
         for other in ways.get(key, ()):
             evidence.need(other)
@@ -428,13 +442,14 @@ def once(client, args, day):
             any(origin in tracer.records[k].origins for k in tracer.reach(child, key)) for child in record.rests_on if child != key)
 
     shown_origins = [{"id": "O%d" % n, "at": origin, "lines": [
-        {"line": evidence.id(start), "path": path, "citations": through(start, origin),
-         # whether the ways of this line alone lead there more than once
-         "converges": any(through(k, origin) > 1 for k in ways[start])} for start, path in reached.items()],
+        {"line": evidence.id(start), "path": path, "citations": through(start, origin)} for start, path in reached.items()],
         "cited_by": sorted({evidence.id(k) for start in reached for k in ways[start] if origin in tracer.records[k].origins}),
-        } for n, (origin, reached) in enumerate(sorted(origins.items()), 1)]
-    for one in shown_origins:
-        one["shared"] = shared(one["lines"])
+        "shared": len(reached) > 1 or any(through(k, origin) > 1 for start in reached for k in ways[start])}
+        for n, (origin, reached) in enumerate(sorted(origins.items()), 1)]
+    for key, item in evidence.items.items():   # what the line cites itself; None if that was not followed
+        record = tracer.records.get(key)
+        item["rests_on"] = record and [evidence.id(k) for k in record.rests_on]
+        item["origins"] = record and [o["id"] for o in shown_origins if o["at"] in record.origins]
     step("origins", "; ".join("%s: places cited %d, origins reached %d" % (
         evidence.id(key), tracer.records[key].cited, sum(key in reached for reached in origins.values())) for key in starts) or "Nothing to trace.",
         [evidence.id(k) for k in starts])
@@ -472,7 +487,7 @@ def once(client, args, day):
         follows.append("Nothing found holds on %s." % day)
     elif status == "unsettled":
         cites = [i["id"] for i in shown if i["role"] in LISTS]
-        follows.append("Do not answer from these lines alone. See reason and the role of each line.")
+        follows.append("Do not answer from this alone. See reason, choices and the role of each line.")
     if status in ("current", "review", "disputed", "ended"):
         follows += ["%s does not hold: %s on %s." % (i["id"], i["ended"]["how"], i["ended"]["on"]) for i in ended]
     for key in starts:

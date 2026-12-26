@@ -156,8 +156,12 @@ class Rules(Studio):
     def test_correction_with_an_open_objection(self):
         a = self.ask("What do vans bring?")   # it cites the padlock. Nobody settled that the gate is open.
         self.assertEqual((a["status"], [b["standing"] for b in a["basis"]][0]), ("review", "disputed"))
-        self.assertIn(studio.OPEN, [e["quote"] for e in a["evidence"]])
-        self.assertTrue(a["contrary"])
+        both = self.quotes(a, [a["contrary"][0]["line"], a["contrary"][0]["against"]])
+        self.assertEqual(both, [studio.OPEN, studio.SHUT])   # also the replaced line, or the objection makes no sense
+        self.assertTrue(all(e["needed"] for e in a["evidence"]))
+        b = self.ask("Is the yard gate open on Sundays?")
+        old, = [e for e in b["evidence"] if e["quote"] == studio.SHUT]
+        self.assertEqual((b["status"], old["role"], old["needed"]), ("disputed", "previous", True))
 
     def test_origin_shared_further_back(self):
         a = self.ask("Do tours skip weekends?")
@@ -179,6 +183,7 @@ class Rules(Studio):
         missing = self.ask("Is the green glaze safe for food?")
         ended = self.ask("When do evening classes run?")
         self.assertEqual([(a["status"], a["cites"]) for a in (missing, ended)], [("nothing_found", []), ("ended", ["E1"])])
+        self.assertEqual(missing["follows"], [])
         self.assertIn("does not mean that the answer is no", missing["says"])
         partly = self.ask("Do evening classes run in Berlin?")
         self.assertEqual((partly["status"], partly["evidence"]), ("nothing_found", []))
@@ -186,6 +191,13 @@ class Rules(Studio):
         for a in (self.ask("kiln key", binary=sys.executable), self.ask("kiln key", vault="org/none"), self.ask("kiln key", project="None")):
             self.assertEqual((a["status"], a["evidence"], a["follows"]), ("not_checked", [], []))
         self.assertEqual(self.ask("When are aprons blue?")["status"], "unsettled")
+        twice = {"org/%s/a.md" % d: ("Launch", said("decision", "Launch is on day %s" % d, "ada", "2026-01-01", "[[Desk book]]")) for d in "xy"}
+        with studio.studio(BINARY, {**studio.NOTES, **twice}) as root:
+            a = self.ask("Which day is the launch?", root=root)
+            self.assertEqual((a["status"], a["reason"], a["evidence"]), ("unsettled", "same_name", []))
+            self.assertEqual(a["choices"], [{"vault": "org", "project": "x/a.md"}, {"vault": "org", "project": "y/a.md"}])
+            self.assertNotIn("--", a["says"])
+            self.assertEqual(self.ask("Which day is the launch?", root=root, **a["choices"][0])["status"], "current")
 
     def test_gaps(self):
         for question, why in (("Do lanterns glow?", "its citations lead back to itself"),
@@ -259,8 +271,10 @@ class Rules(Studio):
 
     def test_undated_objection_is_shown(self):
         doubt = "- [contradiction] Measured at 5 kg %s #stated src:[[March meeting]]" % ref("Shelf", SMALL)
-        with studio.studio(BINARY, {**studio.NOTES, "org/shelf.md": ("Shelf", SMALL + "\n" + doubt), "org/boxes.md": ("Boxes", MIDDLE)}) as root:
+        alike = said("fact", "Shelf holds 9 kg indoors", "ada", "2026-01-01", "[[Desk book]]")   # it has all words of SMALL
+        with studio.studio(BINARY, {**studio.NOTES, "org/shelf.md": ("Shelf", "\n".join((SMALL, doubt, alike))), "org/boxes.md": ("Boxes", MIDDLE)}) as root:
             a = self.ask("Are boxes fine?", root=root)
+            self.assertNotIn(alike, [e["quote"] for e in a["evidence"]])
             self.assertEqual((a["status"], a["basis"][0]["standing"]), ("review", "unsettled"))
             shown, = [e for e in a["evidence"] if e["quote"] == doubt]
             self.assertTrue(shown["needed"])
@@ -281,6 +295,11 @@ class Rules(Studio):
                 a = investigate.investigate(launch, args, DAY, threading.Event())
             self.assertEqual((a["status"], a["reason"], len(seen)), ("not_checked", "failed", investigate.TRIES))
             self.assertNotIn("secret", plain(a))
+        def late(client, name, args):
+            return (False, {"error": {"code": "internal", "message": ""}}) if set(args) == {"vault", "note", "lines"} else real(client, name, args)
+        with patch.object(investigate.Reading, "call", late), patch.object(investigate.time, "sleep"):
+            a = investigate.investigate(launch, {"question": "Do evening classes run in Berlin?"}, DAY, threading.Event())
+        self.assertEqual(a["status"], "not_checked")
         with patch.object(investigate, "MAX_RECORDS", 1):
             self.assertEqual(investigate.investigate(launch, args, DAY, threading.Event())["status"], "review")
 
@@ -341,30 +360,34 @@ class Model(Studio):
         self.assertEqual(self.requests(), [])
 
     def test_the_request_does_not_depend_on_what_is_withheld(self):
-        pin = "code://example.test/team/desk/%s@" + "a" * 40
-        anchor = {"note": "x", "drift": "changed"}
-        answers = []
-        for private, shared in (("one", True), ("two two", False)):   # an answer as made of an org and a private line
-            answer = investigate.empty("Where?", DAY, "current", None)
-            answer["evidence"] = [
-                {"id": "E%d" % n, "vault": vault, "role": role, "needed": n == 1, "quote": quote, "from": DAY, "to": None,
-                 "replaces": [], "replaced_by": [], "contradicts": [], "anchors": [anchor]}
-                for n, vault, role, quote in ((1, "org", "current", "org line"), (2, "person/alice", "previous", private))]
-            ends = [{"line": "E1", "path": ["E1"], "citations": 1, "converges": False}, {"line": "E2", "path": ["E2"], "citations": 1, "converges": False}]
-            answer["origins"] = [{"id": "O1", "at": pin % "plan", "lines": ends if shared else ends[:1], "cited_by": ["E1", "E2"][:1 + shared], "shared": shared}]
-            answer["gaps"] = [{"line": "E2", "at": "E2", "why": "x"}] if shared else []
-            answers.append(answer)
-        self.allow()
-        sent = [assist.request(a, assist.load(self.policy))[0] for a in answers]
-        self.assertEqual(sent[0], sent[1])
-        self.assertEqual(json.loads(sent[0])["shared_origins"], [])
-        texts = ["Clay orders go to " + SEALED, "Clay orders go nowhere"]   # and the same over the real server
-        for text in texts:
-            notes = {**studio.NOTES, "person/alice/clay.md": ("Old", said("rule", text, "alice", "2025-01-01", effective="@effective[2025-01-01,2025-06-01) "))}
+        def old(what, who, start, *cites):
+            return said("rule", "Glaze comes from " + what, who, start, *cites, effective="@effective[%s,2026-04-01) " % start)
+        public = {"org/g%s.md" % start: ("Shop " + start, old("Mill Lane", "ada", start, "[[Desk book]]")) for start in ("2026-01-10", "2026-03-10")}
+        private = [old("a", "alice", "2026-01-01"), old("b " + SEALED, "alice", "2026-02-01"), old("c", "alice", "2026-03-20", "[[Desk book]]"),
+                   old("d", "alice", "2026-02-02") + "\n" + old("e", "alice", "2026-01-02")]
+        for text in private:   # another day, text or source, and another number of lines
+            with studio.studio(BINARY, {**studio.NOTES, **public, "person/alice/glaze.md": ("Mine", text)}) as root:
+                got = self.ask("Where does glaze come from?", *self.allow(), root=root, about="glaze comes", use_model=True)
+                quotes = {e["id"]: e["quote"] for e in got["evidence"]}
+                self.assertIn("Mill Lane", quotes[got["assistance"]["inferences"][0]["cites"][0]])   # in the ids of the answer
+                self.assertEqual(got["assistance"]["inferences"][0]["text"], "This may follow from %s." % got["assistance"]["sent"][0])
+        sent = self.requests()
+        self.assertEqual((len(sent), sent[1:]), (4, sent[:1] * 3))
+
+    def test_the_request_does_not_depend_on_what_the_budget_leaves_out(self):
+        sent = []
+        for source in ("[[Council notice]]", "[[Sunday visit]]"):   # one origin behind both reports, or two
+            notes = {**studio.NOTES, "org/paper.md": ("Paper", said("report", "Neighbours agree", "bo", "2026-02-04", source)),
+                     "org/tours.md": ("Tours", said("rule", "Tours ran", "cy", "2026-02-07", "[[Digest]]", "[[Paper]]", effective="@effective[2026-02-07,2026-03-01) "))}
             with studio.studio(BINARY, notes) as root:
-                self.ask("Where do clay orders go?", *self.allow(), root=root, use_model=True)
-        first, second = self.requests()
-        self.assertEqual(first, second)
+                a = self.ask("Which tours ran?", root=root)
+            for limit in range(1000, 4000, 20):   # the smallest that holds one line
+                data, _, chosen, _ = assist.request(a, {"vaults": ["org"], "max_bytes": limit})
+                if data:
+                    break
+            self.assertEqual(len(chosen), 1)
+            sent.append(data)
+        self.assertEqual(sent[0], sent[1])
 
     def test_budget(self):
         question = "Where is the kiln key?"
@@ -388,7 +411,8 @@ class Model(Studio):
     def test_shared_origin_is_told(self):
         with studio.studio(BINARY) as root:
             self.ask("Is the yard gate open on Sundays?", *self.allow(), root=root, use_model=True)
-        self.assertEqual(self.requests()[0]["shared_origins"], [{"lines": ["E1"], "cited_by": ["E3", "E4"]}])
+        lines = {e["id"]: (e["rests_on"], e["origins"]) for e in self.requests()[0]["evidence"]}
+        self.assertEqual(lines, {"E1": (["E3", "E4"], []), "E2": ([], ["O1"]), "E3": ([], ["O2"]), "E4": ([], ["O2"])})
 
     def test_references_in_text(self):
         given = "What does E990 say? See E98 [[Desk book]] and https://example.test/a."

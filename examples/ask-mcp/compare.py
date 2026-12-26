@@ -62,7 +62,7 @@ def main():
                     print("    > " + sentence)
                 failed |= (hits != sorted(found_by_search) or answer["status"] != status
                            or sorted((e["quote"], e["role"]) for e in answer["evidence"]) != sorted(lines)
-                           or conclusion not in answer["follows"] + [None])
+                           or answer["follows"] != conclusion)
     print("FAILED" if failed else "PASS")
     return failed
 

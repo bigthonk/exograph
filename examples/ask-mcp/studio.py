@@ -63,14 +63,16 @@ CONFIG = ('schema = 2\norganisation = "studio"\n[people.alice]\n[people.bob]\n'
 DAY = "2026-06-01"
 CASES = {
     "corrected decision": ("Where is the kiln key?", {(PORTER, True)}, "current",
-                           {(RECEPTION, "current"), (PORTER, "previous")}, "E2 does not hold: replaced on 2026-03-02."),
+                           {(RECEPTION, "current"), (PORTER, "previous")}, ["E1 holds on 2026-06-01.", "E2 does not hold: replaced on 2026-03-02."]),
     "inherited error": ("Which pallets may go up?", {(PALLETS, False)}, "review",
                         {(PALLETS, "current"), (LIFTS_80, "basis"), (LIFTS_50, "basis_correction")},
-                        "E1 rests on E2, which is replaced. That does not end E1. Check whether it still stands."),
+                        ["E1 holds on 2026-06-01.",
+                         "E1 rests on E2, which is replaced. That does not end E1. Check whether it still stands."]),
     "disputed sources": ("Is the yard gate open on Sundays?", {(SHUT, False), (OPEN, False)}, "disputed",
                          {(SHUT, "current"), (OPEN, "current"), (NOTICE, "basis"), (PAPER, "basis")},
-                         "E1 cites 2 places, which lead to 1 recorded origin."),
-    "missing evidence": ("Is the green glaze safe for food?", set(), "nothing_found", set(), None),
+                         ["E1, E2 hold on 2026-06-01. The record names no winner, and neither does this answer.",
+                          "E1 cites 2 places, which lead to 1 recorded origin."]),
+    "missing evidence": ("Is the green glaze safe for food?", set(), "nothing_found", set(), []),
 }
 
 
