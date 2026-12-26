@@ -54,6 +54,8 @@ export type Fate =
   | { state: 'coming'; by: (Successor & { from: string | undefined })[] };
 
 export interface Replaced {
+  /** The detailed record, when this reading needed it and could read it. */
+  recordOf: (vault: string, note: string, lineId: string) => LineRecord | undefined;
   /** What became of a line by `day` (`YYYY-MM-DD`). */
   of: (vault: string, note: string, lineId: string, day: string) => Fate;
   /** The days the lines read were written on, as their stamps say (`currentDay`). */
@@ -216,6 +218,7 @@ export async function readReplaced(
   };
 
   return {
+    recordOf: (vault, note, lineId) => records.get(lineKey(vault, note, lineId)),
     of: (vault, note, lineId, day) => {
       if (untouched.has(noteKey(vault, note))) return { state: 'stands' };
       const key = lineKey(vault, note, lineId);

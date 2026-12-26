@@ -286,6 +286,156 @@ describe('while you were away', () => {
   });
 });
 
+describe('unresolved only', () => {
+  const toggle = async () => userEvent.click(await find('Unresolved only'));
+  const decision = 'abcdef123456';
+
+  function ask(memory: NightMemory, id: string, words: string, category = 'question') {
+    const write = written(id, '2026-12-25T06:00:00Z', SCOUT, 'tides.md', [words]);
+    for (const line of write.lines) line.category = category;
+    memory.writes.push(write);
+    return write;
+  }
+
+  function dispute(memory: NightMemory) {
+    const plan = written('plan', '2026-12-20T11:00:00Z', SCOUT, 'berths.md', [
+      'Use the east berth.',
+    ]);
+    for (const line of plan.lines) line.line_id = decision;
+    memory.byHand.push(plan);
+    ask(
+      memory,
+      'dispute',
+      'The east berth is closed. [[Berth plan#^abcdef123456]]',
+      'contradiction',
+    );
+    memory.records['dispute-0'] = {
+      pointers: [{ type: 'contradicts', target: 'Berth plan', line_id: decision, resolved: true }],
+      sources: [{ target: 'Notice', resolved: true }],
+    };
+  }
+
+  it('briefing-1: finds one question after 100 routine writes without advancing the recap', async () => {
+    const memory = eveningMemory();
+    const { unmount } = visit(memory, EVENING);
+    await userEvent.click(await find('Mark as seen'));
+    unmount();
+    for (let i = 0; i < 100; i++)
+      memory.writes.push(
+        written(String(i), '2026-12-25T04:00:00Z', SCOUT, 'berths.md', ['Routine']),
+      );
+    ask(memory, 'ask', 'When can we dock?');
+    visit(memory);
+    await screen.findAllByText('Routine');
+    const stored = JSON.stringify(localStorage);
+    const calls = memory.calls.length;
+    await toggle();
+    expect(button('Unresolved only')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Mark as seen' })).not.toBeInTheDocument();
+    expect(text()).not.toContain('Routine');
+    expect(screen.getByText('Unanswered question')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Inspect source: When can we dock?' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fharbor&note=tides.md&line=ask-0#evidence',
+    );
+    await toggle();
+    expect(screen.getAllByText('Routine')).toHaveLength(5);
+    expect(button('Mark as seen')).toBeVisible();
+    expect(seenAt()).toBe(EVENING);
+    expect(JSON.stringify(localStorage)).toBe(stored);
+    expect(memory.calls).toHaveLength(calls);
+  });
+
+  it('groups on the cited line, distinguishing disagreement from missing support and keeping late arrivals', async () => {
+    const memory = eveningMemory();
+    await sleep(memory);
+    dispute(memory);
+    ask(memory, 'ask', 'Can we dock? [[Berth plan#^abcdef123456]]').t = '2026-12-24T20:59:00Z';
+    memory.records['ask-0'] = { sources: [{ target: 'Notice', resolved: false }] };
+    visit(memory);
+    await toggle();
+    const group = screen.getByRole('article', { name: 'Use the east berth.' });
+    expect(group).toHaveTextContent('Disagreement');
+    expect(group).toHaveTextContent('Missing support. A citation could not be verified.');
+    expect(group).toHaveTextContent('Arrived late');
+    expect(within(group).getAllByRole('link')).toHaveLength(3);
+    expect(
+      within(group).getByRole('link', { name: 'Inspect source: Use the east berth.' }),
+    ).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fharbor&note=berths.md&line=abcdef123456#evidence',
+    );
+    expect(seenAt()).toBe(EVENING);
+  });
+
+  it('leaves an ambiguous citation ungrouped and does not guess a resolution', async () => {
+    const memory = eveningMemory();
+    dispute(memory);
+    const harbor = memory.vaults[HARBOR];
+    if (!harbor) throw new Error('missing fixture vault');
+    harbor.notes['other.md'] = 'Berth plan';
+    visit(memory);
+    await toggle();
+    expect(text()).toContain('No verified decision link');
+    expect(text()).toContain('Resolution not checked');
+    expect(text()).not.toContain('Use the east berth.');
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('keeps the question with an unknown status when the evidence read fails', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    memory.override = (route) =>
+      route === 'read' ? new ApiError(503, 'network', 'busy') : undefined;
+    visit(memory);
+    await toggle();
+    expect(text()).toContain('The list may be incomplete');
+    expect(text()).toContain('Resolution not checked');
+    expect(text()).toContain('When can we dock?');
+    expect(text()).not.toMatch(/No open questions|Missing support|Unanswered question/);
+  });
+
+  it('keeps a dispute until the cited decision is replaced and drops a directly answered question', async () => {
+    const memory = eveningMemory();
+    await sleep(memory);
+    dispute(memory);
+    ask(memory, 'ask', 'When can we dock?');
+    memory.byHand.push(
+      written('answer', '2026-12-25T07:00:00Z', SCOUT, 'berths.md', [
+        'Use the west berth.',
+        'At noon.',
+      ]),
+    );
+    memory.replacedBy[decision] = ['answer-0'];
+    memory.replacedBy['ask-0'] = ['answer-1'];
+    memory.records['answer-0'] = { valid: { from: '2026-12-26' } };
+    visit(memory);
+    await toggle();
+    expect(text()).toContain('Disagreement');
+    expect(text()).not.toContain('When can we dock?');
+    vi.setSystemTime(MORNING + 86_400_000);
+    await userEvent.click(button('Read the recap again'));
+    await screen.findByText(/No open questions or disagreements/);
+    expect(text()).not.toContain('The east berth is closed.');
+  });
+
+  it('withholds denied vaults and never reports an empty result for a partial reading', async () => {
+    const memory = eveningMemory();
+    const hidden = ask(memory, 'secret', 'Private question?');
+    hidden.vault = PRIVATE;
+    hidden.note = 'diary.md';
+    memory.override = (route, { vault }) =>
+      route === 'graph' && vault === PRIVATE
+        ? new ApiError(404, 'not_found', 'not readable')
+        : undefined;
+    visit(memory);
+    await toggle();
+    expect(text()).toContain('The list may be incomplete');
+    expect(text()).not.toMatch(/Private question|diary|No open questions/);
+    expect(memory.calls.some(({ tool }) => tool === 'read')).toBe(false);
+  });
+});
+
 describe('a line that a later one replaced', () => {
   /** The row of a line, by its own words. */
   const row = async (words: string) => {

@@ -3,8 +3,8 @@
 //
 // The window reader gives references only. So the client it reads through keeps the pages
 // it was given: the titles, the lines and the map then come from the very answers the
-// counts were made from, and nothing is asked for twice. Only what replaced a line is read
-// from the notes themselves (replaced.ts).
+// counts were made from. Detailed notes tell what replaced a line, and which decisions
+// the questions of this recap cite.
 
 import { ApiError, type ApiClient } from '../../api/client';
 import type { Activity, ActivityWrite, Graph, Session } from '../../api/generated';
@@ -13,6 +13,7 @@ import { buildScene, buildWorld, onlyVault, type LoadedVault } from '../../atlas
 import type { GraphEdge, GraphFolder, GraphNote } from '../../atlas/types';
 import type { RecapChange, RecapGraph, RecapPlace } from '../player';
 import { loadWindow, type RecapWindow, type Visit, type WriteChange } from '../window';
+import { questionsIn, type Question } from './questions';
 import { READS, readReplaced, type Replaced } from './replaced';
 import { viewerOf } from './seen';
 
@@ -24,6 +25,7 @@ export interface Reading {
   titleOf: (end: GraphEdge['to']) => string | undefined;
   /** What became of the lines of the writes: whether a later line replaced one. */
   replaced: Replaced;
+  questions: Question[];
   /** What the player shows; null when there is no change, or no map to show it on. */
   play: { changes: RecapChange[]; graph: RecapGraph } | null;
 }
@@ -240,11 +242,22 @@ export async function readMorning(
       folders.flatMap(({ notes }) => notes.map((note) => [noteKey(id, note.path), note] as const)),
     ),
   );
+  const writes = [...window.changes, ...window.late].filter((change) => change.kind === 'write');
+  const rowOf: Reading['rowOf'] = ({ vault, writeId }) =>
+    pages.writes.get(writeKey(vault, writeId));
+  const { questions, places, detailed } = questionsIn(
+    writes,
+    rowOf,
+    window.coverage.graph === 'complete' ? listed.values() : [],
+    window.since,
+  );
   const replaced = await readReplaced(
     api,
-    [...window.changes, ...window.late].filter((change) => change.kind === 'write'),
+    [...writes, ...places],
     (vault, path) => {
-      const note = listed.get(noteKey(vault, path));
+      const key = noteKey(vault, path);
+      if (detailed.has(key)) return undefined;
+      const note = listed.get(key);
       return note?.cut ? undefined : note?.superseded;
     },
     { budget: READS * further, ...(signal ? { signal } : {}) },
@@ -258,7 +271,8 @@ export async function readMorning(
   signal?.throwIfAborted();
   return {
     window,
-    rowOf: ({ vault, writeId }) => pages.writes.get(writeKey(vault, writeId)),
+    rowOf,
+    questions,
     titleOf: (end) => map.places.get(endKey(end))?.title,
     replaced,
     play: playOf(window, map),
