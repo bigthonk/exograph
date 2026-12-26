@@ -1,13 +1,14 @@
-# Release decision for the next version
+# Release review of 0.2.0
 
-**GO on all four platforms.** The candidate calls itself 0.2.0-rc.1, and all four archives passed all nine
-checks. The holds that remain are on retirement, and they don't hold a release.
+**0.2.0 is public, and its files passed.** The owner published
+[v0.2.0](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) on 26 December 2026 at 00:32 UTC. The nine checks below
+ran on the published files after that, on all four platforms. One of them, on Linux arm64, needed
+[a repair of the check](#the-two-checks-that-race) first. The holds that remain are on retirement, and they don't hold a release.
 
-The candidate is `v0.2.0-rc.1-dev.d9de4a653755`, built from `d9de4a6537552decf4756c25b22989a421283b82` on `main` by
-[Release run 51855550186](https://github.com/bigthonk/exograph/actions/runs/51855550186) on 25 December 2026.
-That commit is `main` after [#838](https://github.com/bigthonk/exograph/pull/838) raised the version.
-It was started by hand, so there is no tag, no draft and no public link. GitHub keeps its
-files for people who are signed in, until 25 March 2027.
+The tag is at `8f98e09245db7552a2be5c3d8576f72434e62238` on `main`, the merge of
+[#855](https://github.com/bigthonk/exograph/pull/855), which raised the version to 0.2.0.
+[Release run 51870734204](https://github.com/bigthonk/exograph/actions/runs/51870734204) built the files, and the six
+that are public are the same, byte for byte.
 
 <!-- review.py's decide writes this from candidate.json and results/ -->
 | Platform | Checks on this archive | Open holds | Decision |
@@ -18,31 +19,30 @@ files for people who are signed in, until 25 March 2027.
 | macOS Intel `x86_64-apple-darwin` | All 9 passed | None | **GO** |
 <!-- end -->
 
-**Any later commit makes this evidence stale.** `main` has moved on since this build:
-[#848](https://github.com/bigthonk/exograph/pull/848) shows the words of a note first in the command palette.
-Step 3 tags this commit, `d9de4a653755`, which is the one these archives were built from.
-This replaces the decision for `v0.1.0-dev.d4fd6344209d`, which held all four platforms for VERSION.
+**This is evidence for these files alone.** `main` moves on, and the next version needs its own.
+It replaces the decision for the candidate `v0.2.0-rc.1-dev.d9de4a653755`, which was GO on all four platforms.
+That candidate was never tagged.
 
 ## What holds it
 
 | Hold | Why | Owner | Next step |
 | --- | --- | --- | --- |
 | [#571](https://github.com/bigthonk/exograph/issues/571), retirement | No matched agent trial of the rewrite and the original has been run. The [423 replayed tool calls](../../../eval/compare/retirement/README.md) gave equal answers, on an earlier build. | Benchmark maintainer | The owner decides on the paid trials. None was started here. |
-| [#350](https://github.com/bigthonk/exograph/issues/350), retirement | UI parity has to pass on the published archive of each platform, and there is none yet. | UI maintainer | After publishing, `npm run parity` on each platform ([guide](../../ui/PARITY.md)). |
-| [#352](https://github.com/bigthonk/exograph/issues/352), retirement | Moving the source changes every build path, and its list of files tied to the original is open. | Release owner | After the release. Then build a new candidate and repeat every check. |
+| [#350](https://github.com/bigthonk/exograph/issues/350), retirement | UI parity passed on the published program of both Linux platforms, not on the Macs. All five failures on macOS Intel and six of the nine on Apple silicon are time limits, and GitHub's virtual Macs are [too slow to judge them](../../ui/PARITY.md#the-failures-on-macos). | UI maintainer | `npm run parity` on a real Mac of each kind ([guide](../../ui/PARITY.md#do-it-again)), or the owner accepts this record. |
+| [#352](https://github.com/bigthonk/exograph/issues/352), retirement | Moving the source changes every build path, and its list of files tied to the original is open. | Release owner | The release is out, so this can start. Then build a new candidate and repeat every check. |
 
 Holds on **retirement** don't hold a release. They keep the original in the repository.
 
 ### Closed since
 
-These three held the release before this candidate. This candidate was built after all three were closed.
+These three held the release until the last candidate.
 
-- **VERSION**, closed by [#838](https://github.com/bigthonk/exograph/pull/838). The archives now call themselves
-  0.2.0-rc.1. [#831](https://github.com/bigthonk/exograph/pull/831) made that change possible.
+- **VERSION**, closed by [#838](https://github.com/bigthonk/exograph/pull/838). The archives of that candidate called themselves
+  0.2.0-rc.1, and #855 made it 0.2.0. [#831](https://github.com/bigthonk/exograph/pull/831) made that change possible.
 
 - **NOTES**, closed by [#821](https://github.com/bigthonk/exograph/pull/821). The draft notes now cover the Briefing, recaps,
-  timelapse, display and sounds. They were written against `b3ca5fb28`. Asked again on this candidate,
-  the 12 questions of `compare.py` differ from that evidence only in `--version`. A memory started with `--repo` now shows how to save a first note
+  timelapse, display and sounds. They were written against `b3ca5fb28`. Asked again of the published
+  files, the 12 questions of `compare.py` differ from that evidence only in `--version`. A memory started with `--repo` now shows how to save a first note
   ([#809](https://github.com/bigthonk/exograph/issues/809), fixed by [#817](https://github.com/bigthonk/exograph/pull/817)).
 - **UPGRADE**, closed by [#824](https://github.com/bigthonk/exograph/pull/824) and [#825](https://github.com/bigthonk/exograph/pull/825).
   The program was at fault, on every platform. A sync that was killed while it wrote a mirror's refs left a lock
@@ -64,25 +64,18 @@ These three held the release before this candidate. This candidate was built aft
 
 - **Release run:** each archive was built on its own platform, then installed there clean, over
   0.1.0 and with Homebrew.
-- **Native checks:** the three archives other than Linux x86-64 were checked by the same `review.py`
-  on GitHub's own machines, from a scratch branch that is never merged. The records here are of the
-  [second attempt](https://github.com/bigthonk/exograph/actions/runs/51856392281) of that run. On the first attempt,
-  Linux arm64 failed `upgrade` ("the write came after the index was whole": the drill killed the write after
-  the first index was already whole), and macOS Apple silicon failed one hosted `first_minutes` journey.
-  Both passed when those two jobs were run again on the same archives. Linux x86-64 was checked on a
-  large x86-64 Linux machine, and all nine passed there on the first run.
+- **Published files:** `review.py` ran on the files of the release page. Linux x86-64 was checked on a large
+  machine. The other three were checked on GitHub's own machines, in
+  [one run](https://github.com/bigthonk/exograph/actions/runs/51875497991) from a scratch branch that is never merged.
+  Except for `upgrade` on Linux arm64, every check passed the first time.
   On macOS, `access` can't read the environment a process was started with, so it skips that one
   look for secrets.
-- **The two failures of that first attempt** ([#854](https://github.com/bigthonk/exograph/issues/854)) were races in the
-  checks, and one of them showed a small fault in the program. [Measured again](https://github.com/bigthonk/exograph/actions/runs/51862739419)
-  on the same archives:
-  - **Linux arm64:** in 2 of 150 tries the write was answered 205 and 478 ms after the start, where a whole first index
-    takes 107 to 141 ms, so the kill came too late. The drill now checks such a write and then makes it again.
-  - **macOS Apple silicon:** in 1 of 96 runs the page read the map between the write of the first note and its live event,
-    17 ms before the event. So the panel went without saying "Saved", which is right, as the note was there. But this
-    candidate then neither names nor selects that note. `main` does since #854, and the journey waits for the reading it had
-    started itself.
-- **CI:** [CI](https://github.com/bigthonk/exograph/actions/runs/51855533451) passed at this commit. [Web](https://github.com/bigthonk/exograph/actions/runs/51855533496) passed at this commit.
+- **From the public addresses:** on all four platforms, the README's install command and
+  `brew install bigthonk/tap/exograph` each gave the archive's executable, byte for byte. `brew test` passed, and
+  `exograph demo` printed its answer to the end. [`post_publish.py`](../next-release/README.md#after-publishing) passed all 15 checks without an account.
+- **CI:** [CI](https://github.com/bigthonk/exograph/actions/runs/51870708683) passed at this commit.
+  [Web](https://github.com/bigthonk/exograph/actions/runs/51870708627) did not finish: its job was stopped at its limit of
+  30 minutes. It [passed](https://github.com/bigthonk/exograph/actions/runs/51867758918) in 26 minutes on the last commit of #855, which has the same files.
 - **#744:** `access` also ran on the earlier candidate `57d5d5685` as a control, and failed there
   because the open session still read and wrote the team's notes.
 - **#745:** its test passed 240 of 240 runs on two cores, by the issue's own recipe, where 10 to 19 of
@@ -96,11 +89,39 @@ These three held the release before this candidate. This candidate was built aft
 - **Two green pull requests broke `main` together.** An earlier candidate, `3835acdd9`,
   failed `first_minutes` here: on a phone, the buttons of a note's panel lay over the date slider.
   [Web](https://github.com/bigthonk/exograph/actions/runs/51793749661) failed on `main` for the same reason.
-  [#811](https://github.com/bigthonk/exograph/pull/811) fixed it, and this candidate has it.
-- **UI parity** (#350): 262 of 262 checks passed on the Linux x86-64 archive of the earlier candidate
-  `d4fd6344209d`, strict, local and hosted. It was not run again on this candidate, and not on the other three.
-- **Also asked:** the 12 questions of [`compare.py`](../next-release/compare.py), of 0.1.0 and of this
-  build on Linux x86-64. The only answer that differs from the evidence of `b3ca5fb28` is `--version`, which is now `exograph 0.2.0-rc.1`.
+  [#811](https://github.com/bigthonk/exograph/pull/811) fixed it, and 0.2.0 has it.
+- **UI parity** (#350), strict, local and hosted, on the published programs: 286 of 286 on both Linux platforms, **277 of 286 on
+  macOS Apple silicon and 281 of 286 on macOS Intel**. [The record](../../ui/PARITY.md#published-release-020-2026-12-26) has the
+  reports, the cause of each failure, the root UI and API tests, the opener and plain MCP.
+- **Also asked:** the 12 questions of [`compare.py`](../next-release/compare.py), of 0.1.0 and of the published
+  0.2.0 on Linux x86-64. The only answer that differs from those of the last candidate is `--version`, which is now `exograph 0.2.0`.
+
+### The two checks that race
+
+[#854](https://github.com/bigthonk/exograph/issues/854) found that two of the checks can lose a race, and
+[#856](https://github.com/bigthonk/exograph/pull/856) repairs both. 0.2.0 was tagged before it, so its own checkout has the checks as they were.
+
+**`upgrade`, on Linux arm64.** The drill wants a client killed while the first index is still being made. There, the index was at
+times whole before the kill, and the drill stopped with "the write came after the index was whole". It says nothing of the program.
+
+| Drill, on the published Linux arm64 archive | Passed |
+| --- | --- |
+| As it was at the tag, in the first run of the nine checks | 0 of 1 |
+| As it was at the tag, [repeated](https://github.com/bigthonk/exograph/actions/runs/51875497991) | 17 of 30, and all 13 failures were this one |
+| Repaired by #856, in [one more run](https://github.com/bigthonk/exograph/actions/runs/51876110302) of the nine checks | 1 of 1 |
+| Repaired by #856, repeated in the same run | 10 of 10. In 3 of them a write came too late and was made again |
+
+The record in `results/` is of that one more run, made once. Its source was the tag's, with `eval/launch_upgrade` of #856. The other eight checks
+passed in both runs. The repaired drill checks a write that came too late in full, then makes it again. In the other three records the drill is
+the tag's own.
+
+**`first_minutes`, on macOS Apple silicon.** One journey, "by keyboard alone, the first note takes the place of the steps", can miss the
+message about the first note. On the published program it passed in the nine checks, failed once in the parity run (on a phone, local), and
+passed 156 of 160 [repeats](https://github.com/bigthonk/exograph/actions/runs/51877046535). All four failures there were this message.
+
+**Part of that was a fault of the program, and 0.2.0 has it.** When the page reads the map between the first note and its live event, the
+steps go without "Saved, waiting for the map". That is right, since the note is there. But 0.2.0 then neither names nor selects
+that note. The note itself is written and on the map. #856 fixed this on `main`, after the tag, so the next version has the fix.
 
 ## Claims against this build
 
@@ -111,26 +132,26 @@ These three held the release before this candidate. This candidate was built aft
 | `ui` shows a map with search, activity and a review queue | Yes. The notes left out the Briefing, recaps, timelapse and ambient display until #821 | `first_atlas`, `compare.py`, `reachable.py` |
 | `demo`, `repo add`, questions in plain words, reported corrections, `sync_error`, Codex's own entry kept | Yes, asked on Linux x86-64 | `compare.py` |
 | Hosting is a preview | Yes. Leaving a team now ends access at once | `access` |
-| The public install command and `brew install` give this version | **Blocked** until it is public | Step 5 below |
+| The public install command and `brew install` give this version | Yes, on all four | [Above](#what-was-checked) |
 | A first memory in five minutes | **Blocked.** The steps work with a simulated client. No person was timed | `first_minutes` |
 | Tool calls may be slower than in 0.1.0 | Measured on an earlier build, once, on a busy machine. Keep that wording | [Replay](../../../eval/compare/retirement/README.md) |
 | 199/199, or any accuracy, token or cost figure | **Blocked.** It belongs to the original's build of 18 December | #571 |
-| Audited | **Blocked.** Both [audits](../../audits/README.md) read the original, and findings are open in [the first](../../audits/2026-12-p0-fixes.md#still-open) and [the second](../../audits/2026-12-p1-fixes.md#still-open). Which of them apply to the rewrite is not recorded | The draft notes say so |
-| Proved | **Blocked.** The [proofs](../../../rattle/assurance/README.md) cover a separate native build | The draft notes say so |
+| Audited | **Blocked.** Both [audits](../../audits/README.md) read the original, and findings are open in [the first](../../audits/2026-12-p0-fixes.md#still-open) and [the second](../../audits/2026-12-p1-fixes.md#still-open). Which of them apply to the rewrite is not recorded | The notes say so |
+| Proved | **Blocked.** The [proofs](../../../rattle/assurance/README.md) cover a separate native build | The notes say so |
 
 ## Commands
 
 ### On each platform
 
-One machine of each kind, with Git, Node 24, Python 3.9 or later and GitHub CLI signed in.
+One machine of each kind, with Git, Node 24, Python 3.9 or later and GitHub CLI.
 From the repository root, on a clean checkout that has this folder:
 
 ```sh
 set -eu
 stage=$(mktemp -d)
-gh run download 51855550186 -R bigthonk/exograph -n exograph-release -D "$stage/dist"
+gh release download v0.2.0 -R bigthonk/exograph -D "$stage/dist"
 gh release download v0.1.0 -R bigthonk/exograph -D "$stage/original"
-git worktree add --detach "$stage/source" d9de4a6537552decf4756c25b22989a421283b82
+git worktree add --detach "$stage/source" 8f98e09245db7552a2be5c3d8576f72434e62238
 (cd "$stage/source/ui" && npm ci && npx playwright install chromium-headless-shell && npm run build)
 python3 docs/launch/release-review/review.py check \
     --dist "$stage/dist" --original "$stage/original" --source "$stage/source"
@@ -147,16 +168,18 @@ a private temporary folder, because they can hold sign-in links.
 Only the owner runs steps 3 to 5. Nothing here publishes by itself: a tag makes a draft, and a
 person publishes it.
 
-The commands are for the prerelease, `v0.2.0-rc.1`. For 0.2.0, go through all five steps again with
-`v0.2.0` in its place, and with what each step says of 0.2.0.
+**Done for 0.2.0**, which is public. 0.2.0-rc.1 was never tagged. The steps stay for the next version.
+
+The commands are written for a prerelease, `v0.2.0-rc.1`. For a full release such as 0.2.0, go through all
+five steps with its tag in place of that one, and with what each step says of 0.2.0.
 
 1. Raise the version in a pull request ([Releasing](../../../CONTRIBUTING.md#releasing)), and get CI and
    Web green on `main`. Leave the README alone for the prerelease. For 0.2.0, the same pull request applies the
    README patch, with the edits that [its guide](../next-release/README.md#before-the-tag) lists.
 2. Make the new candidate and take its evidence. Put its name, commit, runs and `SHA256SUMS` in
    this folder. Take VERSION out of the holds in `candidate.json` once the archives have their own version, and
-   delete `results/`. Then run the [commands above](#on-each-platform) on all four platforms, with the new run
-   and commit in place of the old ones, and put the new decision in this page. Pin the candidate in
+   delete `results/`. Then run the [commands above](#on-each-platform) on all four platforms, with
+   `gh run download <number> -n exograph-release` for the new run in place of the first download, and the new commit, and put the new decision in this page. Pin the candidate in
    [`compare.py`](../next-release/README.md#before-the-tag) too, and compare the answers with the notes.
 
    ```sh

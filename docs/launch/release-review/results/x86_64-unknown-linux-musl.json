@@ -1,9 +1,9 @@
 {
  "target": "x86_64-unknown-linux-musl",
- "name": "v0.2.0-rc.1-dev.d9de4a653755",
- "revision": "d9de4a6537552decf4756c25b22989a421283b82",
- "archive_sha256": "5f1c9a11176191b8d105372270dd764346449ebcfb66421ebcde67dfbb5b4e8b",
- "binary_sha256": "71ae78515017409d03ec7e6016e686f9769608d8b5bd807f1a2ccca3f8171dab",
+ "name": "v0.2.0",
+ "revision": "8f98e09245db7552a2be5c3d8576f72434e62238",
+ "archive_sha256": "974fba975a29afad9602c57919a2bbd87aadfc5ef4881067138653bc2bb8225e",
+ "binary_sha256": "4c7a4e2daa00583e81be6e57b5caccd531b7413323b116d11e688bc7ce3a7568",
  "system": "Linux",
  "checks": {
   "install": {
@@ -20,7 +20,7 @@
   },
   "first_atlas": {
    "result": "PASS",
-   "seconds": 4
+   "seconds": 3
   },
   "first_minutes": {
    "result": "PASS",
@@ -28,7 +28,7 @@
   },
   "access": {
    "result": "PASS",
-   "seconds": 73
+   "seconds": 72
   },
   "atlas_704": {
    "result": "PASS",

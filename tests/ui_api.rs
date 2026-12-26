@@ -311,6 +311,22 @@ impl Answer {
     }
 }
 
+/// The version of the program under test: the one `EXOGRAPH_UI_TEST_BIN` says it is, or
+/// the original's.
+fn version() -> String {
+    let Some(binary) = std::env::var_os("EXOGRAPH_UI_TEST_BIN") else {
+        return env!("CARGO_PKG_VERSION").to_string();
+    };
+    let out = Command::new(binary).arg("--version").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8(out.stdout).unwrap();
+    said.strip_prefix("exograph ")
+        .and_then(|rest| rest.strip_suffix('\n'))
+        .filter(|v| !v.is_empty() && !v.contains(char::is_whitespace))
+        .unwrap_or_else(|| panic!("--version says {said:?}"))
+        .to_string()
+}
+
 fn spawn(args: &[&str], root: &Path) -> (Child, Receiver<String>) {
     let mut child = Command::new(ui_binary::binary())
         .args(&args[..1])
@@ -769,7 +785,7 @@ fn over_http_every_tool_answers_the_api_as_it_answers_mcp_for_every_caller() {
         }
         assert_eq!(
             over_api["author"]["harness"],
-            format!("exograph-ui {}", env!("CARGO_PKG_VERSION")),
+            format!("exograph-ui {}", version()),
             "{}",
             who.chain
         );
@@ -939,7 +955,7 @@ fn a_person_writing_through_the_ui_is_a_human_author_with_the_uis_harness() {
     assert_eq!(body["author"]["identity_trust"], "credential");
     assert_eq!(
         body["author"]["harness"],
-        format!("exograph-ui {}", env!("CARGO_PKG_VERSION"))
+        format!("exograph-ui {}", version())
     );
     let text = strings(&body["text"]).join("\n");
     assert!(text.contains("#stated"), "{text}");
@@ -1136,7 +1152,7 @@ fn over_http_a_composers_write_records_what_its_session_served() {
         "actor: person:carol",
         "chain: person:carol",
         "identity_trust: credential",
-        concat!("harness: exograph-ui ", env!("CARGO_PKG_VERSION")),
+        &format!("harness: exograph-ui {}", version()),
         "harness_trust: client-reported",
     ] {
         assert!(
@@ -1938,6 +1954,11 @@ fn exograph_ui_answers_what_the_tools_answer_for_its_person() {
                         repo["indexed_at"] = time.clone();
                     }
                 }
+            }
+            // Each program says its own version. Everything else in `server` stays compared.
+            if tool == "status" {
+                assert_eq!(direct["server"]["version"], env!("CARGO_PKG_VERSION"));
+                direct["server"]["version"] = json!(version());
             }
             // The server holds the indexer lease; the direct session is a reader.
             for answer in [&mut body, &mut direct] {

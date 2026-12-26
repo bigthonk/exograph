@@ -1,9 +1,9 @@
 {
  "target": "aarch64-unknown-linux-musl",
- "name": "v0.2.0-rc.1-dev.d9de4a653755",
- "revision": "d9de4a6537552decf4756c25b22989a421283b82",
- "archive_sha256": "03565be33c72f941b46205f35cbbfe49fcfd7008c9065a16bbc3ea3efe929241",
- "binary_sha256": "34db625c33b82faf2a77bddac37ed9221ec0cb74de2b4c8fa0e55f8148ccacc8",
+ "name": "v0.2.0",
+ "revision": "8f98e09245db7552a2be5c3d8576f72434e62238",
+ "archive_sha256": "7da833cbf4428f2d775a7babfe6559bb4851dc2469415ce0ed03436907224696",
+ "binary_sha256": "23b9c6cc0bc736d0afa6b3646fcba424d12890dc354dea3761cd64eb70ed3f8f",
  "system": "Linux",
  "checks": {
   "install": {
@@ -16,7 +16,7 @@
   },
   "upgrade": {
    "result": "PASS",
-   "seconds": 45
+   "seconds": 46
   },
   "first_atlas": {
    "result": "PASS",
@@ -24,23 +24,23 @@
   },
   "first_minutes": {
    "result": "PASS",
-   "seconds": 48
+   "seconds": 46
   },
   "access": {
    "result": "PASS",
-   "seconds": 45
+   "seconds": 42
   },
   "atlas_704": {
    "result": "PASS",
-   "seconds": 37
+   "seconds": 36
   },
   "atlas_705": {
    "result": "PASS",
-   "seconds": 37
+   "seconds": 36
   },
   "atlas_706": {
    "result": "PASS",
-   "seconds": 37
+   "seconds": 36
   }
  }
 }

@@ -1,9 +1,9 @@
 {
- "name": "v0.2.0-rc.1-dev.d9de4a653755",
- "revision": "d9de4a6537552decf4756c25b22989a421283b82",
- "release_run": 51855550186,
- "ci_run": 51855533451,
- "web_run": 51855533496,
+ "name": "v0.2.0",
+ "revision": "8f98e09245db7552a2be5c3d8576f72434e62238",
+ "release_run": 51870734204,
+ "ci_run": 51870708683,
+ "web_run": 51870708627,
  "installed": [
   "x86_64-unknown-linux-musl",
   "aarch64-unknown-linux-musl",
@@ -24,8 +24,8 @@
    "holds": "retirement",
    "targets": "all",
    "owner": "UI maintainer",
-   "why": "UI parity has to pass on the published archive of each platform, and there is none yet.",
-   "next": "After publishing, `npm run parity` on each platform ([guide](../../ui/PARITY.md))."
+   "why": "UI parity passed on the published program of both Linux platforms, not on the Macs. All five failures on macOS Intel and six of the nine on Apple silicon are time limits, and GitHub's virtual Macs are [too slow to judge them](../../ui/PARITY.md#the-failures-on-macos).",
+   "next": "`npm run parity` on a real Mac of each kind ([guide](../../ui/PARITY.md#do-it-again)), or the owner accepts this record."
   },
   {
    "id": "#352",
@@ -33,7 +33,7 @@
    "targets": "all",
    "owner": "Release owner",
    "why": "Moving the source changes every build path, and its list of files tied to the original is open.",
-   "next": "After the release. Then build a new candidate and repeat every check."
+   "next": "The release is out, so this can start. Then build a new candidate and repeat every check."
   }
  ]
 }

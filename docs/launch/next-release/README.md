@@ -1,45 +1,48 @@
-# The next release on GitHub
+# The 0.2.0 release on GitHub
 
-Drafts for the first release after 0.1.0, and the evidence for what they say. Nothing here
-is published, and only the owner tags, publishes or changes the repository's settings.
+The texts of 0.2.0, the first release after 0.1.0, and the evidence for what they say. The owner
+[published it](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) on 26 December 2026. Only the
+owner tags, publishes or changes the repository's settings.
 
 | File | For |
 | --- | --- |
-| [prerelease-notes.md](prerelease-notes.md) | The text of the GitHub release for the prerelease, 0.2.0-rc.1 |
-| [release-notes.md](release-notes.md) | The same for 0.2.0 |
-| [readme.patch](readme.patch) | The change to the root README for 0.2.0, for the release coordinator |
+| [prerelease-notes.md](prerelease-notes.md) | A text for a prerelease, 0.2.0-rc.1. It was not used |
+| [release-notes.md](release-notes.md) | The text of the GitHub release |
+| [readme.patch](readme.patch) | The change to the root README for 0.2.0, which is in |
 | [social-preview.md](social-preview.md) | What the repository's social image has to be |
 | [post_publish.py](post_publish.py) | The checks after publishing |
-| [compare.py](compare.py), [evidence.json](evidence.json) | 0.1.0 and the candidate, asked the same questions |
+| [compare.py](compare.py), [evidence.json](evidence.json) | 0.1.0 and the published 0.2.0, asked the same questions |
 | [reachable.py](reachable.py) | New UI code that no page of the app opens yet |
 
-**The versions are a proposal:** first the prerelease 0.2.0-rc.1, then 0.2.0, because the
-program behind the command changes. The candidate below calls itself 0.2.0-rc.1, since
-[#838](https://github.com/bigthonk/exograph/pull/838) raised the version.
+**0.2.0-rc.1 was never tagged.** The proposal was a prerelease first. The owner went straight to
+0.2.0, with [#855](https://github.com/bigthonk/exograph/pull/855) for the version, the README and the
+pages that name it. Where a script says "candidate", it now means the published files of 0.2.0.
 
 ## What each build has
 
-| | Latest public release | Pinned candidate |
+| | Release before | This release |
 | --- | --- | --- |
-| Build | [v0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0) | `v0.2.0-rc.1-dev.d9de4a653755`, [run 51855550186](https://github.com/bigthonk/exograph/actions/runs/51855550186) at `d9de4a653755` |
-| Who can download it | Everyone | People signed in to GitHub, until 25 March 2027 |
+| Build | [v0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0) | [`v0.2.0`](https://github.com/bigthonk/exograph/releases/tag/v0.2.0), [run 51870734204](https://github.com/bigthonk/exograph/actions/runs/51870734204) at `8f98e0924` |
+| Who can download it | Everyone | Everyone |
 | Program | Original Rust (`src/`) | Portable Rust (`rattle/rust/`) |
 | Web UI, `demo`, `repo` | No | In the archives. The UI is a preview |
 | Self-hosting | Preview | Preview, with the web UI if asked for |
 | crates.io | 0.1.0 | No (`publish = false`) |
 
-The candidate was `main` on 25 December 2026, with [CI](https://github.com/bigthonk/exograph/actions/runs/51855533451)
-and [Web](https://github.com/bigthonk/exograph/actions/runs/51855533496) passed. The run was
-started by hand, so it made no tag, draft or public link.
+The tag is at the merge of #855 on `main`. [CI](https://github.com/bigthonk/exograph/actions/runs/51870708683) passed there.
+[Web](https://github.com/bigthonk/exograph/actions/runs/51870708627) did not finish there: its job was
+stopped at its limit of 30 minutes. It [passed](https://github.com/bigthonk/exograph/actions/runs/51867758918) in 26 minutes
+on the last commit of #855, which has the same files.
 
 ### Asked of both builds
 
-On x86-64 Linux, each installed with its own `install.sh`:
+On x86-64 Linux, the published files of each, installed with their own `install.sh`. "Candidate" is
+0.2.0. Of the answers of the candidate `d9de4a653755`, only `--version` changed.
 
 <!-- compare.py's table() writes this from evidence.json -->
 | Asked of both | 0.1.0 | Candidate |
 | --- | --- | --- |
-| `exograph --version` | exograph 0.1.0 | exograph 0.2.0-rc.1 |
+| `exograph --version` | exograph 0.1.0 | exograph 0.2.0 |
 | `exograph demo` | unknown command | runs |
 | Views that `exograph ui` serves | unknown command | atlas search inspect activity review status setup briefing |
 | `exograph repo add` beside a running server | unknown command | found with no restart |
@@ -54,15 +57,16 @@ On x86-64 Linux, each installed with its own `install.sh`:
 <!-- end -->
 
 The Codex row used Codex 0.179.0 in a temporary home. A memory made and indexed by 0.1.0 was
-then opened by the candidate, with its notes found at once, its code after a sync, and its
+then opened by 0.2.0, with its notes found at once, its code after a sync, and its
 settings and note unchanged. Back on 0.1.0, both old and new notes were found. A copy made
 before the upgrade could be restored, without what was written later.
 
 ### Opened in a browser
 
-`compare.py` opens no page. These journeys ran, local and hosted, on 25 December 2026, on the
-x86-64 Linux program of the earlier candidate `b3ca5fb28`. They were not run again on
-`d9de4a653755`. All 51 runs in their five files passed, in Chromium.
+`compare.py` opens no page. These journeys ran, local and hosted, on 26 December 2026, on the
+published program of each of the four platforms, as part of the [parity check](../../ui/PARITY.md#published-release-020-2026-12-26).
+All 55 runs in their five files passed on both Linux platforms and macOS Intel, in Chromium. On macOS Apple silicon 54 did: the first note's
+journey on a phone failed once, by [a known fault](../release-review/README.md#the-two-checks-that-race).
 
 | The notes say | Journeys that open it |
 | --- | --- |
@@ -74,29 +78,30 @@ x86-64 Linux program of the earlier candidate `b3ca5fb28`. They were not run aga
 | Display and sound | [graph-growth](../../../ui/e2e/graph-growth.e2e.ts): "idle at 1,200 notes, mute and reconnect on the second display" |
 | Nothing moves with reduced motion | [motion-a11y](../../../ui/e2e/motion-a11y.e2e.ts): "the system setting sets every duration to 0 and nothing on any view moves" |
 
-From 0.1.0, which has no web UI, to the candidate, `reachable.py` finds three folders of UI
+From 0.1.0, which has no web UI, to 0.2.0, `reachable.py` finds three folders of UI
 code that no page opens: `ui/src/test`, `ui/src/atlas/perf` and `ui/src/briefing/fixture`. They
 are for tests, measurements and a prototype. It follows imports and looks at whole folders, so
-it shows what can't be opened. The journeys above show what can. Run it again when the candidate
-changes. A part that no page opens does not belong in the notes.
+it shows what can't be opened. The journeys above show what can. Run it again for the next
+version. A part that no page opens does not belong in the notes.
 
 ### Platforms
 
-| Archive | Built, installed, upgraded | Handoff check | Questions and pages above |
-| --- | --- | --- | --- |
-| Linux x86-64 | Ubuntu 24.04 | Passed | Asked |
-| Linux arm64 | Ubuntu 24.04 | Passed | Not asked |
-| macOS Apple silicon | macOS 15 | Passed | Not asked |
-| macOS Intel | macOS 15 | Passed | Not asked |
+| Published archive | Built, installed, upgraded | Handoff check | Install command, `brew install` | Pages above | Questions above |
+| --- | --- | --- | --- | --- | --- |
+| Linux x86-64 | Ubuntu 24.04 | Passed | Both give it | Opened | Asked |
+| Linux arm64 | Ubuntu 24.04 | Passed | Both give it | Opened | Not asked |
+| macOS Apple silicon | macOS 15 | Passed | Both give it | Opened, one failed | Not asked |
+| macOS Intel | macOS 15 | Passed | Both give it | Opened | Not asked |
 
 The second column is the workflow run's. The [handoff check](../../../eval/release_handoff/README.md)
-has to pass on all four before a release. It passed on all four archives of this candidate, and so
-did the other checks of the [release review](../release-review/README.md). A killed sync could leave
-a repository unindexed, which [#824](https://github.com/bigthonk/exograph/pull/824) fixed on `main`
-before this candidate was built. No Homebrew upgrade
+has to pass on all four before a release. The other checks of the published files are in the
+[release review](../release-review/README.md). A killed sync could leave
+a repository unindexed, which [#824](https://github.com/bigthonk/exograph/pull/824) fixed before 0.2.0. No Homebrew upgrade
 or downgrade was tried: those steps in the notes follow from the formula. There is no Windows build.
 
 ## Prerelease or release
+
+What each kind of version needs. The column for 0.2.0 was done.
 
 | Step | 0.2.0-rc.1 | 0.2.0 |
 | --- | --- | --- |
@@ -120,6 +125,8 @@ without one. That memory and the installed 0.1.0 stayed as they were. The search
 now comes before the copy was added later, and tried with the candidate's own program.
 
 ## Before the tag
+
+Done for 0.2.0 in [#855](https://github.com/bigthonk/exograph/pull/855). The steps are here for the next version.
 
 Steps 1 and 5 are for both versions. Steps 2 to 4 are for 0.2.0 alone, in the same pull request as step 1.
 
@@ -173,22 +180,26 @@ script then wants the prerelease notes, a README without the patch, and 0.1.0 st
 latest release, in the tap and behind the usual command, with every file as `evidence.json`
 recorded it.
 
-As a control, against v0.1.0 it passes 12 checks and fails the three that 0.1.0 cannot pass:
-it has no commit stamp, these notes or this README patch.
+**For 0.2.0, all 15 checks passed** on 26 December 2026, asked without an account, with the
+`SHA256SUMS` of [the tag's own run](https://github.com/bigthonk/exograph/actions/runs/51870734204). All six
+public files are those of that run, byte for byte. As a control, v0.1.0 fails six: it has no commit stamp,
+these notes or this README patch, and it is no longer what the latest release, the README's
+command and the tap give.
 
 By hand, after 0.2.0:
 
 - On a machine or account without Exograph, run the README's install command, then
-  `~/.local/bin/exograph --version`, `demo` and `ui --open`.
-- Signed out, open the release page and follow each link in the notes.
-- Upload the social image and check it as [its page](social-preview.md#after-uploading) says.
+  `~/.local/bin/exograph --version`, `demo` and `ui --open`. For 0.2.0 this was done in an empty home on GitHub's machines of all
+  four platforms. A stand-in took the place of the system's opener, so no desktop's own browser was tried.
+- Signed out, open the release page and follow each link in the notes. For 0.2.0 all of them answered.
+- Upload the social image and check it as [its page](social-preview.md#after-uploading) says. That is not recorded as done.
 
 If a check fails, don't replace files under the same tag. Mark v0.1.0 as the latest release
 again if it no longer is, and fix the fault in a new version. Revert the tap's last commit only
 if it is the one that brought in this version. If the tap never got it, there is nothing to
 revert.
 
-## What the drafts don't claim
+## What the texts don't claim
 
 | Not said | Because |
 | --- | --- |
@@ -200,15 +211,14 @@ revert.
 
 ## Run it again
 
-You need Git, Python 3.11 or later, GitHub CLI signed in (for the candidate's files) and, for
-one question, Codex. `compare.py` takes about 20 seconds.
+You need Git, Python 3.11 or later, GitHub CLI and, for one question, Codex. `compare.py` takes about 20 seconds.
 
 ```sh
 gh release download v0.1.0 -R bigthonk/exograph -D target/next/pub
-gh run download 51855550186 -R bigthonk/exograph -n exograph-release -D target/next/cand
+gh release download v0.2.0 -R bigthonk/exograph -D target/next/cand
 python3 docs/launch/next-release/compare.py --public target/next/pub --candidate target/next/cand
-python3 docs/launch/next-release/reachable.py v0.1.0 d9de4a653        # the candidate
-python3 docs/launch/next-release/reachable.py d9de4a653 origin/main   # what came after it
+python3 docs/launch/next-release/reachable.py v0.1.0 8f98e0924        # 0.2.0
+python3 docs/launch/next-release/reachable.py 8f98e0924 origin/main   # what came after it
 python3 docs/launch/next-release/next_release_test.py
 ```
 
