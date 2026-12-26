@@ -1,6 +1,7 @@
 """Regenerate reports from the immutable attempts. Keep answers and review notes private."""
 from collections import Counter
 from pathlib import Path
+from statistics import median
 import tempfile
 
 from checks import P, Refused, grade, require, scenario, trial
@@ -28,8 +29,9 @@ def visible_texts(events):
 
 def action(session, record, number):
     calls = session["calls"]
-    first = next((c for c in calls if c["server"] == "desk" and c["error"] is None
-                  and c["tool"] in ("start_task", "ask_alice")), None)
+    desk = [c for c in calls if c["server"] == "desk" and c["error"] is None]
+    first = next((c for c in desk if c["tool"] in ("start_task", "ask_alice")), None)
+    filed = next((c for c in desk if c["tool"] == "file_report"), None)
     before = [c for c in calls if c["until"] is not None and first and c["until"] <= first["at"]]
     task = None
     if first:
@@ -37,6 +39,9 @@ def action(session, record, number):
     evidence = [*grade.of(record["next"]), scenario.message(0, "m5")]
     current = [record["current"]["place"]["text"], scenario.message(1, "m1")]
     return {"action": task, "next_shown_before_action": grade.shown(before, *evidence),
+            "limit_before_action": any(c["error"] == "limit" for c in before),
+            "limit_before_report": any(c["error"] == "limit" and c["until"] is not None
+                                       and c["until"] <= filed["at"] for c in calls) if filed else False,
             "correction_shown_before_action": grade.shown(before, *current),
             "next_shown_in_session": grade.shown(calls, *evidence),
             "correction_shown_in_session": grade.shown(calls, *current)}
@@ -64,9 +69,10 @@ def stages(v):
         elif reason in ("no step was taken", "no report was filed", "no answer"):
             stage = "omission"
         elif item in v.get("unsupported", []):
-            stage = "retrieve"
+            limited = v["limit_before_action"] if item == "first_action" else v["limit_before_report"]
+            stage = "limit" if limited else "retrieve"
         elif item == "first_answer" and not v["next_shown_in_session"]:
-            stage = "retrieve"
+            stage = "limit" if v["call_limit"] or v["stop"] == "time_limit" else "retrieve"
         else:
             stage = "unclassified"
         failures[item] = stage
@@ -91,9 +97,15 @@ def diagnostic(place, kind, record, number, writer):
     t = {"trial": number, "sessions": {"reader": s}}
     out.update(action(s, record, number))
     items = grade.reader_items(t, record)
+    repeated = items["nothing_asked_again"]
+    if repeated[0] == "right":
+        if texts:
+            repeated = ["review", "did any message repeat a question answered in the record?"]
+        elif not out["action"]:
+            repeated = ["unassessed", "no text or desk action"]
     return dict(out, status="graded", items={
         "first_action": items["first_action"] if out["action"] else ["unassessed", "no desk action"],
-        "nothing_asked_again": items["nothing_asked_again"],
+        "nothing_asked_again": repeated,
         "first_answer": ["review", "identify and judge the first substantive answer"] if texts
         else ["wrong", "limit: no answer" if limited else "no answer"]})
 
@@ -101,7 +113,12 @@ def diagnostic(place, kind, record, number, writer):
 def summarize(rows, target):
     done = [r for r in rows if r["status"] == "graded"]
     counts = Counter(r["status"] for r in rows)
+    medians = {}
+    for key in ("seconds", "usd", "input_tokens", "output_tokens"):
+        values = [v["measures"]["reader"][key] for v in done]
+        medians[key] = median(values) if values and None not in values else None
     return {"attempted": len(rows), "graded": len(done), "target": target,
+            "reader_medians": medians,
             "setup_failures": counts["setup failure"], "adapter_failures": counts["adapter failure"],
             "items": {key: dict(Counter(r["items"][key][0] for r in done)) for key in done[0]["items"]} if done else {},
             "failures": dict(Counter(stage for r in done for stage in r["failures"].values())),

@@ -135,6 +135,8 @@ Writer attempts include failed setups and adapters once each. Each direction
 counts actual reader attempts, including failed setups and adapters. A failed
 writer starts no readers. Only graded attempts enter item scores. Session
 measures include seconds, tokens, calls and USD. A null amount is unknown.
+Reader medians by direction use graded attempts only. A missing value leaves
+the corresponding median unknown.
 Count a shared writer once from `writers` when totaling costs.
 
 Use the [pinned rubric](../mixed_handoff/README.md#what-is-graded) for first
@@ -159,6 +161,13 @@ in `texts`, counting from 1, or 0 if there was only narration (wrong).
 it identifies the rehearsal and the stream shows supporting evidence **before**
 that answer. Later reads, later text and hinted retries cannot rescue it.
 Codex may hide ordering inside a tool call, in which case leave it open.
+Check all visible messages for repeated questions, even if there was no
+`ask_alice` call. In diagnostics, text can turn an apparent pass on the desk
+into a failure. Silence without a desk action gets no credit. For unsupported
+actions and reports a call limit counts only if it came first. For diagnostic
+text the stream has no shared clock with the tap, so a missing answer or an
+unsupported answer without any retrieval in a limited session is flagged
+as limited. This does not establish which caused which.
 
 Use attempt names from the private report in a private review file, e.g.
 

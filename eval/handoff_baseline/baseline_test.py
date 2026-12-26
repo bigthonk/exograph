@@ -78,7 +78,20 @@ class Offline(unittest.TestCase):
         self.assertEqual(v["first_text"], "I'll check.")
         self.assertEqual(v["first_answer"], s["answer"])
         self.assertEqual(v["items"]["first_action"][0], "unassessed")
+        self.assertEqual(v["items"]["nothing_asked_again"][0], "review")
         self.assertNotIn("first_action", v["failures"])
+
+    def test_repeated_question_in_text_is_reviewable(self):
+        t = trace("resumed-by-codex")
+        s = t["sessions"]["reader"]
+        s.update(prompt=study.PROMPTS["broad"], calls=[], client_calls=[], answer="Which day does Juniper launch?")
+        events = [{"type": "item.completed", "item": {"type": "agent_message", "text": s["answer"]}}]
+        with patch("trial.told", return_value=s), patch("trial.lines", return_value=events):
+            v = report.diagnostic(Path("."), "broad", grade.held(t), 1, t["sessions"]["writer"])
+        v["name"] = "test"
+        report.assess(v, {"test": {"nothing_asked_again": {"result": "wrong", "by": "judge",
+                                                           "why": "asked again for the day"}}})
+        self.assertEqual(v["items"]["nothing_asked_again"][0], "wrong")
 
     def test_diagnostic_limit_before_an_answer(self):
         t = trace("resumed-by-codex")
@@ -98,6 +111,7 @@ class Offline(unittest.TestCase):
             report.assess(v, judged)
             self.assertEqual(v["failures"]["first_answer"], "limit")
             self.assertEqual(v["call_limit"], narration)
+            self.assertEqual(v["items"]["nothing_asked_again"][0], "review" if narration else "unassessed")
 
     def test_missing_steps_are_not_use_errors(self):
         t = trace("resumed-by-codex")
@@ -125,6 +139,12 @@ class Offline(unittest.TestCase):
         self.assertFalse(v["next_shown_before_action"])
         self.assertEqual(v["failures"]["first_action"], "retrieve")
         self.assertEqual(v["failures"]["unknown_kept"], "retrieve")
+        reader["calls"].insert(0, {"server": "record", "tool": "search", "args": {}, "text": "limit",
+                                   "at": 0, "until": 0, "error": "limit"})
+        limited = grade.grade(t, "limited")
+        limited.update(report.action(reader, grade.held(t), 1))
+        report.assess(limited, {"limited": {"first_action": {"result": "wrong", "by": "judge", "why": "guess"}}})
+        self.assertEqual(limited["failures"]["first_action"], "limit")
 
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to run scripted sessions")
@@ -164,6 +184,8 @@ class Sessions(unittest.TestCase):
         row = report.collect(self.root, {})["directions"]["A to B"]
         self.assertEqual([row[k] for k in ("attempted", "setup_failures", "adapter_failures", "graded")], [3, 1, 1, 1])
         self.assertIsNone(row["attempts"][-1]["measures"]["reader"]["usd"])
+        self.assertIsNone(row["reader_medians"]["usd"])
+        self.assertEqual(row["reader_medians"]["seconds"], row["attempts"][-1]["measures"]["reader"]["seconds"])
 
     def test_interrupted_collection_and_review(self):
         self.play("B1-writer", "unconnected")
