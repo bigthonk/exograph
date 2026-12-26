@@ -1,68 +1,41 @@
 # The model is one node
 
-*Dan Carroll*
+I kept waiting for one of the AI labs to build Exograph. Partly because I thought it was an obvious thing to want. Mostly because the labs themselves are such good examples of why it matters.
 
-I started building Exograph because I was tired of explaining to one AI assistant what
-another had just done. I wanted to be able to switch tools and get back to work.
+## An AI lab is a remarkable intelligence
 
-Here’s a question from Exograph’s own history. Was the release ready?
+Look at what it takes to improve a model. Someone notices a strange behavior. Someone else figures out how to reproduce it. A third person has seen it before and knows which training run to look at. An engineer turns the observation into an evaluation. Months later, that evaluation catches the same problem in a model none of those people worked on.
 
-## Which build passed?
+Who learned something?
 
-On December 25, 2026, the [release review](https://github.com/bigthonk/exograph/pull/852)
-recorded a pass on all nine checks for each of four platforms. By then the code on
-the main branch had already changed. Someone asking about the latest code could get
-a perfectly accurate account of those 36 checks and still draw the wrong conclusion.
+The person who noticed the problem did. But so did the lab. You can tell because the lab’s behavior changed, and it can keep doing the right thing long after the people involved have left.
 
-The tests had answered a precise question about four archives built from
-[`d9de4a653755`](https://github.com/bigthonk/exograph/commit/d9de4a6537552decf4756c25b22989a421283b82).
-The answer stayed true. What changed was the software I was asking about.
+I think a good organization can be more intelligent than the sum of the people in it. And you can put those same people in a different organization and get a much worse result. If you’re trying to understand the difference, at some point you have to stop studying the people and start looking at the relationships between them.
 
-That's an easy mistake to make even when you have the whole history in front of you.
-It's easier still when one assistant summarizes the results, a second writes release
-notes from the summary, and a third picks up the work tomorrow. By then I might have
-three accounts that agree and no idea that they all came from the same test run.
+## What changes when some of the participants are models?
 
-## What I think we're missing
+Much of the ambition in AI has gone into making a single model more capable. I’m interested in what happens when you take the organization itself as the thing you’re trying to make smarter.
 
-I think we can make a group better at reasoning by improving the connections
-between its members, even if every person, program and model in it stays exactly
-as capable as they are today.
+The labs already put large groups of agents to work on problems in parallel. I can do a version of that on my laptop. What I still find surprisingly hard is getting the hundredth agent to benefit from something the third one discovered, especially if they’re working months apart, on different problems, with different tools.
 
-Take that release. A test runner can tell me exactly which bytes it checked.
-An agent can compare the intervening changes and suggest which tests to rerun.
-I can decide what risk I'm willing to take. Each of us needs something different
-from the others. A shared transcript leaves the next reader to reconstruct all
-those relationships from scratch.
+That’s what I mean by *the model is one node*. A person can make an observation. A model can offer an explanation. A program can test it. A different model can use the result to challenge an assumption in another project. The capacity to do all of that belongs to the network.
 
-## How far should a correction travel?
+## Five agents agree. How many observations do I have?
 
-I want an answer to carry enough of its history that the next person can challenge
-it. If I follow two apparently independent reports back to the same observation, I should
-count it once. If I change my mind, someone looking up the old decision should
-find the correction. And if I share a decision with a collaborator, I should get
-to keep my private deliberations to myself.
+Suppose five agents tell me a change improved a model. I’d like to know whether they ran five independent evaluations or all read the same paragraph in a report.
 
-## From one graph to many
+A search for the change might turn up five convincing answers in either case. To tell the difference I need to be able to follow each answer back to its source. That history is called provenance.
 
-I’m starting with one person or team. Eventually I want independently run Exograph nodes to connect. A lab could share a finding, an engineer could trace a design choice back to it, and the lab could publish a correction. Could that correction reach the engineer without either side sharing its private notes?
+Now suppose someone finds a bug in the evaluation. I want to follow those same connections in the other direction. Which conclusions rested on that result? Which have independent support? Which decisions are worth revisiting?
 
-That’s what I mean by a distributed knowledge graph of the world. Each participant keeps its own account, including places where people disagree. The network I’m describing is a goal. Today you can try the idea on a single installation.
+This is why I started with memory. What I want to remember is the relationship between the observation, the explanation, the test and everything that followed. Lose those relationships and I’m back to asking a model to reconstruct them from a pile of text.
 
-## Where I'm starting
+## Why I released Exograph
 
-I'm building [Exograph](https://exograph.ai/) in the middle of that work. I use it
-to look through the project's history. People and agents can write down decisions,
-mark inferences, link evidence to a revision of code and record what a correction
-replaces. The notes are Markdown files that I can read long after I've switched tools.
+I expected this kind of shared memory to become a basic part of working with AI. I wanted it to work across models and across organizations, with each participant free to choose what to share. I got tired of waiting for that to become easy, so I built the part I could use myself and released it as open source.
 
-The hard part is finding out when those connections actually help. Give two groups
-the same models, the same budget and a project that changes underneath them.
-Give one group a searchable history and the other that same history with the
-relationships intact. Replace the agents halfway through. Which group catches a
-stale assumption first? How often does each repeat a mistake? How much time does
-a person spend putting the story back together?
+Today, Exograph lets people and agents record what they know, distinguish an inference from a decision, cite sources and follow corrections. A claim about code can point to a particular function at a particular commit. I can change the model I’m using and keep that history.
 
-Those are the [experiments I want to run](https://exograph.ai/research/).
-I'd count it as progress if the next assistant that reads a passing test report
-knows to ask me which build I mean.
+Eventually I want independently run Exograph nodes to connect. A research group could publish a result and an engineering team could link a design decision to it without giving the researchers access to its internal discussions. If the result changed, the engineering team would have a way to find the work it needed to reconsider.
+
+At enough scale, I think that starts to look like a distributed knowledge graph of the world. People could disagree about what an observation means and still share the observation. In fact, that’s one of the things I’d most like to preserve.

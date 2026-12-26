@@ -1,7 +1,7 @@
 # The project website
 
-The [Exograph homepage](https://exograph.ai/) pairs the Atlas demo with a real
-release decision. The site is static. It has no page-view tracker. GitHub repository
+The [Exograph homepage](https://exograph.ai/) introduces collective intelligence through
+the relationship between evidence and agreement. The site is static. It has no page-view tracker. GitHub repository
 traffic counts visits to the repository separately. Keep article links and demo
 actions usable without JavaScript.
 
@@ -20,8 +20,7 @@ Then open <http://127.0.0.1:8000/>.
 | `/` | The landing page: `#install`, `#benchmarks`, `#mission`, `#agents`, `#data` and `#limits` are its deep links |
 | [Atlas](https://exograph.ai/atlas/) | Explore the fictional Kestrel graph, or read the handoff without JavaScript. |
 | [Quickstart](https://exograph.ai/start/) | Record, correct and retrieve a note with one assistant. |
-| [Research](https://exograph.ai/research/) | Retrieval results and proposed experiments. |
-| [Simulated replay](https://exograph.ai/demo/) | Switch assistants and check a correction in a public sample. The separate [Larkspur demo](../demo/README.md#larkspur-one-week) runs locally. |
+| [Simulated replay](https://exograph.ai/demo/) | Switch assistants and check a correction in a public sample. |
 | [Decision stories](https://exograph.ai/scenarios/) | Trace three decisions and check their sources. |
 | [Building Exograph with Exograph](https://exograph.ai/experience/) | Trace one real mistake from the claim to the correction. |
 | [The mission](https://exograph.ai/mission/) | Why the connections between people, software and agents matter. |
@@ -38,7 +37,7 @@ alone on a phone, and check how three or four wrap. A `nav` elsewhere on a page 
 layout.
 
 The opening buttons lead to Atlas and the essay. The homepage links to the
-quickstart and install steps. Research separates completed work from proposals.
+quickstart and install steps. The essay explains the motivation for keeping provenance.
 
 With Node and the [UI's browser test setup](../ui/e2e/README.md), run the layout tests from
 the repository root:
@@ -75,7 +74,7 @@ The design tests load public assets from the export and the unpublished specimen
 For the portable binary check, follow the [quickstart test](start/README.md#reproduce-the-checks).
 A merge to main publishes the site. Before merging, [capture the Atlas assets](atlas/README.md#check-from-the-repository-root)
 and complete the [privacy check](../scripts/launch-privacy/README.md) with a private word list
-and human review of the screenshots, icon and [still](launch-hero/README.md).
+and human review of the screenshots, icon and [homepage](launch-hero/README.md).
 Keep video out until approved.
 
 ## Checks

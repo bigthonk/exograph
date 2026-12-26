@@ -31,7 +31,7 @@ after(async () => {
 test('Pages lists the launch routes with their metadata and only the public assets', () => {
   assert.deepEqual(check(out), []);
   const listed = pages(out);
-  for (const path of ['', 'atlas/', 'demo/', 'start/', 'research/']) {
+  for (const path of ['', 'atlas/', 'demo/', 'start/', 'mission/']) {
     assert.ok(listed.includes(path), path);
   }
   assert.deepEqual(readdirSync(join(out, 'launch-hero')), ['atlas.svg']);
@@ -61,7 +61,7 @@ async function open(t, viewport, options) {
     assert.deepEqual(errors, []);
   });
   await page.goto(site.base);
-  assert.deepEqual(files.sort(), ['', 'copy.js', 'favicon.svg', 'launch-hero/atlas.svg', 'style.css']
+  assert.deepEqual(files.sort(), ['', 'copy.js', 'favicon.svg', 'style.css']
     .filter(file => file !== 'copy.js' || options.javaScriptEnabled !== false));
   assert.equal(await page.locator('form, input, video, audio, iframe, .launch-hero script').count(), 0);
   return page;
@@ -83,13 +83,11 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
   test(`${width} · no scripts, reduced motion and keyboard navigation`, async t => {
     const page = await open(t, viewport, { javaScriptEnabled: false });
     assert.equal(await page.locator('h1').textContent(), 'The model is one node.');
-    assert.match(await page.locator('.pitch').innerText(), /Claude Code.*Cursor.*Codex/s);
+    assert.match(await page.locator('.pitch').innerText(), /one node.*network.*memory/is);
     assert.doesNotMatch(await page.locator('body').innerText(), /managed hosting|early access|sign-ups/i);
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior), 'auto');
     assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
-    const poster = page.locator('[data-poster] img');
-    assert.ok(await poster.evaluate(img => img.naturalWidth > 0));
-    assert.ok((await poster.boundingBox()).y < height);
+    assert.equal(await page.locator('.launch-hero img').count(), 0);
     await checkLayout(page);
     const actions = page.locator('.launch-hero .actions a');
     assert.equal(await actions.count(), 2);
@@ -127,7 +125,7 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
 }
 
 for (const javaScriptEnabled of [true, false]) {
-  test(`keyboard from the homepage to Atlas, quickstart, install and research (JS ${javaScriptEnabled})`, async t => {
+  test(`keyboard from the homepage to Atlas, quickstart, install and engineering (JS ${javaScriptEnabled})`, async t => {
     const page = await open(t, { width: 390, height: 844 }, { javaScriptEnabled });
     const follow = name => page.getByRole('link', { name, exact: true }).first().press('Enter');
     await follow('Explore Atlas');
@@ -139,18 +137,18 @@ for (const javaScriptEnabled of [true, false]) {
     await follow('Install Exograph');
     await expect(page.locator('#install h2')).toBeInViewport();
     await expect(page.locator('#install h2 + .lead')).toContainText('Release 0.2.0 needs');
-    await follow('Research');
-    await expect(page.locator('#correction')).toBeVisible();
+    await follow('Engineering');
+    await expect(page.locator('#scale')).toBeVisible();
     await expect(page.locator('meta[http-equiv]')).toHaveAttribute('content', /connect-src 'none'/);
     await follow('Install');
     await expect(page.locator('#install h2')).toBeInViewport();
   });
 }
 
-test('research links back to the homepage from disk', async t => {
+test('essay links back to the homepage from disk', async t => {
   const page = await browser.newPage({ offline: true, javaScriptEnabled: false });
   t.after(() => page.close());
-  await page.goto(pathToFileURL(join(out, 'research/index.html')).href);
+  await page.goto(pathToFileURL(join(out, 'mission/index.html')).href);
   await page.getByRole('link', { name: 'Install Exograph' }).press('Enter');
   await expect(page.locator('#install h2')).toBeInViewport();
 });

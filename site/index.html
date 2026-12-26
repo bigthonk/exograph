@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Exograph · The model is one node</title>
-<meta name="description" content="Exograph is open-source memory for people and AI agents. Follow a decision back to its evidence and see what changed, even after switching tools.">
+<meta name="description" content="Exograph is open-source memory for collective intelligence. Follow the connections between what people and AI agents believe and the evidence behind it.">
 <link rel="canonical" href="https://exograph.ai/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -16,7 +16,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Exograph">
 <meta property="og:title" content="The model is one node.">
-<meta property="og:description" content="Exograph is open-source memory for people and AI agents. Follow a decision back to its evidence and see what changed, even after switching tools.">
+<meta property="og:description" content="Exograph is open-source memory for collective intelligence. Follow the connections between what people and AI agents believe and the evidence behind it.">
 <meta property="og:url" content="https://exograph.ai/">
 <meta property="og:image" content="https://exograph.ai/social/card.png">
 <meta property="og:image:width" content="1200">
@@ -48,7 +48,7 @@
   <nav aria-label="Main">
     <a href="#mission">Why</a>
     <a href="atlas/index.html">Atlas</a>
-    <a href="research/index.html">Research</a>
+    <a href="engineering/index.html">Engineering</a>
     <a href="start/index.html">Docs</a>
     <a href="#install">Install</a>
     <a href="https://github.com/bigthonk/exograph">GitHub ↗</a>
@@ -59,41 +59,34 @@
 <section class="band launch-hero" aria-labelledby="promise">
  <div class="pitch">
   <h1 id="promise">The model is <em>one node.</em></h1>
-  <p class="lead">What if we put as much effort into how people and AI learn from each other as we put into making a single model smarter?</p>
-  <p>Exograph is open-source shared memory. Record a decision in Claude Code, revise it in Cursor and ask Codex what changed.</p>
+  <p class="lead">When I look at an AI lab, I see two kinds of intelligence. One is being trained. The other is doing the training.</p>
+  <p>A researcher spots a failure. A colleague figures out why it happened. An engineer turns that insight into a test. Years later, the lab can catch the same mistake even if all three people have left.</p>
+  <p>That’s how an organization can grow smarter than any of its members. An AI model can play any of those roles. It’s one node in a network of people, models and software that learn from each other.</p>
+  <p><strong>Exograph</strong> is the memory I’m building for that network.</p>
   <div class="actions">
     <a class="button" href="atlas/index.html">Explore Atlas</a>
     <a class="button quiet" href="mission/index.html">Read the essay</a>
   </div>
-  <p><a href="#install">Install Exograph</a> · <a href="start/index.html">Quickstart</a></p>
+  <p class="small">Open source · <a href="#install">Install Exograph</a> · <a href="start/index.html">Quickstart</a></p>
   <noscript><p class="small"><a href="#file">Read the example</a></p></noscript>
  </div>
- <figure data-poster>
-  <img src="launch-hero/atlas.svg" width="520" height="340" alt="Alice moves the launch from Thursday to Friday. Relay reads the corrected date.">
-  <figcaption class="small">Atlas · Fictional launch with a simulated reader</figcaption>
- </figure>
 </section>
 
 <section class="band mission" id="mission" aria-labelledby="mission-title">
- <p class="eyebrow">Building Exograph · Dan Carroll</p>
- <div class="mission-grid">
-  <div>
-   <h2 id="mission-title">All 36 checks passed. Which build?</h2>
-   <p class="lead">I kept repeating myself every time I switched assistants. I thought I needed a better summary. Then I noticed what gets lost in one.</p>
-  </div>
-  <div>
-   <p>Take Exograph’s own release. Nine checks passed on each of four platforms. By the time the <a href="https://github.com/bigthonk/exograph/blob/main/docs/launch/release-review/README.md">review</a> landed, the code on the main branch had changed.</p>
-   <p>“All checks passed” was still true. But to decide whether to ship, I needed the connection between those results and the exact code that produced them.</p>
-   <p>I’m building Exograph so the next person or agent can follow that connection, even after the conversation ends.</p>
-   <p><a href="mission/index.html">Why I’m building Exograph</a> · <a href="experience/index.html">Another case from the project</a></p>
-  </div>
- </div>
+  <h2 id="mission-title">Five agents agree. How many observations do you have?</h2>
+  <p>If each agent ran its own experiment, you might have five. If they all read the same report, you have one.</p>
+  <p>Search can find all five answers. To know how much weight to give them, you need to know where each came from. That’s <strong>provenance</strong>.</p>
+  <p>Now imagine someone finds a mistake in the report. You want to follow those connections in reverse, from the faulty observation to the conclusions and decisions that relied on it.</p>
+  <p>Exograph is an open-source memory system for people and AI agents. It keeps those relationships alongside the words. You can see who made a claim, what they cited, what they inferred and who later corrected it.</p>
+  <p><a href="experience/index.html">How an agent found a contradiction that wasn’t there</a></p>
 </section>
 
 <section class="band" id="benchmarks" aria-labelledby="benchmarks-h">
-  <h2 id="benchmarks-h">From one graph to many</h2>
-  <p class="lead">I want independently run Exograph nodes to form a distributed knowledge graph of the world. If a lab corrects a finding, could the engineer who relied on it find out in time?</p>
-  <p><a href="research/index.html">Read the research plan</a> · <a href="engineering/index.html">Why Rust and Rattle</a></p>
+  <h2 id="benchmarks-h">Why I built it</h2>
+  <p>I kept expecting the labs to make this easy. They already put large groups of agents to work together. I wanted the next agent I used, from any lab, to be able to pick up the reasoning behind a decision I made six months ago.</p>
+  <p>That’s why I released Exograph as open source. You can run it locally, connect the tools you use and keep the graph as those tools change.</p>
+  <p>Longer term, I want independently run graphs to connect. Imagine being able to trace an engineering decision in one organization back to a finding in another, with each side choosing what to share.</p>
+  <p><a href="mission/index.html">Read the full essay</a> · <a href="engineering/index.html">Why Rust and Rattle</a></p>
   <details>
   <summary>Compare 11 systems on retrieval</summary>
   <p>The December 2026 comparison used an early source build (<code>6bc1419</code>) on questions that informed development. The results include correct refusals. Tokens count the asking agent’s input per exact answer. <a href="https://github.com/bigthonk/exograph/blob/main/docs/BENCHMARKS.md">Method and raw answers</a></p>
@@ -127,7 +120,7 @@
 
 <section class="band" id="file" aria-labelledby="file-h">
   <p class="eyebrow">Inside a shared note</p>
-  <h2 id="file-h">Who said it? What changed?</h2>
+  <h2 id="file-h">What does a correction look like?</h2>
   <p class="lead">Exograph shares the notes you and your agents write. It doesn’t collect your chats. Here’s how a correction travels between two assistants.</p>
   <figure class="thread">
     <ol>
@@ -264,14 +257,13 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
     <p><b>Exograph</b> is open source under Apache-2.0.</p>
     <p><a href="atlas/index.html">Atlas demo</a>
       <a href="start/index.html">Quickstart</a>
-      <a href="research/index.html">Research</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#data">Data</a>
       <a href="#limits">Limits</a>
       <a href="#agents">Agent setup</a>
       <a href="scenarios/index.html">Decision stories</a>
       <a href="experience/index.html">Building Exograph with Exograph</a>
-      <a href="mission/index.html">Mission</a>
+      <a href="mission/index.html">Why Exograph</a>
       <a href="engineering/index.html">Engineering</a>
       <a href="agents/index.html">AI agents</a>
       <a href="#install">Install</a>

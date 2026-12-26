@@ -73,7 +73,7 @@ for (const colorScheme of ['light', 'dark']) {
     test(`the opening screen offers each next step, ${viewport.width} ${colorScheme}`, async t => {
       const page = await open(t, '', viewport, { colorScheme });
       assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'The model is one node.');
-      assert.equal(await page.locator('#mission h2').innerText(), 'All 36 checks passed. Which build?');
+      assert.equal(await page.locator('#mission h2').innerText(), 'Five agents agree. How many observations do you have?');
       for (const target of ['atlas/index.html', 'mission/index.html', '#install', 'start/index.html']) {
         const link = page.locator(`.pitch a[href="${target}"]`);
         assert.equal(await link.count(), 1, target);
@@ -94,7 +94,7 @@ test('the navigation keeps whole links in shared rows at every width', async t =
   const page = await open(t, '', phone);
   const links = page.locator('.top nav a');
   assert.deepEqual(await links.evaluateAll(all => all.map(a => a.getAttribute('href'))), [
-    '#mission', 'atlas/index.html', 'research/index.html', 'start/index.html', '#install', 'https://github.com/bigthonk/exograph',
+    '#mission', 'atlas/index.html', 'engineering/index.html', 'start/index.html', '#install', 'https://github.com/bigthonk/exograph',
   ]);
   // Every 20 px, and both sides of the style sheet's breakpoints.
   const widths = [641, 861, ...Array.from({ length: 57 }, (_, i) => 320 + 20 * i)];
@@ -132,7 +132,7 @@ test('a header with two links keeps them beside the name at 390 px', async t => 
 
 test('nothing reaches past the sides of the screen', async t => {
   // Every page shares the style sheet.
-  const pages = ['', 'scenarios/', 'demo/', 'experience/', 'mission/', 'engineering/', 'agents/', 'atlas/', 'start/', 'research/'];
+  const pages = ['', 'scenarios/', 'demo/', 'experience/', 'mission/', 'engineering/', 'agents/', 'atlas/', 'start/'];
   await Promise.all(pages.map(async path => {
     const page = await open(t, path, phone);
     await page.locator('details').evaluateAll(all => all.forEach(el => { el.open = true; }));
@@ -200,7 +200,7 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
         main: el.closest('main') !== null,
       };
     });
-    const order = ['#main', './', '#mission', 'atlas/index.html', 'research/index.html', 'start/index.html', '#install',
+    const order = ['#main', './', '#mission', 'atlas/index.html', 'engineering/index.html', 'start/index.html', '#install',
       'https://github.com/bigthonk/exograph', 'atlas/index.html', 'mission/index.html',
       '#install', 'start/index.html'];
     for (const href of order) {
@@ -233,8 +233,8 @@ test('without JavaScript the page still fits and every step is there', async t =
 });
 
 test('the homepage leads to each page beside it', async t => {
-  for (const [folder, section] of [['experience', '#mission'], ['mission', '#mission'], ['agents', '#agents'], ['engineering', '#benchmarks'],
-    ['atlas', '.pitch'], ['start', '.pitch'], ['research', '#benchmarks']]) {
+  for (const [folder, section] of [['experience', '#mission'], ['mission', '.pitch'], ['agents', '#agents'], ['engineering', '#benchmarks'],
+    ['atlas', '.pitch'], ['start', '.pitch']]) {
     for (const from of [section, 'footer']) {
       const page = await open(t, '', phone);
       await page.locator(`${from} a[href="${folder}/index.html"]`).click();

@@ -6,12 +6,12 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>The model is one node · Exograph</title>
-  <meta name="description" content="What a passing release check taught me about the connections between people, software and AI agents.">
+  <meta name="description" content="Why I think an organization is a useful model for intelligence, and why I built a memory that keeps track of how ideas are related.">
   <link rel="canonical" href="https://exograph.ai/mission/">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Exograph">
   <meta property="og:title" content="The model is one node">
-  <meta property="og:description" content="What a passing release check taught me about the connections between people, software and AI agents.">
+  <meta property="og:description" content="Why I think an organization is a useful model for intelligence, and why I built a memory that keeps track of how ideas are related.">
   <meta property="og:url" content="https://exograph.ai/mission/">
   <meta property="og:image" content="https://exograph.ai/social/card.png">
   <meta property="og:image:alt" content="The model is one node.">
@@ -35,24 +35,26 @@
   <article>
     <p class="eyebrow">Dan Carroll · Why I’m building Exograph</p>
     <h1 id="mission"><a href="#mission">The model is <em>one node.</em></a></h1>
-    <p class="intro">I started building Exograph because I was tired of explaining to one AI assistant what another had just done. I wanted to be able to switch tools and get back to work.</p>
-    <p>Here’s a question from Exograph’s own history. Was the release ready?</p>
-    <h2 id="connections"><a href="#connections">Which build passed?</a></h2>
-    <p>On December 25, 2026, the <a href="https://github.com/bigthonk/exograph/pull/852">release review</a> recorded a pass on all nine checks for each of four platforms. By then the code on the main branch had already changed. Someone asking about the latest code could get a perfectly accurate account of those 36 checks and still draw the wrong conclusion.</p>
-    <p>The tests had answered a precise question about four archives built from <a href="https://github.com/bigthonk/exograph/commit/d9de4a6537552decf4756c25b22989a421283b82"><code>d9de4a653755</code></a>. The answer stayed true. What changed was the software I was asking about.</p>
-    <p>That's an easy mistake to make even when you have the whole history in front of you. It's easier still when one assistant summarizes the results, a second writes release notes from the summary, and a third picks up the work tomorrow. By then I might have three accounts that agree and no idea that they all came from the same test run.</p>
-    <h2 id="evidence"><a href="#evidence">What I think we're missing</a></h2>
-    <p>I think we can make a group better at reasoning by improving the connections between its members, even if every person, program and model in it stays exactly as capable as they are today.</p>
-    <p>Take that release. A test runner can tell me exactly which bytes it checked. An agent can compare the intervening changes and suggest which tests to rerun. I can decide what risk I'm willing to take. Each of us needs something different from the others. A shared transcript leaves the next reader to reconstruct all those relationships from scratch.</p>
-    <h2 id="control"><a href="#control">How far should a correction travel?</a></h2>
-    <p>I want an answer to carry enough of its history that the next person can challenge it. If I follow two apparently independent reports back to the same observation, I should count it once. If I change my mind, someone looking up the old decision should find the correction. And if I share a decision with a collaborator, I should get to keep my private deliberations to myself.</p>
-    <h2 id="network"><a href="#network">From one graph to many</a></h2>
-    <p>I’m starting with one person or team. Eventually I want independently run Exograph nodes to connect. A lab could share a finding, an engineer could trace a design choice back to it, and the lab could publish a correction. Could that correction reach the engineer without either side sharing its private notes?</p>
-    <p>That’s what I mean by a distributed knowledge graph of the world. Each participant keeps its own account, including places where people disagree. The network I’m describing is a goal. Today you can try the idea on a single installation.</p>
-    <h2 id="today"><a href="#today">Where I'm starting</a></h2>
-    <p>I'm building <a href="../index.html">Exograph</a> in the middle of that work. I use it to look through the project's history. People and agents can write down decisions, mark inferences, link evidence to a revision of code and record what a correction replaces. The notes are Markdown files that I can read long after I've switched tools.</p>
-    <p>The hard part is finding out when those connections actually help. Give two groups the same models, the same budget and a project that changes underneath them. Give one group a searchable history and the other that same history with the relationships intact. Replace the agents halfway through. Which group catches a stale assumption first? How often does each repeat a mistake? How much time does a person spend putting the story back together?</p>
-    <p>Those are the <a href="../research/index.html">experiments I want to run</a>. I'd count it as progress if the next assistant that reads a passing test report knows to ask me which build I mean.</p>
+    <p class="intro">I kept waiting for one of the AI labs to build Exograph. Partly because I thought it was an obvious thing to want. Mostly because the labs themselves are such good examples of why it matters.</p>
+    <h2 id="connections"><a href="#connections">An AI lab is a remarkable intelligence</a></h2>
+    <p>Look at what it takes to improve a model. Someone notices a strange behavior. Someone else figures out how to reproduce it. A third person has seen it before and knows which training run to look at. An engineer turns the observation into an evaluation. Months later, that evaluation catches the same problem in a model none of those people worked on.</p>
+    <p>Who learned something?</p>
+    <p>The person who noticed the problem did. But so did the lab. You can tell because the lab’s behavior changed, and it can keep doing the right thing long after the people involved have left.</p>
+    <p>I think a good organization can be more intelligent than the sum of the people in it. And you can put those same people in a different organization and get a much worse result. If you’re trying to understand the difference, at some point you have to stop studying the people and start looking at the relationships between them.</p>
+    <h2 id="evidence"><a href="#evidence">What changes when some of the participants are models?</a></h2>
+    <p>Much of the ambition in AI has gone into making a single model more capable. I’m interested in what happens when you take the organization itself as the thing you’re trying to make smarter.</p>
+    <p>The labs already put large groups of agents to work on problems in parallel. I can do a version of that on my laptop. What I still find surprisingly hard is getting the hundredth agent to benefit from something the third one discovered, especially if they’re working months apart, on different problems, with different tools.</p>
+    <p>That’s what I mean by <em>the model is one node</em>. A person can make an observation. A model can offer an explanation. A program can test it. A different model can use the result to challenge an assumption in another project. The capacity to do all of that belongs to the network.</p>
+    <h2 id="control"><a href="#control">Five agents agree. How many observations do I have?</a></h2>
+    <p>Suppose five agents tell me a change improved a model. I’d like to know whether they ran five independent evaluations or all read the same paragraph in a report.</p>
+    <p>A search for the change might turn up five convincing answers in either case. To tell the difference I need to be able to follow each answer back to its source. That history is called provenance.</p>
+    <p>Now suppose someone finds a bug in the evaluation. I want to follow those same connections in the other direction. Which conclusions rested on that result? Which have independent support? Which decisions are worth revisiting?</p>
+    <p>This is why I started with memory. What I want to remember is the relationship between the observation, the explanation, the test and everything that followed. Lose those relationships and I’m back to asking a model to reconstruct them from a pile of text.</p>
+    <h2 id="network"><a href="#network">Why I released Exograph</a></h2>
+    <p>I expected this kind of shared memory to become a basic part of working with AI. I wanted it to work across models and across organizations, with each participant free to choose what to share. I got tired of waiting for that to become easy, so I built the part I could use myself and released it as open source.</p>
+    <p>Today, Exograph lets people and agents record what they know, distinguish an inference from a decision, cite sources and follow corrections. A claim about code can point to a particular function at a particular commit. I can change the model I’m using and keep that history.</p>
+    <p>Eventually I want independently run Exograph nodes to connect. A research group could publish a result and an engineering team could link a design decision to it without giving the researchers access to its internal discussions. If the result changed, the engineering team would have a way to find the work it needed to reconsider.</p>
+    <p>At enough scale, I think that starts to look like a distributed knowledge graph of the world. People could disagree about what an observation means and still share the observation. In fact, that’s one of the things I’d most like to preserve.</p>
     <div class="actions">
       <a class="button" href="../engineering/">Why Rust and Rattle <span aria-hidden="true">→</span></a>
       <a class="button quiet" href="../index.html#install">Install Exograph</a>

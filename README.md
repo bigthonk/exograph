@@ -1,42 +1,42 @@
 # Exograph
 
-[![crates.io](https://img.shields.io/crates/v/exograph.svg)](https://crates.io/crates/exograph)
-[![CI](https://github.com/bigthonk/exograph/actions/workflows/ci.yml/badge.svg)](https://github.com/bigthonk/exograph/actions/workflows/ci.yml)
+**Open-source memory for people and AI agents.** Exograph connects claims,
+evidence, decisions and code in a graph you can use across Claude Code, Cursor,
+Claude Desktop and Codex. The notes are plain Markdown. You can run it locally.
 
-**Exograph gives people and AI agents a shared memory they can check.** Save a
-decision in Claude Code, change it in Cursor, and ask Codex what changed and why.
-You choose what to record. The notes live in Markdown files on your machine.
-
-[Exograph](https://exograph.ai/) · [Explore Atlas](https://exograph.ai/atlas/) ·
-[Decision stories](https://exograph.ai/scenarios/) · [Try a handoff (simulated replay)](https://exograph.ai/demo/) ·
-[Self-hosted preview](docs/GUIDE.md#self-hosted-quickstart)
-
-**[Install](#install)** · [Agent guide](#for-ai-agents) · [Build choices](#why-rust-and-rattle) ·
-[Research](#does-it-work) · [Limits](#limits)
+[Install](#install) · [Exograph](https://exograph.ai/) · [Explore Atlas](https://exograph.ai/atlas/) ·
+[Agent guide](#for-ai-agents) · [Self-hosted preview](docs/GUIDE.md#self-hosted-quickstart)
 
 Pre-alpha · macOS and Linux · Apache-2.0
 
-> [!WARNING]
-> **Apple Silicon** — Use the macOS arm64 release or build the portable Rust workspace
-> in [rattle/rust](rattle/rust/). Skip the native Rattle toolchain and `rattle/rt`.
-> They require x86-64 Linux with AVX2. I had poor results trying to run that toolchain
-> in a VM on Apple Silicon. You don't need it to run Exograph.
+## The model is one node
 
-## The mission
+I think the most interesting example of collective intelligence in AI is the lab
+that builds the model. One person spots a problem, another works out why it
+happens, and someone turns that insight into an evaluation. Years later the lab
+can catch the same mistake even if everyone involved has moved on.
 
-I started Exograph because I kept carrying context from one assistant to the next.
-Copying a summary was easy. Knowing whether I could still trust it was harder.
+A model can play any of those roles. What I want to preserve is the reasoning
+that connects one contribution to the next.
 
-When Exograph's [release candidate passed on four platforms](https://github.com/bigthonk/exograph/pull/852),
-the main branch had already moved on. “All checks passed” was true of one build.
-If my next assistant applied it to a different build, the summary would have done
-more harm than good.
+Suppose five agents recommend the same change. Did they reach that conclusion
+independently, or did they all cite the same benchmark? If the benchmark turns
+out to be flawed, which decisions should you revisit?
 
-I think a team can reason better with the same people and the same models if it
-keeps the connections between a claim, its source and the decisions that depend
-on it. [Why I'm building Exograph](docs/WHY.md) explains the idea.
+Exograph records **provenance** so you can follow a claim back to its source.
+It also records relationships between ideas, so you can start at the source and
+follow a trail of citations and corrections forward. You decide what to record.
+Your private conversations stay out of the graph unless you put them there.
+
+[Why I built Exograph](docs/WHY.md) · [Decision stories](https://exograph.ai/scenarios/) ·
+[Try a handoff (simulated replay)](https://exograph.ai/demo/)
 
 ## Install
+
+> [!WARNING]
+> **On Apple Silicon, use the macOS arm64 release below or build with Cargo in
+> [rattle/rust](rattle/rust/).** Skip native Rattle and `rattle/rt`. The toolchain
+> needs x86-64 Linux with AVX2. I had poor results trying it in a VM on Apple Silicon.
 
 ```sh
 curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
@@ -221,27 +221,6 @@ To use either page offline, [download the ZIP](https://github.com/bigthonk/exogr
 unpack it and open `site/demo/index.html` or `site/scenarios/index.html` in a browser.
 Both work without a server or build.
 
-## The Larkspur demo
-
-This separate tour runs Exograph on your machine. Larkspur is an invented company
-whose launch date moves twice. You need Exograph on your `PATH`, Git and Python
-3.9 or later. The tour uses its own memory in `demo/.root`.
-
-```sh
-git clone https://github.com/bigthonk/exograph exograph-demo
-cd exograph-demo && demo/setup --fresh && demo/viz/run --open
-```
-
-`--open` opens the page it serves, at an address on your own machine. Add `?tour=1` to
-that address for the guided tour.
-
-[![A still from the tour, titled "Who moved the launch, having read what". Two readers, Dario and Elif, side by side. Both see that Heron's launch moved to 2027-02-03, which source the line rests on, and that its writer had read the Osprey note. Only Dario also sees that it had read the platform team's internal target.](demo/media/viz-still.png)](demo/media/viz.gif)
-
-*Who moved the launch, and what had they read? Dario, left, also sees the platform team's
-internal note. Elif, right, may not, and is not told it exists. Select the picture for the
-55-second recording, or watch the [terminal version](demo/media/tour.gif);
-[demo/](demo/README.md) describes both in words.*
-
 ## Limits
 
 Exograph is pre-alpha. Before you rely on it:
@@ -267,9 +246,6 @@ Exograph is pre-alpha. Before you rely on it:
   code, to the owner's brief ([KICKOFF.md](KICKOFF.md)).
 
 ## Does it work?
-
-Can one agent catch a mistake that another has passed along? That's the
-[research question](https://exograph.ai/research/) I care about most.
 
 The first comparison measured retrieval. It used 199 questions about a fictional
 organization and eight public repositories.
@@ -316,7 +292,7 @@ settings, raw answers and offline checks](docs/BENCHMARKS.md).
 | | |
 |---|---|
 | [Guide](docs/GUIDE.md) | Index code, set up a team, write from the command line, bring notes in, the eight tools |
-| [Why I built this](docs/WHY.md) | What is wrong with AI memory today, and where this is going |
+| [Why I built this](docs/WHY.md) | Collective intelligence, provenance and a network of independent graphs |
 | [Architecture](docs/ARCHITECTURE.md) | The system as built |
 | [Contract](docs/CONTRACT.md) | File layout, tool signatures, identities and access. Version 2 is frozen |
 | [Evaluation](docs/EVAL.md) | The questions, the scoring and the token gate |

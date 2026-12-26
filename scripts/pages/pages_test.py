@@ -27,9 +27,8 @@ PAGE = """<!doctype html><html lang="en"><head><title>{0}</title>
 SITE = {
     "index.html": PAGE.format(""),
     "atlas/index.html": PAGE.format("atlas/"),
-    "research/index.html": PAGE.format("research/"),
+    "mission/index.html": PAGE.format("mission/"),
     "start/index.html": PAGE.format("start/"),
-    "launch-hero/atlas.svg": "<svg/>",
     "robots.txt": "User-agent: *",
     "sitemap.xml": "<urlset/>",
     "demo/index.html": PAGE.format("demo/"),
@@ -133,7 +132,7 @@ class Export(Repository):
     def test_refuses_a_missing_route_or_picture(self):
         self.commit(SITE)
         for name in ("scenarios/index.html", "atlas/index.html", "start/index.html",
-                     "research/index.html", "launch-hero/atlas.svg", "sitemap.xml", "robots.txt"):
+                     "mission/index.html", "sitemap.xml", "robots.txt"):
             with self.subTest(name):
                 self.commit({name: None})
                 self.assertEqual(self.export()[2], [f"{name}: missing from the export"])
@@ -174,7 +173,7 @@ class Addresses(Repository):
                 f"scenarios/index.html: {name} is 'https://exograph.ai/none.png', which the export does not hold"])
 
     def test_launch_pages_must_give_their_address_and_picture(self):
-        for name in ("index.html", "atlas/index.html", "start/index.html", "research/index.html"):
+        for name in ("index.html", "atlas/index.html", "start/index.html", "mission/index.html"):
             with self.subTest(name):
                 problems = self.problems_with({name: "<!doctype html><title>Page</title>"})
                 self.assertEqual(problems, [f"{name}: has no {what}" for what in ("canonical", "og:url", "og:image")])
