@@ -42,6 +42,7 @@ import {
 } from './data';
 import { isIndexed, type IndexCheck } from './indexed';
 import { TriageDialog, type TriageKind } from './TriageDialog';
+import { CorrectionImpact } from './CorrectionImpact';
 
 /** How long a written item waits for the index before it offers Retry (spec 8.4). */
 export const INDEX_WAIT_MS = 15_000;
@@ -226,7 +227,7 @@ function ItemCard({
 export default function ReviewPage() {
   const session = useReadySession();
   const api = useApi();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const raw = params.get('kind');
   const kind = isReviewKind(raw) ? raw : undefined;
   const fetchPage = useMemo(() => reviewPages(api), [api]);
@@ -350,6 +351,7 @@ export default function ReviewPage() {
       description="Defects, drifted code:// anchors and unreviewed inferences, to endorse, correct, supersede or dismiss."
     >
       <KindFilter kind={kind} counts={counts} />
+      {params.has('correction') ? <CorrectionImpact key={params.toString()} /> : null}
       <p aria-live="polite" className="sr-only">
         {announcement}
       </p>
@@ -372,7 +374,10 @@ export default function ReviewPage() {
         <LoadingState label="Loading the inbox" lines={5} />
       ) : items.length === 0 ? (
         queue.error ? null : (
-          <EmptyState icon={<InboxIcon size={22} />} title="Nothing to review.">
+          <EmptyState
+            icon={<InboxIcon size={22} />}
+            title={params.has('correction') ? 'The inbox is empty.' : 'Nothing to review.'}
+          >
             Defects and drifted anchors will land here.
           </EmptyState>
         )
@@ -447,6 +452,12 @@ export default function ReviewPage() {
               },
             }));
             if (kind === 'replace') {
+              const next = new URLSearchParams(params);
+              next.set('vault', item.vault);
+              next.set('note', item.note);
+              next.set('line', item.line_id);
+              next.set('correction', result.written[0]?.line_id ?? '');
+              setParams(next);
               void api
                 .call('read', {
                   vault: item.vault,
