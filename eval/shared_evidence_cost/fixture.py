@@ -84,8 +84,10 @@ class BuiltFixture:
     pool_hunch_id: str
     safety_active_id: str
     safety_refuted_id: str
+    safety_contradiction_id: str
     alpha_gate_id: str
     specs: Tuple[DecisionCheckSpec, ...]
+    include_mixed_cases: bool = True
 
 
 def _capacity_source_text() -> str:
@@ -268,6 +270,7 @@ def build_fixture(
         f"[[Shared Safety Baseline#^{safety_refuted_id}]] "
         "#stated (by:alice 2026-01-04) src:[[Dock Safety Charter 2026-01-04]] @m6 (2026-01-04)"
     )
+    safety_contradiction_id = line_id(safety_contradiction_line)
 
     safety_note_text = "\n".join(
         [
@@ -410,9 +413,154 @@ def build_fixture(
         pool_hunch_id=pool_hunch_id,
         safety_active_id=safety_active_id,
         safety_refuted_id=safety_refuted_id,
+        safety_contradiction_id=safety_contradiction_id,
         alpha_gate_id=alpha_gate_id,
         specs=tuple(specs),
+        include_mixed_cases=include_mixed_cases,
     )
+
+
+def expected_fixture_outcomes(
+    fx: BuiltFixture,
+    *,
+    can_read_alpha: bool = True,
+) -> Dict[str, Dict[str, Any]]:
+    """Independent oracle of expected outcome/confidence/reasons/citations per decision.
+
+    Computed purely from the synthetic fixture specification (never by calling
+    `evaluate_decision`) so shared evaluator bugs cannot hide behind differential
+    equality between separate and batched runs.
+    """
+    expected: Dict[str, Dict[str, Any]] = {}
+    for idx, spec in enumerate(fx.specs, start=1):
+        dec_pair = ("org", spec.decision_ref.note, spec.decision_ref.line_id)
+        slot = idx % 10 if (fx.include_mixed_cases and fx.decision_count >= 10) else 1
+        if slot == 4:
+            expected[spec.decision_id] = {
+                "outcome": "supported",
+                "confidence": "medium",
+                "reasons": (),
+                "citation_keys": sorted(
+                    [
+                        dec_pair,
+                        ("org", SHARED_POOL_NOTE, fx.pool_inferred_id),
+                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
+                        ("org", SHARED_CAPACITY_SOURCE, None),
+                        ("org", SHARED_SAFETY_SOURCE, None),
+                    ],
+                    key=lambda t: (t[0], t[1], t[2] or ""),
+                ),
+                "superseded_keys": [],
+                "missing_keys": [],
+            }
+        elif slot == 5:
+            expected[spec.decision_id] = {
+                "outcome": "negative",
+                "confidence": "high",
+                "reasons": ("evidence_contradicted",),
+                "citation_keys": sorted(
+                    [
+                        dec_pair,
+                        ("org", SHARED_POOL_NOTE, fx.pool_stated_id),
+                        ("org", SHARED_SAFETY_NOTE, fx.safety_refuted_id),
+                        ("org", SHARED_CAPACITY_SOURCE, None),
+                        ("org", SHARED_SAFETY_SOURCE, None),
+                    ],
+                    key=lambda t: (t[0], t[1], t[2] or ""),
+                ),
+                "superseded_keys": [("org", SHARED_SAFETY_NOTE, fx.safety_contradiction_id)],
+                "missing_keys": [],
+            }
+        elif slot == 7:
+            expected[spec.decision_id] = {
+                "outcome": "supported",
+                "confidence": "low",
+                "reasons": (),
+                "citation_keys": sorted(
+                    [
+                        dec_pair,
+                        ("org", SHARED_POOL_NOTE, fx.pool_hunch_id),
+                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
+                        ("org", SHARED_CAPACITY_SOURCE, None),
+                        ("org", SHARED_SAFETY_SOURCE, None),
+                    ],
+                    key=lambda t: (t[0], t[1], t[2] or ""),
+                ),
+                "superseded_keys": [],
+                "missing_keys": [],
+            }
+        elif slot == 8:
+            expected[spec.decision_id] = {
+                "outcome": "missing_data",
+                "confidence": "none",
+                "reasons": ("missing_evidence",),
+                "citation_keys": sorted(
+                    [
+                        dec_pair,
+                        ("org", SHARED_POOL_NOTE, fx.pool_stated_id),
+                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
+                        ("org", SHARED_CAPACITY_SOURCE, None),
+                    ],
+                    key=lambda t: (t[0], t[1], t[2] or ""),
+                ),
+                "superseded_keys": [],
+                "missing_keys": [("org", MISSING_SOURCE, None)],
+            }
+        elif slot == 9:
+            if can_read_alpha:
+                expected[spec.decision_id] = {
+                    "outcome": "supported",
+                    "confidence": "high",
+                    "reasons": (),
+                    "citation_keys": sorted(
+                        [
+                            dec_pair,
+                            ("org", SHARED_POOL_NOTE, fx.pool_stated_id),
+                            ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
+                            ("org", SHARED_CAPACITY_SOURCE, None),
+                            ("team/alpha", ALPHA_GATE_NOTE, fx.alpha_gate_id),
+                        ],
+                        key=lambda t: (t[0], t[1], t[2] or ""),
+                    ),
+                    "superseded_keys": [],
+                    "missing_keys": [],
+                }
+            else:
+                expected[spec.decision_id] = {
+                    "outcome": "missing_data",
+                    "confidence": "none",
+                    "reasons": ("missing_evidence",),
+                    "citation_keys": sorted(
+                        [
+                            dec_pair,
+                            ("org", SHARED_POOL_NOTE, fx.pool_stated_id),
+                            ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
+                            ("org", SHARED_CAPACITY_SOURCE, None),
+                        ],
+                        key=lambda t: (t[0], t[1], t[2] or ""),
+                    ),
+                    "superseded_keys": [],
+                    "missing_keys": [("team/alpha", ALPHA_GATE_NOTE, fx.alpha_gate_id)],
+                }
+        else:
+            expected[spec.decision_id] = {
+                "outcome": "supported",
+                "confidence": "high",
+                "reasons": (),
+                "citation_keys": sorted(
+                    [
+                        dec_pair,
+                        ("org", SHARED_POOL_NOTE, fx.pool_stated_id),
+                        ("org", SHARED_SAFETY_NOTE, fx.safety_active_id),
+                        ("org", SHARED_CAPACITY_SOURCE, None),
+                        ("org", SHARED_SAFETY_SOURCE, None),
+                    ],
+                    key=lambda t: (t[0], t[1], t[2] or ""),
+                ),
+                "superseded_keys": [],
+                "missing_keys": [],
+            }
+    return expected
 
 
 def pool_correction_observation(pool_stated_id: str) -> Dict[str, Any]:

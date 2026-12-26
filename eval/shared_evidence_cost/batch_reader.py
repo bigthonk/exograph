@@ -28,6 +28,7 @@ import re
 import sys
 import threading
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+import uuid
 
 _EVAL_DIR = str(Path(__file__).resolve().parent.parent)
 if _EVAL_DIR not in sys.path:
@@ -38,6 +39,8 @@ _ISO_DAY_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _PARTIAL_DATE_RE = re.compile(r"^[0-9]{4}(?:-[0-9]{2}){0,2}$")
 _LINE_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 _CHECKSUM_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_ANCHOR_RE = re.compile(r"^code://\S+$")
+_FRONTMATTER_TITLE_RE = re.compile(r"(?m)^title:\s*(.+?)\s*$")
 _VALID_KINDS = frozenset(("notes", "code"))
 _VALID_VERBOSITY = frozenset(("concise", "detailed"))
 _VALID_VERIFY_MODES = frozenset(("snapshot", "status"))
@@ -178,6 +181,7 @@ class InstrumentedMcpSession:
         self.server: Optional[mcp.Server] = None
         self._wire: Optional[_Tee] = None
         self._timer: Optional[threading.Timer] = None
+        self.session_token: str = uuid.uuid4().hex
         self.tools_list_bytes = 0
         self.call_log: List[Dict[str, Any]] = []
 
@@ -276,7 +280,12 @@ class InstrumentedMcpSession:
 
 @dataclass(frozen=True)
 class EvidenceRef:
-    """One evidence or decision reference read through Exograph's `read` tool."""
+    """One evidence or decision reference read through Exograph's `read` tool.
+
+    For `kind="note"`, this API intentionally accepts canonical vault-relative
+    Markdown paths (`*.md`, no `..`, no backslashes, no hidden folders) rather
+    than free-form titles so cache keys remain unambiguous across vaults.
+    """
 
     kind: str = "note"
     vault: Optional[str] = None
@@ -321,14 +330,29 @@ class EvidenceRef:
             _validate_note_path(self.note)
             if self.as_of is not None:
                 raise ValueError("Exograph `read` refuses `as_of` on notes")
+            if any(v is not None for v in (self.anchor, self.repo, self.path, self.symbol, self.ref)):
+                raise ValueError("note ref cannot set anchor/repo/path/symbol/ref")
         elif self.kind == "anchor":
-            if not isinstance(self.anchor, str) or not self.anchor.startswith("code://"):
+            if not isinstance(self.anchor, str) or not _ANCHOR_RE.fullmatch(self.anchor):
                 raise ValueError(f"invalid anchor: {self.anchor!r}")
+            if any(
+                v is not None
+                for v in (self.vault, self.note, self.line_id, self.repo, self.path, self.symbol, self.ref, self.as_of)
+            ):
+                raise ValueError("anchor ref cannot set note/code parameters")
         elif self.kind == "code":
             if not isinstance(self.repo, str) or not self.repo:
-                raise ValueError("code ref requires `repo`")
+                raise ValueError("code ref requires non-empty `repo`")
             if not isinstance(self.path, str) or not self.path:
-                raise ValueError("code ref requires `path`")
+                raise ValueError("code ref requires non-empty `path`")
+            if self.symbol is not None and (not isinstance(self.symbol, str) or not self.symbol):
+                raise ValueError("code ref `symbol` must be a non-empty string")
+            if self.ref is not None and (not isinstance(self.ref, str) or not self.ref):
+                raise ValueError("code ref `ref` must be a non-empty string")
+            if self.as_of is not None and (not isinstance(self.as_of, str) or not self.as_of):
+                raise ValueError("code ref `as_of` must be a non-empty string")
+            if any(v is not None for v in (self.vault, self.note, self.line_id, self.anchor)):
+                raise ValueError("code ref cannot set vault/note/line_id/anchor")
 
     def tool_args(self, *, effective_date: Optional[str] = None) -> Dict[str, Any]:
         """Build the exact MCP `read` arguments for this reference."""
@@ -409,15 +433,21 @@ class ScopeSpec:
 
 @dataclass(frozen=True)
 class IdentitySnapshot:
-    """Caller identity and vault reach verified directly from MCP `status`."""
+    """Caller identity, vault reach, and session token verified from MCP `status`."""
 
     chain: Tuple[str, ...]
     readable_vaults: Tuple[str, ...]
     writable_vaults: Tuple[str, ...]
     identity_trust: str
+    session_token: Optional[str] = None
 
     @classmethod
-    def from_status(cls, status_body: Dict[str, Any]) -> "IdentitySnapshot":
+    def from_status(
+        cls,
+        status_body: Dict[str, Any],
+        *,
+        session_token: Optional[str] = None,
+    ) -> "IdentitySnapshot":
         server = status_body["server"]
         readable = server.get("vaults") or []
         writable = server.get("write_vaults") or []
@@ -426,6 +456,7 @@ class IdentitySnapshot:
             readable_vaults=tuple(sorted(readable)),
             writable_vaults=tuple(sorted(writable)),
             identity_trust=str(server.get("identity_trust", "")),
+            session_token=session_token,
         )
 
 
@@ -633,6 +664,62 @@ def _validate_read_body(
     return None
 
 
+def _sanitize_body_for_scope(
+    ref: EvidenceRef,
+    body: Dict[str, Any],
+    snapshot: SnapshotContext,
+) -> Dict[str, Any]:
+    """Strip any nested locations outside `snapshot.effective_vaults()` before returning or caching."""
+    effective = snapshot.effective_vaults()
+    clean = copy.deepcopy(body)
+    if ref.kind == "note":
+        if "vaults" in clean and isinstance(clean["vaults"], list):
+            clean["vaults"] = [v for v in clean["vaults"] if v in effective]
+        if "superseded" in clean and isinstance(clean["superseded"], list):
+            kept_sup = []
+            for entry in clean["superseded"]:
+                by = [
+                    loc
+                    for loc in entry.get("by", [])
+                    if isinstance(loc, dict) and loc.get("vault") in effective
+                ]
+                if by:
+                    updated = dict(entry)
+                    updated["by"] = by
+                    kept_sup.append(updated)
+            if kept_sup:
+                clean["superseded"] = kept_sup
+            else:
+                clean.pop("superseded", None)
+        if "lines" in clean and isinstance(clean["lines"], list):
+            for obs in clean["lines"]:
+                if isinstance(obs, dict) and "superseded_by" in obs:
+                    by = [
+                        loc
+                        for loc in obs.get("superseded_by") or []
+                        if isinstance(loc, dict) and loc.get("vault") in effective
+                    ]
+                    if by:
+                        obs["superseded_by"] = by
+                    else:
+                        obs.pop("superseded_by", None)
+    else:
+        if "vaults" in clean and isinstance(clean["vaults"], list):
+            clean["vaults"] = [v for v in clean["vaults"] if v in effective]
+        if "cited_by" in clean and isinstance(clean["cited_by"], list):
+            clean["cited_by"] = [
+                loc
+                for loc in clean["cited_by"]
+                if isinstance(loc, dict) and loc.get("vault") in effective
+            ]
+    return clean
+
+
+def _client_session_token(client: Any) -> Optional[str]:
+    token = getattr(client, "session_token", None)
+    return str(token) if token is not None else None
+
+
 def _fetch_status(client: Any) -> Dict[str, Any]:
     ok, body, _ = client.call("status", {"verbosity": "detailed"})
     if not ok:
@@ -643,8 +730,9 @@ def _fetch_status(client: Any) -> Dict[str, Any]:
 class DirectEvidenceReader:
     """Uncached baseline reader: every reference issues a fresh MCP `read`.
 
-    Enforces the exact same identity verification, ScopeSpec, and response
-    completeness checks as `RequestBatchReader`, with zero deduplication.
+    Enforces the exact same identity verification, ScopeSpec, response
+    completeness, and scope-sanitization checks as `RequestBatchReader`, with
+    zero deduplication.
     """
 
     def __init__(
@@ -657,47 +745,60 @@ class DirectEvidenceReader:
         expected_chain: Optional[Sequence[str]] = None,
     ) -> None:
         self._client = client
-        self._default_scope = scope if scope is not None else ScopeSpec()
-        self._scope = self._default_scope
+        self._caller_scope = scope if scope is not None else ScopeSpec()
+        self._scope = self._caller_scope
         if effective_date is not None:
             _parse_iso_day(effective_date)
         self._effective_date = effective_date
-        self._default_revision = revision
         self._caller_revision = revision
+        self._revision = revision
         self._expected_chain = (
             tuple(expected_chain) if expected_chain is not None else None
         )
+        self._verified = False
         self._snapshot = self._probe_status()
 
     def _probe_status(self) -> SnapshotContext:
+        self._verified = False
         status_body = _fetch_status(self._client)
-        identity = IdentitySnapshot.from_status(status_body)
+        identity = IdentitySnapshot.from_status(
+            status_body, session_token=_client_session_token(self._client)
+        )
         if self._expected_chain is not None and identity.chain != self._expected_chain:
             raise PermissionError(
                 f"identity mismatch: expected {list(self._expected_chain)}, "
                 f"got {list(identity.chain)}"
             )
         revision = RevisionSnapshot.from_status(
-            status_body, caller_revision=self._caller_revision
+            status_body, caller_revision=self._revision
         )
-        return SnapshotContext(
+        snap = SnapshotContext(
             identity=identity,
             scope=self._scope,
             effective_date=self._effective_date,
             revision=revision,
         )
+        self._verified = True
+        return snap
+
+    def _require_verified(self) -> None:
+        if not self._verified:
+            raise PermissionError(
+                "DirectEvidenceReader snapshot verification failed; refresh required"
+            )
 
     @property
     def snapshot(self) -> SnapshotContext:
+        self._require_verified()
         return self._snapshot
 
     @property
-    def default_scope(self) -> ScopeSpec:
-        return self._default_scope
+    def caller_scope(self) -> ScopeSpec:
+        return self._caller_scope
 
     @property
-    def default_revision(self) -> Optional[str]:
-        return self._default_revision
+    def caller_revision(self) -> Optional[str]:
+        return self._caller_revision
 
     def update_context(
         self,
@@ -706,16 +807,23 @@ class DirectEvidenceReader:
         effective_date: Any = _UNSET,
         revision: Any = _UNSET,
         probe_status: bool = False,
+        _temporary: bool = False,
     ) -> Tuple[str, ...]:
+        if not probe_status:
+            self._require_verified()
         old = self._snapshot
         if scope is not _UNSET:
             self._scope = scope if scope is not None else ScopeSpec()
+            if not _temporary:
+                self._caller_scope = self._scope
         if effective_date is not _UNSET:
             if effective_date is not None:
                 _parse_iso_day(effective_date)
             self._effective_date = effective_date
         if revision is not _UNSET:
-            self._caller_revision = revision
+            self._revision = revision
+            if not _temporary:
+                self._caller_revision = self._revision
         if probe_status:
             self._snapshot = self._probe_status()
         else:
@@ -726,12 +834,13 @@ class DirectEvidenceReader:
                 revision=RevisionSnapshot(
                     vault_counts=old.revision.vault_counts,
                     repo_heads=old.revision.repo_heads,
-                    caller_revision=self._caller_revision,
+                    caller_revision=self._revision,
                 ),
             )
         return old.diff_reasons(self._snapshot)
 
     def read_ref(self, ref: EvidenceRef) -> ReadOutcome:
+        self._require_verified()
         scope_err = _check_scope(ref, self._snapshot)
         if scope_err is not None:
             return ReadOutcome(visible=False, from_cache=False, body=None, reason="unavailable")
@@ -742,7 +851,8 @@ class DirectEvidenceReader:
         err = _validate_read_body(ref, body, self._snapshot)
         if err is not None:
             return ReadOutcome(visible=False, from_cache=False, body=None, reason=err)
-        return ReadOutcome(visible=True, from_cache=False, body=copy.deepcopy(body))
+        sanitized = _sanitize_body_for_scope(ref, body, self._snapshot)
+        return ReadOutcome(visible=True, from_cache=False, body=sanitized)
 
 
 class RequestBatchReader:
@@ -758,9 +868,9 @@ class RequestBatchReader:
       - `"snapshot"`: captures `status` once on start and whenever
         `refresh_snapshot()`, `update_context(..., probe_status=True)`, or
         `invalidate()` is called. Lowest call count for a single request.
-      - `"status"`: probes `status(verbosity="detailed")` before each decision
-        check (or `begin_check()`), automatically detecting external mid-batch
-        `note_append` corrections, repo head updates, or identity/team changes.
+      - `"status"`: brackets each `evaluate_decision` check with live `status`
+        verification so writes or identity changes occurring before or during a
+        decision invalidate the cache and trigger a clean retry.
     """
 
     def __init__(
@@ -782,11 +892,11 @@ class RequestBatchReader:
             _parse_iso_day(effective_date)
 
         self._client = client
-        self._default_scope = scope if scope is not None else ScopeSpec()
-        self._scope = self._default_scope
+        self._caller_scope = scope if scope is not None else ScopeSpec()
+        self._scope = self._caller_scope
         self._effective_date = effective_date
-        self._default_revision = revision
         self._caller_revision = revision
+        self._revision = revision
         self._verify_revision = verify_revision
         self._expected_chain = (
             tuple(expected_chain) if expected_chain is not None else None
@@ -796,6 +906,7 @@ class RequestBatchReader:
         self._cache: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
         self._note_checksums: Dict[Tuple[str, str], str] = {}
         self._closed = False
+        self._verified = False
         self._dirty = False
         self._dirty_reasons: Tuple[str, ...] = ()
         self.stats = BatchStats()
@@ -811,45 +922,60 @@ class RequestBatchReader:
         """Drop all request-local cached reads and mark this reader closed."""
         self._cache.clear()
         self._note_checksums.clear()
+        self._verified = False
         self._closed = True
 
     def _require_open(self) -> None:
         if self._closed:
             raise RuntimeError("RequestBatchReader is closed")
 
+    def _require_usable(self) -> None:
+        self._require_open()
+        if not self._verified:
+            raise PermissionError(
+                "RequestBatchReader snapshot verification failed; call refresh_snapshot() to reauthenticate"
+            )
+
     def _probe_status(self) -> SnapshotContext:
+        # Fail closed before probing: any probe failure or identity mismatch
+        # clears cached entries and blocks reads until a later probe succeeds.
+        self._verified = False
+        self._cache.clear()
+        self._note_checksums.clear()
         self.stats.status_probes += 1
         status_body = _fetch_status(self._client)
-        identity = IdentitySnapshot.from_status(status_body)
+        identity = IdentitySnapshot.from_status(
+            status_body, session_token=_client_session_token(self._client)
+        )
         if self._expected_chain is not None and identity.chain != self._expected_chain:
-            self._cache.clear()
-            self._note_checksums.clear()
             raise PermissionError(
                 f"identity mismatch: expected {list(self._expected_chain)}, "
                 f"got {list(identity.chain)}"
             )
         revision = RevisionSnapshot.from_status(
-            status_body, caller_revision=self._caller_revision
+            status_body, caller_revision=self._revision
         )
-        return SnapshotContext(
+        snap = SnapshotContext(
             identity=identity,
             scope=self._scope,
             effective_date=self._effective_date,
             revision=revision,
         )
+        self._verified = True
+        return snap
 
     @property
     def snapshot(self) -> SnapshotContext:
-        self._require_open()
+        self._require_usable()
         return self._snapshot
 
     @property
-    def default_scope(self) -> ScopeSpec:
-        return self._default_scope
+    def caller_scope(self) -> ScopeSpec:
+        return self._caller_scope
 
     @property
-    def default_revision(self) -> Optional[str]:
-        return self._default_revision
+    def caller_revision(self) -> Optional[str]:
+        return self._caller_revision
 
     @property
     def verify_revision(self) -> str:
@@ -875,24 +1001,62 @@ class RequestBatchReader:
         effective_date: Any = _UNSET,
         revision: Any = _UNSET,
         probe_status: bool = False,
+        _temporary: bool = False,
     ) -> Tuple[str, ...]:
         """Update request context; invalidates cache if any snapshot axis changed."""
         self._require_open()
+        if not probe_status and not self._dirty:
+            self._require_usable()
         old = self._snapshot
         was_dirty_reasons = self._dirty_reasons if self._dirty else ()
         if scope is not _UNSET:
             self._scope = scope if scope is not None else ScopeSpec()
+            if not _temporary:
+                self._caller_scope = self._scope
         if effective_date is not _UNSET:
             if effective_date is not None:
                 _parse_iso_day(effective_date)
             self._effective_date = effective_date
         if revision is not _UNSET:
-            self._caller_revision = revision
+            self._revision = revision
+            if not _temporary:
+                self._caller_revision = self._revision
 
-        if probe_status or self._dirty:
-            new_snapshot = self._probe_status()
+        # Detect session/transport reconnect even if caller didn't pass probe_status=True.
+        current_token = _client_session_token(self._client)
+        token_changed = (
+            current_token is not None
+            and old.identity.session_token is not None
+            and current_token != old.identity.session_token
+        )
+
+        if probe_status or self._dirty or not self._verified or token_changed:
+            saved_cache = self._cache
+            saved_checksums = self._note_checksums
+            # Temporarily preserve cache while probing only if we can prove
+            # snapshot compatibility after `_probe_status` succeeds.
+            self._cache = {}
+            self._note_checksums = {}
+            try:
+                new_snapshot = self._probe_status()
+            except BaseException:
+                # Failed verification leaves cache empty and reader unverified.
+                saved_cache.clear()
+                saved_checksums.clear()
+                self._dirty = True
+                raise
             self._dirty = False
             self._dirty_reasons = ()
+            reasons = old.diff_reasons(new_snapshot)
+            if reasons:
+                saved_cache.clear()
+                saved_checksums.clear()
+                unrecorded = tuple(r for r in reasons if r not in was_dirty_reasons)
+                if unrecorded:
+                    self.stats.record_invalidation(unrecorded)
+            else:
+                self._cache = saved_cache
+                self._note_checksums = saved_checksums
         else:
             new_snapshot = SnapshotContext(
                 identity=old.identity,
@@ -901,17 +1065,17 @@ class RequestBatchReader:
                 revision=RevisionSnapshot(
                     vault_counts=old.revision.vault_counts,
                     repo_heads=old.revision.repo_heads,
-                    caller_revision=self._caller_revision,
+                    caller_revision=self._revision,
                 ),
             )
+            reasons = old.diff_reasons(new_snapshot)
+            if reasons:
+                self._cache.clear()
+                self._note_checksums.clear()
+                unrecorded = tuple(r for r in reasons if r not in was_dirty_reasons)
+                if unrecorded:
+                    self.stats.record_invalidation(unrecorded)
 
-        reasons = old.diff_reasons(new_snapshot)
-        if reasons:
-            self._cache.clear()
-            self._note_checksums.clear()
-            unrecorded = tuple(r for r in reasons if r not in was_dirty_reasons)
-            if unrecorded:
-                self.stats.record_invalidation(unrecorded)
         self._snapshot = new_snapshot
         return reasons
 
@@ -925,19 +1089,31 @@ class RequestBatchReader:
         scope: Any = _UNSET,
         effective_date: Any = _UNSET,
         revision: Any = _UNSET,
+        probe_status: Optional[bool] = None,
+        _temporary: bool = False,
     ) -> Tuple[str, ...]:
-        """Prepare snapshot for one decision check, probing status in `status` mode."""
+        """Prepare snapshot for one decision check."""
+        should_probe = (
+            (self._verify_revision == "status") if probe_status is None else probe_status
+        )
         return self.update_context(
             scope=scope,
             effective_date=effective_date,
             revision=revision,
-            probe_status=(self._verify_revision == "status"),
+            probe_status=should_probe,
+            _temporary=_temporary,
         )
 
     def note_append(self, **args: Any) -> Tuple[bool, Dict[str, Any]]:
         """Perform a write through the bound session and invalidate cached reads."""
-        self._require_open()
-        ok, body, _ = self._client.call("note_append", args)
+        self._require_usable()
+        try:
+            ok, body, _ = self._client.call("note_append", args)
+        except BaseException:
+            # Transport/timeout failure leaves write completion indeterminate:
+            # invalidate conservatively before propagating the exception.
+            self.invalidate(reason="revision")
+            raise
         error_code = None if ok else (body.get("error") or {}).get("code")
         if ok or error_code == "internal":
             self.invalidate(reason="revision")
@@ -950,9 +1126,15 @@ class RequestBatchReader:
         probe_status: bool = False,
     ) -> ReadOutcome:
         """Read one reference, reusing only identical visible entries in this snapshot."""
-        self._require_open()
+        self._require_usable()
         self.stats.requests += 1
-        if probe_status or self._dirty:
+        current_token = _client_session_token(self._client)
+        token_changed = (
+            current_token is not None
+            and self._snapshot.identity.session_token is not None
+            and current_token != self._snapshot.identity.session_token
+        )
+        if probe_status or self._dirty or token_changed:
             self.refresh_snapshot()
 
         scope_err = _check_scope(ref, self._snapshot)
@@ -991,6 +1173,7 @@ class RequestBatchReader:
                 self.stats.record_invalidation(("revision",))
                 self._snapshot = self._probe_status()
                 self._dirty = False
+                self._dirty_reasons = ()
                 recheck_err = _validate_read_body(ref, body, self._snapshot)
                 if recheck_err is not None:
                     self.stats.uncacheable_reads += 1
@@ -999,8 +1182,9 @@ class RequestBatchReader:
                     )
             self._note_checksums[note_id] = checksum
 
-        self._cache[key] = copy.deepcopy(body)
-        return ReadOutcome(visible=True, from_cache=False, body=copy.deepcopy(body))
+        sanitized = _sanitize_body_for_scope(ref, body, self._snapshot)
+        self._cache[key] = copy.deepcopy(sanitized)
+        return ReadOutcome(visible=True, from_cache=False, body=sanitized)
 
 
 @dataclass(frozen=True)
@@ -1084,6 +1268,28 @@ def _sort_dicts(items: Iterable[Dict[str, Any]]) -> Tuple[Dict[str, Any], ...]:
     return tuple(unique[key] for key in sorted(unique))
 
 
+def _note_target_aliases(body: Dict[str, Any]) -> frozenset[str]:
+    """Return canonical lowercase aliases (title, path, stem) for a note."""
+    aliases = set()
+    note_path = body.get("loc", {}).get("note", "")
+    if isinstance(note_path, str) and note_path:
+        aliases.add(note_path.lower())
+        if note_path.endswith(".md"):
+            aliases.add(note_path[:-3].lower())
+        aliases.add(Path(note_path).stem.lower())
+    text = body.get("text", "")
+    if isinstance(text, str) and text.startswith("---\n"):
+        end_fm = text.find("\n---", 4)
+        if end_fm != -1:
+            fm = text[4:end_fm]
+            match = _FRONTMATTER_TITLE_RE.search(fm)
+            if match:
+                title = match.group(1).strip().strip('"').strip("'")
+                if title:
+                    aliases.add(title.lower())
+    return frozenset(aliases)
+
+
 def _evaluate_observation(
     body: Dict[str, Any],
     obs: Dict[str, Any],
@@ -1093,6 +1299,11 @@ def _evaluate_observation(
     effective_vaults: Optional[frozenset[str]] = None,
 ) -> Tuple[List[str], List[Dict[str, Any]], List[Dict[str, Any]], int, bool]:
     """Evaluate one visible observation line at `effective_day`.
+
+    Evaluates temporal validity, server-resolved `superseded_by` pointers
+    (filtered to `effective_vaults`), and same-note `[contradiction]` lines
+    targeting this note and `line_id`. Cross-note `[contradiction]` discovery
+    requires `links(kind=["relation"])` and is outside `read`-only batching.
 
     Returns:
       (negative_reasons, superseded_citations, unresolved_refs, provenance_rank, has_drift)
@@ -1156,77 +1367,98 @@ def _evaluate_observation(
             for sup in sup_list:
                 superseded_cites.append(_citation_of_loc(sup))
     else:
-        if sup_list:
-            negative_reasons.append(f"{role_prefix}_superseded")
-            for sup in sup_list:
-                superseded_cites.append(_citation_of_loc(sup))
-        else:
-            unresolved_refs.append(
-                {
-                    "vault": loc["vault"],
-                    "note": loc["note"],
-                    "line_id": line_id,
-                    "missing_validity": True,
-                }
-            )
+        # Undated observations lack temporal applicability and are always
+        # classified as missing_data rather than an affirmative negative.
+        for sup in sup_list:
+            superseded_cites.append(_citation_of_loc(sup))
+        unresolved_refs.append(
+            {
+                "vault": loc["vault"],
+                "note": loc["note"],
+                "line_id": line_id,
+                "missing_validity": True,
+            }
+        )
 
     # Check if this observation itself is a contradiction or contradicted by an
-    # active contradiction observation in the same note.
+    # active, dated, same-note contradiction observation targeting this note.
     if obs.get("category") == "contradiction":
         negative_reasons.append(f"{role_prefix}_contradiction")
 
+    note_aliases = _note_target_aliases(body)
     for other in body.get("lines", []):
         if other.get("category") != "contradiction":
             continue
         other_valid = other.get("valid")
-        if isinstance(other_valid, dict) and "from" in other_valid:
-            other_start = _parse_note_date(other_valid["from"])
-            other_end = (
-                _parse_note_date(other_valid["to"]) if "to" in other_valid else None
-            )
-            if effective_day < other_start or (
-                other_end is not None and effective_day >= other_end
-            ):
-                continue
-            if other.get("superseded_by") and other_end is None:
-                continue
-        elif other.get("superseded_by"):
+        if not (isinstance(other_valid, dict) and "from" in other_valid):
+            # Undated contradictions do not establish an active negative ruling.
             continue
+        other_start = _parse_note_date(other_valid["from"])
+        other_end = (
+            _parse_note_date(other_valid["to"]) if "to" in other_valid else None
+        )
+        if other_end is not None and other_end < other_start:
+            continue
+        if effective_day < other_start or (
+            other_end is not None and effective_day >= other_end
+        ):
+            continue
+        other_sup = [
+            s
+            for s in (other.get("superseded_by") or [])
+            if effective_vaults is None or s.get("vault") in effective_vaults
+        ]
+        if other_sup and other_end is None:
+            continue
+
+        matched_pointer = False
         for ptr in other.get("pointers", []):
+            target = ptr.get("target")
+            target_matches = (
+                isinstance(target, str) and target.lower() in note_aliases
+            )
             if (
                 ptr.get("type") == "contradicts"
                 and ptr.get("resolved") is True
                 and ptr.get("line_id") == line_id
+                and target_matches
             ):
-                negative_reasons.append(f"{role_prefix}_contradicted")
-                superseded_cites.append(_citation_of_loc(other["loc"]))
+                matched_pointer = True
+                break
+        if not matched_pointer:
+            continue
+
+        # Validate the contradicting evidence's own sources, anchors, and provenance.
+        other_loc = other["loc"]
+        other_unresolved = [
+            {
+                "vault": other_loc["vault"],
+                "note": other_loc["note"],
+                "line_id": other_loc["line_id"],
+                "unresolved_source": src.get("target"),
+            }
+            for src in other.get("sources", [])
+            if src.get("resolved") is not True
+        ]
+        if other_unresolved:
+            unresolved_refs.extend(other_unresolved)
+        other_drift = any(
+            anchor.get("drift") != "none" for anchor in other.get("anchors", [])
+        )
+        has_drift = has_drift or other_drift
+        other_rank = _PROVENANCE_RANK.get(other.get("provenance"), 0)
+        prov_rank = min(prov_rank, other_rank)
+        negative_reasons.append(f"{role_prefix}_contradicted")
+        superseded_cites.append(_citation_of_loc(other_loc))
 
     return negative_reasons, superseded_cites, unresolved_refs, prov_rank, has_drift
 
 
-def evaluate_decision(
+def _evaluate_once(
     reader: RequestBatchReader | DirectEvidenceReader,
     spec: DecisionCheckSpec,
+    effective_day: date,
 ) -> DecisionOutcome:
-    """Evaluate one DecisionCheckSpec using either RequestBatchReader or DirectEvidenceReader."""
-    effective_day = _parse_iso_day(spec.effective_date)
-    target_scope = spec.scope if spec.scope is not None else reader.default_scope
-    target_revision = (
-        spec.revision if spec.revision is not None else reader.default_revision
-    )
-    if isinstance(reader, RequestBatchReader):
-        reader.begin_check(
-            scope=target_scope,
-            effective_date=spec.effective_date,
-            revision=target_revision,
-        )
-    else:
-        reader.update_context(
-            scope=target_scope,
-            effective_date=spec.effective_date,
-            revision=target_revision,
-        )
-
     citations: List[Dict[str, Any]] = []
     superseded_cites: List[Dict[str, Any]] = []
     missing_refs: List[Dict[str, Any]] = []
@@ -1305,6 +1537,8 @@ def evaluate_decision(
     elif sorted_reasons:
         outcome = "negative"
         effective_rank = 0 if min_prov_rank is None else min_prov_rank
+        if any_drift and effective_rank > 2:
+            effective_rank = 2
         confidence = _CONFIDENCE_BY_RANK[effective_rank]
         reasons = sorted_reasons
     else:
@@ -1324,6 +1558,63 @@ def evaluate_decision(
         superseded_by=sorted_superseded,
         missing_refs=sorted_missing,
     )
+
+
+def evaluate_decision(
+    reader: RequestBatchReader | DirectEvidenceReader,
+    spec: DecisionCheckSpec,
+    *,
+    max_status_retries: int = 2,
+) -> DecisionOutcome:
+    """Evaluate one DecisionCheckSpec using RequestBatchReader or DirectEvidenceReader.
+
+    In `verify_revision="status"` mode, brackets the decision's reads with live
+    `status` verification: if the snapshot's revision or identity changes before
+    or during the decision check, the cache is invalidated and the decision is
+    re-evaluated cleanly against the new snapshot (up to `max_status_retries`).
+    """
+    effective_day = _parse_iso_day(spec.effective_date)
+    target_scope = spec.scope if spec.scope is not None else reader.caller_scope
+    target_revision = (
+        spec.revision if spec.revision is not None else reader.caller_revision
+    )
+
+    if isinstance(reader, RequestBatchReader):
+        if reader.verify_revision == "status":
+            reader.begin_check(
+                scope=target_scope,
+                effective_date=spec.effective_date,
+                revision=target_revision,
+                probe_status=False,
+                _temporary=True,
+            )
+            for attempt in range(max_status_retries + 1):
+                before_snapshot = reader.snapshot
+                outcome = _evaluate_once(reader, spec, effective_day)
+                after_reasons = reader.refresh_snapshot()
+                if not after_reasons and reader.snapshot == before_snapshot:
+                    return outcome
+                if attempt == max_status_retries:
+                    raise RuntimeError(
+                        f"snapshot changed during decision check {spec.decision_id}: "
+                        f"{after_reasons or ('revision',)}"
+                    )
+        reader.begin_check(
+            scope=target_scope,
+            effective_date=spec.effective_date,
+            revision=target_revision,
+            probe_status=False,
+            _temporary=True,
+        )
+        return _evaluate_once(reader, spec, effective_day)
+
+    reader.update_context(
+        scope=target_scope,
+        effective_date=spec.effective_date,
+        revision=target_revision,
+        _temporary=True,
+    )
+    return _evaluate_once(reader, spec, effective_day)
 
 
 def evaluate_batch(

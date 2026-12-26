@@ -68,13 +68,20 @@ Reuse is strictly bounded to one `SnapshotContext` on a single `RequestBatchRead
 
 | Axis | Source | What triggers invalidation |
 |---|---|---|
-| `identity` | Live MCP `status` (`server.chain`, `server.vaults`, `server.write_vaults`, `server.identity_trust`) | Caller chain, readable/writable vault reach, or identity trust changes; `expected_chain` mismatch raises `PermissionError` |
+| `identity` | Live MCP `status` (`server.chain`, `server.vaults`, `server.write_vaults`, `server.identity_trust`) + transport `session_token` | Caller chain, readable/writable vault reach, identity trust, or bound session token changes; `expected_chain` mismatch or failed `status` verification clears cache and blocks reads until `refresh_snapshot()` reauthenticates |
 | `scope` | Caller `ScopeSpec` (`vaults`, `kinds`, `repos`) | Narrowing or widening allowed vaults, kinds, or repositories (never widens beyond `identity.readable_vaults`) |
 | `effective_date` | Caller ISO `YYYY-MM-DD` date | Changing the temporal evaluation / `as_of` date |
-| `revision` | Live MCP `status` (`vault` counts + `repos[].indexed`), optional caller `revision` token, local `note_append`, and per-note `loc.checksum` | External `note_append` (detected on `status` probe), repo head change, caller `revision` update, local write, or observed checksum drift on the same `(vault, note)` |
+| `revision` | Live MCP `status` (`vault` counts + `repos[].indexed`), optional caller `revision` token, local `note_append`, and per-note `loc.checksum` | External `note_append` (detected on `status` probe), repo head change, caller `revision` update, local write (including indeterminate write exceptions), or observed checksum drift on the same `(vault, note)` |
 
-Any change on any axis clears the request-local cache immediately (`cached_count == 0`).
-Returned dicts are deep-copied so caller mutations cannot corrupt cached entries.
+Calling `update_context()`, `refresh_snapshot()`, or `invalidate()` clears all cached
+entries immediately (`cached_count == 0`) whenever an axis changes. External changes are
+detected when observed via a `status` probe or a live read: if checksum drift is detected
+during a live `read_ref()`, all prior entries are cleared, `status` is re-probed, and only
+the newly validated response is stored (`cached_count == 1`). In `verify_revision="status"`
+mode, `evaluate_decision()` brackets each decision's reads with a post-check `status`
+verification and retries cleanly if the revision or identity changed mid-decision. Returned
+dicts are deep-copied and sanitized to strip nested out-of-scope locations before caching
+and returning.
 
 ### Access boundaries and `missing_data` vs `negative`
 
@@ -99,11 +106,15 @@ Returned dicts are deep-copied so caller mutations cannot corrupt cached entries
 
 ## Verification and measured results
 
-Measured with the portable Rust rewrite (`exograph 0.2.0`, built from commit `248b74f23`
-with `cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph`) on isolated
-synthetic `harbor-ops` roots where each decision cites 4 shared evidence references (2 shared
-policy notes + 2 shared source logs, with mixed provenance, a contradicted rule, a missing
-source, and a `team/alpha`-restricted policy note).
+Measured with the portable Rust rewrite (`exograph 0.2.0`, built from `origin/main` commit
+`248b74f23` with `cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph`;
+identical call and payload byte counts verified on both debug and release builds) on
+isolated synthetic `harbor-ops` roots. Each decision cites 4 evidence references drawn from
+a small shared pool: by default 2 shared policy notes and 2 shared source logs, with mixed
+workloads (`N >= 10`) substituting a missing source log on slot 8 (`D-008`, etc.) and a
+`team/alpha`-restricted policy note on slot 9 (`D-009`, etc., yielding 3 policy notes and
+1 source log), plus mixed provenance (`#stated`, `#inferred`, `#hunch`) and a contradicted
+rule on slot 5 (`D-005`, etc.).
 
 ### 1. Fan-in workload (`1`, `10`, `100` decisions)
 
@@ -126,8 +137,8 @@ to `org/policies/shared-pool-policy.md` between decision 10 and decision 11 whil
 separate and `status`-verified batch sessions remain open on the same root:
 
 - **Separate reads**: 101 calls, 220,169 payload bytes.
-- **Batch (`status`-verified)**: 49 calls (`-51.49%`), 56,851 payload bytes (`-74.18%`),
-  1 `revision` invalidation triggered on decision 11.
+- **Batch (`status`-verified)**: 51 calls (`-49.50%`), 58,677 payload bytes (`-73.35%`),
+  1 `revision` invalidation triggered on decision 11 (including its automatic retry check).
 - **Semantic equivalence**: exact match on all 20 decisions (`D-001`..`D-010`: `supported/high`;
   `D-011`..`D-020`: `negative/high` with `evidence_superseded` and the new superseding
   `line_id`).
@@ -177,7 +188,14 @@ All verified live against the portable binary:
 5. **Uncached misses and partial reads.** Missing, inaccessible (`not_found`), `truncated`,
    and `cut` responses are deliberately never cached, so workloads dominated by missing or
    inaccessible references will not deduplicate those calls.
-6. **Transport and billing scope.** Measurements cover local portable MCP stdio sessions on
+6. **Canonical note paths and same-note contradictions.** `EvidenceRef(kind="note")`
+   intentionally accepts canonical vault-relative `.md` paths rather than free-form note
+   titles so cache keys stay unambiguous across vaults. `evaluate_decision()` inspects
+   server-resolved `superseded_by` (which includes cross-note `[supersedes]`) and same-note
+   `[contradiction]` lines targeting the note and `line_id`; discovering cross-note
+   `[contradiction]` lines would require an additional `links(kind=["relation"])` query per
+   note and is outside `read`-only batching.
+7. **Transport and billing scope.** Measurements cover local portable MCP stdio sessions on
    synthetic public fixtures (JSON-RPC tool call counts and UTF-8 argument/response payload
    bytes). Network latency, hosted HTTP/TLS overhead, and LLM token billing are not
    measured here.

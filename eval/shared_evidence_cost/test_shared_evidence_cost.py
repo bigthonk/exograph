@@ -119,6 +119,10 @@ class FakeMcpClient:
         self.anchors: Dict[str, Dict[str, Any]] = {}
         self.calls: List[Tuple[str, Dict[str, Any]]] = []
         self.next_append_error: Optional[str] = None
+        self.next_append_exception: Optional[BaseException] = None
+        self.next_status_error: bool = False
+        self.session_token: str = f"fake-session-{id(self)}"
+        self.on_read_hook: Optional[Any] = None
 
     def put_note(
         self,
@@ -151,6 +155,9 @@ class FakeMcpClient:
     def call(self, tool: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], float]:
         self.calls.append((tool, copy.deepcopy(args)))
         if tool == "status":
+            if self.next_status_error:
+                self.next_status_error = False
+                return False, {"error": {"code": "internal", "message": "status unavailable"}}, 0.001
             return (
                 True,
                 {
@@ -178,6 +185,10 @@ class FakeMcpClient:
                 0.001,
             )
         if tool == "note_append":
+            if self.next_append_exception is not None:
+                exc = self.next_append_exception
+                self.next_append_exception = None
+                raise exc
             if self.next_append_error:
                 err = self.next_append_error
                 self.next_append_error = None
@@ -185,6 +196,8 @@ class FakeMcpClient:
             self.vault_lines += len(args.get("observations") or [])
             return True, {"written": [{"line_id": "fedcba987654"}]}, 0.001
         if tool == "read":
+            if self.on_read_hook is not None:
+                self.on_read_hook(args)
             if "anchor" in args:
                 body = self.anchors.get(args["anchor"])
                 if body is None:
@@ -609,11 +622,399 @@ class BatchReaderUnitTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             EvidenceRef(vault="org", note="a.md", line_id="short")
         with self.assertRaises(ValueError):
+            EvidenceRef(kind="code", repo="r", path="p", symbol="")
+        with self.assertRaises(ValueError):
+            EvidenceRef(kind="code", repo="r", path="p", ref="")
+        with self.assertRaises(ValueError):
+            EvidenceRef(kind="code", repo="r", path="p", as_of="")
+        with self.assertRaises(ValueError):
+            EvidenceRef(kind="anchor", anchor="code://")
+        with self.assertRaises(ValueError):
+            EvidenceRef(kind="anchor", anchor="code://repo/file with space")
+        with self.assertRaises(ValueError):
             ScopeSpec(kinds=("bogus",))
         with self.assertRaises(ValueError):
             RequestBatchReader(FakeMcpClient(), effective_date="2026-03")
         with self.assertRaises(ValueError):
             RequestBatchReader(FakeMcpClient(), verify_revision="bogus")
+
+    def test_failed_identity_or_status_verification_blocks_reads_until_reauth(self) -> None:
+        """B1: failed expected_chain or failed status probe clears cache and blocks reads."""
+        alice = FakeMcpClient(chain=("person:alice",), readable_vaults=("org", "person/alice", "team/alpha"))
+        bob = FakeMcpClient(chain=("person:bob",), readable_vaults=("org", "person/bob"))
+        alice.put_note("org", "sources/s.md", "org data\n")
+        alice.put_note("team/alpha", "policies/a.md", "alpha secret\n")
+        bob.put_note("org", "sources/s.md", "org data\n")
+        org_ref = EvidenceRef(vault="org", note="sources/s.md")
+        alpha_ref = EvidenceRef(vault="team/alpha", note="policies/a.md")
+
+        class _Proxy:
+            def __init__(self, target: Any) -> None:
+                self.target = target
+
+            @property
+            def session_token(self) -> str:
+                return self.target.session_token
+
+            def call(self, tool: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], float]:
+                return self.target.call(tool, args)
+
+        proxy = _Proxy(alice)
+        with RequestBatchReader(proxy, effective_date="2026-03-15", expected_chain=["person:alice"]) as reader:
+            self.assertTrue(reader.read_ref(alpha_ref).visible)
+            self.assertEqual(reader.cached_count, 1)
+
+            # Status failure clears cache and prohibits subsequent reads.
+            alice.next_status_error = True
+            with self.assertRaises(RuntimeError):
+                reader.refresh_snapshot()
+            self.assertEqual(reader.cached_count, 0)
+            with self.assertRaises(PermissionError):
+                reader.read_ref(alpha_ref)
+
+            # Recover with successful Alice reauthentication.
+            reader.refresh_snapshot()
+            self.assertTrue(reader.read_ref(org_ref).visible)
+
+            # Switch transport to Bob -> expected_chain mismatch raises and blocks reads.
+            proxy.target = bob
+            with self.assertRaises(PermissionError):
+                reader.refresh_snapshot()
+            self.assertEqual(reader.cached_count, 0)
+            with self.assertRaises(PermissionError):
+                reader.read_ref(org_ref)
+
+            # Switch back to Alice -> refresh_snapshot re-verifies and allows reads again.
+            proxy.target = alice
+            reader.refresh_snapshot()
+            self.assertTrue(reader.read_ref(org_ref).visible)
+
+    def test_explicit_scope_and_revision_updates_persist_across_evaluate_decision(self) -> None:
+        """B2: update_context(scope/revision) is not undone by spec.scope=None."""
+        client = FakeMcpClient()
+        d_text = "# D\n- [decision] ok\n"
+        d_cs = _sha256(d_text)
+        client.put_note(
+            "org",
+            "decisions/d1.md",
+            d_text,
+            lines=[_obs("org", "decisions/d1.md", d_cs, 2, "111111111111", valid={"from": "2026-01-01"})],
+        )
+        a_text = "# A\n- [rule] alpha\n"
+        a_cs = _sha256(a_text)
+        client.put_note(
+            "team/alpha",
+            "policies/a.md",
+            a_text,
+            lines=[_obs("team/alpha", "policies/a.md", a_cs, 2, "222222222222", valid={"from": "2026-01-01"})],
+        )
+        spec = DecisionCheckSpec(
+            decision_id="D-009",
+            decision_ref=EvidenceRef(vault="org", note="decisions/d1.md", line_id="111111111111"),
+            evidence_refs=(EvidenceRef(vault="team/alpha", note="policies/a.md", line_id="222222222222"),),
+            effective_date="2026-03-15",
+            scope=None,
+            revision=None,
+        )
+        with RequestBatchReader(client, effective_date="2026-03-15", revision="r1") as reader:
+            reader.update_context(scope=ScopeSpec(vaults=("org",)), revision="r2")
+            out = evaluate_decision(reader, spec)
+            self.assertEqual(out.outcome, "missing_data")
+            self.assertEqual(reader.snapshot.scope, ScopeSpec(vaults=("org",)))
+            self.assertEqual(reader.snapshot.revision.caller_revision, "r2")
+
+    def test_out_of_scope_nested_metadata_stripped_from_direct_read_and_cache(self) -> None:
+        """B3: direct read_ref strips out-of-scope superseded/superseded_by before return & cache."""
+        client = FakeMcpClient()
+        text = "# Policy\n- [decision] rule\n"
+        cs = _sha256(text)
+        out_of_scope_loc = {
+            "vault": "team/alpha",
+            "note": "policies/secret-override.md",
+            "checksum": "sha256:" + "d" * 64,
+            "line_id": "999999999999",
+        }
+        client.put_note(
+            "org",
+            "policies/p.md",
+            text,
+            lines=[
+                _obs(
+                    "org",
+                    "policies/p.md",
+                    cs,
+                    2,
+                    "111111111111",
+                    valid={"from": "2026-01-01"},
+                    superseded_by=[out_of_scope_loc],
+                )
+            ],
+            superseded=[{"line": 2, "by": [out_of_scope_loc]}],
+        )
+        ref = EvidenceRef(vault="org", note="policies/p.md")
+        with RequestBatchReader(client, scope=ScopeSpec(vaults=("org",)), effective_date="2026-03-15") as reader:
+            first = reader.read_ref(ref)
+            second = reader.read_ref(ref)
+            self.assertTrue(first.visible and not first.from_cache)
+            self.assertTrue(second.visible and second.from_cache)
+            self.assertNotIn("team/alpha", json.dumps(first.body))
+            self.assertNotIn("team/alpha", json.dumps(second.body))
+            self.assertNotIn("superseded", first.body or {})
+            self.assertNotIn("superseded_by", (first.body or {})["lines"][0])
+
+    def test_status_mode_retries_on_mid_decision_write(self) -> None:
+        """B4: a write landing mid-decision after pre-check invalidates and retries cleanly."""
+        client = FakeMcpClient()
+        d1_text = "# D1\n- [decision] d1\n"
+        d1_cs = _sha256(d1_text)
+        d2_text = "# D2\n- [decision] d2\n"
+        d2_cs = _sha256(d2_text)
+        p_v1 = "# Pool\n- [decision] 8 pairs\n"
+        p_v1_cs = _sha256(p_v1)
+        p_v2 = "# Pool\n- [decision] 8 pairs\n- [supersedes] 16 pairs\n"
+        p_v2_cs = _sha256(p_v2)
+
+        client.put_note("org", "decisions/d1.md", d1_text, lines=[_obs("org", "decisions/d1.md", d1_cs, 2, "111111111111", valid={"from": "2026-01-01"})])
+        client.put_note("org", "decisions/d2.md", d2_text, lines=[_obs("org", "decisions/d2.md", d2_cs, 2, "222222222222", valid={"from": "2026-01-01"})])
+        client.put_note("org", "policies/pool.md", p_v1, lines=[_obs("org", "policies/pool.md", p_v1_cs, 2, "aaaaaaaaaaaa", valid={"from": "2026-01-01"})])
+
+        pool_ref = EvidenceRef(vault="org", note="policies/pool.md", line_id="aaaaaaaaaaaa")
+        spec1 = DecisionCheckSpec("D-1", EvidenceRef(vault="org", note="decisions/d1.md", line_id="111111111111"), (pool_ref,), "2026-03-15")
+        spec2 = DecisionCheckSpec("D-2", EvidenceRef(vault="org", note="decisions/d2.md", line_id="222222222222"), (pool_ref,), "2026-03-15")
+
+        injected = {"done": False}
+
+        def inject_mid_decision_write(args: Dict[str, Any]) -> None:
+            if not injected["done"] and args.get("note") == "decisions/d2.md":
+                injected["done"] = True
+                client.vault_lines += 1
+                client.put_note(
+                    "org",
+                    "policies/pool.md",
+                    p_v2,
+                    lines=[
+                        _obs(
+                            "org",
+                            "policies/pool.md",
+                            p_v2_cs,
+                            2,
+                            "aaaaaaaaaaaa",
+                            valid={"from": "2026-01-01", "to": "2026-03-10"},
+                            superseded_by=[
+                                {
+                                    "vault": "org",
+                                    "note": "policies/pool.md",
+                                    "checksum": p_v2_cs,
+                                    "line_id": "bbbbbbbbbbbb",
+                                }
+                            ],
+                        )
+                    ],
+                )
+
+        with RequestBatchReader(client, effective_date="2026-03-15", verify_revision="status") as reader:
+            out1 = evaluate_decision(reader, spec1)
+            self.assertEqual(out1.outcome, "supported")
+            client.on_read_hook = inject_mid_decision_write
+            out2 = evaluate_decision(reader, spec2)
+            client.on_read_hook = None
+            self.assertEqual(out2.outcome, "negative")
+            self.assertIn("evidence_superseded", out2.reasons)
+            self.assertEqual(reader.stats.invalidations_by_reason["revision"], 1)
+
+    def test_reconnect_with_identical_fingerprints_invalidates_via_session_token(self) -> None:
+        """S1: reconnecting to a second Alice session with identical counts invalidates cache."""
+        root1 = FakeMcpClient()
+        root2 = FakeMcpClient()
+        root1.put_note("org", "policies/p.md", "root-1-policy\n")
+        root2.put_note("org", "policies/p.md", "root-2-policy\n")
+
+        class _Proxy:
+            def __init__(self, target: Any) -> None:
+                self.target = target
+
+            @property
+            def session_token(self) -> str:
+                return self.target.session_token
+
+            def call(self, tool: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], float]:
+                return self.target.call(tool, args)
+
+        proxy = _Proxy(root1)
+        ref = EvidenceRef(vault="org", note="policies/p.md")
+        with RequestBatchReader(proxy, effective_date="2026-03-15") as reader:
+            r1 = reader.read_ref(ref)
+            self.assertEqual((r1.body or {})["text"], "root-1-policy\n")
+            proxy.target = root2
+            r2 = reader.read_ref(ref)
+            self.assertFalse(r2.from_cache)
+            self.assertEqual((r2.body or {})["text"], "root-2-policy\n")
+            self.assertGreaterEqual(reader.stats.invalidations_by_reason["identity"], 1)
+
+    def test_indeterminate_note_append_exception_invalidates_cache(self) -> None:
+        """S2: transport exception during note_append invalidates cache conservatively."""
+        client = FakeMcpClient()
+        client.put_note("org", "policies/p.md", "v1\n")
+        ref = EvidenceRef(vault="org", note="policies/p.md")
+        with RequestBatchReader(client, effective_date="2026-03-15") as reader:
+            self.assertTrue(reader.read_ref(ref).visible)
+            self.assertEqual(reader.cached_count, 1)
+            client.next_append_exception = ConnectionError("broken pipe")
+            with self.assertRaises(ConnectionError):
+                reader.note_append(vault="org", note="policies/p.md", observations=[{"text": "x"}])
+            self.assertEqual(reader.cached_count, 0)
+            self.assertFalse(reader.read_ref(ref).from_cache)
+
+    def test_undated_superseded_and_contradiction_provenance_and_target_matching(self) -> None:
+        """S3, S4, S5: undated superseded -> missing_data; contradiction validates provenance/sources/target."""
+        client = FakeMcpClient()
+        d_text = "---\ntitle: Decision D\n---\n# Decision D\n- [decision] ok\n"
+        d_cs = _sha256(d_text)
+        client.put_note(
+            "org",
+            "decisions/d.md",
+            d_text,
+            lines=[_obs("org", "decisions/d.md", d_cs, 5, "aaaaaaaaaaaa", valid={"from": "2026-01-01"})],
+        )
+
+        # S3: Undated observation with superseded_by -> missing_data (not negative).
+        s3_text = "---\ntitle: S3 Note\n---\n# S3\n"
+        s3_cs = _sha256(s3_text)
+        client.put_note(
+            "org",
+            "policies/s3.md",
+            s3_text,
+            lines=[
+                _obs(
+                    "org",
+                    "policies/s3.md",
+                    s3_cs,
+                    5,
+                    "111111111111",
+                    valid=None,
+                    superseded_by=[{"vault": "org", "note": "policies/s3.md", "checksum": s3_cs, "line_id": "222222222222"}],
+                )
+            ],
+        )
+
+        # S4a: #hunch contradiction -> negative / low (NOT high).
+        s4a_text = "---\ntitle: S4A Note\n---\n# S4A\n"
+        s4a_cs = _sha256(s4a_text)
+        client.put_note(
+            "org",
+            "policies/s4a.md",
+            s4a_text,
+            lines=[
+                _obs("org", "policies/s4a.md", s4a_cs, 5, "333333333333", provenance="stated", valid={"from": "2026-01-01"}),
+                _obs(
+                    "org",
+                    "policies/s4a.md",
+                    s4a_cs,
+                    6,
+                    "444444444444",
+                    category="contradiction",
+                    provenance="hunch",
+                    valid={"from": "2026-01-01"},
+                    pointers=[{"type": "contradicts", "target": "S4A Note", "line_id": "333333333333", "resolved": True}],
+                ),
+            ],
+        )
+
+        # S4b: Contradiction with unresolved source -> missing_data / none.
+        s4b_text = "---\ntitle: S4B Note\n---\n# S4B\n"
+        s4b_cs = _sha256(s4b_text)
+        client.put_note(
+            "org",
+            "policies/s4b.md",
+            s4b_text,
+            lines=[
+                _obs("org", "policies/s4b.md", s4b_cs, 5, "555555555555", provenance="stated", valid={"from": "2026-01-01"}),
+                _obs(
+                    "org",
+                    "policies/s4b.md",
+                    s4b_cs,
+                    6,
+                    "666666666666",
+                    category="contradiction",
+                    provenance="stated",
+                    valid={"from": "2026-01-01"},
+                    sources=[{"target": "Missing Evidence", "resolved": False}],
+                    pointers=[{"type": "contradicts", "target": "S4B Note", "line_id": "555555555555", "resolved": True}],
+                ),
+            ],
+        )
+
+        # S4c + S5: Undated contradiction AND contradiction targeting a different note with same line_id -> ignored.
+        s5_text = "---\ntitle: S5 Note\n---\n# S5\n"
+        s5_cs = _sha256(s5_text)
+        client.put_note(
+            "org",
+            "policies/s5.md",
+            s5_text,
+            lines=[
+                _obs("org", "policies/s5.md", s5_cs, 5, "777777777777", provenance="stated", valid={"from": "2026-01-01"}),
+                _obs(
+                    "org",
+                    "policies/s5.md",
+                    s5_cs,
+                    6,
+                    "888888888888",
+                    category="contradiction",
+                    provenance="stated",
+                    valid=None,  # undated
+                    pointers=[{"type": "contradicts", "target": "S5 Note", "line_id": "777777777777", "resolved": True}],
+                ),
+                _obs(
+                    "org",
+                    "policies/s5.md",
+                    s5_cs,
+                    7,
+                    "999999999999",
+                    category="contradiction",
+                    provenance="stated",
+                    valid={"from": "2026-01-01"},
+                    pointers=[{"type": "contradicts", "target": "Different Note", "line_id": "777777777777", "resolved": True}],
+                ),
+            ],
+        )
+
+        d_ref = EvidenceRef(vault="org", note="decisions/d.md", line_id="aaaaaaaaaaaa")
+        specs = [
+            DecisionCheckSpec("S3", d_ref, (EvidenceRef(vault="org", note="policies/s3.md", line_id="111111111111"),), "2026-03-15"),
+            DecisionCheckSpec("S4A", d_ref, (EvidenceRef(vault="org", note="policies/s4a.md", line_id="333333333333"),), "2026-03-15"),
+            DecisionCheckSpec("S4B", d_ref, (EvidenceRef(vault="org", note="policies/s4b.md", line_id="555555555555"),), "2026-03-15"),
+            DecisionCheckSpec("S5", d_ref, (EvidenceRef(vault="org", note="policies/s5.md", line_id="777777777777"),), "2026-03-15"),
+        ]
+        sep = evaluate_separate(client, specs, effective_date="2026-03-15")
+        bat, _ = evaluate_batch(client, specs, effective_date="2026-03-15")
+        self.assertEqual(compare_outcomes(sep, bat), [])
+        by_id = {o.decision_id: o for o in bat}
+        self.assertEqual((by_id["S3"].outcome, by_id["S3"].confidence), ("missing_data", "none"))
+        self.assertEqual((by_id["S4A"].outcome, by_id["S4A"].confidence), ("negative", "low"))
+        self.assertEqual((by_id["S4B"].outcome, by_id["S4B"].confidence), ("missing_data", "none"))
+        self.assertEqual((by_id["S5"].outcome, by_id["S5"].confidence), ("supported", "high"))
+
+    def test_cli_preserves_existing_out_file_on_failure(self) -> None:
+        """S9: run.py must not delete an existing --out file when verification fails."""
+        with tempfile.TemporaryDirectory(prefix="exo-shared-out-") as tmp:
+            out_path = Path(tmp) / "report.json"
+            out_path.write_text('{"previous": true}\n', encoding="utf-8")
+            done = subprocess.run(
+                [
+                    sys.executable,
+                    str(HERE / "run.py"),
+                    "--binary",
+                    str(Path(tmp) / "nonexistent-exograph"),
+                    "--out",
+                    str(out_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertNotEqual(done.returncode, 0)
+            self.assertTrue(out_path.is_file())
+            self.assertEqual(out_path.read_text(encoding="utf-8"), '{"previous": true}\n')
 
 
 class PortableMcpIntegrationTests(unittest.TestCase):
@@ -649,12 +1050,15 @@ class PortableMcpIntegrationTests(unittest.TestCase):
             scales[100]["batch_status_verified"]["calls_total"],
             scales[100]["separate"]["calls_total"],
         )
-        # Shared visible evidence reads stay bounded as N scales 10x (10 -> 100):
-        # cache misses grow only by unique decision notes (+90) plus uncached missing_data (+9),
-        # NOT by repeated shared visible reads (+360).
-        misses_10 = scales[10]["batch_snapshot"]["stats"]["cache_misses"]
-        misses_100 = scales[100]["batch_snapshot"]["stats"]["cache_misses"]
-        self.assertEqual(misses_100 - misses_10, 99)
+        # Shared visible evidence reads stay bounded as N scales 10x (10 -> 100)
+        # in BOTH snapshot and status-verified modes: cache misses grow only by
+        # unique decision notes (+90) plus uncached missing_data (+9), NOT by
+        # repeated shared visible reads (+360).
+        for mode in ("batch_snapshot", "batch_status_verified"):
+            misses_10 = scales[10][mode]["stats"]["cache_misses"]
+            misses_100 = scales[100][mode]["stats"]["cache_misses"]
+            self.assertEqual(misses_100 - misses_10, 99, msg=mode)
+            self.assertEqual(scales[100][mode]["stats"]["cache_hits"], 385, msg=mode)
 
         # Verify mid-batch correction and two distinct readers.
         self.assertTrue(report["mid_batch_correction"]["semantic_equivalence"])

@@ -50,6 +50,7 @@ from eval.shared_evidence_cost.batch_reader import (  # noqa: E402
 )
 from eval.shared_evidence_cost.fixture import (  # noqa: E402
     ALPHA_GATE_NOTE,
+    BuiltFixture,
     DEFAULT_EFFECTIVE_DATE,
     EXOGRAPH_TOML_ALICE_REVOKED,
     EXPIRED_EFFECTIVE_DATE,
@@ -59,6 +60,7 @@ from eval.shared_evidence_cost.fixture import (  # noqa: E402
     SHARED_POOL_NOTE,
     WRITER_ALPHA,
     build_fixture,
+    expected_fixture_outcomes,
     pool_correction_observation,
 )
 
@@ -117,6 +119,67 @@ def _assert_zero_defects(session: InstrumentedMcpSession) -> None:
     defects = status_body["vault"]["defects"]
     if defects != 0:
         raise CheckFailed(f"fixture has {defects} vault defects")
+
+
+def _assert_matches_oracle(
+    fx: BuiltFixture,
+    outcomes: Sequence[DecisionOutcome],
+    *,
+    can_read_alpha: bool,
+    label: str,
+) -> None:
+    """Verify every decision against the independent fixture oracle (not the evaluator)."""
+    oracle = expected_fixture_outcomes(fx, can_read_alpha=can_read_alpha)
+    if len(outcomes) != len(oracle):
+        raise CheckFailed(f"{label}: expected {len(oracle)} outcomes, got {len(outcomes)}")
+    for out in outcomes:
+        want = oracle[out.decision_id]
+        got_cites = sorted(
+            [(c["vault"], c["note"], c.get("line_id")) for c in out.citations],
+            key=lambda t: (t[0], t[1], t[2] or ""),
+        )
+        got_sup = sorted(
+            [(c["vault"], c["note"], c.get("line_id")) for c in out.superseded_by],
+            key=lambda t: (t[0], t[1], t[2] or ""),
+        )
+        got_missing = sorted(
+            [(m["vault"], m["note"], m.get("line_id")) for m in out.missing_refs],
+            key=lambda t: (t[0], t[1], t[2] or ""),
+        )
+        if (
+            out.outcome != want["outcome"]
+            or out.confidence != want["confidence"]
+            or out.reasons != want["reasons"]
+            or got_cites != want["citation_keys"]
+            or got_sup != want["superseded_keys"]
+            or got_missing != want["missing_keys"]
+        ):
+            raise CheckFailed(
+                f"{label} {out.decision_id} diverged from independent oracle: "
+                f"got={(out.outcome, out.confidence, out.reasons, got_cites, got_sup, got_missing)} "
+                f"want={want}"
+            )
+
+
+def _expected_visible_read_budget(size: int, *, can_read_alpha: bool = True) -> Tuple[int, int, int]:
+    """Return exact (expected_visible_misses, expected_uncached_misses, expected_hits)."""
+    total_requests = size * 5
+    if size < 10:
+        # 1..9 decisions with include_mixed_cases: all cite the same 4 visible org refs.
+        unique_visible = size + 4
+        uncached = 0
+    else:
+        missing_slots = sum(1 for i in range(1, size + 1) if i % 10 == 8)
+        alpha_slots = sum(1 for i in range(1, size + 1) if i % 10 == 9)
+        if can_read_alpha:
+            unique_visible = size + 5  # N unique decisions + 4 org + 1 team/alpha
+            uncached = missing_slots
+        else:
+            unique_visible = size + 4  # N unique decisions + 4 org
+            uncached = missing_slots + alpha_slots
+    expected_misses = unique_visible + uncached
+    expected_hits = total_requests - expected_misses
+    return unique_visible, uncached, expected_hits
 
 
 def run_fan_in_scale(
@@ -178,6 +241,29 @@ def run_fan_in_scale(
         if status_diff:
             raise CheckFailed(f"N={size} status-verified semantic mismatch: {status_diff[:3]}")
 
+        # Verify against independent fixture oracle (catches shared evaluator bugs).
+        _assert_matches_oracle(fx, sep_outcomes, can_read_alpha=True, label=f"N={size} separate")
+        _assert_matches_oracle(fx, snap_outcomes, can_read_alpha=True, label=f"N={size} snapshot")
+        _assert_matches_oracle(fx, status_outcomes, can_read_alpha=True, label=f"N={size} status")
+
+        # Assert exact O(U) visible-read bound in BOTH modes.
+        exp_visible, exp_uncached, exp_hits = _expected_visible_read_budget(size, can_read_alpha=True)
+        for mode_name, stats in (
+            ("snapshot", snap_stats),
+            ("status_verified", status_stats),
+        ):
+            if (
+                stats.cache_misses != exp_visible + exp_uncached
+                or stats.uncacheable_reads != exp_uncached
+                or stats.cache_hits != exp_hits
+            ):
+                raise CheckFailed(
+                    f"N={size} {mode_name} missed exact shared-read bound: "
+                    f"got misses={stats.cache_misses} uncacheable={stats.uncacheable_reads} "
+                    f"hits={stats.cache_hits}, expected misses={exp_visible + exp_uncached} "
+                    f"uncacheable={exp_uncached} hits={exp_hits}"
+                )
+
         if size >= 10:
             if not (snap_metrics.calls_total < sep_metrics.calls_total):
                 raise CheckFailed(
@@ -199,8 +285,6 @@ def run_fan_in_scale(
                     f"N={size} status-verified bytes did not decrease: "
                     f"batch={status_metrics.total_payload_bytes} separate={sep_metrics.total_payload_bytes}"
                 )
-            if snap_stats.cache_hits <= 0:
-                raise CheckFailed(f"N={size} expected positive cache_hits")
 
         sep_reads = sep_metrics.calls_by_tool.get("read", 0)
         snap_reads = snap_metrics.calls_by_tool.get("read", 0)
@@ -455,6 +539,8 @@ def run_two_distinct_readers(binary: Path, *, decision_count: int = 10) -> Dict[
             raise CheckFailed("Alice separate vs batch semantic mismatch")
         if compare_outcomes(b_sep, b_bat):
             raise CheckFailed("Bob separate vs batch semantic mismatch")
+        _assert_matches_oracle(fx, a_bat, can_read_alpha=True, label="two_readers Alice")
+        _assert_matches_oracle(fx, b_bat, can_read_alpha=False, label="two_readers Bob")
 
         # Decision 9 cites `team/alpha/policies/alpha-gate-controls.md`.
         # Decision 8 cites nonexistent `org/sources/missing-audit-log.md`.
@@ -549,6 +635,10 @@ class _SwitchableTransport:
 
     def __init__(self, target: Any) -> None:
         self.target = target
+
+    @property
+    def session_token(self) -> Optional[str]:
+        return getattr(self.target, "session_token", None)
 
     def call(self, tool: str, args: Dict[str, Any]) -> Tuple[bool, Dict[str, Any], float]:
         return self.target.call(tool, args)
@@ -780,9 +870,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--revision", default=None)
     args = parser.parse_args(argv)
 
-    if args.out is not None and args.out.exists():
-        args.out.unlink()
-
     try:
         report = run_all(args.binary, args.sizes, revision=args.revision)
     except (CheckFailed, RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
@@ -791,7 +878,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        payload = json.dumps(report, indent=2, sort_keys=True) + "\n"
+        tmp_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=args.out.parent,
+                prefix=f".{args.out.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp_file:
+                tmp_path = Path(tmp_file.name)
+                tmp_file.write(payload)
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
+            os.replace(tmp_path, args.out)
+        except BaseException:
+            if tmp_path is not None and tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+            raise
     _print_summary(report)
     return 0
 
