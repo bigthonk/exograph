@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "One job (checks, parity, suites, public, repeats, repaired), or all of the first five"
+        description: "One job (checks, parity, suites, public, repeats, repaired, smoke, first), or all of the first five"
         default: all
 
 permissions:
@@ -86,10 +86,10 @@ jobs:
         run: npm run parity -- --binary "$GITHUB_WORKSPACE/bin/exograph" --revision "$REVISION"
       - name: The opener in a browser, and plain MCP
         if: always()
-        run: node packet/.github/scratch/smoke.mjs bin/exograph source/ui
+        run: node packet/.github/release-checks/smoke.mjs bin/exograph source/ui
       - name: What did not pass
         if: always()
-        run: node packet/.github/scratch/failures.mjs source/target/ui-parity/rewrite-*/results.json
+        run: node packet/.github/release-checks/failures.mjs source/target/ui-parity/rewrite-*/results.json
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -227,7 +227,7 @@ jobs:
           npm run build
           npx playwright test -c e2e/playwright.config.ts first-five-minutes \
               -g "by keyboard alone, the first note takes the place of the steps|serves the UI" --repeat-each=40 > "$RUNNER_TEMP/log" 2>&1 || true
-          node ../../packet/.github/scratch/failures.mjs "$RUNNER_TEMP/out/results.json" --tally
+          node ../../packet/.github/release-checks/failures.mjs "$RUNNER_TEMP/out/results.json" --tally
 
   # The nine checks once more on Linux arm64, where the drill lost its race: the source at the tag, and of
   # pull request 856 only eval/launch_upgrade, which makes a write again that came after the index was whole.
@@ -273,3 +273,58 @@ jobs:
             python3 -c 'import json; r = json.load(open("out.json")); print(r["result"], r["killed writes"], r["tries it took to cut them off there"])' || true
           done
           echo "upgrade: $passed of 10 passed"
+
+  # The opener in a real browser, and plain MCP, on the program that the published installer put there.
+  # (In run 51875497991 this step of `parity` lacked its script.)
+  smoke:
+    if: inputs.only == 'smoke'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - name: Install the published program, and Chromium
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/serve/download/$TAG"
+          mkdir "$RUNNER_TEMP/home"
+          env -i HOME="$RUNNER_TEMP/home" PATH=/usr/bin:/bin EXOGRAPH_INSTALL_DIR="$RUNNER_TEMP/bin" \
+              EXOGRAPH_DOWNLOAD_URL="file://$RUNNER_TEMP/serve" sh "$RUNNER_TEMP/serve/download/$TAG/install.sh"
+          cd ui && npm ci && npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium-headless-shell
+      - run: node .github/release-checks/smoke.mjs "$RUNNER_TEMP/bin/exograph" ui
+
+  # The journeys of the first note on macOS Apple silicon, as they are at the tag, twenty times in each part.
+  first:
+    if: inputs.only == 'first'
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [local, hosted]
+        part: [1, 2]
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: packet }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "8f98e09245db7552a2be5c3d8576f72434e62238", path: source }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - name: The published program, the UI and Chromium
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "*-aarch64-apple-darwin.tar.gz" -p SHA256SUMS
+          shasum -a 256 -c SHA256SUMS --ignore-missing
+          tar xzf "exograph-$TAG-aarch64-apple-darwin.tar.gz"
+          cd source/ui && npm ci && npx playwright install chromium-headless-shell && npm run build
+      - name: Twenty times
+        run: |
+          export EXOGRAPH_BIN="$PWD/exograph-$TAG-aarch64-apple-darwin/exograph" E2E_STRICT=1 E2E_OUT="$RUNNER_TEMP/out"
+          cd source/ui
+          npx playwright test -c e2e/playwright.config.ts first-five-minutes --project=${{ matrix.mode }} \
+              -g "by keyboard alone, the first note takes the place of the steps|serves the UI" --repeat-each=20 > "$RUNNER_TEMP/log" 2>&1 || true
+          node ../../packet/.github/release-checks/failures.mjs "$RUNNER_TEMP/out/results.json" --tally
