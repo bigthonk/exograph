@@ -4,18 +4,22 @@
 import { createElement, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 
-import type { ApiClient } from '../api/client';
+import { ApiError, type ApiClient, type CallOptions } from '../api/client';
 import type {
   Author,
   Link,
+  LinksArgs,
+  LinksResult,
   NoteLoc,
   ObsLine,
+  ReadArgs,
   ReadResult,
   Session,
   ToolName,
 } from '../api/generated';
 import { SessionContext } from '../app/session-context';
 import { SESSION } from '../test/fixtures';
+import { rawLine } from './note';
 
 export const VAULT = 'team/platform';
 export const NOTE = 'decisions/refund-window.md';
@@ -140,6 +144,155 @@ export const NOTE_READ: ReadResult = {
 /** An evidence edge from a line to a note its writer was served. */
 export function evidenceEdge(from: NoteLoc, to: NoteLoc): Link {
   return { kind: 'evidence', from, to, depth: 1 };
+}
+
+// ---- citations that lead on to others ----
+
+/** A made-up vault for `traceOrigins`: its notes as `read` gives them, and the edges out of each line. */
+export interface CitedVault {
+  reads: Map<string, ReadResult>;
+  /** By line id. */
+  edges: Map<string, Link[]>;
+}
+
+/** The recorded answers of examples/source-lineage/lift.jsonl. */
+export function recordedVault(jsonl: string): CitedVault {
+  const vault: CitedVault = { reads: new Map(), edges: new Map() };
+  for (const row of jsonl.trim().split('\n')) {
+    const [tool, args, body] = JSON.parse(row) as
+      ['read', ReadArgs, ReadResult] | ['links', LinksArgs, LinksResult];
+    if (tool === 'read') vault.reads.set(args.note ?? '', body);
+    else if (args.kind?.includes('relation')) {
+      vault.edges.set(args.line_id ?? '', body.edges ?? []);
+    }
+  }
+  return vault;
+}
+
+/** What a client was asked, in order. */
+export interface CitedCall {
+  tool: ToolName | 'session';
+  note?: string | undefined;
+  args?: unknown;
+  signal?: AbortSignal | undefined;
+}
+
+/**
+ * A client over `vault`, answering as the server does: `read` by path, whole or by lines,
+ * and `links` by line, in pages. `before` runs first at each call and may throw.
+ */
+export function citedClient(
+  vault: CitedVault,
+  { before, vaults = ['org'] }: { before?: (call: CitedCall) => unknown; vaults?: string[] } = {},
+): ApiClient & { asked: CitedCall[] } {
+  const asked: CitedCall[] = [];
+  const say = async (call: CitedCall) => {
+    asked.push(call);
+    await before?.(call);
+  };
+  const base = scriptedClient(() => new Error('not scripted'));
+  return {
+    ...base,
+    asked,
+    session: async () => {
+      await say({ tool: 'session' });
+      return { ...SESSION, vaults: { read: vaults, write: [] } };
+    },
+    call: (async (tool: ToolName, args: ReadArgs & LinksArgs, options?: CallOptions) => {
+      await say({ tool, note: args.note, args, signal: options?.signal });
+      const gone = new ApiError(
+        404,
+        'not_found',
+        `no note ${args.note ?? ''} in ${args.vault ?? ''}`,
+      );
+      if (tool === 'read') {
+        const read = vault.reads.get(args.note ?? '');
+        if (!read) throw gone;
+        const lines = read.lines?.filter((l) => !args.lines || l.loc.lines?.[0] === args.lines[0]);
+        return { ...read, ...(lines ? { lines } : {}) };
+      }
+      if (tool !== 'links') throw new Error(`the trace calls no ${tool}`);
+      if (args.kind?.includes('evidence') || args.direction !== 'out')
+        return { more: false, edges: [] };
+      const edges = vault.edges.get(args.line_id ?? '');
+      if (!edges) throw gone;
+      const from = Number(args.cursor ?? 0);
+      const to = from + (args.limit ?? 20);
+      return {
+        more: to < edges.length,
+        edges: edges.slice(from, to),
+        ...(to < edges.length ? { cursor: String(to) } : {}),
+      };
+    }) as ApiClient['call'],
+  };
+}
+
+/** One note of `citingVault`: what its one line cites, by note name; several lines as several lists. */
+export type Citing = Record<string, string[] | string[][]>;
+
+/**
+ * A vault `org` where note `a` has a line citing `b`, and so on. A name with a `/` is a
+ * source, which need not be listed. Line n of note `a` has the id `lineIdOf('a', n)`.
+ */
+export function citingVault(citing: Citing): CitedVault {
+  const vault: CitedVault = { reads: new Map(), edges: new Map() };
+  const loc = (name: string): NoteLoc => ({
+    vault: 'org',
+    note: `${name}.md`,
+    checksum: `sha256:${name}`,
+  });
+  for (const [name, cites] of Object.entries(citing)) {
+    const each = (Array.isArray(cites[0]) ? cites : [cites]) as string[][];
+    const lines = each.map((targets, i) => {
+      const at = {
+        ...loc(name),
+        lines: [i + 3, i + 3] as [number, number],
+        line_id: lineIdOf(name, i),
+      };
+      vault.edges.set(
+        at.line_id,
+        targets.map((t) => ({ kind: 'relation', name: 'src', from: at, to: loc(t), depth: 1 })),
+      );
+      return obsLine({ loc: at, sources: targets.map((target) => ({ target, resolved: true })) });
+    });
+    const text = each.map(
+      (t) => `- [fact] ${name} says so${t.map((x) => ` src:[[${x}]]`).join('')}`,
+    );
+    vault.reads.set(`${name}.md`, {
+      loc: loc(name),
+      text: [`# ${name}`, '', ...text, ''].join('\n'),
+      truncated: false,
+      lines,
+    });
+    for (const target of each.flat()) {
+      if (!target.includes('/')) continue;
+      vault.reads.set(`${target}.md`, {
+        loc: loc(target),
+        text: `# ${target}\n`,
+        truncated: false,
+      });
+    }
+  }
+  return vault;
+}
+
+export function lineIdOf(name: string, i = 0): string {
+  const text = `${name}${String(i)}`;
+  return Array.from(text, (c) => c.charCodeAt(0).toString(16))
+    .join('')
+    .padStart(12, '0')
+    .slice(-12);
+}
+
+/** A line of a vault with its text: by note, and by id or place. */
+export function lineOf(vault: CitedVault, note: string, which: string | number = 0) {
+  const read = vault.reads.get(note);
+  const line =
+    typeof which === 'number'
+      ? read?.lines?.[which]
+      : read?.lines?.find((l) => l.loc.line_id === which);
+  if (!read || !line) throw new Error(`no line ${String(which)} in ${note}`);
+  return { line, raw: rawLine(read, line) };
 }
 
 // ---- rendering with a session ----

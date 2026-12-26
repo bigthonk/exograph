@@ -1,0 +1,443 @@
+import { describe, expect, it } from 'vitest';
+
+import lift from '../../../examples/source-lineage/lift.jsonl?raw';
+import { ApiError, type ApiClient } from '../api/client';
+import type { Drift, Link } from '../api/generated';
+import {
+  AccessEnded,
+  MAX_CALLS,
+  isNote,
+  originsMeaning,
+  originsSentence,
+  traceOrigins,
+  type OriginCount,
+  type Path,
+} from './trace-origins';
+import {
+  citedClient,
+  citingVault,
+  lineIdOf,
+  lineOf,
+  recordedVault,
+  type CitedCall,
+  type CitedVault,
+} from './testing';
+
+const names = (path: Path) =>
+  path.map(({ loc }) => (isNote(loc) ? loc.note : 'path' in loc ? loc.path : loc.commit));
+
+/** Origins as `{ name: paths }`, gaps as `reason place`. */
+function brief(count: OriginCount) {
+  return {
+    origins: Object.fromEntries(
+      count.origins.map((o): [string, number] => [
+        names([{ via: 'src', loc: o.loc, at: [] }])[0] ?? '',
+        o.paths.length,
+      ]),
+    ),
+    gaps: count.gaps.map((g) => `${g.reason} ${names(g.paths[0] ?? fail()).at(-1) ?? ''}`).sort(),
+  };
+}
+function fail(): never {
+  throw new Error('a gap without a path');
+}
+
+function trace(api: ApiClient, vault: CitedVault, note: string, which: string | number = 0) {
+  const { line, raw } = lineOf(vault, note, which);
+  return traceOrigins(api, line, raw, new AbortController().signal);
+}
+const count = (vault: CitedVault, note = 'a.md', which: string | number = 0) =>
+  trace(citedClient(vault), vault, note, which);
+
+describe('the recorded walk of examples/source-lineage', () => {
+  const vault = recordedVault(lift);
+
+  it('counts five paths to two origins, four of them to the notice', async () => {
+    const client = citedClient(vault);
+    const found = await trace(client, vault, 'claims.md', '41dd9bed37a1');
+    expect(brief(found)).toEqual({
+      origins: { 'sources/notice.md': 4, 'sources/visit.md': 1 },
+      gaps: [],
+    });
+    expect(found.origins[0]?.paths.map(names).sort()).toEqual([
+      ['claims.md', 'digest.md', 'sources/notice.md'],
+      ['claims.md', 'paper.md', 'sources/notice.md'],
+      ['claims.md', 'scout.md', 'digest.md', 'sources/notice.md'],
+      ['claims.md', 'sources/notice.md'],
+    ]);
+    expect(originsSentence(found)).toBe('5 citation paths lead to 2 recorded origins.');
+    expect(originsMeaning(found)).toBe(
+      'Paths that end at one origin repeat it: they are not separate confirmations. ' +
+        'Separate origins are not proven independent: one can repeat another without a link that says so.',
+    );
+    // One `links` for the line, `read` and `links` for each of three notes, one `read` for
+    // each of two sources, however many paths go through them.
+    expect(client.asked).toHaveLength(9);
+    // What was served to a writer is never asked for, so never counted.
+    expect(JSON.stringify(client.asked)).not.toContain('evidence');
+  });
+
+  it('counts one origin that three paths repeat', async () => {
+    const found = await count(vault, 'claims.md', '95dc972e5f14');
+    expect(brief(found)).toEqual({ origins: { 'sources/notice.md': 3 }, gaps: [] });
+    expect(originsSentence(found)).toBe('3 citation paths lead to the same recorded origin.');
+    expect(originsMeaning(found)).not.toContain('Separate origins');
+  });
+
+  it('keeps what it found of a partial graph, and says where the rest stopped', async () => {
+    const found = await count(vault, 'claims.md', '0491b7b99873');
+    expect(brief(found)).toEqual({
+      origins: { 'sources/visit.md': 1 },
+      gaps: ['cycle loop.md', 'unresolved claims.md'],
+    });
+    expect(found.gaps.map((g) => g.paths.map(names))).toContainEqual([
+      ['claims.md', 'loop.md', 'back.md', 'loop.md'],
+    ]);
+    expect(found.complete).toBe(false);
+    expect(originsSentence(found)).toBe(
+      'Incomplete: 1 citation path leads to 1 recorded origin so far.',
+    );
+  });
+
+  it('follows an endorsement to the line it names, and to no other line of the note', async () => {
+    const found = await count(vault, 'review.md', '202c8133b040');
+    expect(brief(found)).toEqual({ origins: { 'sources/notice.md': 3 }, gaps: [] });
+    expect(found.origins[0]?.paths.every(([, hop]) => hop?.via === 'endorses')).toBe(true);
+  });
+});
+
+describe('a line cited by name and by id', () => {
+  /** `a` cites the one line of `b` by its id, and `c`, which cites the note `b`. */
+  const byId = () => {
+    const vault = citingVault({ a: ['b', 'c'], b: ['sources/x'], c: ['b'] });
+    const id = lineIdOf('b');
+    const read = vault.reads.get('a.md') ?? fail();
+    read.text = read.text.replace('[[b]]', `[[b#^${id}]]`);
+    const edge = vault.edges.get(lineIdOf('a'))?.[0] ?? fail();
+    edge.to = lineOf(vault, 'b.md').line.loc;
+    return vault;
+  };
+
+  it('is one line: its links are asked for once, and both paths go through it', async () => {
+    const vault = byId();
+    const client = citedClient(vault);
+    expect(brief(await trace(client, vault, 'a.md'))).toEqual({
+      origins: { 'sources/x.md': 2 },
+      gaps: [],
+    });
+    const links = client.asked.filter(({ tool, note }) => tool === 'links' && note === 'b.md');
+    expect(links).toHaveLength(1);
+  });
+});
+
+describe('what counts as one origin', () => {
+  it('is one source, cited at two places of it', async () => {
+    const vault = citingVault({ a: ['sources/x'] });
+    const { line } = lineOf(vault, 'a.md');
+    line.sources = ['m1', 'm4'].map((at) => ({ target: 'sources/x', at, resolved: true }));
+    const found = await count(vault);
+    expect(brief(found)).toEqual({ origins: { 'sources/x.md': 1 }, gaps: [] });
+    expect(found.origins[0]?.paths[0]?.at(-1)?.at).toEqual(['m1', 'm4']);
+    expect(originsSentence(found)).toBe('1 citation path leads to 1 recorded origin.');
+    expect(originsMeaning(found)).toBe('');
+  });
+
+  const pin = (vault: CitedVault, places: Array<{ path?: string; at: number; commit: string }>) => {
+    const { line } = lineOf(vault, 'a.md');
+    const links = places.map(({ path, at, commit }): Link => {
+      const oid = commit.repeat(40);
+      const anchor = path ? `code://r/${path}#L${String(at)}@${oid}` : `code://r@${oid}`;
+      const drift: Drift = { anchor, line: 3, drift: 'changed', basis: 'lines' };
+      line.anchors.push(drift);
+      return {
+        kind: 'anchor',
+        from: line.loc,
+        to: { repo: 'r', commit: oid, ...(path ? { path, lines: [at, at] } : {}) },
+        depth: 1,
+        drift,
+      };
+    });
+    vault.edges.get(line.loc.line_id ?? '')?.push(...links);
+  };
+
+  it('is one file, whatever span or revision of it is pinned; a whole commit is its own', async () => {
+    const vault = citingVault({ a: [] });
+    pin(vault, [
+      { path: 'x.rs', at: 1, commit: 'a' },
+      { path: 'x.rs', at: 9, commit: 'b' },
+      { path: 'y.rs', at: 1, commit: 'a' },
+      { at: 0, commit: 'a' },
+    ]);
+    const found = await count(vault);
+    expect(brief(found).origins).toEqual({ 'x.rs': 2, 'y.rs': 1, ['a'.repeat(40)]: 1 });
+    expect(found.origins[0]?.versions).toEqual(['a'.repeat(40), 'b'.repeat(40)]);
+    expect(found.complete).toBe(true);
+  });
+
+  it('is not code that is not available here', async () => {
+    const vault = citingVault({ a: ['sources/x'] });
+    pin(vault, [{ path: 'x.rs', at: 1, commit: 'a' }]);
+    for (const { drift } of vault.edges.get(lineIdOf('a')) ?? []) {
+      if (drift) drift.drift = 'unresolved';
+    }
+    expect(brief(await count(vault))).toEqual({
+      origins: { 'sources/x.md': 1 },
+      gaps: ['code a.md'],
+    });
+  });
+});
+
+describe('what makes an answer incomplete', () => {
+  /** `a` cites a source and `b`; `b` cites the same source, until `edit` changes something. */
+  const partial = async (edit: (vault: CitedVault) => void) => {
+    const vault = citingVault({ a: ['b', 'sources/x'], b: ['sources/x'] });
+    edit(vault);
+    return brief(await count(vault));
+  };
+  const read = (vault: CitedVault, note = 'b.md') => vault.reads.get(note) ?? fail();
+  const edges = (vault: CitedVault, name = 'b') => vault.edges.get(lineIdOf(name)) ?? fail();
+
+  it('nothing, when each citation is followed to its end', async () => {
+    expect(await partial(() => undefined)).toEqual({ origins: { 'sources/x.md': 2 }, gaps: [] });
+  });
+
+  it.each<[string, (vault: CitedVault) => void, string]>([
+    ['a note that is gone', (v) => v.reads.delete('b.md'), 'unread b.md'],
+    [
+      'a note with several lines',
+      (v) => read(v).lines?.push(lineOf(v, 'a.md').line),
+      'several b.md',
+    ],
+    ['a note with no line', (v) => (read(v).lines = []), 'empty b.md'],
+    ['a note too long to read', (v) => (read(v).truncated = true), 'long b.md'],
+    ['a shortened note', (v) => (read(v).cut = true), 'cut b.md'],
+    [
+      'a shortened line',
+      (v) => (lineOf(v, 'b.md').line.author = { ...lineOf(v, 'b.md').line.author, cut: true }),
+      'cut b.md',
+    ],
+    ['a shortened list of links', (v) => ((edges(v)[0] ?? fail()).cut = true), 'cut b.md'],
+    [
+      'another version of the note than the link gave',
+      (v) => (read(v).loc = { ...read(v).loc, checksum: 'sha256:new' } as never),
+      'changed b.md',
+    ],
+    [
+      'links of another version than the note read',
+      (v) =>
+        ((edges(v)[0] ?? fail()).from = { ...lineOf(v, 'b.md').line.loc, checksum: 'sha256:new' }),
+      'changed b.md',
+    ],
+    [
+      'a line that cites nothing',
+      (v) => {
+        lineOf(v, 'b.md').line.sources = [];
+        v.edges.set(lineIdOf('b'), []);
+      },
+      'bare b.md',
+    ],
+    [
+      'a line on its owner’s word',
+      (v) => {
+        Object.assign(lineOf(v, 'b.md').line, { sources: [], unsourced: 'call 2026-12-01' });
+        v.edges.set(lineIdOf('b'), []);
+      },
+      'own b.md',
+    ],
+    ['a citation with no link', (v) => v.edges.set(lineIdOf('b'), []), 'mismatch b.md'],
+    [
+      'a citation that does not resolve',
+      (v) => lineOf(v, 'b.md').line.sources.push({ target: 'Gone', resolved: false }),
+      'unresolved b.md',
+    ],
+  ])('%s', async (_, edit, gap) => {
+    const found = await partial(edit);
+    expect(found.gaps).toEqual([gap]);
+    expect(found.origins).toHaveProperty(['sources/x.md']);
+  });
+
+  it('a source in two versions: neither is passed off as the other', async () => {
+    const found = await partial((v) => {
+      (edges(v)[0] ?? fail()).to = {
+        vault: 'org',
+        note: 'sources/x.md',
+        checksum: 'sha256:old',
+      };
+    });
+    expect(found).toEqual({ origins: { 'sources/x.md': 1 }, gaps: ['changed b.md'] });
+  });
+
+  it('a link into another vault, of which nothing is said', async () => {
+    const vault = citingVault({ a: ['sources/x'] });
+    (edges(vault, 'a')[0] ?? fail()).to = {
+      vault: 'person/mallory',
+      note: 'sources/secret.md',
+      checksum: 'sha256:0',
+    };
+    const client = citedClient(vault);
+    const found = await trace(client, vault, 'a.md');
+    expect(brief(found)).toEqual({ origins: {}, gaps: ['changed a.md', 'mismatch a.md'] });
+    expect(JSON.stringify([found, client.asked])).not.toMatch(/mallory|secret/);
+    expect(originsSentence(found)).toBe('Incomplete: no path was followed to a recorded origin.');
+  });
+
+  it('a citation of a line since edited, though another line of that note is cited too', async () => {
+    const vault = citingVault({ a: ['b'], b: ['sources/x'] });
+    const { line } = lineOf(vault, 'a.md');
+    const read = vault.reads.get('a.md') ?? fail();
+    read.text = `# a\n\n- [fact] a says so src:[[b#^${lineIdOf('b')}]] src:[[b#^${'0'.repeat(12)}]]\n`;
+    line.sources = [1, 2].map(() => ({ target: 'b', resolved: true }));
+    (edges(vault, 'a')[0] ?? fail()).to = lineOf(vault, 'b.md').line.loc;
+    expect(brief(await count(vault))).toEqual({
+      origins: { 'sources/x.md': 1 },
+      gaps: ['mismatch a.md'],
+    });
+  });
+});
+
+describe('the limits of one trace', () => {
+  it('goes eight steps from the line and no further', async () => {
+    const chain = (steps: number) =>
+      citingVault(
+        Object.fromEntries(
+          Array.from({ length: steps }, (_, i) => [
+            i === 0 ? 'a' : `n${String(i)}`,
+            [i === steps - 1 ? 'sources/x' : `n${String(i + 1)}`],
+          ]),
+        ),
+      );
+    expect(brief(await count(chain(8)))).toEqual({ origins: { 'sources/x.md': 1 }, gaps: [] });
+    const vault = chain(9);
+    const client = citedClient(vault);
+    expect(brief(await trace(client, vault, 'a.md'))).toEqual({
+      origins: {},
+      gaps: ['depth sources/x.md'],
+    });
+    expect(client.asked.some(({ note }) => note === 'sources/x.md')).toBe(false);
+  });
+
+  it(`makes at most ${String(MAX_CALLS)} requests, and counts what they found`, async () => {
+    const vault = citingVault({
+      a: Array.from({ length: 60 }, (_, i) => `sources/s${String(i).padStart(2, '0')}`),
+    });
+    const client = citedClient(vault);
+    const found = await trace(client, vault, 'a.md');
+    // Two pages of links, then one read for each source.
+    expect(client.asked).toHaveLength(MAX_CALLS);
+    expect(found.origins).toHaveLength(MAX_CALLS - 2);
+    expect(found.gaps.map((g) => g.reason)).toEqual(Array(14).fill('calls'));
+  });
+
+  it('reads four pages of links for a line', async () => {
+    const vault = citingVault({ a: [] });
+    const { line } = lineOf(vault, 'a.md');
+    const drift: Drift = { anchor: '', line: 3, drift: 'none', basis: 'blob' };
+    for (let i = 0; i < 201; i += 1) {
+      const anchor = { ...drift, anchor: `code://r/x.rs#L${String(i + 1)}@${'a'.repeat(40)}` };
+      line.anchors.push(anchor);
+      vault.edges.get(lineIdOf('a'))?.push({
+        kind: 'anchor',
+        from: line.loc,
+        to: { repo: 'r', path: 'x.rs', commit: 'a'.repeat(40), lines: [i + 1, i + 1] },
+        depth: 1,
+        drift: anchor,
+      });
+    }
+    const client = citedClient(vault);
+    const found = await trace(client, vault, 'a.md');
+    expect(client.asked).toHaveLength(4);
+    expect(found.origins).toHaveLength(1);
+    expect(found.gaps.map((g) => g.reason).sort()).toEqual(['pages', 'visits']);
+  });
+
+  it('stops where paths multiply, reading each note once', async () => {
+    const layer = (n: number) => ['p', 'q', 'r'].map((x) => `${x}${String(n)}`);
+    const vault = citingVault({
+      a: layer(1),
+      ...Object.fromEntries(
+        [1, 2, 3, 4, 5].flatMap((n) =>
+          layer(n).map((name) => [name, n === 5 ? ['sources/x'] : layer(n + 1)]),
+        ),
+      ),
+    });
+    const client = citedClient(vault);
+    const found = await trace(client, vault, 'a.md');
+    expect(client.asked).toHaveLength(1 + 15 * 2 + 1);
+    expect(found.gaps.map((g) => g.reason)).toEqual(['visits']);
+  });
+});
+
+describe('a trace that cannot go on', () => {
+  const vault = citingVault({ a: ['b', 'sources/x'], b: ['sources/x'] });
+  const at = (tool: CitedCall['tool'], note: string, error: Error) => (call: CitedCall) => {
+    if (call.tool === tool && call.note === note) throw error;
+  };
+  const gone = new ApiError(404, 'not_found', 'no note "b.md" in vault "org"');
+
+  it('shows nothing of a vault that closed on the way', async () => {
+    const client = citedClient(vault, {
+      before: at('read', 'sources/x.md', gone),
+      vaults: ['eng'],
+    });
+    await expect(trace(client, vault, 'a.md')).rejects.toBeInstanceOf(AccessEnded);
+    expect(client.asked.at(-1)?.tool).toBe('session');
+  });
+
+  it('asks who may read only when something was not found', async () => {
+    const lost = citedClient(vault, { before: at('read', 'b.md', gone) });
+    expect(brief(await trace(lost, vault, 'a.md')).gaps).toEqual(['unread b.md']);
+    expect(lost.asked.filter(({ tool }) => tool === 'session')).toHaveLength(1);
+    const whole = citedClient(vault);
+    await trace(whole, vault, 'a.md');
+    expect(whole.asked.some(({ tool }) => tool === 'session')).toBe(false);
+  });
+
+  it.each([
+    new ApiError(429, 'refused', 'slow down', undefined, undefined, 5),
+    new ApiError(503, 'internal', 'busy'),
+    new ApiError(401, 'refused', 'unauthorized'),
+    new ApiError(0, 'network', 'no answer'),
+  ])('fails as a whole on $status $code, and asks no more', async (error) => {
+    const client = citedClient(vault, { before: at('read', 'b.md', error) });
+    await expect(trace(client, vault, 'a.md')).rejects.toBe(error);
+    expect(client.asked.at(-1)?.note).toBe('b.md');
+  });
+
+  it('fails when the line’s own links cannot be read, and leaves a gap for another’s', async () => {
+    const error = new ApiError(500, 'internal', 'disk');
+    const own = citedClient(vault, { before: at('links', 'a.md', error) });
+    await expect(trace(own, vault, 'a.md')).rejects.toBe(error);
+    const other = citedClient(vault, { before: at('links', 'b.md', error) });
+    expect(brief(await trace(other, vault, 'a.md'))).toEqual({
+      origins: { 'sources/x.md': 1 },
+      gaps: ['failed b.md'],
+    });
+    const moved = new ApiError(409, 'cursor_expired', 'moved');
+    const expired = citedClient(vault, { before: at('links', 'b.md', moved) });
+    expect(brief(await trace(expired, vault, 'a.md')).gaps).toEqual(['changed b.md']);
+  });
+
+  it('asks nothing more once cancelled, whatever the call in flight answers', async () => {
+    const controller = new AbortController();
+    const client = citedClient(vault, {
+      before: ({ note }) => {
+        if (note === 'b.md') controller.abort();
+      },
+    });
+    const { line, raw } = lineOf(vault, 'a.md');
+    await expect(traceOrigins(client, line, raw, controller.signal)).rejects.toThrow(/abort/i);
+    expect(client.asked).toHaveLength(2);
+    expect(client.asked.every(({ signal }) => signal === controller.signal)).toBe(true);
+  });
+
+  it('gives no answer when cancelled during its last request', async () => {
+    const controller = new AbortController();
+    const client = citedClient(vault, {
+      before: ({ note }) => {
+        if (note === 'sources/x.md') controller.abort();
+      },
+    });
+    const { line, raw } = lineOf(vault, 'a.md');
+    await expect(traceOrigins(client, line, raw, controller.signal)).rejects.toThrow(/abort/i);
+  });
+});

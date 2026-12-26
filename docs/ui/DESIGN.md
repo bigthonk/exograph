@@ -1168,6 +1168,20 @@ not an account of why a line was written.
    source, or "Source unavailable" when it does not resolve; the unsourced
    marker if present; each `code://` anchor as a link, with drift in words, and
    in a disclosure its basis, pinned and head commit.
+   Below them, **Trace to recorded origins** (issue 879) follows the citations,
+   anchors and endorsements of the line, and theirs, by the rules of
+   `examples/source-lineage`. It asks the server for nothing until it is
+   pressed, and can be cancelled. It says how many citation paths lead to how
+   many recorded origins: one source note, one file or one whole commit is one
+   origin, however many paths, spans or versions lead there. Each origin is
+   closed and opens to its paths, every step a link to the line, the source or
+   the pinned code. Paths to one origin repeat it and are never called
+   confirmations, and separate origins are not called independent. What was
+   only served is not followed. A trace makes at most 48 requests and goes at
+   most 8 steps deep. When a citation does not resolve, goes round in a circle,
+   changed on the way or passes a limit, the answer says "Incomplete" and where
+   it stopped. When the vault has closed in the meantime, nothing of the trace
+   is shown.
 3. **Time.** Observation date, written date, `@effective` range, and the
    range the line is current (`valid.from` to `valid.to`). For a replaced
    line: an end of its own is "at the latest", as is the start of one
