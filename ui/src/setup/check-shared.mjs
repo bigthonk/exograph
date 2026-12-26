@@ -1,4 +1,4 @@
-// Run from ui/ with EXOGRAPH_BIN set to the embedded build. Two independent
+// Run from the repository root with EXOGRAPH_BIN set to the embedded build. Two independent
 // stdio clients exercise the generated arguments without a model or registration.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -83,6 +83,7 @@ try {
       await expect(
         page.getByText(root === other ? /Citation does not match/ : /Shared citation matches/),
       ).toBeVisible();
+      await expect(button('Check citation')).toBeFocused();
     }
     await button('Cancel check').click();
     await expect(page.getByLabel('Read-only prompt')).toHaveCount(0);

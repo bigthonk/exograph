@@ -215,6 +215,8 @@ function useMarker(test: TestNote, writer: string, checking: boolean) {
     ) {
       return 'No matching shared marker here. Check the first registration and the selected vault.';
     }
+    if (line !== data.lines?.[0])
+      return 'The first observation is not the marker. Cancel this check and prepare a new note.';
     if (!expectedWriter(line.author, caller.actor, writer))
       return 'Writer identity unverified. Check the first registration.';
     if (!line.write_id || !line.loc.line_id || !line.loc.checksum)
@@ -246,7 +248,14 @@ function Verify(props: Challenge) {
         value={task}
         onFocus={(e) => e.currentTarget.select()}
       />
-      <Button disabled={loading} onClick={() => (checking ? reload() : setChecking(true))}>
+      <Button
+        aria-disabled={loading}
+        onClick={() => {
+          if (loading) return;
+          if (checking) reload();
+          else setChecking(true);
+        }}
+      >
         Check shared marker
       </Button>
       <p role="status">{result}</p>
@@ -288,8 +297,10 @@ function Reader({ test, writer, reader }: Challenge) {
       </label>
       <Button
         variant="primary"
-        disabled={loading || !reply.trim()}
+        disabled={!reply.trim()}
+        aria-disabled={loading}
         onClick={() => {
+          if (loading) return;
           reload();
           setChecking(true);
         }}

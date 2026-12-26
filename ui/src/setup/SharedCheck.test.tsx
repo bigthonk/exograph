@@ -114,13 +114,31 @@ it('withholds the reader task until this exact shared marker is indexed', async 
   line.write_id = '';
   await user.click(check);
   expect(await screen.findByText(/Waiting for an indexed citation/)).toBeVisible();
+  expect(check).toHaveFocus();
   expect(screen.queryByLabelText('Read-only prompt')).toBeNull();
   line.write_id = 'session.1';
-  await user.click(check);
+  await user.keyboard('{Enter}');
   expect(await screen.findByLabelText('Read-only prompt')).toBeVisible();
   await user.selectOptions(screen.getByLabelText('Shared vault'), 'org');
   expect(screen.queryByLabelText('Read-only prompt')).toBeNull();
   expect(button('Prepare shared marker')).toBeVisible();
+});
+
+it('withholds the reader task if the first observation is not the marker', async () => {
+  const { user, answers, line } = await begin();
+  const note = answers.read;
+  if (!note) throw new Error('Missing note');
+  answers.read = {
+    ...note,
+    text: `Another decision\n${note.text}`,
+    lines: [
+      { ...line, loc: { ...line.loc, line_id: 'other' } },
+      { ...line, loc: { ...line.loc, lines: [2, 2] } },
+    ],
+  };
+  await user.click(button('Check shared marker'));
+  expect(await screen.findByText(/first observation/i)).toBeVisible();
+  expect(screen.queryByLabelText('Read-only prompt')).toBeNull();
 });
 
 async function saved() {
@@ -196,6 +214,11 @@ it('cancels a pending check and discards the attempt without disturbing the pers
   const call = vi.spyOn(api, 'call').mockImplementationOnce(() => new Promise(() => {}));
   await submit(JSON.stringify({ loc, chain }));
   const signal = call.mock.calls[0]?.[2]?.signal;
+  const check = button('Check citation');
+  expect(check).toHaveFocus();
+  expect(check).toHaveAttribute('aria-disabled', 'true');
+  await user.keyboard('{Enter}');
+  expect(call).toHaveBeenCalledTimes(1);
   await user.click(button('Cancel check'));
   expect(signal?.aborted).toBe(true);
   expect(screen.queryByLabelText('Read-only prompt')).toBeNull();
