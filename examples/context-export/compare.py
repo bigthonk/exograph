@@ -4,12 +4,16 @@
 import argparse
 from collections import Counter
 import datetime
+import hashlib
 import json
 import os
 import re
 import stat
 import subprocess
 import sys
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
 
 import context_export as ce
 
@@ -29,8 +33,16 @@ class LocalRead:
         result = subprocess.run(self.command + ["read", json.dumps(args)], capture_output=True,
                                 stdin=subprocess.DEVNULL, check=True)
         body = json.loads(result.stdout)
-        # A lossy decode can make a line appear to have disappeared.
-        if "\ufffd" in body["text"] or type(body["truncated"]) is not bool:
+        if ce.is_cut(body):
+            return True, body  # read_note retries from the beginning with smaller pages.
+        if not isinstance(body.get("lines"), list) or type(body["truncated"]) is not bool:
+            raise ValueError
+        # Detailed reads give the exact note bytes in contiguous pages. Lost
+        # pages or a lossy UTF-8 decode could otherwise look like a withdrawal.
+        if "lines" not in args:
+            self.checksum = hashlib.sha256()
+        self.checksum.update(body["text"].encode())
+        if not body["truncated"] and body["loc"]["checksum"] != "sha256:" + self.checksum.hexdigest():
             raise ValueError
         return True, body
 

@@ -94,7 +94,7 @@ the lines it relied on.
 |---|---|
 | `unchanged` | The same observation words still hold under the same export kind, even if they moved. A dispute or a guess stays one. |
 | `replaced` | A stated correction in this note has taken effect. Reopen the note to review it. |
-| `withdrawn` | The line reached its own end date, or its words are absent from a complete newer read of the same note. A hand edit can remove the old words too. |
+| `withdrawn` | The line reached its own end date, or its words are absent from a complete read of a different revision of the same note. A hand edit can remove the old words too. |
 | `unverifiable` | The check cannot tell. Examples include a missing or inaccessible note, a different vault, a partial read, duplicate matches, a changed kind or an unconfirmed replacement. |
 
 Exit status is 0 when all lines are unchanged, 1 for changes and 2 if anything is
@@ -112,8 +112,9 @@ between the two writes can leave the manifest alone.
 
 Comparison uses only `exograph call ... read` on the note you select and its pages.
 It starts no server, sync or event log. It never opens a path or URL from either
-file. Choose the original root yourself, since another root can have the same
-vault and path. The check covers copied observations only. It does not verify cited
+file. Choose the original root yourself and bring it up to date first. Another root
+can have the same vault and path, and checksums alone cannot tell which revision
+is newer. The check covers copied observations only. It does not verify cited
 documents, code, author records, new decisions elsewhere or the recipient's answer.
 An unchanged report cannot establish that the answer is complete. The original
 access and redistribution warnings still apply.

@@ -118,6 +118,21 @@ class Packet(unittest.TestCase):
         self.assertEqual(out.getvalue().splitlines(), [
             "L%d unverifiable" % n for n in (20, 17, 14, 22, 18, 15, 19)])
 
+    def test_incomplete_detailed_answer_is_no_evidence_of_removal(self):
+        approved = self.approved("--decision", "aea5d5944a75")
+        args = ["Tern", "--copy", str(self.copy), "--manifest", str(self.manifest),
+                "--approved", approved, "--root", str(self.home), "--as", "person:jonas"]
+        # Another revision without observation metadata, or only part of its text.
+        text = "## Observations\n"
+        loc = {"note": "projects/tern.md", "vault": "team/survey",
+               "checksum": ce.digest(text.encode())}
+        for fields in ({"text": text}, {"text": "", "lines": []}):
+            body = {"loc": loc, "truncated": False, **fields}
+            with mock.patch.object(subprocess, "run") as run, mock.patch("sys.stdout", io.StringIO()) as out:
+                run.return_value.stdout = json.dumps(body)
+                self.assertEqual(compare.main(args), 2)
+                self.assertEqual(out.getvalue(), "L20 unverifiable\n")
+
     def test_tampering_is_refused_before_any_read(self):
         approved = self.approved()
         self.source = ["--root", self.home, "--as", "person:mira", "--binary", "missing-binary"]
@@ -157,6 +172,10 @@ class Packet(unittest.TestCase):
 
         note = root / NOTE
         text = note.read_text()
+        # Move the observations to a second page without changing their words.
+        text = text.replace("## Observations", "\n" * ce.PAGE + "## Observations")
+        note.write_text(text)
+        self.assertEqual(self.compare(approved), initial)
         correction = CORRECTION % line_id(text, "[supersedes] Rehearse a full day offline")
         text = re.sub(r"^- \[question\].*\n", "", text, flags=re.M)
         note.write_text(text.replace("\n## Relations", correction + "\n## Relations"))
