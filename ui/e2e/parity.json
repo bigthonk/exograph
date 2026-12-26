@@ -454,6 +454,26 @@
       "areas": ["accessibility"]
     },
     {
+      "file": "motion-a11y.e2e.ts",
+      "title": "axe-core, WCAG 2.2 AA › an overlay that fades in slowly is scanned once it is there",
+      "areas": ["accessibility"]
+    },
+    {
+      "file": "motion-a11y.e2e.ts",
+      "title": "axe-core, WCAG 2.2 AA › a contrast fault in an overlay that fades in slowly is found, and it alone",
+      "areas": ["accessibility"]
+    },
+    {
+      "file": "motion-a11y.e2e.ts",
+      "title": "axe-core, WCAG 2.2 AA › a scan waits for what ends, and not for an endless animation",
+      "areas": ["accessibility"]
+    },
+    {
+      "file": "motion-a11y.e2e.ts",
+      "title": "axe-core, WCAG 2.2 AA › the connections of a note, which a script fades in, are scanned at rest",
+      "areas": ["accessibility"]
+    },
+    {
       "file": "note-panel.e2e.ts",
       "title": "the panel of a note on the Atlas › its current sentence is in sight in windows of many sizes, with nothing scrolled",
       "areas": ["graph"]

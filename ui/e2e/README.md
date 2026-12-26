@@ -89,3 +89,8 @@ on by hand. `E2E_STRICT=1` makes each such gap a failure.
 The same goes for accessibility: an axe violation that has been routed to the stream that
 owns the view is listed in `support/test.ts` (`KNOWN`) with its owner and reported on
 every run; any other violation fails.
+
+`expectAccessible` scans once everything on the page that moves and ends has ended, because
+the colours of a fade fail by chance. Endless animations do not hold it up. After ten seconds
+it fails and names what still moves. A fade that a script draws frame by frame is unknown to
+the browser: add it to `moving` in `support/test.ts`.
