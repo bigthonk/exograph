@@ -43,6 +43,7 @@ class Live(unittest.TestCase):
         self.correction = self.case["sessions"][-1]["writes"][0]
         self.note = first["note"]
         self.original = first["lines"][0]
+        self.unrelated = first["lines"][2]
         self.append(self.note, first["title"], self.original)
         self.loc = self.read()["lines"][0]["loc"]
         self.packet = dict(scope=SCOPE, evidence=[self.loc])
@@ -81,7 +82,7 @@ class Live(unittest.TestCase):
 
     def test_current(self):
         self.assertEqual(self.cli(READER, 0)["status"], "proceed")
-        self.append("spruce.md", "Spruce", self.original, text="Spruce launches on Monday")
+        self.append("spruce.md", "Spruce", self.unrelated)
         self.assertEqual(self.check()["status"], "proceed")
 
         correction = self.correction["lines"][0]
@@ -134,6 +135,15 @@ class Live(unittest.TestCase):
         self.assertEqual(result["changes"][0]["reasons"], ["superseded"])
 
     def test_revisions(self):
+        other = {k: v for k, v in self.unrelated.items() if k != "key"}
+        self.call(self.writer, "note_append", note=self.note, expected_checksum=self.loc["checksum"],
+                  observations=[other])
+        first = self.read()["lines"][0]["loc"]
+        self.assertEqual(first, dict(self.loc, checksum=first["checksum"]))
+        change, = self.check()["changes"]
+        self.assertEqual(change, dict(ref=self.loc, checksum=first["checksum"], reasons=["revision"]))
+        self.packet["evidence"] = [first]
+
         source = self.case["sources"][0]["path"]
         pin = self.call(self.reader, "read", note=source)["loc"]
         self.packet["evidence"].append(pin)
@@ -144,7 +154,7 @@ class Live(unittest.TestCase):
             file.write_text(file.read_text().replace("Thursday", "Sunday"))
         result = self.check()
         self.assertEqual(result["status"], "review")
-        self.assertEqual([c["ref"] for c in result["changes"]], [self.loc, pin])
+        self.assertEqual([c["ref"] for c in result["changes"]], [first, pin])
         for change in result["changes"]:
             self.assertNotEqual(change["checksum"], change["ref"]["checksum"])
 
@@ -179,6 +189,7 @@ class Bounds(unittest.TestCase):
     @patch("subprocess.run")
     def test_bad_handoffs_do_not_read(self, run):
         for fields in (dict(scope="schedule Spruce"), dict(evidence=[]),
+                       dict(expires="2026-02-30"),
                        dict(evidence=[self.ref] * (action_check.MAX_REFS + 1)),
                        dict(evidence=[dict(self.ref, vault="org")]),
                        dict(evidence=[dict(self.ref, lines=[4, 5])]),

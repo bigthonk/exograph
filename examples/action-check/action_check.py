@@ -28,6 +28,7 @@ def validate(ref, vault):
     require(ref["vault"] == vault and re.fullmatch(r"sha256:[0-9a-f]{64}", ref["checksum"]))
     path = ref["note"]
     require(path.endswith(".md") and "\\" not in path and "\0" not in path)
+    # Exograph accepts dot-prefixed Markdown files, but skips hidden folders.
     require(all(part and not part.startswith(".") for part in path.split("/")[:-1]))
     if path.startswith("sources/"):
         require(set(ref) == {"vault", "note", "checksum"})
@@ -115,6 +116,7 @@ def check(handoff, *, root, actor, vault, scope, principals=(), binary="exograph
     try:
         require(set(handoff) <= {"scope", "evidence", "expires"})
         require(scope.strip() and handoff["scope"] == scope and vault.strip() and actor.strip())
+        expires = day(handoff["expires"]) if "expires" in handoff else None
         refs = handoff["evidence"]
         require(isinstance(refs, list) and 1 <= len(refs) <= MAX_REFS)
         require(len(json.dumps(handoff)) <= MAX_INPUT)
@@ -129,7 +131,7 @@ def check(handoff, *, root, actor, vault, scope, principals=(), binary="exograph
         bodies = [read(command, ref, deadline) for ref in refs]
         today = date.today()
         changes = []
-        if "expires" in handoff and today >= day(handoff["expires"]):
+        if expires and today >= expires:
             changes.append({"reasons": ["handoff_expired"]})
         for ref, body in zip(refs, bodies):
             change = compare(ref, body, today)
