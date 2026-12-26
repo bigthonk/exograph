@@ -30,6 +30,7 @@ import {
   type ComposeRequest,
 } from '../provenance';
 import { Choice } from './Choice';
+import { DecisionCheck } from './DecisionCheck';
 import {
   MAX_TEXT,
   anchorsIn,
@@ -116,6 +117,7 @@ export function CaptureForm({
   request,
   words: carried,
   onWords,
+  active = true,
   first,
   handle,
   asOf,
@@ -128,6 +130,8 @@ export function CaptureForm({
   /** Words typed in an earlier step; else a correction starts from the line's own. */
   words: string;
   onWords: (words: string) => void;
+  /** An Add draft can be kept behind the correction search. */
+  active?: boolean;
   first: RefObject<HTMLElement | null>;
   handle: RefObject<FormHandle | null>;
   /** The date the page shows: nothing is written while it is a past one. */
@@ -571,6 +575,13 @@ export function CaptureForm({
                 setDraft((d) => ({ ...d, category }));
               }}
             />
+            {active && gate.open && !busy ? (
+              <DecisionCheck
+                draft={draft}
+                words={words}
+                destination={[topic, picked?.note ?? '']}
+              />
+            ) : null}
             <div>
               <label htmlFor={id('topic')} className={LABEL}>
                 Topic
