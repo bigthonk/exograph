@@ -1,0 +1,90 @@
+# Welcome and disposable sample walkthrough
+
+`ui/src/welcome/` greets a first-time user on an empty root and offers an optional
+correction walkthrough in an invented local project (**Larkspur**) so a reader can see why
+decision relationships matter without granting access to personal history.
+
+## Use from the existing workflow
+
+1. **On a fresh, empty root**, open the UI as usual (`/` redirects to `/atlas`). Once the
+   server confirms there are no readable notes, sources, unreadable files or repositories,
+   `Welcome` opens automatically. Choose **Try the sample** to open the **Sample memory**
+   walkthrough dialog, or choose **Open Atlas** to go straight to your project.
+2. **Walk through a changed decision in three short steps**:
+   - **Step 1 — Choose an action**: choose **Change to Wednesday** to record Mira’s stated
+     correction linked via `supersedes`, or choose **Keep Thursday guess** to see why acting
+     on an unverified AI inference leaves dependent work stale.
+   - **Step 2 — Follow the correction**: choose **Follow the correction** to see how the
+     linked **Support handoff** note (`depends_on`) shifts from Thursday–Saturday to
+     Wednesday–Friday.
+   - **Step 3 — Inspect why the old answer no longer holds**: choose **Inspect why Thursday
+     no longer holds** to compare the `supersedes` link, `Stated` human vs `Inferred` AI
+     provenance, source excerpts and the missing-record note.
+3. **Switch to an accessible text alternative**: toggle **Text alternative** at any step for
+   a linear plain-text summary of the current sample state, relationships and evidence.
+   Toggle **Text alternative** again to return to the visual view.
+4. **Reset or exit to your current project**: choose **Reset sample** to restart from
+   Step 1, **Close** / `Escape` to leave the dialog, or **Exit to current project** /
+   **Return to current project** to return to your Atlas.
+5. **Reopen in a populated root**: append `walkthrough=1` to the Atlas address — for
+   example `/atlas?walkthrough=1`, or `/atlas?vault=eng&note=decisions.md&walkthrough=1`
+   to keep your current selection (`walkthroughHref` in `useFirstRun.ts`). Reopening never
+   claims the root is empty and returns to your Atlas view with its selection parameters
+   and fragment preserved (and `walkthrough=1` removed) when you choose **Return to current
+   project**.
+
+## Isolation and access boundaries
+
+- **Disposable local data only**: all sample text and state live in React state inside
+  `Sample.tsx` and `sample-data.ts`. Steps inside the walkthrough (choosing an action,
+  following the correction, inspecting evidence, toggling the text alternative, resetting)
+  initiate no `/api/*` reads or writes, open no write session, write nothing to
+  `localStorage` or `sessionStorage`, and never record sample notes in the command palette’s
+  recent items (`ui/src/command/recent.ts`). Leaving the Welcome dialog via **Exit to
+  current project** navigates to the Atlas and refreshes the real graph just like **Open
+  Atlas**. While reopened over an active Atlas session (`?walkthrough=1`), the underlying
+  Atlas view’s own read-only background refreshes or selected-note reads may still run
+  independently without receiving any sample data or sending any write.
+- **Private history stays separate**: another person’s unreadable vaults or notes never
+  appear in the walkthrough, and reopening in a populated root does not trigger extra
+  `status` calls or alter the Atlas’s onboarding state.
+- **Missing data is distinct from a negative result**:
+  - Inside the sample, the **Release meeting** source records no rule for holiday weeks; the
+    walkthrough labels that explicitly as a missing record rather than a negative decision
+    that holidays never shift shipping.
+  - On real roots, `useFirstRun.ts` never treats an unavailable, refused (`401`/`403`),
+    `not_indexed`, `cut`, failed vault listing, refused selected-note read or
+    `as_of`-rejected response as an empty root. Reopening via `?walkthrough=1` waits for a
+    ready overview with no overview, vault-listing, selected-note read, retained status or
+    date errors, so real server errors and access refusals stay visible and retryable
+    instead of being masked by sample data.
+
+## Limitations
+
+- The walkthrough demonstrates one invented project (**Larkspur**) with fixed sample lines
+  and sources. It does not inspect, validate or modify your real vaults, MCP clients or
+  permissions.
+- Reopening with `?walkthrough=1` requires a signed-in, reachable Atlas overview with no
+  active overview, vault-listing, selected-note read, status or date errors; when the server
+  is unreachable or refuses access, the real sign-in or error state stays in front.
+- Demonstration state is discarded whenever you reset, close the dialog or leave the page.
+- No model calls or write calls are made during the walkthrough; interactions inside the
+  walkthrough initiate no network requests, though exiting the Welcome dialog via **Exit to
+  current project** refreshes the Atlas graph and the mounted Atlas session underneath
+  `?walkthrough=1` may still perform its own read-only background refresh.
+
+## Verification
+
+From `ui/`:
+
+```sh
+npm test -- src/welcome/
+npm run check
+```
+
+With a built binary (`ui/scripts/check-web.sh` or `EXOGRAPH_BIN`, Node 22.12+):
+
+```sh
+npm run e2e -- welcome.e2e.ts
+EXOGRAPH_BIN="$PWD/../target/portable/debug/exograph" node --experimental-strip-types src/welcome/check-walkthrough.mjs
+```

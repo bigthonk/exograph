@@ -1248,11 +1248,17 @@ function LiveAtlas({
     ![...snapshot.vaults.values()].some((v) => v.refreshing) &&
     vaultErrors.length === 0 &&
     snapshot.pendingAsOf === undefined;
+  const pendingSelection =
+    loc.note !== null &&
+    focusedVault !== null &&
+    (overview?.vaults.some((vault) => vault.id === focusedVault) ?? false) &&
+    (focusedState === undefined || focusedState.status === 'loading');
   const firstRun = useFirstRun(
     store,
     snapshot,
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
+    Boolean(pendingSelection || read.loading || read.error || repositories.error),
   );
   // The first steps (onboarding/) are for a memory the server has counted no note, source or
   // unreadable file in. Its repositories say nothing of that: `exograph init --repo .` makes
@@ -1318,7 +1324,7 @@ function LiveAtlas({
       window.clearTimeout(timer);
     };
   }, [outgrown]);
-  if (firstRun.show && !onMap && !welcomed) setWelcomed(true);
+  if (firstRun.show && !firstRun.reopened && !onMap && !welcomed) setWelcomed(true);
   // When a refused count may be asked for again: the error itself only says how long the wait
   // was, counted from when it came.
   const countHeld = useRef(0);
@@ -1340,7 +1346,7 @@ function LiveAtlas({
   // bars are back with the note, or a filter, and stay while Live is on, which is turned off
   // there. One the person has been in is not taken from them, unless the welcome page did.
   const [barsUsed, setBarsUsed] = useState(resumed);
-  if (firstRun.show && barsUsed) setBarsUsed(false);
+  if (firstRun.show && !firstRun.reopened && barsUsed) setBarsUsed(false);
   const barsAway =
     begun &&
     !onMap &&

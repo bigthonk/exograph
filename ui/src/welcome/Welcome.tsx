@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 
 import { useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
@@ -9,6 +9,7 @@ import { Page } from '../components/Page';
 import { isSinglePerson } from '../inspector/gate';
 import { useOverlay } from '../keyboard/useOverlay';
 import { Sample } from './Sample';
+import { exitWalkthroughSearch, isWalkthroughRequested } from './useFirstRun';
 
 const actions = [
   {
@@ -93,11 +94,44 @@ function BringNotes() {
 
 export function Welcome({ onOpenAtlas }: { onOpenAtlas: () => void }) {
   const session = useReadySession();
+  const location = useLocation();
   const navigate = useNavigate();
+  const reopened = isWalkthroughRequested(location.search);
   const [action, setAction] = useState<Action | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  useOverlay(action !== null);
+  const samplePrimary = useRef<HTMLButtonElement>(null);
+  // Keep underlying Atlas shortcuts (including Escape deselection) quiet while either
+  // a Welcome dialog or the standalone reopened walkthrough covers the map.
+  useOverlay(reopened || action !== null);
   const close = () => setAction(null);
+
+  if (reopened) {
+    const returnToProject = () => {
+      void navigate(
+        {
+          pathname: location.pathname,
+          search: exitWalkthroughSearch(location.search),
+          hash: location.hash,
+        },
+        { replace: true },
+      );
+    };
+    return (
+      <Page
+        title="Sample memory"
+        description="Disposable walkthrough with local sample data. Separate from your current project."
+        actions={
+          <Button variant="primary" onClick={returnToProject}>
+            Return to current project
+          </Button>
+        }
+      >
+        <section className="rounded-lg border border-line bg-surface p-4 shadow-sm sm:p-6">
+          <Sample headingLevel={2} />
+        </section>
+      </Page>
+    );
+  }
 
   return (
     <>
@@ -140,11 +174,13 @@ export function Welcome({ onOpenAtlas }: { onOpenAtlas: () => void }) {
         <Dialog
           title={action === 'Try the sample' ? 'Sample memory' : action}
           onClose={close}
+          {...(action === 'Try the sample' ? { initialFocus: samplePrimary } : {})}
           returnFocus={opener}
+          width={action === 'Try the sample' ? 'max-w-[680px]' : 'max-w-[560px]'}
         >
-          <div className="flex flex-col gap-4 overflow-y-auto p-6 text-md wrap-anywhere text-fg-muted">
+          <div className="flex flex-col gap-4 overflow-y-auto p-4 text-md wrap-anywhere text-fg-muted sm:p-6">
             {action === 'Try the sample' ? (
-              <Sample />
+              <Sample headingLevel={3} primaryRef={samplePrimary} />
             ) : action === 'Connect a client' ? (
               <Connect />
             ) : (
@@ -152,6 +188,16 @@ export function Welcome({ onOpenAtlas }: { onOpenAtlas: () => void }) {
             )}
             <div className="flex flex-wrap justify-end gap-2">
               <Button onClick={close}>Close</Button>
+              {action === 'Try the sample' ? (
+                <Button
+                  onClick={() => {
+                    close();
+                    onOpenAtlas();
+                  }}
+                >
+                  Exit to current project
+                </Button>
+              ) : null}
               {/* Setup connects a local root only. */}
               {action === 'Connect a client' && session.mode === 'local' ? (
                 <Button variant="primary" onClick={() => void navigate('/setup')}>
