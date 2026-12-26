@@ -46,17 +46,27 @@ export function useFirstRun(
   const [attempt, setAttempt] = useState(0);
   const { overview, error } = snapshot;
   const reopened = isWalkthroughRequested(location.search);
-  // Reopening waits for a ready overview without a rejected date, so server errors,
-  // refusals and invalid dates stay visible and populated roots are never mistaken for new.
+  const [retry, setRetry] = useState<ApiError | { forOverview: AtlasSnapshot['overview'] }>();
+  const requested = retry !== undefined && 'forOverview' in retry;
+  const failure = requested ? undefined : retry;
+  const hasVaultError = [...snapshot.vaults.values()].some((vault) => vault.status === 'error');
+  // Reopening waits for a ready overview without overview, vault, date or retained status
+  // failures, so server errors and refusals stay visible instead of being masked by sample data.
   const showReopened =
-    reopened && snapshot.status === 'ready' && overview !== null && !snapshot.asOfError;
-  // Leaving an explicitly reopened walkthrough goes to the Atlas instead of reopening
-  // Welcome on an empty root, while leaving populated/source roots' onboarding untouched.
+    reopened &&
+    snapshot.status === 'ready' &&
+    overview !== null &&
+    !snapshot.error &&
+    !snapshot.asOfError &&
+    !hasVaultError &&
+    failure === undefined;
+  // Leaving an explicitly reopened walkthrough on an empty root goes to the Atlas instead
+  // of reopening Welcome, without altering dismissed state on populated roots.
   const [shownReopened, setShownReopened] = useState(showReopened);
   if (showReopened && !shownReopened) setShownReopened(true);
   if (!reopened && shownReopened) {
     setShownReopened(false);
-    setDismissed(true);
+    if (empty) setDismissed(true);
   }
   const enabled =
     !reopened &&
@@ -86,15 +96,12 @@ export function useFirstRun(
   // before replacing the Atlas. Keep it mounted while the check is pending.
   // Keep a failed check and its RetryLater countdown across filters and Live
   // toggles. Allow an explicit retry there without replacing a filtered map.
-  const [retry, setRetry] = useState<ApiError | { forOverview: AtlasSnapshot['overview'] }>();
   const check =
     !reopened &&
     empty &&
     !overview?.cut &&
     snapshot.asOf === null &&
     (enabled || retry !== undefined);
-  const requested = retry !== undefined && 'forOverview' in retry;
-  const failure = requested ? undefined : retry;
   // A vault listing keeps the same overview, so an explicit retry can finish.
   // A newly accepted overview needs its own counts, even on returning to Now.
   const query = !reopened && (requested || (check && !failure));
@@ -119,6 +126,8 @@ export function useFirstRun(
   const counts = useMemo(() => (answer ? countsOf(answer) : undefined), [answer]);
   return {
     show: showReopened || (enabled && counts?.noteless === true && counts.repositories === 0),
+    /** True when the walkthrough was explicitly reopened via `?walkthrough=1`, not automatic first-run. */
+    reopened: showReopened,
     /** What `status` counted, while it is asked here. */
     counts,
     dismissed,

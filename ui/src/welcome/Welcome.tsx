@@ -100,7 +100,9 @@ export function Welcome({ onOpenAtlas }: { onOpenAtlas: () => void }) {
   const [action, setAction] = useState<Action | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const samplePrimary = useRef<HTMLButtonElement>(null);
-  useOverlay(!reopened && action !== null);
+  // Keep underlying Atlas shortcuts (including Escape deselection) quiet while either
+  // a Welcome dialog or the standalone reopened walkthrough covers the map.
+  useOverlay(reopened || action !== null);
   const close = () => setAction(null);
 
   if (reopened) {

@@ -1,5 +1,5 @@
-// Run from the repository root with EXOGRAPH_BIN set to the embedded build:
-//   EXOGRAPH_BIN="$PWD/target/portable/debug/exograph" node ui/src/welcome/check-walkthrough.mjs
+// Run from the repository root with EXOGRAPH_BIN set to the embedded build (Node 22.12+):
+//   EXOGRAPH_BIN="$PWD/target/portable/debug/exograph" node --experimental-strip-types ui/src/welcome/check-walkthrough.mjs
 // Verifies the disposable walkthrough in real Chromium against a populated root:
 // no write calls or sample leakage, keyboard-only completion, reduced motion, small screens,
 // accessible text alternative, WCAG 2.2 AA contrast in light and dark, and reopening.
@@ -109,10 +109,22 @@ try {
       });
       const page = await context.newPage();
       const apiCalls = [];
+      let inFlight = 0;
+      const isStream = (url) => url.pathname === '/api/events';
       page.on('request', (req) => {
         const url = new URL(req.url());
-        if (url.pathname.startsWith('/api/')) apiCalls.push(`${req.method()} ${url.pathname}`);
+        if (url.pathname.startsWith('/api/')) {
+          apiCalls.push(`${req.method()} ${url.pathname}`);
+          if (!isStream(url)) inFlight += 1;
+        }
       });
+      const done = (req) => {
+        const url = new URL(req.url());
+        if (url.pathname.startsWith('/api/') && !isStream(url))
+          inFlight = Math.max(0, inFlight - 1);
+      };
+      page.on('requestfinished', done);
+      page.on('requestfailed', done);
 
       // Open populated root with a selection, then reopen walkthrough with selection preserved.
       await page.goto(ui.link('/atlas?vault=person%2Falice&note=roadmap.md&walkthrough=1'));
@@ -126,7 +138,9 @@ try {
       );
       assert.equal(overflowBefore, false, `${theme}: horizontal overflow at 360px before steps`);
 
-      // Record API count before walkthrough interactions; zero API calls may fire during them.
+      // Wait for initial non-SSE Atlas read requests to settle before starting walkthrough
+      // interactions; walkthrough actions themselves must initiate zero API calls.
+      await expect.poll(() => inFlight, { timeout: 5000 }).toBe(0);
       const callsBeforeWalkthrough = apiCalls.length;
 
       // Pure keyboard-only completion (Tab / Shift+Tab / Enter — no .focus() or .click()).
@@ -186,6 +200,11 @@ try {
 
       await checkReducedMotion(page);
       await expect(page.locator('body')).not.toContainText(PRIVATE_TEXT);
+
+      // Pressing Escape on the standalone walkthrough must not clear the preserved Atlas selection.
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+      await expect(page).toHaveURL(/vault=person%2Falice&note=roadmap\.md&walkthrough=1/);
 
       // Return to the populated project via Shift+Tab + Enter.
       const exitButton = await tabTo(page, 'button', 'Return to current project', {

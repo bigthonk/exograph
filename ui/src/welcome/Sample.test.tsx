@@ -6,7 +6,9 @@ import { ApiError } from '../api/client';
 import { answerFromWorld, makeFixtureWorld } from '../atlas/fixture';
 import { graphClient, quietCanvas, renderApp } from '../atlas/test-helpers';
 import { recentNotes, rememberNote, resetRecentNotes } from '../command/recent';
+import { publishMemoryChange } from '../live/changes';
 import { STATUS } from '../test/fixtures';
+import { SAMPLE_PROJECT } from './sample-data';
 import { Sample } from './Sample';
 import { exitWalkthroughSearch, isWalkthroughRequested, walkthroughHref } from './useFirstRun';
 
@@ -141,8 +143,11 @@ describe('Sample correction walkthrough', () => {
     expect(
       within(dialog).getByText(/Holiday weeks were not recorded in the Release meeting source/),
     ).toBeVisible();
-    // Source excerpt itself genuinely omits holiday weeks rather than stating non-discussion.
-    expect(evidence).not.toHaveTextContent(/Holiday weeks were not discussed/);
+    // Source excerpt itself genuinely omits holiday weeks rather than stating any holiday rule.
+    expect(SAMPLE_PROJECT.correctionLine.sourceExcerpt).not.toMatch(/holiday/i);
+    const comparison = evidence.querySelector('dl');
+    expect(comparison).not.toBeNull();
+    expect(comparison?.textContent).not.toMatch(/holiday/i);
 
     // Tab to Text alternative (stable accessible name with aria-pressed toggle).
     await user.tab();
@@ -291,6 +296,14 @@ describe('reopening the walkthrough in a populated root', () => {
     await user.click(screen.getByRole('button', { name: 'Inspect why Thursday no longer holds' }));
     expect(screen.getByText('Missing record is not a negative result')).toBeVisible();
 
+    // Pressing Escape while a sample button has focus must not trigger Atlas deselect().
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    expect(router.state.location.search).toBe(
+      `?vault=eng&note=${encodeURIComponent(firstNote)}&walkthrough=1`,
+    );
+    expect(router.state.location.hash).toBe('#evidence');
+
     await user.click(screen.getByRole('button', { name: 'Return to current project' }));
     expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
     expect(router.state.location.search).toBe(`?vault=eng&note=${encodeURIComponent(firstNote)}`);
@@ -363,5 +376,44 @@ describe('reopening the walkthrough in a populated root', () => {
     renderApp(client, '/atlas?walkthrough=1');
     expect(await screen.findByText('Access denied')).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+  });
+
+  it('never masks a failed vault listing behind the reopened walkthrough when overview is ready', async () => {
+    const client = graphClient({
+      answer: (query) => {
+        if (query.vault) throw new ApiError(503, 'internal', 'Listing failed');
+        return empty;
+      },
+      tools: { status: fresh },
+    });
+    renderApp(client, '/atlas?vault=eng&walkthrough=1');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Listing failed');
+    expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+  });
+
+  it('does not trigger first-memory arrival on a source-only root if another client writes while walkthrough is open', async () => {
+    const user = userEvent.setup();
+    const oneSource = { ...fresh, vault: { ...fresh.vault, notes: 1 } };
+    const world = makeFixtureWorld(['eng'], 1);
+    let saved = false;
+    const client = graphClient({
+      answer: (query) => (saved ? answerFromWorld(world, query) : empty),
+      tools: { status: oneSource },
+    });
+    renderApp(client, '/atlas?walkthrough=1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+
+    // Another client saves a derived note while the standalone walkthrough stays open.
+    saved = true;
+    act(() => {
+      publishMemoryChange('write');
+    });
+    await waitFor(() => expect(client.graphCalls.length).toBeGreaterThan(1));
+
+    await user.click(screen.getByRole('button', { name: 'Return to current project' }));
+    expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
+    expect(screen.queryByText(/The first note is on the map/)).toBeNull();
+    expect(client.calls.filter((call) => call.tool === 'note_append')).toEqual([]);
+    expect(recentNotes()).toEqual([]);
   });
 });

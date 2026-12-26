@@ -36,9 +36,12 @@ decision relationships matter without granting access to personal history.
 ## Isolation and access boundaries
 
 - **Disposable local data only**: all sample text and state live in React state inside
-  `Sample.tsx` and `sample-data.ts`. The walkthrough makes no `/api/*` reads or writes,
-  opens no write session, writes nothing to `localStorage` or `sessionStorage`, and never
-  records sample notes in the command palette’s recent items (`ui/src/command/recent.ts`).
+  `Sample.tsx` and `sample-data.ts`. Walkthrough actions initiate no `/api/*` reads or
+  writes, open no write session, write nothing to `localStorage` or `sessionStorage`, and
+  never record sample notes in the command palette’s recent items (`ui/src/command/recent.ts`).
+  While reopened over an active Atlas session, the underlying Atlas view’s own read-only
+  background refreshes or selected-note reads may still run independently without receiving
+  any sample data or sending any write.
 - **Private history stays separate**: another person’s unreadable vaults or notes never
   appear in the walkthrough, and reopening in a populated root does not trigger extra
   `status` calls or alter the Atlas’s onboarding state.
@@ -47,19 +50,23 @@ decision relationships matter without granting access to personal history.
     walkthrough labels that explicitly as a missing record rather than a negative decision
     that holidays never shift shipping.
   - On real roots, `useFirstRun.ts` never treats an unavailable, refused (`401`/`403`),
-    `not_indexed`, `cut` or `as_of`-rejected response as an empty root. Reopening via
-    `?walkthrough=1` waits for a ready overview without a rejected date, so server errors
-    and access refusals stay visible instead of being masked by sample data.
+    `not_indexed`, `cut`, failed vault listing or `as_of`-rejected response as an empty
+    root. Reopening via `?walkthrough=1` waits for a ready overview with no overview,
+    vault-listing, retained status or date errors, so real server errors and access
+    refusals stay visible instead of being masked by sample data.
 
 ## Limitations
 
 - The walkthrough demonstrates one invented project (**Larkspur**) with fixed sample lines
   and sources. It does not inspect, validate or modify your real vaults, MCP clients or
   permissions.
-- Reopening with `?walkthrough=1` requires a signed-in, reachable Atlas overview; when the
-  server is unreachable or refuses access, the real sign-in or error state stays in front.
+- Reopening with `?walkthrough=1` requires a signed-in, reachable Atlas overview with no
+  active overview, vault-listing, status or date errors; when the server is unreachable or
+  refuses access, the real sign-in or error state stays in front.
 - Demonstration state is discarded whenever you reset, close the dialog or leave the page.
-- No model or network calls are made during the walkthrough.
+- No model calls or write calls are made during the walkthrough; walkthrough actions initiate
+  no network requests, though the mounted Atlas session underneath `?walkthrough=1` may still
+  perform its own read-only background refresh.
 
 ## Verification
 
@@ -70,9 +77,9 @@ npm test -- src/welcome/
 npm run check
 ```
 
-With a built binary (`ui/scripts/check-web.sh` or `EXOGRAPH_BIN`):
+With a built binary (`ui/scripts/check-web.sh` or `EXOGRAPH_BIN`, Node 22.12+):
 
 ```sh
 npm run e2e -- welcome.e2e.ts
-EXOGRAPH_BIN="$PWD/../target/portable/debug/exograph" node src/welcome/check-walkthrough.mjs
+EXOGRAPH_BIN="$PWD/../target/portable/debug/exograph" node --experimental-strip-types src/welcome/check-walkthrough.mjs
 ```
