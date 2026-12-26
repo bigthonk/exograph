@@ -80,11 +80,13 @@ class Handoff:
         self.sync()
 
     def git(self, *args):
-        when = "2026-12-01T08:00:00Z"
-        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
-                   GIT_AUTHOR_DATE=when, GIT_COMMITTER_DATE=when)
-        subprocess.run(["git", "-C", str(self.base / "code"), "-c", "user.name=Mara", "-c", "user.email=mara@example.test",
-                        *args], check=True, capture_output=True, env=env)
+        """Git in the folder of the invented code, whatever repository this shell's GIT_* names."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        for who in ("AUTHOR", "COMMITTER"):
+            env.update({"GIT_%s_NAME" % who: "Mara", "GIT_%s_EMAIL" % who: "mara@example.test",
+                        "GIT_%s_DATE" % who: "2026-12-01T08:00:00Z"})
+        subprocess.run(["git", "-C", str(self.base / "code"), *args], check=True, capture_output=True, env=env)
 
     def source(self, path, text):
         path = self.root / "vaults" / path

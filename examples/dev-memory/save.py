@@ -88,13 +88,13 @@ def write(memory, config, args, versions):
     return body
 
 
-def as_approved(line, sent):
-    """Whether a stored line is the one the preview showed, with the stamp and the day filled in."""
-    stamp = re.search(r"\(by:\S+ (\d{4}-\d\d-\d\d)\)", line)
+def as_approved(line, sent, agent):
+    """Whether a stored line is the one the preview showed, with the id and the day filled in."""
+    stamp = re.search(r"\(by:%s@[0-9a-f]{8} (\d{4}-\d\d-\d\d)\)" % re.escape(agent.split(":")[1]), line)
     return stamp is not None and line == stored(sent, stamp.group(0), stamp.group(1))
 
 
-def read_back(memory, args, body):
+def read_back(memory, args, body, agent):
     """The lines as the memory has them now, each with its place."""
     ids = [w["line_id"] for w in body["written"]]
     try:
@@ -105,7 +105,7 @@ def read_back(memory, args, body):
     if not set(ids) <= set(found):
         return "Saved to %s / %s, but it could not be read back. Look at the note." % (args["vault"], body["note"])
     lines, sent = [found[i] for i in ids], args["observations"]
-    same = len(lines) == len(sent) and all(as_approved(line["text"], o) for line, o in zip(lines, sent))
+    same = len(lines) == len(sent) and all(as_approved(line["text"], o, agent) for line, o in zip(lines, sent))
     return "\n".join(["Saved, and read back:" if same else
                       "Saved, but not word for word what the preview showed. Show the person what is there now:"]
                      + ["  %s\n    %s" % (place(l["loc"]), l["text"]) for l in lines])
@@ -120,7 +120,7 @@ def main():
                 args, versions = approved(memory, config, vault, proposal, options.code, directory)
             with Session(config, chain) as memory:
                 body = write(memory, config, args, versions)
-                print(shown(read_back(memory, args, body)))
+                print(shown(read_back(memory, args, body, config["agent"])))
     except Stop as why:
         sys.exit("Not saved. %s" % shown(str(why)))
 

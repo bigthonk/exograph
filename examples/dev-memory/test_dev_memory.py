@@ -68,7 +68,8 @@ PRIVATE = "Mara is leaving the project in March"
 
 
 def git(where, *args):
-    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
     return subprocess.run(["git", "-C", str(where), "-c", "user.name=Mara", "-c", "user.email=mara@example.test",
                            *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
 
@@ -533,7 +534,16 @@ class DevMemory(unittest.TestCase):
         path.write_text("\n".join(lines) + "\n")
 
     def test_the_handoff_runs_as_its_transcript_says(self):
-        self.assertEqual(handoff.transcript(BINARY), (HERE / "handoff.md").read_text(encoding="utf-8"))
+        other = self.root / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        names = {"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other), "GIT_INDEX_FILE": str(other / ".git/index"),
+                 "GIT_AUTHOR_NAME": "Else", "GIT_COMMITTER_EMAIL": "else@example.test"}
+        state = lambda: {str(p): p.read_bytes() for p in other.rglob("*") if p.is_file()}
+        before = state()
+        with mock.patch.dict(os.environ, names):
+            self.assertEqual(handoff.transcript(BINARY), (HERE / "handoff.md").read_text(encoding="utf-8"))
+        self.assertEqual(state(), before, "a repository that the shell's variables name is left alone")
 
     def test_a_reason_is_kept_only_in_the_words_of_whoever_decided(self):
         args, preview = self.run_check(self.proposal(self.decision()))
@@ -567,13 +577,63 @@ class DevMemory(unittest.TestCase):
         del silent["because"]
         self.send(self.run_check(self.proposal(silent))[0])
         self.assertIn("Already recorded", self.run_check(self.proposal(silent))[1])
-        self.refused("another label or reason", self.decision())
+        self.refused("another reason or source", self.decision())
         with Session(self.cfg, ["person:mara"]) as m:
             old = m.note(VAULT, "decisions/overview.md")["lines"][0]["loc"]
         fuller = self.decision(supersedes={"note": old["note"], "line_id": old["line_id"]})
         self.assertEqual(self.save(self.proposal(fuller))[1].returncode, 0)
         self.assertIn("Already recorded", self.run_check(self.proposal(self.decision()))[1])
-        self.refused("another label or reason", self.finding(text=self.decision()["text"]))
+        self.refused("another kind of line", self.finding(text=self.decision()["text"]))
+
+    def test_the_same_words_as_another_kind_or_on_another_source_are_not_dropped(self):
+        fact = {"category": "fact", "provenance": "stated", "text": "The overview test passes",
+                "sources": [{"title": "Issue 7", "quote": "overview"}]}
+        said = {"category": "rule", "provenance": "stated", "text": "We keep it", "unsourced": "call"}
+        self.send(self.run_check(self.proposal(fact, said))[0])
+        self.assertIn("Nothing new", self.run_check(self.proposal(fact, said))[1])
+        self.by_hand("sources/run.md", "# Run 8", "", "m1 ci: overview ok")
+        run = {"sources": [{"title": "Run 8", "at": "m1", "quote": "overview ok"}]}
+        self.refused("another kind of line", dict(fact, category="result"))
+        self.refused("another reason or source", dict(fact, **run))
+        self.refused("another reason or source", dict({k: v for k, v in said.items() if k != "unsourced"}, **run))
+        self.send(self.run_check(self.proposal(self.finding()))[0])
+        more = self.finding(code=self.finding()["code"] + [{"target": "src/palette.py", "shows": "return []"}])
+        shown = self.run_check(self.proposal(more, read_not_cited=[]))[1]
+        self.assertIn("Nothing new", shown)
+        self.assertIn("which does not cite code://%s/src/palette.py@" % PROJECT, shown)
+        self.assertNotIn("repo_markers@", shown)
+
+    def test_a_cited_source_is_not_also_named_as_uncited(self):
+        for name in ("sources/issue-7.md", "Issue 7"):
+            self.refused("both cited and not cited", self.decision(), read_not_cited=[name])
+
+    def test_identical_lines_keep_their_own_versions(self):
+        source = self.root / "vaults/person/mara/sources/issue-7.md"
+        line = {"category": "fact", "text": "A", "provenance": "stated", "sources": [{"title": "Issue 7", "at": "m1"}]}
+        seen, checksum = [], None
+        for text in (ISSUE, ISSUE + "m2 theo: More.\n"):
+            source.write_text(text)
+            with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
+                seen.append(m.note(VAULT, "sources/issue-7.md")["checksum"][:19])
+                checksum = m.must("note_append", vault=VAULT, note="twice.md", observations=[line],
+                                  **({"expected_checksum": checksum} if checksum else {"title": "Twice"}))["checksum"]
+        first, second = self.told("twice.md").split("twice.md:")[1:]
+        self.assertIn("missing   the words of Issue 7 @m1 at " + seen[0], first)
+        self.assertIn("now at %s, the version the session that saved this was shown" % seen[1], second)
+        self.assertNotIn("missing", second.split("Replaced")[0])
+
+    def test_code_a_line_cites_is_not_listed_as_only_shown(self):
+        anchor = "code://%s/src/overview.py#repo_markers@%s" % (PROJECT, self.first)
+        whole = "code://%s/src/palette.py@%s" % (PROJECT, self.first)
+        with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
+            m.must("read", anchor=anchor)
+            m.must("read", repo=PROJECT, path="src/palette.py", lines=[1, 1])
+            m.must("read", repo=PROJECT, path="src/limits.py", lines=[1, 1])
+            m.must("note_append", vault=VAULT, note="cites.md", title="Cites", observations=[
+                {"category": "fact", "text": "Both %s %s" % (anchor, whole), "provenance": "inferred"}])
+        rows = [l for l in self.told("cites.md").splitlines() if " shown  " in l]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn("src/limits.py#L1-L1 at " + self.first[:12], rows[0])
 
     def test_an_inference_does_not_replace_a_persons_word(self):
         self.send(self.run_check(self.proposal(self.decision(), self.finding()))[0])
@@ -625,8 +685,12 @@ class DevMemory(unittest.TestCase):
             line, = m.note(VAULT, "decisions/overview.md")["lines"]
             body = {"note": "decisions/overview.md", "written": [{"line_id": line["loc"]["line_id"]}]}
             sent = {"category": "finding", "text": "Something else", "provenance": "inferred"}
-            said = save.read_back(m, {"vault": VAULT, "observations": [sent]}, body)
+            said = save.read_back(m, {"vault": VAULT, "observations": [sent]}, body, "agent:helper")
         self.assertIn("not word for word", said)
+        day, sent = "2026-12-26", {"category": "fact", "text": "A", "provenance": "inferred"}
+        line = check.stored(sent, "(by:helper@0123abcd %s)" % day, day)
+        self.assertTrue(save.as_approved(line, sent, "agent:helper"))
+        self.assertFalse(save.as_approved(line, sent, "agent:other"))
 
     def test_a_save_keeps_the_cited_versions_and_no_search_hit(self):
         self.send(self.run_check(self.proposal(self.finding(text="An overview line nearby"), note="near.md", title="Near"))[0])
@@ -641,7 +705,7 @@ class DevMemory(unittest.TestCase):
                                    direction="out", kind=["evidence"])
                 self.assertEqual([e["to"] for e in edges], [{"vault": VAULT, "note": "sources/issue-7.md", "checksum": checksum}])
         told = self.told()
-        self.assertIn("the version the save was shown", told)
+        self.assertIn("the version the session that saved this was shown", told)
         self.assertIn("shown     sources/issue-7.md (person/mara) to the session", told.split("[finding]")[1])
         self.assertNotIn("to the session", told.split("[finding]")[0], "what a line cites is not listed as only shown")
 
@@ -668,7 +732,16 @@ class DevMemory(unittest.TestCase):
                 save.main()
         source.write_text(ISSUE)
         self.assertEqual(self.files(), before)
-        self.assertEqual(self.cli("save.py", code, stdin=json.dumps(mine)).returncode, 0)
+
+        def last(session, tool, **args):
+            if tool == "note_append":       # after the last look: the gap the README names
+                source.write_text(ISSUE + "m2 theo: And the archived ones?\n")
+            return call(session, tool, **args)
+        given["stdin"], out = io.StringIO(json.dumps(mine)), io.StringIO()
+        with mock.patch.object(Session, "call", last), mock.patch.multiple(sys, **given), redirect_stdout(out):
+            save.main()
+        self.assertIn("Saved, and read back:", out.getvalue())
+        self.assertIn("missing   the words of Issue 7 @m1 at sha256:" + hashlib.sha256(ISSUE.encode()).hexdigest()[:12], self.told())
 
     def test_a_private_source_does_not_travel_to_a_shared_vault(self):
         self.by_hand("sources/talk.md", "# Private talk", "", "m1 mara: " + PRIVATE)
@@ -709,9 +782,9 @@ class DevMemory(unittest.TestCase):
         source = self.root / "vaults/person/mara/sources/issue-7.md"
         source.write_text(ISSUE.replace("Show every", "Hide every"))
         told = self.told()
-        self.assertIn("missing   the words of Issue 7 @m1 as cited: it was at sha256:", told)
+        self.assertIn("missing   the words of Issue 7 @m1 at sha256:", told)
         self.assertIn("says now  \u201cm1 mara: Hide every", told)
-        self.assertNotIn("the version the save was shown", told)
+        self.assertNotIn(", the version the session that saved this was shown\n    says  ", told)
         source.write_text("# Issue 7\n\nm3 mara: Moved.\n")
         self.assertIn("no one message of that number", self.told())
         source.unlink()
@@ -724,7 +797,7 @@ class DevMemory(unittest.TestCase):
                      "- [result] F src:[[Issue 7]] @m1 #stated")
         sync(self.root)
         lines = dict(zip("ABCDEF", self.told("hand.md").split("hand.md:")[1:]))
-        self.assertIn("missing   which version of Issue 7 @m1 was cited: no save kept one", lines["A"])
+        self.assertIn("missing   which version of Issue 7 @m1 this was: the session that saved this was shown none", lines["A"])
         self.assertIn("missing   the reason", lines["A"])
         self.assertIn("the line cites the whole source", lines["B"])
         self.assertIn("that revision cannot be opened here", lines["C"])
@@ -741,7 +814,7 @@ class DevMemory(unittest.TestCase):
             m.note(VAULT, "sources/issue-7.md")
             m.must("note_append", vault=VAULT, note="two.md", title="Two", observations=[
                 {"category": "decision", "text": "A", "provenance": "stated", "sources": [{"title": "Issue 7", "at": "m1"}]}])
-        self.assertIn("missing   which version of Issue 7 @m1 was cited: the save was shown 2", self.told("two.md"))
+        self.assertIn("missing   which version of Issue 7 @m1 this was: the session that saved this was shown 2", self.told("two.md"))
 
     def test_a_correction_shows_and_the_old_line_stays(self):
         self.save(self.proposal(self.decision()))
@@ -753,7 +826,8 @@ class DevMemory(unittest.TestCase):
         self.save(self.proposal(later))
         now, then = self.told(), self.told(today="2099-01-01")
         self.assertIn("Replaced or over, and kept: nothing", now)
-        self.assertIn("from      2099-01-01, so not yet", now)
+        self.assertNotIn("hides archived", now.split("From a later day")[0])
+        self.assertIn("from      2099-01-01, so not yet", now.split("From a later day")[1])
         self.assertIn("replaced  2099-01-01, by person/mara / decisions/overview.md", now)
         holds, over = then.split("Replaced or over, and kept")
         self.assertIn("The overview hides archived repositories\n    is        a person's decision\n    because   nobody can open them", holds)

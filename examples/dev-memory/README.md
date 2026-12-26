@@ -88,7 +88,7 @@ python3 examples/dev-memory/save.py <code> <<< '<the same proposal>'
 `save.py` checks the proposal again and writes to the memory at the `root` of your opt-in. The
 code stands for the proposal, the exact lines, the versions of the sources, the author and that
 one memory. If any of these is no longer what the preview showed, or the note or the indexed
-commit has changed, it refuses, and you need a new preview. So a save does not land in another
+commit of the code cited has changed, it refuses, and you need a new preview. So a save does not land in another
 memory, even a copy, whatever your client's own connection is set to. The author is the assistant
 acting for you. A save sent twice adds nothing the second time and says where the lines are.
 
@@ -101,7 +101,10 @@ length of a save the memory has an empty `.save-...` folder. If one stays behind
 **What is kept.** The preview prints each line as it will stand in the note. The passages you see
 beside it are there for you to judge, and are not kept. The server also records what it showed the
 connection that writes. `save.py` opens one for that alone, and has it shown the cited sources and
-nothing else, so what stays is the version of each. What the search for older lines turned up is
+nothing else, so what stays is the version of each. The server compares only the note with what the
+preview saw. A source edited in the milliseconds between its last look and the write does not stop
+the save, but the version kept is the one you approved, and reading back shows that it changed.
+What the search for older lines turned up is
 not in it, and neither is what the assistant read before: no record of that is made up. The
 preview lists what was read and not cited, and says what a later reader will miss.
 
@@ -119,13 +122,14 @@ python3 examples/dev-memory/recall.py decisions/overview.md --vault team/map
 
 It reads as the person and agent of the opt-in, never writes, and works with capture off. For
 each line of the note it shows whose word it is, the reason, the source with its words, the code
-as it was pinned, and who saved it. What no longer holds comes after what does, with all it rested
-on and the line that replaced it.
+as it was pinned, and who saved it. What holds only from a later day comes next, and then what no
+longer holds, with all it rested on and the line that replaced it.
 
 | Row | Means |
 |---|---|
-| `says` | The words at the place cited, in the version the save was shown |
-| `says now` | The words there today. The version cited is another, or is not known: see `missing` |
+| `source` | The source cited, and its version today. A line names no version of its own: what is known is which one the session that saved it was shown |
+| `says` | The words at the place cited, in the version that session was shown |
+| `says now` | The words there today. That session was shown another version, or none: see `missing` |
 | `shown` | The session that saved the line was shown this too. The line does not cite it, so it is no support |
 | `missing` | What is not recorded or cannot be opened, such as the reason or the version of a source |
 
@@ -190,5 +194,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-49 tests in about thirty seconds, on invented code and notes, against a real server. CI does not
+53 tests in about thirty seconds, on invented code and notes, against a real server. CI does not
 run them.

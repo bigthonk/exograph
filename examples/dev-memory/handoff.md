@@ -157,7 +157,7 @@ Holds now
     The overview shows every indexed repository
     is        a person's decision
     because   a repository nobody wrote about yet is still worth opening
-    source    Issue 7 @m1, sources/issue-7.md now at sha256:7fb2578e25ab, the version the save was shown
+    source    Issue 7 @m1, sources/issue-7.md now at sha256:7fb2578e25ab, the version the session that saved this was shown
     says      “m1 mara: Show every indexed repository in the overview, because a repository nobody wrote about yet is still worth opening.”
     saved by  person:mara > agent:helper, <day>
     shown     sources/check-run-31.md (team/map) to the session that saved this. The line does not cite it: no support
@@ -176,11 +176,13 @@ Holds now
   team/map / decisions/overview.md:14 ^<line 3>  [result]
     test_overview fails, with one of two repositories drawn
     is        an automated result
-    source    Check run 31 @m1, sources/check-run-31.md now at sha256:3a194e87464e, the version the save was shown
+    source    Check run 31 @m1, sources/check-run-31.md now at sha256:3a194e87464e, the version the session that saved this was shown
     says      “m1 ci: test_overview FAILED, 1 of 2 repositories drawn”
     saved by  person:mara > agent:helper, <day>
     shown     sources/issue-7.md (team/map) to the session that saved this. The line does not cite it: no support
     missing   the code revision this is the result for
+
+From a later day: nothing
 
 Replaced or over, and kept: nothing
 
@@ -255,7 +257,7 @@ Holds now
   team/map / decisions/overview.md:14 ^<line 3>  [result]
     test_overview fails, with one of two repositories drawn
     is        an automated result
-    source    Check run 31 @m1, sources/check-run-31.md now at sha256:3a194e87464e, the version the save was shown
+    source    Check run 31 @m1, sources/check-run-31.md now at sha256:3a194e87464e, the version the session that saved this was shown
     says      “m1 ci: test_overview FAILED, 1 of 2 repositories drawn”
     saved by  person:mara > agent:helper, <day>
     shown     sources/issue-7.md (team/map) to the session that saved this. The line does not cite it: no support
@@ -265,10 +267,12 @@ Holds now
     The overview shows every indexed repository that is not archived
     is        a person's decision
     because   nobody can open them
-    source    Issue 9 @m1, sources/issue-9.md now at sha256:c1e47da686f7, the version the save was shown
+    source    Issue 9 @m1, sources/issue-9.md now at sha256:c1e47da686f7, the version the session that saved this was shown
     says      “m1 mara: Leave archived repositories out of the overview, because nobody can open them.”
     saved by  person:mara > agent:helper, <day>
     replaces  ^<line 1> in decisions/overview.md
+
+From a later day: nothing
 
 Replaced or over, and kept
 
@@ -281,7 +285,7 @@ Replaced or over, and kept
     saved by  person:mara > agent:helper, <day>
     replaced  <day>, by team/map / decisions/overview.md:15 ^<line 4>
     shown     sources/check-run-31.md (team/map) to the session that saved this. The line does not cite it: no support
-    missing   the words of Issue 7 @m1 as cited: it was at sha256:7fb2578e25ab then and has changed
+    missing   the words of Issue 7 @m1 at sha256:7fb2578e25ab, the version the session that saved this was shown
 
 What an investigation read before a save is not recorded, unless a line cites it.
 Nothing here approves a change or permits a deployment.

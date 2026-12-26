@@ -201,7 +201,7 @@ def check(memory, proposal, vault):
         related = [r for r in listed(item, "related", what)]
         if not all(isinstance(r, str) and re.fullmatch(RELATED, r) for r in related):
             raise Stop("%s: related takes the full URL of a GitHub issue, pull request or commit" % what)
-        cited_paths |= {c["path"] for c in code}
+        cited_paths |= {c["path"] for c in code} | {n for c, _, _, (path, _) in sources for n in (path, c["title"])}
         old = replaced(memory, vault, item["supersedes"], what) if "supersedes" in item else None
         if claim(text) in said or (old and old["loc"]["line_id"] in gone):
             raise Stop("%s says or replaces the same as an earlier claim of this proposal" % what)
@@ -213,11 +213,15 @@ def check(memory, proposal, vault):
             raise Stop("%s is recorded already at %s. Say instead why the older line no longer holds"
                        % (what, place(others[0]["loc"])))
         if same and not old:
-            alike = [s for s in same if (s["provenance"], parted(claim(s["text"]))[1]) == (label, because)]
+            cites = {(c["title"], c.get("at")) for c, _, _, _ in sources}
+            alike = [s for s in same if (s["provenance"], parted(claim(s["text"]))[1]) == (label, because)
+                     and category(s) in (sort, None) and cites <= {(c["target"], c.get("at")) for c in s["sources"]}]
             if not alike:
-                raise Stop("%s is recorded already at %s, with another label or reason. Replace that line if this one "
-                           "is right" % (what, place(same[0]["loc"])))
+                raise Stop("%s is recorded already at %s, as another kind of line or with another reason or source. "
+                           "Replace that line if this one is right" % (what, place(same[0]["loc"])))
             lines.append("  Already recorded at %s" % place(alike[0]["loc"]))
+            lines += ["    which does not cite " + c["anchor"] for c in code
+                      if c["anchor"] not in [a["anchor"] for a in alike[0]["anchors"]]]
             continue
         if (old and old["provenance"] == "stated" and category(old) in OWN_WORD + (None,)
                 and not (label == "stated" and sort in OWN_WORD)):
