@@ -3,7 +3,9 @@
 
     EXOGRAPH_BINARY=... python3 examples/dev-memory/test_dev_memory.py"""
 from concurrent.futures import ThreadPoolExecutor
+import datetime
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -19,8 +21,10 @@ import unittest
 from unittest import mock
 
 import check
+import handoff
 import links
 import memory
+import recall
 import save
 from memory import Session, Stop, REPO, REVIEWS
 
@@ -137,8 +141,8 @@ class DevMemory(unittest.TestCase):
     def run_check(self, proposal, vault=VAULT, **config):
         config = dict(self.cfg, **config)
         with Session(config, [config["person"], config["agent"]]) as m:
-            args, lines, unused = check.check(m, proposal, vault)
-        return args, check.preview(config, vault, proposal, args, lines, unused)
+            args, *rest = check.check(m, proposal, vault)
+        return args, check.preview(config, vault, proposal, args, *rest)
 
     def refused(self, saying, *claims, **more):
         with self.assertRaises(Stop) as why:
@@ -509,6 +513,254 @@ class DevMemory(unittest.TestCase):
         self.assertEqual(status(), before)
         ignored = subprocess.run(["git", "check-ignore", "-q", memory.CONFIG], cwd=REPO)
         self.assertEqual(ignored.returncode, 0, "the opt-in file names a private folder")
+
+    # ---- the reason, the versions, and reading back
+
+    REASON = "a repository nobody wrote about yet is still worth opening"
+
+    def decision(self, **more):
+        return dict({"category": "decision", "provenance": "stated", "text": "The overview shows every indexed repository",
+                     "because": self.REASON, "sources": [{"title": "Issue 7", "at": "m1", "quote": "Show every indexed"}]}, **more)
+
+    def told(self, note="decisions/overview.md", vault=VAULT, config=None, today=None):
+        config = dict(self.cfg, **config or {})
+        with Session(config, [config["person"], config["agent"]]) as m:
+            return recall.recall(m, vault, note, today or datetime.date.today().isoformat())
+
+    def by_hand(self, name, *lines):
+        path = self.root / "vaults/person/mara" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines) + "\n")
+
+    def test_the_handoff_runs_as_its_transcript_says(self):
+        self.assertEqual(handoff.transcript(BINARY), (HERE / "handoff.md").read_text(encoding="utf-8"))
+
+    def test_a_reason_is_kept_only_in_the_words_of_whoever_decided(self):
+        args, preview = self.run_check(self.proposal(self.decision()))
+        self.assertIn("because   " + self.REASON, preview)
+        self.assertNotIn("missing", preview)
+        self.assertIn("(reason: %s)" % self.REASON, args["observations"][0]["text"])
+        self.refused("gives the reason", self.decision(because="it is prettier"))
+        self.refused("A guess at it", self.finding(because=self.REASON))
+        self.refused("A guess at it", self.decision(category="fact"))
+        for text in ("It is so (reason: none)", "It is so #stated"):
+            self.refused("out of the text", self.decision(text=text))
+            self.refused("out of the text", self.decision(because=text))
+        self.assertIn("missing   a source", self.run_check(self.proposal(self.decision(sources=[], unsourced="call")))[1])
+        silent = self.decision()
+        del silent["because"]
+        self.assertIn("missing   the reason", self.run_check(self.proposal(silent))[1])
+        self.refused("without brackets", self.decision(sources=[], unsourced="call (Monday)"))
+
+    def test_a_result_is_what_a_program_printed(self):
+        result = {"category": "result", "provenance": "stated", "text": "The overview test passes",
+                  "sources": [{"title": "Issue 7", "quote": "every indexed repository"}]}
+        preview = self.run_check(self.proposal(result))[1]
+        self.assertIn("is        an automated result", preview)
+        self.assertIn("missing   the code revision", preview)
+        self.assertNotIn("missing", self.run_check(self.proposal(dict(result, code=self.finding()["code"])))[1])
+        self.refused("a result is what", dict(result, provenance="inferred"))
+        self.refused("unsourced is for", dict(result, sources=[], unsourced="call"))
+
+    def test_the_same_words_with_another_reason_or_label_are_not_dropped(self):
+        silent = self.decision()
+        del silent["because"]
+        self.send(self.run_check(self.proposal(silent))[0])
+        self.assertIn("Already recorded", self.run_check(self.proposal(silent))[1])
+        self.refused("another label or reason", self.decision())
+        with Session(self.cfg, ["person:mara"]) as m:
+            old = m.note(VAULT, "decisions/overview.md")["lines"][0]["loc"]
+        fuller = self.decision(supersedes={"note": old["note"], "line_id": old["line_id"]})
+        self.assertEqual(self.save(self.proposal(fuller))[1].returncode, 0)
+        self.assertIn("Already recorded", self.run_check(self.proposal(self.decision()))[1])
+        self.refused("another label or reason", self.finding(text=self.decision()["text"]))
+
+    def test_an_inference_does_not_replace_a_persons_word(self):
+        self.send(self.run_check(self.proposal(self.decision(), self.finding()))[0])
+
+        def standing():
+            with Session(self.cfg, ["person:mara"]) as m:
+                return [l["loc"] for l in m.note(VAULT, "decisions/overview.md")["lines"] if memory.standing(l)]
+        decided, found = ({"note": l["note"], "line_id": l["line_id"]} for l in standing())
+        cites = {"provenance": "stated", "code": [], "sources": self.decision()["sources"]}
+        for wrong in ({}, {"category": "decision"}, {"category": "result", **cites}, {"category": "fact", **cites}):
+            self.refused("only another replaces it", self.finding(text="It hides some", supersedes=decided, **wrong))
+        self.send(self.run_check(self.proposal(self.finding(text="It draws what repo_markers returns", supersedes=found),
+                                               self.decision(text="It shows them all", supersedes=decided)))[0])
+        again = {"note": standing()[1]["note"], "line_id": standing()[1]["line_id"]}
+        self.refused("only another replaces it", self.finding(text="It hides some", supersedes=again))
+        with Session(self.cfg, ["person:mara"]) as m:       # as saved before a replacement said what it is
+            m.must("note_append", vault=VAULT, note="older.md", title="Older", observations=[
+                {"category": "supersedes", "text": "Mara stays replaces [[private.md#^%s]]" % m.note(VAULT, "private.md")["lines"][0]
+                 ["loc"]["line_id"], "provenance": "stated", "unsourced": "call"}])
+            older = m.note(VAULT, "older.md")["lines"][0]["loc"]
+        self.assertIn("does not say as what", self.told("older.md"))
+        self.refused("or may be one", self.finding(text="It hides some", supersedes={"note": "older.md", "line_id": older["line_id"]}))
+        told = self.told().split("Replaced or over")[0]
+        for part in ("It draws what repo_markers returns\n    is        an agent's inference",
+                     "It shows them all\n    is        a person's decision"):
+            self.assertIn(part, told)
+
+    def test_the_preview_shows_the_stored_lines_word_for_word(self):
+        claims = (self.decision(), self.finding(date="2026-11"),
+                  self.decision(text="We keep it", sources=[], unsourced="review call"),
+                  self.finding(text="Both say so", sources=[{"title": "Issue 7", "quote": "Show"},
+                                                            {"title": "sources/issue-7.md", "at": "m1", "quote": "Show"}]))
+        before = self.files()
+        preview = self.run_check(self.proposal(*claims))[1]
+        self.assertEqual(self.files(), before)
+        promised = [l[2:] for l in preview.splitlines() if l.startswith("  - [")]
+        self.assertEqual(self.save(self.proposal(*claims))[1].stdout.splitlines()[0], "Saved, and read back:")
+        kept = [l for l in self.files()[NOTE].decode().splitlines() if l.startswith("- [")]
+        self.assertEqual(len(kept), 4)
+        day = datetime.date.today().isoformat()
+        self.assertEqual([re.sub(r"(by:helper@)[0-9a-f]{8}", r"\1<id>", l) for l in kept], [l.replace("<day>", day) for l in promised])
+        for part in ("Show every indexed", "a.repo for a", "src/palette.py"):
+            for name in set(self.files()) - set(before):
+                self.assertNotIn(part.encode(), self.files()[name], name)
+
+    def test_a_line_stored_otherwise_is_not_called_as_approved(self):
+        self.send(self.run_check(self.proposal(self.finding()))[0])
+        with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
+            line, = m.note(VAULT, "decisions/overview.md")["lines"]
+            body = {"note": "decisions/overview.md", "written": [{"line_id": line["loc"]["line_id"]}]}
+            sent = {"category": "finding", "text": "Something else", "provenance": "inferred"}
+            said = save.read_back(m, {"vault": VAULT, "observations": [sent]}, body)
+        self.assertIn("not word for word", said)
+
+    def test_a_save_keeps_the_cited_versions_and_no_search_hit(self):
+        self.send(self.run_check(self.proposal(self.finding(text="An overview line nearby"), note="near.md", title="Near"))[0])
+        proposal = self.proposal(self.decision(), self.finding())
+        code, saved = self.save(proposal)
+        self.assertEqual((saved.returncode, saved.stderr), (0, ""))
+        self.assertIn("near.md", self.cli("check.py", stdin=json.dumps(self.proposal(self.finding(text="An overview")))).stdout)
+        checksum = "sha256:" + hashlib.sha256(ISSUE.encode()).hexdigest()
+        with Session(self.cfg, ["person:mara"]) as m:
+            for line in m.note(VAULT, "decisions/overview.md")["lines"]:
+                edges, _ = m.pages("links", "edges", vault=VAULT, note="decisions/overview.md", line_id=line["loc"]["line_id"],
+                                   direction="out", kind=["evidence"])
+                self.assertEqual([e["to"] for e in edges], [{"vault": VAULT, "note": "sources/issue-7.md", "checksum": checksum}])
+        told = self.told()
+        self.assertIn("the version the save was shown", told)
+        self.assertIn("shown     sources/issue-7.md (person/mara) to the session", told.split("[finding]")[1])
+        self.assertNotIn("to the session", told.split("[finding]")[0], "what a line cites is not listed as only shown")
+
+    def test_a_changed_source_or_quote_needs_a_new_preview(self):
+        mine = self.proposal(self.decision())
+        code = re.search(r"save\.py ([0-9a-f]{16})", self.cli("check.py", stdin=json.dumps(mine)).stdout).group(1)
+        source, before = self.root / "vaults/person/mara/sources/issue-7.md", self.files()
+        source.write_text(ISSUE + "m2 theo: And the archived ones?\n")
+        self.assertIn("not what the preview showed", self.cli("save.py", code, stdin=json.dumps(mine)).stderr)
+        source.write_text(ISSUE)
+        other = json.loads(json.dumps(mine))
+        other["claims"][0]["sources"][0]["quote"] = "every indexed repository"
+        self.assertIn("not what the preview showed", self.cli("save.py", code, stdin=json.dumps(other)).stderr)
+        # Between the second look at the proposal and the write, on the connection that writes.
+        call, state = Session.call, {}
+
+        def late(session, tool, **args):
+            if state.setdefault("first", session) is not session and tool == "read":
+                source.write_text(ISSUE + "m2 theo: And the archived ones?\n")
+            return call(session, tool, **args)
+        given = {"argv": ["save.py", code, "--config", str(self.root / "opt-in.json")], "stdin": io.StringIO(json.dumps(mine))}
+        with mock.patch.object(Session, "call", late), mock.patch.multiple(sys, **given):
+            with self.assertRaisesRegex(SystemExit, "Not saved. sources/issue-7.md changed since the preview"):
+                save.main()
+        source.write_text(ISSUE)
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.cli("save.py", code, stdin=json.dumps(mine)).returncode, 0)
+
+    def test_a_private_source_does_not_travel_to_a_shared_vault(self):
+        self.by_hand("sources/talk.md", "# Private talk", "", "m1 mara: " + PRIVATE)
+        self.by_hand("sources/issue-7.md", "# Issue 7", "", "m1 mara: Mine says " + PRIVATE)
+        before = self.files()
+        for title in ("Private talk", "sources/talk.md", "person/mara/sources/talk.md"):
+            claim = self.finding(code=[], sources=[{"title": title, "at": "m1", "quote": "Mara is leaving"}])
+            result = self.cli("check.py", "--share", "team/map", stdin=json.dumps(self.proposal(claim)))
+            self.assertEqual((result.returncode, result.stdout), (1, ""))
+            self.assertIn("One in another vault cannot be cited", result.stderr)
+            self.assertNotIn(PRIVATE, result.stderr)
+        # The team's own source of the same name is the one that counts.
+        shared = lambda quote: self.cli("check.py", "--share", "team/map", stdin=json.dumps(
+            self.proposal(self.finding(sources=[{"title": "Issue 7", "quote": quote}]))))
+        self.assertIn("does not say", shared("Mine says").stderr)
+        self.assertEqual(shared("Show every indexed").returncode, 0)
+        self.assertEqual(self.files(), before)
+
+    def test_another_persons_agent_reads_it_back_and_a_private_note_stays_private(self):
+        theo = {"person": "person:theo", "agent": "agent:outsider", "capture": "off"}
+        self.save(self.proposal(self.decision(), self.finding()), "--share", "team/map")
+        told = self.told(vault="team/map", config=theo)
+        for part in ("read by person:theo > agent:outsider", "a person's decision", "because   " + self.REASON,
+                     "an agent's inference, not a decision", "saved by  person:mara > agent:helper", "approves"):
+            self.assertIn(part, told)
+        self.save(self.proposal(self.finding()))
+        path = self.root / "theo.json"
+        path.write_text(json.dumps(dict(self.cfg, **theo)))
+        ask = lambda note, vault: subprocess.run([sys.executable, str(HERE / "recall.py"), note, "--vault", vault, "--config", str(path)],
+                                                 capture_output=True, text=True)
+        self.assertEqual(ask("decisions/overview.md", "team/map").stdout.strip(), told)
+        hidden, absent = ask("decisions/overview.md", VAULT), ask("decisions/none.md", VAULT)
+        self.assertEqual((hidden.returncode, hidden.stdout), (1, ""))
+        self.assertEqual(hidden.stderr.replace("overview", "none"), absent.stderr, "it does not say that there is one")
+
+    def test_what_cannot_be_established_is_said(self):
+        self.save(self.proposal(self.decision(), self.finding()))
+        source = self.root / "vaults/person/mara/sources/issue-7.md"
+        source.write_text(ISSUE.replace("Show every", "Hide every"))
+        told = self.told()
+        self.assertIn("missing   the words of Issue 7 @m1 as cited: it was at sha256:", told)
+        self.assertIn("says now  \u201cm1 mara: Hide every", told)
+        self.assertNotIn("the version the save was shown", told)
+        source.write_text("# Issue 7\n\nm3 mara: Moved.\n")
+        self.assertIn("no one message of that number", self.told())
+        source.unlink()
+        sync(self.root)
+        self.assertIn("nothing here has that name now", self.told())
+        source.write_text(ISSUE)
+        gone = "code://%s/src/overview.py#repo_markers@%s" % (PROJECT, "0" * 40)
+        self.by_hand("hand.md", "# Hand", "", "- [decision] A src:[[Issue 7]] @m1 #stated (2026-11-01)", "- [rule] B src:[[Issue 7]] #stated",
+                     "- [fact] C %s #inferred" % gone, "- [decision] D #stated (unsourced - owner fiat, call)", "- [fact] E",
+                     "- [result] F src:[[Issue 7]] @m1 #stated")
+        sync(self.root)
+        lines = dict(zip("ABCDEF", self.told("hand.md").split("hand.md:")[1:]))
+        self.assertIn("missing   which version of Issue 7 @m1 was cited: no save kept one", lines["A"])
+        self.assertIn("missing   the reason", lines["A"])
+        self.assertIn("the line cites the whole source", lines["B"])
+        self.assertIn("that revision cannot be opened here", lines["C"])
+        self.assertIn("missing   a source, so no version of one either", lines["D"])
+        self.assertIn("nobody says whose word this is", lines["E"])
+        self.assertIn("missing   any evidence", lines["E"])
+        self.assertIn("is        an automated result", lines["F"])
+
+    def test_a_save_that_was_shown_two_versions_names_neither(self):
+        source = self.root / "vaults/person/mara/sources/issue-7.md"
+        with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
+            m.note(VAULT, "sources/issue-7.md")
+            source.write_text(ISSUE + "m2 theo: More.\n")
+            m.note(VAULT, "sources/issue-7.md")
+            m.must("note_append", vault=VAULT, note="two.md", title="Two", observations=[
+                {"category": "decision", "text": "A", "provenance": "stated", "sources": [{"title": "Issue 7", "at": "m1"}]}])
+        self.assertIn("missing   which version of Issue 7 @m1 was cited: the save was shown 2", self.told("two.md"))
+
+    def test_a_correction_shows_and_the_old_line_stays(self):
+        self.save(self.proposal(self.decision()))
+        with Session(self.cfg, ["person:mara"]) as m:
+            old = m.note(VAULT, "decisions/overview.md")["lines"][0]["loc"]
+        later = self.decision(text="The overview hides archived repositories", sources=[], unsourced="review call",
+                              because="nobody can open them", date="2099-01-01",
+                              supersedes={"note": old["note"], "line_id": old["line_id"]})
+        self.save(self.proposal(later))
+        now, then = self.told(), self.told(today="2099-01-01")
+        self.assertIn("Replaced or over, and kept: nothing", now)
+        self.assertIn("from      2099-01-01, so not yet", now)
+        self.assertIn("replaced  2099-01-01, by person/mara / decisions/overview.md", now)
+        holds, over = then.split("Replaced or over, and kept")
+        self.assertIn("The overview hides archived repositories\n    is        a person's decision\n    because   nobody can open them", holds)
+        self.assertNotIn(self.REASON, holds)
+        self.assertIn("because   " + self.REASON, over)
+        self.assertIn("replaces  ^" + old["line_id"], holds)
+        self.assertNotIn("so not yet", then)
 
     # ---- older notes
 
