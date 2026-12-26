@@ -64,7 +64,9 @@ def packet(args):
     if ce.digest(raw) != args.approved:
         raise ValueError
     data = json.loads(raw)
-    if (data["version"] != 1 or not data["items"] or not isinstance(data["items"], list)
+    if (type(data["version"]) is not int or data["version"] != 1
+            or not data["items"] or not isinstance(data["items"], list)
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", data["location"])
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", data["revision"])
             or ce.digest(read_file(args.copy, ce.BUDGETS[1])) != data["copy"]):
         raise ValueError

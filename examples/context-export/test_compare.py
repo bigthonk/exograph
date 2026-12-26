@@ -74,6 +74,7 @@ class Packet(unittest.TestCase):
         approved = self.approved()
         self.assertEqual(self.copy.read_bytes(), Path(SAMPLE).read_bytes())
         self.assertEqual(self.manifest.stat().st_mode & 0o777, 0o600)
+        self.assertIn("test guesses", self.export())
         text = self.manifest.read_text()
         for absent in ("mira", "Tern", "tablet", "code:", "survey", "/", "Gannet", "projects"):
             self.assertNotIn(absent, text)
@@ -156,6 +157,19 @@ class Packet(unittest.TestCase):
         self.copy.write_bytes(self.copy.read_bytes().replace(b"tablet", b"secret"))
         self.assertEqual(self.compare(approved, code=2), ["Packet unverifiable"])
 
+    def test_invalid_fields_are_refused_even_with_matching_digest(self):
+        self.approved()
+        original = self.manifest.read_bytes()
+        for key, value in (("version", True), ("revision", "unknown"), ("location", "/secret"), ("line", -1),
+                           ("kind", "secret"), ("hash", "../../secret"), ("hash", "https://example.test")):
+            with self.subTest(key=key, value=value):
+                data = json.loads(original)
+                target = data if key in data else data["items"][0]
+                target[key] = value
+                self.manifest.write_text(json.dumps(data))
+                digest = ce.digest(self.manifest.read_bytes())
+                self.assertEqual(self.compare(digest, code=2), ["Packet unverifiable"])
+
     @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH for the live round trip")
     def test_round_trip(self):
         binary = str(Path(os.environ["EXOGRAPH"]).resolve())
@@ -207,10 +221,16 @@ class Packet(unittest.TestCase):
         self.source[-1] = "person:jonas"
         self.copy, self.manifest = [Path(shutil.copy(path, self.home)) for path in other_files]
         self.assertEqual(self.compare(other, "Gannet"), ["L12 unchanged", "L11 unchanged"])
-        decision = line_id(public.read_text(), "[decision]")
-        with public.open("a", encoding="utf-8") as f:
-            f.write("- [supersedes] Keep the records here [[Gannet#^%s]] #stated "
-                    "(by:jonas 2026-11-30) (unsourced - owner fiat, standup 2026-11-30)\n" % decision)
+        original = public.read_text()
+        decision = line_id(original, "[decision]")
+        correction = ("- [supersedes] Keep the records here [[Gannet#^%s]] #stated "
+                      "(by:jonas 2026-11-30) (unsourced - owner fiat, standup 2026-11-30)\n" % decision)
+        duplicate = next(line for line in original.splitlines() if line.startswith("- [decision]"))
+        for extra in (duplicate, correction.replace("supersedes", "contradiction"),
+                      correction.replace("#stated", "#inferred")):
+            public.write_text(original + extra)
+            self.assertEqual(self.compare(other, "Gannet", 2), ["L12 unchanged", "L11 unverifiable"])
+        public.write_text(original + correction)
         self.assertEqual(self.compare(other, "Gannet", 1, "2027-01-01"),
                          ["L12 withdrawn", "L11 replaced"])
 
