@@ -2,7 +2,7 @@
 // 320px role=log list when open. Newest at the bottom. Pause stops following; replay
 // redraws recorded events 400ms apart (800ms after a write).
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 
 import { Button } from '../components/Button';
 import { Kbd } from '../components/Kbd';
@@ -88,6 +88,7 @@ function StepRow({
   children: React.ReactNode;
 }) {
   const name = agentName(event);
+  const toolId = useId();
   return (
     <li>
       <div className="flex items-center gap-1">
@@ -113,12 +114,14 @@ function StepRow({
         <button
           type="button"
           aria-expanded={inspecting}
+          aria-label={`Inspect request #${String(event.seq)}`}
+          aria-describedby={toolId}
           className="min-h-8 rounded-md px-2 text-sm font-medium text-fg hover:bg-surface-2 aria-expanded:bg-accent-soft aria-expanded:text-accent-soft-fg"
           onClick={onInspect}
         >
-          Inspect{' '}
-          <span className="sr-only">
-            request #{event.seq} {event.tool}
+          Inspect
+          <span className="sr-only" id={toolId}>
+            {event.tool}
           </span>
         </button>
       </div>
@@ -208,12 +211,13 @@ export function TraceDrawer({
     panel.focus();
   }, [focusRequest]);
 
-  useEffect(() => {
-    if (!open || trace.visible.length === 0) return;
+  const followEnd = useEffectEvent(() => {
     const scroller = scrollerRef.current;
-    if (!scroller) return;
-    if (!inspected && !trace.paused) scroller.scrollTop = scroller.scrollHeight;
-  }, [open, inspected, trace.paused, trace.visible.length, trace.latest?.seq]);
+    if (scroller && !inspected) scroller.scrollTop = scroller.scrollHeight;
+  });
+  useEffect(() => {
+    if (open && !trace.paused && trace.visible.length > 0) followEnd();
+  }, [open, trace.paused, trace.visible.length, trace.latest?.seq]);
 
   const latest = trace.latest;
   const labels = sessionLabels(trace.sessions);
@@ -267,6 +271,8 @@ export function TraceDrawer({
             {trace.replaying ? <span className="text-xs text-fg-muted">Replaying</span> : null}
             {trace.gap ? (
               <span className="text-xs text-warning">Some earlier steps were dropped</span>
+            ) : trace.limited ? (
+              <span className="text-xs text-fg-muted">History limit reached</span>
             ) : null}
             <div className="ml-auto flex items-center gap-2">
               {/* Always there, even with no session, so a reset does not take focus out of the drawer. */}

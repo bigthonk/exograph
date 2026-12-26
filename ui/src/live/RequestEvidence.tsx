@@ -93,6 +93,7 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
         <p>Reconnected. Calls may be missing.</p>
       ) : null}
       {trace.gap ? <p>Gap in trace. Some steps are missing.</p> : null}
+      {trace.limited ? <p>History limit reached. Older steps may be missing.</p> : null}
       {!event.ok ? (
         <p>Request failed. No result to inspect.</p>
       ) : (
@@ -116,6 +117,9 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
             ) : null}
             <p className="text-fg-muted">
               Locations may be incomplete. The trace has no note checksums.
+              {places.some((p) => p.kind === 'code')
+                ? ' File edits and code revisions are unavailable.'
+                : null}
             </p>
           </div>
           <div>

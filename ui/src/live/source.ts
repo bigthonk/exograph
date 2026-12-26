@@ -117,7 +117,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
               return;
             }
             if (more.kind !== 'page') break;
-            if (more.page.reset) {
+            if (more.page.reset || !more.page.newest) {
               // The cursor belonged to a previous file. This is a new first page.
               handlers.onReset();
               pages.length = 0;
@@ -125,14 +125,11 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
             pages.push(more.page);
             older = more.page.older;
           }
-          if (older !== undefined) handlers.onGap();
           const from = pages[0]?.newest;
-          const epoch = from?.split('-')[0];
+          handlers.onHistory?.(from?.split('-')[0]);
           const chronological = pages.flatMap((page) => page.events).reverse();
-          for (const event of chronological) {
-            if (epoch) event.cursor = `${epoch}-${String(event.seq)}`;
-            handlers.onEvent(event);
-          }
+          for (const event of chronological) handlers.onEvent(event);
+          if (older !== undefined) handlers.onGap(pages.length === 10 ? 'limit' : undefined);
           handlers.onOpen();
           const streamOptions: Parameters<typeof createEventStream>[0] = {
             coordinateTabs: options.coordinateTabs ?? false,

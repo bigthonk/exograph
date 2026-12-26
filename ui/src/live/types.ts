@@ -56,9 +56,11 @@ export interface LiveEvent {
 export type StreamStatus = 'idle' | 'connecting' | 'live' | 'lost' | 'denied';
 
 export interface StreamHandlers {
+  /** The history's file, even when no calls are visible. Absent epoch means no file. */
+  onHistory?: (epoch: string | undefined) => void;
   onEvent: (event: LiveEvent, history?: boolean) => void;
   onReset: () => void;
-  onGap: () => void;
+  onGap: (reason?: 'limit') => void;
   onOpen: (polling?: boolean) => void;
   /** A refusal (403) ends access to the trace without signing the viewer out. */
   onLost: (message?: string, refused?: boolean) => void;

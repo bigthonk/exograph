@@ -48,6 +48,7 @@ export interface LiveTrace {
   lostMessage: string;
   deniedToken: string | null;
   gap: boolean;
+  limited: boolean;
   reconnected: boolean;
   setPaused: (paused: boolean) => void;
   setShowOwn: (on: boolean) => void;
@@ -163,6 +164,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
   const [lostMessage, setLostMessage] = useState('Live connection lost');
   const [deniedToken, setDeniedToken] = useState<string | null>(null);
   const [gap, setGap] = useState(false);
+  const [limited, setLimited] = useState(false);
   const [reconnected, setReconnected] = useState(false);
   const [generation, setGeneration] = useState(0);
   const pausedRef = useRef(paused);
@@ -236,6 +238,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       setEvents([]);
       setAnnouncement('');
       setGap(false);
+      setLimited(false);
       setReconnected(false);
     };
     const source = resolveLiveSource(injected, showOwn);
@@ -260,12 +263,16 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             setAssertive('');
           }
         },
-        onEvent: (event, history) => {
+        onHistory: (file) => {
           if (cancelled) return;
           // Retry and "Show my own calls" reload history without a resume cursor.
-          const file = event.cursor?.split('-')[0];
-          if (file && epoch.current && file !== epoch.current) discardHistory();
-          if (file) epoch.current = file;
+          if (epoch.current && file !== epoch.current) discardHistory();
+          epoch.current = file;
+        },
+        onEvent: (event, history) => {
+          if (cancelled) return;
+          // The file may have first appeared after an empty history page.
+          if (event.cursor) epoch.current = event.cursor.split('-')[0];
           if (!history) publishActivity();
           const key = `${event.session}-${String(event.seq)}`;
           if (seen.current.has(key)) return;
@@ -291,7 +298,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             return a.seq - b.seq;
           });
           const next = prune(sorted, sessionLocked.current ? chosenSession.current : null);
-          if (next.length < sorted.length) setGap(true);
+          if (next.length < sorted.length) setLimited(true);
           eventsRef.current = next;
           if (remember(known.current, event, next)) setRegistry([...known.current.values()]);
           setEvents(next);
@@ -329,8 +336,12 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
           // The events of the old file are gone, and with them any write not yet seen.
           publishMemoryChange('look');
         },
-        onGap: () => {
+        onGap: (reason) => {
           if (cancelled) return;
+          if (reason === 'limit') {
+            setLimited(true);
+            return;
+          }
           setGap(true);
           // A gap in the initial history predates the views. A gap while
           // listening may have hidden a new write.
@@ -341,6 +352,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
           if (refused) {
             cancelled = true;
             discardHistory();
+            if (!message || message === 'Live connection lost') message = 'Trace access refused';
           }
           lostSince.current = true;
           publishLiveState({ status: 'lost' });
@@ -500,6 +512,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     lostMessage,
     deniedToken,
     gap,
+    limited,
     reconnected,
     setPaused,
     setShowOwn: changeShowOwn,

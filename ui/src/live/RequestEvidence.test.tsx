@@ -71,9 +71,7 @@ function load(...events: LiveEvent[]) {
 }
 
 function inspect(seq: number) {
-  fireEvent.click(
-    screen.getByRole('button', { name: new RegExp(`Inspect request #${String(seq)} `) }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: `Inspect request #${String(seq)}` }));
   return screen.getByRole('region', { name: 'Request evidence' });
 }
 
@@ -83,6 +81,11 @@ afterEach(() => {
 });
 
 describe('request evidence in the trace drawer', () => {
+  it('keeps one tool action per write in the live log', () => {
+    load(append(1, correction));
+    expect(screen.getAllByRole('button', { name: /note_append/ })).toHaveLength(1);
+  });
+
   it('orders a lookup, read and correction by sequence and isolates simultaneous clients', () => {
     const read = call(3, { tool: 'read', subject: target });
     const change = append(5, correction);
@@ -162,6 +165,17 @@ describe('request evidence in the trace drawer', () => {
     expect(panel.textContent.split(correction)).toHaveLength(21);
   });
 
+  it('distinguishes the history limit from a stream gap and flags missing code revisions', () => {
+    const send = load(call(1, { touched: [{ kind: 'code', repo: 'rail', path: 'clock.rs' }] }));
+    const panel = inspect(1);
+    expect(panel).toHaveTextContent('File edits and code revisions are unavailable');
+    send((h) => h.onGap('limit'));
+    expect(panel).toHaveTextContent('History limit reached');
+    expect(panel).not.toHaveTextContent('Gap in trace');
+    send((h) => h.onGap());
+    expect(panel).toHaveTextContent('Gap in trace');
+  });
+
   it.each([401, 403])('discards pending history on a %i from an older page', async (status) => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
@@ -192,12 +206,50 @@ describe('request evidence in the trace drawer', () => {
     const panel = inspect(3);
     expect(panel).toHaveTextContent(correction);
     refuse(new Response('', { status: 403 }));
-    await screen.findByRole('alert');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Trace access refused');
     expect(panel).not.toBeInTheDocument();
     expect(screen.queryByRole('log')).toBeNull();
   });
 
+  it.each([{ newest: 'cd-1' }, {}])(
+    'clears old evidence on an empty replacement page %j',
+    async (head) => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(Response.json({ events: [lookup], newest: 'ab-2' }))
+        .mockResolvedValueOnce(new Response(new ReadableStream()))
+        .mockResolvedValueOnce(Response.json({ events: [], ...head }))
+        .mockResolvedValueOnce(new Response(new ReadableStream()));
+      render(<Drawer source={createLiveSource({ fetch, getToken: () => null })} />);
+      await screen.findByRole('log');
+      const panel = inspect(2);
+      fireEvent.click(screen.getByLabelText('Show my own calls'));
+      await screen.findByText('No calls yet. Live firing starts when an agent uses this memory.');
+      expect(panel).not.toBeInTheDocument();
+    },
+  );
+
+  it('keeps a gap warning when a reload finds a new file and the older page fails', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ events: [lookup], newest: 'ab-2' }))
+      .mockResolvedValueOnce(new Response(new ReadableStream()))
+      .mockResolvedValueOnce(
+        Response.json({ events: [append(3, correction)], newest: 'cd-3', older: 'cd-3' }),
+      )
+      .mockResolvedValueOnce(new Response('', { status: 500 }))
+      .mockResolvedValueOnce(new Response(new ReadableStream()));
+    render(<Drawer source={createLiveSource({ fetch, getToken: () => null })} />);
+    await screen.findByRole('log');
+    const oldPanel = inspect(2);
+    fireEvent.click(screen.getByLabelText('Show my own calls'));
+    await screen.findByRole('button', { name: /Inspect request #3/ });
+    expect(oldPanel).not.toBeInTheDocument();
+    expect(inspect(3)).toHaveTextContent('Gap in trace');
+  });
+
   it('reports loss, reconnect and gaps and drops evidence on denial without polling', async () => {
+    vi.useFakeTimers();
     const first = new TransformStream<Uint8Array>();
     const next = new TransformStream<Uint8Array>();
     const writer = first.writable.getWriter();
@@ -208,12 +260,13 @@ describe('request evidence in the trace drawer', () => {
       .mockResolvedValueOnce(new Response(first.readable));
     vi.stubGlobal('fetch', fetch);
     render(<Drawer source={createLiveSource({ fetch, getToken: () => null })} />);
-    await screen.findByRole('log');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     const panel = inspect(2);
     const encoder = new TextEncoder();
     await act(() => writer.write(encoder.encode('event: gap\ndata: {}\n\n')));
     expect(panel).toHaveTextContent('Gap');
-    vi.useFakeTimers();
     fetch.mockResolvedValueOnce(new Response(next.readable));
     // End the first response and let the existing retry timer resume it.
     await act(async () => {

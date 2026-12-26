@@ -376,8 +376,11 @@ describe('the live drawer against a real UI server', () => {
       expect(performance.now() - stdioAt, 'ms from the stdio call to the drawer').toBeLessThan(
         BUDGET_MS,
       );
-      await user.click(screen.getByRole('button', { name: /Inspect request .* search/ }));
+      await user.click(
+        screen.getByRole('button', { name: /Inspect request/, description: 'search' }),
+      );
       const evidence = screen.getByRole('region', { name: 'Request evidence' });
+      expect(evidence).toHaveTextContent('search');
       expect(evidence).toHaveTextContent('vault org');
       expect(evidence).toHaveTextContent('handbook.md');
       expect(evidence).not.toHaveTextContent('Thursday');
@@ -425,7 +428,9 @@ describe('the live drawer against a real UI server', () => {
         BUDGET_MS,
       );
       expect(evidence).not.toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: /Inspect request .* read/ }));
+      await user.click(
+        screen.getByRole('button', { name: /Inspect request/, description: 'read' }),
+      );
       expect(screen.getByRole('region', { name: 'Request evidence' })).toHaveTextContent(
         'Target · org · handbook.md',
       );
