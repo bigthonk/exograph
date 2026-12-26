@@ -131,9 +131,10 @@ describe('request evidence in the trace drawer', () => {
         subject: target,
         touched: lookup.touched ?? [],
       }),
+      call(5, { tool: 'read', subject: target, ok: false }),
     );
     expect(inspect(1)).toHaveTextContent('Count unavailable');
-    expect(inspect(2)).toHaveTextContent('No later matching call observed');
+    expect(inspect(2)).toHaveTextContent('No later successful read or write observed');
     const empty = inspect(3);
     expect(empty).toHaveTextContent('0 visible hits');
     expect(empty).not.toHaveTextContent('Returned identifiers unavailable');
@@ -214,6 +215,44 @@ describe('request evidence in the trace drawer', () => {
     render(<Drawer source={source} open={false} />);
     expect(screen.getByRole('button')).toHaveTextContent('Trace access refused');
   });
+
+  it('replaces an earlier refusal message if a retry is denied', () => {
+    let first = true;
+    const source: LiveSource = {
+      start(handlers) {
+        if (first) handlers.onLost('Earlier refusal', true);
+        else handlers.onDenied('unauthorized');
+        first = false;
+      },
+    };
+    render(<Drawer source={source} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Earlier refusal');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Trace access denied');
+  });
+
+  it.each([true, false])(
+    'a complete reload clears only a paging gap, stream gap = %s',
+    (streamGap) => {
+      let first = true;
+      const source: LiveSource = {
+        start(handlers) {
+          handlers.onHistory?.('ab');
+          handlers.onEvent(lookup);
+          if (first) handlers.onGap();
+          handlers.onOpen();
+          if (first && streamGap) handlers.onGap();
+          first = false;
+        },
+      };
+      render(<Drawer source={source} />);
+      const panel = inspect(2);
+      expect(panel).toHaveTextContent('Gap in trace');
+      fireEvent.click(screen.getByLabelText('Show my own calls'));
+      if (streamGap) expect(panel).toHaveTextContent('Gap in trace');
+      else expect(panel).not.toHaveTextContent('Gap in trace');
+    },
+  );
 
   it.each([true, false])('bounds paging across resets, last page failed = %s', async (failed) => {
     const fetch = vi.fn<typeof globalThis.fetch>();

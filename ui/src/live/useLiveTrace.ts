@@ -163,7 +163,8 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
   const [assertive, setAssertive] = useState('');
   const [lostMessage, setLostMessage] = useState('Live connection lost');
   const [deniedToken, setDeniedToken] = useState<string | null>(null);
-  const [gap, setGap] = useState(false);
+  const [streamGap, setStreamGap] = useState(false);
+  const [historyGap, setHistoryGap] = useState(false);
   const [limited, setLimited] = useState(false);
   const [reconnected, setReconnected] = useState(false);
   const [generation, setGeneration] = useState(0);
@@ -237,7 +238,8 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
       setHeld(0);
       setEvents([]);
       setAnnouncement('');
-      setGap(false);
+      setStreamGap(false);
+      setHistoryGap(false);
       setLimited(false);
       setReconnected(false);
     };
@@ -268,6 +270,9 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
           // Retry and "Show my own calls" reload history without a resume cursor.
           if (epoch.current && file !== epoch.current) discardHistory();
           epoch.current = file;
+          // A fresh snapshot replaces the paging warning. It cannot prove that
+          // a gap in the live stream was filled.
+          setHistoryGap(false);
         },
         onEvent: (event, history) => {
           if (cancelled) return;
@@ -342,10 +347,13 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             setLimited(true);
             return;
           }
-          setGap(true);
-          // A gap in the initial history predates the views. A gap while
-          // listening may have hidden a new write.
-          if (opened.current) publishMemoryChange('look');
+          if (!opened.current) {
+            setHistoryGap(true);
+            return;
+          }
+          // A gap while listening may have hidden a new write.
+          setStreamGap(true);
+          publishMemoryChange('look');
         },
         onLost: (message, refused) => {
           if (cancelled) return;
@@ -367,7 +375,8 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
           setDeniedToken(token ?? null);
           publishLiveState({ status: 'denied' });
           setStatus('denied');
-          setAssertive('Live connection lost');
+          setLostMessage('Trace access denied');
+          setAssertive('Trace access denied');
         },
       },
       controller.signal,
@@ -511,7 +520,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     assertive,
     lostMessage,
     deniedToken,
-    gap,
+    gap: historyGap || streamGap,
     limited,
     reconnected,
     setPaused,

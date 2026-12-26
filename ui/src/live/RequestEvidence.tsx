@@ -155,7 +155,10 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
                 Same note or file. The trace cannot confirm a correction or which lines were read.
               </p>
             ) : targets.length ? (
-              <p>No later matching call observed in the visible steps.</p>
+              <p>
+                No later successful read or write observed for the same note or file in the visible
+                steps.
+              </p>
             ) : (
               <p>No note or file to compare with later calls.</p>
             )}
