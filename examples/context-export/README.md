@@ -160,8 +160,9 @@ first and sixth references verify. The other five need confirmation.
 Only the approved items get IDs. The check uses the current note's detailed
 reference metadata. It never follows a link, checks a source's text or verifies
 the truth of a statement. A source can change while its name still resolves.
-An unresolved kind stays unconfirmed even if its links resolve. For an agent
-acting for a person, supply both `--as agent:...` and `--for person:...`.
+While an open question, dispute, guess or other unresolved kind still holds
+as such, it stays `missing_confirmation` even if its sources or code change.
+For an agent acting for a person, supply both `--as agent:...` and `--for person:...`.
 Repeat `--for` for each intervening agent in chain order.
 The local binary trusts the caller you supply. Replay only illustrates the
 recorded scope.

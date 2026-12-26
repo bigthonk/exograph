@@ -175,6 +175,18 @@ class Packet(unittest.TestCase):
         self.recipient(approved, "--out", report, answer="export\n", code=2)
         self.assertEqual(report.read_text(), preview.splitlines()[1] + "\n")
 
+    def test_recipient_requires_evidence_even_for_a_stated_line(self):
+        approved = self.approved("--decision", "aea5d5944a75")
+        args = self.live_args(approved) + ["--recipient", "--on", DAY]
+        _, body = ce.Replay(ce.RESPONSES).call("read", {
+            "note": "Tern", "verbosity": "detailed", "max_lines": ce.PAGE})
+        obs = next(item for item in body["lines"] if item["category"] == "supersedes")
+        del obs["unsourced"]
+        with mock.patch.object(subprocess, "run") as run, mock.patch("sys.stdout", io.StringIO()) as out:
+            run.return_value = subprocess.CompletedProcess([], 0, json.dumps(body))
+            self.assertEqual(compare.main(args), 2)
+            self.assertRegex(out.getvalue(), r"^PREVIEW\n[0-9a-f]{24} missing_confirmation\n\Z")
+
     def test_sidecar_is_never_overwritten(self):
         self.manifest.write_text("mine")
         self.export("--out", self.copy, answer="export\n", code=2)
@@ -284,10 +296,12 @@ class Packet(unittest.TestCase):
         self.manifest = Path(shutil.copy(self.manifest, self.home))
         self.source[-1] = "person:jonas"
         missing = "missing_confirmation"
-        ids = self.report(approved, ["verified", "verified", missing, "verified", missing],
-                          note="Gannet", code=2)
+        initial = ["verified", "verified", missing, "verified", missing]
+        ids = self.report(approved, initial, note="Gannet", code=2)
         direct = self.source
-        self.source = [*direct[:-1], "agent:checker", "--for", "person:jonas", "--for", "agent:assistant"]
+        self.source = [*direct[:-1], "agent:checker", "--for", "person:jonas"]
+        self.assertEqual(self.report(approved, initial, note="Gannet", code=2), ids)
+        self.source += ["--for", "agent:assistant"]
         self.assertEqual(self.report(approved, ["withheld"] * 5, note="Gannet", code=2), ids)
         self.source = direct
         correction = ("- [supersedes] New private label [[Gannet#^%s]] #stated "
