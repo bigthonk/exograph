@@ -85,6 +85,17 @@ export function draftOf(
   return { checksum: note.checksum, day, claims };
 }
 
+export function supportFor({ citations, unavailable }: Claim, omitted: ReadonlySet<string>) {
+  const kept = citations.filter((ref) => !omitted.has(ref));
+  const removed = citations.length - kept.length;
+  const unsupported = kept.length === 0 && removed > 0;
+  const missing = unavailable ? 'Evidence unavailable' : 'No citation recorded';
+  const summary = citations.length
+    ? `Citations kept ${kept.length} · removed ${removed}${unavailable ? ' · Some evidence unavailable' : ''}`
+    : missing;
+  return { kept, unsupported, summary, missing };
+}
+
 export function handoff(
   { day, claims }: Draft,
   omitted: ReadonlySet<string>,
@@ -92,20 +103,20 @@ export function handoff(
 ) {
   const references = new Map<string, number>();
   const unsupported: number[] = [];
-  const lines = claims.map(({ words, by, citations, unavailable }, i) => {
-    const links = citations
-      .filter((ref) => !omitted.has(ref))
-      .map((ref) => {
-        const number = references.get(ref) ?? references.size + 1;
-        references.set(ref, number);
-        return `[${number}]`;
-      });
-    if (!links.length && citations.length) unsupported.push(i + 1);
+  const lines = claims.map((claim, i) => {
+    const support = supportFor(claim, omitted);
+    const links = support.kept.map((ref) => {
+      const number = references.get(ref) ?? references.size + 1;
+      references.set(ref, number);
+      return `[${number}]`;
+    });
+    if (support.unsupported) unsupported.push(i + 1);
     return [
-      `${i + 1}. ${words}`,
-      ...(attribution ? [`By ${by}`] : []),
-      links.join(' ') || 'No citation included',
-      ...(unavailable ? ['Some evidence unavailable'] : []),
+      `${i + 1}. ${claim.words}`,
+      ...(attribution ? [`By ${claim.by}`] : []),
+      links.join(' ') ||
+        (support.unsupported ? 'Evidence omitted · No citation included' : support.missing),
+      ...(claim.unavailable && claim.citations.length ? ['Some evidence unavailable'] : []),
     ].join(' · ');
   });
   const evidence = [...references].map(([ref, number]) => `[${number}] ${ref}`);

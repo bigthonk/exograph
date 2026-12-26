@@ -1,7 +1,7 @@
 import { useState, type Ref } from 'react';
 
 import { Button } from '../../components/Button';
-import { handoff, type Draft } from './handoff-text';
+import { handoff, supportFor, type Draft } from './handoff-text';
 import { isSource, isVisible, noteKey, type Listing } from './selection';
 
 interface Props {
@@ -109,7 +109,7 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
         <>
           <fieldset disabled={busy} className="flex flex-col gap-2">
             <legend className="mb-2 font-semibold">Include in the copy</legend>
-            {draft.claims.map(({ words }, index) => (
+            {draft.claims.map((claim, index) => (
               <label key={index} className="wrap-anywhere">
                 <input
                   type="checkbox"
@@ -122,7 +122,12 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
                     setMessage('');
                   }}
                 />{' '}
-                {words}
+                {claim.words}
+                {!removed.has(index) && (
+                  <span className="block pl-5 text-sm text-fg-muted">
+                    {supportFor(claim, omitted).summary}
+                  </span>
+                )}
               </label>
             ))}
             <label>
@@ -160,12 +165,28 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
             {attribution && claims.length ? 'included' : 'omitted'} · {preview.bytes} bytes
           </p>
           {preview.unsupported.length > 0 && (
-            <p role="alert" className="rounded-md bg-warning-soft p-3 text-warning">
-              {preview.unsupported.length === 1
-                ? `Observation ${preview.unsupported[0]} is`
-                : `Observations ${preview.unsupported.join(', ')} are`}{' '}
-              unsupported in this copy because you removed the last citation.
-            </p>
+            <div className="flex flex-col items-start gap-2 rounded-md bg-warning-soft p-3">
+              <p role="alert" className="text-warning">
+                {preview.unsupported.length === 1
+                  ? `Observation ${preview.unsupported[0]} is`
+                  : `Observations ${preview.unsupported.join(', ')} are`}{' '}
+                unsupported in this copy because you removed the last citation. Copy with the
+                “Evidence omitted” label or leave out these observations.
+              </p>
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  const next = new Set(removed);
+                  draft.claims.forEach((claim, index) => {
+                    if (supportFor(claim, omitted).unsupported) next.add(index);
+                  });
+                  setRemoved(next);
+                  setMessage('');
+                }}
+              >
+                Omit unsupported observations
+              </Button>
+            </div>
           )}
           {preview.text ? (
             <pre
