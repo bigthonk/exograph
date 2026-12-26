@@ -17,10 +17,16 @@ class Unavailable(Exception):
     """No reliable comparison. Do not forward tool errors or candidate names."""
 
 
+def was_cut(value):
+    if isinstance(value, dict):
+        return value.get("cut") or any(map(was_cut, value.values()))
+    return isinstance(value, list) and any(map(was_cut, value))
+
+
 def checked(server, tool, args):
     ok, body, _ = server.call(tool, args)
-    if (not ok or mcp.check(tool, args, ok, body)
-            or any(body.get(k) for k in ("truncated", "cut", "partial", "unindexed", "skipped"))):
+    if (not ok or any(body.get(k) for k in ("truncated", "partial", "unindexed", "skipped"))
+            or was_cut(body) or mcp.check(tool, args, ok, body)):
         raise Unavailable
     return body
 
@@ -48,7 +54,7 @@ def locate(server, search, target):
         found = None
         for hit in body["hits"]:
             rank += 1
-            if hit["scope"] != "notes" or hit.get("cut"):
+            if hit["scope"] != "notes":
                 raise Unavailable
             loc = hit["loc"]
             if (loc["vault"], loc["note"]) != (target["vault"], target["note"]):
@@ -135,7 +141,8 @@ def main():
     parser.add_argument("--binary", default="exograph")
     parser.add_argument("--root", required=True)
     parser.add_argument("--as", dest="actor", required=True)
-    parser.add_argument("--for", dest="principal")
+    parser.add_argument("--for", dest="chain", action="append", default=[], metavar="IDENTITY",
+                        help="repeat for each earlier identity, in chain order")
     parser.add_argument("--vault", required=True, help="exact vault for read")
     parser.add_argument("--note", required=True, help="exact vault-relative path")
     parser.add_argument("--line", type=int, required=True, help="one-based line number")
@@ -158,8 +165,8 @@ def main():
     if args.as_of:
         search["as_of"] = args.as_of.isoformat()
     flags = ["--as", args.actor]
-    if args.principal is not None:
-        flags.extend(["--for", args.principal])
+    for identity in args.chain:
+        flags.extend(["--for", identity])
 
     try:
         server = mcp.Server(args.binary, args.root, flags)

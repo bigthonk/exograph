@@ -42,8 +42,9 @@ to explore other explanations.
 ## Use an existing memory
 
 Skip the setup and sync. Use your own indexed local root, trusted local
-`exograph serve` identity flags and original query. Use only your own identity
-and delegation. Local roots trust those flags. This script is for local use
+`exograph serve` identity flags and original query. Keep the full delegation
+chain. Give `--as` once for the actor and repeat `--for` for each earlier
+identity in order. Local roots trust those flags. This script is for local use
 by the root operator, with no hosted authentication.
 
 * From the expected hit's `loc`, copy `vault`, `note` and a one-based line number.

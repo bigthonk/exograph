@@ -41,6 +41,11 @@ class Incomplete(unittest.TestCase):
         for pages in [
             [dict(self.page, unindexed={"notes": True})],
             [dict(self.page, partial=[{"vault": "org", "note": "rules.md"}])],
+            [dict(self.page, partial=[{"repo": "example.test/kit/app"}])],
+            [dict(self.page, skipped=[{"scope": "notes", "filter": "path"}])],
+            [dict(self.page, hits=[dict(hit, loc=self.loc, cut=True)])],
+            [dict(self.page, hits=[dict(hit, loc=dict(self.loc, cut=True))])],
+            [more, dict(self.page, match="partial", words=2)],
             [dict(self.page, hits=[hit])],
             [more, dict(self.page, vaults=[])],
             [more] * explain.MAX_PAGES,
@@ -70,6 +75,8 @@ class Workflow(unittest.TestCase):
         self.env = dict(HOME=str(self.home), PATH=os.environ["PATH"],
                         GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
         shutil.copytree(HERE.parent / "decision-recall/fixture", self.root)
+        with (self.root / "exograph.toml").open("a", encoding="utf-8") as config:
+            config.write('\n[agents.pen]\nowner = "person:ira"\n')
         self.sync()
         before = self.evidence()
         self.addCleanup(lambda: self.assertEqual(before, self.evidence()))
@@ -148,7 +155,20 @@ class Workflow(unittest.TestCase):
         self.assertIn("outside the search path",
                       self.run_cli("refunds", 12, "--path", "ochre"))
 
+    def test_full_delegation_chain(self):
+        actor = ("--as", "agent:quill")
+        expected = self.run_cli("refunds", 12, reader=actor + ("--for", "person:ira > agent:pen"))
+        self.assertEqual(expected, self.run_cli(
+            "refunds", 12, reader=actor + ("--for", "person:ira", "--for", "agent:pen")))
+        # Dropping the first identity here would turn an invalid chain into a valid one.
+        denied = self.run_cli("refunds", 12, status=1,
+                              reader=actor + ("--for", "person:zoe", "--for", "person:ira"))
+        self.assertIn("unavailable", denied)
+
     def test_exclusive_end_and_future_replacement(self):
+        undated = self.run_cli("Dune permits", 14)
+        self.assertIn("returned this line", undated)
+        self.assertIn("no date filter", undated)
         old = self.run_cli("Dune permits", 14, "--as-of", "2026-10-12")
         self.assertIn("did not return this line", old)
         self.assertIn("stopped applying on 2026-10-12", old)
