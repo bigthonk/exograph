@@ -91,8 +91,9 @@
 
 <section class="band" id="benchmarks" aria-labelledby="benchmarks-h">
   <h2 id="benchmarks-h">Why I built it</h2>
-  <p>I think every organization will need this kind of memory. I kept expecting one of the AI labs to release it. I still think they will. In the meantime I wanted something I could use across all their models and keep when I switched tools.</p>
-  <p>So I built Exograph and released it as open source. You can run it locally and keep the graph on your own machine.</p>
+  <p>The labs already ship memory. The trouble is that I work with several of them at once. When one model proposes a fix, another writes it and a test runner checks it, I want to be able to trace the reasoning across all three.</p>
+  <p>The built-in memories I’ve tried leave that history split across tools. That’s a powerful form of vendor lock-in. The more an assistant learns about my work, the more it costs me to choose a different one.</p>
+  <p>I built Exograph so that what I learn with one tool makes the next one more useful. It’s open source, and the graph lives on my machine.</p>
   <p>Longer term, I want independently run graphs to connect. Imagine being able to trace an engineering decision in one organization back to a finding in another, with each side choosing what to share.</p>
   <p><a href="mission/index.html">Read the full essay</a> · <a href="engineering/index.html">Why Rust and Rattle</a></p>
   <details>

@@ -48,9 +48,15 @@ This is why I started with memory. What I want to remember is the relationship b
 
 ## Why I released Exograph
 
-I think every organization will need a memory like this. I’m still surprised I can’t point you to something from one of the labs that I can use across all the models and tools I work with. Maybe I’ve missed it. I’d be surprised if they didn’t release something like it soon.
+The labs already ship memory. I like being able to pick up a conversation without explaining myself all over again. Where that memory falls short for me is precisely where the work gets interesting.
 
-I wanted to be able to change models without losing what I’d learned, and to share a finding with someone who’d made entirely different choices about their tools. That seemed like a good reason for the memory itself to be open source. So I built Exograph and released it.
+Suppose I ask Claude to investigate a problem, Codex to implement a fix and a test runner to check it. Six months later I want to know why we chose that fix. Which part was my decision? Which part was Claude’s best guess? What did the test actually establish? I need the next tool I use to be able to follow that history, even if it comes from a lab I’ve never used before.
+
+I don’t get that kind of provenance across tools from the built-in memories I’ve tried. And I’m already using several of these systems at once. I run into the boundaries between them every day, long before I consider switching providers.
+
+That strikes me as a particularly powerful form of vendor lock-in. Every time I teach an assistant something useful, I make it a little more expensive to leave. Given enough time, I might find myself choosing a model because of what it remembers about my work, even when I’d prefer a different model for the job.
+
+I want that investment to compound in the organization that did the work. I think every organization will need a memory it can bring to whichever tools it chooses. I still expect the labs to offer something like this soon. I wanted to use it now, so I built Exograph and released it as open source.
 
 Today, Exograph lets people and agents record what they know, distinguish an inference from a decision, cite sources and follow corrections. A claim about code can point to a particular function at a particular commit. I can change the model I’m using and keep that history.
 

@@ -39,6 +39,12 @@ It also records relationships between ideas, so you can start at the source and
 follow a trail of citations and corrections forward. You decide what to record.
 Your private conversations stay out of the graph unless you put them there.
 
+The built-in memories I’ve used work best inside one provider’s tools. I use
+several at once. If Claude Code records a decision and I correct it in Codex,
+I want Cursor to find both the correction and the evidence behind it. Keeping
+that history in a graph I control lets me choose a model for the job without
+having to choose it for its memory.
+
 ## Install
 
 > [!WARNING]
