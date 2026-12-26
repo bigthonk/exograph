@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
-const home = process.env.SITE_DIR ? readFileSync(join(process.env.SITE_DIR, 'index.html'), 'utf8') : read('../index.html');
+const page = path => process.env.SITE_DIR ? readFileSync(join(process.env.SITE_DIR, path), 'utf8') : read('../' + path);
+const home = page('index.html');
 const install = home.match(/<section[^>]* id="install">.*?<\/section>/s)[0];
 const commands = html => [...html.matchAll(/<pre[^>]*><code>(.*?)<\/code><\/pre>/gs)]
   .map(([, code]) => code.replaceAll('&amp;', '&'));
@@ -49,6 +50,18 @@ test('the files to read come from the release that the one-line command installs
   assert.deepEqual([show, run, more], ['less install.sh', 'sh install.sh', []]);
   // The script on main is the template of the next release.
   assert.doesNotMatch(install, /blob\/main\/install\.sh/);
+});
+
+test('first steps offer the released offline demo before client setup', () => {
+  for (const [name, text] of [
+    ['homepage', install], ['quickstart', page('start/index.html')],
+    ['README', read('../../README.md')], ['guide', read('../../docs/GUIDE.md')],
+  ]) {
+    assert.ok(text.split(/(?:exograph|"\$exo") init/)[0].includes('exograph demo'), name);
+  }
+  const demos = read('../../demo/README.md');
+  assert.match(demos, /0\.2\.0.*`exograph demo`/);
+  assert.doesNotMatch(demos, /Source build only/i);
 });
 
 test('the installer published with 0.1.0 passes, and names its release', t => {

@@ -56,7 +56,12 @@ having to choose it for its memory.
 curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
 ```
 
-Once it says `Installed exograph` and a version, make your memory:
+Once it says `Installed exograph`, try `~/.local/bin/exograph demo` for an
+[offline handoff](demo/README.md#try-a-handoff-offline). Two simulated assistants
+use a temporary memory to show how Friday replaced Thursday as launch day.
+You need no account, and the demo registers no clients.
+
+When you're ready, make your own memory:
 
 ```sh
 ~/.local/bin/exograph init
@@ -98,6 +103,12 @@ This opens a map of your notes in the browser, with search, recent activity, a r
 and a briefing on what changed while you were away. In a new memory it shows how to save
 your first note. It listens on your own machine only, needs 0.2.0 and is a
 [preview](docs/GUIDE.md#browse-your-memory).
+
+In the separate [Larkspur tour](demo/README.md#larkspur-one-week), Dario and
+Elif both see who moved Heron’s launch. Only Dario can see the platform team’s
+internal note. Select the picture to watch the tour.
+
+[![The Larkspur tour compares the notes Dario and Elif can see side by side.](demo/media/viz-still.png)](demo/media/viz.gif)
 
 ### Add your code
 
