@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 
 import type { SearchResult } from '../api/generated';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
+import { Dialog } from '../components/Dialog';
 import { AuthorChip, ProvenanceChip, anchorSpans, currentDay, parseLine } from '../provenance';
 import { currentText } from '../provenance/plain';
 import { hitReplaced, hitReplacements } from '../search/filters';
+import { draftOwner } from './access';
 import { MAX_TEXT, textLength, type Draft } from './draft';
+import type { Composer } from './useComposer';
 
 const LIMIT = 20;
 const SHOW = 3;
@@ -115,16 +119,26 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
   };
 }
 
+interface ReviewProps {
+  decision: Composer['decision'];
+  field: RefObject<HTMLElement | null>;
+  busy: boolean;
+}
+
 export function DecisionCheck({
+  decision,
+  field,
+  busy,
   draft,
   words = draft.text,
   destination = [draft.note, draft.title, draft.type],
-}: {
+}: ReviewProps & {
   draft: Draft;
   words?: string;
   destination?: string[];
 }) {
-  const { caller, vaults, cut } = useReadySession();
+  const session = useReadySession();
+  const { caller, vaults, cut } = session;
   if (
     draft.kind !== 'new' ||
     draft.category.trim() !== 'decision' ||
@@ -133,7 +147,7 @@ export function DecisionCheck({
   )
     return null;
 
-  if (cut || vaults.cut || !vaults.read.length) {
+  if (cut || caller.cut || vaults.cut || !vaults.read.length) {
     return (
       <p className="text-sm text-fg-muted">
         No readable vault list available to check related decisions.
@@ -144,7 +158,7 @@ export function DecisionCheck({
   // Discard the entire previous check on edits, even when the person changes
   // back before its answer arrives. Topic resolution itself is not an edit.
   const key = JSON.stringify([
-    caller,
+    draftOwner(session),
     vaults,
     draft.vault,
     words,
@@ -156,10 +170,19 @@ export function DecisionCheck({
     draft.effectiveFrom,
     draft.effectiveTo,
   ]);
-  return <Lookup key={key} text={draft.text.trim().replace(/\s+/g, ' ')} />;
+  return (
+    <Lookup
+      decision={decision}
+      field={field}
+      busy={busy}
+      key={key}
+      text={draft.text.trim().replace(/\s+/g, ' ')}
+    />
+  );
 }
 
-function Lookup({ text }: { text: string }) {
+function Lookup({ text, decision, field, busy }: ReviewProps & { text: string }) {
+  const [index, setIndex] = useState<number>();
   const api = useApi();
   const { vaults } = useReadySession();
   const [request, setRequest] = useState<{ api: typeof api; read: string[]; text: string }>();
@@ -204,7 +227,15 @@ function Lookup({ text }: { text: string }) {
     };
   }, [request]);
 
+  const back = () => {
+    setIndex(undefined);
+    setResult(undefined);
+    setRequest(undefined);
+    decision.back();
+  };
+
   const matches = typeof result === 'object' ? result.candidates : [];
+  const selected = index === undefined ? undefined : matches[index];
   const status = pending
     ? 'Checking readable decisions…'
     : typeof result === 'string'
@@ -234,7 +265,7 @@ function Lookup({ text }: { text: string }) {
       </p>
       {matches.length > 0 ? (
         <ul aria-label="Related decisions" className="flex w-full flex-col gap-2">
-          {matches.map(({ exact, body, raw, loc, line, later, superseded, replacements }) => (
+          {matches.map(({ exact, body, raw, loc, line, later, superseded, replacements }, i) => (
             <li key={JSON.stringify(loc)} className="rounded-md border border-line p-3 break-words">
               <p className="font-medium">{exact ? 'Same wording' : 'Possible overlap'}</p>
               {exact && body !== text ? <p>Code anchors differ.</p> : null}
@@ -254,20 +285,64 @@ function Lookup({ text }: { text: string }) {
                   Replacement · {by.vault} · {by.note} · {by.line_id}
                 </p>
               ))}
-              <details>
-                <summary className="min-h-8 cursor-pointer py-1 font-medium text-accent">
-                  Open decision
-                </summary>
-                <p className="flex flex-wrap gap-2">
-                  <AuthorChip author={line.author} />
-                  <ProvenanceChip provenance={line.provenance} />
-                </p>
-                <p className="mt-1 font-mono text-mono text-fg">{raw}</p>
-              </details>
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  setIndex(i);
+                  decision.open();
+                }}
+              >
+                Open decision
+              </Button>
             </li>
           ))}
         </ul>
       ) : null}
+      {selected && decision.comparing
+        ? createPortal(
+            <Dialog
+              title="Compare decisions"
+              onClose={back}
+              returnFocus={field}
+              onKeyDown={(event) => {
+                // A portal still bubbles through the form. Keep its shortcuts out.
+                event.stopPropagation();
+                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey))
+                  event.preventDefault();
+              }}
+            >
+              <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-6 py-4 text-md break-words text-fg">
+                <h3 className="font-medium">Your draft</h3>
+                <p>{text}</p>
+                <h3 className="font-medium">
+                  {selected.superseded ? 'Replaced decision' : 'Related decision'}
+                </h3>
+                <p className="text-sm text-fg-muted">
+                  {selected.loc.vault} · {selected.loc.note} · {selected.loc.line_id}
+                </p>
+                <p className="flex flex-wrap gap-2">
+                  <AuthorChip author={selected.line.author} />
+                  <ProvenanceChip provenance={selected.line.provenance} />
+                </p>
+                <p className="font-mono text-mono">{selected.raw}</p>
+                {selected.replacements.map((by) => (
+                  <p key={JSON.stringify(by)}>
+                    Replacement · {by.vault} · {by.note} · {by.line_id}
+                  </p>
+                ))}
+                <p className="text-sm text-fg-muted">
+                  From your last check. Run it again for recent changes.
+                </p>
+              </div>
+              <div className="border-t border-line px-6 py-4">
+                <Button variant="primary" onClick={back}>
+                  Back to draft
+                </Button>
+              </div>
+            </Dialog>,
+            document.body,
+          )
+        : null}
       {result ? <p>You can edit your draft or continue as written.</p> : null}
     </div>
   );

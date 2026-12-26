@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
@@ -44,6 +45,7 @@ async function open(search?: () => unknown) {
   const api = search
     ? fakeApi((tool) => (tool === 'search' ? search() : new Error('unavailable')))
     : memory.api;
+  const sessionCheck = vi.spyOn(api, 'session').mockResolvedValue(ALICE);
   const view = (session = ALICE) =>
     signedIn(<CaptureHost />, { api, transport: memory.transport, session });
   const { rerender } = render(view());
@@ -54,6 +56,7 @@ async function open(search?: () => unknown) {
   change('What should be remembered?', words);
   return {
     ...memory,
+    sessionCheck,
     api,
     switchSession: (session: typeof ALICE) => {
       rerender(view(session));
@@ -93,12 +96,17 @@ it('capture-1 opens cited decisions from another topic without changing the draf
   expect(rows[1]).toHaveTextContent(other);
   expect(list).not.toHaveTextContent(/private|conflict|contradict/i);
   expect(list).not.toHaveTextContent(unrelated);
+  expect(list).toHaveTextContent('org');
+  expect(list).toHaveTextContent('notes/returns.md');
   const same = within(list).getByText('Same wording').closest('li');
   if (!same) throw new Error('Missing decision');
   fireEvent.click(within(same).getByText('Open decision'));
-  expect(within(list).getByText(raw(words))).toBeVisible();
-  expect(list).toHaveTextContent('org');
-  expect(list).toHaveTextContent('notes/returns.md');
+  const preview = screen.getByRole('dialog', { name: 'Compare decisions' });
+  expect(within(preview).getByText(raw(words))).toBeVisible();
+  expect(within(preview).getByText(words)).toBeVisible();
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(within(preview).getByRole('button', { name: 'Back to draft' }));
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'));
   expect(screen.getByLabelText('What should be remembered?')).toHaveValue(words);
   expect(screen.getByLabelText('Topic')).toHaveValue('Spending');
   expect(screen.getByLabelText('Where or when was this said?')).toHaveValue('Budget meeting');
@@ -417,5 +425,194 @@ it('also offers the check for a new decision in the full composer', async () => 
   expect(await screen.findByText('Same wording')).toBeVisible();
   change('Text', other);
   expect(screen.queryByText('Same wording')).toBeNull();
+  expect(transport.appends()).toHaveLength(0);
+});
+
+async function compareInCapture() {
+  const memory = await open();
+  memory.rival('person/alice', 'notes/spending.md', raw('Choose the budget'), 'Spending');
+  change('Topic', 'Spending');
+  change('Where or when was this said?', 'Budget meeting');
+  const save = screen.getByRole('button', { name: 'Save' });
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'));
+  fireEvent.click(check());
+  const [button] = await screen.findAllByText('Open decision');
+  if (!button) throw new Error('Missing decision');
+  fireEvent.click(button);
+  return { ...memory, save, back: screen.getByRole('button', { name: 'Back to draft' }) };
+}
+
+it('shows an intervening correction before allowing one save against the new revision', async () => {
+  const { save, back, rival, transport, idOf } = await compareInCapture();
+  const correction = raw(`Raise the budget [[Spending#^${idOf('Choose the budget')}]]`).replace(
+    '[decision]',
+    '[supersedes]',
+  );
+  rival('person/alice', 'notes/spending.md', correction);
+  fireEvent.click(back);
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.keyDown(save, { key: 'Enter', ctrlKey: true });
+  const diff = await screen.findByRole('region', { name: 'What changed' });
+  expect(diff).toHaveTextContent('Raise the budget');
+  fireEvent.click(save);
+  expect(transport.appends()).toHaveLength(0);
+  fireEvent.click(within(diff).getByRole('button', { name: 'Keep this destination' }));
+  fireEvent.click(save);
+  fireEvent.click(save);
+  await screen.findByRole('dialog', { name: 'Memory saved' });
+  expect(transport.appends()).toHaveLength(1);
+  expect(transport.appends()[0]?.args).toMatchObject({
+    vault: 'person/alice',
+    note: 'notes/spending.md',
+    observations: [{ text: words, unsourced: 'Budget meeting' }],
+  });
+});
+
+it.each(['write', 'read', 'missing', 'network', 'redirect', 'cut'])(
+  'keeps save off after a failed return check (%s)',
+  async (failure) => {
+    const { sessionCheck, transport, save, back } = await compareInCapture();
+    if (failure === 'missing')
+      vi.spyOn(transport, 'read').mockRejectedValue(
+        new ApiError(404, 'not_found', 'Not available'),
+      );
+    else if (failure === 'network') sessionCheck.mockRejectedValue(new Error('Private details'));
+    else if (failure === 'cut') sessionCheck.mockResolvedValue({ ...ALICE, cut: true });
+    else if (failure === 'redirect')
+      vi.spyOn(transport, 'read').mockResolvedValue({
+        loc: { vault: 'person/alice', note: 'notes/different.md', checksum: 'other' },
+        text: '',
+        truncated: false,
+      });
+    else
+      sessionCheck.mockResolvedValue({
+        ...ALICE,
+        vaults: { ...ALICE.vaults, [failure]: ['org'] },
+      });
+    fireEvent.click(back);
+    await screen.findByRole('alert');
+    expect(screen.queryByText(/Private details/)).toBeNull();
+    expect(screen.queryByText(/Same wording/)).toBeNull();
+    expect(screen.getByLabelText('What should be remembered?')).toHaveValue(words);
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(save);
+    fireEvent.keyDown(save, { key: 'Enter', metaKey: true });
+    expect(transport.appends()).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  },
+);
+
+it('withdraws the comparison and the whole capture on a caller switch', async () => {
+  const { api, switchSession, transport } = await compareInCapture();
+  const before = api.calls.filter((c) => c.tool === 'graph').length;
+  switchSession({
+    ...ALICE,
+    caller: { ...ALICE.caller, actor: 'person:bob', chain: ['person:bob'] },
+  });
+  expect(screen.queryByText(raw(words))).toBeNull();
+  expect(screen.queryByDisplayValue(words)).toBeNull();
+  expect(screen.queryByDisplayValue('Spending')).toBeNull();
+  act(() => {
+    requestCapture();
+  });
+  await screen.findByLabelText('What should be remembered?');
+  expect(api.calls.filter((c) => c.tool === 'graph')).toHaveLength(before + 1);
+  switchSession(ALICE);
+  expect(screen.queryByDisplayValue(words)).toBeNull();
+  expect(transport.appends()).toHaveLength(0);
+});
+
+it('returns by keyboard to the full draft selection, retaining source and target until cancel', async () => {
+  const { api, transport } = fakeMemory(seed);
+  const sessionCheck = vi.spyOn(api, 'session').mockResolvedValue(ALICE);
+  const cancel = vi.fn();
+  const user = userEvent.setup();
+  render(
+    signedIn(
+      <Composer
+        request={{
+          kind: 'new',
+          vault: 'team/launch',
+          note: 'notes/budget.md',
+          title: '',
+          checksum: '',
+        }}
+        onDone={vi.fn()}
+        onCancel={cancel}
+      />,
+      { api, transport, session: ALICE },
+    ),
+  );
+  change('Category', 'decision');
+  change('Text', words);
+  await waitFor(() => expect(screen.getByLabelText('Title')).toBeEnabled());
+  change('Title', 'Budget');
+  change('Source 1 title', 'Launch call 2026-12-17');
+  change('Source 1 place', 'm9');
+  const field = screen.getByLabelText<HTMLTextAreaElement>('Text');
+  field.focus();
+  field.setSelectionRange(3, 10, 'backward');
+  fireEvent.click(check());
+  (await screen.findAllByText('Open decision'))[0]?.focus();
+  await user.keyboard('{Enter}');
+  const back = screen.getByRole('button', { name: 'Back to draft' });
+  expect(back).toHaveFocus();
+  await user.tab();
+  expect(back).toHaveFocus();
+  await user.keyboard('{Control>}{Enter}{/Control}');
+  expect(transport.appends()).toHaveLength(0);
+  await user.keyboard('{Escape}');
+  expect(cancel).not.toHaveBeenCalled();
+  expect(field).toHaveFocus();
+  expect([field.selectionStart, field.selectionEnd, field.selectionDirection]).toEqual([
+    3,
+    10,
+    'backward',
+  ]);
+  await waitFor(() => expect(sessionCheck).toHaveBeenCalled());
+  expect(screen.getByLabelText('Vault')).toHaveValue('team/launch');
+  expect(screen.getByLabelText('Note')).toHaveValue('notes/budget.md');
+  expect(screen.getByLabelText('Title')).toHaveValue('Budget');
+  expect(screen.getByLabelText('Source 1 title')).toHaveValue('Launch call 2026-12-17');
+  expect(screen.getByLabelText('Source 1 place')).toHaveValue('m9');
+  await user.keyboard('{Escape}');
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(transport.appends()).toHaveLength(0);
+});
+
+it('can cancel before the access check finishes without reading or writing afterwards', async () => {
+  const { sessionCheck, transport, save, back } = await compareInCapture();
+  let finish = () => {};
+  sessionCheck.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(ALICE);
+      }),
+  );
+  const reads = () => transport.calls.filter((c) => c.op === 'read');
+  const count = reads().length;
+  fireEvent.click(back);
+  await waitFor(() => expect(sessionCheck).toHaveBeenCalledTimes(1));
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.keyDown(save, { key: 'Enter', ctrlKey: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await act(async () => {
+    finish();
+    await Promise.resolve();
+  });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(reads()).toHaveLength(count);
+  expect(transport.appends()).toHaveLength(0);
+});
+
+it('closes the preview when visibility changes without switching the destination', async () => {
+  const { switchSession, transport, save } = await compareInCapture();
+  switchSession({ ...ALICE, vaults: { read: ['team/launch'], write: ['team/launch'] } });
+  expect(screen.queryByText(raw(words))).toBeNull();
+  expect(screen.queryByText('Same wording')).toBeNull();
+  expect(screen.getByLabelText('Topic')).toHaveValue('Spending');
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(save);
   expect(transport.appends()).toHaveLength(0);
 });
