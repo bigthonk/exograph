@@ -136,10 +136,8 @@ Steps 1 and 5 are for both versions. Steps 2 to 4 are for 0.2.0 alone, in the sa
 2. Apply the README patch. The archives carry the README of their commit, so it can't wait
    until after publishing. Merge it shortly before the tag: until the release is public, the README describes a version nobody can
    install. If the release is held, revert it. Its install section runs `init` only when the
-   installed program says `exograph 0.2.0`, because 0.1.0 would replace Codex's server. That is
-   for the time between the merge and publishing. Take the check out once the release is public,
-   as [#859](https://github.com/bigthonk/exograph/issues/859) did, or it stops `init` at the
-   release after it.
+   installed program says `exograph 0.2.0`, because 0.1.0 would replace Codex's server. Change
+   that version with each later release.
 3. Read the [essays](../../../site/engineering/index.html) against the new "Limits" section and
    change its digest in `site/engineering/essays.test.mjs` to
    `f50c569445f91801af9af9a118163bcb37b795f9ed1230caeff7e67f8875d4e4`. That test fails until you do.
