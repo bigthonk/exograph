@@ -6,8 +6,9 @@ one decision in it, that you paste or attach there. You see the exact text first
 what the next tool will and will not be able to see, and nothing is written until you say
 so.
 
-**This is a local prototype.** It writes one file on your machine and sends nothing
-anywhere. Whether Exograph should offer exports at all, and to whom, is not decided:
+**This is a local prototype.** It writes one Markdown file by default, optionally a
+revision manifest too, and sends nothing anywhere. Whether Exograph should offer exports
+at all, and to whom, is not decided:
 see [Before this is offered to anyone](#before-this-is-offered-to-anyone).
 
 Try it on recorded responses. It needs Python 3.9 or later and nothing else:
@@ -64,6 +65,58 @@ The preview says this before every write, and each copy says it in its second pa
 `access_change.py` plays this on a real server: Jonas copies the note, is taken out of
 the team, and the action is corrected. The server then answers him as if the note did
 not exist and gives Mira the new action; his file still says what it said.
+
+## Recheck a copy when someone brings back an answer
+
+Add `--manifest` when making the copy. Review both files, keep **Digest of the pair**
+separately and type `export`. Give the recipient the Markdown and its
+`.revisions.json` file. When they return, check those two files against the original
+digest, using your own root, identity and note. For example, with `ROOT` set to the
+fixture root and `APPROVED` set to the saved value including `sha256:`, run these
+commands from the repository root.
+
+```sh
+python3 examples/context-export/context_export.py --root "$ROOT" --as person:mira \
+  Tern --manifest --out context.md
+python3 -B examples/context-export/compare.py --root "$ROOT" --as person:jonas \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED"
+```
+
+To try this offline, replace `--root "$ROOT" --as person:...` in both commands
+with `--replay --on 2026-12-01`. The fixed recording gives seven unchanged lines.
+For a live check, use a trusted portable Exograph binary on PATH or give `--binary`.
+`--vault` disambiguates a title. `--on` defaults to today, even for an old copy.
+
+The report gives the **original** line numbers in copy order. For each answer, check
+the lines it relied on.
+
+| Result | What the check established |
+|---|---|
+| `unchanged` | The same observation words still hold under the same export kind, even if they moved. A dispute or a guess stays one. |
+| `replaced` | A stated correction in this note has taken effect. Reopen the note to review it. |
+| `withdrawn` | The line reached its own end date, or its words are absent from a complete newer read of the same note. A hand edit can remove the old words too. |
+| `unverifiable` | The check cannot tell. Examples include a missing or inaccessible note, a different vault, a partial read, duplicate matches, a changed kind or an unconfirmed replacement. |
+
+Exit status is 0 when all lines are unchanged, 1 for changes and 2 if anything is
+unverifiable. A damaged or mismatched pair gives `Packet unverifiable` before any
+lookup. Treat that as a reason to get a fresh copy. The digest checks the manifest,
+which in turn checks the exact Markdown bytes. It is **not a signature**. Never take
+the approval digest from the returned packet. For scripted export with `--manifest`,
+pass the pair digest to `--approve`. A plain copy approval covers only the Markdown.
+
+The manifest contains a version, hashes of the copy and vault/path pair, the note
+checksum and each included item's original number, fixed kind label and full SHA-256
+of the words. Keep it private too. Hashes let a holder test guesses. It has its own
+0600 file outside the Markdown byte budget. Use a private output directory. A crash
+between the two writes can leave the manifest alone.
+
+Comparison uses only `exograph call ... read` on the note you select and its pages.
+It starts no server, sync or event log. It never opens a path or URL from either
+file. Choose the original root yourself, since another root can have the same
+vault and path. The check covers copied observations only. It does not verify cited
+documents, code, author records, new decisions elsewhere or the recipient's answer.
+An unchanged report cannot establish that the answer is complete. The original
+access and redistribution warnings still apply.
 
 ## What is copied
 
@@ -202,7 +255,15 @@ real server answered, and `sample/tern.md` the copy made from it.
 python3 examples/context-export/test_context_export.py                                 # offline
 python3 examples/context-export/record.py --binary target/release/exograph --check     # a real server
 python3 examples/context-export/access_change.py --binary target/release/exograph      # access and corrections
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+EXOGRAPH=rattle/rust/target/debug/exograph python3 -B examples/context-export/test_compare.py
 ```
+
+Without `EXOGRAPH` the comparison tests skip the live round trip. With it, two
+temporary client homes exchange copies from two vaults. The test corrects an action,
+removes a question and team access, and checks the output, file bytes and modification
+times before and after each comparison. Offline cases also alter a reference and the
+Markdown itself.
 
 The tests find what a copy must hold in the fixture's files, by counting lines and
 hashing them, and read every copy back through `reader.py`, which shares no code with

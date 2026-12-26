@@ -13,6 +13,7 @@ only.
 import argparse
 import datetime
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -506,7 +507,7 @@ class Export:
                 "the smallest item %d" % (budget, self.overhead, least))
         self.text = head + "".join(entries) + self.report(waiting)
         self.bytes = len(self.text.encode())
-        self.digest = "sha256:" + hashlib.sha256(self.text.encode()).hexdigest()
+        self.digest = digest(self.text.encode())
 
     def left_out(self, waiting):
         chosen = self.selection
@@ -527,7 +528,7 @@ class Export:
         return ("\nLeft out: %s. Unresolved above: %d. Not copied: the note's other text, "
                 "sources, linked notes.\n" % (self.left_out(waiting), unresolved))
 
-    def describe(self):
+    def describe(self, manifest=False):
         """What the copy shows the next client, in the exporter's words. Not part of the copy."""
         note, lines = self.note, [line for _, line in self.included]
         writers = sorted({" > ".join(line.obs["author"].get("chain") or
@@ -567,12 +568,33 @@ class Export:
                 "  people and tools that may read these lines today. Pasting it into a hosted "
                 "assistant gives",
                 "  it to that provider.",
-                "  This command sends nothing anywhere. With --out it writes one local file."]
+                "  This command sends nothing anywhere. With --out it writes " +
+                ("the copy and its revision manifest." if manifest else "one local file.")]
         return "\n".join(out)
 
 
 def export(client, note, day, copied, budget=BUDGET, vault=None, decision=None):
     return Export(read_note(client, note, vault), day, copied, client.who, budget, decision)
+
+
+def digest(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def location(note):
+    return digest(json.dumps([note.vault, note.path]).encode())
+
+
+def revisions(made):
+    """Only the lines that fit. No names, caller, paths or text from the note."""
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", made.note.checksum):
+        raise ExportError("missing or invalid note revision")
+    return json.dumps({
+        "version": 1, "copy": made.digest, "location": location(made.note),
+        "revision": made.note.checksum,
+        "items": [{"line": line.number, "hash": digest(line.text.encode()), "kind": kind}
+                  for kind, line in made.included],
+    }, indent=2) + "\n"
 
 
 def write(path, text):
@@ -613,6 +635,8 @@ def arguments(argv):
     parser.add_argument("--budget", type=int, default=BUDGET,
                         help="the most bytes the copy may be, %d to %d; default %d" % (*BUDGETS, BUDGET))
     parser.add_argument("--out", metavar="FILE", help="write the copy here, once you confirm it")
+    parser.add_argument("--manifest", action="store_true",
+                        help="also preview and, with --out, write FILE.revisions.json for compare.py")
     parser.add_argument("--approve", metavar="DIGEST",
                         help="with --out and without a question: write only a copy with this digest")
     parser.add_argument("--copied", type=day_of, metavar="DAY", help=argparse.SUPPRESS)
@@ -643,8 +667,10 @@ def main(argv=None, stdin=None, stdout=None, today=None):
         print(*lines, sep="\n", file=stdout, flush=True)
 
     try:
-        if args.out and os.path.lexists(args.out):
-            raise ExportError("%s exists; nothing was written. Choose another name." % args.out)
+        sidecar = args.out + ".revisions.json" if args.manifest and args.out else None
+        for path in (args.out, sidecar):
+            if path and os.path.lexists(path):
+                raise ExportError("%s exists; nothing was written. Choose another name." % path)
         if args.replay:
             client, close = Replay(args.recorded), None
         else:
@@ -660,13 +686,16 @@ def main(argv=None, stdin=None, stdout=None, today=None):
         finally:
             if close:
                 close()
-        if args.approve and args.approve != made.digest:
+        manifest = revisions(made) if args.manifest else None
+        # The manifest includes the digest of the exact Markdown bytes.
+        approval = digest(manifest.encode()) if manifest else made.digest
+        if args.approve and args.approve != approval:
             say("Not written. What would be copied now is not what you approved:",
-                "  approved  %s" % args.approve, "  now       %s" % made.digest,
+                "  approved  %s" % args.approve, "  now       %s" % approval,
                 "Run it without --approve to see the copy as it is now.")
             return 1
         shown, hidden = visible(made.text)
-        told, _ = visible(made.describe())
+        told, _ = visible(made.describe(args.manifest))
         say("PREVIEW. Nothing has been written, and nothing is sent.",
             "---------- the copy: %d of at most %d bytes ----------" % (made.bytes, made.budget),
             shown + "---------- end of the copy ----------", "", told, "")
@@ -674,14 +703,21 @@ def main(argv=None, stdin=None, stdout=None, today=None):
             say("The copy holds %d character%s that a terminal does not show, or obeys. Above, each "
                 "is spelled \\u{...};" % (hidden, "" if hidden == 1 else "s"),
                 "the file will hold them as the note does.", "")
-        say("Digest of the copy: %s" % made.digest)
+        if manifest:
+            say("---------- revision manifest ----------", manifest,
+                "Keep this digest separately for compare.py.", "Digest of the pair: %s" % approval)
+        else:
+            say("Digest of the copy: %s" % approval)
         if not args.out:
             say("Nothing was written. To write exactly this text, add --out <file> and answer the "
-                "question, or add --out <file> --approve %s" % made.digest)
+                "question, or add --out <file> --approve %s" % approval)
             return 0
         if not args.approve:
-            print('Type "export" to write these %d bytes to %s. Anything else cancels: '
-                  % (made.bytes, visible(args.out)[0]), end="", file=stdout, flush=True)
+            target = "%d bytes to %s" % (made.bytes, visible(args.out)[0])
+            if sidecar:
+                target += " and the manifest to %s" % visible(sidecar)[0]
+            print('Type "export" to write these %s. Anything else cancels: '
+                  % target, end="", file=stdout, flush=True)
             try:
                 answer = stdin.readline()
             except KeyboardInterrupt:
@@ -689,7 +725,16 @@ def main(argv=None, stdin=None, stdout=None, today=None):
             if answer.strip() != "export":
                 say("", "Cancelled. Nothing was written.")
                 return 1
-        write(args.out, made.text)
+        if sidecar:
+            write(sidecar, manifest)
+        try:
+            write(args.out, made.text)
+        except BaseException:
+            if sidecar:
+                os.unlink(sidecar)
+            raise
+        if sidecar:
+            say("Wrote the revision manifest to %s." % visible(sidecar)[0])
         say("Wrote %d bytes to %s." % (made.bytes, visible(args.out)[0]))
         return 0
     except Nothing as nothing:
