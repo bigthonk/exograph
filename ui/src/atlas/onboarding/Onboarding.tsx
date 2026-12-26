@@ -455,12 +455,13 @@ export function Onboarding(props: OnboardingProps) {
     const now = onlyNoteOf(snapshot);
     if (
       now === null ||
-      (now && (now.vault !== unnamed.first?.vault || now.note !== (unnamed.only ?? now.note)))
+      now.vault !== unnamed.first?.vault ||
+      (unnamed.only !== undefined && now.note !== unnamed.only)
     ) {
       setArrival({ ...unnamed, only: null });
-    } else if (now && write?.vault === now.vault && write.note === now.note) {
+    } else if (now.note !== undefined && write?.vault === now.vault && write.note === now.note) {
       setArrival({ ...unnamed, first: write });
-    } else if (now && unnamed.only === undefined) {
+    } else if (now.note !== undefined && unnamed.only === undefined) {
       setArrival({ ...unnamed, only: now.note });
     }
   }

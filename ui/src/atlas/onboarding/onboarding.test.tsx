@@ -13,7 +13,7 @@ import { publishMemoryChange, subscribeMemoryReadings } from '../../live/changes
 import { NO_FILTERS } from '../model';
 import { quietCanvas } from '../test-helpers';
 import { Mount } from './example/Mount';
-import { EMPTY, FAILURES, LocalMemory, NOTE, SESSION, WRITTEN } from './testing';
+import { EMPTY, FAILURES, LocalMemory, NOTE, POPULATED, SESSION, WRITTEN } from './testing';
 import { LATE_MS } from './useFirstWrite';
 
 beforeEach(quietCanvas);
@@ -437,6 +437,36 @@ describe('the first write', () => {
         expect(onFirstMemory).toHaveBeenCalledOnce();
       },
     );
+
+    it('is not taken for one that came after the count had gone to another vault', async () => {
+      const { memory, answers, onFirstMemory } = await ahead('not there');
+      const reads = async (graph: typeof memory.graph) => {
+        vi.spyOn(memory, 'graph').mockImplementation(graph);
+        await readAfter(() => {
+          publishMemoryChange('look');
+        });
+        await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      };
+      // Neither vault is listed with a note while the count goes from the one to the other.
+      const vaults = POPULATED.vaults.map((v) => ({ ...v, notes: v.id === 'org' ? 1 : 0 }));
+      await reads(({ vault }) =>
+        Promise.resolve(vault === undefined ? { ...POPULATED, vaults } : EMPTY),
+      );
+      const other = 'projects/other.md';
+      await reads(
+        async (...asked) =>
+          JSON.parse(
+            JSON.stringify(await answers(...asked)).replaceAll(NOTE, other),
+          ) as typeof EMPTY,
+      );
+      await note();
+      act(() => {
+        publishLiveEvent(write('person/alice', other));
+      });
+      expect(said()).toBe(FOUND);
+      expect(await note()).not.toHaveAttribute('aria-current');
+      expect(onFirstMemory).toHaveBeenCalledOnce();
+    });
 
     it('is named once it is listed, however long after an event that came in time', async () => {
       // Not the date: the next reading is a second after the last one, in the tests after this too.

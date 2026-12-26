@@ -41,7 +41,7 @@ smaller host, with the real store and canvas.
   stays for an index that cannot answer yet, which has the server's own words, and while code
   is open over the map, where this panel is out of sight.
 - **The first note** is selected once it is drawn, if the live stream told of its write, unless
-  the person has gone to something else meanwhile, or their filters hide it. Below 768 px it is
+  the person has gone to something else meanwhile, also when they came back, or their filters hide it. Below 768 px it is
   not, because its panel would cover the map.
 - **The map can have the note before its event**, when it is read in between: on **Check again**,
   or as the person comes back to the window. On a real server the event is some 30 ms behind the
