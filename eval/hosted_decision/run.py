@@ -77,7 +77,10 @@ def fresh(endpoint, token, task):
                               env={"HOME": home}, cwd=home, timeout=120)
     if done.returncode:
         raise Failure("unavailable", "receiver_unavailable", "receiver failed")
-    return json.loads(done.stdout)
+    result = json.loads(done.stdout)
+    if "failure" in result:
+        raise Failure(result["failure"], result["reason"], "receiver failed")
+    return result
 
 
 def evidence(result, writes):
@@ -93,17 +96,21 @@ def evidence(result, writes):
     place = dict(vault=VAULT, note=PATH, checksum=writes[-1]["checksum"])
     require(note["loc"] == place and note["truncated"] is False and len(note["lines"]) == len(writes), "read")
     locations, rows = [], []
+    lines = note["text"].splitlines()
     for write in writes:
         stamp, = write["written"]
         number = stamp["line"]
-        raw = note["text"].splitlines()[number - 1]
+        require(type(number) is int and 1 <= number <= len(lines), "line number")
+        raw = lines[number - 1]
         line_id = hashlib.sha256(raw[2:].rstrip().encode()).hexdigest()[:12]
         require([raw] == write["text"] and line_id == stamp["line_id"], "line hash")
         locations.append(dict(place, lines=[number, number], line_id=line_id))
         rows.append(f"{VAULT}/{PATH}#^{line_id}")
     for index, (write, loc) in enumerate(zip(writes, locations)):
-        line, = [item for item in note["lines"] if item["loc"] == loc]
-        hit, = [item for item in search["hits"] if item["loc"] == loc]
+        matches = [item for item in note["lines"] if item["loc"] == loc]
+        hits = [item for item in search["hits"] if item["loc"] == loc]
+        require(len(matches) == len(hits) == 1, "line location")
+        line, hit = matches[0], hits[0]
         require(hit["line"] == line and hit["text"] == write["text"] and line["author"] == write["author"]
                 and line["write_id"] == write["write_id"], "read provenance")
         require(line.get("superseded_by", []) == locations[index + 1:index + 2], "replacement")
@@ -155,16 +162,16 @@ def main():
         print(json.dumps(replay(args.binary, args.seed), indent=2))
         return 0
     except Mismatch as error:
-        print(json.dumps(dict(deterministic_replay="fail", seed=args.seed, reason=str(error),
-                              external_client="not_run", verified_model="unverified")))
-        return 1
+        failed, reason = True, str(error)
     except Failure as error:
-        reason = error.reason
-    except (OSError, subprocess.SubprocessError, KeyError, IndexError, TypeError, ValueError) as error:
-        reason = type(error).__name__
-    print(json.dumps(dict(deterministic_replay="incomplete", seed=args.seed, reason=reason,
+        failed, reason = error.kind in ("wrong_answer", "permission"), error.reason
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        failed, reason = True, "malformed_response"
+    except (OSError, subprocess.SubprocessError) as error:
+        failed, reason = False, type(error).__name__
+    print(json.dumps(dict(deterministic_replay="fail" if failed else "incomplete", seed=args.seed, reason=reason,
                           external_client="not_run", verified_model="unverified")))
-    return 2
+    return 1 if failed else 2
 
 
 if __name__ == "__main__":

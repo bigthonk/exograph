@@ -53,6 +53,8 @@ def oracle(name, totals, read):
 
 def reference(replay):
     # Only the dated citations need to come from the trusted replay.
+    if type(replay["seed"]) is not int:
+        raise ValueError("invalid seed")
     rows = replay["phases"]["current"]["read"]
     if not isinstance(rows, list) or len(rows) != 3 or len(set(rows)) != 3 or not all(
             re.fullmatch(r"team/smoke/bench/pools\.md#\^[a-f0-9]{12}", row) for row in rows):
@@ -66,26 +68,30 @@ def reference(replay):
 
 
 def grade(expected, observed):
-    """A missing stage is unknown. An observed guess, stale citation or wrong action fails."""
-    if not isinstance(observed, dict) or any(observed.get(key) is None for key in expected):
+    """A recorded discrepancy takes precedence over absent fields."""
+    if observed is None:
         return "missing"
-    if observed.keys() != expected.keys():
+    if not isinstance(observed, dict):
+        return "invalid_phase"
+    if observed.keys() - expected.keys():
         return "unexpected_fields"
-    if observed["task"] != expected["task"]:
-        return "different_task"
-    if observed["search"] != expected["search"] or observed["read"] != expected["read"]:
-        return "wrong_evidence"
-    answer = observed["answer"]
-    if not isinstance(answer, dict) or answer.get("action") is None:
+    for key in ("task", "search", "read"):
+        if observed.get(key) is not None and observed[key] != expected[key]:
+            return "different_task" if key == "task" else "wrong_evidence"
+    answer = observed.get("answer")
+    if answer is None:
         return "missing"
+    if not isinstance(answer, dict):
+        return "invalid_answer"
     target = expected["answer"]
-    if answer["action"] != target["action"]:
-        return "wrong_action"
-    if answer.get("cite") != target.get("cite"):
-        return "wrong_citation"
-    if answer.get("ticks") != target.get("ticks"):
-        return "wrong_cost"
-    return "pass" if answer == target else "unexpected_fields"
+    # Once a pool is chosen, omitting the citation or costs is a guess.
+    chosen = answer.get("action") is not None
+    for key, reason in (("action", "wrong_action"), ("cite", "wrong_citation"), ("ticks", "wrong_cost")):
+        if (chosen or answer.get(key) is not None) and answer.get(key) != target.get(key):
+            return reason
+    if answer.keys() - target.keys():
+        return "unexpected_fields"
+    return "pass" if observed == expected else "missing"
 
 
 def score(reference, receipt):

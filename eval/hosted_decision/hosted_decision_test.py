@@ -1,6 +1,7 @@
 """Offline tests. EXOGRAPH selects a trusted portable build."""
 
 from copy import deepcopy
+import io
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from unittest.mock import patch
 import run
 import score
 
-BINARY = Path(os.environ.get("EXOGRAPH", run.BINARY)).resolve()
+BINARY = os.environ.get("EXOGRAPH", run.BINARY)
 
 
 class Decision(unittest.TestCase):
@@ -115,6 +116,47 @@ class Decision(unittest.TestCase):
             with self.assertRaisesRegex(run.Mismatch, "line hash"):
                 run.replay(BINARY, 1)
         self.assertFalse(roots[0].exists())
+
+    def test_replay_exit_codes(self):
+        def check(binary, status, verdict, reason):
+            with patch.object(sys, "argv", ["run.py", "--binary", str(binary)]), \
+                    patch.object(sys, "stdout", io.StringIO()) as output:
+                self.assertEqual(run.main(), status)
+            result = json.loads(output.getvalue())
+            self.assertEqual((result["deterministic_replay"], result["reason"]), (verdict, reason))
+
+        receive = run.fresh
+
+        def wrong_location(*args):
+            result = receive(*args)
+            if result["note"]:
+                result["search"]["hits"][0]["loc"]["line_id"] = "wrong"
+            return result
+
+        def unauthorized(endpoint, token, task):
+            return receive(endpoint, "invalid", task)
+
+        with tempfile.TemporaryDirectory() as folder:
+            check(Path(folder) / "absent", 2, "incomplete", "no_binary")
+        with patch.object(run, "fresh", wrong_location):
+            check(BINARY, 1, "fail", "line location")
+        with patch.object(run, "fresh", unauthorized):
+            check(BINARY, 1, "fail", "token_refused")
+        with patch.object(run, "fresh", return_value={}):
+            check(BINARY, 1, "fail", "malformed_response")
+
+    def test_discrepancy_in_a_partial_receipt_beats_missing_fields(self):
+        phases = self.blue["phases"]
+        for partial in ({"read": []}, {"task": {}}, {"search": ["wrong"]}, {"unknown": 1},
+                        {"answer": {"cite": "wrong"}}, {"answer": {"ticks": {}}},
+                        {"answer": "blue"}, {"answer": {"action": "amber"}}, "corrupt", 1, []):
+            with self.subTest(partial=partial):
+                self.assertEqual(score.score(phases, {"current": partial})["external_client"], "fail")
+        for partial in (None, {}, {"read": phases["current"]["read"]}, {"answer": None}):
+            self.assertEqual(score.score(phases, {"current": partial})["external_client"], "missing")
+        for invalid in (None, True, 1.0):
+            with self.assertRaises(ValueError):
+                score.reference(dict(self.blue, seed=invalid))
 
     def test_redacted_adapter_never_promotes_a_transcript(self):
         with tempfile.TemporaryDirectory() as folder:

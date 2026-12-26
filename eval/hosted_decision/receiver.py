@@ -6,7 +6,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples/hosted-smoke"))
-from mcp_http import Client, Endpoint  # noqa: E402
+from mcp_http import Client, Endpoint, Failure  # noqa: E402
 
 
 def decide(task, note):
@@ -44,11 +44,21 @@ def receive(client, task):
     return dict(server=server, search=search, note=note, answer=decide(task, note))
 
 
-if __name__ == "__main__":
-    request = json.load(sys.stdin)
+def run(request):
     worker = Client("B", Endpoint(**request["endpoint"], tls=None), request["token"], 40)
     worker.initialize()
     try:
-        print(json.dumps(receive(worker, request["task"])))
+        return receive(worker, request["task"])
     finally:
         worker.close()
+
+
+if __name__ == "__main__":
+    try:
+        result = run(json.load(sys.stdin))
+    except Failure as error:
+        # The smoke client's classifications contain no server-supplied text.
+        result = {"failure": error.kind, "reason": error.reason}
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        result = {"failure": "wrong_answer", "reason": "malformed_response"}
+    print(json.dumps(result))

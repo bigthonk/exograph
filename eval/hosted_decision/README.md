@@ -34,8 +34,9 @@ The writer records synthetic ticks for two and ten jobs on each pool.
 A random seed sets the startup and per-job costs. One pool wins the small
 probe and the other wins the large one. No observation gives the six-job
 result. Each receiver starts in a new process, empty home and new MCP session.
-It gets only its connection, credential and the task, with no seed, path,
-phase, measurements, pool names or line IDs. It searches notes, opens the hit,
+It gets only its connection, credential and the task. The task contains no
+seed, note path, phase, measurements, pool names or line IDs. The script knows
+the pool names and measurement format. It searches notes, opens the hit,
 ignores superseded observations and interpolates both costs.
 
 | Phase | Evidence | Required action |
@@ -54,7 +55,8 @@ fail. Seed 1 ends on blue (117 ticks against 141), seed 2 on amber (45 against
 47). Reuse the seed to repeat the measurements. Dates in the actual stamps
 can change the line IDs between runs.
 
-Exit 0 means all phases passed. Exit 1 means a check failed, and 2 means
+Exit 0 means all phases passed. Exit 1 means a check failed, including
+malformed tool replies and unexpected permission denials. Exit 2 means
 the run was incomplete, for example because the binary was unavailable.
 The runner expects the portable build's immediate visibility after a write.
 It measures synthetic work, never wall-clock performance. The routing action
