@@ -275,7 +275,9 @@ it('does not call a replacement that starts later one of the day of the view', a
   ];
   await checked();
   expect(names('Changed')).toEqual([D30.text, POLICY.text]);
-  expect(panel()).toHaveTextContent('A newer line will replace it from 2026-12-01.');
+  expect(panel()).toHaveTextContent(
+    'Current since 2026-11-01. A newer line replaces it from 2026-12-01.',
+  );
   // This one has an end of its own, so its record does not say when it is replaced.
   expect(panel()).toHaveTextContent(
     'A newer line is recorded as its replacement. From which day is not known here. Its own dates: 2026-11-01 until 2026-12-31.',
@@ -320,6 +322,40 @@ it('does not change one entry because another is out of reach', async () => {
     memory.session.vaults.read = ['eng'];
     await checked();
     expect(panel()).toHaveTextContent(/: 1 no longer visible\./);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('judges all lines on one day, and none by an end that its replacement may have come before', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date(2026, 11, 26, 12));
+    const plain = { ...D30, written: '2026-12-26', valid: { from: '2026-11-01' } };
+    const ahead = { ...D45, written: '2026-12-27', valid: { from: '2026-11-01' } };
+    const ending = {
+      ...POLICY,
+      ...REPLACED,
+      text: `${POLICY.text} @effective[2026-11-01,2026-12-31)`,
+      valid: { from: '2026-11-01', to: '2026-12-31' },
+    };
+    memory.note(A.vault, A.path).lines = [plain, ahead, ending];
+    await saveView(memory.session, 'Launch', { pins: [A] });
+    await checkpoint();
+
+    // The server's day is one ahead, and both corrections start on it.
+    const later = { ...REPLACED, valid: { from: '2026-11-01', to: '2026-12-27' } };
+    memory.note(A.vault, A.path).lines = [{ ...plain, ...later }, { ...ahead, ...later }, ending];
+    await checked();
+    const changed = within(panel()).getByRole('list', { name: 'Changed' });
+    expect(within(changed).getAllByText(/A newer line replaces it from 2026-12-27/)).toHaveLength(
+      2,
+    );
+    await press('Move checkpoint here');
+
+    vi.setSystemTime(new Date(2026, 11, 31, 12));
+    await checked();
+    expect(names('Changed')).toEqual([D30.text, D45.text]);
   } finally {
     vi.useRealTimers();
   }
@@ -772,6 +808,18 @@ it('sets no checkpoint of a view with more notes than it reads', async () => {
   await checked();
   expect(panel()).toHaveTextContent('1 note was not read');
   expect(panel()).toHaveTextContent('A checkpoint needs the whole view, up to 100 notes');
+  expect(within(panel()).queryByRole('button', { name: 'Set checkpoint' })).toBeNull();
+});
+
+it('says when a view holds more entries than a checkpoint', async () => {
+  memory.note(A.vault, A.path).lines = Array.from({ length: 2001 }, (_, i) => ({
+    id: `${i}`.padStart(12, '0'),
+    text: `L${i}`,
+  }));
+  memory.span = 1000;
+  await saveView(memory.session, 'Launch', { pins: [A] });
+  await checked();
+  expect(panel()).toHaveTextContent('This view holds more than 2,000 entries.');
   expect(within(panel()).queryByRole('button', { name: 'Set checkpoint' })).toBeNull();
 });
 

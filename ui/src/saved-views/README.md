@@ -36,17 +36,17 @@ An entry is one observation line.
   among the lines. On the map the same filters choose notes. A view of a past day has the
   lines that hold on that day.
 
-| The panel says             | It means                                                                                                                                                             |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| New in this view           | The checkpoint does not have the line. It may be a correction with an old date, or an older line that the filters let through now                                    |
-| Changed                    | The same line is now replaced, started or ceased to hold, or the code it cites compares differently                                                                  |
-| Code not compared          | Code the line cites is not available here now, or was not at the checkpoint. Whether it changed is not known                                                         |
-| No longer in this view     | The line is still in its note, but not on the view's day or not within its filters                                                                                   |
-| Edited or removed          | Its note was read whole and does not hold the line as it was. An edited line has a new id, so its new words count as an entry of their own. The title opens the note |
-| No longer listed           | A complete listing does not name the note. It may have been removed, renamed or moved, or the server may leave it out, as it does a note over 8 MiB                  |
-| In a vault you cannot open | The vault is not among those you can read now. Nothing is said about whether the entry still exists                                                                  |
-| Not checked                | The reading did not get there: a page or size limit, or a note that could not be read                                                                                |
-| Visible since then         | The entry is in a vault that was not open to you at the checkpoint, so it may be older than that                                                                     |
+| The panel says             | It means                                                                                                                                                                                           |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New in this view           | The checkpoint does not have the line. It may be a correction with an old date, or an older line that the filters let through now                                                                  |
+| Changed                    | The same line is now replaced, started or ceased to hold, or the code it cites compares differently                                                                                                |
+| Code not compared          | Code the line cites is not available here now, or was not at the checkpoint. Whether it changed is not known                                                                                       |
+| No longer in this view     | The line is still in its note, but not on the view's day or not within its filters                                                                                                                 |
+| Edited or removed          | Its note was read whole and does not hold the line as it was. An edited line has a new id, so its new words are another entry, unless the note had the same ones already. The title opens the note |
+| No longer listed           | A complete listing does not name the note. It may have been removed, renamed or moved, or the server may leave it out, as it does a note over 8 MiB                                                |
+| In a vault you cannot open | The vault is not among those you can read now. Nothing is said about whether the entry still exists                                                                                                |
+| Not checked                | The reading did not get there: a page or size limit, or a note that could not be read                                                                                                              |
+| Visible since then         | The entry is in a vault that was not open to you at the checkpoint, so it may be older than that                                                                                                   |
 
 "Nothing changed" is said only after the whole view was read. A reading that fell short says
 what is missing, and no checkpoint can be set from it, since old entries would look new
@@ -82,8 +82,12 @@ actor and chain, as before.
   checkpoint first. A checkpoint holds at most 2,000 entries. Pin the notes that matter and
   save them as a view of their own when a view is larger.
 - A line that disputes another is listed only if it belongs to the view itself.
+- Without a date of its own, a view is judged on this device's day. A server elsewhere may
+  be a day ahead.
 - Identical lines of one note share an id, and count as one entry.
-- A replaced line that has an end of its own does not say from which day it is replaced. The panel says that a newer line is recorded and links to it, and does not report the day it starts as a change.
+- A replaced line that has an end of its own does not say from which day it is replaced. The
+  panel says that a newer line is recorded and links to it. It reports neither that day nor
+  the line's own end as a change.
 - Checkpoints stay in this browser. They do not follow you to another device or port.
 
 ## The files

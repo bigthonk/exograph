@@ -9,7 +9,7 @@ import { ApiError } from '../api/client';
 import { useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
-import { driftText, rangeText, replacementStart } from '../provenance/plain';
+import { driftText, rangeText } from '../provenance/plain';
 import { inspectLineHref, lineBody } from '../provenance';
 import { bookmarks, type Bookmark } from './bookmarks';
 import {
@@ -57,25 +57,23 @@ const textOf = ({ raw, title }: Entry) =>
     .replace(/\s*\[\[[^[\]]*#\^[0-9a-f]{12}\]\]/g, '')
     .trim() || title;
 
-/** How a line stands on its day, in a sentence that needs no other panel. */
-function standingText(entry: Entry): string {
-  const { undated, now, by } = standingOn(entry);
-  const { valid } = entry.line;
-  if (undated) {
-    // Whether it held through these dates is not known either.
-    const own = valid ? ` Its own dates: ${rangeText(valid)}.` : '';
+/** How a line stands on the reading's day, in a sentence that needs no other panel. */
+function standingText({ line, raw }: Entry, day: string): string {
+  const now = standingOn({ line, raw }, day);
+  if (now.state === 'replaced, day unknown') {
+    // Whether it held through its own dates is not known either.
+    const own = line.valid ? ` Its own dates: ${rangeText(line.valid)}.` : '';
     return `A newer line is recorded as its replacement. From which day is not known here.${own}`;
   }
-  if (by.some((one) => one.started)) return 'A newer line replaces it.';
-  const from = replacementStart(entry.line, { raw: entry.raw })?.day;
-  if (by.length) return `A newer line will replace it${from ? ` from ${from}` : ' later'}.`;
+  if (now.state === 'replaced') return 'A newer line replaces it.';
+
   return now.state === 'undated' ? 'No newer line replaces it now.' : now.text;
 }
 
-function changedText({ entry, standing, code, uncompared }: Changed): string {
+function changedText({ entry, standing, code, uncompared }: Changed, day: string): string {
   const all = entry.line.anchors.every(({ drift }) => drift === 'none');
   return [
-    standing ? standingText(entry) : '',
+    standing ? standingText(entry, day) : '',
     code === 'none'
       ? `${all ? 'Its code' : 'Part of its code'} now matches the version cited.`
       : code
@@ -265,7 +263,7 @@ function Reasons({
           >
             {note.title}
           </button>
-          {`: ${some(lines, 'entry was', 'entries were')} edited or removed. The new words of an edited entry count as an entry of their own.`}
+          {`: ${some(lines, 'entry was', 'entries were')} edited or removed. The new words of an edited entry are another entry, unless the note had the same ones already.`}
         </>,
       );
     if (changes.known && changes.gone.lines)
@@ -301,6 +299,8 @@ function Reasons({
     );
   if (gaps.listing) reasons.push('The list of notes could not be read to its end.');
   if (gaps.reach) reasons.push('The server shortened the list of vaults you can read.');
+  if (gaps.entries)
+    reasons.push(`This view holds more than ${MAX_ENTRIES.toLocaleString()} entries.`);
   if (gaps.notes)
     reasons.push(`${some(gaps.notes, 'note was', 'notes were')} not read, or not to the end.`);
   if (reasons.length === 0) return null;
@@ -493,7 +493,10 @@ export default function ChangesPanel({
           )}
           {list(
             'Changed',
-            changes.changed.map((one) => ({ entry: one.entry, says: changedText(one) })),
+            changes.changed.map((one) => ({
+              entry: one.entry,
+              says: changedText(one, reading.day),
+            })),
           )}
           {list(
             'Code not compared',
@@ -506,7 +509,7 @@ export default function ChangesPanel({
               entry,
               says:
                 entry.out === 'date'
-                  ? `Still in its note, but it does not hold on ${entry.day}. ${standingText(entry)}`
+                  ? `Still in its note, but it does not hold on ${reading.day}. ${standingText(entry, reading.day)}`
                   : 'Still in its note, but the filters of this view leave it out.',
             })),
           )}

@@ -9,14 +9,13 @@ import { asOfDay } from '../atlas/day';
 import { topFolder } from '../atlas/model';
 import { inTurn } from '../briefing/load';
 import {
-  currentDay,
   firstReplacementStart,
   hasDrift,
   holdsOn,
   isSuperseded,
   rawLine,
-  replacementsOn,
   standing,
+  today,
 } from '../provenance';
 import { UNAVAILABLE, type Checkpoint, type Marks } from './checkpoint';
 import { MAX_PAGES, openReference, type Opened } from './reference';
@@ -37,8 +36,7 @@ export interface Entry {
   lineKey: string;
   line: ObsLine;
   raw: string | undefined;
-  /** The day it is judged on: the view's date, else today, by its own stamp if that is ahead. */
-  day: string;
+
   marks: Marks;
   /** Why the view leaves the line out although its note holds it; null for an entry. */
   out: 'date' | 'filters' | null;
@@ -56,7 +54,11 @@ export interface Reading {
   at: number;
   reader: string;
   asOf: string | null;
-
+  /**
+   * The day the lines are judged on: the view's date, else this device's day. Not the newest
+   * stamp among them, which would move with what else the reader can open.
+   */
+  day: string;
   /** The view names notes (pins, a selected note) and is about those alone. */
   chosen: boolean;
   /** The view's vaults open to the reader, and whether all of what was looked for there is known. */
@@ -255,6 +257,7 @@ async function readOnce(
   );
 
   const now = asOf === null ? null : asOfDay(asOf);
+  const day = now ?? today();
 
   const outside = async (line: ObsLine): Promise<Entry['out']> => {
     if (now !== null && !holdsOn(line, now)) return 'date';
@@ -274,7 +277,6 @@ async function readOnce(
       .flatMap(({ noteKey, note, lines }) =>
         lines.map(async ({ lineId, line, raw }): Promise<Entry> => {
           const lineKey = await id('line', note.vault, note.path, lineId);
-          const day = now ?? currentDay([line.written]);
           const by = (line.superseded_by ?? [])
             .map((loc) => JSON.stringify([loc.vault, loc.note, loc.line_id]))
             .sort();
@@ -291,9 +293,8 @@ async function readOnce(
             lineKey,
             line,
             raw,
-            day,
             marks: [
-              await mark('standing', lineKey, standingOn({ line, raw, day }).now.state, ...by),
+              await mark('standing', lineKey, standingOn({ line, raw }, day).state, ...by),
               (await Promise.all(code)).join('.'),
               line.write_id ? await mark('write', line.write_id) : '',
             ],
@@ -308,6 +309,7 @@ async function readOnce(
     at,
     reader,
     asOf,
+    day,
     chosen,
     vaults,
     notes,
@@ -335,18 +337,14 @@ interface Line {
 }
 
 /**
- * How a line stands on its day, from its own record alone: two readings of the same line then
+ * How a line stands on `day`, from its own record alone: two readings of the same line then
  * agree whatever else each of them read. A line with an end of its own does not say when it
- * was replaced (contract 4.2). It is `undated`, and judged by its own dates.
+ * was replaced (contract 4.2), so its state is that alone: its own dates may not have counted.
  */
-export function standingOn({ line, raw, day }: Pick<Entry, 'line' | 'raw' | 'day'>) {
-  const undated =
-    (line.superseded_by?.length ?? 0) > 0 && firstReplacementStart(line, raw) === undefined;
-  return {
-    undated,
-    now: standing(undated ? { ...line, superseded_by: [] } : line, day, { raw }),
-    by: replacementsOn(line, day, { raw }),
-  };
+export function standingOn({ line, raw }: Pick<Entry, 'line' | 'raw'>, day: string) {
+  if (line.superseded_by?.length && firstReplacementStart(line, raw) === undefined)
+    return { state: 'replaced, day unknown' as const, text: '' };
+  return standing(line, day, { raw });
 }
 
 /** The observation lines of a note, or null when not all of them could be read. */
