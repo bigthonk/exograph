@@ -130,10 +130,11 @@ export async function openReference(fragment: string, mode: Session['mode']): Pr
   return { p, id, asOf, line };
 }
 
-/** Whether two answers of the server name the same reader with the same vaults. */
+/** Whether two answers of the server name the same reader with the same vaults, as fully. */
 export function sameReach(a: Session, b: Session): boolean {
   return (
     a.mode === b.mode &&
+    !!a.cut === !!b.cut &&
     JSON.stringify(a.caller) === JSON.stringify(b.caller) &&
     JSON.stringify(a.vaults) === JSON.stringify(b.vaults)
   );

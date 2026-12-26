@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { ApiError } from '../api/client';
@@ -8,7 +8,7 @@ import { Button } from '../components/Button';
 import { Page } from '../components/Page';
 import { ServerError } from '../components/RetryLater';
 import { bookmarks, forget, save } from './bookmarks';
-import { ChangesPanel, type Place } from './ChangesPanel';
+import type { Place } from './ChangesPanel';
 import {
   MAX_PINS,
   reference,
@@ -18,6 +18,9 @@ import {
   type Restored,
   type View,
 } from './reference';
+
+// Asked for by a button, so the map does not wait for it.
+const ChangesPanel = lazy(() => import('./ChangesPanel'));
 
 export function OpenView({
   hash,
@@ -286,7 +289,11 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
                     ×
                   </Button>
                 </div>
-                {checking === item.id ? <ChangesPanel bookmark={item} onSelect={onSelect} /> : null}
+                {checking === item.id ? (
+                  <Suspense fallback={<p role="status">Checking this view…</p>}>
+                    <ChangesPanel bookmark={item} onSelect={onSelect} />
+                  </Suspense>
+                ) : null}
               </li>
             ))}
           </ul>

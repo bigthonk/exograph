@@ -10,7 +10,7 @@ import { useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
 import { driftText, replacementStart } from '../provenance/plain';
-import { inspectLineHref, lineBody, replacementsOn, standing } from '../provenance';
+import { inspectLineHref, lineBody } from '../provenance';
 import { bookmarks, type Bookmark } from './bookmarks';
 import {
   checkpointOf,
@@ -21,7 +21,15 @@ import {
   type Stored,
 } from './checkpoint';
 import { compare, notVisible, type Changed, type Changes } from './compare';
-import { isWhole, MAX_ENTRIES, MAX_NOTES, readView, type Entry, type Reading } from './reading';
+import {
+  isWhole,
+  MAX_ENTRIES,
+  MAX_NOTES,
+  readView,
+  standingOn,
+  type Entry,
+  type Reading,
+} from './reading';
 import { sameReach, type Pin } from './reference';
 
 /** A line to show on the map, at the date of the view it was found in. */
@@ -44,26 +52,37 @@ function When({ at }: { at: number }) {
 }
 
 /** A line's words without the ids of the lines it points at. */
-const textOf = ({ known, title }: Entry) =>
-  lineBody(known.raw ?? '')
+const textOf = ({ raw, title }: Entry) =>
+  lineBody(raw ?? '')
     .replace(/\s*\[\[[^[\]]*#\^[0-9a-f]{12}\]\]/g, '')
     .trim() || title;
 
 /** How a line stands on the reading's day, in a sentence that needs no other panel. */
-function standingText({ line, known }: Entry, day: string): string {
-  const by = replacementsOn(line, day, known);
-  const from = replacementStart(line, known)?.day;
-  if (by.some((one) => one.started))
-    return `A newer line replaces it${from ? '' : ', from a day that is not known here'}.`;
+function standingText(entry: Entry, day: string): string {
+  const { undated, now, by } = standingOn(entry, day);
+  if (undated) {
+    const own = now.state === 'ended' || now.state === 'later' ? ` ${now.text}` : '';
+    return `A newer line is recorded as its replacement, and says from which day.${own}`;
+  }
+  if (by.some((one) => one.started)) return 'A newer line replaces it.';
+  const from = replacementStart(entry.line, { raw: entry.raw })?.day;
   if (by.length) return `A newer line will replace it${from ? ` from ${from}` : ' later'}.`;
-  const now = standing(line, day, known);
   return now.state === 'undated' ? 'No newer line replaces it now.' : now.text;
 }
 
-function changedText({ entry, standing, code }: Changed, day: string): string {
-  const compared =
-    code === 'none' ? 'Its code now matches the version cited.' : code ? driftText(code) : '';
-  return [standing ? standingText(entry, day) : '', compared].filter(Boolean).join(' ');
+function changedText({ entry, standing, code, uncompared }: Changed, day: string): string {
+  const all = entry.line.anchors.every(({ drift }) => drift === 'none');
+  return [
+    standing ? standingText(entry, day) : '',
+    code === 'none'
+      ? `${all ? 'Its code' : 'Part of its code'} now matches the version cited.`
+      : code
+        ? driftText(code)
+        : '',
+    uncompared ? `${code ? 'Other code' : 'Code'} it cites could not be compared.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 interface Row {
@@ -86,7 +105,7 @@ function Entries({
 }) {
   const [all, setAll] = useState(false);
   if (rows.length === 0) return null;
-  const { asOf, day } = reading;
+  const { asOf } = reading;
   return (
     <div>
       <p className="font-semibold">
@@ -95,8 +114,8 @@ function Entries({
       {why ? <p className="text-fg-muted">{why}</p> : null}
       <ul aria-label={label} className="flex flex-col gap-2 pt-1">
         {(all ? rows : rows.slice(0, ROWS)).map(({ entry, says }) => {
-          const { line, lineKey, known, vault, note, title } = entry;
-          const newer = replacementsOn(line, day, known);
+          const { line, lineKey, vault, note, title } = entry;
+          const newer = line.superseded_by ?? [];
           return (
             <li key={lineKey} className="border-l-2 border-line pl-2">
               <button
@@ -120,7 +139,7 @@ function Entries({
                 >
                   Evidence
                 </Link>
-                {newer.map(({ loc }, i) => (
+                {newer.map((loc, i) => (
                   <Link
                     key={`${loc.note} ${loc.line_id ?? ''}`}
                     className="text-accent underline"
@@ -176,7 +195,7 @@ function Summary({
     );
   }
   const since = <When at={stored.checkpoint.at} />;
-  if (!changes.known && !changes.gone.lines && !changes.edited.length) {
+  if (!changes.known && !changes.found && !changes.gone.lines && !changes.edited.length) {
     return (
       <>
         None of the entries of your checkpoint of {since} could be compared, so nothing here is
@@ -244,7 +263,7 @@ function Reasons({
           >
             {note.title}
           </button>
-          {`: ${some(lines, 'entry was', 'entries were')} edited or removed. An edited entry is listed again with its new words.`}
+          {`: ${some(lines, 'entry was', 'entries were')} edited or removed. The new words of an edited entry are listed as new if they still belong to this view.`}
         </>,
       );
     if (changes.known && changes.gone.lines)
@@ -312,7 +331,7 @@ function heldText(id: string): string | null {
   }
 }
 
-export function ChangesPanel({
+export default function ChangesPanel({
   bookmark,
   onSelect,
 }: {

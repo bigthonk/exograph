@@ -11,6 +11,8 @@ export interface Changed {
   standing: boolean;
   /** How the code compares now that compared differently then; undefined when none did. */
   code: DriftState | undefined;
+  /** Other code it cites could not be compared. */
+  uncompared: boolean;
 }
 
 export interface Changes {
@@ -20,6 +22,8 @@ export interface Changes {
    * the view holds, not what is new.
    */
   known: boolean;
+  /** A line of the checkpoint is at its place, recognised or not. */
+  found: boolean;
   /** No entry of the checkpoint has a known write, so place and words had to do. */
   byWords: boolean;
   fresh: Entry[];
@@ -59,6 +63,7 @@ function codeOf([, then]: Marks, { marks: [, now], line }: Entry) {
 export function compare(checkpoint: Checkpoint, reading: Reading): Changes {
   const changes: Changes = {
     known: true,
+    found: false,
     byWords: ![...checkpoint.notes.values()].some((lines) =>
       [...lines.values()].some(([, , write]) => write),
     ),
@@ -85,12 +90,14 @@ export function compare(checkpoint: Checkpoint, reading: Reading): Changes {
       (open ? changes.fresh : changes.opened).push(entry);
       continue;
     }
+    changes.found = true;
     // The same words at the same place, from two different writes, are two roots' lines.
     met ||= then[2] === marks[2] && (then[2] !== '' || changes.byWords);
     const standing = then[0] !== marks[0];
     const { code, lost, blind } = codeOf(then, entry);
     if (out) changes.left.push(entry);
-    else if (standing || code) changes.changed.push({ entry, standing, code });
+    else if (standing || code)
+      changes.changed.push({ entry, standing, code, uncompared: lost || blind });
     else if (lost) changes.codeless.push(entry);
     else if (blind) changes.blind += 1;
   }

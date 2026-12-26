@@ -59,6 +59,8 @@ async function check(retry = () => undefined) {
     ),
   );
   await user.click(screen.getByRole('button', { name: 'Changes in Launch' }));
+  // The panel is a chunk of its own.
+  await screen.findByRole('region', { name: 'Changes in Launch' });
 }
 async function checked() {
   await check();
@@ -224,45 +226,75 @@ it('judges each code anchor of an entry by itself', async () => {
   await checked();
   expect(panel()).toHaveTextContent('Its code now matches the version cited.');
 
-  // Replaced, and its code out of sight: the replacement is what is known.
+  // One matches again, and nothing is known of the other or it differs still.
+  code('changed', 'none');
+  await checked();
+  await press('Move checkpoint here');
+  code('none', 'unresolved');
+  await checked();
+  expect(names('Changed')).toEqual([D30.text]);
+  expect(panel()).toHaveTextContent(
+    'Part of its code now matches the version cited. Other code it cites could not be compared.',
+  );
+
+  // Replaced, and its code out of sight: both are said.
   code('gone', 'unresolved');
   const [line] = memory.note(A.vault, A.path).lines;
   if (line) Object.assign(line, REPLACED);
   await checked();
   expect(names('Changed')).toEqual([D30.text]);
-  expect(panel()).toHaveTextContent('A newer line replaces it.');
+  expect(panel()).toHaveTextContent(
+    'A newer line replaces it. This code no longer exists in the newest version. Other code it cites could not be compared.',
+  );
 });
 
 it('does not call a replacement that starts later one of the day of the view', async () => {
   const later = { vault: 'eng', path: 'later.md' };
-  await saveView(memory.session, 'Launch', { pins: [A], loc: { asOf: '2026-11-20' } });
-  const old = {
-    ...D30,
-    text: `${D30.text} @effective[2026-11-01,2026-12-31)`,
+  const by = { superseded_by: [locOf(later.vault, later.path, D45.id)] };
+  const plain = { ...D30, valid: { from: '2026-11-01' } };
+  const ending = {
+    ...POLICY,
+    text: `${POLICY.text} @effective[2026-11-01,2026-12-31)`,
     valid: { from: '2026-11-01', to: '2026-12-31' },
   };
-  memory.note(A.vault, A.path).lines = [old];
+  memory.note(A.vault, A.path).lines = [plain, ending];
+  await saveView(memory.session, 'Launch', { pins: [A], loc: { asOf: '2026-11-20' } });
   await checkpoint();
-  // The line has an end of its own, so only its replacement, in a note outside the view,
-  // tells when it is replaced.
   memory.note(A.vault, A.path).lines = [
-    { ...old, superseded_by: [locOf(later.vault, later.path, D45.id)] },
+    { ...plain, ...by, valid: { from: '2026-11-01', to: '2026-12-01' } },
+    { ...ending, ...by },
   ];
-  const notes = memory.vaults['eng'] ?? {};
-  notes[later.path] = { title: 'Later', lines: [{ ...D45, valid: { from: '2026-12-01' } }] };
   await checked();
-  expect(names('Changed')).toEqual([D30.text]);
+  expect(names('Changed')).toEqual([D30.text, POLICY.text]);
   expect(panel()).toHaveTextContent('A newer line will replace it from 2026-12-01.');
+  // This one has an end of its own, so its record does not say when it is replaced.
+  expect(panel()).toHaveTextContent('A newer line is recorded as its replacement');
   expect(panel()).not.toHaveTextContent('A newer line replaces it.');
+  expect(within(panel()).getAllByRole('link', { name: /^Newer line for/ })).toHaveLength(2);
 
-  // Without that note the start is not known, and the reading is not whole.
-  memory.before = ({ tool, note }) => {
-    if (tool === 'read' && note === later.path) throw new ApiError(500, 'internal', 'Unreadable');
-  };
+  // Nothing outside the view is read for it, so nothing there can change the answer.
+  expect(memory.calls.some((call) => call.note === later.path)).toBe(false);
+  await press('Move checkpoint here');
   await checked();
-  expect(panel()).toHaveTextContent('1 note was not read');
-  expect(panel()).toHaveTextContent('replaces it, from a day that is not known here.');
-  expect(within(panel()).queryByRole('button', { name: /Move|Set checkpoint/ })).toBeNull();
+  expect(panel()).toHaveTextContent('Nothing changed since');
+});
+
+it('shows a replacement that took effect since, though nothing was written', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date(2026, 11, 26, 12));
+    memory.note(A.vault, A.path).lines = [
+      { ...D30, ...REPLACED, valid: { from: '2026-11-01', to: '2026-12-28' } },
+    ];
+    await saveView(memory.session, 'Launch', { pins: [A] });
+    await checkpoint();
+    vi.setSystemTime(new Date(2026, 11, 28, 12));
+    await checked();
+    expect(names('Changed')).toEqual([D30.text]);
+    expect(panel()).toHaveTextContent('A newer line replaces it.');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('names each edited note, also two with one title, and opens it', async () => {
@@ -485,6 +517,29 @@ it('claims nothing when another root answers on the same address', async () => {
   expect(panel()).not.toHaveTextContent(/\d (new|changed|no longer visible)/);
   expect(panel()).not.toHaveTextContent('1 entry was edited or removed');
   expect(names('In this view now')).toEqual([D30.text, D45.text]);
+});
+
+it('names another root as a reason when only the write of a line differs', async () => {
+  await saveView(memory.session, 'Launch', { pins: [A] });
+  await checkpoint();
+  memory.note(A.vault, A.path).lines = [{ ...D30, write_id: 'other.1' }];
+  await checked();
+  expect(panel()).toHaveTextContent('this address may now serve another root');
+  expect(names('In this view now')).toEqual([D30.text]);
+});
+
+it('starts the shell again when the server begins to shorten the session', async () => {
+  await saveView(memory.session, 'Launch', { pins: [A] });
+  await checkpoint();
+  const retry = vi.fn();
+  const { client, session } = memory;
+  const short = vi.spyOn(client, 'session').mockResolvedValue({ ...session, cut: true });
+  await check(retry);
+  await waitFor(() => {
+    expect(retry).toHaveBeenCalled();
+  });
+  expect(panel()).toHaveTextContent('Checking this view…');
+  short.mockRestore();
 });
 
 it('does not know a root by a line that both hold without a write', async () => {
