@@ -153,7 +153,9 @@ def repeats(line, item, because):
     nothing is lost when it is dropped. The preview names code and related links that it lacks."""
     valid = line.get("valid") or {}
     since = valid.get("from", "")
-    holds_then = "to" not in valid and (since == item["date"] if "date" in item else since <= datetime.date.today().isoformat())
+    # A claim holds from its date and has no end. One without a date only has to hold today.
+    holds_then = "to" not in valid and (since == line.get("date") == item["date"] if "date" in item else
+                                        since <= datetime.date.today().isoformat())
     return (holds_then and category(line) == item["category"].strip() and line["provenance"] == item["provenance"].strip()
             and parted(claim(line["text"]))[1] == because and (line.get("unsourced") or "") == item.get("unsourced", "").strip()
             and {(s["title"].strip(), s.get("at", "").strip() or None) for s in item.get("sources", ())} <= {(s["target"], s.get("at")) for s in line["sources"]})

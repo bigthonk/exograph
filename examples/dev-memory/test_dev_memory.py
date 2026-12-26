@@ -603,8 +603,12 @@ class DevMemory(unittest.TestCase):
         self.refused("another reason, source or day", dict({k: v for k, v in said.items() if k != "unsourced"}, **run))
         self.refused("another reason, source or day", dict(fact, category="rule", text="We keep it"))
         self.by_hand("over.md", "# Over", "", "- [rule] @effective[2026-01-01,2026-02-01) We met #stated "
-                     "(unsourced - owner fiat, call) (2026-01-01)")
+                     "(unsourced - owner fiat, call) (2026-01-01)",
+                     "- [rule] @effective:2026-02-01 We talk #stated (unsourced - owner fiat, call) (2026-01-15)")
         sync(self.root)
+        for day in ("2026-01-15", "2026-02-01"):
+            self.refused("another reason, source or day", dict(said, text="We talk", date=day))
+        self.assertIn("Nothing new", self.run_check(self.proposal(dict(said, text="We talk")))[1])
         for more in ({}, {"date": "2026-01-01"}):
             self.refused("another reason, source or day", dict(said, text="We met", **more))
         self.refused("another reason, source or day", dict(said, unsourced="review"))
@@ -748,6 +752,23 @@ class DevMemory(unittest.TestCase):
         first, second = out.getvalue().splitlines()[:2]
         self.assertTrue(first.startswith("Line %d of the note replaced nothing" % failed["loc"]["lines"][0]), first)
         self.assertEqual(second, "Saved, and read back:")
+        # Said also when the note cannot be read back after the write.
+        with Session(self.cfg, ["person:mara"]) as m:
+            loc = m.note(VAULT, "old.md")["lines"][0]["loc"]
+        mine = self.proposal(self.decision(text="It shows four", supersedes={"note": "old.md", "line_id": loc["line_id"]}))
+        code = re.search(r"save\.py ([0-9a-f]{16})", self.cli("check.py", stdin=json.dumps(mine)).stdout).group(1)
+
+        def lost(session, tool, **args):
+            if tool == "note_append":
+                path.write_text(path.read_text().replace("each indexed", "any indexed"))
+                session.note = mock.Mock(side_effect=Stop("cut"))
+            return call(session, tool, **args)
+        given["argv"][1], given["stdin"], out = code, io.StringIO(json.dumps(mine)), io.StringIO()
+        with mock.patch.object(Session, "call", lost), mock.patch.multiple(sys, **given), redirect_stdout(out):
+            save.main()
+        first, second = out.getvalue().splitlines()
+        self.assertIn("of the note replaced nothing", first)
+        self.assertIn("could not be read back", second)
 
     def test_the_line_read_back_is_the_one_this_save_wrote(self):
         with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
