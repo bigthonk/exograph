@@ -25,6 +25,9 @@ process.env.HOME = home;
 
 // Matches the exact projected JSON shape requested by IDENTITY_PROMPT.
 function compactStatus(structured) {
+  if (structured.cut || structured.server?.cut || structured.author?.cut) {
+    return 'UNKNOWN';
+  }
   const { server, author } = structured;
   return JSON.stringify({
     server: {
@@ -47,6 +50,31 @@ function compactStatus(structured) {
       : {}),
   });
 }
+
+assert.equal(
+  compactStatus({
+    cut: true,
+    server: {
+      principal: 'acme',
+      agent: 'codex',
+      chain: ['person:alice', 'agent:codex'],
+      identity_trust: 'local',
+    },
+  }),
+  'UNKNOWN',
+);
+assert.equal(
+  compactStatus({
+    server: {
+      cut: true,
+      principal: 'acme',
+      agent: 'codex',
+      chain: ['person:alice', 'agent:codex'],
+      identity_trust: 'local',
+    },
+  }),
+  'UNKNOWN',
+);
 
 async function stdioStatus(root, actor, principal) {
   const agent = await StdioAgent.start(root, actor, principal);

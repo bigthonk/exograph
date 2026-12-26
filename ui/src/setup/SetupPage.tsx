@@ -116,12 +116,18 @@ function Registration({ client, os, person }: { client: Client; os: string; pers
   const level = support(client, os);
   const agent = `agent:${client.id}`;
   if (level === UNAVAILABLE) {
-    return os === 'Linux' ? (
-      <p>Setup has no supported steps for {client.label} on Linux. Choose another client.</p>
-    ) : (
-      <p>This checklist supports Linux and macOS only.</p>
+    return (
+      <>
+        {os === 'Linux' ? (
+          <p>Setup has no supported steps for {client.label} on Linux. Choose another client.</p>
+        ) : (
+          <p>This checklist supports Linux and macOS only.</p>
+        )}
+        <IdentityCheck />
+      </>
     );
   }
+  const ready = entry === 'new' || entry === 'matches';
   return (
     <>
       <section className="space-y-3 border-t border-line pt-5">
@@ -186,9 +192,9 @@ function Registration({ client, os, person }: { client: Client; os: string; pers
         {entry === 'matches' ? (
           <p>Keep this entry. Restart the client if you just added it.</p>
         ) : null}
-        {entry === 'new' || entry === 'matches' ? <Undo client={client} /> : null}
+        {ready ? <Undo client={client} /> : null}
       </section>
-      {entry === 'new' || entry === 'matches' ? (
+      {ready ? (
         <>
           <ConnectionTest person={person} agent={agent} />
           <SharedCheck
@@ -198,6 +204,7 @@ function Registration({ client, os, person }: { client: Client; os: string; pers
           />
         </>
       ) : null}
+      <IdentityCheck hasSharedCheck={ready} />
     </>
   );
 }
@@ -291,7 +298,9 @@ export default function SetupPage() {
                 os={os}
                 person={person}
               />
-            ) : null}
+            ) : (
+              <IdentityCheck />
+            )}
           </>
         )}
       </div>

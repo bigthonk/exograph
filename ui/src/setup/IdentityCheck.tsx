@@ -199,6 +199,16 @@ function describeWindow(
   return details.length > 0 ? ` (${details.join('; ')})` : '';
 }
 
+function slotFromOption(option: ObservedWriterOption): SlotState {
+  return {
+    text: option.payload,
+    source: 'observed',
+    sourceDetail: `Server-observed write in ${option.vault}`,
+    observedKey: option.key,
+    rejectedCredential: false,
+  };
+}
+
 function ComparePanel({
   hasSharedCheck,
   onCancel,
@@ -234,25 +244,29 @@ function ComparePanel({
     setSecond(next);
   }
 
-  function clearStaleObserved(validKeys?: Set<string>): boolean {
+  function reconcileObservedSlots(freshOptions?: ObservedWriterOption[]): {
+    cleared: boolean;
+    touchedObserved: boolean;
+  } {
     let cleared = false;
-    const currentFirst = slotsRef.current.first;
-    if (
-      currentFirst.source === 'observed' &&
-      (!validKeys || !validKeys.has(currentFirst.observedKey))
-    ) {
-      cleared = true;
-      setFirstSlot(EMPTY_SLOT);
+    let touchedObserved = false;
+    const byKey = freshOptions ? new Map(freshOptions.map((option) => [option.key, option])) : null;
+
+    for (const [current, setter] of [
+      [slotsRef.current.first, setFirstSlot],
+      [slotsRef.current.second, setSecondSlot],
+    ] as const) {
+      if (current.source !== 'observed') continue;
+      touchedObserved = true;
+      const fresh = byKey?.get(current.observedKey);
+      if (fresh) {
+        setter(slotFromOption(fresh));
+      } else {
+        cleared = true;
+        setter(EMPTY_SLOT);
+      }
     }
-    const currentSecond = slotsRef.current.second;
-    if (
-      currentSecond.source === 'observed' &&
-      (!validKeys || !validKeys.has(currentSecond.observedKey))
-    ) {
-      cleared = true;
-      setSecondSlot(EMPTY_SLOT);
-    }
-    return cleared;
+    return { cleared, touchedObserved };
   }
 
   async function loadObservedWriters() {
@@ -268,8 +282,8 @@ function ComparePanel({
       const activity = await api.get('activity', { limit: 50 }, { signal: controller.signal });
       if (controller.signal.aborted) return;
       const summary = distinctObservedWriters(activity.writes);
-      const validKeys = new Set(summary.options.map((option) => option.key));
-      const cleared = clearStaleObserved(validKeys);
+      const { cleared, touchedObserved } = reconcileObservedSlots(summary.options);
+      if (cleared || touchedObserved) setCompared(null);
       setObserved(summary.options);
       const windowDetails = describeWindow(
         activity.more,
@@ -299,7 +313,8 @@ function ComparePanel({
     } catch (error: unknown) {
       if (controller.signal.aborted) return;
       setObserved(null);
-      const cleared = clearStaleObserved();
+      const { cleared, touchedObserved } = reconcileObservedSlots();
+      if (cleared || touchedObserved) setCompared(null);
       const staleNote = cleared ? ' Earlier server-observed selections were cleared.' : '';
       const apiError = error as ApiError;
       if (apiError.code === 'not_indexed') {
@@ -327,14 +342,7 @@ function ComparePanel({
     }
     const match = observed?.find((item) => item.key === key);
     if (!match) return;
-    const next: SlotState = {
-      text: match.payload,
-      source: 'observed',
-      sourceDetail: `Server-observed write in ${match.vault}`,
-      observedKey: key,
-      rejectedCredential: false,
-    };
-    setSlot(next);
+    setSlot(slotFromOption(match));
     setCompared(null);
   }
 
@@ -370,10 +378,16 @@ function ComparePanel({
   }
 
   function runComparison() {
+    if (loadingObserved && (first.source === 'observed' || second.source === 'observed')) {
+      return;
+    }
     const a = parseSlot(first);
     const b = parseSlot(second);
-    setCompared(compareIdentities(a, b, { hasSharedCheck }));
+    setCompared(compareIdentities(a, b, { hasSharedCheck, sessionMode: mode }));
   }
+
+  const compareDisabled =
+    loadingObserved && (first.source === 'observed' || second.source === 'observed');
 
   return (
     <>
@@ -494,7 +508,7 @@ function ComparePanel({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="primary" onClick={runComparison}>
+        <Button variant="primary" aria-disabled={compareDisabled} onClick={runComparison}>
           Compare identities
         </Button>
         <Button

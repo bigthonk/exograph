@@ -42,8 +42,9 @@ The shared-note marker checks whether two clients can see the same note, not
 whether they accidentally share the same identity. Use **Compare two assistant
 identities** to compare caller observations without writing any note.
 
-- **Local UI**: open **Setup**, complete step 1 and step 2 (matching or new
-  registration), then choose **Compare two assistant identities**.
+- **Local UI**: open **Setup** and choose **Compare two assistant identities**
+  at any step, including when investigating an uncertain or mismatched
+  registration (`Different root, identity or unsure`).
 - **Hosted server** (or a local caller without personal vault write access):
   open **Setup** and choose **Compare two assistant identities** directly. No
   local registration commands are shown on hosted servers.
@@ -100,9 +101,11 @@ identities** to compare caller observations without writing any note.
 - **Access boundaries**: **Load observed writers** inspects only the latest page
   (up to 50 entries) of `GET /api/activity` within the signed-in caller’s
   readable vaults, skipping truncated, non-assistant, and implicit records. An
-  empty or partial page means no eligible complete assistant writes appeared in
-  that scanned window, not that two configurations are distinct; refreshing
-  clears stale server-observed selections that are no longer confirmed.
+  empty page—or a page where every inspected entry was skipped—means no eligible
+  complete assistant writes appeared in that scanned window, not that two
+  configurations are distinct; when `more` is set, older pages were not scanned.
+  Refreshing rebuilds retained entries from the new page and clears stale
+  server-observed selections that are no longer confirmed.
 
 ## Repeat with synthetic clients
 

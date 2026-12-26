@@ -1,12 +1,13 @@
-import type { ActivityWrite, Author, IdentityTrust } from '../api/generated';
+import type { ActivityWrite, Author, IdentityTrust, Session } from '../api/generated';
 
 const CALLER_IDENTITY = /^(person|agent):([a-z0-9][a-zA-Z0-9-]*)$/;
 const OWNER_IDENTITY = /^(person|team):([a-z0-9][a-zA-Z0-9-]*)$/;
 const AGENT_IDENTITY = /^agent:([a-z0-9][a-zA-Z0-9-]*)$/;
+const SAFE_LABEL = /^[a-zA-Z0-9._-]{1,64}$/;
 
-// Reject pasted bearer tokens or credential snippets without echoing them.
+// Reject pasted bearer tokens or credential snippets anywhere in text, without echoing them.
 const CREDENTIAL_PATTERN =
-  /\bexg_[0-9a-f]{12}_[0-9a-f]{8,}\b|\bauthorization\s*:\s*bearer\b|^\s*bearer\s+\S+|\bbearer\s+exg_|#token=\S+|"(?:token|access_token|bearer_token|api_key)"\s*:\s*"[^"]+"/i;
+  /exg_[0-9a-f]{12}_[0-9a-f]{8,}|authorization\s*:\s*bearer|^\s*bearer\s+\S+|bearer\s+exg_|#token=\S+|"(?:token|access_token|bearer_token|api_key)"\s*:\s*"[^"]+"/i;
 
 export const IDENTITY_PROMPT =
   'Read only with exograph MCP. No writes, shell or other tools. Do not include tokens, credentials, secrets or note text. Call status with {"verbosity":"detailed"}. If status fails or is cut short, return UNKNOWN. Otherwise return only a JSON object with "server" ("principal", "agent", "chain", "identity_trust") from status.server and "author" ("actor", "chain", "owners", "identity_trust", "kind", "origin") from status.author when present.';
@@ -23,6 +24,7 @@ export type IdentityRecord = {
   principal: string;
   owners: Record<string, string>;
   hasOwners: boolean;
+  hasAuthor: boolean;
   identity_trust: IdentityTrust;
   source: ObservationSource;
   sourceDetail: string;
@@ -64,6 +66,7 @@ export type ComparisonVerdict =
 
 export type CompareOptions = {
   hasSharedCheck?: boolean;
+  sessionMode?: Session['mode'];
 };
 
 export type IdentityComparison = {
@@ -110,6 +113,10 @@ function isAuthorKind(value: unknown): value is Author['kind'] {
 function identityName(identity: string): string {
   const index = identity.indexOf(':');
   return index >= 0 ? identity.slice(index + 1) : identity;
+}
+
+function safeDiagnosticValue(value: string): string | null {
+  return !looksLikeCredential(value) && SAFE_LABEL.test(value) ? value : null;
 }
 
 export function formatChain(chain: readonly string[]): string {
@@ -179,7 +186,7 @@ function validateOwners(
   const first = chain?.[0];
   for (const [agent, owner] of Object.entries(value)) {
     if (!AGENT_IDENTITY.test(agent)) {
-      conflicts.push(`${label} key "${agent}" is not a valid agent identity.`);
+      conflicts.push(`${label} contains an invalid agent identity key.`);
       continue;
     }
     if (typeof owner !== 'string' || !OWNER_IDENTITY.test(owner)) {
@@ -360,15 +367,18 @@ export function parseCallerObservation(
     } else {
       agents.push({ label, value });
       if (effectiveActor && value !== identityName(effectiveActor)) {
+        const safe = safeDiagnosticValue(value);
         conflicts.push(
-          `Reported ${label} (${value}) does not match the actor (${effectiveActor}).`,
+          safe
+            ? `Reported ${label} (${safe}) does not match the actor (${effectiveActor}).`
+            : `Reported ${label} does not match the actor (${effectiveActor}).`,
         );
       }
     }
   }
   if (agents.length === 2 && agents[0] && agents[1] && agents[0].value !== agents[1].value) {
     conflicts.push(
-      `Conflicting agent fields: ${agents[0].label} (${agents[0].value}) disagrees with ${agents[1].label} (${agents[1].value}).`,
+      `Conflicting agent fields: ${agents[0].label} disagrees with ${agents[1].label}.`,
     );
   }
 
@@ -451,6 +461,9 @@ export function parseCallerObservation(
   }
   const hasOwners = topOwners.present || authorOwners.present;
   const owners = authorOwners.present ? authorOwners.owners : topOwners.owners;
+  const hasAuthor = Boolean(
+    author || topOwners.present || origin !== undefined || kind !== undefined,
+  );
 
   const principals: Array<{ label: string; value: string }> = [];
   for (const [label, value] of [
@@ -471,7 +484,7 @@ export function parseCallerObservation(
     principals[0].value !== principals[1].value
   ) {
     conflicts.push(
-      `Conflicting server principal fields: ${principals[0].label} ("${principals[0].value}") disagrees with ${principals[1].label} ("${principals[1].value}").`,
+      `Conflicting server principal fields: ${principals[0].label} disagrees with ${principals[1].label}.`,
     );
   }
   const serverPrincipal = principals[0]?.value;
@@ -526,6 +539,7 @@ export function parseCallerObservation(
     principal: chain[0],
     owners,
     hasOwners,
+    hasAuthor,
     identity_trust: trust,
     source,
     sourceDetail,
@@ -576,7 +590,9 @@ export function distinctObservedWriters(writes: readonly ActivityWrite[]): Obser
       continue;
     }
     const ownerEntries = Object.entries(author.owners).sort(([a], [b]) => a.localeCompare(b));
+    // Include vault in key so a write moving between vaults is never misattributed on refresh.
     const key = JSON.stringify([
+      write.vault,
       author.actor,
       author.chain,
       ownerEntries,
@@ -643,11 +659,48 @@ function explainEvidence(first: ParsedObservation, second: ParsedObservation): s
   return 'Pasted replies are self-reported. This page cannot independently verify which application produced a pasted reply or that both replies came from the same server root.';
 }
 
-function explainLimitations(hasSharedCheck: boolean): string {
-  const sharedVisibility = hasSharedCheck
-    ? 'use Check two assistants for a shared note marker'
-    : 'confirm both clients point to the same server URL and can read the same shared vault (org or team)';
+function explainVisibilityStep(hasSharedCheck: boolean, sessionMode: Session['mode']): string {
+  if (hasSharedCheck) {
+    return 'use Check two assistants for a shared note marker';
+  }
+  if (sessionMode === 'hosted') {
+    return 'confirm both clients point to the same server URL and can read the same shared vault (org or team)';
+  }
+  return 'compare each client’s absolute --root path and verify both can read the same shared vault (org or team)';
+}
+
+function explainLimitations(hasSharedCheck: boolean, sessionMode: Session['mode']): string {
+  const sharedVisibility = explainVisibilityStep(hasSharedCheck, sessionMode);
   return `This check compares reported or recorded caller identities only. It does not prove shared root visibility (${sharedVisibility}), does not block intentional shared setups, and cannot tell two separate credentials for the same chain apart from one copied token without checking exograph credential list on the host.`;
+}
+
+function checkCrossOwnership(
+  source: IdentityRecord,
+  sourceLabel: string,
+  target: IdentityRecord,
+  targetLabel: string,
+  conflicts: string[],
+) {
+  for (const [agentId, ownerId] of Object.entries(source.owners)) {
+    if (!target.chain.includes(agentId)) continue;
+    if (
+      target.principal.startsWith('person:') &&
+      ownerId.startsWith('person:') &&
+      ownerId !== target.principal
+    ) {
+      conflicts.push(
+        `Conflicting ownership for ${agentId}: ${sourceLabel} reports owner ${ownerId}, which cannot act for ${target.principal} in ${targetLabel}.`,
+      );
+    } else if (
+      target.principal.startsWith('agent:') &&
+      agentId !== target.principal &&
+      ownerId.startsWith('person:')
+    ) {
+      conflicts.push(
+        `Conflicting ownership for ${agentId}: ${sourceLabel} reports owner ${ownerId}, which cannot act for ${target.principal} in ${targetLabel}.`,
+      );
+    }
+  }
 }
 
 export function compareIdentities(
@@ -656,9 +709,10 @@ export function compareIdentities(
   options: CompareOptions = {},
 ): IdentityComparison {
   const hasSharedCheck = options.hasSharedCheck ?? false;
+  const sessionMode = options.sessionMode ?? 'local';
   const trustExplanation = explainTrust(first, second);
   const evidenceExplanation = explainEvidence(first, second);
-  const limitations = explainLimitations(hasSharedCheck);
+  const limitations = explainLimitations(hasSharedCheck, sessionMode);
 
   if (first.status === 'unverified' || second.status === 'unverified') {
     const notes: string[] = [];
@@ -733,14 +787,16 @@ export function compareIdentities(
         'Select a second distinct recorded writer, or paste a read-only status reply from the second assistant.',
       notes: [`Selected recorded identity: ${formatChain(a.chain)} (${a.identity_trust}).`],
       trustExplanation,
-      evidenceExplanation,
+      evidenceExplanation:
+        'The same historical write record from this server was selected for both assistants, so only one server-observed record is present and no second configuration was observed.',
       limitations,
       first,
       second,
     };
   }
 
-  // Cross-report conflict checks
+  // Cross-report conflict checks (explicit owner disagreements, Contract 7.3 cross-chain
+  // ownership contradictions, and organisation/principal disagreements).
   const crossConflicts: string[] = [];
   for (const [agent, ownerA] of Object.entries(a.owners)) {
     const ownerB = b.owners[agent];
@@ -750,9 +806,15 @@ export function compareIdentities(
       );
     }
   }
+  checkCrossOwnership(a, 'first', b, 'second', crossConflicts);
+  checkCrossOwnership(b, 'second', a, 'first', crossConflicts);
   if (a.serverPrincipal && b.serverPrincipal && a.serverPrincipal !== b.serverPrincipal) {
+    const safeA = safeDiagnosticValue(a.serverPrincipal);
+    const safeB = safeDiagnosticValue(b.serverPrincipal);
     crossConflicts.push(
-      `Conflicting organisation/principal in status: first reports "${a.serverPrincipal}", second reports "${b.serverPrincipal}". They may be connected to different roots.`,
+      safeA && safeB
+        ? `Conflicting organisation/principal in status: first reports "${safeA}", second reports "${safeB}". They may be connected to different roots.`
+        : 'Conflicting organisation/principal in status between the two reports. They may be connected to different roots.',
     );
   }
   if (crossConflicts.length > 0) {
@@ -775,16 +837,27 @@ export function compareIdentities(
   // 1. Same actor
   if (a.actor === b.actor) {
     const identical = sameChain(a.chain, b.chain);
+    const bothHaveAuthor = a.hasAuthor && b.hasAuthor;
     const notes: string[] = [];
     if (!a.hasOwners || !b.hasOwners) {
       notes.push(
-        'Owner records (author.owners) were omitted on at least one report; chain and actor match as reported.',
+        identical
+          ? 'Owner records (author.owners) were omitted on at least one report; chain and actor match as reported.'
+          : 'Owner records (author.owners) were omitted on at least one report; both chains end at the same actor.',
       );
     }
+    if (!bothHaveAuthor) {
+      notes.push(
+        'status.author was omitted on at least one report (which also occurs when a caller cannot write or when concise status was run), so this establishes reported caller identity only—not write permission or write attribution.',
+      );
+    }
+    const attributionClause = bothHaveAuthor
+      ? 'Intentional shared setups are allowed, though writes from both clients will share the same actor attribution.'
+      : 'Intentional shared setups are allowed; if either caller is later granted write access under this identity, its writes will record this actor.';
     const remediation =
       a.identity_trust === 'credential' || b.identity_trust === 'credential'
-        ? 'If you did not intend to share one identity, issue a credential bound to a distinct agent identity for the second client (issuing another credential for the same chain keeps the same actor attribution). Intentional shared setups are allowed, though writes from both clients will share the same actor attribution.'
-        : 'If you did not intend to share one identity, configure the second client with its own agent identity (or, on a hosted server, a credential bound to a distinct agent identity). Intentional shared setups are allowed, though writes from both clients will share the same actor attribution.';
+        ? `If you did not intend to share one identity, issue a credential bound to a distinct agent identity for the second client (issuing another credential for the same chain keeps the same actor identity). ${attributionClause}`
+        : `If you did not intend to share one identity, configure the second client with its own agent identity (or, on a hosted server, a credential bound to a distinct agent identity). ${attributionClause}`;
     return {
       verdict: 'same_actor',
       headline: 'Same actor',
@@ -793,7 +866,7 @@ export function compareIdentities(
         : `Both observations end at the same actor (${a.actor}), acting through different chains (${formatChain(a.chain)} vs ${formatChain(b.chain)}).`,
       guidance: identical
         ? remediation
-        : `Check whether sharing ${a.actor} across different callers is intentional. Intentional shared setups are allowed, and writes from both clients still record ${a.actor} as the actor.`,
+        : `Check whether sharing ${a.actor} across different callers is intentional. ${attributionClause}`,
       notes,
       trustExplanation,
       evidenceExplanation,
@@ -808,8 +881,9 @@ export function compareIdentities(
   const ownerB = actorOwner(b);
   const sameDelegatedPrincipal = a.principal === b.principal;
   const bothOwnersKnown = Boolean(ownerA && ownerB);
+  const bothAgents = a.actor.startsWith('agent:') && b.actor.startsWith('agent:');
 
-  // Explicitly shared recorded owner (or person principal matching the other's recorded owner)
+  // Explicitly shared recorded owner (or person acting directly alongside an agent they own)
   const sharedRecordedOwner =
     ownerA && ownerB && ownerA === ownerB
       ? ownerA
@@ -823,17 +897,35 @@ export function compareIdentities(
     const notes: string[] = [];
     if (!sameDelegatedPrincipal) {
       notes.push(
-        `Both agents are owned by ${sharedRecordedOwner} while acting for different callers (${a.principal} and ${b.principal}).`,
+        `Both callers share recorded owner ${sharedRecordedOwner} while acting for different callers (${a.principal} and ${b.principal}).`,
       );
     }
     const visibilityAdvice = hasSharedCheck
       ? 'Use Check two assistants if you also need to verify that both clients read the same shared note on this root.'
-      : 'To check shared visibility on a hosted server, confirm both clients point to the same server URL and can read the same shared vault (org or team).';
+      : sessionMode === 'hosted'
+        ? 'To check shared visibility on a hosted server, confirm both clients point to the same server URL and can read the same shared vault (org or team).'
+        : 'To check shared visibility on a local root, compare each client’s absolute --root path and verify both can read the same shared vault (org or team).';
+    if (bothAgents) {
+      return {
+        verdict: 'shared_owner_distinct_agents',
+        headline: 'Shared owner with distinct agents',
+        summary: `Distinct agents (${a.actor} and ${b.actor}) share the same recorded owner (${sharedRecordedOwner}).`,
+        guidance: `Each client keeps its own actor attribution while sharing the recorded owner (${sharedRecordedOwner}). ${visibilityAdvice}`,
+        notes,
+        trustExplanation,
+        evidenceExplanation,
+        limitations,
+        first,
+        second,
+      };
+    }
+    const personActor = a.actor.startsWith('person:') ? a.actor : b.actor;
+    const agentActor = a.actor.startsWith('agent:') ? a.actor : b.actor;
     return {
       verdict: 'shared_owner_distinct_agents',
-      headline: 'Shared owner with distinct agents',
-      summary: `Distinct actors (${a.actor} and ${b.actor}) share the same recorded owner (${sharedRecordedOwner}).`,
-      guidance: `Each client keeps its own actor attribution while sharing the recorded owner (${sharedRecordedOwner}). ${visibilityAdvice}`,
+      headline: 'Shared owner (person and owned agent)',
+      summary: `One observation is ${personActor} acting directly and the other is ${agentActor}, which is owned by ${sharedRecordedOwner}.`,
+      guidance: `Direct human calls and agent calls keep distinct actor attribution under ${sharedRecordedOwner}. ${visibilityAdvice}`,
       notes,
       trustExplanation,
       evidenceExplanation,
@@ -846,15 +938,36 @@ export function compareIdentities(
   // If both recorded owners are known and differ:
   if (bothOwnersKnown && ownerA && ownerB && ownerA !== ownerB) {
     if (sameDelegatedPrincipal) {
+      if (bothAgents) {
+        return {
+          verdict: 'shared_principal_distinct_owners',
+          headline: 'Shared principal with distinct agents and different owners',
+          summary: `Both observations act for the same delegated principal (${a.principal}), but use distinct agents with different recorded owners (${a.actor} owned by ${ownerA}; ${b.actor} owned by ${ownerB}).`,
+          guidance:
+            'These agents do not share a recorded owner or identical team ownership, even though both act for the same principal. Their writes keep separate actor attribution and follow each agent’s own ceiling and team grants.',
+          notes: [
+            `Delegated principal: ${a.principal}.`,
+            `Recorded owners: ${a.actor} → ${ownerA}, ${b.actor} → ${ownerB}.`,
+          ],
+          trustExplanation,
+          evidenceExplanation,
+          limitations,
+          first,
+          second,
+        };
+      }
+      const personActor = a.actor.startsWith('person:') ? a.actor : b.actor;
+      const agentActor = a.actor.startsWith('agent:') ? a.actor : b.actor;
+      const agentOwner = a.actor.startsWith('agent:') ? ownerA : ownerB;
       return {
         verdict: 'shared_principal_distinct_owners',
-        headline: 'Shared principal with distinct agents and different owners',
-        summary: `Both observations act for the same delegated principal (${a.principal}), but use distinct agents with different recorded owners (${a.actor} owned by ${ownerA}; ${b.actor} owned by ${ownerB}).`,
+        headline: 'Shared principal (person direct and team-owned agent)',
+        summary: `Both observations act for ${a.principal}, combining a direct caller (${personActor}) with ${agentActor}, which is owned by ${agentOwner}.`,
         guidance:
-          'These agents do not share a recorded owner or identical team ownership, even though both act for the same principal. Their writes keep separate actor attribution and follow each agent’s own ceiling and team grants.',
+          'These callers do not share a single personal agent owner; the agent follows its team owner’s rules and its own ceiling while keeping distinct actor attribution.',
         notes: [
           `Delegated principal: ${a.principal}.`,
-          `Recorded owners: ${a.actor} → ${ownerA}, ${b.actor} → ${ownerB}.`,
+          `Direct caller: ${personActor}; agent owner: ${agentActor} → ${agentOwner}.`,
         ],
         trustExplanation,
         evidenceExplanation,
@@ -888,7 +1001,7 @@ export function compareIdentities(
     headline: 'Missing identity evidence',
     summary: `${principalRelation}, but author.owners was omitted for at least one agent. Missing ownership evidence is not a negative result—it cannot establish whether the agents share a recorded owner (such as a team owner) or belong to different owners.`,
     guidance:
-      'Run status with {"verbosity":"detailed"} on both clients so author.owners is included.',
+      'If status was run at concise verbosity, re-run with {"verbosity":"detailed"}. Note that status also omits author (and author.owners) when a caller is not permitted to write; in that case inspect the agent owners in exograph.toml.',
     notes: [
       `First assistant: ${formatChain(a.chain)}${ownerA ? ` (owner ${ownerA})` : ' (owner not reported)'}`,
       `Second assistant: ${formatChain(b.chain)}${ownerB ? ` (owner ${ownerB})` : ' (owner not reported)'}`,
