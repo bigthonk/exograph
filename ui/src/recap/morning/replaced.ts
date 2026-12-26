@@ -47,13 +47,16 @@ export type Fate =
   /**
    * Replaced. `by` holds the lines that stand at the end of its replacements, so a line
    * corrected twice leads to the last correction. `count` is how many replace it directly,
-   * and undefined when the server shortened its record.
+   * and undefined when the server shortened its record. A direct replacement we read
+   * confirms the change even if a later correction was unavailable.
    */
-  | { state: 'replaced'; count: number | undefined; by: Successor[] }
+  | { state: 'replaced'; count: number | undefined; by: Successor[]; confirmed: boolean }
   /** Not replaced yet: each line of `by` replaces it on a later day, `from` when that is known. */
   | { state: 'coming'; by: (Successor & { from: string | undefined })[] };
 
 export interface Replaced {
+  /** The detailed record, when this reading needed it and could read it. */
+  recordOf: (vault: string, note: string, lineId: string) => LineRecord | undefined;
   /** What became of a line by `day` (`YYYY-MM-DD`). */
   of: (vault: string, note: string, lineId: string, day: string) => Fate;
   /** The days the lines read were written on, as their stamps say (`currentDay`). */
@@ -71,6 +74,8 @@ interface Target {
   vault: string;
   note: string;
   ids: Set<string>;
+  /** A citation may name a line that no longer exists in an otherwise complete note. */
+  optional?: Set<string>;
   /** Where the lines are, when that is known. */
   lines?: [number, number];
 }
@@ -106,7 +111,15 @@ export async function readReplaced(
   api: Pick<ApiClient, 'call'>,
   places: readonly Place[],
   supersededIn: (vault: string, note: string) => number | undefined,
-  { budget = READS, signal }: { budget?: number; signal?: AbortSignal } = {},
+  {
+    budget = READS,
+    signal,
+    citations = [],
+  }: {
+    budget?: number;
+    signal?: AbortSignal;
+    citations?: readonly { vault: string; note: string; line: string }[];
+  } = {},
 ): Promise<Replaced> {
   const records = new Map<string, LineRecord>();
   /** Notes whose listing says that no line of them was replaced. */
@@ -115,8 +128,9 @@ export async function readReplaced(
   let reads = 0;
 
   /** Reads a note from the start, or from where its lines are, until it has them all. */
-  const readNote = async ({ vault, note, ids, lines }: Target) => {
-    const missing = () => [...ids].some((id) => !records.has(lineKey(vault, note, id)));
+  const readNote = async ({ vault, note, ids, lines, optional }: Target) => {
+    const missing = (except?: Set<string>) =>
+      [...ids].some((id) => !except?.has(id) && !records.has(lineKey(vault, note, id)));
     let span = lines;
     while (missing()) {
       if (reads >= budget) {
@@ -143,6 +157,7 @@ export async function readReplaced(
         const key = keyOf(line.loc);
         if (!records.has(key)) records.set(key, { line, raw: rawLine(read, line) });
       }
+      if (!read.truncated && !read.cut && !missing(optional)) return;
       // A next span that does not move on would be read for ever.
       if (!read.truncated || !read.next || (span && read.next[0] <= span[0])) break;
       span = read.next;
@@ -160,6 +175,14 @@ export async function readReplaced(
     }
     const target = shown.get(key) ?? { vault, note, ids: new Set() };
     for (const id of lineIds) target.ids.add(id);
+    shown.set(key, target);
+  }
+  for (const { vault, note, line } of citations) {
+    const key = noteKey(vault, note);
+    const target: Target = shown.get(key) ?? { vault, note, ids: new Set() };
+    if (target.ids.has(line)) continue;
+    target.ids.add(line);
+    (target.optional ??= new Set()).add(line);
     shown.set(key, target);
   }
 
@@ -216,6 +239,7 @@ export async function readReplaced(
   };
 
   return {
+    recordOf: (vault, note, lineId) => records.get(lineKey(vault, note, lineId)),
     of: (vault, note, lineId, day) => {
       if (untouched.has(noteKey(vault, note))) return { state: 'stands' };
       const key = lineKey(vault, note, lineId);
@@ -227,6 +251,10 @@ export async function readReplaced(
       if (direct.length > 0) {
         return {
           state: 'replaced',
+          confirmed: direct.some((loc) => {
+            const by = records.get(keyOf(loc));
+            return by && !by.line.cut;
+          }),
           count: line.cut ? undefined : direct.length,
           by: ends(direct, key, day),
         };

@@ -19,11 +19,38 @@ const morning = useMorning();
 It needs the session, the router and `ThemeProvider` above it, as every view has. The hook
 and the card are apart so that the page can move between its states without a new reading.
 
+## What still needs a decision?
+
+In **Briefing → While you were away**, choose **Unresolved only** to look through all the
+agent writes in the recap, including those behind “Show more” and those marked “Arrived late”.
+Use **Inspect source** on a question or the decision above it to open that line’s evidence.
+Choose **Unresolved only** again to return to all changes. Only there can you mark the
+whole recap as seen. Switching views neither saves a mark nor assigns or escalates work.
+
+This asks [briefing-1](../../../../eval/briefing/README.md) of the morning recap (#974).
+It covers explicit `[question]` and `[contradiction]` lines in this window. Older questions
+and questions written by hand may appear in the project’s Open questions instead.
+
+- A link like `[[Berth plan#^abcdef123456]]` groups questions under that exact decision
+  or correction, even if it predates the recap. The listing must identify one note in
+  the same vault and the record must contain the line. A question can concern several
+  decisions. Without a verified decision link it stays under its own note.
+- A question leaves when it ends or its replacement takes effect. As in the project
+  briefing, a disagreement also leaves when every line it disputes has been replaced.
+  A future correction waits for its start day. Ordinary replies, similar wording and
+  silence prove nothing about resolution.
+- Missing support flags absent evidence, a source that did not resolve, or a missing
+  or unresolved code anchor. An explicit owner statement can stand on its own.
+  A failed read leaves the status uncertain. A partial list cannot establish that
+  nothing remains. Use “Read further” for a reading limit or “Read the recap again”
+  after access or records change.
+
 ## How it is put together
 
 | File               | What it holds                                                                                                                                                              |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read.ts`          | One reading: [`../window`](../window/README.md) for what changed, and the titles, lines and places from the same answers, as [`../player`](../player/README.md) takes them |
+| `questions.ts`     | The question and citation records to check, and which still need a look                                                                                                    |
 | `replaced.ts`      | What became of the lines the recap shows: whether a later line replaced one, and which holds instead                                                                       |
 | `seen.ts`          | The last recap marked as seen, in `localStorage`                                                                                                                           |
 | `useMorning.ts`    | The viewer's access as it is now, and the reading that goes with it                                                                                                        |
@@ -37,7 +64,8 @@ and the card are apart so that the page can move between its states without a ne
   author, and is given none: it plays with the first agent write to its note, or last.
 - **Replaced lines.** Activity does not say that a line was replaced, and lists no line a
   person wrote. So the notes of the writes are read (`read`, at `detailed`) for their
-  `superseded_by`, except a note whose listing counts no replaced line. A replaced line is
+  `superseded_by`, skipping notes whose listings count no replaced line unless a question
+  or its citation needs a detailed record. These checks share the same budget. A replaced line is
   marked "superseded" and struck out, and the words of the line that holds instead stand
   under it, with a link: the correction may be many writes further down, or in none. A line
   corrected twice leads to the last correction. A replacement that starts on a later day is

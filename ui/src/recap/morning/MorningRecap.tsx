@@ -30,6 +30,7 @@ import {
 import { useTheme } from '../../theme/theme-context';
 import { RecapPlayer } from '../player';
 import type { RecapChange, RecapWindow, WriteChange } from '../window';
+import { openQuestions } from './questions';
 import { isCut, type Reading } from './read';
 import type { Fate, Successor } from './replaced';
 import { forgetSeen, markSeen, useSeen, viewerOf } from './seen';
@@ -306,6 +307,67 @@ const LINK_WORDS: Record<GraphEdge['kind'], string> = {
   anchor: 'points to code',
 };
 
+function Questions({ reading, partial }: { reading: Reading; partial: boolean }) {
+  useLocalDay();
+  const { groups, incomplete } = openQuestions(
+    reading.questions,
+    reading.replaced,
+    currentDay(reading.replaced.written),
+  );
+  return (
+    <>
+      <p role="status" className="mt-3 text-md text-fg-muted">
+        {partial || incomplete
+          ? 'The list may be incomplete. Some records or citations could not be checked.'
+          : groups.length === 0
+            ? 'No open questions or disagreements in the agent writes in this recap.'
+            : 'Open questions and disagreements in this recap, grouped by the decisions they cite.'}
+      </p>
+      <Rows title="What still needs a decision" items={groups} keyOf={(group) => group.key}>
+        {({ vault, note, decision, items }) => {
+          const title = reading.titleOf({ vault, note }) ?? noteName(note);
+          const heading = decision?.words ?? `No verified decision link · ${title}`;
+          return (
+            <article aria-label={heading} className="rounded-md border border-line p-3">
+              <h4 className="text-md font-semibold text-fg">{heading}</h4>
+              <p className="text-sm text-fg-muted">
+                {title} ({vault}){' '}
+                {decision ? (
+                  <>
+                    {decision.replaced ? 'Superseded. ' : ''}
+                    {decision.support}{' '}
+                    <Source of={heading} vault={vault} note={note} line={decision.line} />
+                  </>
+                ) : null}
+              </p>
+              <ul className="mt-2 flex flex-col gap-3">
+                {[...items].map(([key, item]) => {
+                  const words = parseLine(item.activity.text).body || item.activity.text;
+                  return (
+                    <li
+                      key={key}
+                      className="flex flex-wrap items-center gap-2 text-sm text-fg-muted"
+                    >
+                      <span className="font-medium text-fg">{item.reason}</span>
+                      {item.late ? <span>Arrived late</span> : null}
+                      <ProvenanceChip provenance={item.activity.provenance} />
+                      {item.support}
+                      <Source of={words} vault={item.vault} note={item.note} line={item.line} />
+                      <span className="basis-full">
+                        <LineText text={words} />
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </article>
+          );
+        }}
+      </Rows>
+    </>
+  );
+}
+
 function Changes({ reading }: { reading: Reading }) {
   const { window, titleOf, replaced } = reading;
   // A replacement counts from the day it starts, also when that comes while the page is open.
@@ -403,6 +465,7 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
   const { session } = morning;
   const viewer = viewerOf(session);
   const seen = useSeen(viewer);
+  const [unresolved, setUnresolved] = useState(false);
   const marked = candidate !== null && seen.until !== null && seen.until >= candidate.at;
   // A replay is of one reading: the next one starts with none open.
   const [openedFor, setOpenedFor] = useState<Reading | null>(null);
@@ -536,7 +599,7 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
             Skip the replay
           </Button>
         ) : null}
-        {candidate && !marked ? (
+        {candidate && !marked && !unresolved ? (
           <Button
             onClick={() => {
               // This button goes away: the sentence that takes its place has the focus.
@@ -573,7 +636,30 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
           <Replay play={play} />
         </div>
       ) : null}
-      <Changes reading={reading} />
+      <Button
+        className="mt-4"
+        aria-pressed={unresolved}
+        variant={unresolved ? 'primary' : 'secondary'}
+        onClick={() => setUnresolved(!unresolved)}
+      >
+        Unresolved only
+      </Button>
+      {unresolved ? (
+        <Questions
+          reading={reading}
+          partial={
+            !session.vaults.read.length ||
+            !candidate ||
+            !!unchecked ||
+            counts.observations === null ||
+            window.late.some((write) => write.lineIds.length === 0) ||
+            coverage.baseline === 'scope-changed' ||
+            !!morning.error
+          }
+        />
+      ) : (
+        <Changes reading={reading} />
+      )}
       <details className="mt-6 text-md text-fg-muted">
         <summary className="cursor-pointer text-fg">
           What the recap counts, and what it keeps
