@@ -56,10 +56,9 @@ AUTOMATED_CATEGORIES = frozenset({
     "run", "metric", "metrics", "lint", "telemetry",
 })
 
-# Conservative approval statement grammar:
-# 1. Explicit rejection or negation (after apostrophe normalization).
+# Explicit rejection detection (distinguishes explicit rejection from generic non-approval).
 REJECTION_RE = re.compile(
-    r"\b(?:reject(?:s|ed|ing)?|deny|denies|denied|denying|revoke[sd]?|revoking|"
+    r"\b(?:reject(?:s|ed|ing|ion)?|deny|denies|denied|denying|revoke[sd]?|revoking|"
     r"withdrawn|withdraws?|veto(?:es|ed|ing)?|disapprove[sd]?|declin(?:e[sd]?|ing)|"
     r"refus(?:e[sd]?|ing)|unapproved|object(?:s|ed|ing)?|"
     r"(?:not|never|do\s+not|don't|cannot|can't|will\s+not|won't)(?:\s+\w+){0,2}\s+"
@@ -67,20 +66,13 @@ REJECTION_RE = re.compile(
     r"sign(?:s|ed|ing)?[\s-]+off|ratif(?:y|ies|ied)|confirm(?:s|ed|ing)?|authorize[sd]?))\b",
     re.IGNORECASE,
 )
-# 2. Any conditional, modal, request, negation, or hedging word disallows affirmative approval.
-DISQUALIFYING_WORD_RE = re.compile(
-    r"\?|\b(?:if|unless|except|until|pending|awaiting|waiting|conditional|subject|"
-    r"provided|assuming|once|when|only|but|however|though|although|caveat|hold|"
-    r"please|will|would|should|could|might|may|can|shall|want|need|must|"
-    r"not|no|never|none|nor|neither|without|yet|don't|can't|won't|isn't|aren't|"
-    r"wasn't|weren't|hasn't|haven't|shouldn't|wouldn't|couldn't|"
-    r"draft|tentative|provisional|partial|maybe|perhaps)\b",
-    re.IGNORECASE,
-)
-# 3. Statement must open directly with a clear present/past affirmative verb.
-AFFIRMATIVE_START_RE = re.compile(
-    r"^(?:(?:i|we)\s+)?(?:approve[sd]?|endorse[sd]?|confirm(?:s|ed)?|"
-    r"ratif(?:y|ies|ied)|authorize[sd]?|sign(?:s|ed)?[\s-]+off(?:\s+on)?)\b",
+
+# Closed affirmative grammar binding an unconditional approval/endorsement verb directly
+# to the single decision pointer. Unrecognized prose constructions are refused.
+CLOSED_APPROVAL_STATEMENT_RE = re.compile(
+    r"^(?:i\s+)?(?:approve[sd]?|endorse[sd]?)"
+    r"(?::|\s+(?:this\s+)?(?:decision|revision))?\s+"
+    r"\[\[[^\[\]|#]+#\^[0-9a-f]{12}(?:\|[^\[\]]*)?\]\]\.?$",
     re.IGNORECASE,
 )
 
@@ -121,6 +113,12 @@ ANY_DATE_PREFIX_RE = re.compile(
     r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2})(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?Z?)?"
     r"(?=$|[\s:.,;)\]])"
 )
+LABELED_DATE_BOUNDARY_RE = re.compile(
+    r"^\s*(?:[A-Za-z][A-Za-z0-9 _-]{0,30}\s*[:=-]\s*|[(\[*#]+\s*)?"
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?Z?)?"
+    r"(?=$|[\s:.,;)\]*])",
+    re.IGNORECASE,
+)
 MESSAGE_SPEAKER_RE = re.compile(
     r"^((?:agent|person|bot|ci|system):[A-Za-z0-9._-]+|[^:\n]{1,80}):\s*(.*)$"
 )
@@ -158,8 +156,9 @@ UNATTRIBUTED_TEST_OUTPUT_RE = re.compile(
 FM_KEY_RE = re.compile(
     r"""^(?:"([^"\n]+)"|'([^'\n]+)'|([A-Za-z0-9_-]+))\s*:(.*)$"""
 )
+FM_END_MARKER_RE = re.compile(r"^(?:---|\.\.\.)[ \t]*$")
 FM_BLOCK_HEADER_RE = re.compile(r"^[>|](?:[+-][1-9]?|[1-9][+-]?)?(?:\s+#.*)?$")
-FM_UNSUPPORTED_VALUE_RE = re.compile(r"^(?:[&*!{]|<<\s*:)")
+FM_UNSUPPORTED_VALUE_RE = re.compile(r"^(?:[&*!{?]|<<\s*:)")
 
 
 class InputError(Exception):
@@ -565,14 +564,13 @@ def canonical_suffix(obs):
     return "".join(parts)
 
 
-def statement_body(raw_line):
-    """Strip canonical observation markers and normalize apostrophes for statement checks."""
+def statement_with_pointers(raw_line):
+    """Extract the statement portion (preserving pointers) with apostrophes normalized."""
     text = OBSERVATION_PREFIX_RE.sub("", raw_line.strip())
     text = EFFECTIVE_PREFIX_RE.sub("", text)
     text = CLOSING_DATE_RE.sub("", text)
     for pattern in OBS_TOKENS:
         text = re.sub(pattern, " ", text)
-    text = POINTER_RE.sub(" ", text)
     text = text.replace("\u2019", "'").replace("\u2018", "'")
     return " ".join(text.split())
 
@@ -585,12 +583,21 @@ YAML_SIMPLE_ESCAPES = {
 
 
 def decode_double_quoted_yaml(content):
-    """Decode YAML 1.2 double-quoted escapes; fail closed on unknown escapes."""
+    """Decode YAML 1.2 double-quoted escapes including escaped line breaks; fail closed otherwise."""
     out = []
     i = 0
     n = len(content)
     while i < n:
         ch = content[i]
+        if ch == "\n":
+            # Unescaped multiline fold: trim surrounding horizontal spaces and fold to one space.
+            while out and out[-1] in (" ", "\t"):
+                out.pop()
+            i += 1
+            while i < n and content[i] in (" ", "\t"):
+                i += 1
+            out.append(" ")
+            continue
         if ch != "\\":
             out.append(ch)
             i += 1
@@ -598,6 +605,12 @@ def decode_double_quoted_yaml(content):
         if i + 1 >= n:
             return "", False
         esc = content[i + 1]
+        if esc == "\n":
+            # YAML 1.2 escaped line break: suppress line break and following indentation.
+            i += 2
+            while i < n and content[i] in (" ", "\t"):
+                i += 1
+            continue
         if esc in YAML_SIMPLE_ESCAPES:
             out.append(YAML_SIMPLE_ESCAPES[esc])
             i += 2
@@ -644,7 +657,7 @@ def unquote_yaml_scalar(value):
                 trailing = stripped[i + 1:].strip()
                 if trailing and not trailing.startswith("#"):
                     return "", False
-                return "".join(out), True
+                return " ".join("".join(out).split()), True
             out.append(stripped[i])
             i += 1
         return "", False
@@ -663,18 +676,51 @@ def unquote_yaml_scalar(value):
         return "", False
     if FM_UNSUPPORTED_VALUE_RE.match(stripped) or stripped.startswith("#"):
         return "", False
-    return re.sub(r"\s+#.*$", "", stripped).strip(), True
+    if "\n" in stripped:
+        stripped = " ".join(part.strip() for part in stripped.split("\n") if part.strip())
+    cleaned = re.sub(r"\s+#.*$", "", stripped).strip()
+    if ": " in cleaned or cleaned.endswith(":"):
+        return "", False
+    return cleaned, True
+
+
+def parse_yaml_value(raw_lines):
+    """Parse an inline or indented YAML value (flow list or scalar) uniformly."""
+    if not raw_lines:
+        return "", True
+    first_stripped = raw_lines[0].strip()
+    if first_stripped.startswith("["):
+        joined = " ".join(part.strip() for part in raw_lines).strip()
+        bracket = re.match(r"^\[(.*)\](?:\s+#.*)?$", joined)
+        if not bracket:
+            return None, False
+        inner = bracket.group(1).strip()
+        if not inner:
+            return [], True
+        if "[" in inner or "{" in inner:
+            return None, False
+        items = []
+        for elem in inner.split(","):
+            val, ok = unquote_yaml_scalar(elem)
+            if not ok:
+                return None, False
+            items.append(val)
+        return items, True
+    # Preserve physical line boundaries so double-quoted escaped line breaks decode accurately.
+    raw_text = "\n".join(raw_lines)
+    return unquote_yaml_scalar(raw_text)
 
 
 def parse_frontmatter(text):
-    """Parse YAML frontmatter strictly; return unsupported=True on unknown or duplicate syntax."""
+    """Parse a strict flat YAML frontmatter subset; fail closed on unsupported/duplicate syntax."""
     normalized = text.replace("\r\n", "\n")
     lines = normalized.split("\n")
-    if not lines or lines[0].strip() != "---":
+    if not lines or not FM_END_MARKER_RE.fullmatch(lines[0]) or not lines[0].startswith("---"):
         return {}, lines, 1, False
+    # Closing `---` / `...` must be at column 0 (never indented inside a block scalar).
     end_idx = None
     for idx in range(1, len(lines)):
-        if lines[idx].strip() in ("---", "..."):
+        if FM_END_MARKER_RE.fullmatch(lines[idx]):
             end_idx = idx
             break
     if end_idx is None:
@@ -718,15 +764,17 @@ def parse_frontmatter(text):
 
         if rest == "":
             items = []
-            scalar_parts = []
+            value_lines = []
             while i < len(fm_lines):
                 nxt = fm_lines[i]
                 if not nxt.strip() or nxt.lstrip().startswith("#"):
                     i += 1
                     continue
+                if not nxt.startswith((" ", "\t")):
+                    break
                 list_match = re.match(r"^\s*-\s+(.*)$", nxt)
                 if list_match:
-                    if scalar_parts:
+                    if value_lines:
                         return data, lines[end_idx + 1:], end_idx + 2, True
                     item_raw = list_match.group(1).strip()
                     if FM_KEY_RE.match(item_raw):
@@ -736,17 +784,15 @@ def parse_frontmatter(text):
                         return data, lines[end_idx + 1:], end_idx + 2, True
                     items.append(val)
                     i += 1
-                elif nxt.startswith((" ", "\t")):
+                else:
                     if items or FM_KEY_RE.match(nxt.strip()):
                         return data, lines[end_idx + 1:], end_idx + 2, True
-                    scalar_parts.append(nxt.strip())
+                    value_lines.append(nxt)
                     i += 1
-                else:
-                    break
             if items:
                 data[key] = items
-            elif scalar_parts:
-                val, ok = unquote_yaml_scalar(" ".join(scalar_parts))
+            elif value_lines:
+                val, ok = parse_yaml_value(value_lines)
                 if not ok:
                     return data, lines[end_idx + 1:], end_idx + 2, True
                 data[key] = val
@@ -754,36 +800,19 @@ def parse_frontmatter(text):
                 data[key] = ""
             continue
 
-        # Single-line or multiline plain/quoted scalar or flow list.
-        parts = [rest]
+        # Value starts on the key line and may continue on indented lines.
+        value_lines = [rest]
         while i < len(fm_lines):
             nxt = fm_lines[i]
             if nxt.startswith((" ", "\t")) and nxt.strip() and not nxt.lstrip().startswith("#"):
-                parts.append(nxt.strip())
+                value_lines.append(nxt)
                 i += 1
             else:
                 break
-        joined = " ".join(parts).strip()
-        if joined.startswith("["):
-            bracket = re.match(r"^\[(.*)\](?:\s+#.*)?$", joined)
-            if not bracket:
-                return data, lines[end_idx + 1:], end_idx + 2, True
-            inner = bracket.group(1).strip()
-            if not inner:
-                data[key] = []
-            else:
-                items = []
-                for elem in inner.split(","):
-                    val, ok = unquote_yaml_scalar(elem)
-                    if not ok:
-                        return data, lines[end_idx + 1:], end_idx + 2, True
-                    items.append(val)
-                data[key] = items
-        else:
-            val, ok = unquote_yaml_scalar(joined)
-            if not ok:
-                return data, lines[end_idx + 1:], end_idx + 2, True
-            data[key] = val
+        val, ok = parse_yaml_value(value_lines)
+        if not ok:
+            return data, lines[end_idx + 1:], end_idx + 2, True
+        data[key] = val
 
     return data, lines[end_idx + 1:], end_idx + 2, False
 
@@ -872,25 +901,31 @@ def frontmatter_automated_reasons(fm, body_lines):
     return sorted(set(reasons))
 
 
-def strip_location_prefix(line):
-    """Strip a leading `m<N>`, `p.<N>`, or delimited `YYYY-MM-DD` marker from a line."""
+def strip_location_prefixes(line):
+    """Repeatedly strip all leading `m<N>`, `p.<N>`, and delimited `YYYY-MM-DD` markers."""
     s = line.strip()
-    m = MESSAGE_LINE_RE.match(s)
-    if m:
-        return (m.group(2) or "").strip()
-    p = PAGE_LINE_RE.match(s)
-    if p:
-        return p.group(2).lstrip(" \t:.,;-").strip()
-    d = ANY_DATE_PREFIX_RE.match(s)
-    if d:
-        return s[d.end():].lstrip(" \t:.,;-").strip()
+    while s:
+        m = MESSAGE_LINE_RE.match(s)
+        if m:
+            s = (m.group(2) or "").strip()
+            continue
+        p = PAGE_LINE_RE.match(s)
+        if p:
+            s = p.group(2).lstrip(" \t:.,;-").strip()
+            continue
+        d = ANY_DATE_PREFIX_RE.match(s)
+        if d:
+            s = s[d.end():].lstrip(" \t:.,;-").strip()
+            continue
+        break
     return s
 
 
 def inspect_lines_block(lines_with_no):
     """Inspect a block of `(lineno, text)` lines uniformly across all citation forms.
 
-    Returns `(automated_line_or_none, has_substantive_content)`.
+    Checks both raw lines and prefix-stripped content for document-level CI markers,
+    automated speakers, unattributed test output, and substantive non-empty content.
     """
     automated_line = None
     has_substantive = False
@@ -901,9 +936,12 @@ def inspect_lines_block(lines_with_no):
         if DOC_AUTOMATED_MARKER_RE.search(raw_line):
             if automated_line is None:
                 automated_line = lineno
-        content = strip_location_prefix(raw_line)
+        content = strip_location_prefixes(raw_line)
         if not content:
             continue
+        if DOC_AUTOMATED_MARKER_RE.search(content):
+            if automated_line is None:
+                automated_line = lineno
         speaker_match = MESSAGE_SPEAKER_RE.match(content)
         if speaker_match:
             speaker, spoken = speaker_match.groups()
@@ -938,7 +976,8 @@ def parse_messages(body_lines, start_line_no):
             }
         elif current is not None:
             if (line.startswith("#") or line.strip() == "---"
-                    or PAGE_LINE_RE.match(line) or ANY_DATE_PREFIX_RE.match(line.strip())):
+                    or PAGE_LINE_RE.match(line) or ANY_DATE_PREFIX_RE.match(line.strip())
+                    or LABELED_DATE_BOUNDARY_RE.match(line)):
                 messages.append(current)
                 current = None
             elif line.strip():
@@ -980,30 +1019,29 @@ def analyze_source(doc, at):
         return "unknown", ["unsupported_frontmatter"], None, False
 
     all_body_lines = [(body_start + idx, ln) for idx, ln in enumerate(body_lines)]
-    _, body_substantive = inspect_lines_block(all_body_lines)
-    if not body_substantive:
-        return "unknown", ["empty_source"], None, False
-
     reasons = frontmatter_automated_reasons(fm, body_lines)
 
-    # Document-level automated markers anywhere in the file (including beyond line 2000).
+    # Document-level automated markers anywhere in the file (including beyond line 2000),
+    # checking both raw and prefix-stripped lines.
     marker_line = None
     for lineno, line in all_body_lines:
-        if DOC_AUTOMATED_MARKER_RE.search(line):
+        stripped_content = strip_location_prefixes(line)
+        if (DOC_AUTOMATED_MARKER_RE.search(line)
+                or (stripped_content and DOC_AUTOMATED_MARKER_RE.search(stripped_content))):
             marker_line = lineno
             reasons.append("automated_source_marker")
             break
 
+    whole_auto_line, body_substantive = inspect_lines_block(all_body_lines)
     citation_resolved = True
+    if not body_substantive:
+        reasons.append("empty_source")
+        citation_resolved = False
 
     if at is None:
-        found_line, has_content = inspect_lines_block(all_body_lines)
-        if not has_content:
-            reasons.append("empty_source")
-            citation_resolved = False
-        if found_line is not None:
+        if whole_auto_line is not None:
             if marker_line is None:
-                marker_line = found_line
+                marker_line = whole_auto_line
             reasons.append("automated_source_marker")
     elif at.startswith("m"):
         matched = [m for m in parse_messages(body_lines, body_start) if m["id"] == at]
@@ -1040,8 +1078,6 @@ def analyze_source(doc, at):
                 reasons.append("empty_cited_location")
                 citation_resolved = False
     else:
-        # Strict delimited date match: rejects substrings like `ticketABC2026-06-15XYZ`
-        # and `2026-06-15009`.
         date_re = re.compile(
             r"(?<![0-9A-Za-z_-])" + re.escape(at)
             + r"(?=(?:T[0-9]{2}:[0-9]{2}|(?![0-9A-Za-z_-])))"
@@ -1067,12 +1103,12 @@ def analyze_source(doc, at):
                     if (nxt.startswith("#") or nxt_stripped == "---"
                             or PAGE_LINE_RE.match(nxt)
                             or ANY_DATE_PREFIX_RE.match(nxt_stripped)
+                            or LABELED_DATE_BOUNDARY_RE.match(nxt)
                             or date_re.search(nxt)):
                         break
                     section_lines.append((body_start + j, nxt))
             found_line, has_content = inspect_lines_block(section_lines)
             if has_content:
-                # Ensure substantive content remains after removing the cited date token itself.
                 cleaned_section = [
                     (ln_no, date_re.sub("", ln)) for ln_no, ln in section_lines
                 ]
@@ -1085,12 +1121,11 @@ def analyze_source(doc, at):
                 reasons.append("empty_cited_location")
                 citation_resolved = False
         else:
-            found_line, has_content = inspect_lines_block(all_body_lines)
-            if found_line is not None:
+            if whole_auto_line is not None:
                 if marker_line is None:
-                    marker_line = found_line
+                    marker_line = whole_auto_line
                 reasons.append("automated_source_marker")
-            if not has_content:
+            if not body_substantive:
                 reasons.append("empty_cited_location")
                 citation_resolved = False
 
@@ -1126,8 +1161,11 @@ def classify_status(reasons):
         return "approved", 0
     rset = set(reasons)
 
+    # Hard coverage failures always return unknown_source_coverage (exit 2).
     hard_coverage = {
-        "note_truncated", "source_truncated", "links_truncated", "snapshot_changed",
+        "note_truncated", "source_truncated", "links_truncated",
+        "snapshot_changed", "incomplete_vault_index",
+        "incomplete_verification_invariant",
     }
     if rset & hard_coverage:
         return "unknown_source_coverage", 2
@@ -1159,13 +1197,14 @@ def classify_status(reasons):
     if rset & {"expired_endorsement", "approval_withdrawn", "approval_superseded"}:
         return "expired_endorsement", 1
     if rset & {
-        "incomplete_vault_index", "decision_revision_unverified",
-        "cited_source_version_unverified", "unsupported_frontmatter",
-        "unresolved_source", "non_source_citation", "source_unavailable",
-        "cited_source_changed_since_write", "cited_message_missing",
-        "ambiguous_message_number", "cited_page_missing", "ambiguous_page_number",
-        "cited_date_missing", "empty_cited_location", "empty_source",
-        "anchor_drift", "ambiguous_decision_line_id", "ambiguous_approval_line_id",
+        "decision_revision_unverified", "cited_source_version_unverified",
+        "unsupported_frontmatter", "unresolved_source", "non_source_citation",
+        "source_unavailable", "cited_source_changed_since_write",
+        "cited_message_missing", "ambiguous_message_number",
+        "cited_page_missing", "ambiguous_page_number", "cited_date_missing",
+        "empty_cited_location", "empty_source", "anchor_drift",
+        "decision_anchor_drift", "ambiguous_decision_line_id",
+        "ambiguous_approval_line_id",
     }:
         return "unknown_source_coverage", 2
     return "not_approved", 1
@@ -1374,6 +1413,10 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
         elif dec_cat not in DECISION_CATEGORIES:
             reasons.append("non_decision_category")
 
+        for anchor in dec_obs.get("anchors") or []:
+            if anchor.get("drift") != "none":
+                reasons.append("decision_anchor_drift")
+
         reasons.extend(check_validity(dec_obs.get("valid"), effective_day, prefix="decision"))
         try:
             dec_sup, dec_con, dec_active_sup, dec_active_con = inspect_incoming_reviews(
@@ -1453,7 +1496,7 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
             if expected_suf is None or app_raw.rstrip().removesuffix(expected_suf) == app_raw.rstrip():
                 reasons.append("non_canonical_line_format")
 
-        # Category and strict conservative affirmative statement grammar.
+        # Category and closed affirmative grammar bound directly to the decision pointer.
         category = app_obs.get("category", "")
         if category in AUTOMATED_CATEGORIES:
             reasons.append("automated_category")
@@ -1462,14 +1505,11 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
         elif category not in APPROVAL_CATEGORIES:
             reasons.append("wrong_category")
 
-        body_text = statement_body(app_raw)
-        if REJECTION_RE.search(body_text):
+        stmt_text = statement_with_pointers(app_raw)
+        if REJECTION_RE.search(stmt_text):
             reasons.append("rejection_statement")
-        elif category in APPROVAL_CATEGORIES:
-            if DISQUALIFYING_WORD_RE.search(body_text):
-                reasons.append("conditional_or_qualified_approval")
-            elif not AFFIRMATIVE_START_RE.search(body_text):
-                reasons.append("missing_affirmative_statement")
+        elif category in APPROVAL_CATEGORIES and not CLOSED_APPROVAL_STATEMENT_RE.fullmatch(stmt_text):
+            reasons.append("non_canonical_approval_statement")
 
         # Approval validity & incoming supersession/contradiction.
         reasons.extend(check_validity(app_obs.get("valid"), effective_day, prefix="approval"))
@@ -1528,7 +1568,7 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
             else:
                 reasons.append("decision_revision_unverified")
 
-        # Pointer & exact decision revision coverage (single unambiguous pointer required).
+        # Pointer & exact decision revision coverage (exact single raw pointer required).
         raw_pointers = POINTER_RE.findall(app_raw)
         obs_pointers = app_obs.get("pointers") or []
         pointer_edges = [
@@ -1540,12 +1580,12 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
         expected_edge_name = "endorses" if category == "endorsed" else "mentions"
         matching_edges = [e for e in pointer_edges if e.get("name") == expected_edge_name]
 
-        if not raw_pointers and not obs_pointers:
+        if not raw_pointers:
             reasons.append("missing_pointer")
-        elif links_ok:
-            if len(raw_pointers) > 1 or len(obs_pointers) > 1:
-                reasons.append("ambiguous_multiple_pointers")
+        elif len(raw_pointers) > 1 or len(obs_pointers) > 1:
+            reasons.append("ambiguous_multiple_pointers")
 
+        if (raw_pointers or obs_pointers) and links_ok:
             edges_by_line_id = {}
             target_titles = {}
             title_load_ok = True
@@ -1847,7 +1887,15 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
                 "sources": source_reports,
             }
 
-    # 4. Snapshot consistency check before any affirmative result.
+    # 4. Snapshot consistency and affirmative invariant check before any affirmative result.
+    if not reasons:
+        evidence_complete = bool((approval_report.get("evidence") or {}).get("complete"))
+        if (not decision_report.get("revision_matches")
+                or not approval_report.get("decision_revision_bound")
+                or not approval_report.get("covers_decision_revision")
+                or not evidence_complete):
+            reasons.append("incomplete_verification_invariant")
+
     if not reasons:
         try:
             post_status = check_status(client, caller_chain, vault)
@@ -1885,8 +1933,6 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
                         reasons.append("snapshot_changed")
                         break
             if not reasons and app_obs is not None:
-                # Re-check outgoing relations and evidence so a new ambiguous title or
-                # altered resolution cannot slip past note-checksum checks.
                 cur_out_rel = read_links_complete(
                     client, vault, approval_note, approval_line_id,
                     direction="out", kinds=["relation"],
