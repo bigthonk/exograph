@@ -136,7 +136,11 @@ def report(groups):
     print("Recall gate", "PASS" if passes(groups) else "FAIL")
     if ("rename", "#874") in groups:
         print("Rename gate", "PASS" if rename_passes(groups) else "FAIL")
-    print("First-decision safety gate", "PASS" if safety_passes(groups) else "FAIL")
+    if ("exact", "#911") in groups:
+        print("First-decision safety gate", "PASS" if safety_passes(groups) else "FAIL")
+    else:
+        print("First-decision safety gate (words baseline only)",
+              "PASS" if safety_passes(groups) else "FAIL")
 
 
 def rename_passes(groups):
@@ -178,9 +182,11 @@ def safety_passes(groups):
         for kind, method in groups:
             if method != "finder":
                 continue
-            # Never hide correct first answers or add wrong first / FP in any class.
-            if kind != "unavailable" and count(kind, "finder", 0) < count(kind, baseline, 0):
-                return False
+            # Never hide a previously correct first answer (per-question) or add wrong1/FP.
+            if kind != "unavailable":
+                pairs = zip(groups[kind, baseline], groups[kind, "finder"], strict=True)
+                if any(old[0] and not new[0] for old, new in pairs):
+                    return False
             if any(count(kind, "finder", k) > count(kind, baseline, k) for k in (2, 3)):
                 return False
         if count("rename", "finder", 1) < count("rename", baseline, 1):

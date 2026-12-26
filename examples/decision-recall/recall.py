@@ -19,6 +19,8 @@ MAX_BYTES = 1024 * 1024
 MAX_CHAIN = 8
 MAX_SUCCESSORS = 8
 MAX_INSPECT_NOTES = 6
+MAX_FRONTMATTER_LINES = 100
+FRONTMATTER_CHUNK = 20
 ALIAS = re.compile(r'Alias: "([^"]{1,80})" = "([^"]{1,80})"', re.I)
 # Contract 4.2. Metadata can appear in noncanonical order or without provenance.
 METADATA = re.compile(
@@ -104,14 +106,15 @@ def cut(value):
     return isinstance(value, list) and any(map(cut, value))
 
 
-def parse_frontmatter(text):
+def parse_frontmatter(text, truncated=False):
+    """Parse leading YAML frontmatter. Returns (meta, complete)."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
-        return {}
+        return {}, True
     meta = {}
     for line in lines[1:]:
         if line.strip() == "---":
-            return meta
+            return meta, True
         if ":" not in line or line[0].isspace():
             continue
         key, value = line.split(":", 1)
@@ -121,7 +124,9 @@ def parse_frontmatter(text):
             value = value[1:-1]
         if key in ("title", "type", "status", "project"):
             meta[key] = value
-    return {}
+    if truncated:
+        return {}, False
+    return {}, True
 
 
 class Search:
@@ -188,6 +193,8 @@ class Search:
                 if hit["scope"] != "notes":
                     raise Incomplete("unexpected non-note hit")
                 self._check_note_loc(hit["loc"], require_project=True)
+                if mode == "regex" and "line_id" in hit["loc"] and "line" not in hit:
+                    raise Incomplete("detailed observation hit missing line metadata")
                 hits.append(hit)
             if not body["more"]:
                 return hits
@@ -205,24 +212,38 @@ class Search:
             for edge in body["edges"]:
                 for end in (edge["from"], edge["to"]):
                     if isinstance(end, dict) and "note" in end:
-                        if end["vault"] not in self.vaults:
-                            raise Incomplete("link endpoint outside visible vaults")
-                        key = end["vault"], end["note"]
-                        if key in self.checksums and self.checksums[key] != end["checksum"]:
-                            raise Incomplete("linked note checksum changed during query")
+                        self._check_note_loc(end, require_project=False)
                 edges.append(edge)
             if not body["more"]:
                 return edges
             args["cursor"] = body["cursor"]
 
     def frontmatter(self, vault, note):
-        args = dict(vault=vault, note=note, lines=[1, 20], verbosity="concise")
-        body = self._call("read", args, expected_vaults=[vault])
-        loc = body["loc"]
-        if loc.get("vault") != vault or loc.get("note") != note:
-            raise Incomplete("read returned unexpected note")
-        self._check_note_loc(loc, require_project=False)
-        return parse_frontmatter(body.get("text", ""))
+        chunks = []
+        line_start = 1
+        while line_start <= MAX_FRONTMATTER_LINES:
+            line_end = min(line_start + FRONTMATTER_CHUNK - 1, MAX_FRONTMATTER_LINES)
+            requested = line_end - line_start + 1
+            args = dict(vault=vault, note=note, lines=[line_start, line_end], verbosity="concise")
+            body = self._call("read", args, expected_vaults=[vault])
+            loc = body["loc"]
+            if loc.get("vault") != vault or loc.get("note") != note:
+                raise Incomplete("read returned unexpected note")
+            self._check_note_loc(loc, require_project=False)
+            chunk_text = body.get("text", "")
+            chunks.append(chunk_text)
+            combined = "\n".join(chunks)
+            chunk_lines = chunk_text.splitlines()
+            more_possible = bool(body.get("truncated")) or len(chunk_lines) >= requested
+            meta, complete = parse_frontmatter(combined, truncated=more_possible)
+            if complete:
+                return meta
+            nxt = body.get("next")
+            next_start = nxt[0] if (nxt and nxt[0] > line_start) else (line_end + 1)
+            if next_start > MAX_FRONTMATTER_LINES:
+                raise Incomplete("frontmatter exceeded read limit")
+            line_start = next_start
+        raise Incomplete("frontmatter exceeded read limit")
 
 
 def tokens(text):
@@ -340,6 +361,11 @@ def specific_path_tokens(raw_hits, explicit_project=None):
     """Tokens from visible non-source note paths that uniquely identify a project or note."""
     notes = {(hit["loc"]["vault"], hit["loc"]["note"])
              for hit in raw_hits if not hit["loc"]["note"].startswith("sources/")}
+    explicit_tokens = (
+        {tok for tok in tokens(explicit_project)
+         if len(tok) >= 2 and not tok.isdigit() and tok not in GENERIC_PATH_TOKENS}
+        if explicit_project else set()
+    )
     dir_owners = defaultdict(set)
     dir_note_counts = defaultdict(set)
     stem_owners = defaultdict(set)
@@ -368,7 +394,7 @@ def specific_path_tokens(raw_hits, explicit_project=None):
         specific_dirs = {
             tok for tok in note_dir_tokens[key]
             if len(dir_owners[tok]) == 1
-            and (explicit_project is not None or len(dir_note_counts[tok]) < len(notes))
+            and (tok in explicit_tokens or len(dir_note_counts[tok]) < len(notes))
         }
         specific_stems = {
             tok for tok in note_stem_tokens[key]
@@ -390,23 +416,12 @@ def author_kind(hit):
     return hit.get("line", {}).get("author", {}).get("kind")
 
 
-def resolve_pointer_targets(source_hit, ptr, by_vault_id):
-    matches = by_vault_id.get((source_hit["loc"]["vault"], ptr["line_id"]), [])
-    if len(matches) <= 1:
-        return matches
-    target_toks = set(tokens(ptr.get("target", "")))
-    if not target_toks:
-        return []
-    narrowed = [
-        key for key in matches
-        if target_toks <= set(tokens(PurePosixPath(key[1]).stem))
-        or target_toks <= set(tokens(key[1].removesuffix(".md")))
-    ]
-    return narrowed if len(narrowed) == 1 else []
+def collect_line_relations(lines, today, scoped=False):
+    """Collect active endorsements and contradictions visible in the scanned lines.
 
-
-def collect_line_relations(lines, today):
-    """Collect active endorsements and contradictions visible in the scanned lines."""
+    When duplicate line IDs exist in a vault or the scan is restricted by --project,
+    defer resolution to authoritative server `links` edges rather than guessing by path.
+    """
     by_vault_id = defaultdict(list)
     for key, hit in lines.items():
         lid = hit["loc"].get("line_id")
@@ -439,16 +454,18 @@ def collect_line_relations(lines, today):
             continue
         is_human = author_kind(hit) == "human"
         for ptr in pointers:
-            targets = resolve_pointer_targets(hit, ptr, by_vault_id)
-            if not targets:
-                if (hit["loc"]["vault"], ptr["line_id"]) in by_vault_id:
-                    ambiguous_targets.add((hit["loc"]["vault"], ptr["line_id"]))
+            vid = (hit["loc"]["vault"], ptr["line_id"])
+            matches = by_vault_id.get(vid, [])
+            if not matches:
                 continue
-            for tkey in targets:
-                if ptr["type"] == "endorses":
-                    endorsements[tkey][key] = (hit["loc"], is_human)
-                else:
-                    contradictions[tkey][key] = hit["loc"]
+            if len(matches) > 1 or scoped:
+                ambiguous_targets.add(vid)
+                continue
+            tkey = matches[0]
+            if ptr["type"] == "endorses":
+                endorsements[tkey][key] = (hit["loc"], is_human)
+            else:
+                contradictions[tkey][key] = hit["loc"]
     return endorsements, contradictions, ambiguous_targets, broken_contradictions
 
 
@@ -490,6 +507,7 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
     note_key = (loc["vault"], loc["note"])
     line = hit.get("line")
     is_source_layer = loc["note"].startswith("sources/")
+    missing_obs_meta = not is_source_layer and "line_id" in loc and line is None
     is_context = int(entry["rank"] == 7)
 
     # 1. Visible project fit.
@@ -542,11 +560,13 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
         intact_anchors = sum(1 for a in line.get("anchors", []) if a.get("drift") == "none")
         drifted_anchors = sum(1 for a in line.get("anchors", [])
                               if a.get("drift") in ("changed", "gone"))
+        unresolved_anchors = sum(1 for a in line.get("anchors", [])
+                                 if a.get("drift") == "unresolved")
         owner_fiat = bool(line.get("unsourced"))
         w_evidence = write_evidence.get(key, 0)
         has_intact_external = resolved_sources > 0 or intact_anchors > 0 or w_evidence > 0
         has_any_good = has_intact_external or owner_fiat
-        has_broken = drifted_anchors > 0 or unresolved_sources > 0
+        has_broken = drifted_anchors > 0 or unresolved_anchors > 0 or unresolved_sources > 0
         if not has_evidence_fields:
             evidence_tier = 1
             evidence_defect = 0
@@ -558,7 +578,7 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
             evidence_defect = 0
         elif has_any_good and has_broken:
             evidence_tier = 0
-            evidence_defect = 0
+            evidence_defect = 1
         else:
             evidence_tier = -1
             evidence_defect = 1
@@ -568,6 +588,7 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
         prov = None
         prov_tier = 0
         resolved_sources = unresolved_sources = intact_anchors = drifted_anchors = 0
+        unresolved_anchors = 0
         owner_fiat = False
         w_evidence = 0
         evidence_tier = 1
@@ -575,7 +596,7 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
 
     if line is not None and cat_tier == 4:
         authority_bucket = 4
-    elif (disputed or explicit_non_current_note or cited_by_candidate
+    elif (disputed or explicit_non_current_note or cited_by_candidate or missing_obs_meta
           or (line is not None and (cat_tier == 3 or prov_tier >= 3))):
         authority_bucket = 3
     elif is_source_layer:
@@ -607,13 +628,15 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
     layer = "source" if is_source_layer else ("derived" if line is not None else "plain")
     status_signals = {
         "layer": layer,
-        "current": authority_bucket <= 2 and not disputed and not note_non_current,
+        "current": authority_bucket <= 2 and not disputed and not note_non_current and not missing_obs_meta,
         "disputed": disputed,
     }
     if cat is not None:
         status_signals["category"] = cat
     if prov is not None:
         status_signals["provenance"] = prov
+    if missing_obs_meta:
+        status_signals["missing_line_metadata"] = True
     if note_non_current:
         status_signals["non_current_note"] = True
     if note_superseded:
@@ -630,6 +653,7 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
         "unresolved_sources": unresolved_sources,
         "intact_anchors": intact_anchors,
         "drifted_anchors": drifted_anchors,
+        "unresolved_anchors": unresolved_anchors,
         "owner_fiat": owner_fiat,
         "write_evidence": w_evidence,
         "supporting_note_relations": len(supporting_note_rels),
@@ -649,14 +673,15 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
     return rank_key, signals, disputed, authority_bucket, disputed_by
 
 
-def diff_dimensions(winner_key, runner_key):
+def diff_dimensions(winner_key, competing_keys):
     dims = []
-    for idx, (left, right) in enumerate(zip(winner_key, runner_key, strict=True)):
-        if left != right:
-            dim = RANK_DIMENSIONS[idx]
-            if dim not in dims:
-                dims.append(dim)
-            break
+    for other in competing_keys:
+        for idx, (left, right) in enumerate(zip(winner_key, other, strict=True)):
+            if left != right:
+                dim = RANK_DIMENSIONS[idx]
+                if dim not in dims:
+                    dims.append(dim)
+                break
     return dims
 
 
@@ -699,20 +724,18 @@ def build_selection_explanation(entry, signals, beat_dims, competing_count):
     return sentence
 
 
-def enrich_competing(search, ranked, raw_hits, lines, future_locs, inactive_locs,
-                     note_tokens, endorsements, contradictions, ambiguous_targets, today):
-    """Inspect links and frontmatter for competing notes within call and byte budgets."""
+def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_locs,
+                      note_tokens, endorsements, contradictions, ambiguous_targets, today):
+    """Inspect links and frontmatter for candidate notes within call and byte budgets."""
     if not isinstance(search, Search):
         return {}, {}, {}, set(), bool(ambiguous_targets)
 
-    contending_notes = []
-    seen_notes = set()
     non_context = [entry for entry in ranked.values() if entry["rank"] < 7]
-    need_inspect = len(non_context) > 1 or bool(ambiguous_targets)
-    if not need_inspect:
+    if not non_context:
         return {}, {}, {}, set(), False
 
-    # Prioritize distinct candidate notes deterministically.
+    contending_notes = []
+    seen_notes = set()
     for entry in sorted(non_context, key=lambda e: (e["rank"], location(e["hit"]["loc"]))):
         nk = (entry["hit"]["loc"]["vault"], entry["hit"]["loc"]["note"])
         if nk not in seen_notes:
@@ -724,21 +747,31 @@ def enrich_competing(search, ranked, raw_hits, lines, future_locs, inactive_locs
         incomplete = True
         contending_notes = contending_notes[:MAX_INSPECT_NOTES]
 
+    inspected_set = set(contending_notes)
     candidate_locs = {location(e["hit"]["loc"]) for e in ranked.values()}
+    # Clear scan-inferred line relations for inspected candidates; links is authoritative.
+    for ckey in candidate_locs:
+        if (ckey[0], ckey[1]) in inspected_set:
+            endorsements.pop(ckey, None)
+            contradictions.pop(ckey, None)
+
     candidate_source_notes = {
         (e["hit"]["loc"]["vault"], e["hit"]["loc"]["note"])
         for e in ranked.values() if e["hit"]["loc"]["note"].startswith("sources/")
     }
+    scanned_notes = {(hit["loc"]["vault"], hit["loc"]["note"]) for hit in raw_hits}
+    active_non_source_notes = {
+        (hit["loc"]["vault"], hit["loc"]["note"])
+        for hit in lines.values()
+        if not hit["loc"]["note"].startswith("sources/") and not expired(hit, today)
+    }
+
     note_meta = {}
     note_relations = defaultdict(
         lambda: {"project_terms": set(), "supporting": [], "superseded_by_note": []}
     )
     write_evidence = defaultdict(int)
     cited_source_notes = set()
-    active_non_source_notes = {
-        (hit["loc"]["vault"], hit["loc"]["note"])
-        for hit in lines.values() if not expired(hit, today)
-    }
 
     for vault, note in contending_notes:
         edges = search.links(vault, note)
@@ -796,18 +829,24 @@ def enrich_competing(search, ranked, raw_hits, lines, future_locs, inactive_locs
                     continue
                 lname = name.casefold()
                 if lname in NOTE_SUPERSEDES_OUT and dst_note == (vault, note):
-                    if src_note in active_non_source_notes and src_note not in seen_superseded_by:
-                        seen_superseded_by.add(src_note)
-                        note_relations[(vault, note)]["superseded_by_note"].append(
-                            {"vault": src_note[0], "note": src_note[1]}
-                        )
+                    if src_note in active_non_source_notes:
+                        if src_note not in seen_superseded_by:
+                            seen_superseded_by.add(src_note)
+                            note_relations[(vault, note)]["superseded_by_note"].append(
+                                {"vault": src_note[0], "note": src_note[1]}
+                            )
+                    elif src_note not in scanned_notes:
+                        incomplete = True
                     continue
                 if lname in NOTE_SUPERSEDED_OUT and src_note == (vault, note):
-                    if dst_note in active_non_source_notes and dst_note not in seen_superseded_by:
-                        seen_superseded_by.add(dst_note)
-                        note_relations[(vault, note)]["superseded_by_note"].append(
-                            {"vault": dst_note[0], "note": dst_note[1]}
-                        )
+                    if dst_note in active_non_source_notes:
+                        if dst_note not in seen_superseded_by:
+                            seen_superseded_by.add(dst_note)
+                            note_relations[(vault, note)]["superseded_by_note"].append(
+                                {"vault": dst_note[0], "note": dst_note[1]}
+                            )
+                    elif dst_note not in scanned_notes:
+                        incomplete = True
                     continue
                 if lname in LINE_RELATION_NAMES or lname in NOTE_SUPERSEDED_OUT:
                     continue
@@ -825,20 +864,21 @@ def enrich_competing(search, ranked, raw_hits, lines, future_locs, inactive_locs
                     )
 
     # Augment note_tokens with specific frontmatter title/project tokens across competing notes.
-    fm_token_owners = defaultdict(set)
-    fm_per_note = {}
-    for nk, meta in note_meta.items():
-        toks = set()
-        for field in ("title", "project"):
-            for tok in tokens(meta.get(field, "")):
-                if len(tok) >= 2 and not tok.isdigit() and tok not in GENERIC_PATH_TOKENS:
-                    toks.add(tok)
-                    fm_token_owners[tok].add(nk)
-        fm_per_note[nk] = toks
-    for nk, toks in fm_per_note.items():
-        specific_fm = {t for t in toks if len(fm_token_owners[t]) == 1}
-        if specific_fm:
-            note_tokens[nk] = note_tokens.get(nk, set()) | specific_fm
+    if len(note_meta) > 1:
+        fm_token_owners = defaultdict(set)
+        fm_per_note = {}
+        for nk, meta in note_meta.items():
+            toks = set()
+            for field in ("title", "project"):
+                for tok in tokens(meta.get(field, "")):
+                    if len(tok) >= 2 and not tok.isdigit() and tok not in GENERIC_PATH_TOKENS:
+                        toks.add(tok)
+                        fm_token_owners[tok].add(nk)
+            fm_per_note[nk] = toks
+        for nk, toks in fm_per_note.items():
+            specific_fm = {t for t in toks if len(fm_token_owners[t]) == 1}
+            if specific_fm:
+                note_tokens[nk] = note_tokens.get(nk, set()) | specific_fm
 
     return note_meta, note_relations, write_evidence, cited_source_notes, incomplete
 
@@ -884,7 +924,7 @@ def find(search, question):
             inactive_locs.add(key)
 
     endorsements, contradictions, ambiguous_targets, broken_contradictions = collect_line_relations(
-        lines, today
+        lines, today, scoped=explicit_project is not None
     )
 
     ranked = {}
@@ -990,7 +1030,7 @@ def find(search, question):
     if broken_contradictions & candidate_vault_ids:
         incomplete = True
 
-    note_meta, note_relations, write_evidence, cited_sources, enrich_incomplete = enrich_competing(
+    note_meta, note_relations, write_evidence, cited_sources, enrich_incomplete = enrich_candidates(
         search, ranked, raw_hits, lines, future_locs, inactive_locs,
         note_tokens, endorsements, contradictions, relevant_ambiguous, today
     )
@@ -1075,28 +1115,24 @@ def find(search, question):
                         "reason": {"kind": "contradiction", "source": cloc},
                     })
                     seen_locs.add(ckey)
-            abstain_reason = "disputed"
-            explanation = (
-                "Top candidate is actively contradicted by another visible observation; "
-                "abstaining from a first choice and returning competing evidence separately."
-            )
             fc = {
                 "decision": "abstain",
-                "reason": abstain_reason,
+                "reason": "disputed",
                 "disputed_by": top_disputed_by,
-                "explanation": explanation,
+                "explanation": (
+                    "Top candidate is actively contradicted by another visible observation; "
+                    "abstaining from a first choice and returning competing evidence separately."
+                ),
             }
         else:
-            abstain_reason = "non_current_status"
-            explanation = (
-                "No candidate has settled current decision status (only tentative, "
-                "archived, hunch, review, or retired lines matched); abstaining from "
-                "a first choice and returning competing candidates separately."
-            )
             fc = {
                 "decision": "abstain",
-                "reason": abstain_reason,
-                "explanation": explanation,
+                "reason": "non_current_status",
+                "explanation": (
+                    "No candidate has settled current decision status (only tentative, "
+                    "archived, hunch, review, or retired lines matched); abstaining from "
+                    "a first choice and returning competing candidates separately."
+                ),
             }
         return {
             "current_answer": None,
@@ -1107,7 +1143,7 @@ def find(search, question):
             "first": None,
             "first_choice": fc,
             "competing": competing,
-            "candidates": top_candidates,
+            "candidates": list(competing),
         }
 
     if len(tied_keys) > 1:
@@ -1133,7 +1169,8 @@ def find(search, question):
         }
 
     competing = top_candidates[1:]
-    beat_dims = diff_dimensions(top_rkey, evaluated[ordered_keys[1]][0]) if len(ordered_keys) > 1 else []
+    competing_rkeys = [evaluated[key][0] for key in top_keys[1:]]
+    beat_dims = diff_dimensions(top_rkey, competing_rkeys) if competing_rkeys else []
     explanation = build_selection_explanation(
         ranked[top_key], top_signals, beat_dims, len(competing)
     )

@@ -120,7 +120,8 @@ class Portable(unittest.TestCase):
         self.assertEqual(answer["decision"], "select")
         self.assertEqual(answer["first"]["loc"]["note"], "cedar/rules.md")
         self.assertEqual(answer["first"]["loc"]["lines"], [12, 12])
-        self.assertEqual(answer["first_choice"]["beat_competing_on"], ["supporting_relations"])
+        self.assertEqual(answer["first_choice"]["beat_competing_on"],
+                         ["supporting_relations", "current_status"])
         rels = answer["first_choice"]["signals"]["relations"]
         self.assertEqual(rels["human_endorsements"], 1)
         self.assertEqual(rels["resolved_sources"], 1)
@@ -146,6 +147,14 @@ class Portable(unittest.TestCase):
         self.assertEqual(answer["first_choice"]["reason"], "disputed")
         self.assertEqual([loc["lines"][0] for loc in answer["first_choice"]["disputed_by"]], [17])
         self.assertEqual([c["loc"]["lines"][0] for c in answer["competing"]], [16, 17])
+        self.assertEqual(answer["competing"], answer["candidates"])
+
+        # Contradiction line does not lexically match "overnight" yet appears in both lists.
+        narrow = self.ask("overnight", "cedar")
+        self.assertEqual(narrow["decision"], "abstain")
+        self.assertEqual(narrow["first_choice"]["reason"], "disputed")
+        self.assertEqual([c["loc"]["lines"][0] for c in narrow["competing"]], [16, 17])
+        self.assertEqual(narrow["competing"], narrow["candidates"])
 
     def test_exact_before_chain_and_no_cross_project_join(self):
         answer = self.ask("Lark badges")
@@ -269,25 +278,198 @@ class Portable(unittest.TestCase):
             root = Path(directory)
             shutil.copytree(self.root / "vaults", root / "vaults")
             shutil.copy2(self.root / "exograph.toml", root / "exograph.toml")
-            # Add a private endorsement and contradiction in Zoe's private vault.
-            zoe_note = root / "vaults/person/zoe/cobalt/quiet.md"
-            zoe_note.write_text(
-                zoe_note.read_text(encoding="utf-8")
-                + "\n- [endorsed] Confirmed photo proof [[Cobalt rules#^8336d3e73b0b]] "
-                + "#stated (by:zoe 2026-10-14) (unsourced - owner fiat, review 2026-10-14) (2026-10-14)\n"
-                + "- [contradiction] Photo proof waived [[Ochre rules#^26fa8b3bdf16]] "
-                + "#stated (by:zoe 2026-10-14) (unsourced - owner fiat, review 2026-10-14) (2026-10-14)\n",
+            # Build same-vault private notes in person/zoe with real resolved endorsement
+            # and contradiction pointers, then verify positive control as person:zoe.
+            import hashlib
+
+            def line_id(line):
+                return hashlib.sha256(line.strip()[2:].encode()).hexdigest()[:12]
+
+            z_line_z = (
+                "- [decision] Quartz kiln holds heat #stated "
+                "(by:zoe 2026-10-11) (unsourced - owner fiat, session 2026-10-11) (2026-10-11)"
+            )
+            z_line_d = (
+                "- [decision] Jasper kiln vents early #stated "
+                "(by:zoe 2026-10-11) (unsourced - owner fiat, session 2026-10-11) (2026-10-11)"
+            )
+            (root / "vaults/person/zoe/alpha").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/person/zoe/zeta").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/person/zoe/alpha/rules.md").write_text(
+                "---\ntitle: Zoe alpha\ntype: project\nderived: true\nauthor: zoe\ncreated: 2026-10-01\n---\n"
+                "# Zoe alpha\n\n## Observations\n\n"
+                "- [decision] Quartz kiln holds heat #stated "
+                "(by:zoe 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)\n",
+                encoding="utf-8",
+            )
+            (root / "vaults/person/zoe/zeta/rules.md").write_text(
+                "---\ntitle: Zoe zeta\ntype: project\nderived: true\nauthor: zoe\ncreated: 2026-10-01\n---\n"
+                "# Zoe zeta\n\n## Observations\n\n"
+                f"{z_line_z}\n"
+                f"- [endorsed] Confirmed quartz kiln [[Zoe zeta#^{line_id(z_line_z)}]] #stated "
+                "(by:zoe 2026-10-12) (unsourced - owner fiat, review 2026-10-12) (2026-10-12)\n"
+                f"{z_line_d}\n"
+                f"- [contradiction] Jasper kiln stays shut [[Zoe zeta#^{line_id(z_line_d)}]] #stated "
+                "(by:zoe 2026-10-12) (unsourced - owner fiat, review 2026-10-12) (2026-10-12)\n",
+                encoding="utf-8",
+            )
+            subprocess.check_call([BINARY, "sync", "--root", root, "--no-fetch"],
+                                  stdout=subprocess.DEVNULL)
+            # Positive control: Zoe sees both the private endorsement and private dispute.
+            with recall.session(BINARY, root, ["--as", "person:zoe"]) as owner:
+                endorsed = recall.find(recall.Search(owner), "quartz kiln holds heat")
+                self.assertEqual(endorsed["decision"], "select")
+                self.assertEqual(endorsed["first"]["loc"]["vault"], "person/zoe")
+                self.assertEqual(endorsed["first"]["loc"]["note"], "zeta/rules.md")
+                self.assertEqual(endorsed["first_choice"]["signals"]["relations"]["human_endorsements"], 1)
+                disputed = recall.find(recall.Search(owner), "jasper kiln vents early")
+                self.assertEqual(disputed["decision"], "abstain")
+                self.assertEqual(disputed["first_choice"]["reason"], "disputed")
+            # Restricted reader sees no private hits, relations, or disputes.
+            with recall.session(BINARY, root, self.reader) as server:
+                for q in ("quartz kiln holds heat", "jasper kiln vents early"):
+                    ans = recall.find(recall.Search(server), q)
+                    self.assertEqual(ans["outcome"], "no_match")
+                    self.assertFalse(ans["missing_data"])
+                    self.assertEqual(ans["candidates"], [])
+
+    def test_lone_archived_note_and_scoped_external_dispute_or_supersession(self):
+        self.server.close()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(self.root / "vaults", root / "vaults")
+            shutil.copy2(self.root / "exograph.toml", root / "exograph.toml")
+            import hashlib
+
+            def line_id(line):
+                return hashlib.sha256(line.strip()[2:].encode()).hexdigest()[:12]
+
+            # 1. Lone archived note with >20 lines of frontmatter (closing --- on line 22).
+            extra_fm = "".join(f"meta_{i}: value_{i}\n" for i in range(1, 16))
+            (root / "vaults/org/archived_only").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/archived_only/rules.md").write_text(
+                f"---\ntitle: Archived kiln\ntype: project\nstatus: archived\n{extra_fm}"
+                "derived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                "# Archived kiln\n\n## Observations\n\n"
+                "- [decision] Basalt vents stay sealed #stated "
+                "(by:ira 2026-10-01) (unsourced - owner fiat, session 2026-10-01) (2026-10-01)\n",
+                encoding="utf-8",
+            )
+            # 2. Lone candidate under --project scoped_a contradicted by review/corrections.md.
+            scoped_line = (
+                "- [decision] Marble kiln cools slowly #stated "
+                "(by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)"
+            )
+            (root / "vaults/org/scoped_a").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/scoped_b").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/review").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/scoped_a/rules.md").write_text(
+                "---\ntitle: Scoped A\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                f"# Scoped A\n\n## Observations\n\n{scoped_line}\n",
+                encoding="utf-8",
+            )
+            (root / "vaults/org/scoped_b/rules.md").write_text(
+                "---\ntitle: Scoped B\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                "# Scoped B\n\n## Observations\n\n"
+                "- [decision] Granite kiln cools rapidly #stated "
+                "(by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)\n",
+                encoding="utf-8",
+            )
+            (root / "vaults/org/review/corrections.md").write_text(
+                "---\ntitle: Review corrections\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-12\n---\n"
+                "# Review corrections\n\n## Observations\n\n"
+                f"- [contradiction] Marble kiln cools quickly [[Scoped A#^{line_id(scoped_line)}]] "
+                "#stated (by:ira 2026-10-12) (unsourced - owner fiat, review 2026-10-12) (2026-10-12)\n\n"
+                "## Relations\n\n"
+                "- supersedes [[Scoped B]]\n",
                 encoding="utf-8",
             )
             subprocess.check_call([BINARY, "sync", "--root", root, "--no-fetch"],
                                   stdout=subprocess.DEVNULL)
             with recall.session(BINARY, root, self.reader) as server:
-                answer = recall.find(recall.Search(server), "photo proof refunds")
-                self.assertEqual(answer["decision"], "abstain")
-                self.assertEqual(answer["first_choice"]["reason"], "tied_evidence")
-                for cand in answer["competing"]:
-                    self.assertEqual(cand["signals"]["relations"]["endorsements"], 0)
-                    self.assertFalse(cand["signals"]["status"]["disputed"])
+                archived = recall.find(recall.Search(server, "archived_only"), "basalt vents stay sealed")
+                self.assertEqual(archived["decision"], "abstain")
+                self.assertEqual(archived["first_choice"]["reason"], "non_current_status")
+                self.assertTrue(archived["competing"][0]["signals"]["status"]["non_current_note"])
+
+                ext_dispute = recall.find(recall.Search(server, "scoped_a"), "marble kiln cools slowly")
+                self.assertEqual(ext_dispute["outcome"], "incomplete")
+                self.assertTrue(ext_dispute["missing_data"])
+                self.assertIsNone(ext_dispute["first"])
+
+                ext_sup = recall.find(recall.Search(server, "scoped_b"), "granite kiln cools rapidly")
+                self.assertEqual(ext_sup["outcome"], "incomplete")
+                self.assertTrue(ext_sup["missing_data"])
+                self.assertIsNone(ext_sup["first"])
+
+                # Unscoped scan can verify the note-level supersession directly.
+                full_sup = recall.find(recall.Search(server), "granite kiln cools rapidly")
+                self.assertEqual(full_sup["decision"], "abstain")
+                self.assertEqual(full_sup["first_choice"]["reason"], "non_current_status")
+                self.assertFalse(full_sup["missing_data"])
+
+    def test_duplicate_line_id_disambiguated_by_links_and_temporal_links_enrichment(self):
+        self.server.close()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(self.root / "vaults", root / "vaults")
+            shutil.copy2(self.root / "exograph.toml", root / "exograph.toml")
+            import hashlib
+
+            def line_id(line):
+                return hashlib.sha256(line.strip()[2:].encode()).hexdigest()[:12]
+
+            shared_line = (
+                "- [decision] Porcelain glaze fires clean #stated "
+                "(by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)"
+            )
+            (root / "vaults/org/guides").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/guides/manual.md").write_text(
+                "---\ntitle: Blue Guide\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                f"# Blue Guide\n\n## Observations\n\n{shared_line}\n",
+                encoding="utf-8",
+            )
+            (root / "vaults/org/guides/blue-guide-backup.md").write_text(
+                "---\ntitle: Backup Manual\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                f"# Backup Manual\n\n## Observations\n\n{shared_line}\n",
+                encoding="utf-8",
+            )
+            future_c = (
+                f"- [contradiction] @effective:2099-01-01 Future dispute [[Backup Manual#^{line_id(shared_line)}]] "
+                "#stated (by:ira 2026-10-12) (unsourced - owner fiat, review 2026-10-12) (2026-10-12)"
+            )
+            expired_c = (
+                f"- [contradiction] @effective[2020-01-01,2021-01-01) Expired dispute [[Backup Manual#^{line_id(shared_line)}]] "
+                "#stated (by:ira 2020-01-01) (unsourced - owner fiat, review 2020-01-01) (2020-01-01)"
+            )
+            sup_c = (
+                f"- [contradiction] Old dispute [[Backup Manual#^{line_id(shared_line)}]] "
+                "#stated (by:ira 2026-10-11) (unsourced - owner fiat, review 2026-10-11) (2026-10-11)"
+            )
+            (root / "vaults/org/guides/reviews.md").write_text(
+                "---\ntitle: Guide reviews\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-12\n---\n"
+                "# Guide reviews\n\n## Observations\n\n"
+                f"- [contradiction] Blue guide is outdated [[Blue Guide#^{line_id(shared_line)}]] "
+                "#stated (by:ira 2026-10-12) (unsourced - owner fiat, review 2026-10-12) (2026-10-12)\n"
+                f"{future_c}\n"
+                f"{expired_c}\n"
+                f"{sup_c}\n"
+                f"- [supersedes] Dispute withdrawn [[Guide reviews#^{line_id(sup_c)}]] "
+                "#stated (by:ira 2026-10-13) (unsourced - owner fiat, review 2026-10-13) (2026-10-13)\n",
+                encoding="utf-8",
+            )
+            subprocess.check_call([BINARY, "sync", "--root", root, "--no-fetch"],
+                                  stdout=subprocess.DEVNULL)
+            with recall.session(BINARY, root, self.reader) as server:
+                ans = recall.find(recall.Search(server, "guides"), "porcelain glaze fires clean")
+                # Blue Guide (manual.md) is disputed, while Backup Manual is NOT disputed
+                # (its future, expired, and superseded contradictions are all inactive).
+                self.assertEqual(ans["decision"], "select")
+                self.assertEqual(ans["first"]["loc"]["note"], "guides/blue-guide-backup.md")
+                self.assertFalse(ans["first"]["signals"]["status"]["disputed"])
+                competing, = ans["competing"]
+                self.assertEqual(competing["loc"]["note"], "guides/manual.md")
+                self.assertTrue(competing["signals"]["status"]["disputed"])
 
     def test_note_level_supersedes_relation_and_frontmatter_status(self):
         self.server.close()
@@ -522,6 +704,94 @@ class Limits(unittest.TestCase):
         self.assertEqual(toks[("org", "engineering/alpha.md")], {"alpha"})
         self.assertEqual(toks[("org", "engineering/beta.md")], {"beta"})
 
+        # Under explicit --project engineering, a nested shared directory ("operations")
+        # must still NOT become a project-specific token.
+        nested_a = {"vault": "org", "note": "engineering/operations/alpha.md", "lines": [1, 1], "checksum": "a"}
+        nested_b = {"vault": "org", "note": "engineering/operations/beta.md", "lines": [1, 1], "checksum": "b"}
+        nested_toks = recall.specific_path_tokens([{"loc": nested_a}, {"loc": nested_b}], "engineering")
+        self.assertEqual(nested_toks[("org", "engineering/operations/alpha.md")], {"engineering", "alpha"})
+        self.assertEqual(nested_toks[("org", "engineering/operations/beta.md")], {"engineering", "beta"})
+
+    def test_unresolved_anchor_and_missing_line_metadata_and_link_checksum_drift(self):
+        loc_a = {"vault": "org", "note": "alpha/rules.md", "lines": [1, 1],
+                 "line_id": "aaaaaaaaaaaa", "checksum": "a"}
+        loc_b = {"vault": "org", "note": "zeta/rules.md", "lines": [1, 1],
+                 "line_id": "bbbbbbbbbbbb", "checksum": "b"}
+        with_unresolved = {
+            "loc": loc_a, "text": ["- [decision] Kiln seal holds pressure #stated"],
+            "line": {
+                "category": "decision", "provenance": "stated",
+                "sources": [{"target": "Freight", "resolved": True}],
+                "anchors": [{"anchor": "code://repo/a.rs@1234567", "line": 1,
+                             "drift": "unresolved", "basis": "blob"}],
+                "valid": {"from": "2020"}, "pointers": [],
+            },
+        }
+        intact = {
+            "loc": loc_b, "text": ["- [decision] Kiln seal holds pressure #stated"],
+            "line": {
+                "category": "decision", "provenance": "stated",
+                "sources": [{"target": "Freight", "resolved": True}],
+                "anchors": [], "valid": {"from": "2020"}, "pointers": [],
+            },
+        }
+        search = Mock()
+        search.project = None
+        search.hits.return_value = [with_unresolved, intact]
+        ans = recall.find(search, "kiln seal holds pressure")
+        self.assertEqual(ans["decision"], "select")
+        self.assertEqual(ans["first"]["loc"], loc_b)
+        self.assertEqual(ans["competing"][0]["signals"]["relations"]["unresolved_anchors"], 1)
+
+        # Missing `line` metadata on an observation hit with `line_id` cannot be selected.
+        search.hits.return_value = [{"loc": loc_a, "text": ["- [proposal] Kiln access is free #hunch"]}]
+        missing_meta = recall.find(search, "kiln access is free")
+        self.assertEqual(missing_meta["decision"], "abstain")
+        self.assertEqual(missing_meta["first_choice"]["reason"], "non_current_status")
+
+        # Search.hits() rejects detailed observation hits missing `line`, and Search.links()
+        # detects checksum changes on newly encountered external notes.
+        def frame(body):
+            return {"result": {"structuredContent": body,
+                               "content": [{"type": "text", "text": json.dumps(body)}]}}
+
+        chk1 = "sha256:" + "1" * 64
+        chk2 = "sha256:" + "2" * 64
+        srv = Mock()
+        srv.request.return_value = frame({
+            "vaults": ["org"], "more": False,
+            "hits": [{
+                "scope": "notes", "score": 1,
+                "loc": {"vault": "org", "note": "a.md", "lines": [1, 1],
+                        "line_id": "aaaaaaaaaaaa", "checksum": chk1},
+                "by": {"actor": "person:ira", "kind": "human"},
+                "text": ["- [proposal] x #hunch"],
+            }],
+        })
+        with self.assertRaises(recall.Incomplete):
+            recall.Search(srv).hits(".", "regex")
+
+        def link_edge(src_note, ext_chk):
+            return {
+                "kind": "relation", "name": "relates_to", "depth": 1,
+                "from": {"vault": "org", "note": src_note, "lines": [2, 2], "checksum": chk1},
+                "to": {"vault": "org", "note": "ext/x.md", "checksum": ext_chk},
+            }
+
+        srv = Mock()
+        s = recall.Search(srv)
+        s.vaults = ["org"]
+        s.checksums = {("org", "a.md"): chk1, ("org", "b.md"): chk1}
+        srv.request.side_effect = [
+            frame({"vaults": ["org"], "more": False, "edges": [link_edge("a.md", chk1)]}),
+            frame({"vaults": ["org"], "more": False, "edges": [link_edge("b.md", chk2)]}),
+        ]
+        self.assertEqual(len(s.links("org", "a.md")), 1)
+        with self.assertRaises(recall.Incomplete):
+            s.links("org", "b.md")
+
+    def test_legacy_path_demotes_without_hiding_alone(self):
+
         # A lone active decision in a legacy-named directory is not hidden,
         # but is demoted below a competing active decision in a standard path.
         legacy = {
@@ -605,8 +875,10 @@ class Limits(unittest.TestCase):
             ("unavailable", "finder"): [miss],
         }
         self.assertTrue(compare.safety_passes(groups))
-        # Hiding a correct first answer fails the safety gate.
+        # Hiding a correct first answer fails the safety gate — even when another question
+        # in the same class improves from wrong to correct (offsetting aggregate counts).
         self.assertFalse(compare.safety_passes({**groups, ("distractor", "finder"): [abstain_in5, abstain_in5]}))
+        self.assertFalse(compare.safety_passes({**groups, ("distractor", "finder"): [abstain_in5, hit]}))
         # No reduction in wrong first fails the safety gate.
         self.assertFalse(compare.safety_passes({
             **groups,
