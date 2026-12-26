@@ -1,0 +1,246 @@
+"""End-to-end checks using the public eval/restore fixture and a portable binary."""
+
+import argparse
+from contextlib import contextmanager
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "eval/restore"))
+import run as fixture  # noqa: E402
+
+
+def snapshot(root):
+    def record(path):
+        info = path.lstat()
+        data = (os.readlink(path) if path.is_symlink() else
+                path.read_bytes() if path.is_file() else None)
+        return info.st_mode, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, data
+
+    return {p.relative_to(root): record(p) for p in [root, *root.rglob("*")]}
+
+
+class Drill(unittest.TestCase):
+    @classmethod
+    def seed(cls, binary, work):
+        cls.binary = binary
+        cls.original = work / "original"
+        upstream = work / "upstream"
+        _, shared, anchor, _ = fixture.seed(binary, cls.original, upstream)
+        fixture.sync(binary, cls.original)
+        answers = fixture.observe(binary, cls.original, anchor)
+        shutil.rmtree(upstream)
+        line, = answers["shared"]["lines"]
+        fixture.expect(line["write_id"], shared["write_id"], "baseline write")
+        cls.baseline = {key: line[key] for key in ("loc", "author", "write_id")}
+        cls.baseline["evidence"] = [e["to"] for e in answers["evidence"]["edges"]]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.backup = self.work / "backup"
+        self.destination = self.work / "existing"
+        self.destination.mkdir()
+        (self.destination / "keep").write_text("untouched")
+        fixture.backup(self.original, self.backup)
+        self.plan = deepcopy(self.baseline)
+        self.expect = self.work / "expected.json"
+
+    @contextmanager
+    def start(self, person="alice", binary=None, backup=None):
+        self.expect.write_text(json.dumps(self.plan))
+        roots = [self.original, self.backup, self.destination]
+        before = [snapshot(r) for r in roots]
+        env = dict(os.environ, TMPDIR=str(self.destination), EXOGRAPH_TOKEN="synthetic",
+                   GIT_DIR=str(self.original), SSH_AUTH_SOCK="unused")
+        with subprocess.Popen(
+            [sys.executable, "-I", HERE / "drill.py", backup or self.backup,
+             "--expect", self.expect, "--binary", binary or self.binary, "--as", "person:" + person],
+            env=env, cwd=self.destination, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            try:
+                yield proc
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        self.assertEqual(before, [snapshot(r) for r in roots])
+
+    def check(self, status=1, **options):
+        with self.start(**options) as proc:
+            out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, status, (out, err))
+        self.assertNotIn(b"trial.md", out + err)
+        self.assertNotIn(b"saffron", out + err)
+        self.assertNotIn(b"minutes", out + err)
+        self.assertNotIn(b"synthetic", out + err)
+        self.assertNotIn(self.plan["write_id"].encode(), out + err)
+        if status == 2:
+            self.assertFalse(out)
+            return
+        self.assertFalse(err)
+        return json.loads(out)
+
+    def test_complete_without_index(self):
+        self.assertFalse((self.backup / "index").exists())
+        self.assertEqual(self.check(0), {
+            "rebuild": "retained", "note": "retained", "author": "retained",
+            "write_id": "retained", "evidence": [
+                {"kind": kind, "link": "retained", "target": "retained"}
+                for kind in ("note", "note", "code")]})
+
+    def test_lost_write_log(self):
+        fixture.log_file(self.backup, "org", self.plan["write_id"]).unlink()
+        report = self.check()
+        self.assertEqual(report["author"], "retained")
+        self.assertEqual(report["write_id"], "missing")
+        for item in report["evidence"]:
+            self.assertEqual((item["link"], item["target"]), ("missing", "retained"))
+
+    def test_lost_author_record(self):
+        shutil.rmtree(self.backup / "vaults/org/.exograph/authors")
+        report = self.check()
+        self.assertEqual(report["note"], "retained")
+        self.assertEqual(report["author"], "missing")
+
+    def test_lost_private_log(self):
+        fixture.log_file(self.backup, "person/alice", self.plan["write_id"]).unlink()
+        report = self.check()
+        self.assertEqual([e["link"] for e in report["evidence"]],
+                         ["retained", "missing", "retained"])
+        self.assertEqual(report["write_id"], "retained")
+
+    def test_missing_vault(self):
+        shutil.rmtree(self.backup / "vaults/person/alice")
+        report = self.check()
+        self.assertEqual(report["evidence"][1],
+                         {"kind": "note", "link": "missing", "target": "missing"})
+
+    def test_hidden_is_not_missing(self):
+        before = self.check(person="bob")
+        self.assertEqual(before["evidence"][1],
+                         {"kind": "note", "link": "unverifiable", "target": "unverifiable"})
+        self.plan["evidence"].pop(1)
+        self.assertEqual(len(self.check(0, person="bob")["evidence"]), 2)
+
+    def test_missing_decision(self):
+        (self.backup / "vaults/org/timing.md").unlink()
+        report = self.check()
+        self.assertEqual(report["note"], "missing")
+        self.assertEqual(report["author"], "unverifiable")
+        self.assertEqual(report["write_id"], "unverifiable")
+        self.assertTrue(all(e["link"] == "unverifiable" for e in report["evidence"]))
+
+    def test_absent_mirror(self):
+        shutil.rmtree(self.backup / "mirrors")
+        report = self.check()
+        self.assertEqual(report["rebuild"], "unverifiable")
+        self.assertEqual(report["write_id"], "retained")
+        self.assertEqual(report["evidence"][2]["target"], "unverifiable")
+
+    def test_missing_old_blob(self):
+        mirror = self.backup / "mirrors" / (fixture.REPO + ".git")
+        commit = self.plan["evidence"][2]["commit"]
+        blob = fixture.git(mirror, "rev-parse", commit + ":timer.py")
+        objects = mirror / "objects"
+        packs = objects / "pack"
+        packs.rename(self.work / "packs")
+        for pack in (self.work / "packs").glob("*.pack"):
+            subprocess.run(["git", "-C", mirror, "unpack-objects", "-q"],
+                           input=pack.read_bytes(), check=True)
+        (objects / blob[:2] / blob[2:]).unlink()
+        report = self.check()
+        self.assertEqual(report["note"], "retained")
+        code = report["evidence"][2]
+        self.assertEqual(code["link"], "retained")
+        self.assertEqual(code["target"], "missing")
+
+    def test_mismatches(self):
+        self.plan["author"]["chain"].reverse()
+        self.plan["write_id"] += "0"
+        (self.backup / "vaults/org/sources/recipe.md").write_text("changed")
+        report = self.check()
+        self.assertEqual(report["author"], "missing")
+        self.assertEqual(report["write_id"], "missing")
+        self.assertEqual(report["evidence"][0]["target"], "missing")
+
+    def test_unsafe_paths(self):
+        alias = self.work / "alias"
+        alias.symlink_to(self.backup)
+        self.check(2, backup=alias)
+        self.check(2, backup=self.backup / "../backup")
+        self.check(2, binary=self.backup / "exograph.toml")
+        self.plan["evidence"][0]["note"] = "../trial.md"
+        self.check(2)
+
+    def test_bad_config_does_not_echo_errors(self):
+        (self.backup / "exograph.toml").write_text('schema = "synthetic"')
+        self.check(2)
+
+    def test_links_and_special_files(self):
+        org = self.backup / "vaults/org"
+        outside = self.destination / "keep"
+        for name, make in [
+                ("escaped", lambda p: p.symlink_to(outside)),
+                ("hardlink", lambda p: p.hardlink_to(outside)),
+                (".git/objects/info/alternates", lambda p: p.write_text(str(outside))),
+                (".git/commondir", lambda p: p.write_text(str(outside))),
+                ("pipe", os.mkfifo)]:
+            with self.subTest(name):
+                path = org / name
+                path.parent.mkdir(exist_ok=True)
+                make(path)
+                try:
+                    self.check(2)
+                finally:
+                    path.unlink()
+
+    def test_interruption_and_isolation(self):
+        for name in ("credentials", "index", "lock"):
+            (self.backup / name).symlink_to(self.destination)
+        marker = self.work / "ready"
+        wrapper = self.work / "probe"
+        wrapper.write_text(f"""#!/usr/bin/python3
+import os, sys, time
+from pathlib import Path
+assert sys.argv[1:3] == ["sync", "--root"] and sys.argv[4:] == ["--no-fetch"]
+root = Path(sys.argv[3])
+assert set(p.name for p in root.iterdir()) == {{"exograph.toml", "vaults", "mirrors"}}
+assert Path.cwd() == Path.home() == root.parent
+assert not set(os.environ) & {{"EXOGRAPH_TOKEN", "SSH_AUTH_SOCK", "GIT_DIR"}}
+print("synthetic", file=sys.stderr, flush=True)
+Path({str(marker)!r}).write_text(str(root.parent))
+time.sleep(30)
+""")
+        wrapper.chmod(0o700)
+        # Like a Cargo build, the trusted executable has a second name.
+        (self.work / "second-name").hardlink_to(wrapper)
+        with self.start(binary=wrapper) as proc:
+            for _ in range(200):
+                if marker.exists() or proc.poll() is not None:
+                    break
+                time.sleep(0.02)
+            proc.send_signal(signal.SIGTERM)
+            out, err = proc.communicate(timeout=5)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertNotIn(b"synthetic", out + err)
+        self.assertFalse(Path(marker.read_text()).exists())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--binary", type=Path, required=True)
+    args, remaining = parser.parse_known_args()
+    with tempfile.TemporaryDirectory() as home:
+        os.environ.clear()
+        os.environ.update(HOME=home, XDG_CONFIG_HOME=home, PATH=os.defpath, GIT_CONFIG_NOSYSTEM="1")
+        Drill.seed(args.binary.resolve(strict=True), Path(home))
+        unittest.main(argv=[sys.argv[0], *remaining])
