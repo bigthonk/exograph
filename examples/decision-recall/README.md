@@ -39,6 +39,10 @@ only calls MCP `search` over stdio. No model or network service is needed.
 - Try `Dune permits` in Cobalt. The old name leads through Pumice's rename to
   its correction (one firing). `replaces` lists the earlier locations in
   traversal order. Ochre still has an unrelated Dune.
+- Try `Lark blue badges` in Slate. The old line says Lark, its successor
+  says Heron and the last says Swift accepts blue badges. Without a project,
+  `Lark badges` finds Ivory's direct match first and Slate's chain second.
+  `Oriole sells` still finds the ferry rule before Sable takes effect in 2099.
 
 ## What gets ranked
 
@@ -51,43 +55,73 @@ purposes is one vault and one exact parent directory. An alias declaration
 occupies a whole claim and works in either direction. The finder skips
 superseded declarations and never caches vocabulary.
 
-The order is contiguous phrase, all words, one recorded alias, then one
-initialism. Tokens are case-folded runs of letters, digits or underscores.
-Initials must be consecutive and two to six letters long. Short forms in
-notes must be uppercase. In a query, lowercase initials need at least three
-letters and another query word. All remaining words must be present on the
-same line. Incidental initials and matching words on unrelated lines can
-still give wrong candidates.
+The order is direct phrase, direct all words, the same two matches via a
+replacement, one recorded alias, one initialism, words split across a
+replacement and finally same-note context. Tokens are case-folded runs of
+letters, digits or underscores. Initials must be consecutive and two to six
+letters long. Short forms in notes must be uppercase. In a query, lowercase
+initials need at least three letters and another query word. An alias or
+initialism requires every other word on the same line.
 
-Follow only explicit, unique `superseded_by` links within the scan. Deduplicate
-by the final location. For equally good matches to that location, prefer
-the shorter chain. Break ties between locations by vault, path and line. Return up to five
-candidates with checksums and line IDs where available. Plain source lines
-have line numbers instead of IDs. A single hit also needs review.
+### Where #874 lost a hit
+
+In [Slate](fixture/vaults/org/slate/rules.md), strict words finds line 14
+for `Lark blue badges`. [Notes search](../../rattle/rust/crates/exo_notes/src/search.rs)
+checks for all words across a note, then can return lines holding only
+some of them. #874 required a complete match on one claim **before**
+looking at replacements. Line 12 lacks blue and badges. Lines 13 and 14
+lack Lark. The chain never started.
+
+Now a partial match can start a walk. All missing words must occur on the
+destination. Only an explicit, unique `superseded_by` in the same vault
+and parent directory connects the claims. The source and `replaces` give
+the path and only the destination is ranked. A line with a future start
+cannot match or take over early. Use the local day, the server's
+`valid.from` (falling back to `written`) and exclusive `valid.to`
+([contract §4.4](../../docs/CONTRACT.md#44-line-ids-and-pointers)).
+An expired destination drops out.
+
+The finder also keeps some of the lexical context that strict words can
+return. When a direct match already holds every token, another line in
+that same note holding at least half the distinct tokens can fill a spare
+slot. It must have no replacement, future start or expired validity period.
+Its reason names the matching words and direct hit. It cannot lead, supply
+an alias or establish a rename. This can include unrelated lines. Check the
+evidence even for a single result.
+
+Deduplicate by final location. For equal evidence prefer the shorter path.
+Break ties between locations by vault, path and line. Return the first five
+with checksums and line IDs where available. Plain source lines have line
+numbers instead of IDs.
 
 Limits are 16 query words in 256 bytes, 12 calls of 50 hits (including titles),
-4,096 characters per input line, 32 alias pairs per project and eight replacement
-edges. Each alias side takes at most 80 characters. Incomplete pages, changes
-in the reported vault list or a note's checksum, a fork, a missing replacement
-or exhausted work budget stop the search without returning tentative results.
-A scan across pages assumes a stable root. Narrow large searches with
-`--project`.
+1 MiB of accepted MCP text payload per query, 4,096 characters per input line,
+32 alias pairs per project, 80 characters per alias side and eight replacement
+edges per path with at most one successor per step. The client checks the byte
+budget after receiving each page. No walk makes another call. Incomplete
+pages, changes to the vault list or a note's checksum, cycles, forks, missing,
+undated or out-of-project successors and exhausted budgets raise `Incomplete`.
+The CLI exits with an error and withholds tentative results. Paging assumes
+a stable root. Narrow large searches with `--project`.
 
 ## Measurements
 
-The [development questions](cases.tsv) and fixture are independent of
-[#393](../../eval/paraphrase/). The finder and comparison were frozen at
-`f012303c0` before running the untouched holdout. The tables show that first
-run. The report now excludes distractors from the vocabulary gain check.
-Review fixes addressed metadata, tied evidence for the same location and
-unexpected partial responses. Replaying both sets after those fixes gave
-identical results except for timings. Reproduce the aggregate holdout run with
+The [development cases](cases.tsv) are independent of
+[#393](../../eval/paraphrase/). The finder, fixtures and gate were frozen at
+`d67d38115` before aggregate scoring. To run the comparison with the
+unmodified [#874 finder](https://github.com/bigthonk/exograph/pull/874)
+from a clone with that history, use the portable binary above and a fresh
+test home.
 
 ```sh
-python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --holdout
+mkdir -p target/review
+git show c49f3686a:examples/decision-recall/recall.py > target/review/finder874.py
+export PYTHONPATH="$PWD/target/review" HOME="$(mktemp -d)" GIT_CONFIG_NOSYSTEM=1
+python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874
+python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --holdout
 ```
 
-One local Linux run used the debug portable binary from `b30ef679c`.
+One Linux run on the debug portable binary from `c42d6ea9d`.
 Literal is substring search. Strict words discards responses marked
 `match: partial` as in #393. Recall checks the pinned vault, path and line.
 Wrong first counts nonempty results with a different first location on
@@ -98,56 +132,71 @@ elapsed milliseconds including local ranking, excluding setup and handshake.
 Timing varies. The harness passes only the question and optional development
 directory to retrieval. It keeps labels and pins for scoring.
 
+The original gate checks vocabulary gain against strict words. The rename
+gate requires top-five rename recall to beat #874 and at least match words.
+Against each baseline, every exact and acronym hit must survive at its
+cutoff (first and top five) and no class may gain wrong first hits or false
+positives.
+
 ### Development
 
 | Class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| exact | literal | 2/2 | 2/2 | 0 | 0 | 0 | 313 | 1.0 | 1.58 |
-| exact | words | 2/2 | 2/2 | 0 | 0 | 0 | 530 | 1.0 | 1.18 |
-| exact | finder | 2/2 | 2/2 | 0 | 0 | 0 | 6869 | 1.0 | 2.89 |
-| synonym | literal | 0/1 | 0/1 | 0 | 0 | 1 | 68 | 1.0 | 0.74 |
-| synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 1.16 |
-| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 2.64 |
-| acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 0.70 |
-| acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 1.13 |
-| acronym | finder | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.10 |
-| rename | literal | 0/1 | 0/1 | 1 | 0 | 0 | 498 | 1.0 | 0.88 |
-| rename | words | 0/1 | 1/1 | 1 | 0 | 0 | 1177 | 1.0 | 1.26 |
-| rename | finder | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 2.71 |
-| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.71 |
-| unavailable | words | - | - | 0 | 0 | 4 | 139 | 1.0 | 1.05 |
-| unavailable | finder | - | - | 0 | 0 | 4 | 5891 | 1.0 | 2.33 |
+| exact | literal | 4/4 | 4/4 | 0 | 0 | 0 | 358 | 1.0 | 1.37 |
+| exact | words | 4/4 | 4/4 | 0 | 0 | 0 | 528 | 1.0 | 1.32 |
+| exact | #874 | 3/4 | 3/4 | 1 | 0 | 0 | 5504 | 1.0 | 2.98 |
+| exact | finder | 4/4 | 4/4 | 0 | 0 | 0 | 5504 | 1.0 | 2.48 |
+| synonym | literal | 0/1 | 0/1 | 0 | 0 | 1 | 68 | 1.0 | 0.85 |
+| synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 1.49 |
+| synonym | #874 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 2.72 |
+| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 2.74 |
+| acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 0.84 |
+| acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 1.45 |
+| acronym | #874 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.25 |
+| acronym | finder | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.28 |
+| rename | literal | 0/3 | 0/3 | 1 | 0 | 2 | 211 | 1.0 | 0.90 |
+| rename | words | 1/3 | 3/3 | 2 | 0 | 0 | 1337 | 1.0 | 1.57 |
+| rename | #874 | 1/3 | 1/3 | 0 | 0 | 2 | 7062 | 1.0 | 2.79 |
+| rename | finder | 3/3 | 3/3 | 0 | 0 | 0 | 7062 | 1.0 | 2.83 |
+| unavailable | literal | - | - | 0 | 0 | 6 | 68 | 1.0 | 0.84 |
+| unavailable | words | - | - | 0 | 1 | 5 | 277 | 1.0 | 1.38 |
+| unavailable | #874 | - | - | 0 | 1 | 5 | 6313 | 1.0 | 2.57 |
+| unavailable | finder | - | - | 0 | 0 | 6 | 6313 | 1.0 | 2.56 |
 
 ### Holdout
 
 | Class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.97 |
-| synonym | words | 0/6 | 0/6 | 0 | 0 | 6 | 276 | 1.0 | 1.31 |
-| synonym | finder | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.14 |
-| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.78 |
-| acronym | words | 0/6 | 0/6 | 0 | 0 | 6 | 380 | 1.0 | 1.36 |
-| acronym | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.12 |
-| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 128 | 1.0 | 0.78 |
+| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 1.23 |
+| synonym | words | 0/6 | 0/6 | 0 | 0 | 6 | 276 | 1.0 | 1.29 |
+| synonym | #874 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.30 |
+| synonym | finder | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 5.99 |
+| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.77 |
+| acronym | words | 0/6 | 0/6 | 0 | 0 | 6 | 380 | 1.0 | 1.31 |
+| acronym | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.92 |
+| acronym | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.95 |
+| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 128 | 1.0 | 0.77 |
 | rename | words | 1/6 | 2/6 | 2 | 0 | 3 | 363 | 1.0 | 1.21 |
-| rename | finder | 1/6 | 1/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.98 |
-| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 0.84 |
-| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 1.03 |
-| exact | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.93 |
-| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 309 | 1.0 | 0.85 |
-| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 462 | 1.0 | 1.13 |
-| distractor | finder | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 6.04 |
-| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.79 |
+| rename | #874 | 1/6 | 1/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.91 |
+| rename | finder | 1/6 | 2/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.96 |
+| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 0.88 |
+| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 1.06 |
+| exact | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.95 |
+| exact | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.97 |
+| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 309 | 1.0 | 0.86 |
+| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 462 | 1.0 | 1.14 |
+| distractor | #874 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 5.90 |
+| distractor | finder | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 5.95 |
+| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.76 |
 | unavailable | words | - | - | 0 | 0 | 4 | 226 | 1.0 | 1.27 |
-| unavailable | finder | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.01 |
+| unavailable | #874 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.95 |
+| unavailable | finder | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.94 |
 
-**Keep this experimental.** The recall gate passes. Across synonyms,
-acronyms and renames, top-five recall rose from 2/18 with strict words to
-7/18. Every exact hit stayed first, wrong first hits stayed at four overall
-and unavailable false positives stayed at zero. All the gain came from
-acronyms. Synonyms remained at 0/6 and rename recall at five fell from 2/6
-to 1/6. The finder needs recorded vocabulary or links to bridge changes it
-cannot infer from initials. It also reads 13,421 bytes per holdout question
-in two calls, considerably more than strict words. These results support a
-local trial where those records exist. They do not justify enabling a scan
-by default.
+**Both gates passed. Keep this experimental.** The finder restored top-five
+rename recall from 1/6 to 2/6, level with strict words. Only one rename was
+first. All six exact and six acronym hits stayed first. Wrong first hits
+stayed at four and unavailable false positives at zero. Synonyms stayed
+at 0/6. Aggregate scoring cannot tell us which path recovered a hit or why
+the other four renames missed. The scan still costs two calls and 13,421
+bytes per question, the same as #874 and considerably more than strict
+words. These results support an opt-in trial only.
