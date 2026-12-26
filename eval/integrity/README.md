@@ -110,6 +110,10 @@ note over 8 MiB is not indexed, so its lines are not looked at.
 
 ## Check a restored root
 
+To check your own root, use [`scripts/check-memory`](../../scripts/check-memory/README.md).
+It runs this checker, has a separate exit code for damaged and for unverifiable, and
+prints no note paths. The steps below use the checker directly.
+
 The checker needs Python 3.10 and a stopped schema-2 root. It opens files for reading only.
 Its output and the inventory hold vault names, note paths and write ids, but no note
 text. Protect them like the most private vault.
