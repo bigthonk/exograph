@@ -14,6 +14,7 @@ No real personal data, credentials, network access, or deployment configuration.
 """
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -399,8 +400,9 @@ class RecordingClient:
         self.calls = []
 
     def call(self, tool, args):
-        ok, body = self.inner.call(tool, args)
-        self.calls.append({"tool": tool, "args": args, "ok": ok, "body": body})
+        req_args = copy.deepcopy(args)
+        ok, body = self.inner.call(tool, req_args)
+        self.calls.append({"tool": tool, "args": req_args, "ok": ok, "body": copy.deepcopy(body)})
         return ok, body
 
 

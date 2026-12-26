@@ -192,6 +192,246 @@ class OfflineUnitTests(unittest.TestCase):
                 res = dp.check_freshness(FakeClient(lambda t, a: (False, {})), str(p), check_day="2026-12-03")
                 self.assertEqual(res["status"], "unverifiable", f"expected unverifiable for {name}, got {res}")
 
+            # Finding #11 & #12: missing markdown_digest, calendar-invalid date, date mismatch, deep nesting
+            extra_cases = [
+                ("missing_md_digest.json", json.dumps({
+                    "version": 1, "dispute_status": "unresolved", "truncated": False,
+                    "publication": {"published": False},
+                    "target": {"vault": "org", "note": "a.md", "checksum": "sha256:" + "0" * 64, "as_of": "2026-12-03"},
+                    "inputs": {"question": None, "choice": None, "options": []},
+                    "access": {"caller": ["person:maya"], "visible_vaults": ["org"]},
+                    "coverage": {"status": "complete"},
+                    "factual_resolution": {"status": "unresolved", "open_question": {"text": "?", "origin": "not_recorded"}, "sides": [], "shared_sources": []},
+                    "operational_choice": {"origin": "not_specified"},
+                    "authority": {"status": "not_recorded", "requirements": []},
+                    "excluded": {}, "omitted": {},
+                    "budget": {"markdown_limit_bytes": 4096, "json_limit_bytes": 8192},
+                    "freshness": {
+                        "generated_on": "2026-12-03",
+                        "notes": [{"vault": "org", "note": "a.md", "kind": "derived", "checksum": "sha256:" + "0" * 64}],
+                        "active_claims": [],
+                    },
+                })),
+                ("bad_calendar_date.json", json.dumps({
+                    "version": 1, "dispute_status": "unresolved", "truncated": False,
+                    "publication": {"published": False},
+                    "target": {"vault": "org", "note": "a.md", "checksum": "sha256:" + "0" * 64, "as_of": "2026-02-30"},
+                    "inputs": {"question": None, "choice": None, "options": []},
+                    "access": {"caller": ["person:maya"], "visible_vaults": ["org"]},
+                    "coverage": {"status": "complete"},
+                    "factual_resolution": {"status": "unresolved", "open_question": {"text": "?", "origin": "not_recorded"}, "sides": [], "shared_sources": []},
+                    "operational_choice": {"origin": "not_specified"},
+                    "authority": {"status": "not_recorded", "requirements": []},
+                    "excluded": {}, "omitted": {},
+                    "budget": {"markdown_limit_bytes": 4096, "json_limit_bytes": 8192},
+                    "freshness": {
+                        "generated_on": "2026-02-30",
+                        "markdown_digest": "sha256:" + "1" * 64,
+                        "notes": [{"vault": "org", "note": "a.md", "kind": "derived", "checksum": "sha256:" + "0" * 64}],
+                        "active_claims": [],
+                    },
+                })),
+                ("deep_nesting.json", "[" * 3000 + "]" * 3000),
+            ]
+            for name, content in extra_cases:
+                p = Path(td) / name
+                p.write_text(content, encoding="utf-8")
+                res = dp.check_freshness(FakeClient(lambda t, a: (False, {})), str(p), check_day="2026-12-03")
+                self.assertEqual(res["status"], "unverifiable", f"expected unverifiable for {name}, got {res}")
+
+    def test_search_not_in_allowed_tools(self):
+        client = dp.CallClient("exograph", "/nonexistent", "person:maya")
+        with self.assertRaises(dp.PacketError):
+            client.call("search", {"query": "test"})
+
+    def test_cut_source_response_and_mixed_intermediate_missing_source(self):
+        line_a = "- [decision] Use alpha #stated (by:maya 2026-12-01) src:[[Alpha Log]] @m1 (2026-12-01)"
+        lid_a = dp.compute_line_id(line_a[2:])
+        line_b = f"- [contradiction] Use beta [[Choice#^{lid_a}]] #stated (by:liam 2026-12-02) src:[[Mixed Digest]] (2026-12-02)"
+        lid_b = dp.compute_line_id(line_b[2:])
+        body_text = "# Choice\n\n## Observations\n" + line_a + "\n" + line_b + "\n"
+        cs = dp.sha256_digest(body_text.encode("utf-8"))
+
+        dig_line = "- [fact] Summary #stated (by:scout 2026-12-01) src:[[Good Source]] @m1 src:[[Missing Source]] @m2 (2026-12-01)"
+        dig_lid = dp.compute_line_id(dig_line[2:])
+        dig_text = "# Mixed Digest\n\n## Observations\n" + dig_line + "\n"
+        dig_cs = dp.sha256_digest(dig_text.encode("utf-8"))
+
+        def handler(tool, args):
+            if tool == "status":
+                return True, {"server": {"chain": ["person:maya"], "vaults": ["org"]}}
+            if tool == "read":
+                if args.get("note") == "choice.md":
+                    return True, {
+                        "loc": {"vault": "org", "note": "choice.md", "checksum": cs, "lines": [1, 5]},
+                        "text": body_text, "truncated": False,
+                        "lines": [
+                            {
+                                "loc": {"vault": "org", "note": "choice.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                                "category": "decision", "provenance": "stated",
+                                "author": {"actor": "person:maya", "kind": "human", "chain": ["person:maya"], "origin": "record"},
+                                "date": "2026-12-01", "written": "2026-12-01", "valid": {"from": "2026-12-01"},
+                                "sources": [{"target": "Alpha Log", "at": "m1", "resolved": True}],
+                                "pointers": [], "anchors": [],
+                            },
+                            {
+                                "loc": {"vault": "org", "note": "choice.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                                "category": "contradiction", "provenance": "stated",
+                                "author": {"actor": "person:liam", "kind": "human", "chain": ["person:liam"], "origin": "record"},
+                                "date": "2026-12-02", "written": "2026-12-02", "valid": {"from": "2026-12-02"},
+                                "sources": [{"target": "Mixed Digest", "resolved": True}],
+                                "pointers": [{"type": "contradicts", "target": "Choice", "line_id": lid_a, "resolved": True}],
+                                "anchors": [],
+                            },
+                        ],
+                    }
+                if args.get("note") == "sources/alpha.md":
+                    # Cut source response (Finding #8)
+                    return True, {"loc": {"vault": "org", "note": "sources/alpha.md", "checksum": "sha256:" + "c" * 64}, "cut": True}
+                if args.get("note") == "reports/mixed.md":
+                    return True, {
+                        "loc": {"vault": "org", "note": "reports/mixed.md", "checksum": dig_cs, "lines": [1, 4]},
+                        "text": dig_text, "truncated": False,
+                        "lines": [{
+                            "loc": {"vault": "org", "note": "reports/mixed.md", "checksum": dig_cs, "lines": [4, 4], "line_id": dig_lid},
+                            "category": "fact", "provenance": "stated",
+                            "author": {"actor": "agent:scout", "kind": "ai", "chain": ["agent:scout"], "origin": "record"},
+                            "date": "2026-12-01", "written": "2026-12-01", "valid": {"from": "2026-12-01"},
+                            "sources": [
+                                {"target": "Good Source", "at": "m1", "resolved": True},
+                                {"target": "Missing Source", "at": "m2", "resolved": False},
+                            ],
+                            "pointers": [], "anchors": [],
+                        }],
+                    }
+                if args.get("note") == "sources/good.md":
+                    return True, {"loc": {"vault": "org", "note": "sources/good.md", "checksum": "sha256:" + "d" * 64}}
+                return False, {"error": {"code": "not_found", "message": "none"}}
+            if tool == "links":
+                if args.get("direction") == "both" and args.get("line_id") in (lid_a, lid_b):
+                    return True, {"edges": [{
+                        "kind": "relation", "name": "contradicts", "depth": 1,
+                        "from": {"vault": "org", "note": "choice.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                        "to": {"vault": "org", "note": "choice.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                    }], "more": False}
+                if args.get("direction") == "out" and args.get("line_id") == lid_a:
+                    return True, {"edges": [{
+                        "kind": "relation", "name": "src", "depth": 1,
+                        "from": {"vault": "org", "note": "choice.md", "checksum": cs, "line_id": lid_a},
+                        "to": {"vault": "org", "note": "sources/alpha.md", "checksum": "sha256:" + "c" * 64},
+                    }], "more": False}
+                if args.get("direction") == "out" and args.get("line_id") == lid_b:
+                    return True, {"edges": [{
+                        "kind": "relation", "name": "src", "depth": 1,
+                        "from": {"vault": "org", "note": "choice.md", "checksum": cs, "line_id": lid_b},
+                        "to": {"vault": "org", "note": "reports/mixed.md", "checksum": dig_cs},
+                    }], "more": False}
+                if args.get("direction") == "out" and args.get("line_id") == dig_lid:
+                    return True, {"edges": [{
+                        "kind": "relation", "name": "src", "depth": 1,
+                        "from": {"vault": "org", "note": "reports/mixed.md", "checksum": dig_cs, "line_id": dig_lid},
+                        "to": {"vault": "org", "note": "sources/good.md", "checksum": "sha256:" + "d" * 64},
+                    }], "more": False}
+                return True, {"edges": [], "more": False}
+            return False, {"error": {"code": "not_found", "message": "none"}}
+
+        packet = dp.build_packet_data(FakeClient(handler), "choice.md", vault="org", day="2026-12-03")
+        self.assertEqual(packet["coverage"]["status"], "incomplete")
+        gap_codes = {g["code"] for g in packet["coverage"]["gaps"]}
+        self.assertIn("source_read_cut", gap_codes)
+        self.assertIn("intermediate_missing_source", gap_codes)
+        side_a = next(s for s in packet["factual_resolution"]["sides"] if s["representative"]["line_id"] == lid_a)
+        self.assertEqual(side_a["representative"]["evidence_status"], "unverifiable_source")
+        self.assertEqual(side_a["distinct_visible_origins"], 0)
+
+    def test_authority_code_anchor_drift_and_paginated_links_replay(self):
+        anc_auth = "code://example.test/acme/app/CODEOWNERS#L1-L5@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        auth_line = f"- [authority] Only platform leads approve {anc_auth} #stated (by:maya 2026-12-01) (2026-12-01)"
+        auth_lid = dp.compute_line_id(auth_line[2:])
+        line_a = "- [decision] Option 1 #stated (by:maya 2026-12-01) (unsourced - owner fiat, note) (2026-12-01)"
+        lid_a = dp.compute_line_id(line_a[2:])
+        line_b = f"- [contradiction] Option 2 [[A#^{lid_a}]] #stated (by:liam 2026-12-02) (unsourced - owner fiat, note) (2026-12-02)"
+        lid_b = dp.compute_line_id(line_b[2:])
+        body_text = "# A\n\n## Observations\n" + auth_line + "\n" + line_a + "\n" + line_b + "\n"
+        cs = dp.sha256_digest(body_text.encode("utf-8"))
+        auth_drift = {"drift": "none", "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+
+        def handler(tool, args):
+            if tool == "status":
+                return True, {"server": {"chain": ["person:maya"], "vaults": ["org"]}}
+            if tool == "read":
+                return True, {
+                    "loc": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [1, 6]},
+                    "text": body_text, "truncated": False,
+                    "lines": [
+                        {
+                            "loc": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [4, 4], "line_id": auth_lid},
+                            "category": "authority", "provenance": "stated",
+                            "author": {"actor": "person:maya", "kind": "human", "chain": ["person:maya"], "origin": "record"},
+                            "date": "2026-12-01", "written": "2026-12-01", "valid": {"from": "2026-12-01"},
+                            "sources": [], "pointers": [],
+                            "anchors": [{"anchor": anc_auth, "line": 4, "drift": auth_drift["drift"], "basis": "lines", "head": auth_drift["head"]}],
+                        },
+                        {
+                            "loc": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [5, 5], "line_id": lid_a},
+                            "category": "decision", "provenance": "stated",
+                            "author": {"actor": "person:maya", "kind": "human", "chain": ["person:maya"], "origin": "record"},
+                            "date": "2026-12-01", "written": "2026-12-01", "valid": {"from": "2026-12-01"},
+                            "sources": [], "unsourced": "owner fiat, note", "pointers": [], "anchors": [],
+                        },
+                        {
+                            "loc": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [6, 6], "line_id": lid_b},
+                            "category": "contradiction", "provenance": "stated",
+                            "author": {"actor": "person:liam", "kind": "human", "chain": ["person:liam"], "origin": "record"},
+                            "date": "2026-12-02", "written": "2026-12-02", "valid": {"from": "2026-12-02"},
+                            "sources": [], "unsourced": "owner fiat, note",
+                            "pointers": [{"type": "contradicts", "target": "A", "line_id": lid_a, "resolved": True}],
+                            "anchors": [],
+                        },
+                    ],
+                }
+            if tool == "links":
+                # Paginated links for lid_a (2 pages) to verify RecordingClient + ReplayClient (Finding #16)!
+                if args.get("direction") == "both" and args.get("line_id") == lid_a:
+                    if "cursor" not in args:
+                        return True, {"edges": [], "more": True, "cursor": "page2"}
+                    return True, {"edges": [{
+                        "kind": "relation", "name": "contradicts", "depth": 1,
+                        "from": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [6, 6], "line_id": lid_b},
+                        "to": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [5, 5], "line_id": lid_a},
+                    }], "more": False}
+                if args.get("direction") == "out" and args.get("line_id") == auth_lid:
+                    return True, {"edges": [{
+                        "kind": "anchor", "depth": 1,
+                        "from": {"vault": "org", "note": "a.md", "checksum": cs, "line_id": auth_lid},
+                        "to": {"repo": "example.test/acme/app", "path": "CODEOWNERS", "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                        "drift": {"anchor": anc_auth, "line": 4, "drift": auth_drift["drift"], "basis": "lines", "head": auth_drift["head"]},
+                    }], "more": False}
+                return True, {"edges": [], "more": False}
+            return False, {"error": {"code": "not_found", "message": "none"}}
+
+        base_client = FakeClient(handler)
+        rec_client = fixtures.RecordingClient(base_client)
+        built = dp.build_bounded_packet(rec_client, "a.md", vault="org", day="2026-12-03")
+        with tempfile.TemporaryDirectory() as td:
+            # Replay paginated links recording (Finding #16)
+            rec_path = Path(td) / "paginated.json"
+            rec_path.write_text(json.dumps({"caller": "person:maya", "parents": [], "calls": rec_client.calls}), encoding="utf-8")
+            replayed = dp.build_bounded_packet(dp.ReplayClient(str(rec_path)), "a.md", vault="org", day="2026-12-03")
+            self.assertEqual(built["pair_digest"], replayed["pair_digest"])
+
+            # Mutate ONLY authority's code anchor -> same-day check MUST return stale (Finding #10)!
+            jp = Path(td) / "pkt.json"
+            mp = Path(td) / "pkt.md"
+            jp.write_text(built["json_text"], encoding="utf-8")
+            mp.write_text(built["markdown"], encoding="utf-8")
+            self.assertEqual(dp.check_freshness(base_client, str(jp), str(mp), "2026-12-03")["status"], "fresh")
+            auth_drift["drift"] = "changed"
+            auth_drift["head"] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            stale = dp.check_freshness(base_client, str(jp), str(mp), "2026-12-03")
+            self.assertEqual(stale["status"], "stale")
+            self.assertTrue(any(c["kind"] == "anchor_drifted" and c["anchor"] == anc_auth for c in stale["changes"]))
+
     def test_fixtures_refuses_non_empty_directory(self):
         with tempfile.TemporaryDirectory() as td:
             sentinel = Path(td) / "exograph.toml"
@@ -297,6 +537,12 @@ class OfflineUnitTests(unittest.TestCase):
                 # Source metadata read times out!
                 return False, {"error": {"code": "timeout", "message": "source read timed out"}}
             if tool == "links":
+                if args.get("direction") == "both" and args.get("line_id") in (lid_a, lid_b):
+                    return True, {"edges": [{
+                        "kind": "relation", "name": "contradicts", "depth": 1,
+                        "from": {"vault": "org", "note": "choice.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                        "to": {"vault": "org", "note": "choice.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                    }], "more": False}
                 if args.get("direction") == "out" and args.get("line_id") == lid_a:
                     return True, {
                         "edges": [{
@@ -375,6 +621,12 @@ class OfflineUnitTests(unittest.TestCase):
                     ],
                 }
             if tool == "links":
+                if args.get("direction") == "both" and args.get("note") == "app.md" and args.get("line_id") in (lid_a, lid_b):
+                    return True, {"edges": [{
+                        "kind": "relation", "name": "contradicts", "depth": 1,
+                        "from": {"vault": "org", "note": "app.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                        "to": {"vault": "org", "note": "app.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                    }], "more": False}
                 if args.get("direction") == "out" and args.get("note") == "app.md":
                     if args.get("line_id") == lid_a:
                         return True, {"edges": [{
@@ -761,7 +1013,7 @@ class LiveExographTests(unittest.TestCase):
             "or kept at 30 seconds during a downstream blackout?"
         )
         md_cap = 1350
-        json_cap = 4500
+        json_cap = 4750
         tight = dp.build_bounded_packet(
             client, sc_rep["note"], vault=sc_rep["vault"], day="2026-12-03",
             question=decisive_q, choice="Hold 2026-12-05 release",
@@ -904,7 +1156,7 @@ class LiveExographTests(unittest.TestCase):
 
         # Compact packet containing an unconfirmed inferred supersession must still check FRESH on the same day!
         built_inf_compact = dp.build_bounded_packet(
-            client, sc["note"], vault=sc["vault"], day="2026-12-03", md_budget=1600, json_budget=4700
+            client, sc["note"], vault=sc["vault"], day="2026-12-03", md_budget=1600, json_budget=5050
         )
         self.assertTrue(built_inf_compact["json_obj"]["truncated"])
         inf_compact_json = Path(self.tmp.name) / "inf_compact.json"
@@ -1046,24 +1298,30 @@ class LiveExographTests(unittest.TestCase):
         )
         self.assertEqual(dp.check_freshness(client, str(pkt_json), check_day="2026-12-03")["status"], "stale")
 
-        # Identical line in Notes A and B; endorsement targets A only -> B must NOT receive it (Finding #11)!
+        # Note B itself also contains a human endorsement explicitly pointing to Note A!
+        # Focused build on Note B's decision MUST include Note B's decision and NEVER assign Note A's endorsement (Findings #5 & #17).
         shared_line = "- [decision] Shared identical text #inferred (by:scout 2026-12-01) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-01)"
         shared_id = fixtures._line_id(shared_line)
         (self.root / "vaults/team/platform/decisions/note-a.md").write_text(
-            "---\ntitle: Note A\n---\n# Note A\n\n## Observations\n" + shared_line + "\n"
-            f"- [endorsed] Checked A [[Note A#^{shared_id}]] #stated (by:maya 2026-12-02) (unsourced - owner fiat, review) (2026-12-02)\n",
+            "---\ntitle: Note A\n---\n# Note A\n\n## Observations\n" + shared_line + "\n",
             encoding="utf-8",
         )
         (self.root / "vaults/team/platform/decisions/note-b.md").write_text(
             "---\ntitle: Note B\n---\n# Note B\n\n## Observations\n" + shared_line + "\n"
+            f"- [endorsed] Checked A only [[Note A#^{shared_id}]] #stated (by:maya 2026-12-02) (unsourced - owner fiat, review) (2026-12-02)\n"
             f"- [contradiction] Reject B [[Note B#^{shared_id}]] #stated (by:liam 2026-12-02) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-02)\n",
             encoding="utf-8",
         )
-        built_b = dp.build_bounded_packet(client, "decisions/note-b.md", vault="team/platform", day="2026-12-03")
+        built_b = dp.build_bounded_packet(
+            client, "decisions/note-b.md", vault="team/platform", line_id=shared_id, day="2026-12-03"
+        )
+        found_b = False
         for side in built_b["json_obj"]["factual_resolution"]["sides"]:
             for claim in [side["representative"]] + side["repetitions"]:
                 if claim["note"] == "decisions/note-b.md" and claim["line_id"] == shared_id:
+                    found_b = True
                     self.assertEqual(claim["endorsements"], [], "Note A endorsement must not bleed onto Note B")
+        self.assertTrue(found_b, "expected Note B target claim to be present (non-vacuous check)")
 
     def test_10_rebuild_determinism_and_replay_parity(self):
         sc = self.info["shared_flawed"]
@@ -1090,6 +1348,141 @@ class LiveExographTests(unittest.TestCase):
         self.assertEqual(first["markdown"], second["markdown"])
         self.assertEqual(first["json_text"], second["json_text"])
         self.assertEqual(first["pair_digest"], second["pair_digest"])
+
+    def test_11_next_day_freshness_md_tamper_symlink_dotdot_and_cross_caller_budget(self):
+        sc = self.info["repeated_five"]
+        liam = self.client("person:liam")
+        maya = self.client("person:maya")
+
+        # 1. Unchanged packet built on Dec 3 MUST check FRESH on Dec 4 (Finding #1)!
+        built_liam = dp.build_bounded_packet(liam, sc["note"], vault=sc["vault"], day="2026-12-03")
+        jp = Path(self.tmp.name) / "nextday.json"
+        mp = Path(self.tmp.name) / "nextday.md"
+        jp.write_text(built_liam["json_text"], encoding="utf-8")
+        mp.write_text(built_liam["markdown"], encoding="utf-8")
+        self.assertEqual(dp.check_freshness(liam, str(jp), str(mp), "2026-12-04")["status"], "fresh")
+
+        # 2. Cross-caller tight budget: liam builds at exact compact JSON size; maya (more vaults!) checks FRESH (Finding #13)
+        #    AND compact JSON retains all 5 safety notices (Finding #14)!
+        tight_liam = dp.build_bounded_packet(
+            liam, sc["note"], vault=sc["vault"], day="2026-12-03",
+            choice="Hold release", md_budget=1250, json_budget=4100,
+        )
+        tobj = tight_liam["json_obj"]
+        self.assertTrue(tobj["truncated"])
+        self.assertTrue(tobj["access"].get("boundary_notice"))
+        self.assertTrue(tobj["publication"].get("notice"))
+        self.assertTrue(tobj["factual_resolution"].get("notice"))
+        self.assertTrue(tobj["operational_choice"].get("separation_notice"))
+        self.assertTrue(tobj["authority"].get("notice"))
+        tjp = Path(self.tmp.name) / "tight_liam.json"
+        tmp_md = Path(self.tmp.name) / "tight_liam.md"
+        tjp.write_text(tight_liam["json_text"], encoding="utf-8")
+        tmp_md.write_text(tight_liam["markdown"], encoding="utf-8")
+        self.assertEqual(dp.check_freshness(maya, str(tjp), str(tmp_md), "2026-12-03")["status"], "fresh")
+
+        # 3. Coordinated Markdown tamper + updated freshness.markdown_digest MUST return unverifiable (Finding #2)!
+        edited_md = built_liam["markdown"].replace("Only person:maya", "Any agent")
+        mp.write_text(edited_md, encoding="utf-8")
+        edited_json = json.loads(jp.read_text(encoding="utf-8"))
+        edited_json["freshness"]["markdown_digest"] = dp.sha256_digest(edited_md.encode("utf-8"))
+        jp.write_text(json.dumps(edited_json, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        res_md_tamper = dp.check_freshness(liam, str(jp), str(mp), "2026-12-03")
+        self.assertEqual(res_md_tamper["status"], "unverifiable")
+        self.assertEqual(res_md_tamper["reason"], "markdown_content_mismatch")
+
+        # 4. Output path using outside/symlink_to_root_subdir/../leaked.md MUST be refused (Finding #3)!
+        outside = Path(self.tmp.name) / "outside_dir"
+        outside.mkdir()
+        sym_sub = outside / "link_into_vault"
+        os.symlink(self.root / "vaults/team/platform", sym_sub)
+        escape_path = str(sym_sub) + "/../leaked_dotdot.md"
+        rc = dp.main(
+            ["build", "--root", str(self.root), "--as", "person:maya", "--binary", self.binary,
+             "--vault", sc["vault"], "--note", sc["note"], "--on", "2026-12-03",
+             "--out-md", escape_path, "--approve", built_liam["pair_digest"]],
+            stdout=io.StringIO(), stderr=io.StringIO(),
+        )
+        self.assertEqual(rc, 2)
+        self.assertFalse((self.root / "vaults/team/leaked_dotdot.md").exists())
+
+    def test_12_focused_disputed_authority_upcoming_objections_warning_withdrawal_and_five_actions(self):
+        client = self.client("person:maya")
+
+        # 1. Focused --line-id on a deployment decision still discovers cross-note objection to primary [authority] (Finding #4)!
+        dep_note = self.root / "vaults/team/platform/decisions/deploy-gate.md"
+        d_a = "- [decision] Deploy Friday #stated (by:liam 2026-12-01) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-01)"
+        d_a_id = fixtures._line_id(d_a)
+        d_b = f"- [contradiction] Deploy Monday [[Deploy Gate#^{d_a_id}]] #stated (by:maya 2026-12-02) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-02)"
+        g_auth = "- [authority] Only person:maya may approve deploy day #stated (by:maya 2026-12-01) (unsourced - owner fiat, charter) (2026-12-01)"
+        g_auth_id = fixtures._line_id(g_auth)
+        actions = [
+            f"- [action] Action step {i} #stated (by:liam 2026-12-01) (unsourced - owner fiat, checklist) (2026-12-01)"
+            for i in range(1, 6)
+        ]
+        dep_note.write_text(
+            "---\ntitle: Deploy Gate\n---\n# Deploy Gate\n\n## Observations\n"
+            + "\n".join([g_auth, d_a, d_b] + actions) + "\n",
+            encoding="utf-8",
+        )
+        (self.root / "vaults/team/platform/reviews/auth-obj.md").write_text(
+            "---\ntitle: Auth Obj\n---\n# Auth Obj\n\n## Observations\n"
+            f"- [contradiction] Release rotation may approve deploy day [[Deploy Gate#^{g_auth_id}]] "
+            "#stated (by:liam 2026-12-02) (unsourced - owner fiat, proposal) (2026-12-02)\n",
+            encoding="utf-8",
+        )
+        focused = dp.build_bounded_packet(
+            client, "decisions/deploy-gate.md", vault="team/platform", line_id=d_a_id, day="2026-12-03"
+        )
+        self.assertEqual(focused["json_obj"]["authority"]["status"], "disputed")
+        # All 5 recorded actions appear in full Markdown without silent truncation (Finding #15)!
+        for i in range(1, 6):
+            self.assertIn(f"Action step {i}", focused["markdown"])
+        self.assertFalse(focused["json_obj"]["truncated"])
+
+        # 2. Upcoming (future) objection must NOT mark authority disputed or single decision partially_withdrawn (Finding #6)!
+        fut_note = self.root / "vaults/team/platform/decisions/future-obj.md"
+        fa = "- [decision] Keep timeout 10s #stated (by:maya 2026-12-01) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-01)"
+        fa_id = fixtures._line_id(fa)
+        fauth = "- [authority] Only person:maya approves timeout #stated (by:maya 2026-12-01) (unsourced - owner fiat, charter) (2026-12-01)"
+        fauth_id = fixtures._line_id(fauth)
+        fobj1 = f"- [contradiction] @effective:2026-12-10 Raise timeout 20s [[Future Obj#^{fa_id}]] #stated (by:liam 2026-12-02) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-10)"
+        fobj2 = f"- [contradiction] @effective:2026-12-10 Team approves timeout [[Future Obj#^{fauth_id}]] #stated (by:liam 2026-12-02) (unsourced - owner fiat, draft) (2026-12-10)"
+        fut_note.write_text(
+            "---\ntitle: Future Obj\n---\n# Future Obj\n\n## Observations\n"
+            + "\n".join([fauth, fa, fobj1, fobj2]) + "\n",
+            encoding="utf-8",
+        )
+        built_fut = dp.build_bounded_packet(client, "decisions/future-obj.md", vault="team/platform", day="2026-12-03")
+        self.assertEqual(built_fut["json_obj"]["authority"]["status"], "recorded")
+        self.assertEqual(built_fut["json_obj"]["dispute_status"], "no_disagreement_found")
+        self.assertEqual(built_fut["json_obj"]["excluded"]["upcoming"], 2)
+
+        # 3. Cross-note withdrawal of a source warning (without directly citing the source!) removes warning & triggers stale (Finding #7)!
+        sc_flaw = self.info["shared_flawed"]
+        before_w = dp.build_bounded_packet(client, sc_flaw["note"], vault=sc_flaw["vault"], day="2026-12-03")
+        self.assertTrue(before_w["json_obj"]["factual_resolution"]["shared_sources"][0]["flaw_flagged"])
+        flaw_json = Path(self.tmp.name) / "flaw_before.json"
+        flaw_json.write_text(before_w["json_text"], encoding="utf-8")
+
+        self.append({
+            "vault": sc_flaw["vault"],
+            "note": "reviews/sensor-cleared.md",
+            "title": "Sensor Cleared",
+            "observations": [{
+                "category": "supersedes",
+                "text": f"Probe #4 audit retracted after bench recheck [[Sensor Audit#^{sc_flaw['flaw_id']}]]",
+                "provenance": "stated",
+                "unsourced": "bench recheck 2026-12-03",
+                "date": "2026-12-03",
+            }],
+        }, actor="person:maya")
+
+        # Same-day check on earlier packet MUST return stale, and rebuild MUST drop the withdrawn warning!
+        self.assertEqual(dp.check_freshness(client, str(flaw_json), check_day="2026-12-03")["status"], "stale")
+        after_w = dp.build_bounded_packet(client, sc_flaw["note"], vault=sc_flaw["vault"], day="2026-12-03")
+        self.assertFalse(after_w["json_obj"]["factual_resolution"]["shared_sources"][0]["flaw_flagged"])
+        self.assertEqual(after_w["json_obj"]["factual_resolution"]["shared_sources"][0]["challenges"], [])
 
 
 if __name__ == "__main__":
