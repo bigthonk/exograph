@@ -8,6 +8,7 @@ fetches nothing and starts no server. Python 3.9 or later, standard library only
 
 import argparse
 import concurrent.futures
+import glob
 import hashlib
 import json
 import os
@@ -180,6 +181,7 @@ def read_vault(root, vault, under):
                 "unopened": sum(not s["resolved"] for s in said["sources"]),
                 **{name: [] for name in POINTERS.values()},
                 "hidden": {name: 0 for name in POINTERS.values()},
+                "lost": sum(not p["resolved"] for p in said["pointers"]),
             }
             for pointer in said["pointers"]:
                 if not pointer["resolved"]:
@@ -224,12 +226,12 @@ def read_vault(root, vault, under):
     return kept
 
 
-def out_folder(out, root, vaults):
+def out_folder(out, root):
     """The folder to write to, held open, once it is known to be outside the root. Folders are
     told apart by the file system, since names can differ in case or lead through links."""
-    parts = ["", "vaults", *(os.path.join("vaults", vault) for vault in vaults)]
-    inside = {identity(os.path.join(root, part)) for part in parts
-              if os.path.isdir(os.path.join(root, part))}
+    parts = ("", "*", "vaults/*", "vaults/*/*")  # each may be a link to a folder elsewhere
+    inside = {identity(path) for part in parts
+              for path in glob.glob(os.path.join(glob.escape(root), part)) if os.path.isdir(path)}
     above = os.path.realpath(os.path.dirname(os.path.abspath(out)))
     try:
         folder = os.open(above, os.O_RDONLY | os.O_DIRECTORY)
@@ -294,7 +296,7 @@ def main(argv=None):
         for part in under:
             if part.startswith("/") or part.split("/")[0] in ("", ".", ".."):
                 raise Stop("--under takes a folder or note of the vault, such as projects")
-        folder = out_folder(args.out, args.root, vaults)
+        folder = out_folder(args.out, args.root)
         root = Root(args.binary, args.root, who)
         snapshot = take(root, args.name, vaults, under)
         # Every call is a process of its own. A second reading shows an edit made meanwhile,

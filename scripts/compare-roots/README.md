@@ -131,7 +131,7 @@ Two lines are **one record** when their bytes are equal and either
   every line has another write. It is taken at its word otherwise: a line typed to the byte in
   both notes, same author and day included, counts as one once a rename has cost it its id.
 
-Equal lines of other writes get a row of their own. Paths, line numbers, author ids and the 12-digit line ids are never enough. Lines are
+Equal lines that are not part of such a record are in rows of their own. Paths, line numbers, author ids and the 12-digit line ids are never enough. Lines are
 compared by their whole SHA-256.
 
 The rest follows from that:
@@ -162,6 +162,8 @@ to it. The report keeps these apart:
   With skipped files, `shared` holds for what was read.
 - **Later lines that are not shown** are outside `--under`, or name the line by its id and do
   not resolve. The line they are about is `unresolved`, unless another difference is certain.
+- **A line that points at nothing**, such as a correction of a line that was edited by hand
+  since, is `unresolved`, also when it points at nothing in both roots.
 - **A citation that does not open** makes its line `unresolved`, also when it opens to neither
   reader: the record is the same, and its evidence is not known to be.
 
@@ -181,10 +183,11 @@ are equal.
   locations, write ids and digests of everything it kept. A digest lets its holder test a
   guess at a line. Give it only to someone who may read those notes, and use `--under` to
   keep it small. It is written for its owner only (0600), never over another file.
-- **A report shows both readers' locations.** Show it only to people who may see both. What
-  only one side has is counted, and named only with `--one-sided`. The exception is a later
-  line about a record that both hold: it is always cited, because it is the difference. The
-  text form has no checksums. `--json` gives those of the notes and documents it names, since
+- **A report shows both readers' locations.** Show it only to people who may see both. It
+  cites every line, note and document that it gives a class, and every later line that makes
+  a difference. So a note can be named for one line in it that looks like one of the other
+  side. What has no counterpart is only counted, unless you ask with `--one-sided`. The text
+  form has no checksums. `--json` gives those of the notes and documents it names, since
   they are part of a citation. Neither has write ids or the digests of lines.
 - **Neither is signed.** A snapshot is as good as the person who made it.
 - `--as` proves nothing on a local root: whoever runs it can read the files anyway. Hosted
@@ -192,7 +195,8 @@ are equal.
 
 `snapshot.py` only runs `exograph call` with `status`, `search`, `read` and `links`. That
 starts no server, fetches no repository and leaves the root as it was, its index and
-modification times included. The root must use config schema 2, the only one the binary reads.
+modification times included. The root must use config schema 2:
+[schema 1 was withdrawn](../../docs/decisions/2026-12-11-schema-1-withdrawn.md).
 
 Let nobody write to the root meanwhile. Every call is a process of its own, so a snapshot of a
 root that changes can mix two states. `snapshot.py` reads everything twice and writes nothing

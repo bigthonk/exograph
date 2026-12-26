@@ -7,6 +7,7 @@ Python 3.9 or later, standard library only.
 """
 
 import argparse
+import collections
 import json
 import re
 import sys
@@ -29,6 +30,8 @@ WHY = {
     "maybe_missing_left": "the left snapshot may not show every later line about it",
     "maybe_missing_right": "the right snapshot may not show every later line about it",
     "alike_later": "a later line is the same on both sides, and may not be one record",
+    "lost_left": "in the left root it points at a line that is not there",
+    "lost_right": "in the right root it points at a line that is not there",
     "not_open_left": "a citation does not open to the left reader",
     "not_open_right": "a citation does not open to the right reader",
     "same_bytes": "the same bytes",
@@ -87,7 +90,7 @@ LINE = fields(
     provenance=or_null(text), effective=each(text), said=or_null(text),
     write=or_null(like(WRITE)), code=each(text), unopened=count,
     documents=each(fields(vault=like(VAULT), note=text, checksum=like(DIGEST))),
-    replaced_by=BY, disputed_by=BY, endorsed_by=BY,
+    replaced_by=BY, disputed_by=BY, endorsed_by=BY, lost=count,
     hidden=fields(replaced_by=count, disputed_by=count, endorsed_by=count))
 NOTE = fields(note=text, checksum=like(DIGEST), lines=once(LINE, lambda v: v["line"]))
 IS_SNAPSHOT = fields(
@@ -236,9 +239,11 @@ class Pair:
             only = [[], []]
             for side in (0, 1):
                 for x in later[side]:
-                    alike = [y for y in later[1 - side] if y["digest"] == x["digest"]]
-                    if x["record"] is not None and any(y["record"] == x["record"] for y in alike):
+                    alike = [y for y in later[1 - side]
+                             if y["digest"] == x["digest"] and y["record"] == x["record"]]
+                    if x["record"] is not None and alike:
                         continue
+                    # Neither is part of a record that both sides hold.
                     if any(no_write([x], [y]) for y in alike):
                         doubts.append("alike_later")
                     else:
@@ -257,7 +262,11 @@ class Pair:
         if evidence["verdict"] in ("partly", "different"):
             differs.append({"what": "documents"})
             certain = True
-        doubts += ["not_open_" + side for side in SIDES if evidence["unopened_" + side]]
+        for side, lines in zip(SIDES, (left, right)):
+            if any(line["lost"] for line in lines):
+                doubts.append("lost_" + side)
+            if evidence["unopened_" + side]:
+                doubts.append("not_open_" + side)
         verdict = "divergent" if certain else "unresolved" if doubts else "shared"
         return self.row(verdict, [why, *dict.fromkeys(doubts)], left, right, differs)
 
@@ -267,19 +276,52 @@ class Pair:
         sets = [set().union(*kind) for kind in kinds]
         unopened = [sum(x["unopened"] for x in lines) for lines in (left, right)]
         both = sets[0] & sets[1]
+        # The same bytes behind other paths can be a renamed document. One path with other bytes
+        # is not, even when the documents only changed places.
+        paths = [{(d["note"], d["checksum"]) for x in lines for d in x["documents"]}
+                 for lines in (left, right)]
+        moved = any(a[0] == b[0] and a[1] != b[1] for a in paths[0] for b in paths[1])
         if any(unopened):
             verdict = "unknown"
         elif not any(sets):
             verdict = "none"
         elif any(len(kind) > 1 for kind in kinds):
             verdict = "mixed"
-        elif sets[0] == sets[1]:
+        elif sets[0] == sets[1] and not moved:
             verdict = "same"
         else:
             verdict = "partly" if both else "different"
         return {"verdict": verdict, "both": len(both),
                 "left_only": len(sets[0] - both), "right_only": len(sets[1] - both),
                 "unopened_left": unopened[0], "unopened_right": unopened[1]}
+
+    def other_rows(self, left, right):
+        """Rows for alike lines that are no record of both sides. No row mixes lines that are
+        known to be apart with lines of which that cannot be told."""
+        rows = []
+
+        def add(verdict, why, ours, theirs):
+            if ours and theirs:
+                both, differs = ours + theirs, []
+                if len({x["provenance"] for x in both}) > 1:
+                    differs.append({"what": "provenance"})
+                if len({(*x["effective"], x["said"]) for x in both}) > 1:
+                    differs.append({"what": "dates"})
+                rows.append(self.row(verdict, why, ours, theirs, differs))
+
+        writes = one_write(left, right)
+        for write in sorted(writes):
+            add("unresolved", ["one_write_two_lines"], [x for x in left if x["write"] == write],
+                [x for x in right if x["write"] == write])
+        known = [[x for x in lines if x["write"]] for lines in (left, right)]
+        new = [[x for x in lines if x["write"] not in writes] for lines in known]
+        if any(new):
+            add("lookalike", ["separate_writes"], new[0] or known[0], new[1] or known[1])
+        unknown = [[x for x in lines if not x["write"]] for lines in (left, right)]
+        for ours, theirs in ((unknown[0], unknown[1]), (unknown[0], known[1]),
+                             (known[0], unknown[1])):
+            add("unresolved", no_write(ours, theirs), ours, theirs)
+        return rows
 
     def row(self, verdict, why, left, right, differs):
         return {"class": verdict, "why": why, "category": left[0]["category"],
@@ -294,29 +336,14 @@ class Pair:
             sides = [digests[0][digest], digests[1][digest]]
             rest = [[x for x in lines if x["record"] is None] for lines in sides]
             if any(rest):
-                left, right = rest[0] or sides[0], rest[1] or sides[1]
-                why = no_write(left, right)
-                rows.append(self.row("unresolved" if why else "lookalike",
-                                     why or ["separate_writes"], left, right, []))
+                rows += self.other_rows(rest[0] or sides[0], rest[1] or sides[1])
         for key in words[0].keys() & words[1].keys():
             sides = [words[0][key], words[1][key]]
             new = [[x for x in sides[side] if x["digest"] not in digests[1 - side]]
                    for side in (0, 1)]
             if not any(new):
                 continue
-            left, right = new[0] or sides[0], new[1] or sides[1]
-            differs = []
-            if len({x["provenance"] for x in left + right}) > 1:
-                differs.append({"what": "provenance"})
-            if len({(*x["effective"], x["said"]) for x in left + right}) > 1:
-                differs.append({"what": "dates"})
-            if one_write(left, right):
-                verdict, why = "unresolved", ["one_write_two_lines"]
-            elif no_write(left, right):
-                verdict, why = "unresolved", no_write(left, right)
-            else:
-                verdict, why = "lookalike", ["separate_writes"]
-            rows.append(self.row(verdict, why, left, right, differs))
+            rows += self.other_rows(new[0] or sides[0], new[1] or sides[1])
         for side in (0, 1):
             alone.append([x for x in self.lines[side]
                           if x["digest"] not in digests[1 - side]
@@ -341,8 +368,9 @@ class Pair:
         rows = []
         for names in found:
             a, b = notes[0][names[0]], notes[1][names[1]]
-            left, right = digests[0][names[0]], digests[1][names[1]]
-            both, same = left & right, a["checksum"] == b["checksum"]
+            same = a["checksum"] == b["checksum"]
+            left, right = (collections.Counter(x["digest"] for x in n["lines"]) for n in (a, b))
+            both = sum((left & right).values())
             linked = {(x["digest"], x["write"]) for x in a["lines"] if x["write"]} & {
                 (x["digest"], x["write"]) for x in b["lines"]}
             apart = a["lines"] and b["lines"] and not (
@@ -366,8 +394,8 @@ class Pair:
                 "same_path": names[0] == names[1],
                 "left": {"vault": self.names[0], "note": a["note"], "checksum": a["checksum"]},
                 "right": {"vault": self.names[1], "note": b["note"], "checksum": b["checksum"]},
-                "lines": {"both": len(both), "left_only": len(left - both),
-                          "right_only": len(right - both)}})
+                "lines": {"both": both, "left_only": len(a["lines"]) - both,
+                          "right_only": len(b["lines"]) - both}})
         paired = [{names[side] for names in found} for side in (0, 1)]
         return rows, [[n for name, n in notes[side].items() if name not in paired[side]]
                       for side in (0, 1)]
@@ -434,6 +462,7 @@ def compare(left, right, mapping, one_sided=False):
             for side in (0, 1):
                 for what, number in (
                         ("citations_not_open", sum(x["unopened"] for x in pair.lines[side])),
+                        ("pointers_lost", sum(x["lost"] for x in pair.lines[side])),
                         ("later_lines_not_shown",
                          sum(sum(x["hidden"].values()) for x in pair.lines[side]))):
                     if number:
@@ -468,6 +497,7 @@ def compare(left, right, mapping, one_sided=False):
 GAPS = {
     "skipped_files": "the server skipped %(count)d files somewhere in this reader's vaults",
     "citations_not_open": "%(count)d citations in %(vault)s do not open to this reader",
+    "pointers_lost": "%(count)d pointers in %(vault)s name a line that is not there",
     "later_lines_not_shown": "%(count)d later lines about lines of %(vault)s are not shown: they "
                              "are outside --under, or do not resolve",
     "vaults_not_mapped": "%(count)d vaults of the snapshot are not in the map",

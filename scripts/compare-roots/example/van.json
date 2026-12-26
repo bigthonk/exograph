@@ -32,6 +32,7 @@
         "replaced_by": 0
        },
        "line": 8,
+       "lost": 0,
        "provenance": "stated",
        "replaced_by": [
         {
@@ -64,6 +65,7 @@
         "replaced_by": 0
        },
        "line": 9,
+       "lost": 0,
        "provenance": "stated",
        "replaced_by": [],
        "said": "2026-10-05",
@@ -91,6 +93,7 @@
         "replaced_by": 0
        },
        "line": 10,
+       "lost": 0,
        "provenance": "stated",
        "replaced_by": [],
        "said": "2026-11-04",
@@ -118,6 +121,7 @@
         "replaced_by": 0
        },
        "line": 11,
+       "lost": 0,
        "provenance": "stated",
        "replaced_by": [],
        "said": "2026-11-04",
@@ -145,6 +149,7 @@
         "replaced_by": 0
        },
        "line": 8,
+       "lost": 0,
        "provenance": "stated",
        "replaced_by": [],
        "said": "2026-11-05",
@@ -178,6 +183,7 @@
         "replaced_by": 0
        },
        "line": 8,
+       "lost": 0,
        "provenance": "stated",
        "replaced_by": [],
        "said": "2026-10-06",

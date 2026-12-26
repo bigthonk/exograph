@@ -49,7 +49,7 @@ def line(number, text, write=None, tail="", **more):
             "category": "decision", "provenance": "stated", "effective": [], "said": "2026-11-01",
             "write": write, "documents": [], "code": [], "unopened": 0,
             "replaced_by": [], "disputed_by": [], "endorsed_by": [],
-            "hidden": {"replaced_by": 0, "disputed_by": 0, "endorsed_by": 0}, **more}
+            "hidden": {"replaced_by": 0, "disputed_by": 0, "endorsed_by": 0}, "lost": 0, **more}
 
 
 def note(path, *lines, checksum=None):
@@ -315,6 +315,42 @@ class Rules(unittest.TestCase):
         self.assertEqual(classes(report["vaults"][0]["notes"]),
                          [("unresolved", ["one_write_two_lines"])])
 
+    def test_a_correction_with_a_counterpart_does_not_hide_another(self):
+        first, one, two = ("%s.1" % (c * 12) for c in "abc")
+        held = [{"note": "review.md", "line": 8}]
+        left = snap("a", note("p.md", line(8, "x", first, replaced_by=[
+            {"note": "more.md", "line": 8}, *held])),
+            note("review.md", line(8, "new", one)), note("more.md", line(8, "new", two)))
+        right = snap("b", note("p.md", line(8, "x", first, replaced_by=[
+            {"note": "moved.md", "line": 8}])), note("moved.md", line(8, "new")))
+        report = run(left, right, mapping(("review.md", "moved.md")))
+        row, = [r for r in report["vaults"][0]["lines"] if r["left"][0]["note"] == "p.md"]
+        self.assertEqual((row["class"], row["why"]), ("divergent", ["one_write"]))
+        self.assertEqual([p["note"] for p in row["differs"][0]["left"]], ["more.md"])
+
+    def test_a_pointer_to_a_line_that_is_gone(self):
+        for ours, theirs, why in ((0, 1, ["lost_right"]), (1, 0, ["lost_left"]),
+                                  (1, 1, ["lost_left", "lost_right"])):
+            row = self.one(snap("a", note("p.md", line(8, "x", "a" * 12 + ".1", lost=ours))),
+                           snap("b", note("p.md", line(8, "x", "a" * 12 + ".1", lost=theirs))))
+            self.assertEqual((row["class"], row["why"]), ("unresolved", ["one_write", *why]))
+            self.assertEqual([g["what"] for g in self.report["gaps"]], ["pointers_lost"] * len(why))
+
+    def test_known_and_unknown_lines_are_not_in_one_row(self):
+        one, two = "a" * 12 + ".1", "b" * 12 + ".1"
+        for tail in ("", "other"):
+            rows = run(snap("a", note("p.md", line(8, "x", one)), note("q.md", line(8, "x"))),
+                       snap("b", note("r.md", line(8, "x", two, tail))))["vaults"][0]["lines"]
+            self.assertEqual([(r["class"], r["left"][0]["note"], len(r["left"])) for r in rows],
+                             [("lookalike", "p.md", 1), ("unresolved", "q.md", 1)])
+
+    def test_every_copy_of_a_line_counts(self):
+        one = "a" * 12 + ".1"
+        report = run(snap("a", note("p.md", line(7, "x"), line(8, "x", one), line(9, "x"))),
+                     snap("b", note("p.md", line(8, "x", one), line(9, "x"))))
+        self.assertEqual(report["vaults"][0]["notes"][0]["lines"],
+                         {"both": 2, "left_only": 1, "right_only": 0})
+
     def lineage(self, kind, left, right):
         """Each side: the later lines it shows, how many it hides, and its skipped files."""
         def side(name, says, hidden=0, skipped=0):
@@ -394,6 +430,14 @@ class Rules(unittest.TestCase):
 
         documents = run(cites("a", ("k", "1")), cites("b", ("k", "2")))["vaults"][0]["documents"]
         self.assertEqual(classes(documents), [("unresolved", ["same_path_only"])])
+
+    def test_documents_that_changed_places(self):
+        def cites(name, first, second):
+            return snap(name, note("p.md", line(8, "x", "a" * 12 + ".1", documents=[
+                {"vault": VAULT, "note": "sources/k.md", "checksum": sha(first)},
+                {"vault": VAULT, "note": "sources/m.md", "checksum": sha(second)}])))
+        row = self.one(cites("a", "1", "2"), cites("b", "2", "1"))
+        self.assertEqual((row["class"], row["evidence"]["verdict"]), ("divergent", "partly"))
 
     def test_records_of_one_side_are_not_added_up(self):
         def cites(number, write, *documents, **more):
@@ -500,8 +544,48 @@ class Histories(unittest.TestCase):
             for x in lines:
                 later = [y for y in lines if y["about"] == x["digest"]]
                 x["replaced_by"] = [{"note": path, "line": y["line"]} for y in later]
-                x["later"] = {y["truth"] for y in later}
+                x["lost"] = int(x["about"] is not None
+                                and all(y["digest"] != x["about"] for y in lines))
         return notes, renamed
+
+    def expected(self, lines, truth, paths):
+        """The class of each pair of places that holds one record, worked out from where every
+        line came from. `paths` are the notes that the map pairs."""
+        def alike(a, b):
+            return lines[0][a]["digest"] == lines[1][b]["digest"]
+
+        def alone(side, place):
+            return sum(p[0] == place[0] and x["digest"] == lines[side][place]["digest"]
+                       for p, x in lines[side].items()) == 1
+
+        one = set()
+        for a, b in itertools.product(*lines):
+            if alike(a, b) and truth[0][a] == truth[1][b]:
+                known = lines[0][a]["write"] and lines[1][b]["write"]
+                if known or ((a[0], b[0]) in paths and alone(0, a) and alone(1, b)):
+                    one.add((a, b))
+        # Each correction was made in the note of the line it is about.
+        mates = [{pair[side] for pair in one} for side in (0, 1)]
+        classes = {}
+        for a, b in one:
+            later = [[(by["note"], by["line"]) for by in lines[side][place]["replaced_by"]]
+                     for side, place in ((0, a), (1, b))]
+            certain = unsure = False
+            for side in (0, 1):
+                for x in later[side]:
+                    others = [(x, y) if side == 0 else (y, x) for y in later[1 - side]]
+                    if any(pair in one for pair in others):
+                        continue
+                    if x not in mates[side] and any(
+                            alike(*pair) and pair[1 - side] not in mates[1 - side]
+                            and None in (lines[0][pair[0]]["write"], lines[1][pair[1]]["write"])
+                            for pair in others):
+                        unsure = True
+                    else:
+                        certain = True
+            unsure = unsure or lines[0][a]["lost"] or lines[1][b]["lost"]
+            classes[a, b] = "divergent" if certain else "unresolved" if unsure else "shared"
+        return classes
 
     def check(self, seeds, mapped):
         seen = {c: 0 for c in compare.CLASSES}
@@ -515,10 +599,10 @@ class Histories(unittest.TestCase):
             for name in "ab":
                 notes, renamed = self.side(rng, name, base, retype=not mapped)
                 names.append(renamed)
-                truth.append({(path, x["line"]): (x["truth"], frozenset(x["later"]))
+                truth.append({(path, x["line"]): x["truth"]
                               for path, lines in notes.items() for x in lines})
                 sides.append(snap(name, *(note(path, *(
-                    {k: v for k, v in x.items() if k not in ("truth", "later", "about")}
+                    {k: v for k, v in x.items() if k not in ("truth", "about")}
                     for x in lines)) for path, lines in notes.items())))
             pairs = mapping(*((names[0][n], names[1][n]) for n in base) if mapped else ())
             report = run(*sides, pairs)
@@ -528,26 +612,29 @@ class Histories(unittest.TestCase):
                              unordered(run(sides[1], sides[0], back)), seed)
             by_place = [{(n["note"], x["line"]): x for n in s["vaults"][0]["notes"]
                          for x in n["lines"]} for s in sides]
-            listed = [set(), set()]
+            paths = set(zip(names[0].values(), names[1].values())) if mapped else set()
+            expect = self.expected(by_place, truth, paths)
+            listed, rows = [set(), set()], {}
             for row in report["vaults"][0]["lines"]:
                 seen[row["class"]] += 1
                 places = [{(p["note"], p["lines"][0]) for p in row[s]} for s in compare.SIDES]
-                origins = [{truth[i][p][0] for p in places[i]} for i in (0, 1)]
-                later = [{truth[i][p][1] for p in places[i]} for i in (0, 1)]
-                lines = [[by_place[i][p] for p in places[i]] for i in (0, 1)]
                 for i in (0, 1):
                     listed[i] |= places[i]
-                if row["class"] in ("shared", "divergent"):
-                    # One origin on both sides and no other, and the class says whether the
-                    # same was said of it since.
-                    self.assertEqual(origins[0], origins[1], (seed, row))
-                    self.assertEqual(len(origins[0]), 1, (seed, row))
-                    self.assertEqual(row["class"] == "shared", later[0] == later[1], (seed, row))
-                if row["class"] == "lookalike":
-                    self.assertFalse(origins[0] & origins[1], (seed, row))
-                if row["class"] == "unresolved":
-                    self.assertTrue(any(x["write"] is None for x in lines[0] + lines[1])
-                                    or row["why"] == ["one_write_two_lines"], (seed, row))
+                for pair in itertools.product(*places):
+                    rows.setdefault(pair, []).append(row["class"])
+            for pair in itertools.product(*by_place):
+                one, two = by_place[0][pair[0]], by_place[1][pair[1]]
+                if one["words"] != two["words"]:
+                    self.assertNotIn(pair, rows, seed)
+                elif pair in expect:
+                    self.assertEqual(rows[pair], [expect[pair]], (seed, pair))
+                elif pair in rows:
+                    # Not one record that both hold: apart when both writes are known.
+                    apart = one["write"] and two["write"] and one["write"] != two["write"]
+                    self.assertEqual(rows[pair], ["lookalike" if apart else "unresolved"],
+                                     (seed, pair))
+                    if apart:
+                        self.assertNotEqual(truth[0][pair[0]], truth[1][pair[1]], (seed, pair))
             # Every line is in a row, or alone in its words.
             words = [{x["words"] for x in p.values()} for p in by_place]
             for i in (0, 1):
@@ -815,6 +902,23 @@ class Live(unittest.TestCase):
         self.assertEqual((first["replaced_by"], first[held]["replaced_by"]), ([], 1))
         self.assertEqual(second[held]["replaced_by"], 0)
 
+    def test_a_correction_whose_line_was_edited_in_one_root(self):
+        one = self.root()
+        ids = self.append(one, "stock.md", ("decision", "Count on Mondays"), title="Stock")
+        self.append(one, "review.md", ("supersedes", "Count daily [[Stock#^%s]]" % ids[0]),
+                    title="Review")
+        two = os.path.join(self.folder, "two")
+        shutil.copytree(one, two)
+        stock = os.path.join(two, "vaults", VAULT, "stock.md")
+        with open(stock, encoding="utf-8") as file:
+            text = file.read()
+        example_roots.put(stock, text.replace("Mondays", "Tuesdays"))
+        report = run(self.snapshot(one, "a"), self.snapshot(two, "b"))
+        self.assertEqual([(r["left"][0]["note"], r["class"], r["why"])
+                          for r in report["vaults"][0]["lines"]],
+                         [("review.md", "unresolved", ["one_write", "lost_right"])])
+        self.assertFalse(report["complete"])
+
     def test_under_says_nothing_of_the_notes_it_leaves_out(self):
         root = self.root()
         gate = "- [rule] Close the gate #stated (2026) src:[[Kickoff]]"
@@ -899,9 +1003,15 @@ class Live(unittest.TestCase):
             self.assertEqual(snapshot.main([
                 *base[:3], moved, *base[4:], os.path.join(office, "vaults", VAULT, "x.json")]), 2)
         os.symlink(office, os.path.join(self.folder, "Office"))
+        # A vault nobody asked for, which is a link to a folder elsewhere.
+        linked = os.path.join(self.folder, "linked")
+        os.mkdir(linked)
+        os.symlink(linked, os.path.join(office, "vaults", "team", "linked"))
+        before = fingerprint(office)
         for out, says in ((os.path.join(office, "x.json"), "inside the root"),
                           (os.path.join(self.folder, "Office", "vaults", "x.json"),
                            "inside the root"),
+                          (os.path.join(linked, "x.json"), "inside the root"),
                           (os.path.join(self.folder, "none", "x.json"), "No such file"),
                           (there, "File exists")):
             wrong = io.StringIO()
