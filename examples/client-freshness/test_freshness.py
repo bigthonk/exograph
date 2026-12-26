@@ -9,7 +9,7 @@ import threading
 import time
 import unittest
 
-from freshness import check
+from freshness import check, check_answer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval/freshness"))
 from freshness_test import corrected  # noqa: E402
@@ -277,6 +277,709 @@ class Freshness(unittest.TestCase):
         self.assertEqual(calls, ["read", "search", "links"])
         self.assertEqual(result["status"], "unknown")
         self.assertEqual(result["reason"], "deadline")
+
+
+class SyntheticVault:
+    """In-memory multi-note fixture answering read, search and links."""
+
+    def __init__(self, vault="org"):
+        self.vault = vault
+        self.vaults = [vault]
+        self.notes = {}
+        self.source_checksum = checksum(SOURCE.encode())
+
+    def add_note(self, path, title, lines):
+        raw = [f"---\ntitle: {title}\ntype: project\n---\n"]
+        meta = []
+        for idx, item in enumerate(lines, 1):
+            line_num = idx + 4
+            body = f"[{item['category']}] {item['text']} #stated (by:ana 2026-12-01)"
+            if item.get("sources"):
+                body += "".join(f" src:[[{s}]]" for s in item["sources"])
+            body += " (2026-12-01)"
+            raw.append(f"- {body}\n")
+            meta.append(dict(
+                line=line_num,
+                line_id=sha256(body.encode()).hexdigest()[:12],
+                category=item["category"],
+                quote=f"- {body}",
+                sources=item.get("sources", []),
+                supersedes=item.get("supersedes", []),
+                other_rels=item.get("other_rels", []),
+            ))
+        text = "".join(raw)
+        digest = checksum(text.encode())
+        self.notes[path] = dict(title=title, text=text, checksum=digest, lines=meta)
+        return self.notes[path]
+
+    def line_loc(self, path, line_index=0):
+        note = self.notes[path]
+        m = note["lines"][line_index]
+        return dict(vault=self.vault, note=path, checksum=note["checksum"],
+                    lines=[m["line"], m["line"]], line_id=m["line_id"])
+
+    def _incoming_for(self, target_path, line_id=None):
+        edges = []
+        target_note = self.notes[target_path]
+        target_by_id = {m["line_id"]: m for m in target_note["lines"]}
+        for from_path in sorted(self.notes):
+            from_note = self.notes[from_path]
+            for m in from_note["lines"]:
+                from_loc = dict(vault=self.vault, note=from_path, checksum=from_note["checksum"],
+                                lines=[m["line"], m["line"]], line_id=m["line_id"])
+                for to_path, to_lid in m["supersedes"]:
+                    if to_path != target_path:
+                        continue
+                    if line_id is not None and to_lid != line_id:
+                        continue
+                    tm = target_by_id.get(to_lid)
+                    if not tm:
+                        continue
+                    to_loc = dict(vault=self.vault, note=target_path,
+                                  checksum=target_note["checksum"],
+                                  lines=[tm["line"], tm["line"]], line_id=tm["line_id"])
+                    edges.append(dict(kind="relation", name="supersedes",
+                                      **{"from": from_loc, "to": to_loc}))
+                for rel_name, to_path, to_lid in m["other_rels"]:
+                    if to_path != target_path:
+                        continue
+                    if line_id is not None and to_lid != line_id:
+                        continue
+                    tm = target_by_id.get(to_lid)
+                    to_loc = dict(vault=self.vault, note=target_path,
+                                  checksum=target_note["checksum"])
+                    if tm:
+                        to_loc.update(lines=[tm["line"], tm["line"]], line_id=tm["line_id"])
+                    edges.append(dict(kind="relation", name=rel_name,
+                                      **{"from": from_loc, "to": to_loc}))
+        return edges
+
+    def call(self, tool, args):
+        vault = args.get("vault")
+        if tool == "read":
+            path = args["note"]
+            if vault != self.vault or path not in self.notes:
+                return False, {"error": {"code": "not_found", "message": "missing"}}
+            note = self.notes[path]
+            in_edges = self._incoming_for(path)
+            sup_by_id = {}
+            for edge in in_edges:
+                if edge["name"] == "supersedes":
+                    sup_by_id.setdefault(edge["to"]["line_id"], []).append(edge["from"])
+            lines = []
+            superseded = []
+            for m in note["lines"]:
+                loc = dict(vault=self.vault, note=path, checksum=note["checksum"],
+                           lines=[m["line"], m["line"]], line_id=m["line_id"])
+                entry = dict(
+                    loc=loc,
+                    category=m["category"],
+                    sources=[dict(target=s, resolved=True) for s in m["sources"]],
+                    pointers=[
+                        dict(type="supersedes", target=self.notes[tp]["title"],
+                             line_id=tl, resolved=True)
+                        for tp, tl in m["supersedes"]
+                    ],
+                )
+                by = sup_by_id.get(m["line_id"], [])
+                if by:
+                    entry["superseded_by"] = by
+                    superseded.append(dict(line=m["line"], by=by))
+                lines.append(entry)
+            body = dict(
+                loc=dict(vault=self.vault, note=path, checksum=note["checksum"]),
+                text=note["text"],
+                truncated=False,
+                lines=lines,
+                vaults=list(self.vaults),
+            )
+            if superseded:
+                body["superseded"] = superseded
+            return True, json.loads(json.dumps(body))
+
+        if tool == "links":
+            path = args["note"]
+            if vault != self.vault or path not in self.notes:
+                return False, {"error": {"code": "not_found", "message": "missing"}}
+            line_id = args.get("line_id")
+            if line_id is not None:
+                if not any(m["line_id"] == line_id for m in self.notes[path]["lines"]):
+                    return False, {"error": {"code": "not_found", "message": "missing line"}}
+            direction = args.get("direction", "both")
+            edges = []
+            if direction in ("in", "both"):
+                edges.extend(self._incoming_for(path, line_id=line_id))
+            if direction in ("out", "both"):
+                note = self.notes[path]
+                for m in note["lines"]:
+                    if line_id is not None and m["line_id"] != line_id:
+                        continue
+                    from_loc = dict(vault=self.vault, note=path, checksum=note["checksum"],
+                                    lines=[m["line"], m["line"]], line_id=m["line_id"])
+                    for _ in m["sources"]:
+                        edges.append(dict(
+                            kind="relation", name="src",
+                            **{"from": from_loc,
+                               "to": dict(vault=self.vault, note=SOURCE_PATH,
+                                          checksum=self.source_checksum)},
+                        ))
+                    for to_path, to_lid in m["supersedes"]:
+                        to_note = self.notes[to_path]
+                        tm = next(x for x in to_note["lines"] if x["line_id"] == to_lid)
+                        to_loc = dict(vault=self.vault, note=to_path, checksum=to_note["checksum"],
+                                      lines=[tm["line"], tm["line"]], line_id=tm["line_id"])
+                        edges.append(dict(kind="relation", name="supersedes",
+                                          **{"from": from_loc, "to": to_loc}))
+            return True, json.loads(json.dumps(
+                dict(edges=edges, more=False, vaults=list(self.vaults))
+            ))
+
+        if tool == "search":
+            path = args.get("path")
+            if self.vault not in args.get("vault", []) or path not in self.notes:
+                return True, dict(hits=[], more=False, vaults=list(self.vaults))
+            ok, read_body = self.call("read", dict(vault=self.vault, note=path,
+                                                   verbosity="detailed"))
+            if not ok:
+                return ok, read_body
+            note = self.notes[path]
+            hits = []
+            for m, line_obj in zip(note["lines"], read_body["lines"]):
+                hit = dict(scope="notes", loc=line_obj["loc"], line=line_obj, text=[m["quote"]])
+                if "superseded_by" in line_obj:
+                    hit["superseded_by"] = line_obj["superseded_by"]
+                hits.append(hit)
+            return True, json.loads(json.dumps(
+                dict(hits=hits, more=False, vaults=list(self.vaults))
+            ))
+
+        raise AssertionError(f"unexpected tool: {tool}")
+
+
+class IncomingAndAnswer(unittest.TestCase):
+    def setUp(self):
+        self.vault = SyntheticVault()
+        self.sched = self.vault.add_note("schedule.md", "Schedule", [
+            dict(category="decision", text="Alder departs at noon.", sources=["Dispatch"]),
+            dict(category="decision", text="Alder uses platform two.", sources=["Dispatch"]),
+        ])
+        self.l1 = self.sched["lines"][0]["line_id"]
+        self.l2 = self.sched["lines"][1]["line_id"]
+
+    def _add_override(self, path="override.md", title="Override",
+                      target_path="schedule.md", target_lid=None, text="Alder departs at dusk."):
+        target_lid = target_lid or self.l1
+        target_title = self.vault.notes[target_path]["title"]
+        return self.vault.add_note(path, title, [
+            dict(category="supersedes",
+                 text=f"{text} [[{target_title}#^{target_lid}]]",
+                 sources=["Dispatch"],
+                 supersedes=[(target_path, target_lid)]),
+        ])
+
+    def test_interleaved_cross_note_correction_missed_without_opt_in_and_caught_with_it(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        # 1. Without incoming edge checks, the unchanged target hides the correction.
+        wrote = False
+
+        def read_twice_no_opt_in(session):
+            nonlocal wrote
+            ok1, r1 = session("read", dict(vault="org", note="schedule.md", verbosity="detailed"))
+            self.assertTrue(ok1)
+            if not wrote:
+                wrote = True
+                self._add_override()
+            ok2, r2 = session("read", dict(vault="org", note="schedule.md", verbosity="concise"))
+            self.assertTrue(ok2)
+            self.assertEqual(r1["loc"]["checksum"], r2["loc"]["checksum"])
+            return "dusk" if r1["lines"][0].get("superseded_by") else "noon"
+
+        missed = check_answer(
+            self.vault.call, target, read_twice_no_opt_in,
+            check_incoming=False, attempts=1,
+        )
+        self.assertEqual(missed["status"], "stable")
+        self.assertEqual(missed["reason"], "target_revision_only")
+        self.assertEqual(missed["guarantee"], "target_revision_only")
+        self.assertIs(missed["atomic_snapshot"], False)
+        self.assertIsNone(missed["incoming"])
+        self.assertEqual(missed["answer"], "noon")
+
+        # 2. Reset vault and run with check_incoming=True: caught on attempt 1!
+        self.setUp()
+        wrote = False
+
+        def read_twice(session):
+            nonlocal wrote
+            ok1, r1 = session("read", dict(vault="org", note="schedule.md", verbosity="detailed"))
+            self.assertTrue(ok1)
+            if not wrote:
+                wrote = True
+                self._add_override()
+            ok2, r2 = session("read", dict(vault="org", note="schedule.md", verbosity="concise"))
+            self.assertTrue(ok2)
+            self.assertEqual(r1["loc"]["checksum"], r2["loc"]["checksum"])
+            return "dusk" if r1["lines"][0].get("superseded_by") else "noon"
+
+        invalidated = check_answer(
+            self.vault.call, target, read_twice, check_incoming=True, attempts=1
+        )
+        self.assertEqual(invalidated["status"], "stale")
+        self.assertEqual(invalidated["reason"], "changed_chain")
+        self.assertEqual(invalidated["guarantee"], "none")
+        self.assertIs(invalidated["atomic_snapshot"], False)
+        self.assertIsNone(invalidated["answer"])
+        self.assertEqual(invalidated["incoming"],
+                         dict(checked=True, edges=1, depth=1, changed=True))
+        # Other note's checksum is never exposed in the report.
+        self.assertNotIn(self.vault.notes["override.md"]["checksum"], json.dumps(invalidated))
+
+        # 3. With retries allowed, attempt 2 converges to the corrected answer.
+        self.setUp()
+        wrote = False
+        recovered = check_answer(
+            self.vault.call, target, read_twice, check_incoming=True, attempts=3
+        )
+        self.assertEqual(recovered["status"], "stable")
+        self.assertEqual(recovered["reason"], "observed_stability")
+        self.assertEqual(recovered["guarantee"], "observed_stability")
+        self.assertIs(recovered["atomic_snapshot"], False)
+        self.assertEqual(recovered["attempts"], 2)
+        self.assertEqual(recovered["answer"], "dusk")
+        self.assertEqual(recovered["incoming"],
+                         dict(checked=True, edges=1, depth=1, changed=False))
+        self.assertNotIn(self.vault.notes["override.md"]["checksum"], json.dumps(recovered))
+
+    def test_unrelated_edits_do_not_invalidate(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        def run_with_edit(edit_fn):
+            self.setUp()
+            did_edit = False
+
+            def answer(session):
+                nonlocal did_edit
+                session("read", dict(vault="org", note="schedule.md", verbosity="detailed"))
+                if not did_edit:
+                    did_edit = True
+                    edit_fn()
+                session("read", dict(vault="org", note="schedule.md", verbosity="concise"))
+                return "noon"
+
+            return check_answer(self.vault.call, target, answer, check_incoming=True, attempts=1)
+
+        # Unrelated note added in the same vault.
+        r1 = run_with_edit(lambda: self.vault.add_note(
+            "unrelated.md", "Unrelated",
+            [dict(category="fact", text="Depot coffee is ready.", sources=["Dispatch"])],
+        ))
+        self.assertEqual(r1["status"], "stable")
+        self.assertEqual(r1["attempts"], 1)
+        self.assertEqual(r1["answer"], "noon")
+        self.assertEqual(r1["incoming"], dict(checked=True, edges=0, depth=0, changed=False))
+
+        # Replacement targeting a different line (l2) in the same target note.
+        r2 = run_with_edit(lambda: self._add_override(
+            path="platform.md", title="Platform", target_lid=self.l2,
+            text="Alder uses platform three.",
+        ))
+        self.assertEqual(r2["status"], "stable")
+        self.assertEqual(r2["attempts"], 1)
+        self.assertEqual(r2["incoming"], dict(checked=True, edges=0, depth=0, changed=False))
+
+        # Non-replacement incoming relation (endorsed / contradicts / src) on l1.
+        r3 = run_with_edit(lambda: self.vault.add_note(
+            "review.md", "Review",
+            [dict(category="endorsed", text=f"Confirmed [[Schedule#^{self.l1}]]",
+                  other_rels=[("endorses", "schedule.md", self.l1)])],
+        ))
+        self.assertEqual(r3["status"], "stable")
+        self.assertEqual(r3["attempts"], 1)
+
+    def test_quiet_stable_snapshot_distinguishes_negative_result_from_missing(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+        report = check_answer(
+            self.vault.call, target,
+            lambda s: s("read", dict(vault="org", note="schedule.md"))[0],
+            check_incoming=True, attempts=1,
+        )
+        self.assertEqual(report["status"], "stable")
+        self.assertEqual(report["reason"], "observed_stability")
+        self.assertEqual(report["guarantee"], "observed_stability")
+        self.assertIs(report["atomic_snapshot"], False)
+        self.assertEqual(report["incoming"], dict(checked=True, edges=0, depth=0, changed=False))
+        self.assertTrue(report["answer"])
+
+        missing = check_answer(
+            self.vault.call, [dict(vault="org", note="missing.md")],
+            lambda s: True, check_incoming=True, attempts=1,
+        )
+        self.assertEqual(missing["status"], "unknown")
+        self.assertEqual(missing["reason"], "not_found")
+        self.assertEqual(missing["guarantee"], "none")
+        self.assertIsNone(missing["answer"])
+        self.assertEqual(missing["observed"], {})
+        self.assertEqual(missing["incoming"],
+                         dict(checked=False, edges=None, depth=None, changed=None))
+
+    def test_long_chain_and_chain_limits_and_cycle(self):
+        # Build a 7-hop chain (deeper than links's single-call depth=5).
+        prev_path, prev_lid = "schedule.md", self.l1
+        for i in range(1, 8):
+            note = self._add_override(
+                path=f"hop{i}.md", title=f"Hop{i}",
+                target_path=prev_path, target_lid=prev_lid,
+                text=f"Alder departs at hop {i}.",
+            )
+            prev_path, prev_lid = f"hop{i}.md", note["lines"][0]["line_id"]
+
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+        stable = check_answer(
+            self.vault.call, target, lambda s: "hop7", check_incoming=True, attempts=1
+        )
+        self.assertEqual(stable["status"], "stable")
+        self.assertEqual(stable["incoming"], dict(checked=True, edges=7, depth=7, changed=False))
+
+        # Interleaving hop 8 at the tail of the 7-hop chain invalidates and recovers.
+        added = False
+
+        def answer(session):
+            nonlocal added
+            session("read", dict(vault="org", note="schedule.md"))
+            if not added:
+                added = True
+                self._add_override(
+                    path="hop8.md", title="Hop8",
+                    target_path=prev_path, target_lid=prev_lid,
+                    text="Alder departs at hop 8.",
+                )
+                return "hop7"
+            return "hop8"
+
+        recovered = check_answer(
+            self.vault.call, target, answer, check_incoming=True, attempts=3
+        )
+        self.assertEqual(recovered["status"], "stable")
+        self.assertEqual(recovered["attempts"], 2)
+        self.assertEqual(recovered["answer"], "hop8")
+        self.assertEqual(recovered["incoming"],
+                         dict(checked=True, edges=8, depth=8, changed=False))
+
+        # Exceeding max_depth or max_nodes invalidates immediately without retrying.
+        depth_limited = check_answer(
+            self.vault.call, target, lambda s: "x",
+            check_incoming=True, attempts=5, max_depth=5,
+        )
+        self.assertEqual(depth_limited["status"], "unknown")
+        self.assertEqual(depth_limited["reason"], "chain_limit")
+        self.assertEqual(depth_limited["attempts"], 1)
+        self.assertIsNone(depth_limited["answer"])
+        self.assertEqual(depth_limited["incoming"],
+                         dict(checked=False, edges=None, depth=None, changed=None))
+
+        node_limited = check_answer(
+            self.vault.call, target, lambda s: "x",
+            check_incoming=True, attempts=5, max_nodes=3,
+        )
+        self.assertEqual(node_limited["status"], "unknown")
+        self.assertEqual(node_limited["reason"], "chain_limit")
+        self.assertEqual(node_limited["attempts"], 1)
+        self.assertIsNone(node_limited["answer"])
+
+        # Cycle terminates cleanly.
+        self.setUp()
+        ov = self._add_override()
+        ov_lid = ov["lines"][0]["line_id"]
+        self.vault.notes["schedule.md"]["lines"][0]["supersedes"].append(("override.md", ov_lid))
+        cycled = check_answer(
+            self.vault.call, target, lambda s: "ok", check_incoming=True, attempts=1
+        )
+        self.assertEqual(cycled["status"], "stable")
+        self.assertEqual(cycled["incoming"]["edges"], 2)
+
+    def test_incomplete_page_invalidates(self):
+        self._add_override()
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        for label, mutate in [
+            ("read_truncated", lambda t, a, b: t == "read" and b.update(truncated=True)),
+            ("read_cut", lambda t, a, b: t == "read" and b.update(cut=True)),
+            ("links_hop1_more", lambda t, a, b: (
+                t == "links" and a["note"] == "schedule.md" and b.update(more=True)
+            )),
+            ("links_hop1_cursor", lambda t, a, b: (
+                t == "links" and a["note"] == "schedule.md" and b.update(cursor="c1")
+            )),
+            ("links_hop2_more", lambda t, a, b: (
+                t == "links" and a["note"] == "override.md" and b.update(more=True)
+            )),
+            ("links_hop2_cut", lambda t, a, b: (
+                t == "links" and a["note"] == "override.md" and b.update(cut=True)
+            )),
+        ]:
+            with self.subTest(label=label):
+                def call(tool, args):
+                    ok, body = self.vault.call(tool, args)
+                    if ok:
+                        mutate(tool, args, body)
+                    return ok, body
+
+                report = check_answer(call, target, lambda s: "ok", check_incoming=True, attempts=3)
+                self.assertEqual(report["status"], "unknown")
+                self.assertEqual(report["reason"], "incomplete_page")
+                self.assertEqual(report["attempts"], 1)
+                self.assertIsNone(report["answer"])
+                self.assertEqual(report["incoming"],
+                                 dict(checked=False, edges=None, depth=None, changed=None))
+
+    def test_inconsistent_target_revision_invalidates(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        # 1. Target revision changes between before and after (ABA during answer).
+        def aba_call(tool, args):
+            ok, body = self.vault.call(tool, args)
+            return ok, body
+
+        mid_toggled = False
+
+        def call_with_aba(tool, args):
+            ok, body = aba_call(tool, args)
+            if ok and tool == "read" and args.get("verbosity") == "concise" and not mid_toggled:
+                body["loc"]["checksum"] = OLD
+            return ok, body
+
+        def read_mid(session):
+            session("read", dict(vault="org", note="schedule.md", verbosity="concise"))
+            return "val"
+
+        aba_report = check_answer(call_with_aba, target, read_mid, check_incoming=True, attempts=1)
+        self.assertEqual(aba_report["status"], "stale")
+        self.assertEqual(aba_report["reason"], "inconsistent_target_revision")
+        self.assertIsNone(aba_report["answer"])
+        self.assertIn(OLD, aba_report["observed"]["org:schedule.md"])
+
+        # 2. links(in) reports an older checksum for the target than read did.
+        self._add_override()
+
+        def torn_links_call(tool, args):
+            ok, body = self.vault.call(tool, args)
+            if ok and tool == "links" and args["note"] == "schedule.md":
+                body["edges"][0]["to"]["checksum"] = OLD
+            return ok, body
+
+        torn = check_answer(torn_links_call, target, lambda s: "val",
+                            check_incoming=True, attempts=1)
+        self.assertEqual(torn["status"], "stale")
+        self.assertEqual(torn["reason"], "inconsistent_target_revision")
+        self.assertIsNone(torn["answer"])
+
+        # 3. Expected checksum mismatch on target fails before calling answer.
+        called_answer = False
+
+        def should_not_run(session):
+            nonlocal called_answer
+            called_answer = True
+            return "val"
+
+        mismatch = check_answer(
+            self.vault.call,
+            [dict(vault="org", note="schedule.md", line_id=self.l1, checksum=OLD)],
+            should_not_run, check_incoming=True, attempts=1,
+        )
+        self.assertEqual(mismatch["status"], "stale")
+        self.assertEqual(mismatch["reason"], "revision_mismatch")
+        self.assertFalse(called_answer)
+        self.assertIsNone(mismatch["answer"])
+
+    def test_delayed_visibility_recovers_and_bounds_retries(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        # 1. Transient not_indexed recovers on attempt 2.
+        calls = 0
+
+        def delayed_index(tool, args):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return False, {"error": {"code": "not_indexed", "message": "warming"}}
+            return self.vault.call(tool, args)
+
+        ok_report = check_answer(
+            delayed_index, target, lambda s: "noon", check_incoming=True, attempts=3
+        )
+        self.assertEqual(ok_report["status"], "stable")
+        self.assertEqual(ok_report["attempts"], 2)
+        self.assertEqual(ok_report["answer"], "noon")
+
+        # 2. Torn read vs links(in) on attempt 1 stabilizes on attempt 2.
+        self._add_override()
+        links_calls = 0
+
+        def delayed_edge_view(tool, args):
+            nonlocal links_calls
+            ok, body = self.vault.call(tool, args)
+            if ok and tool == "links" and args["note"] == "schedule.md":
+                links_calls += 1
+                if links_calls == 1:
+                    body["edges"] = []
+            return ok, body
+
+        torn_ok = check_answer(
+            delayed_edge_view, target, lambda s: "dusk", check_incoming=True, attempts=3
+        )
+        self.assertEqual(torn_ok["status"], "stable")
+        self.assertEqual(torn_ok["attempts"], 2)
+        self.assertEqual(torn_ok["answer"], "dusk")
+
+        # 3. Persistent not_indexed stops cleanly at attempts / timeout bound.
+        stuck = check_answer(
+            lambda t, a: (False, {"error": {"code": "not_indexed", "message": "secret"}}),
+            target, lambda s: "noon", check_incoming=True, timeout=0.25, attempts=10,
+        )
+        self.assertEqual(stuck["status"], "stale")
+        self.assertEqual(stuck["reason"], "not_indexed")
+        self.assertIsNone(stuck["answer"])
+        self.assertLessEqual(stuck["attempts"], 3)
+        self.assertNotIn("secret", json.dumps(stuck))
+
+    def test_revoked_access_mid_answer_and_on_chain_hop(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        # 1. Revoked via not_found or refused or missing vault after read 1.
+        for mode, expected_reason, expected_attempts in [
+            ("not_found", "not_found", 2),
+            ("refused", "refused", 1),
+            ("vault_gone", "vault_unavailable", 1),
+        ]:
+            with self.subTest(mode=mode):
+                revoked = False
+
+                def call(tool, args):
+                    if revoked:
+                        if mode == "vault_gone":
+                            ok, body = self.vault.call(tool, args)
+                            if ok:
+                                body["vaults"] = []
+                            return ok, body
+                        return False, {"error": {"code": mode, "message": "private-detail"}}
+                    return self.vault.call(tool, args)
+
+                def answer(session):
+                    nonlocal revoked
+                    session("read", dict(vault="org", note="schedule.md"))
+                    revoked = True
+                    return "noon"
+
+                report = check_answer(call, target, answer, check_incoming=True, attempts=2)
+                self.assertEqual(report["status"], "unknown")
+                self.assertEqual(report["reason"], expected_reason)
+                self.assertEqual(report["attempts"], expected_attempts)
+                self.assertIsNone(report["answer"])
+                self.assertEqual(report["incoming"],
+                                 dict(checked=False, edges=None, depth=None, changed=None))
+                self.assertNotIn("private-detail", json.dumps(report))
+
+        # 2. Hop 2 replacement note loses access -> invalidated, never treated as empty chain.
+        self._add_override()
+
+        def hop2_refused(tool, args):
+            if tool == "links" and args["note"] == "override.md":
+                return False, {"error": {"code": "refused", "message": "secret"}}
+            return self.vault.call(tool, args)
+
+        hop_report = check_answer(hop2_refused, target, lambda s: "x",
+                                  check_incoming=True, attempts=3)
+        self.assertEqual(hop_report["status"], "unknown")
+        self.assertEqual(hop_report["reason"], "refused")
+        self.assertEqual(hop_report["attempts"], 1)
+        self.assertIsNone(hop_report["answer"])
+        self.assertNotIn("secret", json.dumps(hop_report))
+
+    def test_write_never_executed_or_retried_and_validation(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+        seen_tools = []
+
+        def tracking_call(tool, args):
+            seen_tools.append(tool)
+            return self.vault.call(tool, args)
+
+        def tries_write(session):
+            session("note_append", dict(vault="org", note="schedule.md", observations=[]))
+            return "wrote"
+
+        report = check_answer(tracking_call, target, tries_write,
+                              check_incoming=True, attempts=5)
+        self.assertEqual(report["status"], "unknown")
+        self.assertEqual(report["reason"], "write_refused")
+        self.assertEqual(report["attempts"], 1)
+        self.assertIsNone(report["answer"])
+        self.assertNotIn("note_append", seen_tools)
+
+        # Invalid targets never probe.
+        for bad in [[], "schedule.md", [dict(vault="org", note="*.md")],
+                    [dict(vault="org", note="schedule.md", extra=1)],
+                    [dict(vault="org", note="schedule.md", line_id="bad")],
+                    [dict(vault="org", note="schedule.md", checksum=OLD),
+                     dict(vault="org", note="schedule.md", checksum=self.sched["checksum"])]]:
+            called = []
+            res = check_answer(lambda *a: called.append(a), bad, lambda s: "ok")
+            self.assertEqual(res["status"], "unknown")
+            self.assertEqual(res["reason"], "invalid_reference")
+            self.assertEqual(called, [])
+
+        # Invalid budgets raise ValueError without probing.
+        for kwargs in [dict(timeout=0), dict(timeout=float("nan")), dict(attempts=0),
+                       dict(check_incoming="yes"), dict(max_depth=0), dict(max_nodes=0),
+                       dict(timeout=1, settle=1), dict(settle=-0.1)]:
+            with self.assertRaises(ValueError):
+                check_answer(self.fail, target, lambda s: "ok", **kwargs)
+
+    def test_receipt_check_opt_in_incoming_and_existing_shape_preserved(self):
+        # Default check() returns exact existing 5 keys and never calls direction="in".
+        ack, answers = fixture()
+        directions = []
+
+        def base_call(tool, args):
+            if tool == "links":
+                directions.append(args.get("direction"))
+            return True, answers[tool]
+
+        plain = check(base_call, ack, attempts=1)
+        self.assertEqual(plain["status"], "fresh")
+        self.assertEqual(set(plain), {"status", "reason", "attempts", "observed", "elapsed_ms"})
+        self.assertEqual(directions, ["out"])
+
+        # Opt-in check(..., check_incoming=True) supports cross-note replacements on subject.
+        self._add_override()
+        l1_rec = dict(line=self.sched["lines"][0]["line"], line_id=self.l1)
+        receipt = dict(vault="org", note="schedule.md", checksum=self.sched["checksum"],
+                       written=[l1_rec])
+        opt_in = check(self.vault.call, receipt, attempts=1, check_incoming=True)
+        self.assertEqual(opt_in["status"], "fresh")
+        self.assertEqual(opt_in["guarantee"], "observed_stability")
+        self.assertIs(opt_in["atomic_snapshot"], False)
+        self.assertEqual(opt_in["incoming"], dict(checked=True, edges=1, depth=1, changed=False))
+        self.assertNotIn(self.vault.notes["override.md"]["checksum"], json.dumps(opt_in))
+
+        # And detects a cross-note correction interleaved between before and after!
+        self.setUp()
+        receipt = dict(vault="org", note="schedule.md", checksum=self.sched["checksum"],
+                       written=[l1_rec])
+        injected = False
+
+        def interleave_call(tool, args):
+            nonlocal injected
+            if tool == "search" and not injected:
+                injected = True
+                self._add_override()
+            return self.vault.call(tool, args)
+
+        caught = check(interleave_call, receipt, attempts=1, check_incoming=True)
+        self.assertEqual(caught["status"], "stale")
+        self.assertEqual(caught["reason"], "changed_chain")
+        self.assertEqual(caught["guarantee"], "none")
+        self.assertEqual(caught["incoming"], dict(checked=True, edges=1, depth=1, changed=True))
 
 
 if __name__ == "__main__":

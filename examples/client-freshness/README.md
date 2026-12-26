@@ -1,9 +1,17 @@
 # Can this reader see the correction?
 
-Use this check after [a successful note_append](../../docs/GUIDE.md#writing-as-a-person)
-and before acting on a cited observation. Keep the acknowledgement from that
-one write. Never repeat the write to check visibility. If the writer timed out
-without an acknowledgement, this check cannot settle whether the write happened.
+Use this helper in two ways:
+
+1. **After [a successful `note_append`](../../docs/GUIDE.md#writing-as-a-person)**
+   (`check` / `check.py`): verify that an open reader sees the acknowledged bytes,
+   search hits and outgoing relations before acting. Keep the acknowledgement from
+   that one write and never repeat a write to check visibility. If the writer timed
+   out without an acknowledgement, this check cannot settle whether the write
+   happened.
+2. **Around a multi-read answer** (`check_answer`, or `check(..., check_incoming=True)`):
+   detect a correction written in a **different note** between reads of an unchanged
+   target by checking scoped incoming `supersedes` replacement edges at both ends of
+   the answer.
 
 ## On the session that will act
 
@@ -18,6 +26,53 @@ if report["status"] != "fresh":
     print(report)
     raise RuntimeError("Pause and verify the decision before acting")
 ```
+
+By default (`check_incoming=False`), `check` preserves the existing receipt-only
+behaviour (same-note checks only). Pass `check_incoming=True` to opt into a scoped
+incoming replacement-edge check at both ends of the round (and to allow consistent
+cross-note replacements on the subject note).
+
+### Bracketing a multi-read answer
+
+Checking only the target note's checksum misses a `[supersedes]` correction written
+in another note between two reads, because the target note's bytes do not change.
+Wrap a read-only multi-read answer with `check_answer`:
+
+```python
+from freshness import check_answer
+
+targets = [{"vault": "org", "note": "schedule.md", "line_id": line_id}]
+
+def answer(session):
+    ok1, first = session("read", {"vault": "org", "note": "schedule.md", "verbosity": "detailed"})[:2]
+    ok2, second = session("read", {"vault": "org", "note": "sources/dispatch.md"})[:2]
+    return {"ok": ok1 and ok2, "first": first, "second": second}
+
+report = check_answer(
+    reader.call, targets, answer,
+    check_incoming=True, timeout=5, attempts=12,
+)
+if report["status"] != "stable":
+    raise RuntimeError(f"Unverified answer: {report['status']} ({report['reason']})")
+result = report["answer"]
+```
+
+- Each target names an explicit `vault` and exact `note` path, with an optional
+  `line_id` (12 hex digits) to scope the incoming walk to that observation line,
+  and an optional expected `checksum`.
+- `session(tool, args)` enforces read-only tools (`search`, `read`, `symbol`,
+  `map`, `history`, `links`, `status`) and refuses `note_append` or unknown tools
+  immediately with `unknown` / `write_refused` without retrying any write.
+- At both ends of each attempt, the helper reads each target note and walks
+  incoming `kind=["relation"]`, `name="supersedes"` edges hop by hop
+  (`direction="in"`, `depth=1`, `limit=200`) up to `max_depth` (default 32, max 64)
+  and `max_nodes` (default 200, max 1000). This covers chains deeper than `links`'s
+  single-call `depth=5` limit while staying scoped to the replacement chain.
+- Unrelated edits to other notes, or replacements targeting a different `line_id`
+  in the same note when scoped by `line_id`, do not invalidate the answer.
+- Passing `check_incoming=False` checks only target revisions at both ends
+  (`reason: "target_revision_only"`), useful for comparing against target-only
+  checks.
 
 `call(tool, arguments)` returns `(ok, structuredContent)` or the
 [`eval/mcp.py`](../../eval/mcp.py) triple with elapsed seconds. Calls run
@@ -38,6 +93,9 @@ python3 examples/client-freshness/check.py --binary rattle/rust/target/debug/exo
   --root myroot --as person:ben --timeout 3 --attempts 12 < receipts.jsonl
 ```
 
+Add `--check-incoming` (with optional `--max-depth` and `--max-nodes`) to enable
+the opt-in incoming replacement-edge check on both ends of each receipt round.
+
 Use your own configured identity. Share only `vault`, `note`, `checksum` and
 `written` (line numbers and line IDs) plus `unresolved` and `cut` if present, and only
 with readers entitled to those details. The check uses the exact vault and
@@ -53,36 +111,83 @@ An incomplete round that runs out of time between calls or during validation
 gives `unknown` with `budget_exhausted`. Both leave the stream open.
 The default budget per check is 5 seconds
 and 20 attempts, whichever runs out first. The maximum is 300 seconds and
-100 attempts. The monotonic clock starts on entry to `check` and includes
-the first handshake, calls and waits of up to 100 ms between rounds.
-Process launch, waiting for input and shutdown are outside that budget.
+100 attempts. The monotonic clock starts on entry to `check` or `check_answer`
+and includes the first handshake, calls, optional `settle` wait, and waits of
+up to 100 ms between rounds. Process launch, waiting for input and shutdown are
+outside that budget.
 
 ## Reading a report
 
 `attempts`, `elapsed_ms` and `observed` show the rounds started, total time
-and distinct checksums of the subject note per tool in the last round.
+and distinct checksums of the subject or target notes in the last round.
 The report omits note text, error messages and other notes' checksums.
 
-- **fresh** means one round matched the acknowledged bytes and written line
-  IDs in detailed `read`, the exact observation lines and replacement markers
-  in literal notes `search`, and outgoing citation counts per line and exact
-  same-note `supersedes` edges in `links`. No successes carry over.
-- **stale** means a revision mismatch or an explicit `not_indexed` error.
-  A newer write also changes the checksum. Check which revision you need.
-- **unknown** means there is insufficient evidence. This includes explicit
-  `refused`, a vault absent from the reported scope, incomplete replies and
-  `deadline`. [An inaccessible vault and a missing note](../../docs/CONTRACT.md#73-who-reaches-what)
+- **fresh** (`check`) / **stable** (`check_answer`):
+  - For `check`, one round matched the acknowledged bytes and written line IDs in
+    detailed `read`, the exact observation lines and replacement markers in
+    literal notes `search`, and outgoing citation counts per line and same-note
+    `supersedes` edges in `links` (plus consistent incoming chains at both ends
+    when `check_incoming=True`). No successes carry over.
+  - For `check_answer`, target revisions and (when `check_incoming=True`) the
+    scoped incoming replacement chain matched at both ends and across target
+    reads during `answer`. The report sets `"atomic_snapshot": false` and
+    `"guarantee": "observed_stability"` (or `"target_revision_only"` when
+    `check_incoming=False`), and returns `report["answer"]`.
+- **stale** means a revision mismatch (`revision_mismatch`,
+  `inconsistent_target_revision`), a changed incoming replacement chain between
+  ends or between `read` and `links` (`changed_chain`), or an explicit
+  `not_indexed` error. For `check_answer`, `report["answer"]` is `null`.
+  A newer write also changes the checksum; check which revision you need.
+- **unknown** means there is insufficient evidence, and `report["answer"]` is
+  always `null`. This includes explicit `refused`, a vault absent from the
+  reported scope (`vault_unavailable`), incomplete pages (`incomplete_page`:
+  `truncated`, `more`, `cut`, `partial`, `cursor`), hitting the chain traversal
+  bound (`chain_limit`), refused writes (`write_refused`), caller errors
+  (`answer_failed`), and `deadline` / `budget_exhausted`.
+  [An inaccessible vault and a missing note](../../docs/CONTRACT.md#73-who-reaches-what)
   can both give `not_found`. Neither proves absence.
 
-This example handles small, generated observation notes with resolved sources
-or same-note corrections. Each written line needs an outgoing edge. It can
-return unknown for other relations, cross-note replacements, glob-like paths,
-unresolved pointers, unsourced writes or results beyond one page (200 hits or
-edges, subject to server size limits). Source notes have independent checksums.
-The check detects mixed versions of a given source in the links reply, but a
-receipt cannot attest to source contents or title resolution. This is a
-sample across three calls. A later edit can invalidate it. Use
-`expected_checksum` on a subsequent write.
+### Missing data vs. negative result
+
+When `check_incoming=True`, `report["incoming"]` distinguishes a verified
+negative result from missing or incomplete data:
+
+- **Negative result** (target readable, complete pages, zero incoming
+  replacements): `status` is `"stable"` (or `"fresh"`), and
+  `incoming` is `{"checked": true, "edges": 0, "depth": 0, "changed": false}`.
+- **Missing or incomplete data** (`not_found`, `refused`, `vault_unavailable`,
+  `incomplete_page`, `chain_limit`, `deadline`, `budget_exhausted`): `status` is
+  `"unknown"`, `answer` is `null`, and `incoming` is
+  `{"checked": false, "edges": null, "depth": null, "changed": null}`.
+
+### Observed stability vs. atomic snapshot and limitations
+
+- **Observed stability is not an atomic snapshot.** Exograph's MCP tools are
+  separate calls without a server-side multi-note snapshot transaction. Reports
+  explicitly mark `"atomic_snapshot": false`. A write committed after the
+  closing check can still supersede the answer, and an out-of-band edit-and-revert
+  of another note that starts and finishes strictly between the two ends without
+  touching the target cannot be ruled out. Use `expected_checksum` on any
+  subsequent write.
+- **Scoped to incoming `supersedes` replacement edges.** Non-replacement
+  relations in other notes (such as `[contradiction]`, `[endorsed]`, or `src:`
+  citations) are not treated as replacement edges and do not invalidate the check.
+- **Page and chain bounds.** Each hop requests one page of up to 200 edges and
+  reads the full target note (up to the server's default `read` limit). Any
+  truncated note, paged `links` reply (`more: true`), `cut` reply, or chain
+  exceeding `max_depth` or `max_nodes` invalidates the check with `unknown`
+  rather than returning a partial answer.
+- **Original server indexing lag.** The portable rewrite (`rattle/rust/`) checks
+  vault files on each call. The frozen original server (`src/`) refreshes its
+  index on a background interval, so both ends can observe the same pre-index
+  state until indexing catches up; pass a bounded `settle` delay (`0 <= settle < timeout`)
+  when running against an asynchronously indexed server.
+- **Receipt scope.** `check` handles small, generated observation notes with
+  resolved sources or same-note corrections (plus incoming cross-note
+  replacements when `check_incoming=True`). Each written line needs an outgoing
+  edge. It can return `unknown` for other relations, outgoing cross-note
+  replacements, glob-like paths, unresolved pointers, unsourced writes or results
+  beyond one page.
 
 ## Reproduce
 
@@ -92,9 +197,22 @@ EXOGRAPH_BIN=rattle/rust/target/debug/exograph \
   python3 -m unittest discover -s examples/client-freshness -v
 ```
 
-The live test uses an isolated temporary home and the
-[public timetable](../../eval/freshness/README.md). One writer appends and
-corrects a departure while a second session stays open. It also checks an
-obsolete receipt, a hidden vault and a missing note. Without `EXOGRAPH_BIN`,
-only the portable test is skipped. The controls include mixed checksums,
-alternating successes, a blocked call and a stalled handshake.
+The live tests use isolated temporary homes and the
+[public timetable](../../eval/freshness/README.md). They cover:
+
+- receipt checks across creation, append, same-note correction, obsolete receipt,
+  hidden vault, missing note, and stalled handshake;
+- an interleaved second writer adding a cross-note correction between two reads
+  of an unchanged target (showing both the missed update without incoming checks
+  and invalidation + recovery with `check_incoming=True`);
+- unrelated edits in another note and corrections targeting a different line;
+- a 7-hop cross-note replacement chain (deeper than `links` `depth=5`) extended
+  mid-answer to 8 hops, plus `max_depth` invalidation;
+- quiet stable snapshots, CLI `--check-incoming`, access boundaries, and
+  mid-answer access revocation.
+
+Without `EXOGRAPH_BIN`, only the portable binary tests are skipped. The unit
+controls additionally cover delayed visibility (`not_indexed` and torn views),
+incomplete pages at hop 1 and deeper hops, inconsistent target revisions
+(including mid-answer ABA), cyclic chains, chain node/depth caps, refused writes,
+mixed checksums, alternating successes, and blocked calls.
