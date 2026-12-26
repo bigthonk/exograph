@@ -182,7 +182,7 @@ def rehearse(binary, tmp, say):
     run.check("removed status", status, coverage.REVIEW)
     for item in everything:
         run.check(item[1] + " in successor.txt", item[1] in given or item[2] in given, False)
-        expect(kept, item, "Opens for the departing member, not for the successor")
+        expect(kept, item, "The note does not open for the successor", "It opens for the departing member")
     status, one, _ = check(binary, root, everything[:1], tmp / "one")
     run.check("one removed status", status, coverage.REVIEW)
     run.check("the number of decisions that did not open", one, given)
@@ -197,7 +197,7 @@ def rehearse(binary, tmp, say):
     status, given, kept = check(binary, root, everything, tmp / "refused", BOB, ALICE)
     run.check("refused status", status, coverage.INCOMPLETE)
     run.check("nothing claimed", ("nothing was checked" in given, "can't be checked" in given.casefold(),
-                                  "Opens for the departing member, not" in kept), (True, False, False))
+                                  "does not open for the successor" in kept), (True, False, False))
     say("unavailable session: reported as not established, never as missing evidence")
 
     configure(binary, root, overlap())
