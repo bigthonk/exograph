@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createClient } from '../../api/client';
 import { rulesOf } from '../../briefing/rediscovery/exclusions';
 import { shareReader } from './read';
-import { approvalKey, publicModels } from './selection';
+import { approvalKey, noteKey, publicModels } from './selection';
 
 // Without a binary named the test is skipped; a binary named but missing is a failure,
 // so a wrong path cannot pass as a skip.
@@ -112,6 +112,14 @@ describe.skipIf(BIN === '')('against a real server', () => {
     const models = publicModels(reading, ticked);
     expect([models.before?.band, models.after?.band]).toEqual(['10–49', '200+']);
     expect(JSON.stringify(models)).not.toMatch(/planted|juniper|walnut|2026/i);
+
+    const key = noteKey(VAULT, 'week/planted-0.md');
+    const handoff = async (rules) =>
+      (await read(ends, rules, viewer, signal, undefined, key)).draft;
+    expect((await handoff(rulesOf({})))?.claims).toMatchObject([
+      { words: 'fact · stated · A line of the week', by: expect.stringContaining('(implicit)') },
+    ]);
+    expect(await handoff(rulesOf({ notes: ['week/planted-0.md'] }))).toBeUndefined();
 
     // The words are in the text of the notes and nowhere in their list.
     const wordless = await read(ends, rulesOf({ words: ['of the WEEK'] }), viewer, signal);
