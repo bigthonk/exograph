@@ -266,7 +266,7 @@ function Panel({
           const fresh = await lookAgain(signal, step.reading, key);
           if (signal.aborted) return;
           if (!fresh || !isWhole(fresh) || accessKey(fresh.session) !== accessKey(session)) {
-            back(null, 'changed');
+            back(null, 'none');
             return;
           }
           return fresh.draft;

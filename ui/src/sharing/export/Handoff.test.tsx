@@ -122,6 +122,48 @@ it('explains an incomplete initial read without offering a copy', async () => {
   expect(screen.queryByLabelText('Exact text to copy')).toBeNull();
 });
 
+it('lists both affected observations when they lose their shared citation', async () => {
+  const { user, world } = await chooseNote();
+  world.change = (graph) => {
+    for (const folder of graph.vaults[0]?.folders ?? []) {
+      for (const note of folder.notes) {
+        note.lines = 2;
+        note.valid_lines *= 2;
+      }
+    }
+    return graph;
+  };
+  const first = world.changeText;
+  world.changeText = (read) => {
+    const result = first(read);
+    result.text += `\n- [next] Check the volume #stated src:[[${source}]] p.42`;
+    result.lines?.push(
+      obsLine({
+        loc: { vault: VAULT, note: path, lines: [2, 2], checksum: 'canary' },
+        category: 'next',
+        valid: { from: TODAY },
+        sources: [{ target: source, resolved: true, at: 'p.42' }],
+      }),
+    );
+    return result;
+  };
+  await user.click(screen.getByRole('button', { name: 'Preview handoff' }));
+  await user.click(await screen.findByRole('checkbox', { name: /code:\/\// }));
+  await user.click(screen.getByRole('checkbox', { name: /private-会議/ }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Observations 1, 2 are unsupported');
+});
+
+it('does not report a change when the server could not be reached to check the copy', async () => {
+  const { user, world } = await open();
+  const write = vi.spyOn(navigator.clipboard, 'writeText');
+  world.broken = new Error('offline');
+  await user.click(copy());
+  expect(write).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText('Exact text to copy')).toBeNull();
+  expect(screen.getByText(/Your notes and your access could not be checked/)).toBeVisible();
+  expect(screen.queryAllByText(/Your notes or your access changed/)).toHaveLength(0);
+});
+
 it('keeps the filtered preview available for manual copying if the clipboard refuses', async () => {
   const { user } = await open();
   await user.click(screen.getByRole('checkbox', { name: /Attribution/ }));
