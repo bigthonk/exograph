@@ -308,8 +308,6 @@ export async function traceOrigins(
   signal: AbortSignal,
 ): Promise<OriginCount> {
   let calls = 0;
-  /** Something was not found, which is also how a vault that closed answers. */
-  const notFound = { any: false };
   /** The version of each note met. One trace must not mix two. */
   const versions = new Map<string, string>();
   const places = new Map<string, Node>();
@@ -323,9 +321,7 @@ export async function traceOrigins(
     signal.throwIfAborted();
     if (calls >= MAX_CALLS) throw new Stop('calls');
     calls += 1;
-    const answer = await call();
-    signal.throwIfAborted();
-    return answer;
+    return await call();
   }
 
   /** The gap a failure leaves; a failure of the whole trace is thrown again. */
@@ -334,10 +330,7 @@ export async function traceOrigins(
     signal.throwIfAborted();
     if (!(error instanceof ApiError)) throw error;
     if (error.code === 'network' || [401, 429, 503].includes(error.status)) throw error;
-    if (error.code === 'not_found' || error.code === 'refused') {
-      notFound.any = true;
-      return 'unread';
-    }
+    if (error.code === 'not_found' || error.code === 'refused') return 'unread';
     return error.code === 'cursor_expired' || error.code === 'stale_checksum'
       ? 'changed'
       : 'failed';
@@ -467,12 +460,11 @@ export async function traceOrigins(
     try {
       for (const title of new Set([whole, before || whole])) {
         const read = await readName(vault, title);
-        if (read) return read;
-        if ([...linked].some((note) => noteName({ note }) === title)) {
-          return await findFile(vault, title);
-        }
+        // `read` takes a title in another case before a file name, which `links` does not.
+        const byFile = [...linked].some((note) => noteName({ note }) === title);
+        if (byFile && !read?.certain) return await findFile(vault, title);
+        if (read) return read.means;
       }
-      notFound.any = true;
     } catch (error) {
       // Thrown again when the whole trace has failed.
       gapOf(error);
@@ -487,21 +479,28 @@ export async function traceOrigins(
     return only !== undefined && others.length === 0 ? { note: only } : { gap: 'ambiguous' };
   }
 
-  /** By path or title; undefined when it is neither. */
-  async function readName(vault: string, title: string): Promise<Named | undefined> {
+  /** By path or title, and whether by just as it is written; undefined when it is neither. */
+  async function readName(
+    vault: string,
+    title: string,
+  ): Promise<{ means: Named; certain: boolean } | undefined> {
     try {
-      const { loc } = await ask(() =>
+      const { loc, text } = await ask(() =>
         api.call('read', { vault, note: title, max_lines: 1 }, { signal }),
       );
-      if (!isNote(loc) || loc.vault !== vault || !sameVersion(loc)) return { gap: 'lookup' };
+      if (!isNote(loc) || loc.vault !== vault || !sameVersion(loc)) {
+        return { means: { gap: 'lookup' }, certain: true };
+      }
       if (isSource(loc.note)) confirmed.add(noteKey(loc));
-      return { note: loc.note };
+      const heading = /^# (.*)/.exec(text)?.[1]?.trim();
+      const certain = heading === title || barePath(loc.note) === barePath(title);
+      return { means: { note: loc.note }, certain };
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       if (error.code === 'not_found') return undefined;
       if (error.code !== 'ambiguous') throw error;
       const notes = (error.body?.error.candidates ?? []).filter(isNote);
-      return meant(notes.map((loc) => loc.note));
+      return { means: meant(notes.map((loc) => loc.note)), certain: true };
     }
   }
 
@@ -523,14 +522,13 @@ export async function traceOrigins(
         { signal },
       ),
     );
-    if (found.more || found.partial || found.unindexed || wasCut(found)) {
-      return { gap: 'ambiguous' };
-    }
+    const short = found.more || found.partial || found.unindexed || wasCut(found);
     const notes = (found.groups ?? [])
       .filter(({ key }) => key.startsWith(`${vault}:`))
       .map(({ key }) => key.slice(vault.length + 1))
       .filter((note) => noteName({ note }) === name);
-    return notes.length === 0 ? { gap: 'lookup' } : meant(notes);
+    if (short || notes.length === 0) return { gap: notes.length > 1 ? 'ambiguous' : 'lookup' };
+    return meant(notes);
   }
 
   async function follow(to: NoteLoc, via: Via, depth: number): Promise<Node> {
@@ -581,8 +579,9 @@ export async function traceOrigins(
   }
 
   /**
-   * A vault that closed answers like a note that is gone. Every note of a trace is in the
-   * line's vault, so then nothing of it may be shown, not even a count or an error.
+   * The last question of every trace, because a vault that closed answers like a note that
+   * is gone. Every note of a trace is in the line's vault, so then nothing of it may be
+   * shown, not even a count or an error.
    */
   async function checkAccess() {
     const { vaults } = await api.session({ signal });
@@ -614,7 +613,7 @@ export async function traceOrigins(
     }
   }
 
-  if (notFound.any) await checkAccess();
+  await checkAccess();
   return countOrigins({ root, places });
 }
 
@@ -660,7 +659,8 @@ function citations(
 
   // The sources that resolve, by name and by the line each names, if any.
   const resolved = new Set(line.sources.filter((s) => s.resolved).map((s) => s.target));
-  const written = (raw === undefined ? [] : citedNames(raw)).filter((s) => resolved.has(s.title));
+  const all = raw === undefined ? [] : citedNames(raw);
+  const written = all.filter((s) => resolved.has(s.title));
   const sources = written.length > 0 ? written : [...resolved].map((title) => ({ title }));
   const named = new Map(
     sources.map(({ title, lineId = '' }: { title: string; lineId?: string }) => [
@@ -692,16 +692,20 @@ function citations(
     }
   }
 
-  // Where in a source the citation points, when it is certain which source it means.
+  // Where in a source the citation points, when it is certain which source it means, and
+  // which line of it: the record has the citations as they are written, without line ids.
+  const inOrder =
+    all.length === line.sources.length && all.every((s, i) => s.title === line.sources[i]?.target);
   const notes = new Set(
     [...cites.values()].flatMap((c) => (c.via === 'src' && isNote(c.to) ? [c.to.note] : [])),
   );
   for (const cite of cites.values()) {
     if (cite.via !== 'src' || !isNote(cite.to)) continue;
-    const { note } = cite.to;
-    cite.at = line.sources.flatMap((s) =>
+    const { note, line_id: lineId } = cite.to;
+    cite.at = line.sources.flatMap((s, i) =>
       s.resolved &&
       s.at !== undefined &&
+      (inOrder ? all[i]?.lineId : undefined) === lineId &&
       (barePath(s.target) === barePath(note) || (resolved.size === 1 && notes.size === 1))
         ? [s.at]
         : [],

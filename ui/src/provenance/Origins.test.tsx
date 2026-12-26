@@ -62,7 +62,7 @@ describe('the origins behind a line', () => {
     expect(client.asked.some(({ tool }) => tool === 'read')).toBe(false);
     await user.click(screen.getByRole('button', { name: TRACE }));
     await origins();
-    expect(client.asked.length - before).toBe(12);
+    expect(client.asked.length - before).toBe(13);
   });
 
   it('shows five paths as two origins, and each path with a link for every step', async () => {
@@ -259,16 +259,18 @@ describe('a trace under way', () => {
 
   it('drops an answer it showed when the vault has closed since, and says no more', async () => {
     let closed = false;
+    const vaults = ['org'];
     const client = citedClient(VAULT, {
       before: ({ tool }) => {
         if (closed && tool === 'read') throw new ApiError(404, 'not_found', 'no note "notice"');
       },
-      vaults: ['person/alex'],
+      vaults,
     });
     const { user } = show(client);
     await user.click(screen.getByRole('button', { name: TRACE }));
     await origins();
     closed = true;
+    vaults.pop();
     await user.click(screen.getByRole('button', { name: 'Trace again' }));
     await within(group()).findByText(/^You can no longer read this vault/);
     expect(group()).not.toHaveTextContent(/notice|digest|\d/);

@@ -74,7 +74,8 @@ describe('the recorded walk of examples/source-lineage', () => {
     );
     // `links` for the line and for each of three notes, one `read` for each of the five
     // names cited, which is all the two sources need, and one more for each of the notes.
-    expect(client.asked).toHaveLength(12);
+    // At the end, who may read.
+    expect(client.asked).toHaveLength(13);
     // What was served to a writer is never asked for, so never counted.
     expect(JSON.stringify(client.asked)).not.toContain('evidence');
   });
@@ -142,6 +143,28 @@ describe('what counts as one origin', () => {
     expect(found.origins[0]?.paths[0]?.at(-1)?.at).toEqual(['m1', 'm4']);
     expect(originsSentence(found)).toBe('1 citation path leads to 1 recorded origin.');
     expect(originsMeaning(found)).toBe('');
+  });
+
+  it('is shown at the place that each line of it is cited for', async () => {
+    const vault = citingVault({ a: ['b', 'b'], b: [['sources/x'], ['sources/y']] });
+    const { line } = lineOf(vault, 'a.md');
+    line.sources = ['m1', 'm9'].map((at) => ({ target: 'b', at, resolved: true }));
+    const ids = [lineIdOf('b', 0), lineIdOf('b', 1)];
+    const read = vault.reads.get('a.md') ?? fail();
+    read.text = `# a\n\n- [fact] so src:[[b#^${ids[0] ?? ''}]] @m1 src:[[b#^${ids[1] ?? ''}]] @m9\n`;
+    vault.edges.get(edgesKey('a.md', lineIdOf('a')))?.forEach((edge, i) => {
+      edge.to = lineOf(vault, 'b.md', i).line.loc;
+    });
+    const found = await count(vault);
+    expect(found.complete).toBe(true);
+    expect(
+      Object.fromEntries(
+        found.origins.map((o) => [
+          names([{ via: 'src', loc: o.loc, at: [] }])[0],
+          o.paths[0]?.[1]?.at,
+        ]),
+      ),
+    ).toEqual({ 'sources/x.md': ['m1'], 'sources/y.md': ['m9'] });
   });
 
   const pin = (vault: CitedVault, places: Array<{ path?: string; at: number; commit: string }>) => {
@@ -382,10 +405,7 @@ describe('a citation by name', () => {
     const titles = { 'sources/x': 'Notice' };
     for (const name of ['Notice#Closure', 'x', 'x#Closure', './sources/x.md']) {
       const vault = naming([[name, 'sources/x']], titles);
-      const client = citedClient(vault);
-      expect(brief(await trace(client, vault, 'a.md')), name).toEqual(whole);
-      // Nothing was missing, so there is no doubt about the vault either.
-      expect(client.asked.map(({ tool }) => tool)).not.toContain('session');
+      expect(brief(await count(vault)), name).toEqual(whole);
     }
   });
 
@@ -396,6 +416,10 @@ describe('a citation by name', () => {
     expect(
       await answer([['x', 'sources/x']], { 'sources/x': 'Monday', 'sources/b/ax': 'Tuesday' }),
     ).toEqual(whole);
+    // Nor when it is one of their titles as well, in another case.
+    expect(
+      await answer([['x', 'sources/x']], { 'sources/x': 'X', 'sources/b/x': 'Tuesday' }),
+    ).toEqual(unsure);
     // Nor when the list of them was too long to be read whole.
     const many = Array.from({ length: 50 }, (_, i): [string, string] => [
       `n${String(i)}/x`,
@@ -404,6 +428,18 @@ describe('a citation by name', () => {
     expect(
       await answer([['x', 'sources/x']], { 'sources/x': 'Monday', ...Object.fromEntries(many) }),
     ).toEqual(unsure);
+  });
+
+  it('is not said to be of several notes when the list of file names was cut short', async () => {
+    const others = Array.from({ length: 51 }, (_, i): [string, string] => [
+      `C${String(i)}`,
+      'Other',
+    ]);
+    const titles = { 'sources/C++': 'Compiler', ...Object.fromEntries(others) };
+    expect(await answer([['C++', 'sources/C++']], titles)).toEqual({
+      origins: { 'sources/C++.md': 1 },
+      gaps: ['lookup a.md'],
+    });
   });
 
   it('is compared as written, whatever a glob makes of it', async () => {
@@ -436,7 +472,12 @@ describe('a citation by name', () => {
 
   it('is no more certain by the id of a line that both notes hold', async () => {
     const id = lineIdOf('b');
-    const vault = naming([['Report', 'b', id]], { b: 'Report', c: 'Report' }, { b: ['sources/x'] });
+    const vault = naming(
+      [['Report', 'b', id]],
+      { b: 'Report', c: 'Report' },
+      { b: ['sources/x'], c: ['sources/x'] },
+    );
+    lineOf(vault, 'c.md').line.loc.line_id = id;
     expect(brief(await count(vault))).toEqual(unsure);
   });
 
@@ -559,8 +600,8 @@ describe('the limits of one trace', () => {
     });
     const client = citedClient(vault);
     const found = await trace(client, vault, 'a.md');
-    // Two pages of links, then one read for each source.
-    expect(client.asked).toHaveLength(MAX_CALLS);
+    // Two pages of links, then one read for each source. Who may read is asked besides.
+    expect(client.asked).toHaveLength(MAX_CALLS + 1);
     expect(found.origins).toHaveLength(MAX_CALLS - 2);
     expect(found.gaps.map((g) => g.reason)).toEqual(Array(20).fill('calls'));
   });
@@ -582,7 +623,7 @@ describe('the limits of one trace', () => {
     }
     const client = citedClient(vault);
     const found = await trace(client, vault, 'a.md');
-    expect(client.asked).toHaveLength(4);
+    expect(client.asked.filter(({ tool }) => tool === 'links')).toHaveLength(4);
     expect(found.origins).toHaveLength(1);
     expect(found.gaps.map((g) => g.reason).sort()).toEqual(['pages', 'visits']);
   });
@@ -599,7 +640,7 @@ describe('the limits of one trace', () => {
     });
     const client = citedClient(vault);
     const found = await trace(client, vault, 'a.md');
-    expect(client.asked).toHaveLength(1 + 15 * 2 + 1);
+    expect(client.asked).toHaveLength(1 + 15 * 2 + 1 + 1);
     expect(found.gaps.map((g) => g.reason)).toEqual(['visits']);
   });
 });
@@ -627,13 +668,23 @@ describe('a trace that cannot go on', () => {
     await expect(trace(citedClient(vault, { before }), vault, 'a.md')).rejects.toBe(gone);
   });
 
-  it('asks who may read only when something was not found', async () => {
+  it('asks last of all who may read, also when nothing was missing', async () => {
     const lost = citedClient(vault, { before: at('read', 'b.md', gone) });
     expect(brief(await trace(lost, vault, 'a.md')).gaps).toEqual(['unread b.md']);
-    expect(lost.asked.filter(({ tool }) => tool === 'session')).toHaveLength(1);
-    const whole = citedClient(vault);
-    await trace(whole, vault, 'a.md');
-    expect(whole.asked.some(({ tool }) => tool === 'session')).toBe(false);
+    expect(lost.asked.map(({ tool }) => tool).indexOf('session')).toBe(lost.asked.length - 1);
+    const closed = citedClient(vault, { vaults: ['eng'] });
+    await expect(trace(closed, vault, 'a.md')).rejects.toBeInstanceOf(AccessEnded);
+  });
+
+  it('shows nothing of a closed vault when the last request went to a name', async () => {
+    const many = citingVault({
+      a: Array.from({ length: 62 }, (_, i) => `sources/s${String(i).padStart(2, '0')}`),
+    });
+    const { line } = lineOf(many, 'a.md');
+    const last = line.sources.at(-1) ?? fail();
+    last.target = 'Last#Heading';
+    const client = citedClient(many, { vaults: ['eng'], before: at('read', 'Last#Heading', gone) });
+    await expect(trace(client, many, 'a.md')).rejects.toBeInstanceOf(AccessEnded);
   });
 
   it.each([

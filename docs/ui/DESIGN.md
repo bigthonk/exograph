@@ -1178,13 +1178,13 @@ not an account of why a line was written.
    the pinned code. Paths to one origin repeat it and are never called
    confirmations, and separate origins are not called independent. What was
    only served is not followed. A trace makes at most 64 `links`,
-   `read` and `search` calls, and one of the session when something was not
-   found, and goes at most 8 steps deep. It searches only for the notes of one
-   file name, where a citation goes by that. The answer says "Incomplete", and
-   where it stopped, when a citation does not resolve, goes round in a circle,
-   changed on the way or passes a limit, and when its name is that of several
-   notes, unless one of them alone is a source. When the vault has closed in the
-   meantime, nothing of the trace is shown.
+   `read` and `search` calls, and one of the session at its end, and goes at
+   most 8 steps deep. It searches only for the notes of one file name, where a
+   citation goes by that. The answer says "Incomplete", and where it stopped,
+   when a citation does not resolve, goes round in a circle, changed on the way
+   or passes a limit, and when its name is that of several notes, unless one of
+   them alone is a source. When the vault has closed in the meantime, nothing of
+   the trace is shown.
 3. **Time.** Observation date, written date, `@effective` range, and the
    range the line is current (`valid.from` to `valid.to`). For a replaced
    line: an end of its own is "at the latest", as is the start of one
