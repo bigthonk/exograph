@@ -18,7 +18,11 @@ def decide(task, note):
     if len(live) != 1:
         return abstain
     loc = live[0]["loc"]
-    text = note["text"].splitlines()[loc["lines"][0] - 1]
+    lines = note["text"].splitlines()
+    first, last = loc["lines"]
+    if type(first) is not int or type(last) is not int or not 1 <= first == last <= len(lines):
+        raise ValueError("invalid observation span")
+    text = lines[first - 1]
     match = re.search(r" ticks at 2 and 10 jobs, amber (\d+) (\d+), blue (\d+) (\d+) ", text)
     if not match:
         return abstain

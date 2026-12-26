@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import receiver
 import run
 import score
 
@@ -125,13 +126,18 @@ class Decision(unittest.TestCase):
             installed = work / "bin"
             installed.mkdir()
             (installed / "candidate").symlink_to(shutil.which("false"))
-            env = dict(HOME=folder, PATH=str(installed) + os.pathsep + os.environ["PATH"])
+            env = dict(HOME=folder, PATH=str(installed) + os.pathsep + os.environ.get("PATH", os.defpath))
             for name, status in [("./candidate", 0), ("candidate", 2)]:
                 result = subprocess.run([sys.executable, str(run.HERE / "run.py"), "--binary", name],
                                         cwd=work, env=env, capture_output=True, text=True, timeout=120)
                 self.assertEqual(result.returncode, status)
                 if status:
                     self.assertEqual(json.loads(result.stdout)["reason"], "no_credential")
+
+    def test_receiver_rejects_invalid_line_numbers_before_indexing(self):
+        for number in (0, -1, 2, True):
+            with self.subTest(number=number), self.assertRaises(ValueError):
+                receiver.decide(run.TASK, {"text": "one line", "lines": [{"loc": {"lines": [number, number]}}]})
 
     def test_replay_exit_codes(self):
         def check(binary, status, verdict, reason):
