@@ -123,7 +123,7 @@ it('explains an incomplete initial read without offering a copy', async () => {
   expect(screen.queryByLabelText('Exact text to copy')).toBeNull();
 });
 
-async function openShared() {
+async function openPair(second: 'shared' | 'unresolved' | 'uncited' = 'shared') {
   const { user, world } = await chooseNote();
   world.change = (graph) => {
     for (const folder of graph.vaults[0]?.folders ?? []) {
@@ -137,13 +137,16 @@ async function openShared() {
   const first = world.changeText;
   world.changeText = (read) => {
     const result = first(read);
-    result.text += `\n- [next] Check the volume #stated src:[[${source}]] p.42`;
+    const target = second === 'shared' ? source : 'sources/missing.md';
+    result.text += '\n- [next] Check the volume #stated';
+    if (second !== 'uncited') result.text += ` src:[[${target}]] p.42`;
     result.lines?.push(
       obsLine({
         loc: { vault: VAULT, note: path, lines: [2, 2], checksum: 'canary' },
         category: 'next',
         valid: { from: TODAY },
-        sources: [{ target: source, resolved: true, at: 'p.42' }],
+        sources:
+          second === 'uncited' ? [] : [{ target, resolved: second === 'shared', at: 'p.42' }],
       }),
     );
     return result;
@@ -156,19 +159,22 @@ async function openShared() {
 const omit = () => screen.getByRole('button', { name: 'Omit unsupported observations' });
 
 it('lists both affected observations when they lose their shared citation', async () => {
-  const user = await openShared();
+  const user = await openPair();
   await user.click(await screen.findByRole('checkbox', { name: /code:\/\// }));
   await user.click(screen.getByRole('checkbox', { name: /private-会議/ }));
   expect(screen.getByRole('alert')).toHaveTextContent('Observations 1, 2 are unsupported');
   expect(preview().match(/Evidence omitted/g)).toHaveLength(2);
-  await user.click(omit());
+  omit().focus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('heading', { name: 'Final handoff' })).toHaveFocus();
+  expect(screen.getByRole('status')).toHaveTextContent('Unsupported observations omitted');
   expect(copy()).toBeDisabled();
   expect(screen.queryByLabelText('Exact text to copy')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('keeps a backup citation, restores shared support and omits only affected observations', async () => {
-  const user = await openShared();
+  const user = await openPair();
   const shared = screen.getByRole('checkbox', { name: /private-会議/ });
   const second = screen.getByRole('checkbox', { name: /Check the volume/ });
   await user.click(screen.getByRole('checkbox', { name: /Attribution/ }));
@@ -198,17 +204,19 @@ it('keeps a backup citation, restores shared support and omits only affected obs
   expect(copy()).toBeDisabled();
 });
 
-it('distinguishes missing and unrecorded citations from evidence removed by the writer', () => {
-  const claim = { words, by: 'scout', citations: [], unavailable: false };
-  const draft = {
-    day: TODAY,
-    checksum: 'private',
-    claims: [claim, { ...claim, unavailable: true }],
-  };
-  const result = handoff(draft, new Set(), false);
-  expect(result.unsupported).toEqual([]);
-  expect(result.text).toMatch(/1\. .*No citation recorded\n2\. .*Evidence unavailable/);
-  expect(result.text).not.toMatch(/Evidence omitted|private|scout/);
+it.each([
+  ['unresolved', 'Evidence unavailable'],
+  ['uncited', 'No citation recorded'],
+] as const)('keeps an %s observation when omitting unsupported ones', async (kind, summary) => {
+  const user = await openPair(kind);
+  await user.click(screen.getByRole('checkbox', { name: /code:\/\// }));
+  await user.click(screen.getByRole('checkbox', { name: /private-会議/ }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Observation 1 is unsupported');
+  await user.click(omit());
+  expect(screen.getByRole('checkbox', { name: /Check the volume/ })).toBeChecked();
+  expect(screen.getByText(summary)).toBeVisible();
+  expect(preview()).toContain(summary);
+  expect(preview()).not.toMatch(/Evidence omitted|private|scout|missing.md|Rehearse/);
 });
 
 it('does not report a change when the server could not be reached to check the copy', async () => {

@@ -1,4 +1,4 @@
-import { useState, type Ref } from 'react';
+import { useRef, useState, type Ref } from 'react';
 
 import { Button } from '../../components/Button';
 import { handoff, supportFor, type Draft } from './handoff-text';
@@ -12,6 +12,7 @@ interface Props {
 }
 
 export function Handoff({ heading, listing, readDraft, close }: Props) {
+  const finalHeading = useRef<HTMLHeadingElement>(null);
   const [key, setKey] = useState('');
   const [draft, setDraft] = useState<Draft>();
   const [busy, setBusy] = useState(false);
@@ -158,7 +159,9 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
               </label>
             ))}
           </fieldset>
-          <h3 className="text-lg font-semibold">Final handoff</h3>
+          <h3 ref={finalHeading} tabIndex={-1} className="text-lg font-semibold">
+            Final handoff
+          </h3>
           <p aria-live="polite">
             Observations {claims.length} · Sources {preview.sources} · Code references{' '}
             {preview.count - preview.sources} · Writers{' '}
@@ -181,7 +184,8 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
                     if (supportFor(claim, omitted).unsupported) next.add(index);
                   });
                   setRemoved(next);
-                  setMessage('');
+                  setMessage('Unsupported observations omitted.');
+                  finalHeading.current?.focus();
                 }}
               >
                 Omit unsupported observations
