@@ -186,6 +186,11 @@
     },
     {
       "file": "first-five-minutes/first-five-minutes.e2e.ts",
+      "title": "a look at the map while “Check again” lists the vaults leaves the first note its steps",
+      "areas": ["graph", "live activity"]
+    },
+    {
+      "file": "first-five-minutes/first-five-minutes.e2e.ts",
       "title": "the Atlas of a new memory on a desktop › by keyboard alone, the first note takes the place of the steps, with no reload",
       "areas": ["graph", "live activity", "keyboard", "accessibility"]
     },

@@ -129,15 +129,15 @@ export function firstMemoryOf(
 }
 
 /**
- * The one note that the map has, at Now. Undefined while its listing is on the way, and null
- * when there can be another, or the map is not of Now or is about to leave it.
+ * The one note that the map has, at Now, with its vault alone while its listing is on the way.
+ * Null when there can be another, or the map is not of Now or is about to leave it.
  */
 export function onlyNoteOf({
   overview,
   vaults,
   asOf,
   pendingAsOf,
-}: AtlasSnapshot): { vault: string; note: string } | null | undefined {
+}: AtlasSnapshot): { vault: string; note?: string } | null {
   if (!overview || overview.cut || asOf !== null || typeof pendingAsOf === 'string') return null;
   // A listing can know of more notes than the overview counted, or than it holds.
   const held = overview.vaults
@@ -149,5 +149,5 @@ export function onlyNoteOf({
   if (listing && (listing.total > 1 || listing.loaded > 1 || listing.partial || listing.cut))
     return null;
   const note = listing?.folders.flatMap(({ notes }) => notes)[0]?.path;
-  return note === undefined ? undefined : { vault, note };
+  return note === undefined ? { vault } : { vault, note };
 }

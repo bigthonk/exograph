@@ -214,21 +214,33 @@ const listsVault = (request: Request) => {
 
 /** Whether the page's last reading of the map from here on is over, with the notes of `VAULT`. */
 function watchReadings(page: Page): () => boolean {
-  const asked: Request[] = [];
-  const ended = new Set<Request>();
+  // Requests and their ends, in order.
+  const asked = new Map<Request, { from: number; to: number }>();
+  let step = 0;
+  let quiet = 0;
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname === '/api/graph') asked.push(request);
+    if (new URL(request.url()).pathname === '/api/graph')
+      asked.set(request, { from: (step += 1), to: Infinity });
   });
-  page.on('requestfinished', (request) => ended.add(request));
-  page.on('requestfailed', (request) => ended.add(request));
+  const end = (request: Request) => {
+    const at = asked.get(request);
+    if (!at) return;
+    at.to = step += 1;
+    quiet = Date.now() + 500;
+  };
+  page.on('requestfinished', end);
+  page.on('requestfailed', end);
   return () => {
+    const all = [...asked];
+    if (all.some(([, { to }]) => to === Infinity)) return false;
     // A reading starts with the counts of all vaults, and lists each vault after that.
-    const last = asked.findLastIndex((r) => !new URL(r.url()).searchParams.has('vault'));
-    return (
-      last >= 0 &&
-      asked.slice(last).some(listsVault) &&
-      asked.every((request) => ended.has(request))
-    );
+    const counts = all.findLast(([r]) => !new URL(r.url()).searchParams.has('vault'))?.[1];
+    const listings = all.filter(([request]) => listsVault(request)).map(([, at]) => at);
+    if (!counts) return false;
+    if (listings.some(({ from }) => from > counts.to)) return true;
+    // It leaves out a vault that is still being listed for the reading before it. One whose
+    // listing ended just then can be listed again, which the pause would show.
+    return listings.some(({ to }) => to > counts.from) && Date.now() > quiet;
   };
 }
 
@@ -546,6 +558,58 @@ test.describe('a first note that is on the map before its live event', () => {
       removeRoot(root);
     }
   });
+});
+
+test('a look at the map while “Check again” lists the vaults leaves the first note its steps', async ({
+  page,
+}) => {
+  const root = tempRoot('first-overlap');
+  let client: StdioAgent | undefined;
+  let ui: UiServer | undefined;
+  try {
+    run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+    ui = await startUi(root, 'person:alice');
+    const seen = await watchPanel(page);
+    await watchCanvas(page);
+    const listening = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/events');
+    await open(page, ui, '/');
+    await page.getByRole('button', { name: 'Open Atlas' }).click();
+    await expect(heading(page, EMPTY)).toBeVisible();
+    await listening;
+
+    // The listing that the check asks for is held while the page reads the map once more.
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const ofVault = (url: URL) =>
+      url.pathname === '/api/graph' && url.searchParams.get('vault') === VAULT;
+    await page.route(ofVault, async (route) => {
+      await answered;
+      await route.continue();
+    });
+    const read = watchReadings(page);
+    const held = page.waitForRequest(listsVault);
+    await panel(page).getByRole('button', { name: 'Check again' }).click();
+    await held;
+    const counts = page.waitForResponse((r) => {
+      const { pathname, searchParams } = new URL(r.url());
+      return pathname === '/api/graph' && !searchParams.has('vault');
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await (await counts).finished();
+    expect(read()).toBe(false);
+    answer();
+    await expect.poll(read, { timeout: 5000 }).toBe(true);
+
+    client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+    await record(client);
+    await expect(panel(page)).toHaveCount(0, SHOWN);
+    await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
+    expect(await seen()).toEqual(['none', 'empty', 'first-write', 'none']);
+  } finally {
+    await client?.stop();
+    await ui?.stop();
+    removeRoot(root);
+  }
 });
 
 for (const [device, viewport] of [

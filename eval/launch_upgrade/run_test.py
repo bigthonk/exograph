@@ -442,6 +442,14 @@ def alter(drill, _, answered):
         ferry.write_text(ferry.read_text().replace("[note] Told while", "[fact] Told while"))
 
 
+def stray(drill, _, answered):
+    """The unanswered line is gone, and the one written again goes to another note."""
+    if not answered:
+        alter(drill, _, answered)
+        lose(drill)
+        drill.strays = True
+
+
 def end(how):
     def ended(_, session, *__):
         session.proc.send_signal(how)
@@ -454,6 +462,7 @@ LATE = {
     "nothing else": (lambda *_: None, None),
     "loses the answered line": (lose, "a write that was answered is lost"),
     "an unanswered line is of another kind": (alter, "a write that was cut off is not what was asked for: - [fact] Told"),
+    "a line written again goes to another note": (stray, "a write to %s went to %s" % (made.FERRY, made.PLAN)),
     "the server ends": (end(signal.SIGTERM), "the server ended by itself with 0"),
     "the server ends at the kill": (
         lambda _, session, *__: setattr(session, "kill", lambda: end(signal.SIGTERM)(None, session)),
@@ -481,7 +490,13 @@ def too_late(args, base, name):
                     LATE[name][0](drill, session, answered)
                 return answer
             return then
-        with unittest.mock.patch.multiple(made.Session, get=slow(made.Session.get, True),
+
+        def astray(session, tool, ask=made.Session.ask, **arguments):
+            if tool == "note_append" and getattr(drill, "strays", False):
+                _, plan = ask(session, "read", vault=made.VAULT, note=made.PLAN)
+                arguments.update(note=made.PLAN, expected_checksum=plan["loc"]["checksum"])
+            return ask(session, tool, **arguments)
+        with unittest.mock.patch.multiple(made.Session, get=slow(made.Session.get, True), ask=astray,
                                                send=slow(made.Session.send, False)):
             return write(drill, n)
     with unittest.mock.patch.object(run.Drill, "stopped_write", one):

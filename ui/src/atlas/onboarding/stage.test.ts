@@ -190,9 +190,9 @@ describe('where the first memory goes and is', () => {
     const one = at({ org: 0, 'person/alice': 1 }, { vaults: listed() });
     expect(onlyNoteOf(one)).toEqual(write);
     // Counted, and not listed yet.
-    expect(onlyNoteOf({ ...one, vaults: new Map() })).toBeUndefined();
+    expect(onlyNoteOf({ ...one, vaults: new Map() })).toEqual({ vault: 'person/alice' });
     const before = listed({ loaded: 0, total: 0, folders: [] });
-    expect(onlyNoteOf({ ...one, vaults: before })).toBeUndefined();
+    expect(onlyNoteOf({ ...one, vaults: before })).toEqual({ vault: 'person/alice' });
     // None, two, and another day, or one that is asked for.
     expect(onlyNoteOf(none)).toBeNull();
     expect(onlyNoteOf(at({ 'person/alice': 2 }, { vaults: listed() }))).toBeNull();

@@ -318,6 +318,36 @@ describe('a memory with nothing in it', () => {
   });
 
   it.each([
+    ['the note itself', `/atlas?vault=person%2Falice&folder=projects&note=${NOTE}`],
+    ['another vault', '/atlas?vault=org'],
+  ])('leaves Back from %s where it led, when the event comes after it', async (_, to) => {
+    const memory = new LocalMemory();
+    const { router } = open('/atlas?live=1', memory.graph);
+    await screen.findByRole('heading', { name: STEPS });
+    memory.indexed = 0;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
+    await drawn();
+    const before = router.state.location;
+    await act(() => router.navigate(to));
+    const there = router.state.location;
+    await pause(50);
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(router.state.location.key).toBe(before.key));
+    act(() => {
+      publishLiveEvent(WRITTEN);
+    });
+    // Told of, and not opened.
+    await screen.findByText(/The first note is on the map: /);
+    await pause(50);
+    expect(router.state.location).toEqual(before);
+    await act(() => router.navigate(1));
+    await waitFor(() => expect(router.state.location).toEqual(there));
+  });
+
+  it.each([
     ['looked at another day', false],
     ['waited for another day', true],
   ])('selects no first note whose event came while the person %s', async (_, waits) => {
