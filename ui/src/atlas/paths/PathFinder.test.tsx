@@ -14,9 +14,40 @@ it('warns when a link names an observation the note read could not confirm', asy
   await user.click(await screen.findByRole('button', { name: 'Find a path' }));
   const target = screen.getByRole('combobox', { name: 'Destination' });
   await user.selectOptions(target, within(target).getByRole('option', { name: /Lunch/ }));
-  expect(screen.getByText(/Requested observation not yet confirmed/)).toBeVisible();
+  expect(screen.getByText(/Cannot confirm the requested observation/)).toBeVisible();
+  expect(screen.queryByText(/Select an observation to include/)).toBeNull();
   expect(screen.getByText(/A connection may be missing/)).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(await screen.findByText(/No path among visible/)).toBeVisible();
 });
+
+it.each(['failed', 'pending', 'cut'])(
+  'reports a partial miss for a %s links answer',
+  async (state) => {
+    const user = userEvent.setup();
+    const line = LINES[1];
+    if (!line?.loc.line_id) throw new Error('Missing evidence fixture');
+    const loc = { vault: 'eng', note: 'tickets.md', checksum: CHECKSUM };
+    const read = {
+      loc,
+      text: NOTE_TEXT,
+      lines: [{ ...line, loc: { ...line.loc, ...loc } }],
+      truncated: false,
+    };
+    const links =
+      state === 'pending' ? new Promise<never>(() => {}) : { edges: [], more: false, cut: true };
+    const tools = state === 'failed' ? { read } : { read, links };
+    renderApp(
+      graphClient({ world: fair(), tools }),
+      `/atlas?vault=eng&note=tickets.md&line=${line.loc.line_id}`,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Find a path' }));
+    const target = screen.getByRole('combobox', { name: 'Destination' });
+    await user.selectOptions(target, within(target).getByRole('option', { name: /Lunch/ }));
+    expect(screen.getByText(/served records may be incomplete/)).toBeVisible();
+    expect(screen.getByText(/A connection may be missing/)).toBeVisible();
+  },
+);
 
 it('includes the selected writer’s served record across vaults only at Now', async () => {
   const user = userEvent.setup();

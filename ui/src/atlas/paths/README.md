@@ -1,6 +1,6 @@
 # Find a path in Atlas
 
-1. In the Atlas overview, expand the vaults for both projects in **Vaults you can read**. Expand any other vaults you want to include. Atlas loads listings on demand and can drop older ones when it runs out of room.
+1. In the Atlas overview, expand or select the vaults for both projects and any others you want to include in **Vaults you can read**. Select a vault with zero notes to load it because it cannot expand. Do this before choosing the starting note. Atlas loads listings on demand and can drop older ones when it runs out of room.
 2. Select the starting note in the tree or on the map. To include what a decision's writer was served, select its observation line at **Now**. This can connect different vaults. The portable server currently resolves ordinary relations and citations within a vault, including between project folders.
 3. In the note panel, choose **Find a path** and pick a **Destination** by title, vault and path. With a keyboard, press Enter on the button, Tab to the list and use the arrow keys to choose.
 4. Read the numbered records in order. Each step describes the stored link and its direction relative to the previous record. Tab to a record and press Enter to inspect it at the same date. Back restores the Atlas filters. Reopen the finder to search again.

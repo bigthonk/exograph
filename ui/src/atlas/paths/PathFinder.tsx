@@ -15,6 +15,7 @@ interface Props {
   filters: Filters;
   evidence: readonly SceneEdge[] | undefined;
   evidencePartial: boolean;
+  checkingLine: boolean;
   line: string | null;
 }
 
@@ -40,6 +41,7 @@ const Connections = memo(function Connections({
   filters,
   evidence,
   evidencePartial,
+  checkingLine,
   line,
 }: Props) {
   const [destination, setDestination] = useState('');
@@ -90,13 +92,15 @@ const Connections = memo(function Connections({
         References and shared sources do not prove cause. Excludes replacements, endorsements and
         code links.
       </p>
-      <p>
-        {snapshot.asOf !== null
-          ? 'Only relations and citations are available on past dates.'
-          : line
-            ? 'Includes records served to the selected line’s writer. A search hit alone counts, even if never used.'
-            : 'Select an observation to include records served to its writer, even across vaults.'}
-      </p>
+      {(line || !partialReadSet) && (
+        <p>
+          {snapshot.asOf !== null
+            ? 'Only relations and citations are available on past dates.'
+            : line
+              ? 'Includes records served to the selected line’s writer. A search hit alone counts, even if never used.'
+              : 'Select an observation to include records served to its writer, even across vaults.'}
+        </p>
+      )}
       <div role="status" className="flex flex-col gap-1">
         {!available && (
           <p>
@@ -115,7 +119,7 @@ const Connections = memo(function Connections({
           <p>
             Coverage is incomplete.{' '}
             {graph.unlisted
-              ? `No current listing for ${graph.unlisted} ${graph.unlisted === 1 ? 'vault' : 'vaults'}. Check the tree for unopened, loading or failed listings.`
+              ? `No current listing for ${graph.unlisted} ${graph.unlisted === 1 ? 'vault' : 'vaults'}. Check the tree for unopened, loading or failed listings. Select vaults with zero notes before choosing a start.`
               : 'Check for missing sources or partial listings.'}
           </p>
         )}
@@ -124,7 +128,9 @@ const Connections = memo(function Connections({
           <p>
             {line
               ? 'The selected line’s served records may be incomplete.'
-              : 'Requested observation not yet confirmed. Its served records are unavailable.'}
+              : checkingLine
+                ? 'Checking the requested observation…'
+                : 'Cannot confirm the requested observation. Choose another line or press Escape to clear the selection.'}
           </p>
         )}
         {result?.truncated && <p>Search stopped at {MAX_HOPS} links.</p>}

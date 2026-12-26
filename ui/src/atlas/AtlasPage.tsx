@@ -2079,6 +2079,7 @@ function LiveAtlas({
                 snapshot={snapshot}
                 filters={filters}
                 evidence={evidence?.edges}
+                checkingLine={read.loading}
                 evidencePartial={
                   loc.line !== null &&
                   (!selectedLine || !evidenceData || evidenceData.more || !!evidenceData.cut)
