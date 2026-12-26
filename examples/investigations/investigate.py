@@ -1,0 +1,260 @@
+"""One human-gated investigation over a complete, scoped snapshot."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+
+from retry import measure
+
+
+VAULT = "team/dock"
+DECISION = "d1"
+TEST = "retry_after_ack_loss"
+PLAN = {
+    "version": 1,
+    "question": "Does retrying on a fresh checksum after a lost reply duplicate the decision?",
+    "hypotheses": ["The retry saves a second copy.", "The retry leaves one copy."],
+    "test_id": TEST,
+    "outcome_rules": {"duplicate_save": "supported", "single_save": "refuted"},
+    "max_attempts": 2,
+}
+ASSESSMENTS = {
+    "supported": "A duplicate survived rebuild. Propose checking for the saved decision before retrying.",
+    "refuted": "One copy survived retry and rebuild. Reconsider the duplicate risk for this fixture only.",
+}
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":"))
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("ambiguous object")
+    return obj
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
+def nonempty(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def interpret(counts):
+    """One copy before retry, then agreement between fresh and rebuilt reads."""
+    if (not isinstance(counts, list) or len(counts) != 3
+            or any(n is not None and (type(n) is not int or n < 0) for n in counts)):
+        raise ValueError("invalid counts")
+    if counts == [1, 2, 2]:
+        return "duplicate_save"
+    if counts == [1, 1, 1]:
+        return "single_save"
+    return None
+
+
+def assess(snapshot):
+    """Only explicit, current dependencies of one decision in one vault count."""
+    if snapshot.get("complete") is not True:
+        return {"status": "incomplete coverage"}
+    if not isinstance(snapshot["records"], list):
+        raise ValueError("invalid snapshot")
+    visible = {}
+    for row in snapshot["records"]:
+        if not nonempty(row["vault"]):
+            raise ValueError("missing scope")
+        if row["vault"] != VAULT:
+            continue
+        if (not nonempty(row["id"]) or row["id"] in visible
+                or type(row["current"]) is not bool):
+            raise ValueError("invalid scoped record")
+        visible[row["id"]] = row
+
+    decision = visible.get(DECISION)
+    if not decision or decision["kind"] != "decision":
+        return {"status": "decision unavailable"}
+    if not decision["current"] or decision.get("depends_on") != TEST:
+        return {"status": "no current dependency"}
+    if not nonempty(decision["adopted"]):
+        raise ValueError("missing choice")
+
+    claims, evidence, predictions, observed = [], [], {}, set()
+    for ref, row in sorted(visible.items()):
+        if (not row["current"] or row.get("decision_ref") != DECISION
+                or row.get("test_id") != TEST):
+            continue
+        if row["kind"] == "claim":
+            worker, prediction = row["worker"], row["predicts"]
+            if not nonempty(worker) or prediction not in ("one", "two"):
+                raise ValueError("invalid claim")
+            if predictions.setdefault(worker, prediction) != prediction:
+                raise ValueError("ambiguous prediction")
+            claims.append({"id": ref, "worker": worker, "predicts": prediction})
+        elif row["kind"] == "observation":
+            evidence.append({"id": ref, "counts": row["counts"]})
+            outcome = interpret(row["counts"])
+            if outcome:
+                observed.add(outcome)
+
+    view = {"vault": VAULT, "decision_ref": DECISION, "adopted": decision["adopted"],
+            "claims": claims, "evidence": evidence}
+    if len(set(predictions.values())) < 2:
+        return dict(view, status="no competing claims")
+    if len(observed) > 1:
+        return dict(view, status="human review", assessment="Existing measurements conflict.")
+    if observed:
+        return dict(view, status="already measured",
+                    assessment=ASSESSMENTS[PLAN["outcome_rules"][observed.pop()]])
+    return dict(view, status="needs approval", plan=PLAN,
+                test="Count copies after saving, retrying on a fresh checksum and rebuilding the index.",
+                assessment="No verified retry count in the available evidence.")
+
+
+def proposal(records, binary):
+    view = assess(json.loads(records.read_bytes(), object_pairs_hook=unique))
+    if view["status"] != "needs approval":
+        return view, None
+    with binary.open("rb") as source:
+        build = hashlib.file_digest(source, "sha256").hexdigest()
+    key = digest([view, build])
+    refs = sorted(row["id"] for row in view["claims"] + view["evidence"])
+    request = dict(PLAN, id=key, decision_refs=[DECISION], evidence_refs=refs)
+    return dict(view, proposal=key, build=build), request
+
+
+def result(request, attempt):
+    """Resolve the receipt locally. The submitted outcome never decides anything."""
+    outcome = "failed"
+    limitations = ["Synthetic local note and discarded reply only."]
+    if attempt["error"]:
+        limitations.append(attempt["error"])
+    else:
+        seen = interpret(attempt["counts"])
+        outcome = request["outcome_rules"].get(seen, "inconclusive")
+        if not seen:
+            limitations.append("Missing or inconsistent counts.")
+    return {"version": 1, "request_id": request["id"], "attempt_id": attempt["id"],
+            "outcome": outcome, "result_refs": [attempt["ref"]], "limitations": limitations}
+
+
+def report(view, request, history):
+    observations = []
+    for attempt in history:
+        receipt = result(request, attempt)
+        if not attempt["accepted"]:
+            return dict(view, observations=observations, status="awaiting verification",
+                        pending=receipt)
+        observations.append({"result": receipt, "counts": attempt["counts"]})
+    view = dict(view, observations=observations)
+    if not observations:
+        return dict(view, status="approved", issued=request)
+    outcome = observations[-1]["result"]["outcome"]
+    if outcome in ASSESSMENTS:
+        return dict(view, status="human review", assessment=ASSESSMENTS[outcome])
+    if len(history) >= request["max_attempts"]:
+        return dict(view, status="escalated", assessment="No conclusion. Ask the decision owner.")
+    return dict(view, status="retry available", retry=digest(history))
+
+
+def save(path, ledger):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temp:
+        temp.write(canonical(ledger))
+    os.replace(temp.name, path)
+
+
+def cycle(args, data, executor=measure):
+    """The caller serializes access to this private local ledger."""
+    view, request = proposal(args.records, args.binary)
+    if request is None:
+        if args.command == "read":
+            return view
+        raise ValueError("no open question")
+    key = request["id"]
+    path = args.state / key
+    issued = path.exists()
+    ledger = {"request": request, "attempts": []}
+    if issued:
+        ledger = json.loads(path.read_bytes(), object_pairs_hook=unique)
+        if canonical(ledger["request"]) != canonical(request):
+            raise ValueError("wrong ledger")
+    history = ledger["attempts"]
+    if args.command == "approve" and args.token == key:
+        if issued:
+            return {"status": "already issued"}
+        save(path, ledger)
+        return request
+    if args.command == "read":
+        return report(view, request, history) if issued else view
+    if not issued:
+        raise ValueError("no approval")
+
+    if args.command == "accept":
+        if not history or canonical(data) != canonical(result(request, history[-1])):
+            raise ValueError("unverified result")
+        if history[-1]["accepted"]:
+            return {"status": "already recorded"}
+        history[-1]["accepted"] = True
+        save(path, ledger)
+        return report(view, request, history)
+
+    if args.command == "run":
+        if canonical(data) != canonical(request):
+            raise ValueError("request mismatch")
+        if history:
+            return result(request, history[0])
+    elif args.command == "retry":
+        if not args.token or args.token != report(view, request, history).get("retry"):
+            raise ValueError("retry not authorized")
+    else:
+        raise ValueError("approval mismatch")
+
+    # Reserve the attempt before crossing the executor boundary. On interruption
+    # the next reader can accept a failure, never silently launch the work again.
+    attempt = {"id": f"{key}:{len(history) + 1}", "ref": secrets.token_hex(16),
+               "accepted": False, "counts": None, "error": "Attempt interrupted."}
+    history.append(attempt)
+    save(path, ledger)
+    try:
+        counts = executor(args.binary)
+        interpret(counts)
+        attempt.update(counts=counts, error=None)
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+        attempt["error"] = "Local test failed or timed out."
+    if proposal(args.records, args.binary)[1] != request:
+        raise ValueError("inputs changed during execution")
+    save(path, ledger)
+    return result(request, attempt)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--records", type=Path, default=Path(__file__).with_name("records.json"))
+    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--state", type=Path, required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("read", "run", "accept"):
+        commands.add_parser(name)
+    for name in ("approve", "retry"):
+        commands.add_parser(name).add_argument("token")
+    args = parser.parse_args()
+    try:
+        data = json.load(sys.stdin, object_pairs_hook=unique) if args.command in ("run", "accept") else None
+        args.state.mkdir(mode=0o700, exist_ok=True)
+        with (args.state / ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            print(canonical(cycle(args, data)))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        parser.exit(1, "Unavailable, stale or invalid input. Check the scoped records and read again.\n")
+
+
+if __name__ == "__main__":
+    main()
