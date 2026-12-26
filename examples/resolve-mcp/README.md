@@ -15,6 +15,7 @@ build and test, then make a fresh copy of the invented organisation for your cli
 ```sh
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/resolve-mcp/test_resolve.py -v
+EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/resolve-mcp/test_decide.py -v
 python3 -c 'import shutil; shutil.copytree("examples/current-answer/fixture", "target/resolve-demo")' &&
   rattle/rust/target/debug/exograph sync --root target/resolve-demo --no-fetch
 ```
@@ -65,6 +66,77 @@ Tuesday line in `previous`. Ask for 2026-11-30 and Tuesday still holds.
   This asks which lines in today's record apply then. A line stops holding on
   its end date. This does not reconstruct an old snapshot of the vault.
 
+## Let a program act, or stop
+
+`state` tells a reader what the record says. A program needs one thing more: whether it can go on.
+Start [decide.py](decide.py) in place of `server.py` in the configuration above, with the same
+options. The tool is still `resolve`, with the same arguments and every field described below, so
+a client written for `server.py` keeps working. Each answer gets one more field, `decision`. This is
+what the ferry Alder of [eval/disagreement](../../eval/disagreement/README.md) gives, with two
+departure times on record:
+
+```json
+{"status": "conflict", "answer": null,
+ "references": ["org:reed.md#^ef2f9be4a739", "org:wren.md#^aba751323ff6"],
+ "uncertainty": [],
+ "next_question": "2 recorded lines hold on 2026-11-04 and nothing settles them. Which one holds, or what replaces them all?"}
+```
+
+Act on the line named in `answer`, and only on that. It is null unless `status` is `supported`.
+Otherwise stop, and put `next_question` to a person with the lines in `references`.
+
+| `status` | Means | `references` |
+| --- | --- | --- |
+| `supported` | One stated or human-endorsed line holds, its source was found and `uncertainty` is empty. | That line, then the endorsements that count, its source files and code anchors |
+| `conflict` | Several lines hold. All stay until the record itself leaves one, normally by one `[supersedes]` line that points at each of them. A line can also reach its own end date or be replaced by itself. | Every competing line, by ID and in no order of merit |
+| `ended` | Something was decided and nothing holds now. `previous[].ended` says if it expired, was replaced or was withdrawn before its first day. | The lines that are over |
+| `not_found` | The search was complete and found nothing. | None |
+| `uncertain` | The record does not settle it, or could not be read well enough to tell. `uncertainty` says why. | None. Each reason has its own |
+
+Each entry of `uncertainty` has a `code` and the `references` it is about:
+
+| `code` | Means |
+| --- | --- |
+| `partial_coverage` | Something could not be read or checked: a cut page, a limit, a failed server, or damaged text or answers. What did arrive is in `leads` and proves nothing. |
+| `unresolved_pointer` | A line that was examined for the answer replaces, contradicts or endorses something that was not found or that it does not name, or cites a source or code that could not be identified. |
+| `cycle` | Lines replace or endorse each other in a circle. |
+| `missing_evidence` | No source file or code was confirmed for the line that holds. |
+| `no_vault`, `no_such_project` | Nothing was searched, for this identity can read no such vault or note. |
+| any other | The `reason` of the answer, such as `unconfirmed`, `undated` or `same_name`. |
+
+`not_found` is a negative result. `partial_coverage`, `no_vault` and `no_such_project` are missing
+data, and leave open what the record says. A vault that the caller cannot read and one that does
+not exist give the same decision. A conflict can have entries in `uncertainty` too, and stays a
+conflict.
+
+Which line is newer, comes first or is written more often plays no part. Nor does the wording,
+so there are limits:
+
+- **`supported` is no approval.** It says that the record has one answer with a source that exists.
+  Nobody checked that the source says so. Changed code does not count against it, nor does deleted
+  code if the line has another source: look at `drift` in `anchors`. An endorsement may have no
+  source of its own.
+- `unresolved_pointer` is strict. Every line that leads to the answer counts, also one that was
+  replaced, starts later or is an endorsement without effect. The broken pointer has to be repaired
+  before a program can go on.
+- A withdrawal in words, such as “The stand is cancelled”, is itself the line that holds. It gives
+  `supported`, with the withdrawal as the `answer` and what it withdrew in `previous`. Read the
+  quote. An ID that you acted on before is out of force once it is listed there.
+- `not_found` covers the words asked for, in the notes that this identity can read and the server
+  has indexed. It does not prove that nobody decided. `exograph status` counts notes it skipped.
+- An unendorsed inference of another category than the line that holds does not count against it,
+  unless it objects to it. It is listed under `unconfirmed`.
+- A correction that points at no line is noticed only if the question's words find it. Else the
+  line it meant to replace can still be `supported`.
+- Notes that cite only each other reach no source and give `missing_evidence`.
+  [Source lineage](../source-lineage/README.md) walks such a chain. `cycle` is about replacements
+  and endorsements. A line ID is a digest of the line, so ordinary notes hold no such circle, and
+  the test makes one by changing a server's answers.
+- Several notes of one name give `uncertain`, and the answers under `projects` have no `decision` of
+  their own. Ask again with `project`, and `vault` if needed.
+- The [installed copy](../../packaging/resolve/README.md) is `server.py` at a pinned revision and
+  gives no `decision`. A client must take an answer without one as a reason to stop.
+
 ## Reading the result
 
 `structuredContent` and the JSON text give the same answer. Read `state` and
@@ -104,6 +176,10 @@ of the reply.
 The tests use temporary roots, a local Git mirror and two people with different
 visibility. They also ask [the pager question](../../eval/current/README.md)
 on 2026-03-01, when the dated search misses both corrections. No model runs.
+
+`test_decide.py` runs those tests against `decide.py` too. It then asks both servers the five
+ferries, withdrawals, cut pages, broken pointers, code as evidence and the 89 questions of the
+[current-answer client](../current-answer/README.md#fixture-and-checks), and compares every old field.
 
 ## Before promotion to core
 

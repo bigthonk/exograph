@@ -81,6 +81,8 @@ def seed(source):
 
 
 class Resolve(unittest.TestCase):
+    SERVER = HERE / "server.py"
+
     @classmethod
     def setUpClass(cls):
         work = tempfile.TemporaryDirectory()
@@ -98,7 +100,7 @@ class Resolve(unittest.TestCase):
     def exchange(self, frames, who=ALICE, root=None, binary=BINARY):
         data = "".join(json.dumps(dict(frame, jsonrpc="2.0")) + "\n" for frame in frames)
         output = subprocess.check_output(
-            [sys.executable, HERE / "server.py", "--root", root or self.root, "--binary", binary, *who],
+            [sys.executable, self.SERVER, "--root", root or self.root, "--binary", binary, *who],
             input=data, text=True, timeout=60)
         return [json.loads(line) for line in output.splitlines()]
 
@@ -114,7 +116,7 @@ class Resolve(unittest.TestCase):
             "for _ in range(500):\n"
             "    if os.path.exists('release'): break\n"
             "    time.sleep(0.01)\n", encoding="utf-8")
-        with subprocess.Popen([sys.executable, HERE / "server.py", "--root", self.root,
+        with subprocess.Popen([sys.executable, self.SERVER, "--root", self.root,
                                "--binary", sys.executable, *ALICE], cwd=work.name, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, text=True) as child:
             timeout = threading.Timer(30, child.kill)
