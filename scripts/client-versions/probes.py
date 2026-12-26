@@ -2,8 +2,8 @@
 """Authorized read-only live probes (HTTP MCP, UI API, single-PID, live status capture).
 
 Never scans ports, never scans the process table, never kills processes, never sends
-credentials over non-loopback plaintext HTTP, and validates all untrusted server fields
-against strict allowlists.
+credentials over non-loopback plaintext HTTP or URL queries/userinfo, and validates all
+untrusted server fields against strict allowlists.
 """
 
 from __future__ import annotations
@@ -42,8 +42,12 @@ def _is_loopback_host(hostname: str) -> bool:
 
 def _validate_endpoint_url(
     url: str, *, has_token: bool
-) -> tuple[tuple[str, str, int, str, str] | None, str | None, str | None]:
-    """Validate URL scheme, host, port and authenticated-transport security."""
+) -> tuple[tuple[str, str, int, str] | None, str | None, str | None]:
+    """Validate URL scheme, host, port and transport safety.
+
+    Rejects URL userinfo (`user:pass@`) and query parameters (`?...`) outright so embedded
+    credentials are never forwarded over the wire.
+    """
     try:
         parts = urlsplit(url)
         port = parts.port
@@ -55,6 +59,12 @@ def _validate_endpoint_url(
         return None, "invalid_url", "URL must use http or https with a host name"
     if port is not None and not (1 <= port <= 65535):
         return None, "invalid_url", "URL port out of range"
+    if "@" in parts.netloc or parts.query:
+        return (
+            None,
+            "insecure_transport",
+            "refused to probe URL containing userinfo or query parameters; pass bearer tokens via --*-token-env or --*-token-file",
+        )
     effective_port = port or (443 if scheme == "https" else 80)
 
     if has_token and scheme == "http" and not _is_loopback_host(parts.hostname):
@@ -63,7 +73,7 @@ def _validate_endpoint_url(
             "insecure_transport",
             "refused to send bearer credential over non-loopback plaintext HTTP (use https://)",
         )
-    return (scheme, parts.hostname, effective_port, parts.path, parts.query), None, None
+    return (scheme, parts.hostname, effective_port, parts.path), None, None
 
 
 def _compute_remote_status_fingerprint(
@@ -76,7 +86,7 @@ def _compute_remote_status_fingerprint(
     if not isinstance(server, dict):
         return None
     principal = str(server.get("principal") or "")
-    schema = str(server.get("schema") if isinstance(server.get("schema"), int) else "")
+    schema = str(server.get("schema") if type(server.get("schema")) is int else "")
     seed = f"exograph-remote-status-v1:{clean_url}|{principal}|{schema}"
     digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
     return f"remote-status:{digest}"
@@ -112,14 +122,18 @@ def _classify_transport_error(exc: Exception) -> tuple[str, str]:
     return ("probe_error", type(exc).__name__)
 
 
-def _parse_sse_or_json(content_type: str, raw_body: bytes) -> dict[str, Any] | None:
+def _parse_jsonrpc_for_id(
+    content_type: str, raw_body: bytes, expected_id: int
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Extract the single JSON-RPC 2.0 response matching `expected_id` from SSE or JSON."""
     text = raw_body.decode("utf-8", errors="replace").strip()
     if not text:
-        return None
+        return None, "empty response body"
+
+    objects: list[dict[str, Any]] = []
     media = content_type.split(";", 1)[0].strip().lower()
     if media == "text/event-stream" or text.startswith("data:") or "\ndata:" in text:
         data_lines: list[str] = []
-        last_obj: dict[str, Any] | None = None
         for line in text.splitlines():
             if line.startswith("data:"):
                 data_lines.append(line[5:].lstrip())
@@ -129,7 +143,7 @@ def _parse_sse_or_json(content_type: str, raw_body: bytes) -> dict[str, Any] | N
                 try:
                     parsed = json.loads(payload)
                     if isinstance(parsed, dict):
-                        last_obj = parsed
+                        objects.append(parsed)
                 except ValueError:
                     pass
         if data_lines:
@@ -137,15 +151,27 @@ def _parse_sse_or_json(content_type: str, raw_body: bytes) -> dict[str, Any] | N
             try:
                 parsed = json.loads(payload)
                 if isinstance(parsed, dict):
-                    last_obj = parsed
+                    objects.append(parsed)
             except ValueError:
                 pass
-        return last_obj
-    try:
-        parsed = json.loads(text)
-    except ValueError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
+    else:
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                objects.append(parsed)
+        except ValueError:
+            return None, "response was not valid JSON"
+
+    matching = [
+        obj
+        for obj in objects
+        if obj.get("jsonrpc") == "2.0" and type(obj.get("id")) is int and obj["id"] == expected_id
+    ]
+    if not matching:
+        return None, f"no JSON-RPC 2.0 response matching request id {expected_id}"
+    if len(matching) > 1:
+        return None, f"multiple conflicting JSON-RPC responses for request id {expected_id}"
+    return matching[0], None
 
 
 def _extract_status_from_mcp_result(
@@ -156,7 +182,9 @@ def _extract_status_from_mcp_result(
         return None, "status response was not valid JSON-RPC"
     if isinstance(rpc_msg.get("error"), dict):
         code = rpc_msg["error"].get("code")
-        return None, f"status RPC returned error code {code}"
+        if type(code) is int:
+            return None, f"status RPC returned error code {code}"
+        return None, "status RPC returned non-integer error code"
     result = rpc_msg.get("result")
     if not isinstance(result, dict):
         return None, "status response missing result object"
@@ -179,47 +207,81 @@ def _extract_status_from_mcp_result(
 
 
 def _extract_safe_status_fields(
-    status_body: dict[str, Any] | None,
+    status_body: dict[str, Any] | None, *, require_essential: bool = True
 ) -> tuple[dict[str, Any], list[str]]:
-    """Validate and extract strictly allowlisted fields from an Exograph `status` body."""
+    """Validate and extract strictly allowlisted fields from an Exograph `status` body.
+
+    Exograph's `status.rs` always constructs `server.version`, `server.schema`, `server.role`,
+    and `server.principal`. When `require_essential` is True, missing/invalid essential fields
+    produce warnings that prevent verification.
+    """
     if not isinstance(status_body, dict):
         return {}, ["status payload is not an object"]
     server = status_body.get("server")
     totals = status_body.get("totals")
     out: dict[str, Any] = {}
     warnings: list[str] = []
-    if isinstance(server, dict):
-        if "version" in server:
-            ver = configs.validate_version_field(server.get("version"))
-            if ver is not None:
-                out["status_version"] = ver
-            else:
-                warnings.append("invalid or unexpected server.version field rejected")
-        role = server.get("role")
-        if isinstance(role, str) and role in ALLOWED_ROLES:
-            out["role"] = role
-        if type(server.get("schema")) is int:
-            out["index_schema"] = server["schema"]
-        trust = server.get("identity_trust")
-        if isinstance(trust, str) and trust in ALLOWED_TRUST:
-            out["identity_trust"] = trust
-        if "chain" in server:
-            chain = configs.validate_chain_field(server.get("chain"))
-            if chain is not None:
-                # Store an opaque digest of the delegation chain rather than echoing untrusted/private names.
-                digest = hashlib.sha256(
-                    ("exograph-chain-v1:" + " > ".join(chain)).encode("utf-8")
-                ).hexdigest()[:16]
-                out["chain_digest"] = f"chain:{digest}"
-                out["_raw_chain"] = chain
-            else:
-                warnings.append("invalid or unexpected server.chain field rejected")
+
+    if not isinstance(server, dict):
+        return {}, ["status payload missing server object"]
+
+    if "version" in server:
+        ver = configs.validate_version_field(server.get("version"))
+        if ver is not None:
+            out["status_version"] = ver
+        else:
+            warnings.append("invalid or unexpected server.version field rejected")
+    elif require_essential:
+        warnings.append("status server.version is missing")
+
+    role = server.get("role")
+    if isinstance(role, str) and role in ALLOWED_ROLES:
+        out["role"] = role
+    elif require_essential:
+        warnings.append("status server.role is missing or invalid")
+
+    if type(server.get("schema")) is int:
+        out["index_schema"] = server["schema"]
+    elif require_essential:
+        warnings.append("status server.schema is missing or invalid")
+
+    principal = server.get("principal")
+    if isinstance(principal, str) and principal.strip():
+        out["has_principal"] = True
+    elif require_essential:
+        warnings.append("status server.principal is missing")
+
+    trust = server.get("identity_trust")
+    if isinstance(trust, str) and trust in ALLOWED_TRUST:
+        out["identity_trust"] = trust
+
+    if "chain" in server:
+        chain = configs.validate_chain_field(server.get("chain"))
+        if chain is not None:
+            digest = hashlib.sha256(
+                ("exograph-chain-v1:" + " > ".join(chain)).encode("utf-8")
+            ).hexdigest()[:16]
+            out["chain_digest"] = f"chain:{digest}"
+            out["_raw_chain"] = chain
+        else:
+            warnings.append("invalid or unexpected server.chain field rejected")
+
+    # Detect live config error and truncated status responses without echoing raw error text
+    if server.get("config_error"):
+        out["has_config_error"] = True
+    if status_body.get("cut") or server.get("cut"):
+        out["partial_answer"] = True
+
     if isinstance(totals, dict):
         if type(totals.get("repos")) is int:
             out["repos"] = totals["repos"]
         if type(totals.get("behind")) is int:
             out["behind"] = totals["behind"]
     return out, warnings
+
+
+def re_protocol_ok(text: str) -> bool:
+    return bool(text) and len(text) <= 32 and all(ch.isdigit() or ch == "-" for ch in text)
 
 
 def probe_http_mcp(
@@ -234,6 +296,7 @@ def probe_http_mcp(
     clean_url, url_redacted = configs.sanitize_url(url)
     result: dict[str, Any] = {
         "url": clean_url,
+        "url_port": None,
         "url_had_redacted_parts": url_redacted,
         "probe_state": "inaccessible",
         "http_status": None,
@@ -255,10 +318,9 @@ def probe_http_mcp(
         result["error"] = err_msg
         return result
 
-    scheme, host, port, raw_path, raw_query = parsed_url
+    scheme, host, port, raw_path = parsed_url
+    result["url_port"] = port
     path = raw_path or "/mcp"
-    if raw_query:
-        path = f"{path}?{raw_query}"
 
     base_headers: dict[str, str] = {
         "Accept": "application/json, text/event-stream",
@@ -294,12 +356,13 @@ def probe_http_mcp(
             conn.close()
 
     try:
-        # 1. MCP initialize handshake (fall back to 2025-03-26 if server rejects 2025-11-25)
+        # 1. MCP initialize handshake (id=1)
         init_versions = (MCP_PROTOCOL_VERSION, "2025-03-26")
         status_code = 0
         resp_headers: dict[str, str] = {}
         raw = b""
         msg: dict[str, Any] | None = None
+        parse_err: str | None = None
         for proto_ver in init_versions:
             init_req = {
                 "jsonrpc": "2.0",
@@ -319,7 +382,9 @@ def probe_http_mcp(
             if status_code == 400 and proto_ver != init_versions[-1]:
                 continue
             if 200 <= status_code < 300:
-                msg = _parse_sse_or_json(resp_headers.get("content-type", ""), raw)
+                msg, parse_err = _parse_jsonrpc_for_id(
+                    resp_headers.get("content-type", ""), raw, expected_id=1
+                )
                 err_obj = msg.get("error") if isinstance(msg, dict) else None
                 if (
                     isinstance(err_obj, dict)
@@ -327,6 +392,7 @@ def probe_http_mcp(
                     and proto_ver != init_versions[-1]
                 ):
                     msg = None
+                    parse_err = None
                     continue
             break
 
@@ -352,35 +418,34 @@ def probe_http_mcp(
             return result
 
         session_id = resp_headers.get("mcp-session-id")
-        if msg is None:
-            msg = _parse_sse_or_json(resp_headers.get("content-type", ""), raw)
-        if not isinstance(msg, dict) or not isinstance(msg.get("result"), dict):
+        if msg is None or not isinstance(msg.get("result"), dict):
             result["error_code"] = "invalid_mcp_response"
-            result["error"] = "response did not contain a valid MCP initialize result"
+            result["error"] = parse_err or "response did not contain a valid MCP initialize result"
             return result
 
         init_result = msg["result"]
         server_info = init_result.get("serverInfo")
         if isinstance(server_info, dict):
-            if "name" in server_info:
-                sname = configs.validate_server_name_field(server_info.get("name"))
-                if sname is not None:
-                    result["server_name"] = sname
-                else:
-                    result["field_warnings"].append("invalid serverInfo.name rejected")
-            if "version" in server_info:
-                sver = configs.validate_version_field(server_info.get("version"))
-                if sver is not None:
-                    result["observed_live_version"] = sver
-                else:
-                    result["field_warnings"].append("invalid serverInfo.version rejected")
+            sname = configs.validate_server_name_field(server_info.get("name"))
+            if sname is not None:
+                result["server_name"] = sname
+            else:
+                result["field_warnings"].append("unexpected or invalid serverInfo.name rejected")
+            sver = configs.validate_version_field(server_info.get("version"))
+            if sver is not None:
+                result["observed_live_version"] = sver
+            else:
+                result["field_warnings"].append("invalid or missing serverInfo.version rejected")
+        else:
+            result["field_warnings"].append("initialize result missing serverInfo")
+
         if isinstance(init_result.get("protocolVersion"), str) and re_protocol_ok(
             init_result["protocolVersion"]
         ):
             negotiated_protocol = init_result["protocolVersion"]
             result["protocol_version"] = negotiated_protocol
 
-        # 2. notifications/initialized (best-effort; some servers return 202)
+        # 2. notifications/initialized (best-effort)
         session_headers = {"MCP-Protocol-Version": negotiated_protocol}
         if session_id:
             session_headers["Mcp-Session-Id"] = session_id
@@ -393,7 +458,7 @@ def probe_http_mcp(
         except Exception:
             pass
 
-        # 3. Read-only `status` tool call — MUST succeed for probe_state == "ok"
+        # 3. Read-only `status` tool call (id=2) — MUST correlate to id=2 and return essential fields
         call_status, call_headers, call_raw = do_request(
             "POST",
             extra_headers=session_headers,
@@ -417,7 +482,16 @@ def probe_http_mcp(
             result["error"] = result["status_error"]
             return result
 
-        call_msg = _parse_sse_or_json(call_headers.get("content-type", ""), call_raw)
+        call_msg, call_parse_err = _parse_jsonrpc_for_id(
+            call_headers.get("content-type", ""), call_raw, expected_id=2
+        )
+        if call_msg is None:
+            result["probe_state"] = "partial_error"
+            result["error_code"] = "invalid_status_response"
+            result["status_error"] = call_parse_err or "status response correlation failed"
+            result["error"] = result["status_error"]
+            return result
+
         status_body, status_err = _extract_status_from_mcp_result(call_msg)
         if status_body is None:
             result["probe_state"] = "partial_error"
@@ -426,7 +500,7 @@ def probe_http_mcp(
             result["error"] = result["status_error"]
             return result
 
-        info, field_warnings = _extract_safe_status_fields(status_body)
+        info, field_warnings = _extract_safe_status_fields(status_body, require_essential=True)
         result["field_warnings"].extend(field_warnings)
         result["status_info"] = info
         if result["observed_live_version"] is None and info.get("status_version"):
@@ -468,10 +542,6 @@ def probe_http_mcp(
                 pass
 
 
-def re_protocol_ok(text: str) -> bool:
-    return bool(text) and len(text) <= 32 and all(ch.isdigit() or ch == "-" for ch in text)
-
-
 def probe_ui(
     url: str,
     *,
@@ -484,6 +554,7 @@ def probe_ui(
     clean_url, url_redacted = configs.sanitize_url(url)
     result: dict[str, Any] = {
         "url": clean_url,
+        "url_port": None,
         "url_had_redacted_parts": url_redacted,
         "probe_state": "inaccessible",
         "http_status": None,
@@ -506,7 +577,8 @@ def probe_ui(
         result["error"] = err_msg
         return result
 
-    scheme, host, port, raw_path, _ = parsed_url
+    scheme, host, port, raw_path = parsed_url
+    result["url_port"] = port
     base_path = raw_path.rstrip("/")
     if base_path.endswith("/api/session"):
         base_path = base_path[: -len("/api/session")]
@@ -565,25 +637,23 @@ def probe_ui(
             return result
 
         server = session_doc["server"]
-        if "name" in server:
-            sname = configs.validate_server_name_field(server.get("name"))
-            if sname is not None:
-                result["server_name"] = sname
-            else:
-                result["field_warnings"].append("invalid UI server.name rejected")
-        if "version" in server:
-            sver = configs.validate_version_field(server.get("version"))
-            if sver is not None:
-                result["observed_live_version"] = sver
-            else:
-                result["field_warnings"].append("invalid UI server.version rejected")
+        sname = configs.validate_server_name_field(server.get("name"))
+        if sname is not None:
+            result["server_name"] = sname
+        else:
+            result["field_warnings"].append("unexpected or invalid UI server.name rejected")
+        sver = configs.validate_version_field(server.get("version"))
+        if sver is not None:
+            result["observed_live_version"] = sver
+        else:
+            result["field_warnings"].append("invalid or missing UI server.version rejected")
         mode = session_doc.get("mode")
         if isinstance(mode, str) and mode in ALLOWED_UI_MODES:
             result["ui_mode"] = mode
         if type(session_doc.get("api")) is int:
             result["api_version"] = session_doc["api"]
 
-        # Read-only POST /api/status — MUST succeed for probe_state == "ok"
+        # Read-only POST /api/status — MUST succeed and return essential fields
         status_headers = dict(headers)
         status_headers["Content-Type"] = "application/json"
         conn = _open_connection(scheme, host, port, timeout=timeout, ca_file=ca_file)
@@ -624,7 +694,7 @@ def probe_ui(
             result["error"] = result["status_error"]
             return result
 
-        info, field_warnings = _extract_safe_status_fields(status_body)
+        info, field_warnings = _extract_safe_status_fields(status_body, require_essential=True)
         result["field_warnings"].extend(field_warnings)
         result["status_info"] = info
         result["remote_status_fingerprint"] = _compute_remote_status_fingerprint(
@@ -674,6 +744,19 @@ def _read_proc_launch_env(proc_dir: pathlib.Path) -> tuple[str | None, pathlib.P
     return exo_root, proc_home, True
 
 
+def _classify_pid_mode(parsed: dict[str, Any] | None) -> str:
+    if not isinstance(parsed, dict):
+        return "unknown"
+    sub = parsed.get("subcommand")
+    if sub == "ui":
+        return "ui"
+    if sub == "serve":
+        if parsed.get("is_http"):
+            return "http_ui" if parsed.get("ui_flag") else "http"
+        return "stdio"
+    return "other"
+
+
 def inspect_pid(
     pid: int,
     *,
@@ -683,11 +766,7 @@ def inspect_pid(
     installed_stat_key: tuple[int, int] | None = None,
     redact_paths: bool = False,
 ) -> dict[str, Any]:
-    """Read-only inspection of one explicit PID (never scans the process table).
-
-    Never exposes raw parsed arguments or environment variables; resolves the live root
-    using the process's actual cmdline, /proc/<pid>/environ, and /proc/<pid>/cwd.
-    """
+    """Read-only inspection of one explicit PID (never scans the process table)."""
     info: dict[str, Any] = {
         "pid": pid,
         "state": "unknown",
@@ -695,10 +774,14 @@ def inspect_pid(
         "exe_deleted": False,
         "exe_matches_configured": None,
         "exe_matches_installed": None,
+        "exe_identity_checked": False,
         "exe_is_source_build": False,
         "exe_origin": None,
         "cmdline": None,
         "subcommand": None,
+        "transport_mode": "unknown",
+        "explicit_port": None,
+        "_pid_chain": None,
         "live_root": None,
         "note": None,
     }
@@ -734,6 +817,9 @@ def inspect_pid(
         if argv:
             parsed = configs.parse_exograph_args(argv[1:])
             info["subcommand"] = parsed.get("subcommand")
+            info["transport_mode"] = _classify_pid_mode(parsed)
+            info["explicit_port"] = configs.extract_explicit_port(parsed)
+            info["_pid_chain"] = configs.expected_chain_from_args(parsed)
 
         cwd: pathlib.Path | None = None
         try:
@@ -753,6 +839,7 @@ def inspect_pid(
 
             exe_stat = os.stat(str(proc_dir / "exe"))
             exe_key = (exe_stat.st_dev, exe_stat.st_ino)
+            info["exe_identity_checked"] = True
             if configured_stat_key is not None:
                 info["exe_matches_configured"] = (not exe_deleted) and (
                     exe_key == configured_stat_key
@@ -766,7 +853,6 @@ def inspect_pid(
         except OSError as exc:
             info["note"] = f"could not inspect /proc/<pid>/exe: {exc.strerror or type(exc).__name__}"
 
-        # Resolve live root ONLY from the running process's own args and launch environment!
         if parsed is not None:
             raw_root = parsed.get("root")
             if raw_root is not None:
@@ -850,6 +936,9 @@ def inspect_pid(
             argv = line.split()
         parsed = configs.parse_exograph_args(argv[1:])
         info["subcommand"] = parsed.get("subcommand")
+        info["transport_mode"] = _classify_pid_mode(parsed)
+        info["explicit_port"] = configs.extract_explicit_port(parsed)
+        info["_pid_chain"] = configs.expected_chain_from_args(parsed)
         origin, is_src = configs.detect_binary_origin(argv[0], argv[0], None)
         info["exe_origin"] = origin
         info["exe_is_source_build"] = is_src
@@ -862,7 +951,6 @@ def inspect_pid(
                 source="live_pid_arg",
             )
         else:
-            # Cannot observe launch environment on non-Linux without /proc/<pid>/environ
             info["live_root"] = {
                 "opaque_id": None,
                 "basis": "live_env_unavailable",
@@ -918,7 +1006,7 @@ def load_live_status_capture(path: pathlib.Path) -> dict[str, Any]:
     if ver is None:
         raise ValueError("capture `server.version` is missing or not a valid version")
 
-    info, warnings = _extract_safe_status_fields(status_body)
+    info, warnings = _extract_safe_status_fields(status_body, require_essential=False)
     if warnings:
         raise ValueError("; ".join(warnings))
     return {

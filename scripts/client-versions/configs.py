@@ -45,18 +45,15 @@ SENSITIVE_FLAGS = {
     "--authorization",
 }
 
-# env(1) flags that consume a following argument
 ENV_FLAGS_WITH_ARG = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
-# env(1) flags that take no separate argument
 ENV_FLAGS_NO_ARG = {"-i", "--ignore-environment", "-0", "--null", "-v", "--debug"}
 
 TOKEN_PATTERN = re.compile(
     r"(?i)\b(?:exg_[A-Za-z0-9_-]{4,}|exgui_[A-Za-z0-9_-]{4,}|sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,})\b"
 )
 BEARER_PATTERN = re.compile(r"(?i)\bBearer\s+\S+")
-VERSION_PATTERN = re.compile(r"\bexograph\s+([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9._-]+)?)\b")
-STRICT_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9._-]+)?$")
-STRICT_SERVER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+VERSION_PATTERN = re.compile(r"\bexograph\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]{1,16})?)\b")
+STRICT_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]{1,16})?$")
 STRICT_IDENTITY_PATTERN = re.compile(r"^(?:person|agent|team):[a-z0-9][a-z0-9_-]{0,63}$")
 SCHEMA_LINE_PATTERN = re.compile(r"^\s*schema\s*=\s*([0-9]+)\s*(?:#.*)?$")
 TRIPLE_PATTERN = re.compile(r"^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?$")
@@ -81,15 +78,20 @@ def validate_version_field(raw: Any) -> str | None:
     if not isinstance(raw, str):
         return None
     norm = normalize_release(raw)
-    if norm and STRICT_VERSION_PATTERN.fullmatch(norm):
+    if (
+        norm
+        and len(norm) <= 32
+        and STRICT_VERSION_PATTERN.fullmatch(norm)
+        and not TOKEN_PATTERN.search(norm)
+    ):
         return norm
     return None
 
 
 def validate_server_name_field(raw: Any) -> str | None:
-    """Validate an untrusted serverInfo.name string against a strict allowlist."""
-    if isinstance(raw, str) and STRICT_SERVER_NAME_PATTERN.fullmatch(raw.strip()):
-        return raw.strip()
+    """Validate an untrusted serverInfo.name string (Exograph always reports 'exograph')."""
+    if isinstance(raw, str) and raw.strip() == "exograph":
+        return "exograph"
     return None
 
 
@@ -99,7 +101,11 @@ def validate_chain_field(raw: Any) -> list[str] | None:
         return None
     out: list[str] = []
     for item in raw:
-        if not isinstance(item, str) or not STRICT_IDENTITY_PATTERN.fullmatch(item):
+        if (
+            not isinstance(item, str)
+            or not STRICT_IDENTITY_PATTERN.fullmatch(item)
+            or TOKEN_PATTERN.search(item)
+        ):
             return None
         out.append(item)
     return out
@@ -117,7 +123,6 @@ def sanitize_url(raw: str) -> tuple[str, bool]:
     redacted = False
     try:
         parts = urlsplit(raw)
-        # Access port inside try so out-of-range / nonnumeric ports don't raise uncaught ValueError
         _ = parts.port
     except ValueError:
         return ("[invalid-url]", True)
@@ -171,7 +176,6 @@ def sanitize_arg(
     root_opaque_label: str | None = None,
 ) -> str:
     """Sanitize a single command-line argument so credentials never leak."""
-    # Split `--flag=value` BEFORE checking for `://`, so `--url=https://user:pass@...` is redacted.
     if "=" in arg and arg.startswith("-"):
         flag, val = arg.split("=", 1)
         lower_flag = flag.lower()
@@ -190,44 +194,124 @@ def sanitize_arg(
 
 
 def _strip_env_wrapper(
-    cmd: str, args: list[str]
-) -> tuple[str, list[str], str | None, bool]:
-    """Unwrap `/usr/bin/env [flags...] [KEY=VAL...] <program> [args...]` safely."""
+    cmd: str,
+    args: list[str],
+    *,
+    base_env_root: str | None,
+    base_env_path: str | None,
+) -> dict[str, Any]:
+    """Unwrap `/usr/bin/env [flags...] [--] [KEY=VAL...] <program> [args...]` safely.
+
+    Honors `-i`/`--ignore-environment`, `-u`/`--unset`, and `--` (which ends env options
+    while still allowing subsequent `KEY=VAL` assignments). Marks `-S`/`--split-string` or
+    `-C`/`--chdir` as opaque because they cannot be resolved safely without executing env.
+    """
     if pathlib.Path(cmd).name != "env" or not args:
-        return cmd, args, None, False
+        return {
+            "command": cmd,
+            "args": args,
+            "env_root": base_env_root,
+            "env_path": base_env_path,
+            "cleared_env": False,
+            "opaque_wrapper": False,
+            "redacted_any": False,
+        }
+
     pos = 0
-    wrapper_env_root: str | None = None
+    end_of_options = False
+    env_root = base_env_root
+    env_path = base_env_path
+    cleared_env = False
+    opaque_wrapper = False
     redacted_any = False
+
     while pos < len(args):
         tok = args[pos]
-        if tok == "--":
-            pos += 1
-            break
-        if tok in ENV_FLAGS_WITH_ARG:
-            pos += 2
-            continue
-        if tok in ENV_FLAGS_NO_ARG or (
-            tok.startswith("--")
-            and any(tok.startswith(f + "=") for f in ("--unset", "--chdir", "--split-string"))
-        ):
-            pos += 1
-            continue
-        if tok.startswith("-") and len(tok) > 1 and "=" not in tok:
-            # Short combined flags like `-i0`
-            pos += 1
-            continue
+        if not end_of_options:
+            if tok == "--":
+                end_of_options = True
+                pos += 1
+                continue
+            if tok in ("-i", "--ignore-environment"):
+                cleared_env = True
+                env_root = None
+                env_path = None
+                pos += 1
+                continue
+            if tok in ("-u", "--unset"):
+                var_name = args[pos + 1] if pos + 1 < len(args) else ""
+                if var_name == "EXOGRAPH_ROOT":
+                    env_root = None
+                elif var_name == "PATH":
+                    env_path = None
+                pos += 2
+                continue
+            if tok.startswith("--unset="):
+                var_name = tok.split("=", 1)[1]
+                if var_name == "EXOGRAPH_ROOT":
+                    env_root = None
+                elif var_name == "PATH":
+                    env_path = None
+                pos += 1
+                continue
+            if tok in ("-S", "--split-string", "-C", "--chdir"):
+                opaque_wrapper = True
+                redacted_any = True
+                pos += 2
+                continue
+            if tok.startswith("--split-string=") or tok.startswith("--chdir="):
+                opaque_wrapper = True
+                redacted_any = True
+                pos += 1
+                continue
+            if tok in ENV_FLAGS_NO_ARG:
+                pos += 1
+                continue
+            if tok.startswith("-") and len(tok) > 1 and "=" not in tok:
+                # Combined short options like `-i0` or `-uVAR`
+                if "i" in tok[1:]:
+                    cleared_env = True
+                    env_root = None
+                    env_path = None
+                if "S" in tok[1:] or "C" in tok[1:]:
+                    opaque_wrapper = True
+                    redacted_any = True
+                pos += 1
+                continue
+
+        # Environment assignments remain valid EVEN AFTER `--` in POSIX env(1)!
         if "=" in tok:
             key, val = tok.split("=", 1)
             if key == "EXOGRAPH_ROOT":
-                wrapper_env_root = val
+                env_root = val.strip() if val.strip() else None
+            elif key == "PATH":
+                env_path = val
             else:
                 redacted_any = True
             pos += 1
             continue
         break
-    if pos < len(args):
-        return args[pos], args[pos + 1 :], wrapper_env_root, redacted_any
-    return cmd, args, wrapper_env_root, redacted_any
+
+    if opaque_wrapper or pos >= len(args):
+        return {
+            "command": None if opaque_wrapper else cmd,
+            "args": [] if opaque_wrapper else args,
+            "env_root": None if opaque_wrapper else env_root,
+            "env_path": env_path,
+            "cleared_env": cleared_env,
+            "opaque_wrapper": True,
+            "redacted_any": redacted_any,
+        }
+
+    return {
+        "command": args[pos],
+        "args": args[pos + 1 :],
+        "env_root": env_root,
+        "env_path": env_path,
+        "cleared_env": cleared_env,
+        "opaque_wrapper": False,
+        "redacted_any": redacted_any,
+    }
 
 
 def sanitize_command_line(
@@ -243,16 +327,20 @@ def sanitize_command_line(
     parts = [shown_cmd]
     hide_next = False
     redact_next_root = False
-    skip_env_flag_arg = False
+    skip_env_flag_arg: str | None = None
     in_env_prefix = pathlib.Path(command).name == "env"
+    env_end_of_options = False
     for arg in args:
         if hide_next:
             parts.append("[redacted]")
             hide_next = False
             continue
-        if skip_env_flag_arg:
-            parts.append(redact_path_text(redact_secret_text(arg), home, redact_paths))
-            skip_env_flag_arg = False
+        if skip_env_flag_arg is not None:
+            if skip_env_flag_arg in ("-S", "--split-string"):
+                parts.append("[redacted]")
+            else:
+                parts.append(redact_path_text(redact_secret_text(arg), home, redact_paths))
+            skip_env_flag_arg = None
             continue
         if redact_next_root:
             parts.append(
@@ -263,23 +351,31 @@ def sanitize_command_line(
             redact_next_root = False
             continue
         if in_env_prefix:
-            if arg == "--":
-                parts.append(arg)
-                in_env_prefix = False
-                continue
-            if arg in ENV_FLAGS_WITH_ARG:
-                parts.append(arg)
-                skip_env_flag_arg = True
-                continue
-            if arg in ENV_FLAGS_NO_ARG or (
-                arg.startswith("--")
-                and any(arg.startswith(f + "=") for f in ("--unset", "--chdir", "--split-string"))
-            ):
-                parts.append(redact_secret_text(arg))
-                continue
-            if arg.startswith("-") and len(arg) > 1 and "=" not in arg:
-                parts.append(arg)
-                continue
+            if not env_end_of_options:
+                if arg == "--":
+                    parts.append(arg)
+                    env_end_of_options = True
+                    continue
+                if arg in ENV_FLAGS_WITH_ARG:
+                    parts.append(arg)
+                    skip_env_flag_arg = arg
+                    continue
+                if arg.startswith("--split-string="):
+                    parts.append("--split-string=[redacted]")
+                    continue
+                if arg.startswith("--unset=") or arg.startswith("--chdir="):
+                    parts.append(redact_secret_text(arg))
+                    continue
+                if arg in ENV_FLAGS_NO_ARG:
+                    parts.append(arg)
+                    continue
+                if arg.startswith("-") and len(arg) > 1 and "=" not in arg:
+                    if "S" in arg[1:]:
+                        parts.append("[redacted]")
+                    else:
+                        parts.append(arg)
+                    continue
+            # KEY=VAL assignments are still redacted even after `--`
             if "=" in arg:
                 key, val = arg.split("=", 1)
                 if key == "EXOGRAPH_ROOT":
@@ -340,6 +436,7 @@ def parse_exograph_args(args: list[str]) -> dict[str, Any]:
         "is_http": False,
         "http_addr": None,
         "ui_flag": False,
+        "port": None,
         "as_identity": None,
         "for_identities": [],
         "agent_name": None,
@@ -379,6 +476,13 @@ def parse_exograph_args(args: list[str]) -> dict[str, Any]:
             info["http_addr"] = take_value()
         elif flag == "--ui":
             info["ui_flag"] = True
+        elif flag == "--port":
+            val = take_value()
+            if val is not None:
+                try:
+                    info["port"] = int(val)
+                except ValueError:
+                    pass
         elif flag == "--as":
             info["as_identity"] = take_value()
         elif flag == "--for":
@@ -389,6 +493,26 @@ def parse_exograph_args(args: list[str]) -> dict[str, Any]:
             info["agent_name"] = take_value()
 
     return info
+
+
+def extract_explicit_port(parsed: dict[str, Any]) -> int | None:
+    """Return an explicit non-zero bind port from parsed serve --http or ui args, else None."""
+    sub = parsed.get("subcommand")
+    if sub == "ui":
+        port = parsed.get("port")
+        if isinstance(port, int) and port > 0:
+            return port
+        return None
+    if sub == "serve" and parsed.get("is_http"):
+        addr = parsed.get("http_addr")
+        if isinstance(addr, str) and ":" in addr:
+            _, port_s = addr.rsplit(":", 1)
+            try:
+                p = int(port_s)
+                return p if p > 0 else None
+            except ValueError:
+                return None
+    return None
 
 
 def expected_chain_from_args(parsed: dict[str, Any] | None) -> list[str] | None:
@@ -488,11 +612,7 @@ def inspect_binary(
     timeout: float = 5.0,
     redact_paths: bool = False,
 ) -> dict[str, Any]:
-    """Inspect a local executable on disk without assuming it is a running server.
-
-    If `authorized_stat_keys` is provided, only binaries whose `(st_dev, st_ino)` is in that
-    set are executed for `--version` (preventing untrusted client config entries from running).
-    """
+    """Inspect a local executable on disk without assuming it is a running server."""
     result: dict[str, Any] = {
         "configured_path": redact_path_text(raw_command, home, redact_paths)
         if raw_command
@@ -509,6 +629,7 @@ def inspect_binary(
         "is_source_build": False,
         "binary_digest": None,
         "sha256_matches_expected": None,
+        "sha256_unreadable": False,
         "stat_key": None,
     }
     if not raw_command:
@@ -540,13 +661,18 @@ def inspect_binary(
     result["executable"] = os.access(realpath, os.X_OK)
     full_sha = file_sha256(realpath)
     result["binary_digest"] = full_sha[:16] if full_sha else None
-    if expected_sha256 is not None and full_sha is not None:
-        result["sha256_matches_expected"] = full_sha.lower() == expected_sha256.strip().lower()
-        result["binary_origin_note"] = (
-            "SHA-256 matches --expected-sha256"
-            if result["sha256_matches_expected"]
-            else "SHA-256 does NOT match --expected-sha256"
-        )
+    if expected_sha256 is not None:
+        if full_sha is None:
+            result["sha256_unreadable"] = True
+            result["sha256_matches_expected"] = False
+            result["binary_origin_note"] = "could not read binary to compute requested --expected-sha256"
+        else:
+            result["sha256_matches_expected"] = full_sha.lower() == expected_sha256.strip().lower()
+            result["binary_origin_note"] = (
+                "SHA-256 matches --expected-sha256"
+                if result["sha256_matches_expected"]
+                else "SHA-256 does NOT match --expected-sha256"
+            )
 
     if not result["executable"]:
         result["version_state"] = "not_executable"
@@ -750,6 +876,76 @@ def _strip_toml_comment(val_raw: str) -> str:
     return val_raw.strip()
 
 
+def _split_toml_dotted_key(key_raw: str) -> list[str]:
+    """Split a TOML bare/quoted/dotted key like `mcp_servers."exograph".args`."""
+    parts: list[str] = []
+    buf: list[str] = []
+    in_str: str | None = None
+    escaped = False
+    for ch in key_raw.strip():
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if ch == "\\" and in_str == '"':
+            buf.append(ch)
+            escaped = True
+            continue
+        if ch in ('"', "'"):
+            if in_str is None:
+                in_str = ch
+            elif in_str == ch:
+                in_str = None
+            buf.append(ch)
+            continue
+        if ch == "." and in_str is None:
+            piece = "".join(buf).strip()
+            if not piece:
+                raise ValueError("empty segment in dotted TOML key")
+            parts.append(_unquote_toml_key_part(piece))
+            buf = []
+            continue
+        buf.append(ch)
+    if in_str is not None:
+        raise ValueError("unclosed quote in TOML key")
+    tail = "".join(buf).strip()
+    if not tail:
+        raise ValueError("empty TOML key")
+    parts.append(_unquote_toml_key_part(tail))
+    return parts
+
+
+def _unquote_toml_key_part(part: str) -> str:
+    if (part.startswith('"') and part.endswith('"')) or (
+        part.startswith("'") and part.endswith("'")
+    ):
+        return _parse_toml_string_literal(part)
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", part):
+        raise ValueError(f"invalid bare TOML key: {part!r}")
+    return part
+
+
+def _split_toml_key_value(line: str) -> tuple[str, str]:
+    """Split `key = value` at the first `=` outside quotes."""
+    in_str: str | None = None
+    escaped = False
+    for i, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_str == '"':
+            escaped = True
+            continue
+        if ch in ('"', "'"):
+            if in_str is None:
+                in_str = ch
+            elif in_str == ch:
+                in_str = None
+        elif ch == "=" and in_str is None:
+            return line[:i].strip(), line[i + 1 :].strip()
+    raise ValueError("expected key = value in TOML")
+
+
 def _parse_toml_string_literal(token: str) -> str:
     if token.startswith('"') and token.endswith('"') and len(token) >= 2:
         val = json.loads(token)
@@ -861,10 +1057,8 @@ def _parse_toml_value(val_raw: str) -> Any:
         if tail:
             pairs.append(tail)
         for pair in pairs:
-            if "=" not in pair:
-                raise ValueError("invalid inline table entry")
-            k, v = pair.split("=", 1)
-            out[k.strip().strip('"').strip("'")] = _parse_toml_value(v)
+            k_raw, v_raw = _split_toml_key_value(pair)
+            _set_dotted_key(out, _split_toml_dotted_key(k_raw), _parse_toml_value(v_raw))
         return out
     try:
         return int(val_raw)
@@ -874,6 +1068,23 @@ def _parse_toml_value(val_raw: str) -> Any:
         return float(val_raw)
     except ValueError:
         raise ValueError(f"unsupported TOML value syntax: {val_raw[:24]!r}") from None
+
+
+def _set_dotted_key(target: dict[str, Any], parts: list[str], value: Any) -> None:
+    node = target
+    for part in parts[:-1]:
+        existing = node.get(part)
+        if existing is None:
+            nxt: dict[str, Any] = {}
+            node[part] = nxt
+            node = nxt
+        elif isinstance(existing, dict):
+            node = existing
+        else:
+            raise ValueError(f"TOML key conflict at {part!r}")
+    if parts[-1] in node:
+        raise ValueError(f"duplicate TOML key {parts[-1]!r}")
+    node[parts[-1]] = value
 
 
 def _parse_toml_minimal(text: str) -> dict[str, Any]:
@@ -888,27 +1099,27 @@ def _parse_toml_minimal(text: str) -> dict[str, Any]:
         if not line or line.startswith("#"):
             continue
         if line.startswith("[") and not line.startswith("[["):
-            end = line.find("]")
-            if end == -1:
+            stripped = _strip_toml_comment(line)
+            if not stripped.endswith("]"):
                 raise ValueError("unclosed TOML table header")
-            header = line[1:end].strip()
-            parts = [p.strip().strip('"').strip("'") for p in header.split(".") if p.strip()]
-            if not parts:
-                raise ValueError("empty TOML table header")
+            header = stripped[1:-1].strip()
+            parts = _split_toml_dotted_key(header)
             node = root
             for part in parts:
                 nxt = node.get(part)
-                if not isinstance(nxt, dict):
+                if nxt is None:
                     nxt = {}
                     node[part] = nxt
+                elif not isinstance(nxt, dict):
+                    raise ValueError(f"TOML table conflict at {part!r}")
                 node = nxt
             current = node
             continue
-        if "=" not in line:
-            raise ValueError("expected key = value in TOML")
-        key, val_raw = line.split("=", 1)
-        key = key.strip().strip('"').strip("'")
-        val_raw = _strip_toml_comment(val_raw.strip())
+        if line.startswith("[["):
+            raise ValueError("TOML array-of-tables not supported in minimal fallback")
+        key_raw, val_raw = _split_toml_key_value(line)
+        key_parts = _split_toml_dotted_key(key_raw)
+        val_raw = _strip_toml_comment(val_raw)
         if val_raw.startswith("[") and not val_raw.endswith("]"):
             buf = [val_raw]
             closed = False
@@ -924,7 +1135,7 @@ def _parse_toml_minimal(text: str) -> dict[str, Any]:
             if not closed:
                 raise ValueError("unclosed multiline TOML array")
             val_raw = " ".join(buf)
-        current[key] = _parse_toml_value(val_raw)
+        _set_dotted_key(current, key_parts, _parse_toml_value(val_raw))
     return root
 
 
@@ -973,12 +1184,16 @@ def _extract_server_entry(
 
     env_block = entry.get("env")
     env_root = None
+    env_path = None
     env_redacted = False
     if isinstance(env_block, dict):
         raw_env_root = env_block.get("EXOGRAPH_ROOT")
         if isinstance(raw_env_root, str) and raw_env_root.strip():
             env_root = raw_env_root.strip()
-        if any(k != "EXOGRAPH_ROOT" for k in env_block):
+        raw_env_path = env_block.get("PATH")
+        if isinstance(raw_env_path, str):
+            env_path = raw_env_path
+        if any(k not in ("EXOGRAPH_ROOT", "PATH") for k in env_block):
             env_redacted = True
 
     headers_block = entry.get("headers") or entry.get("http_headers")
@@ -1007,19 +1222,20 @@ def _extract_server_entry(
 
     if isinstance(raw_command, str) and raw_command.strip():
         cmd = raw_command.strip()
-        effective_cmd, effective_args, wrapper_env_root, wrapper_redacted = _strip_env_wrapper(
-            cmd, args
+        unwrapped = _strip_env_wrapper(
+            cmd, args, base_env_root=env_root, base_env_path=env_path
         )
-        # Wrapper `env EXOGRAPH_ROOT=...` overrides config-level `env.EXOGRAPH_ROOT`
-        if wrapper_env_root is not None:
-            env_root = wrapper_env_root
-        if wrapper_redacted:
-            env_redacted = True
-        parsed = parse_exograph_args(effective_args)
-        transport = "streamable-http" if parsed["is_http"] else "stdio"
+        effective_cmd = unwrapped["command"]
+        effective_args = unwrapped["args"]
+        parsed = parse_exograph_args(effective_args) if effective_cmd else None
+        transport = "unknown"
+        if parsed is not None:
+            transport = "streamable-http" if parsed["is_http"] else "stdio"
         return {
             "enabled": enabled,
             "args_valid": args_valid,
+            "opaque_wrapper": unwrapped["opaque_wrapper"],
+            "cleared_env": unwrapped["cleared_env"],
             "transport": transport,
             "command": effective_cmd,
             "raw_command": cmd,
@@ -1027,11 +1243,17 @@ def _extract_server_entry(
             "raw_args": args,
             "parsed_args": parsed,
             "expected_chain": expected_chain_from_args(parsed),
-            "env_root": env_root,
+            "env_root": unwrapped["env_root"],
+            "env_path": unwrapped["env_path"],
             "remote_url": None,
             "remote_url_raw": None,
             "bearer_token_env_var": bearer_env_var,
-            "credentials_redacted": env_redacted or headers_redacted or (bearer_env_var is not None),
+            "credentials_redacted": (
+                env_redacted
+                or unwrapped["redacted_any"]
+                or headers_redacted
+                or (bearer_env_var is not None)
+            ),
         }
 
     if raw_url is not None:
@@ -1041,6 +1263,8 @@ def _extract_server_entry(
         return {
             "enabled": enabled,
             "args_valid": True,
+            "opaque_wrapper": False,
+            "cleared_env": False,
             "transport": transport,
             "command": None,
             "raw_command": None,
@@ -1049,6 +1273,7 @@ def _extract_server_entry(
             "parsed_args": None,
             "expected_chain": None,
             "env_root": env_root,
+            "env_path": env_path,
             "remote_url": clean_url,
             "remote_url_raw": raw_url,
             "bearer_token_env_var": bearer_env_var,
@@ -1060,6 +1285,8 @@ def _extract_server_entry(
     return {
         "enabled": enabled,
         "args_valid": args_valid,
+        "opaque_wrapper": False,
+        "cleared_env": False,
         "transport": "unknown",
         "command": None,
         "raw_command": None,
@@ -1068,6 +1295,7 @@ def _extract_server_entry(
         "parsed_args": None,
         "expected_chain": None,
         "env_root": env_root,
+        "env_path": env_path,
         "remote_url": None,
         "remote_url_raw": None,
         "bearer_token_env_var": bearer_env_var,
@@ -1127,7 +1355,10 @@ def read_client_config(
 
     try:
         raw_text = config_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
+        desc = "config file is not valid UTF-8" if isinstance(exc, UnicodeDecodeError) else (
+            f"could not read config: {exc.strerror or type(exc).__name__}"
+        )
         return {
             "client": client,
             "state": "config_parse_error",
@@ -1135,7 +1366,7 @@ def read_client_config(
             "config_exists": True,
             "cli_present": cli_found is not None,
             "entry": None,
-            "error": f"could not read config: {exc.strerror or type(exc).__name__}",
+            "error": desc,
         }
 
     try:
@@ -1235,10 +1466,12 @@ def read_client_config(
 def default_installed_binary(
     *,
     home: pathlib.Path,
-    path_env: str | None = None,
     install_dir: pathlib.Path | None = None,
 ) -> pathlib.Path | None:
-    """Resolve the explicit default installed binary location without scanning."""
+    """Resolve ONLY the explicit release install path (`$EXOGRAPH_INSTALL_DIR` or `~/.local/bin`).
+
+    Never silently executes an arbitrary `exograph` discovered on PATH without `--binary`.
+    """
     if install_dir is not None:
         candidate = install_dir / "exograph"
         if candidate.exists():
@@ -1246,4 +1479,4 @@ def default_installed_binary(
     local_bin = home / ".local" / "bin" / "exograph"
     if local_bin.exists():
         return local_bin
-    return find_on_path(path_env, "exograph")
+    return None

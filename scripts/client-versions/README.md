@@ -24,23 +24,27 @@ correction survives an installed cross-client handoff) by verifying *which binar
   runs `exograph init` or `sync`. (Note: if you invoke Exograph's own `status` tool
   manually against a legacy `0.1.0` SQLite index, SQLite may create `-wal` and `-shm`
   files beside `index.db`, as noted in [docs/support/setup.md](../../docs/support/setup.md).)
-- **No execution of untrusted configured binaries by default:** only the operator's
-  authorized `--binary` (and configured entries matching its exact inode) are executed for
-  `--version`. Different configured executables are inspected by path, permissions and
-  SHA-256 without running them unless `--allow-exec-configured` is passed, and disabled
-  entries are never executed or probed.
+- **No execution of untrusted configured binaries by default:** without `--binary`, only
+  the default release install path (`$EXOGRAPH_INSTALL_DIR/exograph` or
+  `~/.local/bin/exograph`) is inspected; a binary found only on `PATH` is never executed
+  implicitly without passing `--binary <path>`. Configured client executables are executed
+  only when they match the authorized binary's exact inode unless `--allow-exec-configured`
+  is passed, and disabled entries are never executed or probed.
 - **Explicit paths and authorized probes only — no scanning:** reads only the documented
   config file for each client (or explicit `--*-config` overrides, exiting `2` if an
-  explicit override file is missing), inspects only explicit PIDs (`--pid`), and contacts
-  only explicit URLs (`--ui-url`, `--http-url`, or opted-in `--probe-configured-remotes`).
-  Never scans filesystems, process tables, or network ports.
+  explicit override file is missing or unreadable), inspects only explicit PIDs (`--pid`),
+  and contacts only explicit URLs (`--ui-url`, `--http-url`, or opted-in
+  `--probe-configured-remotes` with per-client authorization via `--client-token-env`,
+  `--client-token-file`, or `--allow-unauthenticated-probe`). Never scans filesystems,
+  process tables, or network ports.
 - **No credential disclosure or arbitrary env-var exfiltration:** bearer tokens are passed
   only by environment variable name (`--http-token-env`, `--ui-token-env`,
   `--client-token-env`) or private file (`--*-token-file`), never as command-line values.
-  Config-supplied `bearer_token_env_var` names are **never** read automatically. Non-loopback
-  plaintext `http://` authenticated probes are refused (`insecure_transport`). Config `env`
-  and `headers` values, URL userinfo/queries/fragments/token segments, and untrusted remote
-  fields are stripped or allowlist-validated before output.
+  Config-supplied `bearer_token_env_var` names are **never** read automatically. URLs with
+  userinfo or query parameters and non-loopback plaintext `http://` authenticated probes
+  are refused (`insecure_transport`). Config `env` and `headers` values, `env(1)` wrapper
+  assignments, URL credentials/queries/fragments/token segments, and untrusted remote
+  fields are stripped or strictly allowlist-validated before output.
 - **Opaque root identity & strict live-root verification:** local roots are reported by a
   deterministic SHA-256 digest (`root:<16-hex>`) of their canonical real path. Configured
   root identity (`configured_root_identity`) and independently observed live root identity
@@ -189,33 +193,37 @@ local notes.
    `exograph serve --http` server before copying, so no write or SQLite transaction is in
    flight.
 2. Back up your primary memory root into a new private directory (`0700`), rejecting
-   unexpected symlinks first (the same safety check used in the 0.2.0 release notes) and
-   capturing the backup path in `BACKUP_DIR` in your current shell:
+   unexpected symlinks first (the same safety check used in the 0.2.0 release notes). The
+   command substitution runs with `set -eu`, so any failed symlink check, copy, or
+   verification aborts before printing or setting a verified `BACKUP_DIR`:
 
    ```sh
-   MEMORY_DIR="$HOME/exograph"
-   [ ! -e "$MEMORY_DIR" ] || MEMORY_DIR="$(cd -P "$MEMORY_DIR" && pwd -P)"
-   LINKS="$(
-     [ -e "$MEMORY_DIR" ] || exit 0
-     cd "$MEMORY_DIR" || exit 1
-     [ ! -L exograph.toml ] || [ -f exograph.toml ] || echo ./exograph.toml
-     for d in . ./credentials ./index ./mirrors ./vaults ./vaults/person ./vaults/team ./vaults/agent; do
-       if [ "$d" = . ] || [ -L "$d" ]; then
-         [ -d "$d" ] || echo "$d"
-         find -H "$d" -type l ! -path ./exograph.toml ! -path ./credentials ! -path ./index ! -path ./mirrors \
-           ! -path ./vaults ! -path ./vaults/person ! -path ./vaults/team ! -path ./vaults/agent || exit 1
-       fi
-     done
-   )"
-   if [ -n "$LINKS" ]; then
-     printf '%s\n' "Nothing was copied. Unexpected symlinks in $MEMORY_DIR:" "$LINKS" >&2
-     false
-   else
-     BACKUP_DIR="$(mktemp -d "$HOME/exograph-backup-before-upgrade.XXXXXX")"
-     chmod 700 "$BACKUP_DIR"
-     cp -RLp "$MEMORY_DIR" "$BACKUP_DIR/memory"
-     printf 'Backed up primary root to %s/memory\n' "$BACKUP_DIR"
-   fi
+   BACKUP_DIR="$(
+     set -eu
+     MEMORY_DIR="$HOME/exograph"
+     [ -d "$MEMORY_DIR" ]
+     MEMORY_DIR="$(cd -P "$MEMORY_DIR" && pwd -P)"
+     LINKS="$(
+       cd "$MEMORY_DIR"
+       [ ! -L exograph.toml ] || [ -f exograph.toml ] || echo ./exograph.toml
+       for d in . ./credentials ./index ./mirrors ./vaults ./vaults/person ./vaults/team ./vaults/agent; do
+         if [ "$d" = . ] || [ -L "$d" ]; then
+           [ -d "$d" ] || echo "$d"
+           find -H "$d" -type l ! -path ./exograph.toml ! -path ./credentials ! -path ./index ! -path ./mirrors \
+             ! -path ./vaults ! -path ./vaults/person ! -path ./vaults/team ! -path ./vaults/agent
+         fi
+       done
+     )"
+     if [ -n "$LINKS" ]; then
+       printf '%s\n' "Nothing was copied. Unexpected symlinks in $MEMORY_DIR:" "$LINKS" >&2
+       exit 1
+     fi
+     out="$(mktemp -d "$HOME/exograph-backup-before-upgrade.XXXXXX")"
+     chmod 700 "$out"
+     cp -RLp "$MEMORY_DIR" "$out/memory"
+     test -f "$out/memory/exograph.toml"
+     printf '%s\n' "$out"
+   )" && printf 'Backed up primary root to %s/memory\n' "$BACKUP_DIR"
    ```
 
    Record the printed `$BACKUP_DIR` value somewhere private before continuing.
@@ -365,12 +373,16 @@ the upgraded root after the backup) or if you kept a separate legacy root untouc
 2. Reinstall `0.1.0` as in Option A and confirm `"$EXO_OLD" --version` says `exograph 0.1.0`.
 3. Either:
    - **Restore snapshot:** set `BACKUP_DIR` explicitly to the private backup folder printed
-     in Step 2, verify its `exograph.toml` exists before moving anything, then restore:
+     in Step 2. Every step is `&&`-chained so that a missing backup or an already-existing
+     destination stops before moving anything:
      ```sh
      BACKUP_DIR="$HOME/exograph-backup-before-upgrade.<replace-with-your-dir>"
-     test -f "$BACKUP_DIR/memory/exograph.toml"
-     mv "$HOME/exograph" "$HOME/exograph-failed-0.2.0"
-     cp -RLp "$BACKUP_DIR/memory" "$HOME/exograph"
+     FAILED_DIR="$HOME/exograph-failed-0.2.0"
+     test -f "$BACKUP_DIR/memory/exograph.toml" && \
+       test ! -e "$FAILED_DIR" && \
+       mv "$HOME/exograph" "$FAILED_DIR" && \
+       cp -RLp "$BACKUP_DIR/memory" "$HOME/exograph" && \
+       test -f "$HOME/exograph/exograph.toml"
      ```
    - **Switch back to the separate legacy root:** leave the upgraded root aside for
      inspection and manually point each client's `--root` (and hosted server `--root`)

@@ -10,12 +10,12 @@ tables or network ports, never edits clients, never terminates apps, and never
 reveals credentials.
 
 Exit codes:
-  0  All active targets verified clean with live version and live root evidence.
+  0  All active targets verified clean with live version, executable and live root evidence.
   1  One or more mismatches, stale processes, source builds, wrong roots, incomplete
      or inaccessible probes, or non-executable binaries.
-  2  Invalid invocation or unreadable/missing explicit input file.
-  3  No concrete mismatch found, but live version, live root or unexecuted binary
-     version remains unobservable (manual verification required).
+  2  Invalid invocation or missing/unreadable explicit input file.
+  3  No concrete mismatch found, but live version, live root, process executable identity,
+     or unexecuted binary version remains unobservable (manual verification required).
 """
 
 from __future__ import annotations
@@ -57,10 +57,11 @@ def _read_token(env_var: str | None, token_file: str | None, label: str) -> str 
     if token_file:
         try:
             text = pathlib.Path(token_file).read_text(encoding="utf-8").strip()
-        except OSError as exc:
-            raise ValueError(
-                f"could not read --{label}-token-file: {exc.strerror or type(exc).__name__}"
-            ) from None
+        except (OSError, UnicodeDecodeError) as exc:
+            desc = "not valid UTF-8" if isinstance(exc, UnicodeDecodeError) else (
+                exc.strerror or type(exc).__name__
+            )
+            raise ValueError(f"could not read --{label}-token-file: {desc}") from None
         return text or None
     return None
 
@@ -143,7 +144,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="TARGET=FILE",
-        help="Load a captured live `status` tool JSON output for TARGET (manual introspection fallback).",
+        help="Load a captured live `status` tool JSON output for TARGET (repeatable; manual fallback).",
     )
     parser.add_argument(
         "--client-token-env",
@@ -160,9 +161,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Explicitly authorize a token file for probing CLIENT's configured remote URL.",
     )
     parser.add_argument(
+        "--allow-unauthenticated-probe",
+        action="append",
+        default=[],
+        choices=configs.CLIENTS,
+        help="Explicitly authorize probing CLIENT's configured remote URL without a bearer token.",
+    )
+    parser.add_argument(
         "--probe-configured-remotes",
         action="store_true",
-        help="Authorize probing enabled remote HTTP MCP URLs configured inside client configs (never reads arbitrary env vars).",
+        help="Enable probing authorized remote HTTP MCP URLs configured inside client configs.",
     )
     parser.add_argument(
         "--allow-exec-configured",
@@ -199,6 +207,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the full report as JSON.",
     )
     return parser
+
+
+def _format_pid_line(p: dict[str, Any]) -> str:
+    desc = f"pid {p['pid']} ({p['state']}, mode={p.get('transport_mode', 'unknown')})"
+    if p.get("exe_deleted"):
+        desc += " [executable replaced/deleted on disk]"
+    elif p.get("exe_matches_configured") is False or p.get("exe_matches_installed") is False:
+        desc += " [running executable differs from disk]"
+    elif p.get("exe_matches_installed") is True:
+        desc += " [exe inode matches disk]"
+    elif p.get("state") == "running":
+        desc += " [exe identity unverified]"
+    return desc
 
 
 def format_report(report: dict[str, Any]) -> str:
@@ -242,28 +263,36 @@ def format_report(report: dict[str, Any]) -> str:
             live = f"{live} (via {t['live_observation_source']})"
         lines.append(f"  Observed live:    {live}")
 
+        # Report configured root and observed live root separately so mismatches are never hidden
         cfg_root = t.get("configured_root_identity")
+        cfg_root_info = t.get("configured_root") or {}
+        if cfg_root:
+            cfg_suffix = (
+                " (matches intended)"
+                if cfg_root_info.get("matches_intended") is True
+                else (" (MISMATCH vs intended)" if cfg_root_info.get("matches_intended") is False else "")
+            )
+            lines.append(f"  Configured root:  {cfg_root}{cfg_suffix}")
+        elif t["target"] in configs.CLIENTS:
+            lines.append("  Configured root:  none")
+
         live_root = t.get("observed_live_root_identity")
         if live_root:
-            root_line = f"{live_root} (live verified)" if t.get("root_identity_verified_live") else f"{live_root} (live MISMATCH)"
-        elif cfg_root:
-            root_line = f"{cfg_root} (configured only; live root unobservable)"
+            live_suffix = " (live verified)" if t.get("root_identity_verified_live") else " (live MISMATCH)"
+            lines.append(f"  Observed root:    {live_root}{live_suffix}")
         elif t.get("remote_status_fingerprint"):
-            root_line = f"unobservable (status fingerprint {t['remote_status_fingerprint']})"
+            lines.append(
+                f"  Observed root:    unobservable (status fingerprint {t['remote_status_fingerprint']})"
+            )
         else:
-            root_line = "unknown"
-        lines.append(f"  Root identity:    {root_line}")
+            lines.append("  Observed root:    unobservable")
 
-        if t.get("process"):
-            p = t["process"]
-            p_desc = f"pid {p['pid']} ({p['state']})"
-            if p.get("exe_deleted"):
-                p_desc += " [executable replaced/deleted on disk]"
-            elif p.get("exe_matches_configured") is False or p.get("exe_matches_installed") is False:
-                p_desc += " [running executable differs from disk]"
-            elif p.get("exe_matches_installed") is True:
-                p_desc += " [exe inode matches disk]"
-            lines.append(f"  Process check:    {p_desc}")
+        proc_val = t.get("process")
+        if isinstance(proc_val, dict):
+            lines.append(f"  Process check:    {_format_pid_line(proc_val)}")
+        elif isinstance(proc_val, list):
+            for item in proc_val:
+                lines.append(f"  Process check:    {_format_pid_line(item)}")
         if t["flags"]:
             lines.append(f"  Flags:            {', '.join(t['flags'])}")
         for note in t["notes"]:
@@ -345,9 +374,17 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return diagnose.EXIT_USAGE
+            try:
+                override_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                desc = "is not valid UTF-8" if isinstance(exc, UnicodeDecodeError) else (
+                    exc.strerror or type(exc).__name__
+                )
+                print(f"error: explicit config file for {flag_name} cannot be read: {desc}", file=sys.stderr)
+                return diagnose.EXIT_USAGE
             overrides[client] = override_path
 
-    pids: dict[str, int] = {}
+    pids: dict[str, list[int]] = {}
     for raw in args.pid:
         try:
             target, val = _parse_key_value(raw, "--pid")
@@ -355,16 +392,17 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return diagnose.EXIT_USAGE
-        pids[target] = pid
+        pids.setdefault(target, []).append(pid)
 
-    captures: dict[str, dict[str, Any]] = {}
+    captures: dict[str, list[dict[str, Any]]] = {}
     for raw in args.live_status:
         try:
             target, val = _parse_key_value(raw, "--live-status")
-            captures[target] = probes.load_live_status_capture(pathlib.Path(val))
-        except (ValueError, OSError) as exc:
+            loaded = probes.load_live_status_capture(pathlib.Path(val))
+        except (ValueError, OSError, UnicodeDecodeError) as exc:
             print(f"error: could not load --live-status {raw!r}: {exc}", file=sys.stderr)
             return diagnose.EXIT_USAGE
+        captures.setdefault(target, []).append(loaded)
 
     client_tokens: dict[str, str] = {}
     try:
@@ -384,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
                 client_tokens[client] = tok
         ui_token = _read_token(args.ui_token_env, args.ui_token_file, "ui")
         http_token = _read_token(args.http_token_env, args.http_token_file, "http")
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, UnicodeDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return diagnose.EXIT_USAGE
 
@@ -411,6 +449,7 @@ def main(argv: list[str] | None = None) -> int:
         pids=pids,
         live_status_captures=captures,
         client_tokens=client_tokens,
+        allow_unauthenticated_clients=set(args.allow_unauthenticated_probe),
         probe_configured_remotes=args.probe_configured_remotes,
         allow_exec_configured=args.allow_exec_configured,
         expected_clients=set(args.expect_client),
