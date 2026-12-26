@@ -266,6 +266,18 @@ describe('the results by recorded origin', () => {
       expect(within(list()).getByRole('link', { name: 'tide-survey' })).toHaveFocus();
     });
     expect(chosen()).toEqual([rows()[1]]);
+
+    // Also in a browser that does not focus a link that is clicked.
+    act(() => {
+      within(list()).getByRole('link', { name: 'south-ledger' }).click();
+    });
+    expect(router.state.location.pathname).toBe('/inspect');
+    await act(() => router.navigate(-1));
+    await settled();
+    await waitFor(() => {
+      expect(within(list()).getByRole('link', { name: 'south-ledger' })).toHaveFocus();
+    });
+    expect(chosen()).toEqual([rows()[3]]);
   });
 
   it('do not take back what the person selected while they were looked up', async () => {
@@ -403,6 +415,17 @@ describe('the results by recorded origin', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(list().textContent).toBe(before);
 
+    // Nor is anything said when the write brought a hit that nothing is known of yet.
+    memory.put({ name: 'late', text: 'The ferry is late', cites: ['harbour-minutes'] });
+    client.state.find = () => page([memory.hit('late'), ...hits]);
+    await look(3);
+    await waitFor(() => {
+      expect(rows()[0]?.closest('li')).toHaveTextContent('Origin not known');
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(ranks()).toEqual([1, 2, 12, 13, 14, 15]);
+    client.state.find = () => page(hits);
+
     // A lookup is left to finish while the search is read again and again.
     let release: () => void = () => undefined;
     client.state.links = () =>
@@ -410,11 +433,11 @@ describe('the results by recorded origin', () => {
         release = resolve;
       });
     const sofar = asked(client, 'links');
-    await look(3);
+    await look(4);
     await waitFor(() => {
       expect(asked(client, 'links')).toBe(sofar + 3);
     });
-    await look(4);
+    await look(5);
     expect(asked(client, 'links')).toBe(sofar + 3);
     client.state.links = undefined;
     release();
@@ -468,6 +491,111 @@ describe('the results by recorded origin', () => {
     expect(asked(client, 'links')).toBe(sofar);
     expect(screen.getByRole('alert')).toHaveTextContent('Too many calls.');
     expect(rows()[12]?.closest('li')).toHaveTextContent('Origin not known');
+  });
+
+  it('wait for the next reading when a quiet lookup is refused, whatever came meanwhile', async () => {
+    const { memory, hits } = ferry();
+    const client = serving(memory, () => page(hits));
+    renderApp(client, '/search?q=ferry&group=origin');
+    await settled();
+    const before = list().textContent;
+    let refuse: () => void = () => undefined;
+    const refused = new Promise<void>((_, reject) => {
+      refuse = () => {
+        reject(new ApiError(429, 'refused', 'Too many calls.', undefined, undefined, 60));
+      };
+    });
+    client.state.links = () => refused;
+    for (const searches of [2, 3]) {
+      act(() => {
+        publishMemoryChange('look');
+      });
+      await waitFor(
+        () => {
+          expect(asked(client, 'search')).toBe(searches);
+        },
+        { timeout: 3000 },
+      );
+    }
+    await waitFor(() => {
+      expect(asked(client, 'links')).toBe(14 + 3);
+    });
+    client.state.links = undefined;
+    refuse();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(asked(client, 'links')).toBe(14 + 3);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(list().textContent).toBe(before);
+  });
+
+  it('keep Try again when the hit that failed is no longer found', async () => {
+    const user = userEvent.setup();
+    const { memory, hits } = ferry();
+    const client = serving(memory, () => page(hits.slice(0, 11)));
+    client.state.links = () =>
+      asked(client, 'links') > 10
+        ? Promise.reject(new ApiError(500, 'internal', 'The index broke.'))
+        : Promise.resolve();
+    renderApp(client, '/search?q=ferry&group=origin');
+    await screen.findByRole('alert');
+    client.state.links = undefined;
+    client.state.find = () => page(hits.slice(0, 10));
+    const sofar = asked(client, 'links');
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(asked(client, 'search')).toBe(2);
+      expect(list()).not.toHaveTextContent('tide-survey');
+    });
+    expect(asked(client, 'links')).toBe(sofar);
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('1 recorded origin among 10 of them');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('bring nothing back that was found for another search, or before they were turned off', async () => {
+    const user = userEvent.setup();
+    const { memory, hits } = ferry();
+    const client = serving(memory, () => page(hits));
+    renderApp(client, '/search?q=ferry&group=origin');
+    await settled();
+    const never = () => new Promise<void>(() => undefined);
+    client.state.links = never;
+    await user.click(groupButton());
+    await user.click(groupButton());
+    expect(await screen.findByText('Looking up their recorded origins…')).toBeInTheDocument();
+    expect(within(list()).queryByRole('link', { name: 'harbour-minutes' })).toBeNull();
+    client.state.links = undefined;
+    await user.click(groupButton());
+    await user.click(groupButton());
+    await settled();
+    client.state.links = never;
+    await user.type(screen.getByRole('textbox', { name: /Search notes/ }), ' quay');
+    expect(await screen.findByText('Looking up their recorded origins…')).toBeInTheDocument();
+    expect(within(list()).queryByRole('link', { name: 'harbour-minutes' })).toBeNull();
+  });
+
+  it('stay folded when a write moves the selected hit down', async () => {
+    const { memory } = ferry();
+    const found = (...names: string[]) => page(names.map(memory.hit));
+    const client = serving(memory, () => found('copy-01', 'copy-02', 'survey'));
+    renderApp(client, '/search?q=ferry&group=origin');
+    await settled();
+    act(() => {
+      rows()[1]?.focus();
+    });
+    // The place of the selected hit goes to a copy that is folded away.
+    client.state.find = () => found('south-desk', 'copy-01', 'copy-02', 'survey');
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(ranks()).toEqual([1, 2, 4]);
+    });
+    expect(chosen()).toEqual([rows()[2]]);
+    expect(rows()[2]).toHaveFocus();
+    expect(rows()[2]).toHaveTextContent('survey');
   });
 
   it('list each of two equal lines of a note once, folded or not', async () => {

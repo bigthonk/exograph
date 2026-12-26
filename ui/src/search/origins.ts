@@ -185,11 +185,7 @@ function looseTies(hit: Hit, ties: readonly Tie[]): TieKind[] {
   });
 }
 
-async function traceHit(
-  records: Records,
-  hit: Hit,
-  claim: LineId,
-): Promise<{ origin: HitOrigin; error?: ApiError }> {
+async function traceHit(records: Records, hit: Hit, claim: LineId): Promise<HitOrigin> {
   const loc = hit.loc as NoteLoc;
   const about: Link[] = [];
   const links: Link[] = [];
@@ -225,9 +221,9 @@ async function traceHit(
     const ties = tiesOf(claim, about);
     return { ties, loose: whole ? looseTies(hit, ties) : [], untold: !whole };
   };
-  const failed = (error: unknown, whole: boolean) => {
+  const failed = (error: unknown, whole: boolean): HitOrigin => {
     if (!(error instanceof ApiError)) throw error;
-    return { origin: { ...APART, state: 'failed' as const, ...told(whole) }, error };
+    return { ...APART, state: 'failed', ...told(whole) };
   };
 
   try {
@@ -284,18 +280,16 @@ async function traceHit(
   }
   const places = found.origins.flatMap((origin) => origin.places);
   return {
-    origin: {
-      state: gaps.size > 0 || !found.complete ? 'gap' : places.length > 0 ? 'traced' : 'none',
-      places,
-      gaps: [...gaps],
-      ...told(whole),
-    },
+    state: gaps.size > 0 || !found.complete ? 'gap' : places.length > 0 ? 'traced' : 'none',
+    places,
+    gaps: [...gaps],
+    ...told(whole),
   };
 }
 
 export interface Traced {
   origins: Map<Hit, HitOrigin>;
-  /** Why some hits are `failed`: the server's refusal, before a line that is gone. */
+  /** The failure after which nothing more was asked. Hits can be `failed` without it. */
   error: ApiError | undefined;
 }
 
@@ -315,17 +309,15 @@ export async function traceHits(
     if (claim) waiting.push({ hit, claim });
     else origins.set(hit, knownOrigin(hit) ?? APART);
   }
-  let error: ApiError | undefined;
   const work = async () => {
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       const traced = await traceHit(records, next.hit, next.claim);
       signal.throwIfAborted();
-      origins.set(next.hit, traced.origin);
-      error ??= traced.error;
+      origins.set(next.hit, traced);
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, work));
-  return { origins, error: records.refusal ?? error };
+  return { origins, error: records.refusal };
 }
 
 // ---- the groups ----

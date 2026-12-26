@@ -1079,6 +1079,8 @@ never by its words. A recorded contradiction or correction is named under the
 group, also when the search did not find it. A line that cites nothing, one
 whose origin cannot be followed and one that could not be asked about say so
 in different words, and each stays alone. The default is the list by rank.
+A search that is read again (section 8.6) looks the origins up again, as part
+of the same quiet reading.
 `ui/src/search/README.md` has the limits.
 
 `skipped`, `unindexed`, `partial`, `cut` and `match: "partial"` each

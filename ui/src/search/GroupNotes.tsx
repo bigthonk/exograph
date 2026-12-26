@@ -1,7 +1,7 @@
 // What a group of hits says under its first row: where it leads, who disagrees or corrects
 // it, and how many more hits it holds (README.md).
 
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import type { Hit } from '../api/generated';
@@ -12,6 +12,11 @@ import { isNoteLoc } from './loc';
 import { placeKey, type GroupTie, type HitGroup, type HitOrigin, type TieKind } from './origins';
 
 const LINK = 'text-accent underline underline-offset-2 hover:text-accent-hover';
+
+/** Back returns to the link that had the focus, and not every browser gives it to one clicked. */
+function focusLink(event: MouseEvent<HTMLAnchorElement>) {
+  event.currentTarget.focus({ preventScroll: true });
+}
 
 /** What could not be followed. Never more than that: a name could be of something hidden. */
 const GAPS: Record<GapReason | 'limit', string> = {
@@ -142,6 +147,7 @@ function PlaceLink({ place, names }: { place: OriginPlace; names: RepositoryName
         className={LINK}
         title={place.note}
         to={inspectHref({ vault: place.vault, note: place.note })}
+        onClick={focusLink}
       >
         {fileName(place.note)}
       </Link>
@@ -188,6 +194,7 @@ function TieText({
           note: tie.other.note,
           line: tie.other.line_id,
         })}
+        onClick={focusLink}
       >
         {name}
       </Link>

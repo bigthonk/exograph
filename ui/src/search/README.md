@@ -37,7 +37,7 @@ of the same lines and lead to the same origins.
 | Origin: `harbour-minutes` | Every citation led there                                              | yes       |
 | No origin recorded        | The line cites nothing. The record says so                            | no        |
 | Origin not fully known    | A citation is missing, not yours to open, unclear or too long a chain | no        |
-| Origin not known          | Its records could not be read. **Try again** asks for those hits only | no        |
+| Origin not known          | Its records could not be read, or are gone since the search           | no        |
 | Origin not checked yet    | The lookup is on its way                                              | as before |
 | … could not all be read   | A contradiction or correction may be recorded that is not named here  | no        |
 | nothing                   | Code, history or a whole note: there is no line to trace              | no        |
@@ -50,6 +50,8 @@ of the same lines and lead to the same origins.
   other without saying so.
 - Only recorded pointers count as disagreement. No mark means none is recorded that you may
   see, not that everybody agrees.
+- A disagreement is named also when its line, or the hit, was replaced since. The row of a line
+  says that, and so does the Inspector.
 - A source belongs to one vault, and citations stay within it: copies in two vaults are two
   groups. Lines of two vaults that cite the same code file or commit are one.
 - A source you may not open looks the same as one that is missing. What stands under the row names
@@ -57,6 +59,8 @@ of the same lines and lead to the same origins.
 - After a write, the origins are looked up again with the search. What was found stays until the
   answers are in, and when they fail, as the hits do. So what stands under a row can be as old as
   the row.
+- When the server refuses a lookup, an alert says so, and nothing more is looked up until
+  **Try again**. One that follows a write fails quietly, and the next reading asks again.
 - The links are those of today, so a search with `as_of` is listed by rank.
 - Only the hits read so far are grouped. **More** adds to the groups.
 - It costs one `links` call for each line hit, one more for each further 200 links of it, and the

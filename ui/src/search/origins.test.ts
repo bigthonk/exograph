@@ -184,7 +184,8 @@ describe('hits by recorded origin', () => {
       return memory.answer(tool, args);
     }, hits);
     expect([...origins.values()].map(({ state }) => state)).toEqual(['none', 'none', 'failed']);
-    expect(error?.code).toBe('not_found');
+    // One line that is gone is no failure of the server.
+    expect(error).toBeUndefined();
     expect(members).toEqual([[0], [1], [2]]);
   });
 

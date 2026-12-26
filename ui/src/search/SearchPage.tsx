@@ -135,6 +135,11 @@ export default function SearchPage() {
     if (at !== cursor) setCursor(at);
   }
 
+  // The selected result is never folded away: its group is listed whole. Which one is
+  // selected among other hits is known only after the above.
+  const around =
+    seenHits === hits ? groups?.find((group) => group.hits.includes(selected)) : undefined;
+
   // By its key a navigation is seen also when it leads to the address already shown: the
   // page's own write in between may never have been. An entry left and reached again
   // before a render is the one still shown, and keeps what was typed and selected there.
@@ -182,13 +187,10 @@ export default function SearchPage() {
     const mark = arrival?.place?.selected;
     const at = mark ? findMark(mark, hits) : opened ? indexOfOpened(opened, hits) : 0;
     setCursor(Math.max(at, 0));
-  }
-
-  // The selected result is never folded away: its group is listed whole.
-  const around = groups?.find((group) => group.hits.includes(selected));
-  if (around && around.hits[0] !== selected && !unfolded.includes(around.key)) {
+  } else if (around && around.hits[0] !== selected && !unfolded.includes(around.key)) {
     setUnfolded([...unfolded, around.key]);
   }
+
   // The hits listed, by their index, in the order they are listed in.
   const listed = useMemo(
     () => groups?.flatMap((group) => shownOf(group, unfolded)) ?? hits.map((_, index) => index),
@@ -489,7 +491,7 @@ export default function SearchPage() {
       {origins.error ? (
         <div className="mt-3">
           <p className="mb-2 text-md text-fg-muted">
-            Some origins could not be read, so those hits are on their own.
+            Some origins could not be read. None is looked up again until you try again.
           </p>
           <ServerError error={origins.error} onRetry={origins.retry} />
         </div>

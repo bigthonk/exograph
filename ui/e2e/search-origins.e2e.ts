@@ -69,8 +69,13 @@ const inSight = (page: Page) =>
     .evaluateAll((rows) =>
       rows.flatMap((row) => {
         const { top, bottom, left, right } = row.getBoundingClientRect();
-        const middle = document.elementFromPoint((left + right) / 2, bottom - 4);
-        const seen = top >= 0 && bottom <= window.innerHeight && middle && row.contains(middle);
+        // Nothing lies over either end of it, such as a bar the list scrolls under.
+        const seen =
+          top >= 0 &&
+          bottom <= window.innerHeight &&
+          [top + 4, bottom - 4].every((y) =>
+            row.contains(document.elementFromPoint((left + right) / 2, y)),
+          );
         return seen
           ? [new URL((row as HTMLAnchorElement).href).searchParams.get('note') ?? '']
           : [];

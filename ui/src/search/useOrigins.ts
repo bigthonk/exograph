@@ -1,8 +1,12 @@
-// Looks up the recorded origins of the hits shown, while they are grouped by them. When the
-// search is read again under the open page, this is part of that quiet reading (design spec
-// 8.6): what was found stays until the new answers are in, and stays if they fail.
+// Looks up the recorded origins of the hits shown, while they are grouped by them.
+//
+// - What the person asked for (a search, More, Try again) and the server refused is shown as
+//   an error. Nothing more is asked until the person tries again.
+// - What follows a search read again under the open page, or midnight, is quiet (design spec
+//   8.6): what was found stays until the new answers are in. If they fail it stays as well,
+//   no error is shown, and the next reading asks again.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { ApiError } from '../api/client';
 import type { Hit } from '../api/generated';
@@ -26,7 +30,7 @@ interface Settled {
   day: string;
   attempt: number;
   origins: ReadonlyMap<Hit, HitOrigin>;
-  /** Why some of them are `failed`. */
+  /** What the person is told of. */
   error: ApiError | undefined;
 }
 
@@ -48,6 +52,11 @@ export interface Origins {
   retry: () => void;
 }
 
+/** Whether `hits` are the ones before with more after them, and not read again. */
+function goesOn(before: readonly Hit[], hits: readonly Hit[]): boolean {
+  return before[0] === hits[0];
+}
+
 export function useOrigins(
   hits: readonly Hit[],
   /** The search the hits are of: the same when it is read again, or read on. */
@@ -65,9 +74,15 @@ export function useOrigins(
     running.current = null;
   }, []);
 
+  // What was found is for the listing it is under, and for as long as that is grouped.
+  if (!on && settled !== NONE) setSettled(NONE);
+  const newest = useRef(hits);
+  useLayoutEffect(() => {
+    newest.current = hits;
+  }, [hits]);
+
   const asked = settled.listing === listing && settled.attempt === attempt;
-  // While it shows that the server failed, nothing is asked until the person tries again.
-  const stopped = asked && settled.error !== undefined && settled.error.code !== 'not_found';
+  const stopped = asked && settled.error !== undefined;
   const checking =
     on && hits.length > 0 && !stopped && !(asked && settled.hits === hits && settled.day === day);
 
@@ -75,12 +90,12 @@ export function useOrigins(
   const before = useMemo(
     () =>
       new Map(
-        [...settled.origins].flatMap(([hit, origin]) => {
+        (settled.listing === listing ? [...settled.origins] : []).flatMap(([hit, origin]) => {
           const line = hitLine(hit);
           return line && origin.state !== 'failed' ? [[lineKey(line), origin] as const] : [];
         }),
       ),
-    [settled],
+    [listing, settled],
   );
 
   useEffect(() => {
@@ -95,11 +110,12 @@ export function useOrigins(
     stop();
     const controller = new AbortController();
     running.current = { round, controller };
+    const quiet = asked && (settled.day !== day || !goesOn(settled.hits, hits));
     // More adds to the hits there are, and those keep what was found.
     const kept = new Map(
       hits.flatMap((hit) => {
         const origin = settled.day === day ? settled.origins.get(hit) : undefined;
-        return origin && (asked || origin.state !== 'failed') ? [[hit, origin] as const] : [];
+        return origin && origin.state !== 'failed' ? [[hit, origin] as const] : [];
       }),
     );
     void traceHits(
@@ -110,24 +126,23 @@ export function useOrigins(
       ({ origins, error }) => {
         if (controller.signal.aborted) return;
         running.current = null;
-        const all = new Map([...kept, ...origins]);
-        if (error && error.code !== 'not_found' && settled.listing === listing) {
-          for (const [hit, origin] of origins) {
+        const now = { hits, listing, day, attempt, origins: new Map([...kept, ...origins]), error };
+        if (error) {
+          // The hits that came since are not asked about either.
+          now.hits = newest.current;
+          for (const hit of now.hits) {
             const line = hitLine(hit);
+            const origin = now.origins.get(hit) ?? knownOrigin(hit) ?? FAILED;
             const was = line && before.get(lineKey(line));
-            if (origin.state === 'failed' && was) all.set(hit, was);
+            now.origins.set(hit, origin.state === 'failed' && was ? was : origin);
+          }
+          // Unless the person asked for them meanwhile.
+          if (quiet && (now.hits === hits || !goesOn(hits, now.hits))) {
+            quietFailure(error);
+            now.error = undefined;
           }
         }
-        const failed = [...all.values()].some(({ state }) => state === 'failed');
-        if (error && !failed) quietFailure(error);
-        setSettled({
-          hits,
-          listing,
-          day,
-          attempt,
-          origins: all,
-          error: failed ? (error ?? settled.error) : undefined,
-        });
+        setSettled(now);
       },
       () => undefined, // Only when it was aborted.
     );
@@ -146,8 +161,6 @@ export function useOrigins(
       );
     });
   }, [before, hits, on, settled, stopped]);
-  const has = (wanted: HitOrigin['state'] | undefined) =>
-    groups?.some(({ origin }) => origin?.state === wanted) ?? false;
 
   const retry = useCallback(() => {
     setAttempt((n) => n + 1);
@@ -155,8 +168,8 @@ export function useOrigins(
 
   return {
     groups,
-    pending: has(undefined),
-    error: asked && has('failed') ? settled.error : undefined,
+    pending: groups?.some(({ origin }) => origin === null) ?? false,
+    error: on && asked && hits.length > 0 ? settled.error : undefined,
     retry,
   };
 }
