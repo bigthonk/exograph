@@ -1,0 +1,118 @@
+"""Run with python3 scripts/ci-scope/test_scope.py. No network or third-party packages."""
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import scope
+
+
+class Routing(unittest.TestCase):
+    def test_paths(self):
+        for path in ("site/index.html", "README.md", "docs/GUIDE.md", "docs/BENCHMARKS.md",
+                     "docs/decisions/change.md", "docs/ui/ACCEPTANCE.md"):
+            self.assertEqual(scope.route([path, "site/a b\nc"]), "editorial", path)
+        for path in ("ui/src/app.tsx", "ui/e2e/app.e2e.ts", "ui/index.html"):
+            self.assertEqual(scope.route([path]), "ui", path)
+        for path in ("Cargo.lock", "src/lib.rs", "rattle/rt/a.rt", "rattle/rust/a.rs",
+                     ".github/workflows/ci.yml", "scripts/ci-scope/scope.py", "ui/scripts/x",
+                     "ui/package-lock.json", "unknown.md", "docs/unknown.md", "docs/EVAL.md",
+                     "docs/CONTRACT.md", "docs/ASSUMPTIONS.md", "docs/ui/DESIGN.md",
+                     "docs/contract/tools-v2.json", "docs/landscape/matrix.md",
+                     "docs/audits/harness/test.rs"):
+            self.assertEqual(scope.route([path]), "full", path)
+        self.assertEqual(scope.route(["site/index.html", "ui/src/app.tsx"]), "full")
+        self.assertEqual(scope.route(["README.md"] * 301 + ["Cargo.toml"]), "full")
+        self.assertEqual(scope.route([]), "full")
+
+    def test_range(self):
+        with tempfile.TemporaryDirectory() as home, patch.dict(
+            os.environ, HOME=home, GIT_CONFIG_NOSYSTEM="1"
+        ):
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=home, text=True).strip()
+
+            def commit():
+                git("add", "-A")
+                git("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                    "commit", "-qm", "fixture")
+                return git("rev-parse", "HEAD")
+
+            git("init", "-q")
+            source = Path(home, "src.rs")
+            source.write_text("example")
+            base = commit()
+            site = Path(home, "site")
+            site.mkdir()
+            source.rename(site / "file\nname")
+            renamed = commit()
+            readme = Path(home, "README.md")
+            readme.write_text("example")
+            head = commit()
+            readme.unlink()
+            deleted = commit()
+
+            def check(start, end, expected, event="push", ref="refs/heads/main"):
+                self.assertEqual(scope.classify(event, ref, start, end, home), expected)
+
+            check(base, renamed, "full")  # Old name matters too.
+            check(base, head, "full")  # Last commit alone is editorial.
+            check(renamed, head, "editorial")
+            check(head, deleted, "editorial")
+            check(renamed, head, "editorial", "pull_request", "refs/pull/1/merge")
+            check(renamed, head, "full", "workflow_dispatch")
+            check(renamed, head, "full", "release")
+            check(renamed, head, "full", "push", "refs/tags/v1")
+            for missing in ("", "0" * 40, "f" * 40, "HEAD", deleted):
+                check(missing, head, "full")
+
+
+class Required(unittest.TestCase):
+    def test_aggregate_sees_all_jobs_and_exits_nonzero_on_failure(self):
+        ci = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
+        jobs = ci.read_text().split("\njobs:\n", 1)[1]
+        aggregate = jobs.split("\n  required:\n", 1)[1]
+        self.assertIn("    if: always()\n", aggregate)
+        self.assertIn("NEEDS: ${{ toJSON(needs) }}", aggregate)
+        self.assertIn("run: python3 scripts/ci-scope/scope.py check", aggregate)
+        dependencies = re.search(r"    needs: \[(.*)\]", aggregate).group(1).split(", ")
+        self.assertEqual(set(dependencies), set(re.findall(r"^  (\w+):$", jobs, re.M)) - {"required"})
+
+        needs = {job: {"result": "success"} for job in dependencies}
+        needs["scope"]["outputs"] = {"route": "full"}
+        for result, code in (("success", 0), ("failure", 1)):
+            needs["web"]["result"] = result
+            run = subprocess.run([sys.executable, scope.__file__, "check"], capture_output=True,
+                                 env={**os.environ, "NEEDS": json.dumps(needs)})
+            self.assertEqual(run.returncode, code, run.stderr)
+
+    def test_every_required_result_counts(self):
+        always = {"scope", "deny", "scripts", "comparison"}
+        jobs = always | {"rust", "rewrite", "props", "demo", "content", "checks", "web"}
+        for route, selected in [
+            ("full", {"rust", "rewrite", "props", "demo", "web"}),
+            ("ui", {"content", "web"}),
+            ("editorial", {"content", "checks"}),
+        ]:
+            required = always | selected
+            needs = {job: {"result": "success" if job in required else "skipped"}
+                     for job in jobs}
+            needs["scope"]["outputs"] = {"route": route}
+            self.assertTrue(scope.passed(needs))
+            for job in required:
+                for result in ("failure", "cancelled", "skipped"):
+                    bad = {**needs, job: {**needs[job], "result": result}}
+                    self.assertFalse(scope.passed(bad), (route, job, result))
+                self.assertFalse(scope.passed({k: v for k, v in needs.items() if k != job}))
+            needs["scope"]["outputs"] = {}
+            self.assertFalse(scope.passed(needs))
+
+
+if __name__ == "__main__":
+    unittest.main()
