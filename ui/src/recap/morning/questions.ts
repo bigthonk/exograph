@@ -5,7 +5,7 @@ import { decisionText } from '../../atlas/decisionText';
 import { noteKey } from '../../atlas/layout';
 import { linkTarget, textParts } from '../../provenance';
 import type { WriteChange } from '../window';
-import type { Place, Replaced } from './replaced';
+import type { Replaced } from './replaced';
 
 interface Ref {
   vault: string;
@@ -43,12 +43,8 @@ export function questionsIn(
     return names.get(noteKey(vault, title));
   };
 
-  const places: Place[] = [];
+  const citations: Ref[] = [];
   const detailed = new Set<string>();
-  const include = ({ vault, note, line }: Ref) => {
-    places.push({ vault, note, lineIds: [line] });
-    detailed.add(noteKey(vault, note));
-  };
   const questions = new Map<string, Question>();
   for (const write of writes) {
     const { vault, note } = write;
@@ -56,20 +52,23 @@ export function questionsIn(
       if (activity.category !== 'question' && activity.category !== 'contradiction') continue;
       const here = { vault, note, line: activity.line_id };
       if (questions.has(keyOf(here))) continue;
-      include(here);
+      detailed.add(noteKey(vault, note));
       const links = textParts(activity.text).flatMap((part) => {
         if (part.kind !== 'link') return [];
         const { title, lineId } = linkTarget(part.target);
         if (!lineId) return [];
         const path = pathOf(vault, title);
         const ref = path ? { vault, note: path, line: lineId } : undefined;
-        if (ref) include(ref);
+        if (ref) {
+          citations.push(ref);
+          detailed.add(noteKey(vault, ref.note));
+        }
         return [{ title, id: lineId, ref }];
       });
       questions.set(keyOf(here), { ...here, activity, late: write.at <= since, links });
     }
   }
-  return { questions: [...questions.values()], places, detailed };
+  return { questions: [...questions.values()], citations, detailed };
 }
 
 function support(line: ObsLine) {
@@ -98,8 +97,7 @@ export function openQuestions(questions: Question[], records: Replaced, day: str
   const status = (ref: Ref) => {
     const fate = records.of(ref.vault, ref.note, ref.line, day);
     if (fate.state !== 'replaced') return fate.state;
-    // An unread replacement can have a future start. Do not treat that as a resolution.
-    return fate.by.some((by) => by.record && !by.record.line.cut) ? 'replaced' : 'unchecked';
+    return fate.confirmed ? 'replaced' : 'unchecked';
   };
   for (const question of questions) {
     const { vault, note, activity, links } = question;
@@ -107,24 +105,34 @@ export function openQuestions(questions: Question[], records: Replaced, day: str
     const dispute = activity.category === 'contradiction';
     const state = status(question);
     if (state === 'replaced' || (line?.valid?.to && line.valid.to <= day)) continue;
-    const pointers = line?.pointers.filter((p) => p.type === 'contradicts') ?? [];
     const unchecked = !line || line.cut || activity.cut || state === 'unchecked';
-    const targets = links.flatMap(({ title, id, ref }) => {
-      if (
-        dispute &&
-        !pointers.some((p) => p.target === title && p.line_id === id && p.resolved && !p.cut)
-      )
-        return [];
+    // Only the record says which links are disputed. Repeating a link in the text
+    // neither adds a dispute nor accounts for a different pointer we could not read.
+    const refs = dispute
+      ? (line?.pointers ?? [])
+          .filter((p) => p.type === 'contradicts')
+          .map((p) =>
+            p.resolved && !p.cut
+              ? links.find((link) => link.title === p.target && link.id === p.line_id)?.ref
+              : undefined,
+          )
+      : links.map((link) => link.ref);
+    const targets = refs.flatMap((ref) => {
       const found = ref && record(ref);
       if (!ref || !found || found.line.cut || found.raw === undefined) return [];
       return [{ ref, found, state: status(ref) }];
     });
     const missing =
-      targets.length !== links.length ||
-      targets.some((target) => target.state === 'unchecked') ||
-      (dispute && (!pointers.length || pointers.length !== links.length));
+      targets.length !== refs.length || targets.some((target) => target.state === 'unchecked');
     // As in briefing/digest, a dispute also ends when every disputed line was replaced.
-    if (dispute && !unchecked && !missing && targets.every((t) => t.state === 'replaced')) continue;
+    if (
+      dispute &&
+      !unchecked &&
+      !missing &&
+      targets.length > 0 &&
+      targets.every((t) => t.state === 'replaced')
+    )
+      continue;
     if (unchecked || missing) incomplete = true;
     const item = {
       ...question,

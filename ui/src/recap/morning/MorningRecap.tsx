@@ -652,6 +652,7 @@ function Recap({ morning, reading }: { morning: Morning; reading: Reading }) {
             !candidate ||
             !!unchecked ||
             counts.observations === null ||
+            window.late.some((write) => write.lineIds.length === 0) ||
             coverage.baseline === 'scope-changed' ||
             !!morning.error
           }

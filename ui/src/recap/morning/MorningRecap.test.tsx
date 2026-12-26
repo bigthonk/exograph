@@ -382,6 +382,92 @@ describe('unresolved only', () => {
     expect(screen.getAllByRole('link')).toHaveLength(1);
   });
 
+  it('checks each disputed target once and leaves a standalone disagreement open', async () => {
+    const memory = eveningMemory();
+    dispute(memory);
+    const objection = memory.writes[0]?.lines[0];
+    if (!objection) throw new Error('missing dispute');
+    objection.text += ' See [[Berth plan#^abcdef123456]] again.';
+    ask(memory, 'other', 'The tide table disagrees.', 'contradiction');
+    memory.byHand.push(
+      written('answer', '2026-12-25T07:00:00Z', SCOUT, 'berths.md', ['Dock elsewhere.']),
+    );
+    memory.replacedBy[decision] = ['answer-0'];
+    visit(memory);
+    await toggle();
+    expect(text()).not.toMatch(/east berth|incomplete|Resolution not checked/);
+    expect(text()).toContain('The tide table disagrees.');
+    expect(screen.getByText('Disagreement')).toBeVisible();
+  });
+
+  it('does not settle a dispute if another disputed line still stands', async () => {
+    const memory = eveningMemory();
+    dispute(memory);
+    const objection = memory.writes[0]?.lines[0];
+    if (!objection) throw new Error('missing dispute');
+    objection.text += ' Also [[Berth plan#^abcdef123457]].';
+    memory.records['dispute-0']?.pointers?.push({
+      type: 'contradicts',
+      target: 'Berth plan',
+      line_id: 'abcdef123457',
+      resolved: true,
+    });
+    const other = written('other', '2026-12-20T12:00:00Z', SCOUT, 'berths.md', ['Unload at dawn.']);
+    for (const line of other.lines) line.line_id = 'abcdef123457';
+    memory.byHand.push(
+      other,
+      written('answer', '2026-12-25T07:00:00Z', SCOUT, 'berths.md', ['Dock elsewhere.']),
+    );
+    memory.replacedBy[decision] = ['answer-0'];
+    visit(memory);
+    await toggle();
+    expect(screen.getByRole('article', { name: 'Unload at dawn.' })).toHaveTextContent(
+      'Disagreement',
+    );
+    expect(text()).not.toContain('incomplete');
+  });
+
+  it('keeps a stale citation local to the question when the whole note was read', async () => {
+    const memory = eveningMemory();
+    overnight(memory);
+    ask(memory, 'ask', 'Can we dock? [[Berth plan#^deadbeef1234]]');
+    visit(memory);
+    await find('Unresolved only');
+    expect(text()).not.toContain('Not every line below was checked');
+    await toggle();
+    expect(text()).toContain('No verified decision link');
+    expect(text()).toContain('The list may be incomplete');
+  });
+
+  it('reports missing lines in a late write even when interval counts are complete', async () => {
+    const memory = eveningMemory();
+    await sleep(memory);
+    memory.writes.push(written('gone', '2026-12-24T20:59:00Z', SCOUT, 'tides.md', []));
+    visit(memory);
+    await toggle();
+    expect(text()).toContain('The list may be incomplete');
+    expect(text()).not.toContain('No open questions');
+  });
+
+  it('honors a verified answer even when a later correction was unavailable', async () => {
+    const memory = eveningMemory();
+    ask(memory, 'ask', 'When can we dock?');
+    memory.byHand.push(
+      written('answer', '2026-12-25T07:00:00Z', SCOUT, 'berths.md', ['At noon.']),
+      written('later', '2026-12-25T07:01:00Z', SCOUT, 'cranes/east.md', ['At one.']),
+    );
+    memory.replacedBy['ask-0'] = ['answer-0'];
+    memory.replacedBy['answer-0'] = ['later-0'];
+    memory.override = (route, { note }) =>
+      route === 'read' && note === 'cranes/east.md'
+        ? new ApiError(503, 'network', 'busy')
+        : undefined;
+    visit(memory);
+    await toggle();
+    expect(text()).toContain('The list may be incomplete');
+    expect(text()).not.toContain('When can we dock?');
+  });
+
   it('keeps the question with an unknown status when the evidence read fails', async () => {
     const memory = eveningMemory();
     ask(memory, 'ask', 'When can we dock?');
@@ -413,7 +499,7 @@ describe('unresolved only', () => {
     await toggle();
     expect(text()).toContain('Disagreement');
     expect(text()).not.toContain('When can we dock?');
-    vi.setSystemTime(MORNING + 86_400_000);
+    vi.setSystemTime(MORNING + 2 * 86_400_000);
     await userEvent.click(button('Read the recap again'));
     await screen.findByText(/No open questions or disagreements/);
     expect(text()).not.toContain('The east berth is closed.');

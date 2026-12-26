@@ -245,7 +245,7 @@ export async function readMorning(
   const writes = [...window.changes, ...window.late].filter((change) => change.kind === 'write');
   const rowOf: Reading['rowOf'] = ({ vault, writeId }) =>
     pages.writes.get(writeKey(vault, writeId));
-  const { questions, places, detailed } = questionsIn(
+  const { questions, citations, detailed } = questionsIn(
     writes,
     rowOf,
     window.coverage.graph === 'complete' ? listed.values() : [],
@@ -253,14 +253,14 @@ export async function readMorning(
   );
   const replaced = await readReplaced(
     api,
-    [...writes, ...places],
+    writes,
     (vault, path) => {
       const key = noteKey(vault, path);
       if (detailed.has(key)) return undefined;
       const note = listed.get(key);
       return note?.cut ? undefined : note?.superseded;
     },
-    { budget: READS * further, ...(signal ? { signal } : {}) },
+    { citations, budget: READS * further, ...(signal ? { signal } : {}) },
   );
   // The window reader made sure of the access before these reads. They took time as well.
   if (
