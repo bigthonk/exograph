@@ -8,6 +8,7 @@ import { Button } from '../components/Button';
 import { Page } from '../components/Page';
 import { ErrorState, LoadingState } from '../components/states';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
+import { NoteSearchCheck } from './NoteSearchCheck';
 
 function Card({
   title,
@@ -189,8 +190,7 @@ export default function StatusPage() {
       title="Status"
       description="Who you are on this server, the vaults you reach, and how current the index is."
       actions={
-        // Never `disabled`: it is the page's one control, so while the status loads the
-        // skip link would lead past the page, and a press of Refresh would lose the focus.
+        // Keep the first control in reach of the skip link and preserve focus on refresh.
         <Button
           aria-disabled={status.loading || undefined}
           className="aria-disabled:cursor-not-allowed aria-disabled:border-line-control aria-disabled:bg-surface-2 aria-disabled:text-fg-subtle"
@@ -280,6 +280,11 @@ export default function StatusPage() {
               <Repositories status={status.data} />
             </Card>
           </>
+        ) : null}
+        {session.vaults.read.length ? (
+          <Card title="Why is a paragraph missing from search?" className="md:col-span-2">
+            <NoteSearchCheck vaults={session.vaults.read} />
+          </Card>
         ) : null}
       </div>
     </Page>
