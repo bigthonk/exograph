@@ -173,6 +173,9 @@ function Result({ check }: { check: Check }) {
   if (read.error?.code === 'not_indexed' || search.error?.code === 'not_indexed') {
     return uncertain('Notes have not been indexed yet. Try again after indexing.');
   }
+  if (read.error?.code === 'network' || read.error?.code === 'internal') {
+    return uncertain('The server could not return the note. Check your connection and try again.');
+  }
   if (!detail || !exact) return uncertain(access);
   if (short) return uncertain(incomplete);
   if (!search.data) return uncertain('Search was unavailable. Check your access and try again.');

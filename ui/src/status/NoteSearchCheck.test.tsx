@@ -138,6 +138,35 @@ describe('Status explains the manual_edits controls', () => {
     expect(screen.getByText(/index.*behind/)).toBeInTheDocument();
   });
 
+  it('keeps spaces at both ends of a literal phrase', async () => {
+    const calls = show({ ...read(note), text: 'marigold', lines: [] }, empty);
+    enter(note, ' marigold ');
+    fireEvent.click(button());
+    expect(await screen.findByText(/No exact match/)).toBeInTheDocument();
+    expect(calls()[1]?.args).toMatchObject({ query: ' marigold ' });
+  });
+
+  it.each(['read', 'search'])('explains an unindexed %s', async (tool) => {
+    const error = new ApiError(409, 'not_indexed', 'secret');
+    show(tool === 'read' ? error : read(note), error);
+    enter(note, 'noon');
+    fireEvent.click(button());
+    expect(await screen.findByText(/have not been indexed/)).toBeInTheDocument();
+    expect(screen.queryByText(/No exact match|secret/)).toBeNull();
+  });
+
+  it.each([new ApiError(0, 'network', 'secret'), new ApiError(500, 'internal', 'secret')])(
+    'separates an unavailable read from a missing path (%#)',
+    async (error) => {
+      const calls = show(error, empty);
+      enter(note, 'noon');
+      fireEvent.click(button());
+      expect(await screen.findByText(/server could not return the note/)).toBeInTheDocument();
+      expect(screen.queryByText(/No exact match|secret|Check the exact path/)).toBeNull();
+      expect(calls().map((call) => call.tool)).toEqual(['read']);
+    },
+  );
+
   it('checks afresh after delayed indexing', async () => {
     const result = hits(source);
     const calls = show(read(source), result);
@@ -154,6 +183,10 @@ describe('Status explains the manual_edits controls', () => {
     ['unindexed', { ...empty, unindexed: { notes: true } }],
     ['more hits', { ...empty, more: true }],
     ['partial', { ...empty, partial: [{ vault, note }] }],
+    ['skipped filter', { ...empty, skipped: [{ scope: 'notes', filter: 'path' }] }],
+    ['partial match', { ...empty, match: 'partial' }],
+    ['shortened hit', { ...empty, hits: [{ loc: place(note), cut: true }] }],
+    ['shortened location', { ...empty, hits: [{ loc: { ...place(note), cut: true } }] }],
     ['cut', { ...empty, cut: true }],
     ['missing hits', { more: false, vaults: [vault] }],
     ['unknown completeness', { hits: [], vaults: [vault] }],
@@ -176,6 +209,9 @@ describe('Status explains the manual_edits controls', () => {
     { ...read(note), loc: place(note, 6) },
     { ...read(note), text: undefined },
     { ...read(note), lines: undefined },
+    { ...read(note), next: [12, 13] },
+    { ...read(note), lines: [{ loc: place(note, 10), cut: true }] },
+    { ...read(note), lines: [{ loc: { ...place(note, 10), cut: true } }] },
     { ...read(note), truncated: true },
     { ...read(note), cut: true },
   ])('does not send the phrase without a complete read of that path (%#)', async (answer) => {
