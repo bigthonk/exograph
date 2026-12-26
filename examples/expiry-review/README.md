@@ -122,14 +122,16 @@ by unique downstream decisions (`by_decision`):
   Decisions and non-extension intermediates that are already ended
   (`valid.to <= as_of`) or not yet active (`valid.from > as_of`) are excluded.
 - **Conflicting superseders:** when a single readable `[supersedes]` line (or
-  one interval among disjoint sequential replacements) covers the deadline
-  (`from <= cutoff < to`, or a single shortening replacement), it covers the
-  replaced line's expiry. When multiple overlapping `[supersedes]` lines apply
-  at the same cutoff, the original line is not suppressed; it is surfaced under
-  `unknown_validity` with `conflicting_superseders`.
+  exactly one replacement active at the deadline: `from <= cutoff < to`, using
+  the earliest applicable exclusive end date, or a single shortening
+  replacement) covers the deadline, it covers the replaced line's expiry. When
+  multiple `[supersedes]` lines are simultaneously active at the cutoff, the
+  original line is not suppressed; it is surfaced under `unknown_validity` with
+  `conflicting_superseders`.
 - **Supported downstream edges:** incoming line-level `mentions` and `endorses`
-  edges; outgoing `supersedes` edges from an extension that has taken effect
-  (`valid.from <= as_of`) back to the replaced line(s); outgoing `mentions`
+  edges; outgoing `supersedes` edges from an extension that has an established
+  start date on or before `as_of` (`valid.from <= as_of`, verified at each
+  chained replacement step) back to the replaced line(s); outgoing `mentions`
   from a reached `[reason]` line to the `[decision]` it explains; and incoming
   note-level `mentions`/`src` edges only when the target note has a single
   unreplaced observation and passed full read verification. `contradicts` edges

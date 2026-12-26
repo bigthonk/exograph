@@ -553,7 +553,26 @@ class Inspector:
             first_line = span[0] if span else 1
             for obs in body.get("lines") or []:
                 obs_loc = obs.get("loc") or {}
-                line_num = (obs_loc.get("lines") or [0])[0]
+                if (
+                    obs_loc.get("vault") != vault
+                    or obs_loc.get("note") != note_path
+                    or obs_loc.get("checksum") != page_loc.get("checksum")
+                ):
+                    self.add_gap("note_obs_location_mismatch", ref=f"{vault}:{note_path}")
+                    had_invalid_obs = True
+                    continue
+                obs_lines = obs_loc.get("lines")
+                if (
+                    not isinstance(obs_lines, list)
+                    or len(obs_lines) != 2
+                    or obs_lines[0] != obs_lines[1]
+                    or not isinstance(obs_lines[0], int)
+                    or isinstance(obs_lines[0], bool)
+                ):
+                    self.add_gap("note_line_out_of_range", ref=f"{vault}:{note_path}")
+                    had_invalid_obs = True
+                    continue
+                line_num = obs_lines[0]
                 offset = line_num - first_line
                 if not (0 <= offset < len(page_lines)):
                     self.add_gap("note_line_out_of_range", ref=f"{vault}:{note_path}")
@@ -605,6 +624,13 @@ class Inspector:
         review = parse_review_deadlines(raw_text)
         author = obs.get("author") or {}
         valid = obs.get("valid") or {}
+        superseded_by = []
+        for s_loc in obs.get("superseded_by") or []:
+            if "note" in s_loc:
+                if s_loc.get("vault") in self.readable_vaults:
+                    self.accessed_vaults.add(s_loc["vault"])
+                self._check_revision(s_loc)
+            superseded_by.append(key_of(s_loc))
         return {
             "key": key_of(loc),
             "ref": ref_of(key_of(loc)),
@@ -632,7 +658,7 @@ class Inspector:
                 {"anchor": a["anchor"], "drift": a["drift"], "basis": a["basis"]}
                 for a in (obs.get("anchors") or [])
             ],
-            "superseded_by": [key_of(s) for s in (obs.get("superseded_by") or [])],
+            "superseded_by": superseded_by,
             "raw_text": raw_text,
             "excerpt": excerpt_of(raw_text),
         }
@@ -666,6 +692,11 @@ class Inspector:
             if was_cut(body):
                 self.add_gap("links_response_cut", ref=label_ref)
                 return edges, False
+            returned_vaults = set(body.get("vaults") or [])
+            if not returned_vaults.issubset(set(self.readable_vaults)):
+                raise Unavailable("vault_scope_mismatch", "links returned an unreadable vault")
+            if not set(self.readable_vaults).issubset(returned_vaults):
+                raise Unavailable("links_scope_reduced", "links did not cover all readable vaults")
             for edge in body.get("edges") or []:
                 for end_name in ("from", "to"):
                     end = edge.get(end_name) or {}
@@ -824,27 +855,25 @@ class Inspector:
         return parsed
 
     def _effective_end_of(self, obs):
+        """Return the earliest applicable exclusive end date across @effective and valid.to."""
+        ends = []
         eff = obs["effective"]
         if not eff["malformed"] and eff["to_date"] is not None:
-            return eff["to_date"]
+            ends.append(eff["to_date"])
         end_str = obs["valid"].get("to")
-        if not end_str:
-            return None
-        parsed, _ = parse_contract_date(end_str)
-        return parsed
-
-    @staticmethod
-    def _intervals_overlap(a_start, a_end, b_start, b_end):
-        """True when half-open intervals [a_start, a_end) and [b_start, b_end) overlap."""
-        return (b_end is None or a_start < b_end) and (a_end is None or b_start < a_end)
+        if end_str:
+            parsed, _ = parse_contract_date(end_str)
+            if parsed is not None:
+                ends.append(parsed)
+        return min(ends) if ends else None
 
     def _supersession_coverage(self, obs, deadline_date):
         """Inspect `superseded_by` to determine if replacements cleanly cover `obs` at cutoff.
 
-        Checks both start and exclusive end dates of each superseder so disjoint
-        sequential intervals (e.g., [Jan 1, Mar 1) and [Mar 1, May 1)) do not falsely
-        conflict, while overlapping or competing intervals covering the cutoff surface
-        under `unknown_validity`.
+        Checks both start and earliest exclusive end dates of each superseder so
+        replacements that ended before the cutoff (even if they overlapped earlier)
+        do not falsely conflict at the cutoff, while multiple replacements active at
+        the cutoff surface under `unknown_validity`.
 
         Returns (covered, disputed_fork, superseder_keys, issues).
         """
@@ -885,26 +914,13 @@ class Inspector:
             if s_start <= cutoff and (s_end is None or cutoff < s_end)
         ]
 
-        # Check pairwise interval overlap among superseders (disjoint intervals never conflict).
-        has_overlap = False
-        for i in range(len(dated)):
-            _, a_start, a_end = dated[i]
-            for j in range(i + 1, len(dated)):
-                _, b_start, b_end = dated[j]
-                if self._intervals_overlap(a_start, a_end, b_start, b_end):
-                    has_overlap = True
-                    break
-            if has_overlap:
-                break
-
-        disputed_fork = False
-        if len(covering_cutoff) > 1 or (has_overlap and bool(covering_cutoff)):
+        disputed_fork = len(covering_cutoff) > 1
+        if disputed_fork:
             issues.append("conflicting_superseders")
-            disputed_fork = True
 
         # A single superseder that starts on/before cutoff (including one that shortens
         # the validity window and is evaluated on its own) covers the original cleanly;
-        # multiple disjoint superseders cover the original when exactly one covers cutoff.
+        # multiple superseders cover the original when exactly one covers cutoff.
         single_shortening = (
             len(superseders) == 1
             and len(dated) == 1
@@ -1163,9 +1179,10 @@ class Inspector:
             unreplaced_in_note, note_complete = self._unreplaced_observations_in_note(
                 obs["vault"], obs["note"]
             )
-            if note_complete and len(unreplaced_in_note) == 1 and unreplaced_in_note[0]["key"] == key:
-                for edge in note_level_refs:
-                    candidates.append(("note_" + edge["name"], key_of(edge["from"])))
+            if note_complete and len(unreplaced_in_note) == 1:
+                if unreplaced_in_note[0]["key"] == key:
+                    for edge in note_level_refs:
+                        candidates.append(("note_" + edge["name"], key_of(edge["from"])))
             elif note_complete:
                 for edge in note_level_refs:
                     src = edge["from"]
@@ -1223,16 +1240,19 @@ class Inspector:
         return hop
 
     def _has_started_on_as_of(self, obs):
-        """True unless `obs` explicitly starts strictly after `as_of`."""
+        """True only when `obs` has an established start date on or before `as_of`."""
+        starts = []
         start_str = obs["valid"].get("from")
         if start_str:
             start_date, _ = parse_contract_date(start_str)
-            if start_date is not None and start_date > self.as_of:
-                return False
+            if start_date is not None:
+                starts.append(start_date)
         eff = obs["effective"]
-        if not eff["malformed"] and eff["from_date"] is not None and eff["from_date"] > self.as_of:
+        if not eff["malformed"] and eff["from_date"] is not None:
+            starts.append(eff["from_date"])
+        if not starts:
             return False
-        return True
+        return max(starts) <= self.as_of
 
     def find_downstream_decisions(self, start_obs):
         """Bounded BFS from `start_obs` to unique active downstream `[decision]` lines.
@@ -1353,6 +1373,8 @@ class Inspector:
                     continue
 
                 next_is_start_chain = is_start_chain and relation == "supersedes"
+                if next_is_start_chain and nxt["category"] == "supersedes" and not self._has_started_on_as_of(nxt):
+                    continue
                 if not next_is_start_chain and not self._is_active_on_as_of(nxt):
                     continue
 
