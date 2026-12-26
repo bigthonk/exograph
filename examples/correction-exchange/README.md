@@ -1,0 +1,275 @@
+# Carry a correction between separately administered projects
+
+An organization may rely on a published result from another project without
+exposing its own downstream decisions to the publisher. This example carries a
+reviewed correction notice offline between two separately administered Exograph
+roots using only the existing read-only MCP tools (`status`, `read`, `links`).
+
+- **Two roots, zero callbacks:** publisher commands read only the origin root;
+  recipient commands read only the recipient root and import no networking
+  modules.
+- **Minimal notice:** crosses the boundary with an opaque origin identity,
+  stable reference, revision lineage (`sequence`, `revision`,
+  `superseded_sequence`, `superseded_revision`), effective date, human review
+  basis, minimal permitted explanation, and content digest (`notice_id`).
+- **Advisory preview only:** requires an explicit local recipient mapping,
+  previews affected local references and same-vault downstream dependents,
+  never writes to any Exograph vault, and never claims remote authority.
+- **Safe delivery semantics:** handles out-of-order delivery, exact duplicates,
+  stale notices, unknown publishers, unmapped references, and conflicting
+  histories.
+- **Access boundaries and completeness:** preserves per-caller vault access
+  boundaries and separates missing/unavailable data (`dependents: null`,
+  `complete: false`, exit `2`) from a verified negative result
+  (`dependents: []`, `complete: true`, exit `0`).
+
+## Try it
+
+Use Linux with Python 3.10 or later and a built `exograph` binary on `PATH`
+(or set `EXOGRAPH_BINARY=rattle/rust/target/debug/exograph`). The subshell
+below creates two completely separate disposable roots in a temporary `HOME`,
+publishes a human-reviewed correction from the origin root, deletes the origin
+root to prove no callback occurs, and previews the impact on a hidden local
+decision in the recipient root.
+
+```sh
+(
+  set -eu
+  export HOME="$(mktemp -d)"
+  binary="${EXOGRAPH_BINARY:-exograph}"
+  origin="$HOME/origin-cedar"
+  recipient="$HOME/recipient-kestrel"
+  mkdir -p "$origin/vaults/team/pub/sources" "$recipient"
+
+  cat > "$origin/exograph.toml" <<'EOF'
+schema = 2
+organisation = "cedar-lab"
+[people.clara]
+teams = ["pub"]
+EOF
+  printf '# Calibration Audit\n\nm1 Drift observed above 35 C.\n' \
+    > "$origin/vaults/team/pub/sources/audit.md"
+
+  cat > "$recipient/exograph.toml" <<'EOF'
+schema = 2
+organisation = "kestrel-ops"
+[people.dana]
+teams = ["ops"]
+[people.eli]
+teams = ["ops"]
+EOF
+
+  # 1. Origin records initial result (50 C) and later a human-authored correction (35 C).
+  r1_json=$("$binary" call --root "$origin" --as person:clara note_append \
+    '{"vault":"team/pub","note":"public/results.md","title":"Public Results","observations":[{"category":"result","text":"Safe thermal threshold is 50 C","provenance":"stated","effective_from":"2026-01-15","date":"2026-01-15","unsourced":"initial release"}]}')
+  l1=$(printf '%s\n' "$r1_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["written"][0]["line_id"])')
+  cs=$(printf '%s\n' "$r1_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["checksum"])')
+
+  r2_json=$("$binary" call --root "$origin" --as person:clara note_append \
+    "{\"vault\":\"team/pub\",\"note\":\"public/results.md\",\"expected_checksum\":\"$cs\",\"observations\":[{\"category\":\"supersedes\",\"text\":\"Safe thermal threshold is 35 C [[Public Results#^$l1]]\",\"provenance\":\"stated\",\"effective_from\":\"2026-02-20\",\"date\":\"2026-02-20\",\"sources\":[{\"title\":\"Calibration Audit\",\"at\":\"m1\"}]}]}")
+  l2=$(printf '%s\n' "$r2_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["written"][0]["line_id"])')
+  "$binary" sync --root "$origin" --no-fetch >/dev/null
+
+  # 2. Origin exports opaque baseline descriptor and previews + confirms the correction notice.
+  origin_id="origin:9f4c2a7e1b8d3056"
+  stable_ref="cedar-thermal-2026"
+  base_json=$(python3 examples/correction-exchange/exchange.py describe-ref \
+    --binary "$binary" --root "$origin" --as person:clara \
+    --origin-id "$origin_id" --stable-ref "$stable_ref" \
+    --line "team/pub:public/results.md#^$l1")
+  base_rev=$(printf '%s\n' "$base_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
+
+  pub_preview=$(python3 examples/correction-exchange/exchange.py publish \
+    --binary "$binary" --root "$origin" --as person:clara \
+    --origin-id "$origin_id" --stable-ref "$stable_ref" \
+    --line "team/pub:public/results.md#^$l2" \
+    --explanation "Thermal threshold lowered from 50 C to 35 C after calibration audit.")
+  confirm=$(printf '%s\n' "$pub_preview" | python3 -c 'import json,sys; print(json.load(sys.stdin)["confirmation"])')
+
+  python3 examples/correction-exchange/exchange.py publish \
+    --binary "$binary" --root "$origin" --as person:clara \
+    --origin-id "$origin_id" --stable-ref "$stable_ref" \
+    --line "team/pub:public/results.md#^$l2" \
+    --explanation "Thermal threshold lowered from 50 C to 35 C after calibration audit." \
+    --out "$HOME/notice-2.json" --confirm "$confirm"
+
+  # 3. Recipient records an adoption note and a hidden private decision, then maps them explicitly.
+  adopt_json=$("$binary" call --root "$recipient" --as person:dana note_append \
+    '{"vault":"team/ops","note":"external/cedar.md","title":"Cedar Threshold","observations":[{"category":"decision","text":"Adopt 50 C external thermal threshold","provenance":"stated","effective_from":"2026-01-20","date":"2026-01-20","unsourced":"adoption review"}]}')
+  adopt_id=$(printf '%s\n' "$adopt_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["written"][0]["line_id"])')
+  hidden_json=$("$binary" call --root "$recipient" --as person:dana note_append \
+    '{"vault":"person/dana","note":"private/expansion.md","title":"Site-B Expansion","observations":[{"category":"decision","text":"Approve private site-B bid assuming 50 C headroom","provenance":"stated","effective_from":"2026-01-25","date":"2026-01-25","unsourced":"private review"}]}')
+  hidden_id=$(printf '%s\n' "$hidden_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["written"][0]["line_id"])')
+  "$binary" sync --root "$recipient" --no-fetch >/dev/null
+
+  cat > "$HOME/mappings.json" <<EOF
+{
+  "schema": "exograph-correction-mappings/1",
+  "mappings": [
+    {
+      "origin_id": "$origin_id",
+      "stable_ref": "$stable_ref",
+      "baseline_revision": "$base_rev",
+      "baseline_sequence": 1,
+      "local_refs": [
+        "team/ops:external/cedar.md#^$adopt_id",
+        "person/dana:private/expansion.md#^$hidden_id"
+      ]
+    }
+  ]
+}
+EOF
+
+  # 4. Delete the origin root completely before recipient preview (proves zero callback).
+  rm -rf "$origin"
+
+  # 5. Dana sees both affected local references; nothing is written to the recipient vault.
+  python3 examples/correction-exchange/exchange.py preview \
+    --binary "$binary" --root "$recipient" --as person:dana \
+    --mappings "$HOME/mappings.json" --notice "$HOME/notice-2.json" \
+    --state "$HOME/receipts.json"
+
+  rm -rf "$HOME"
+)
+```
+
+## Use this from the existing workflow
+
+### Publisher workflow (origin root)
+
+1. **Record and review the correction normally.** Use the usual
+   [memory workflow](../memory-workflow/WORKFLOW.md) and `note_append` to
+   append a `stated` `[supersedes]` line pointing at the previous revision
+   (`[[Note Title#^<line_id>]]`) with a full `@effective:YYYY-MM-DD` date.
+   If an AI agent drafted the correction, a human must review it by appending a
+   `stated` `[endorsed]` line pointing at that `[supersedes]` line. Active
+   (unsuperseded) `[contradiction]` lines block emission until withdrawn.
+2. **Choose opaque public identifiers.** Pick an opaque `origin_id` matching
+   `origin:<16..64 lowercase hex>` (not your organization name, hostname, or
+   URL) and a `stable_ref` (`[a-z0-9][a-z0-9._-]{2,63}`) that stays fixed
+   across revisions. Optionally create an owner-only (`0600`) random
+   `--salt-file` (at least 16 bytes) so published `rev:...` hashes cannot be
+   tested against guessed Markdown lines.
+3. **Share the baseline descriptor once.** Run `describe-ref` on the initial
+   published observation to give external consumers `(origin_id, stable_ref,
+   revision, sequence, effective_date)` without exposing internal vault paths
+   or line IDs.
+4. **Preview, confirm, and transfer offline.** Run `publish` without `--out`
+   first. Inspect the exact `notice` JSON and `excluded` list, verify that your
+   short `--explanation` (1..240 printable single-line characters, no URLs or
+   vault tokens) is permitted for release, then re-run `publish` with
+   `--out <file>` (outside the origin root) and `--confirm <digest>`. Deliver
+   the resulting `0600` JSON file through your normal authenticated offline
+   channel.
+
+### Recipient workflow (recipient root)
+
+1. **Maintain an explicit mapping file outside the Exograph root.** Record each
+   adopted external result in `mappings.json` (`schema:
+   exograph-correction-mappings/1`) with its exact `origin_id`, `stable_ref`,
+   `baseline_revision`, `baseline_sequence`, and the explicit `local_refs`
+   (`VAULT:PATH.md#^LINE_ID`) in your root that depend on it. Notices from
+   unknown publishers or unmapped references are rejected before the recipient
+   Exograph server is even started.
+2. **Preview affected local references.** Run `preview` with your normal local
+   caller identity (`--as person:<you>` or `--as agent:<name> --for
+   person:<you>`), `--mappings`, `--notice`, and an optional `--state` receipt
+   ledger path (outside the recipient root). Review:
+   - `delivery` (see below),
+   - `complete` (`true` only when every mapped reference was verified),
+   - each entry of `affected_refs` and its same-vault `dependents` and
+     `local_supersessions`.
+   `preview` never calls `note_append` and never modifies the vault or state
+   file.
+3. **Optionally record local receipt.** When `complete` is `true` and
+   `ack_token` is present, run `ack --token <ack_token> --state <state>` to
+   record receipt in your local `0600` receipt ledger. `ack` re-runs the full
+   preview under an exclusive lock and refuses a stale token if your local
+   graph or access changed. `ack` still writes nothing to any Exograph vault
+   (`vault_writes: 0`).
+4. **Decide locally.** Reopen the affected local notes with `read` and record
+   whatever local decision (`[supersedes]`, `[decision]`, `[contradiction]`, or
+   no change) fits your project via your normal `note_append` workflow. A
+   remote notice is advisory only and never holds write authority over your
+   root.
+
+## What crosses the boundary
+
+| In the notice | Withheld (never in the notice) |
+|---|---|
+| `schema`, `origin_id` (opaque hex), `stable_ref` | Origin root path, `organisation` / principal name |
+| `sequence`, `revision`, `superseded_sequence`, `superseded_revision` (opaque `rev:...`) | Vault names, note paths, note titles, line numbers, raw `line_id`s |
+| `effective_date` (`YYYY-MM-DD`) | Raw observation text, source note titles, code anchors |
+| `review` (`reviewed: true`, `basis`: `human-authored` or `human-endorsed`, `reviewed_date`) | Author or reviewer actor names, author IDs, delegation chains |
+| `explanation` (short operator-reviewed plain text, <= 240 chars) | Callback URLs, endpoints, or any recipient information |
+| `notice_id` (`sha256:...` digest of the canonical payload) | Any other notes or observations in the origin root |
+
+## Delivery states, completeness, and exit codes
+
+| `delivery` | Meaning | `action_needed` | Exit code |
+|---|---|---|---|
+| `applicable` | In-order next correction (`superseded_sequence == highest_sequence` and revision matches) | `true` | `0` if `complete`, `2` if `incomplete`/`unavailable` |
+| `out_of_order` | Newer correction (`sequence > highest_sequence`) with missing intermediate revision(s) listed in `missing_sequences` | `true` | `0` if `complete`, `2` if `incomplete`/`unavailable` |
+| `duplicate` | Exact `notice_id` already recorded in the local receipt ledger | `false` | `0` |
+| `stale` | Older than or equal to baseline (`fills_gap: false`) or superseded by a higher recorded revision (`fills_gap: true`, may be `ack`ed to close the gap without regressing `highest_sequence`) | `false` | `0` |
+| `unknown_publisher` | `origin_id` is not in `mappings.json`; recipient root is never opened | `false` | `1` |
+| `unmapped_reference` | `origin_id` is known, but `(origin_id, stable_ref)` is not in `mappings.json`; recipient root is never opened | `false` | `1` |
+| `conflict` | Sequence/revision bijection or same-sequence digest disagrees with baseline or recorded history | `false` | `1` |
+
+### Missing data vs. negative result
+
+- **Verified negative result:** `status: "ok"`, `complete: true`, exit `0`,
+  and for a mapped local reference `status: "ok"` with `dependents: []`. Every
+  mapped reference was read completely, two consistent snapshots matched,
+  `status` reported zero skipped unreadable/oversize files and no config error,
+  and exhaustive link pagination returned no downstream dependents.
+- **Missing or inaccessible data:** `status: "incomplete"` or `"unavailable"`,
+  `complete: false`, exit `2`, no `ack_token`, and any unreadable/missing
+  mapped reference reports `{"ref": "...", "status": "unavailable",
+  "dependents": null}` (never `dependents: []`). No note title, text, excerpt,
+  or existence distinction is revealed for inaccessible vaults.
+
+## Limitations
+
+- **No cryptographic signature:** `notice_id` detects accidental corruption and
+  identifies duplicates, but it is a plain SHA-256 digest, not a digital
+  signature. Deliver notices over an authenticated channel or sign and verify
+  the notice file out-of-band before running `preview`.
+- **Explicit mapping only:** the recipient inspects only references listed in
+  `mappings.json` and their incoming same-vault line relations (`mentions`,
+  `supersedes`, `contradicts`). Informal prose mentions without Exograph line
+  pointers, whole-note links, cross-vault links, and code drift are not
+  followed.
+- **Salted vs. unsalted revision IDs:** if `--salt-file` is omitted, `rev:...`
+  is derived from `(origin_id, stable_ref, line_id)`. Because Exograph computes
+  `line_id` from the raw observation line, someone who guesses the exact
+  Markdown line (including author stamp and date) could test guesses against
+  unsalted revision IDs. Pass an owner-only `--salt-file` on the publisher side
+  to prevent offline guessing.
+- **Bounded graph and note sizes:** reads fail closed (`unavailable`) when a
+  note exceeds 2,000 lines or the server byte cap (`cut`), a line has more than
+  8 pages of 100 relation edges, a local dependent graph exceeds 64 lines or
+  128 edges, a publisher supersession chain exceeds 64 revisions, a notice
+  exceeds 16 KiB, or mappings/state exceed 512 KiB.
+- **No atomic multi-tool snapshot in MCP:** both publisher and recipient run
+  two matching read-only snapshots and re-verify `status` before and after. A
+  concurrent edit or access revocation fails closed to `unavailable`; re-sync
+  and retry.
+- **Local identity trust:** local `--as` trusts the OS user. Keep roots,
+  `mappings.json`, `--salt-file`, and `--state` in private directories (`0700`)
+  and private files (`0600`). Do not place `--out` inside the origin root or
+  `--state` inside the recipient root.
+
+## Replay
+
+```sh
+EXOGRAPH_BINARY=exograph python3 -m unittest discover -s examples/correction-exchange -p 'test_*.py' -v
+```
+
+The tests run two disposable schema-2 roots in isolated temporary homes against
+the real `exograph` binary (no network, no model calls) and cover reviewed
+vs. unreviewed emission, hidden local decisions, origin root deletion (zero
+callback), index rebuild invariance, within-root access boundaries, missing
+data vs. negative results, out-of-order/duplicate/stale delivery, unknown
+publishers, unmapped references, conflicting histories, salt files, stale ack
+tokens, and state hardening.
