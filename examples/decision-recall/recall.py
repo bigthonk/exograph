@@ -232,6 +232,7 @@ def find(search, question):
     wanted = set(query)
     direct = {}
     fragments = []
+    incomplete = False
     for hit in lines.values():
         if start(hit) > today:
             continue
@@ -247,7 +248,12 @@ def find(search, question):
                 if not expired(hit, today) and 2 * len(shared) >= len(wanted):
                     fragments.append((source, text, sorted(shared)))
                 continue
-        hit, chain = follow(hit, lines, today)
+        try:
+            hit, chain = follow(hit, lines, today)
+        except Incomplete:
+            # The scan was complete. Only this path lacks usable evidence.
+            incomplete = True
+            continue
         if expired(hit, today):
             continue
         loc = hit["loc"]
@@ -281,8 +287,13 @@ def find(search, question):
             reason = {"kind": "same note", "source": direct[key[:2]], "terms": shared}
             ranked[key] = 7, 0, {"loc": loc, "text": text, "reason": reason}
     ordered = sorted(ranked, key=lambda key: (ranked[key][0], key))
-    return {"current_answer": None, "ambiguous": len(ordered) > 1,
-            "candidates": [ranked[key][2] for key in ordered[:5]]}
+    answer = {"current_answer": None, "ambiguous": len(ordered) > 1,
+              "candidates": [ranked[key][2] for key in ordered[:5]]}
+    if incomplete:
+        if not ordered:
+            raise Incomplete
+        answer["incomplete"] = True
+    return answer
 
 
 def main():

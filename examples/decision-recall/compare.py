@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from time import perf_counter
 
-from recall import HERE, Search, find, session
+from recall import HERE, Incomplete, Search, find, session
 
 READER = ["--as", "agent:quill", "--for", "person:ira"]
 METHODS = ("literal", "words", "finder")
@@ -52,15 +52,18 @@ def corpus(binary, holdout=False):
 
 
 def measure(server, question, project, method):
-    start = perf_counter()
-    search = Search(server, project)
-    if method == "finder":
-        hits = find(search, question)["candidates"]
-    elif method == "#874":
+    if method == "#874":
         # The unmodified module exported from git, see README.
         import finder874
 
-        search = finder874.Search(server, project)
+    start = perf_counter()
+    search = (finder874.Search if method == "#874" else Search)(server, project)
+    if method == "finder":
+        answer = find(search, question)
+        if answer.get("incomplete"):
+            raise Incomplete
+        hits = answer["candidates"]
+    elif method == "#874":
         hits = finder874.find(search, question)["candidates"]
     else:
         hits = search.hits(question, method)

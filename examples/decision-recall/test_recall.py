@@ -64,6 +64,16 @@ class Portable(unittest.TestCase):
         self.assertFalse(self.ask("Lark sunset")["candidates"])
         self.assertFalse(self.ask("Lark ferry")["candidates"])
 
+    def test_same_note_context_can_be_unrelated(self):
+        answer = self.ask("Swift badges", "slate")
+        self.assertTrue(answer["ambiguous"])
+        match, context = answer["candidates"]
+        self.assertEqual(match["loc"]["lines"], [14, 14])
+        self.assertEqual(context["loc"]["lines"], [15, 15])
+        self.assertEqual(context["reason"], {"kind": "same note", "source": match["loc"],
+                                             "terms": ["badges"]})
+        self.assertNotIn("replaces", context)
+
     def test_future_replacement_and_paged_chain(self):
         old, = self.ask("Oriole", "slate")["candidates"]
         self.assertEqual(old["loc"]["lines"], [16, 16])
@@ -306,9 +316,27 @@ class Limits(unittest.TestCase):
         loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}
         for targets in [[dict(loc, checksum="b")], [loc, loc], [loc]]:
             search = Mock()
-            search.hits.return_value = [{"loc": loc, "text": ["first"], "superseded_by": targets}]
+            search.hits.return_value = [{"loc": loc, "text": ["first"], "superseded_by": targets,
+                                         "line": {"written": "2020"}}]
             with self.assertRaises(recall.Incomplete):
                 recall.find(search, "first")
+
+    def test_a_broken_path_cannot_discard_an_independent_exact_hit(self):
+        loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}
+        exact = {"loc": loc, "text": ["Photo proof is mandatory"]}
+        fork = {"loc": dict(loc, note="other/b.md"), "text": ["Kiln access is free"],
+                "superseded_by": [dict(loc, lines=[i, i]) for i in (2, 3)]}
+        search = Mock()
+        for hits in ([fork, exact], [exact, fork]):
+            search.hits.return_value = hits
+            answer = recall.find(search, "photo proof is mandatory")
+            self.assertTrue(answer["incomplete"])
+            self.assertIsNone(answer["current_answer"])
+            candidate, = answer["candidates"]
+            self.assertEqual(candidate["loc"], loc)
+            with patch.object(compare, "Search", return_value=search):
+                with self.assertRaises(recall.Incomplete):
+                    compare.measure(Mock(), "photo proof is mandatory", None, "finder")
 
 
 if __name__ == "__main__":
