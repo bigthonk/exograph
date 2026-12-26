@@ -575,7 +575,7 @@ export function CaptureForm({
                 setDraft((d) => ({ ...d, category }));
               }}
             />
-            {active && gate.open && !busy ? (
+            {active && gate.open ? (
               <DecisionCheck
                 draft={draft}
                 words={words}

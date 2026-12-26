@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import type { SearchResult } from '../api/generated';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
-import { AuthorChip, ProvenanceChip, parseLine } from '../provenance';
+import { AuthorChip, ProvenanceChip, currentDay, parseLine } from '../provenance';
+import { hitReplaced, hitReplacements } from '../search/filters';
 import { MAX_TEXT, textLength, type Draft } from './draft';
 
 const LIMIT = 20;
@@ -13,7 +14,8 @@ const TIMEOUT_MS = 4000;
 // Search the decision's words, independent of its title or amount. Compare bodies
 // locally too: a search hit can owe its rank to its stamp or source.
 function terms(text: string) {
-  return new Set(text.toLowerCase().match(/[\p{L}\p{M}]+/gu));
+  const tokens = text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  return new Set(tokens.filter((token) => /\p{L}/u.test(token)));
 }
 
 function overlaps(words: Set<string>, body: string) {
@@ -51,13 +53,13 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
       hit.loc.vault !== loc.vault ||
       hit.loc.note !== loc.note ||
       hit.loc.line_id !== loc.line_id ||
-      !vaults.includes(loc.vault)
+      !vaults.includes(loc.vault) ||
+      (answer.vaults && !answer.vaults.includes(loc.vault))
     ) {
       incomplete = true;
       return [];
     }
-    if (line.category !== 'decision' || line.superseded_by?.length || hit.superseded_by?.length)
-      return [];
+    if (line.category !== 'decision') return [];
     const { category, body } = parseLine(raw);
     if (category !== 'decision' || !body) {
       incomplete = true;
@@ -65,9 +67,19 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
     }
     const exact = body === text;
     if (!exact && !overlaps(words, body)) return [];
-    return [{ exact, body, raw, loc, line }];
+    const { superseded, later } = hitReplaced(hit, currentDay([line.written]));
+    // Corrections are filed as supersedes. Keep the decision as history
+    // and cite the replacement without treating its old text as current.
+    const by = hitReplacements(hit);
+    const replacements = by
+      .filter((r) => !r.cut && r.vault === loc.vault && r.note && r.line_id)
+      .slice(0, SHOW);
+    if (replacements.length !== by.length) incomplete = true;
+    return [{ exact, body, raw, loc, line, superseded, later, replacements }];
   });
-  candidates.sort((a, b) => Number(b.exact) - Number(a.exact));
+  candidates.sort(
+    (a, b) => Number(a.superseded) - Number(b.superseded) || Number(b.exact) - Number(a.exact),
+  );
   return {
     candidates: candidates.slice(0, SHOW),
     incomplete: incomplete || candidates.length > SHOW,
@@ -121,25 +133,31 @@ export function DecisionCheck({
 function Lookup({ text }: { text: string }) {
   const api = useApi();
   const { vaults } = useReadySession();
-  const [attempt, setAttempt] = useState(0);
+  const [request, setRequest] = useState<{ api: typeof api; read: string[]; text: string }>();
   const [result, setResult] = useState<ReturnType<typeof compare> | string>();
-  const pending = attempt > 0 && !result;
+  const pending = request !== undefined && !result;
 
   useEffect(() => {
-    if (!attempt) return;
+    if (!request) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       controller.abort();
       setResult('The check timed out.');
     }, TIMEOUT_MS);
-    const query = [...terms(text)].slice(0, 12).join(' ') || text;
-    void api
+    // Words search prefers hits containing every term. A short query
+    // still finds a changed verb alongside an exact repeat.
+    const query =
+      [...terms(request.text)]
+        .sort((a, b) => b.length - a.length)
+        .slice(0, 2)
+        .join(' ') || request.text;
+    void request.api
       .call(
         'search',
         {
           query,
           scope: ['notes'],
-          vault: vaults.read,
+          vault: request.read,
           kind: ['decision'],
           limit: LIMIT,
           verbosity: 'detailed',
@@ -147,7 +165,7 @@ function Lookup({ text }: { text: string }) {
         { signal: controller.signal },
       )
       .then((answer) => {
-        if (!controller.signal.aborted) setResult(compare(answer, text, vaults.read));
+        if (!controller.signal.aborted) setResult(compare(answer, request.text, request.read));
       })
       .catch(() => {
         if (!controller.signal.aborted) setResult('Related decisions could not be checked.');
@@ -159,7 +177,7 @@ function Lookup({ text }: { text: string }) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [api, attempt, text, vaults.read]);
+  }, [request]);
 
   const matches = typeof result === 'object' ? result.candidates : [];
   const status = pending
@@ -181,7 +199,7 @@ function Lookup({ text }: { text: string }) {
         onClick={() => {
           if (pending) return;
           setResult(undefined);
-          setAttempt((n) => n + 1);
+          setRequest({ api, read: vaults.read, text });
         }}
       >
         Check related decisions
@@ -191,13 +209,20 @@ function Lookup({ text }: { text: string }) {
       </p>
       {matches.length > 0 ? (
         <ul aria-label="Related decisions" className="flex w-full flex-col gap-2">
-          {matches.map(({ exact, body, raw, loc, line }) => (
+          {matches.map(({ exact, body, raw, loc, line, later, superseded, replacements }) => (
             <li key={JSON.stringify(loc)} className="rounded-md border border-line p-3 break-words">
               <p className="font-medium">{exact ? 'Same wording' : 'Possible overlap'}</p>
+              {superseded ? <p className="font-medium">Replaced decision</p> : null}
               <p className="text-md text-fg">{body}</p>
+              {later ? <p>Will be replaced from {later}</p> : null}
               <p>
                 {loc.vault} · {loc.note} · {loc.line_id}
               </p>
+              {replacements.map((by) => (
+                <p key={JSON.stringify(by)}>
+                  Replacement · {by.vault} · {by.note} · {by.line_id}
+                </p>
+              ))}
               <details>
                 <summary className="min-h-8 cursor-pointer py-1 font-medium text-accent">
                   Open decision

@@ -17,13 +17,19 @@ checks still apply.
 
 ## Limits
 
-- One search takes up to four seconds and asks for 20 hits. It uses up to
-  12 distinct words, ignoring numbers so a changed amount can still match.
-  With no letters it searches the text as entered.
-- Up to three unreplaced `decision` lines are shown, identical wording
-  first. Other candidates must share at least two thirds of the larger
-  set of distinct words. This can miss paraphrases, corrections filed
-  under other categories and recent changes still being indexed.
+- One search takes up to four seconds and asks for 20 hits. It uses the
+  two longest distinct words, keeping digits in words like Q3 but ignoring
+  standalone numbers so a changed amount can still match. With no letters
+  it searches the text as entered. Search prefers lines with both words.
+  It can miss paraphrases, different wording and recent changes.
+- Up to three matching `decision` lines are shown. Other than exact repeats,
+  they must share at least two thirds of the larger set of distinct words.
+  Unreplaced lines come first, then history. Within each group, identical
+  wording comes first.
+- Corrections are filed as `supersedes`. When an original decision matches,
+  the check cites up to three replacements in its vault and marks a known
+  future start date. It does not search the corrections themselves. Check
+  the cited line in the Inspector for the new wording.
 - An incomplete check, timeout or error leaves the draft available. Try
   again with the same button. Even a completed check with no close matches
   cannot establish that the decision is unique.

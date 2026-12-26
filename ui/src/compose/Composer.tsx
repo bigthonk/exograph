@@ -711,7 +711,7 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
             </Row>
           </div>
 
-          {phase !== 'appending' ? <DecisionCheck draft={draft} /> : null}
+          <DecisionCheck draft={draft} />
           <section aria-labelledby={id('preview-title')} className="flex flex-col gap-2">
             <h3 id={id('preview-title')} className="text-sm font-medium text-fg-muted">
               Preview

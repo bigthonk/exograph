@@ -75,7 +75,7 @@ it('capture-1 opens cited decisions from another topic without changing the draf
     {
       tool: 'search',
       args: {
-        query: 'set the refund limit to',
+        query: 'refund limit',
         vault: ALICE.vaults.read,
         scope: ['notes'],
         kind: ['decision'],
@@ -111,25 +111,112 @@ it('capture-1 opens cited decisions from another topic without changing the draf
   ]);
 });
 
-it('bounds the list and ignores replaced lines and hits outside the caller’s vaults', async () => {
-  const memory = fakeMemory(seed);
-  const { hits = [] } = await memory.api.call('search', { query: 'refund' });
-  const first = hits[0];
-  if (!first?.line) throw new Error('Missing decision');
-  const extra = [1, 2, 3, 4].map((n) => {
-    const loc = { ...first.line?.loc, line_id: String(n) };
-    return { ...first, loc, text: [raw(words)], line: { ...first.line, loc } };
-  });
-  await open(() => ({
-    more: true,
-    hits: [{ ...first, superseded_by: [first.loc] }, hits.at(-1), ...extra],
-  }));
+it('finds a changed verb and amount beside a literal match and an unrelated reminder', async () => {
+  const { rival } = await open();
+  const raised = 'Raise the refund limit to $750';
+  rival('org', 'notes/returns.md', raw(raised));
+  fireEvent.click(check());
+  const list = await screen.findByRole('list', { name: 'Related decisions' });
+  expect(list).toHaveTextContent(raised);
+  expect(list).toHaveTextContent(words);
+  expect(list).not.toHaveTextContent(unrelated);
+});
+
+it('keeps letters and digits together for an exact repeat', async () => {
+  const { api, rival } = await open();
+  const phrase = 'Ship v2 in Q3';
+  rival('org', 'notes/returns.md', raw(phrase));
+  change('What should be remembered?', phrase);
+  fireEvent.click(check());
+  expect(await screen.findByText('Same wording')).toBeVisible();
+  expect(api.calls.find((c) => c.tool === 'search')?.args).toMatchObject({ query: 'ship v2' });
+});
+
+it('reports truncation when four matches fit in one page', async () => {
+  const { rival } = await open();
+  rival('org', 'notes/first.md', raw(words));
+  rival('org', 'notes/second.md', raw(words));
   fireEvent.click(check());
   const list = await screen.findByRole('list', { name: 'Related decisions' });
   expect(within(list).getAllByRole('listitem')).toHaveLength(3);
-  expect(list).not.toHaveTextContent(other);
+  expect(screen.getByText(/check was incomplete/)).toBeVisible();
+});
+
+it('rejects a hit outside the caller’s vaults and reports the missing data', async () => {
+  const { hits = [] } = await fakeMemory(seed).api.call('search', { query: 'refund' });
+  await open(() => ({ more: false, hits: [hits.at(-1)] }));
+  fireEvent.click(check());
+  expect(await screen.findByText(/check was incomplete/)).toBeVisible();
+  expect(screen.queryByRole('list', { name: 'Related decisions' })).toBeNull();
+  expect(screen.queryByText(/private.md/)).toBeNull();
+});
+
+it('marks a corrected decision as historical and cites its replacement in the same vault', async () => {
+  const { hits = [] } = await fakeMemory(seed).api.call('search', { query: 'refund' });
+  const hit = hits[2];
+  if (!hit?.line) throw new Error('Missing decision');
+  const by = { ...hit.line.loc, note: 'notes/revised.md', line_id: 'bbbbbbbbbbbb' };
+  await open(() => ({
+    more: false,
+    hits: [
+      { ...hit, superseded_by: [by, { ...by, vault: 'person/bob', note: 'notes/private.md' }] },
+    ],
+  }));
+  fireEvent.click(check());
+  const list = await screen.findByRole('list', { name: 'Related decisions' });
+  expect(list).toHaveTextContent(words);
+  expect(list).toHaveTextContent('Replaced');
+  expect(list).toHaveTextContent('notes/revised.md');
+  expect(list).toHaveTextContent('bbbbbbbbbbbb');
   expect(list).not.toHaveTextContent('private.md');
   expect(screen.getByText(/check was incomplete/)).toBeVisible();
+});
+
+it('keeps the check across an equivalent session refresh and a refused save', async () => {
+  const { api, switchSession, transport } = await open();
+  change('Topic', 'Spending');
+  change('Where or when was this said?', 'Budget meeting');
+  const save = screen.getByRole('button', { name: 'Save' });
+  await waitFor(() => {
+    expect(save).not.toHaveAttribute('aria-disabled');
+  });
+  fireEvent.click(check());
+  const list = await screen.findByRole('list', { name: 'Related decisions' });
+  switchSession({ ...ALICE, vaults: { ...ALICE.vaults, read: [...ALICE.vaults.read] } });
+  expect(api.calls.filter((c) => c.tool === 'search')).toHaveLength(1);
+  const append = vi.spyOn(transport, 'append').mockRejectedValueOnce(new Error('unavailable'));
+  fireEvent.click(save);
+  await waitFor(() => {
+    expect(append).toHaveBeenCalledTimes(1);
+  });
+  expect(list).toBeVisible();
+});
+
+it('keeps a decision until the day its replacement starts', async () => {
+  const { hits = [] } = await fakeMemory(seed).api.call('search', { query: 'refund' });
+  const hit = hits[0];
+  if (!hit?.line) throw new Error('Missing decision');
+  await open(() => ({
+    more: false,
+    hits: [
+      {
+        ...hit,
+        line: { ...hit.line, valid: { from: '2026-12-18', to: '2099-01-01' } },
+        superseded_by: [{ ...hit.loc, line_id: 'bbbbbbbbbbbb' }],
+      },
+    ],
+  }));
+  fireEvent.click(check());
+  expect(await screen.findByText(other)).toBeVisible();
+  expect(screen.getByText(/Will be replaced from 2099-01-01/)).toBeVisible();
+});
+
+it('does not show hits outside the vaults the server says it searched', async () => {
+  const { hits } = await fakeMemory(seed).api.call('search', { query: 'refund' });
+  await open(() => ({ more: false, vaults: ['person/alice'], hits }));
+  fireEvent.click(check());
+  expect(await screen.findByText(/check was incomplete/)).toBeVisible();
+  expect(screen.queryByRole('list', { name: 'Related decisions' })).toBeNull();
 });
 
 it.each([
