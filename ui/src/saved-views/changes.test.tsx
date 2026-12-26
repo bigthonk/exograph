@@ -237,6 +237,15 @@ it('judges each code anchor of an entry by itself', async () => {
     'Part of its code now matches the version cited. Other code it cites could not be compared.',
   );
 
+  // One matches again, the other is known to differ still.
+  code('changed', 'gone');
+  await checked();
+  await press('Move checkpoint here');
+  code('none', 'gone');
+  await checked();
+  expect(panel()).toHaveTextContent('Part of its code now matches the version cited.');
+  expect(panel()).not.toHaveTextContent('could not be compared');
+
   // Replaced, and its code out of sight: both are said.
   code('gone', 'unresolved');
   const [line] = memory.note(A.vault, A.path).lines;
@@ -268,7 +277,9 @@ it('does not call a replacement that starts later one of the day of the view', a
   expect(names('Changed')).toEqual([D30.text, POLICY.text]);
   expect(panel()).toHaveTextContent('A newer line will replace it from 2026-12-01.');
   // This one has an end of its own, so its record does not say when it is replaced.
-  expect(panel()).toHaveTextContent('A newer line is recorded as its replacement');
+  expect(panel()).toHaveTextContent(
+    'A newer line is recorded as its replacement. From which day is not known here. Its own dates: 2026-11-01 until 2026-12-31.',
+  );
   expect(panel()).not.toHaveTextContent('A newer line replaces it.');
   expect(within(panel()).getAllByRole('link', { name: /^Newer line for/ })).toHaveLength(2);
 
@@ -292,6 +303,23 @@ it('shows a replacement that took effect since, though nothing was written', asy
     await checked();
     expect(names('Changed')).toEqual([D30.text]);
     expect(panel()).toHaveTextContent('A newer line replaces it.');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('does not change one entry because another is out of reach', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    // The server's day is one ahead of the browser's.
+    vi.setSystemTime(new Date(2026, 11, 26, 12));
+    memory.note(A.vault, A.path).lines = [{ ...D30, valid: { from: '2026-12-27' } }];
+    memory.note(B.vault, B.path).lines = [{ ...POLICY, written: '2026-12-27' }];
+    await saveView(memory.session, 'Launch', { pins: [A, B] });
+    await checkpoint();
+    memory.session.vaults.read = ['eng'];
+    await checked();
+    expect(panel()).toHaveTextContent(/: 1 no longer visible\./);
   } finally {
     vi.useRealTimers();
   }

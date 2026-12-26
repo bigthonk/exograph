@@ -20,7 +20,26 @@ import {
 } from './reference';
 
 // Asked for by a button, so the map does not wait for it.
-const ChangesPanel = lazy(() => import('./ChangesPanel'));
+const ChangesPanel = lazy(() => import('./ChangesPanel').catch(() => ({ default: NotLoaded })));
+
+/** In place of the panel, so that a server that is away does not take the map with it. */
+function NotLoaded() {
+  return (
+    <div className="flex flex-col gap-2">
+      <p role="alert">
+        The changes could not be loaded. Reload the page once the server answers. Removing the
+        bookmark also removes its checkpoint.
+      </p>
+      <Button
+        onClick={() => {
+          window.location.reload();
+        }}
+      >
+        Reload the page
+      </Button>
+    </div>
+  );
+}
 
 export function OpenView({
   hash,

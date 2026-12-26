@@ -9,7 +9,7 @@ import { ApiError } from '../api/client';
 import { useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
-import { driftText, replacementStart } from '../provenance/plain';
+import { driftText, rangeText, replacementStart } from '../provenance/plain';
 import { inspectLineHref, lineBody } from '../provenance';
 import { bookmarks, type Bookmark } from './bookmarks';
 import {
@@ -57,12 +57,14 @@ const textOf = ({ raw, title }: Entry) =>
     .replace(/\s*\[\[[^[\]]*#\^[0-9a-f]{12}\]\]/g, '')
     .trim() || title;
 
-/** How a line stands on the reading's day, in a sentence that needs no other panel. */
-function standingText(entry: Entry, day: string): string {
-  const { undated, now, by } = standingOn(entry, day);
+/** How a line stands on its day, in a sentence that needs no other panel. */
+function standingText(entry: Entry): string {
+  const { undated, now, by } = standingOn(entry);
+  const { valid } = entry.line;
   if (undated) {
-    const own = now.state === 'ended' || now.state === 'later' ? ` ${now.text}` : '';
-    return `A newer line is recorded as its replacement, and says from which day.${own}`;
+    // Whether it held through these dates is not known either.
+    const own = valid ? ` Its own dates: ${rangeText(valid)}.` : '';
+    return `A newer line is recorded as its replacement. From which day is not known here.${own}`;
   }
   if (by.some((one) => one.started)) return 'A newer line replaces it.';
   const from = replacementStart(entry.line, { raw: entry.raw })?.day;
@@ -70,10 +72,10 @@ function standingText(entry: Entry, day: string): string {
   return now.state === 'undated' ? 'No newer line replaces it now.' : now.text;
 }
 
-function changedText({ entry, standing, code, uncompared }: Changed, day: string): string {
+function changedText({ entry, standing, code, uncompared }: Changed): string {
   const all = entry.line.anchors.every(({ drift }) => drift === 'none');
   return [
-    standing ? standingText(entry, day) : '',
+    standing ? standingText(entry) : '',
     code === 'none'
       ? `${all ? 'Its code' : 'Part of its code'} now matches the version cited.`
       : code
@@ -263,7 +265,7 @@ function Reasons({
           >
             {note.title}
           </button>
-          {`: ${some(lines, 'entry was', 'entries were')} edited or removed. The new words of an edited entry are listed as new if they still belong to this view.`}
+          {`: ${some(lines, 'entry was', 'entries were')} edited or removed. The new words of an edited entry count as an entry of their own.`}
         </>,
       );
     if (changes.known && changes.gone.lines)
@@ -442,7 +444,6 @@ export default function ChangesPanel({
     }
   }
 
-  const day = reading?.day ?? '';
   const list = (label: string, rows: Row[], why?: string) =>
     reading ? (
       <Entries
@@ -492,7 +493,7 @@ export default function ChangesPanel({
           )}
           {list(
             'Changed',
-            changes.changed.map((one) => ({ entry: one.entry, says: changedText(one, day) })),
+            changes.changed.map((one) => ({ entry: one.entry, says: changedText(one) })),
           )}
           {list(
             'Code not compared',
@@ -505,7 +506,7 @@ export default function ChangesPanel({
               entry,
               says:
                 entry.out === 'date'
-                  ? `Still in its note, but it does not hold on ${day}. ${standingText(entry, day)}`
+                  ? `Still in its note, but it does not hold on ${entry.day}. ${standingText(entry)}`
                   : 'Still in its note, but the filters of this view leave it out.',
             })),
           )}
