@@ -92,10 +92,15 @@ export function TriageDialog({
   const [sessionReady, setSessionReady] = useState(false);
   const finished = useRef(false);
   const sessionRef = useRef<string | undefined>(undefined);
+  const saveErrorRef = useRef<HTMLDivElement>(null);
   // When the last call in the write session ended: the server counts idleness from it.
   const usedAt = useRef(0);
   const epoch = useRef(0);
   useOverlay(true);
+
+  useEffect(() => {
+    if (saveError) saveErrorRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [saveError]);
 
   // A write session of this review. StrictMode remounts close a late open.
   useEffect(() => {
@@ -287,29 +292,30 @@ export function TriageDialog({
     onDone(result, current.title);
   };
 
+  const identity = (
+    <div className="text-md text-fg-muted">
+      <p>
+        Writing as <span className="font-mono text-mono text-fg">{signed.caller.actor}</span>
+        <span className="ml-2 inline-flex h-6 items-center rounded-sm border border-line px-2 text-sm">
+          trust {signed.caller.identity_trust}
+        </span>
+      </p>
+      {signed.caller.identity_trust === 'local' ? (
+        <p className="mt-1 text-sm">
+          This server applies that identity to what you write; it does not prove it.
+        </p>
+      ) : null}
+      <p className="mt-2 text-sm">
+        The line is appended as #stated. The original line stays in the note.
+      </p>
+    </div>
+  );
+
   return (
     <Dialog title={titleOf(kind, item, label)} onClose={onCancel} width="max-w-[640px]">
-      <div className="mb-4 text-md text-fg-muted">
-        <p>
-          Writing as <span className="font-mono text-mono text-fg">{signed.caller.actor}</span>
-          <span className="ml-2 inline-flex h-6 items-center rounded-sm border border-line px-2 text-sm">
-            trust {signed.caller.identity_trust}
-          </span>
-        </p>
-        {signed.caller.identity_trust === 'local' ? (
-          <p className="mt-1 text-sm">
-            This server applies that identity to what you write; it does not prove it.
-          </p>
-        ) : null}
-        <p className="mt-2 text-sm">
-          The line is appended as #stated. The original line stays in the note.
-        </p>
-      </div>
-      {loadError ? <ErrorState error={loadError} /> : null}
-      {!draft && !loadError ? <LoadingState label="Drafting the review" lines={4} /> : null}
       {draft ? (
         <form
-          className="flex flex-col gap-4"
+          className="flex min-h-0 flex-1 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -321,125 +327,148 @@ export function TriageDialog({
             }
           }}
         >
-          {item.kind === 'drift' ? (
-            <p className="text-sm text-fg-muted">
-              This line has a drifted anchor. Confirm the current code:// anchors in the text before
-              you append.
-            </p>
-          ) : null}
-          <label className="flex flex-col gap-1 text-sm font-medium text-fg" htmlFor={`${id}-text`}>
-            Text
-            <textarea
-              id={`${id}-text`}
-              className="min-h-28 rounded-md border border-line-control bg-surface px-3 py-2 text-md font-normal text-fg"
-              value={text}
-              aria-invalid={text.length > MAX_TEXT || undefined}
-              readOnly={saving}
-              onChange={(event) => {
-                setText(event.target.value);
-              }}
-            />
-          </label>
-          <fieldset className="flex flex-col gap-2">
-            <legend className="text-sm font-medium text-fg">Evidence</legend>
-            <p className="text-sm text-fg-muted">
-              Sources from the original line are offered unchecked. Confirm the evidence you mean.
-            </p>
-            {draft.offered_sources.map((entry) => (
-              <label key={entry.title} className="flex items-center gap-2 text-md text-fg">
-                <input
-                  type="checkbox"
-                  checked={picked.includes(entry.title)}
-                  onChange={() => {
-                    setMode('source');
-                    setPicked((prev) =>
-                      prev.includes(entry.title)
-                        ? prev.filter((title) => title !== entry.title)
-                        : [...prev, entry.title],
-                    );
-                  }}
-                />
-                {entry.title}
-              </label>
-            ))}
-            {(
-              [
-                ['unsourced', 'Unsourced'],
-                ['source', 'Source'],
-                ['anchor', 'Anchor in the text'],
-              ] as const
-            ).map(([value, name]) => (
-              <label key={value} className="flex items-center gap-2 text-md text-fg">
-                <input
-                  type="radio"
-                  name={`${id}-evidence`}
-                  checked={mode === value}
-                  onChange={() => {
-                    setMode(value);
-                  }}
-                />
-                {name}
-              </label>
-            ))}
-            {mode === 'unsourced' ? (
-              <label
-                className="flex flex-col gap-1 text-sm font-medium text-fg"
-                htmlFor={`${id}-where`}
-              >
-                Where the owner stated it
-                <input
-                  id={`${id}-where`}
-                  className="h-9 rounded-md border border-line-control bg-surface px-3 text-md font-normal"
-                  value={unsourced}
-                  onChange={(event) => {
-                    setUnsourced(event.target.value);
-                  }}
-                />
-              </label>
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-4">
+            {identity}
+            {item.kind === 'drift' ? (
+              <p className="text-sm text-fg-muted">
+                This line has a drifted anchor. Confirm the current code:// anchors in the text
+                before you append.
+              </p>
             ) : null}
-            {mode === 'source' ? (
-              <label
-                className="flex flex-col gap-1 text-sm font-medium text-fg"
-                htmlFor={`${id}-source`}
-              >
-                Source title
-                <input
-                  id={`${id}-source`}
-                  className="h-9 rounded-md border border-line-control bg-surface px-3 text-md font-normal"
-                  value={source}
-                  onChange={(event) => {
-                    setSource(event.target.value);
-                  }}
-                  placeholder={draft.offered_sources[0]?.title ?? ''}
-                />
-              </label>
+            <label
+              className="flex flex-col gap-1 text-sm font-medium text-fg"
+              htmlFor={`${id}-text`}
+            >
+              Text
+              <textarea
+                id={`${id}-text`}
+                className="min-h-28 rounded-md border border-line-control bg-surface px-3 py-2 text-md font-normal text-fg"
+                value={text}
+                aria-invalid={text.length > MAX_TEXT || undefined}
+                readOnly={saving}
+                onChange={(event) => {
+                  setText(event.target.value);
+                }}
+              />
+            </label>
+            <fieldset className="flex min-w-0 flex-col gap-2">
+              <legend className="text-sm font-medium text-fg">Evidence</legend>
+              <p className="text-sm text-fg-muted">
+                Sources from the original line are offered unchecked. Confirm the evidence you mean.
+              </p>
+              {draft.offered_sources.map((entry) => (
+                <label key={entry.title} className="flex items-center gap-2 text-md text-fg">
+                  <input
+                    type="checkbox"
+                    checked={picked.includes(entry.title)}
+                    onChange={() => {
+                      setMode('source');
+                      setPicked((prev) =>
+                        prev.includes(entry.title)
+                          ? prev.filter((title) => title !== entry.title)
+                          : [...prev, entry.title],
+                      );
+                    }}
+                  />
+                  {entry.title}
+                </label>
+              ))}
+              {(
+                [
+                  ['unsourced', 'Unsourced'],
+                  ['source', 'Source'],
+                  ['anchor', 'Anchor in the text'],
+                ] as const
+              ).map(([value, name]) => (
+                <label key={value} className="flex items-center gap-2 text-md text-fg">
+                  <input
+                    type="radio"
+                    name={`${id}-evidence`}
+                    checked={mode === value}
+                    onChange={() => {
+                      setMode(value);
+                    }}
+                  />
+                  {name}
+                </label>
+              ))}
+              {mode === 'unsourced' ? (
+                <label
+                  className="flex flex-col gap-1 text-sm font-medium text-fg"
+                  htmlFor={`${id}-where`}
+                >
+                  Where the owner stated it
+                  <input
+                    id={`${id}-where`}
+                    className="h-9 rounded-md border border-line-control bg-surface px-3 text-md font-normal"
+                    value={unsourced}
+                    onChange={(event) => {
+                      setUnsourced(event.target.value);
+                    }}
+                  />
+                </label>
+              ) : null}
+              {mode === 'source' ? (
+                <label
+                  className="flex flex-col gap-1 text-sm font-medium text-fg"
+                  htmlFor={`${id}-source`}
+                >
+                  Source title
+                  <input
+                    id={`${id}-source`}
+                    className="h-9 rounded-md border border-line-control bg-surface px-3 text-md font-normal"
+                    value={source}
+                    onChange={(event) => {
+                      setSource(event.target.value);
+                    }}
+                    placeholder={draft.offered_sources[0]?.title ?? ''}
+                  />
+                </label>
+              ) : null}
+            </fieldset>
+            {saveError ? (
+              <div ref={saveErrorRef}>
+                <ErrorState error={saveError} />
+              </div>
             ) : null}
-          </fieldset>
-          {saveError ? <ErrorState error={saveError} /> : null}
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 border-t border-line px-6 py-4">
+            {!ready ? (
+              <p className="mr-auto text-sm text-fg-muted" id={`${id}-reason`}>
+                {reason}
+              </p>
+            ) : null}
+            <div className="flex items-center gap-2">
+              <Button type="button" onClick={onCancel}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                aria-disabled={!ready || saving || undefined}
+                aria-busy={saving || undefined}
+                aria-describedby={!ready ? `${id}-reason` : undefined}
+              >
+                {saving ? 'Appending…' : 'Append'}
+              </Button>
+            </div>
+          </div>
+        </form>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-4">
+            {identity}
+            {loadError ? (
+              <ErrorState error={loadError} />
+            ) : (
+              <LoadingState label="Drafting the review" lines={4} />
+            )}
+          </div>
+          <div className="flex shrink-0 justify-end border-t border-line px-6 py-4">
             <Button type="button" onClick={onCancel}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              aria-disabled={!ready || saving || undefined}
-              aria-busy={saving || undefined}
-            >
-              {saving ? 'Appending…' : 'Append'}
-            </Button>
           </div>
-          {!ready ? (
-            <p className="text-sm text-fg-muted" id={`${id}-reason`}>
-              {reason}
-            </p>
-          ) : null}
-        </form>
-      ) : (
-        <div className="mt-4 flex justify-end">
-          <Button type="button" onClick={onCancel}>
-            Cancel
-          </Button>
         </div>
       )}
     </Dialog>

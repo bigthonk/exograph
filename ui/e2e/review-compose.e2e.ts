@@ -214,6 +214,230 @@ test.describe('Review triage', () => {
     await expect(page).toHaveURL(`${world.alice.origin}${first ?? ''}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Inspector' })).toBeVisible();
   });
+
+  test('triage dialogs align margins with the title, scroll in short windows, and keep Append in sight', async ({
+    page,
+    world,
+  }) => {
+    const insideDialogAndViewport = async (dialog: Locator, target: Locator) => {
+      const vp = page.viewportSize();
+      expect(vp).not.toBeNull();
+      const d = await dialog.boundingBox();
+      const b = await target.boundingBox();
+      expect(d, 'dialog has layout bounds').not.toBeNull();
+      expect(b, 'target has layout bounds').not.toBeNull();
+      if (!vp || !d || !b) return;
+      expect(b.height).toBeGreaterThan(0);
+      expect(b.y, 'top inside dialog').toBeGreaterThanOrEqual(d.y - 1);
+      expect(b.y + b.height, 'bottom inside dialog').toBeLessThanOrEqual(d.y + d.height + 1);
+      expect(b.x, 'left inside dialog').toBeGreaterThanOrEqual(d.x - 1);
+      expect(b.x + b.width, 'right inside dialog').toBeLessThanOrEqual(d.x + d.width + 1);
+      expect(b.y, 'top inside viewport').toBeGreaterThanOrEqual(0);
+      expect(b.y + b.height, 'bottom inside viewport').toBeLessThanOrEqual(vp.height + 1);
+      expect(b.x, 'left inside viewport').toBeGreaterThanOrEqual(0);
+      expect(b.x + b.width, 'right inside viewport').toBeLessThanOrEqual(vp.width + 1);
+    };
+
+    const waitForDialogSettled = async (dialog: Locator) => {
+      await expect
+        .poll(() =>
+          dialog.evaluate((el) => el.getAnimations().every((a) => a.playState === 'finished')),
+        )
+        .toBe(true);
+    };
+
+    const expectMarginsMatchTitle = async (dialog: Locator, targets: Locator[]) => {
+      await waitForDialogSettled(dialog);
+      const d = await dialog.boundingBox();
+      const titleInset = await dialog.getByRole('heading', { level: 2 }).evaluate((h2) => {
+        const dialogRect = h2.closest('[role="dialog"]')?.getBoundingClientRect();
+        const rect = h2.getBoundingClientRect();
+        const padLeft = Number.parseFloat(getComputedStyle(h2).paddingLeft);
+        return dialogRect ? rect.left + padLeft - dialogRect.left : 0;
+      });
+      expect(d).not.toBeNull();
+      if (!d) return;
+      expect(titleInset, 'title text has inner left margin').toBeGreaterThanOrEqual(20);
+      for (const target of targets) {
+        const b = await target.boundingBox();
+        expect(b).not.toBeNull();
+        if (!b) continue;
+        expect(Math.abs(b.x - d.x - titleInset), 'left margin matches title').toBeLessThanOrEqual(
+          1,
+        );
+        expect(d.x + d.width - (b.x + b.width), 'right margin is not flush').toBeGreaterThanOrEqual(
+          16,
+        );
+      }
+      const append = await dialog.getByRole('button', { name: 'Append' }).boundingBox();
+      expect(append).not.toBeNull();
+      if (!append) return;
+      expect(
+        d.x + d.width - (append.x + append.width),
+        'Append right margin matches padding',
+      ).toBeGreaterThanOrEqual(20);
+      expect(
+        d.y + d.height - (append.y + append.height),
+        'Append bottom margin is not flush',
+      ).toBeGreaterThanOrEqual(12);
+    };
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, world.alice, '/review');
+    await expect(card(page, AI_LINES.vendor)).toBeVisible();
+
+    // Desktop: inner margins match the title on all sides (not 1px from the border).
+    await card(page, AI_LINES.vendor).getByRole('button', { name: 'Supersede' }).click();
+    const dialog = page.getByRole('dialog');
+    const text = dialog.getByRole('textbox', { name: /^Text/ });
+    await expect(text).toBeVisible();
+    await expectMarginsMatchTitle(dialog, [
+      dialog.getByText(/Writing as/),
+      text,
+      dialog.getByRole('group', { name: 'Evidence' }),
+    ]);
+    await insideDialogAndViewport(dialog, dialog.getByRole('button', { name: 'Append' }));
+    await insideDialogAndViewport(dialog, dialog.getByRole('button', { name: 'Cancel' }));
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // Short laptop, portrait phone and landscape phone: Endorse, Supersede, Correct and Dismiss
+    // keep Append and Cancel completely in sight, and the form body scrolls by wheel.
+    const cases: Array<{
+      viewport: { width: number; height: number };
+      line: string;
+      action: 'Endorse' | 'Supersede' | 'Correct' | 'Dismiss';
+      expectScroll: boolean;
+    }> = [
+      {
+        viewport: { width: 1366, height: 650 },
+        line: AI_LINES.vendor,
+        action: 'Supersede',
+        expectScroll: true,
+      },
+      {
+        viewport: { width: 390, height: 664 },
+        line: AI_LINES.train,
+        action: 'Endorse',
+        expectScroll: true,
+      },
+      {
+        viewport: { width: 390, height: 664 },
+        line: DEFECT.line,
+        action: 'Correct',
+        expectScroll: true,
+      },
+      {
+        viewport: { width: 844, height: 390 },
+        line: AI_LINES.rollbacks,
+        action: 'Dismiss',
+        expectScroll: true,
+      },
+    ];
+
+    for (const c of cases) {
+      await page.setViewportSize(c.viewport);
+      const actionButton = card(page, c.line).getByRole('button', { name: c.action });
+      await actionButton.scrollIntoViewIfNeeded();
+      await actionButton.click();
+      await expect(text).toBeVisible();
+
+      const append = dialog.getByRole('button', { name: 'Append' });
+      const cancel = dialog.getByRole('button', { name: 'Cancel' });
+      await insideDialogAndViewport(dialog, append);
+      await insideDialogAndViewport(dialog, cancel);
+      await expectMarginsMatchTitle(dialog, [dialog.getByText(/Writing as/), text]);
+
+      if (c.expectScroll) {
+        const scroller = dialog.locator('.overflow-y-auto').first();
+        const metrics = await scroller.evaluate((el) => ({
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+          scrollTop: el.scrollTop,
+        }));
+        expect(metrics.scrollHeight, `${c.action} body overflows and scrolls`).toBeGreaterThan(
+          metrics.clientHeight,
+        );
+        const box = await scroller.boundingBox();
+        expect(box).not.toBeNull();
+        if (box) {
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.wheel(0, 400);
+        }
+        await expect
+          .poll(() => scroller.evaluate((el) => el.scrollTop), {
+            message: `${c.action} body scrolls on wheel`,
+          })
+          .toBeGreaterThan(0);
+        const where = dialog.getByRole('textbox', { name: 'Where the owner stated it' });
+        await insideDialogAndViewport(dialog, where);
+        // Append stays pinned in sight even after scrolling the body.
+        await insideDialogAndViewport(dialog, append);
+      }
+
+      await cancel.click();
+      await expect(dialog).toHaveCount(0);
+    }
+  });
+
+  test('dialogs stay reachable by sight or wheel in a short window', async ({ page, world }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+
+    const reachButton = async (dialog: Locator, button: Locator) => {
+      const fits = async () => {
+        const vp = page.viewportSize();
+        const d = await dialog.boundingBox();
+        const b = await button.boundingBox();
+        if (!vp || !d || !b || b.height <= 0) return false;
+        return (
+          b.y >= d.y - 1 &&
+          b.y + b.height <= d.y + d.height + 1 &&
+          b.y >= 0 &&
+          b.y + b.height <= vp.height + 1
+        );
+      };
+      if (await fits()) return;
+      const scroller = dialog.locator('.overflow-y-auto').first();
+      const box = await scroller.boundingBox();
+      expect(box, 'overflowing dialog has a scroll container').not.toBeNull();
+      if (box) {
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        for (let i = 0; i < 12 && !(await fits()); i += 1) {
+          await page.mouse.wheel(0, 240);
+        }
+      }
+      expect(await fits(), 'main button is inside the dialog and viewport').toBe(true);
+    };
+
+    // Add a memory (QuickCapture): Save stays in sight.
+    await open(page, world.alice, '/review');
+    await page.getByRole('banner').getByRole('button', { name: 'Add a memory' }).click();
+    const addDialog = page.getByRole('dialog', { name: 'Add a memory' });
+    await expect(addDialog).toBeVisible();
+    await reachButton(addDialog, addDialog.getByRole('button', { name: 'Save' }));
+    await addDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(addDialog).toHaveCount(0);
+
+    // Keyboard map: Close is reachable by wheel.
+    await page.getByRole('heading', { level: 1, name: 'Review' }).focus();
+    await page.keyboard.press('?');
+    const mapDialog = page.getByRole('dialog', { name: 'Keyboard map' });
+    await expect(mapDialog).toBeVisible();
+    await reachButton(mapDialog, mapDialog.getByRole('button', { name: 'Close' }));
+    await mapDialog.getByRole('button', { name: 'Close' }).click();
+    await expect(mapDialog).toHaveCount(0);
+
+    // New observation (Composer) from Inspector: Append stays in sight.
+    await open(page, world.alice, `/inspect?vault=org&note=${encodeURIComponent(DEFECT.path)}`);
+    await expect(page.getByRole('listbox').first()).toBeVisible();
+    await page.getByRole('heading', { level: 1, name: 'Inspector' }).focus();
+    await page.keyboard.press('n');
+    const composeDialog = page.getByRole('dialog', { name: 'New observation' });
+    await expect(composeDialog).toBeVisible();
+    await reachButton(composeDialog, composeDialog.getByRole('button', { name: 'Append' }));
+    await composeDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(composeDialog).toHaveCount(0);
+  });
 });
 
 /**

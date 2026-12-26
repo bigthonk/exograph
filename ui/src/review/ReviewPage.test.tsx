@@ -534,6 +534,59 @@ describe('the review inbox', () => {
     ).toBeInTheDocument();
   });
 
+  it('keeps the triage dialog body scrollable and padded, with Cancel and Append in a separate footer', async () => {
+    let answerDraft: ((value: CorrectionDraft) => void) | undefined;
+    const base = inboxApi();
+    const inner = base.post.bind(base);
+    base.post = ((route, body, options) => {
+      if (route === 'review_draft') {
+        return new Promise<CorrectionDraft>((resolve) => {
+          answerDraft = resolve;
+        });
+      }
+      return inner(route, body, options);
+    }) as typeof base.post;
+    const { user } = renderInbox({ api: base });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Endorse' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 0f1e2d3c4b5a' });
+    // While drafting: identity and loading state live in a scrollable padded container,
+    // separate from the pinned Cancel footer.
+    const loadingText = await within(dialog).findByText('Drafting the review');
+    const loadingScroll = loadingText.closest('.overflow-y-auto');
+    expect(loadingScroll).toBeInTheDocument();
+    expect(loadingScroll).toHaveClass('px-6');
+    const loadingCancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    expect(loadingScroll?.contains(loadingCancel)).toBe(false);
+    expect(loadingCancel.closest('.px-6')).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(answerDraft).toBeDefined();
+    });
+    act(() => {
+      answerDraft?.(draftOf(DEFECT));
+    });
+
+    const text = await within(dialog).findByLabelText('Text');
+    const form = text.closest('form');
+    expect(form).toHaveClass('min-h-0', 'flex-1');
+    const formScroll = text.closest('.overflow-y-auto');
+    expect(formScroll).toBeInTheDocument();
+    expect(formScroll).toHaveClass('px-6', 'min-h-0', 'flex-1');
+
+    const append = within(dialog).getByRole('button', { name: 'Append' });
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    expect(formScroll?.contains(append)).toBe(false);
+    expect(formScroll?.contains(cancel)).toBe(false);
+    expect(append.closest('.px-6')).toBeInTheDocument();
+    const reasonId = append.getAttribute('aria-describedby');
+    expect(reasonId).toBeTruthy();
+    expect(document.getElementById(reasonId ?? '')).toHaveTextContent(
+      'Confirm a source, a code:// anchor, or an unsourced marker.',
+    );
+  });
+
   it('ends the write session when the person cancels, and sends it on the write', async () => {
     const { user, api } = renderInbox();
     await screen.findByRole('list', { name: 'Review inbox' });
