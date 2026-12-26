@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "One job (checks, parity, suites, public, repeats), or all"
+        description: "One job (checks, parity, suites, public, repeats, repaired), or all of the first five"
         default: all
 
 permissions:
@@ -228,3 +228,48 @@ jobs:
           npx playwright test -c e2e/playwright.config.ts first-five-minutes \
               -g "by keyboard alone, the first note takes the place of the steps|serves the UI" --repeat-each=40 > "$RUNNER_TEMP/log" 2>&1 || true
           node ../../packet/.github/scratch/failures.mjs "$RUNNER_TEMP/out/results.json" --tally
+
+  # The nine checks once more on Linux arm64, where the drill lost its race: the source at the tag, and of
+  # pull request 856 only eval/launch_upgrade, which makes a write again that came after the index was whole.
+  # Then that drill ten times.
+  repaired:
+    if: inputs.only == 'repaired'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      REPAIR: 207e065ac871f1915fed672bb701559400abf2cf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: packet }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "8f98e09245db7552a2be5c3d8576f72434e62238", path: source }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - name: The published files, and the repaired drill
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist
+          gh release download v0.1.0 -R "$GITHUB_REPOSITORY" -D original
+          git -C source fetch -q --depth 1 origin "$REPAIR"
+          git -C source checkout "$REPAIR" -- eval/launch_upgrade
+          git -C source status --short
+      - name: UI and Chromium
+        working-directory: source/ui
+        run: npm ci && npx playwright install --with-deps chromium-headless-shell && npm run build
+      - name: Checks
+        run: python3 packet/docs/launch/release-review/review.py check --dist dist --original original --source source --out results
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: result-repaired, path: "results/*.json" }
+      - name: The repaired drill, ten times
+        if: always()
+        run: |
+          passed=0
+          for n in $(seq 10); do
+            if python3 source/eval/launch_upgrade/run.py --name "$TAG" --release dist --original original --out out.json > log 2>&1; then
+              passed=$((passed + 1)); echo "$n passed"
+            else
+              echo "$n FAILED"; sed -E 's/token=[^[:space:]"]+/token=.../g' log | tail -12 | cut -c1-400
+            fi
+            python3 -c 'import json; r = json.load(open("out.json")); print(r["result"], r["killed writes"], r["tries it took to cut them off there"])' || true
+          done
+          echo "upgrade: $passed of 10 passed"
