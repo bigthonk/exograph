@@ -427,7 +427,7 @@ export function TraceDrawer({
               : connecting
                 ? 'Connecting to live activity'
                 : lost
-                  ? 'Live connection lost'
+                  ? trace.lostMessage
                   : 'No calls yet. Live firing starts when an agent uses this memory.'}
           </span>
           <span className="hidden items-center gap-1 sm:flex">

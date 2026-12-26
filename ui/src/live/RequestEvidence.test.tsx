@@ -37,12 +37,12 @@ function append(seq: number, id: string, vault = target.vault) {
   });
 }
 
-function Drawer({ source }: { source: LiveSource }) {
+function Drawer({ source, open = true }: { source: LiveSource; open?: boolean }) {
   const trace = useLiveTrace(source, ['person:ada']);
   return (
     <TraceDrawer
       trace={trace}
-      open
+      open={open}
       onOpenChange={() => undefined}
       onSelect={() => {
         throw new Error('Inspection must not navigate to the Atlas');
@@ -134,7 +134,10 @@ describe('request evidence in the trace drawer', () => {
     );
     expect(inspect(1)).toHaveTextContent('Count unavailable');
     expect(inspect(2)).toHaveTextContent('No later matching call observed');
-    expect(inspect(3)).toHaveTextContent('0 visible hits');
+    const empty = inspect(3);
+    expect(empty).toHaveTextContent('0 visible hits');
+    expect(empty).not.toHaveTextContent('Returned identifiers unavailable');
+    expect(empty).toHaveTextContent('No note or file to compare');
     const failed = inspect(4);
     expect(failed).toHaveTextContent('Request failed');
     expect(failed).not.toHaveTextContent(/private|timetable|0 visible hits/);
@@ -174,6 +177,40 @@ describe('request evidence in the trace drawer', () => {
     expect(panel).not.toHaveTextContent('Gap in trace');
     send((h) => h.onGap());
     expect(panel).toHaveTextContent('Gap in trace');
+  });
+
+  it('reports a refusal even with the drawer closed', () => {
+    const source: LiveSource = {
+      start: (handlers) => handlers.onLost(undefined, true),
+    };
+    render(<Drawer source={source} open={false} />);
+    expect(screen.getByRole('button')).toHaveTextContent('Trace access refused');
+  });
+
+  it.each([true, false])('bounds paging across resets, last page failed = %s', async (failed) => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    for (let page = 1; page <= 10; page += 1) {
+      const epoch = page < 5 ? 'ab' : 'cd';
+      const seq = 11 - page;
+      fetch.mockResolvedValueOnce(
+        failed && page === 10
+          ? new Response('', { status: 500 })
+          : Response.json({
+              events: [call(seq, {})],
+              newest: `${epoch}-10`,
+              older: `${epoch}-${String(seq)}`,
+              ...(page === 5 ? { reset: true } : {}),
+            }),
+      );
+    }
+    fetch.mockResolvedValueOnce(new Response(new ReadableStream()));
+    render(<Drawer source={createLiveSource({ fetch, getToken: () => null })} />);
+    await screen.findByRole('log');
+    const panel = inspect(6);
+    expect(panel).toHaveTextContent(failed ? 'Gap in trace' : 'History limit reached');
+    expect(panel).not.toHaveTextContent(failed ? 'History limit reached' : 'Gap in trace');
+    expect(fetch).toHaveBeenCalledTimes(11);
+    expect(fetch.mock.calls[10]?.[0]).toBe('/api/events?from=cd-10');
   });
 
   it.each([401, 403])('discards pending history on a %i from an older page', async (status) => {

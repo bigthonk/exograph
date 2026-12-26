@@ -96,6 +96,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
           if (result.page.reset) handlers.onReset();
           const pages = [result.page];
           let older = result.page.older;
+          let pageFailed = false;
           // Ten pages of at most 100, even if a page is empty or the file resets.
           for (let page = 1; older !== undefined && page < 10; page += 1) {
             const moreOptions: Parameters<typeof fetchTracePage>[0] = {
@@ -116,7 +117,10 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
               handlers.onLost(more.message, true);
               return;
             }
-            if (more.kind !== 'page') break;
+            if (more.kind !== 'page') {
+              pageFailed = true;
+              break;
+            }
             if (more.page.reset || !more.page.newest) {
               // The cursor belonged to a previous file. This is a new first page.
               handlers.onReset();
@@ -129,7 +133,7 @@ export function createLiveSource(options: LiveSourceOptions = {}): LiveSource {
           handlers.onHistory?.(from?.split('-')[0]);
           const chronological = pages.flatMap((page) => page.events).reverse();
           for (const event of chronological) handlers.onEvent(event);
-          if (older !== undefined) handlers.onGap(pages.length === 10 ? 'limit' : undefined);
+          if (older !== undefined) handlers.onGap(pageFailed ? undefined : 'limit');
           handlers.onOpen();
           const streamOptions: Parameters<typeof createEventStream>[0] = {
             coordinateTabs: options.coordinateTabs ?? false,

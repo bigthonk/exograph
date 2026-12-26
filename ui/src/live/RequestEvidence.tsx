@@ -36,10 +36,17 @@ function written(event: LiveEvent) {
 
 // Match whole notes or files. A later read may cover a different span, and
 // a new line in the same note need not supersede any of the returned lines.
+function comparable(place: Place): boolean {
+  return place.kind === 'note'
+    ? !!place.vault && !!place.note
+    : place.kind === 'code' && !!place.repo && !!place.path;
+}
+
 function sameTarget(a: Place, b: Place): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === 'note') return !!a.vault && !!a.note && a.vault === b.vault && a.note === b.note;
-  return a.kind === 'code' && !!a.repo && !!a.path && a.repo === b.repo && a.path === b.path;
+  return a.kind === 'note'
+    ? a.vault === b.vault && a.note === b.note
+    : a.repo === b.repo && a.path === b.path;
 }
 
 function targetOf(event: LiveEvent): Place | undefined {
@@ -72,7 +79,9 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
     if (p.kind === 'note' && p.vault) scopes.add(`vault ${p.vault}`);
     if (p.repo) scopes.add(`repository ${p.repo}`);
   }
-  const later = event.ok ? laterCalls(event, trace.visible, places) : [];
+  const targets = places.filter(comparable);
+  const later = event.ok && targets.length ? laterCalls(event, trace.visible, targets) : [];
+  const emptySearch = event.tool === 'search' && event.counts?.hits === 0;
   const subject = !event.write && event.subject && location(event.subject);
 
   return (
@@ -112,7 +121,10 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
                 {location(place) ?? 'Identifier unavailable'}
               </p>
             ))}
-            {!touched.length && !event.write && !(event.tool === 'read' && subject) ? (
+            {!touched.length &&
+            !event.write &&
+            !emptySearch &&
+            !(event.tool === 'read' && subject) ? (
               <p>Returned identifiers unavailable.</p>
             ) : null}
             <p className="text-fg-muted">
@@ -139,8 +151,10 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
               <p>
                 Same note or file. The trace cannot confirm a correction or which lines were read.
               </p>
-            ) : (
+            ) : targets.length ? (
               <p>No later matching call observed in the visible steps.</p>
+            ) : (
+              <p>No note or file to compare with later calls.</p>
             )}
           </div>
         </>

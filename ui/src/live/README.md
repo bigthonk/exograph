@@ -31,3 +31,6 @@ to see which calls the server recorded first.
 - A gap or reconnect warns of possible missing history. Sequence numbers
   also skip calls outside your view. **Show my own calls** controls your UI
   requests. A reset or access refusal clears the previous evidence.
+  A change to individual vault permissions can affect future events without
+  a reset. Reload the page after an access change to discard calls that
+  were already delivered.
