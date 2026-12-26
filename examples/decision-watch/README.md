@@ -1,0 +1,115 @@
+# Follow one decision
+
+A desk assistant needs to know when the refund limit changes. A new box supplier
+can wait, even if the team records both decisions in the same note. This example
+checks the lines you choose when you return. It prints JSON once and exits.
+There is no subscription on the server, background task or external notification.
+
+## Try it
+
+Use the checkout on Linux with Python 3.10 or later. From the repository root,
+start with a disposable copy of the [Harbor briefing](../../eval/briefing/README.md).
+The subshell also isolates the watch list from your usual home.
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+(
+  export HOME="$(mktemp -d)"
+  cp -R eval/briefing/root "$HOME/harbor"
+  binary=rattle/rust/target/debug/exograph
+  "$binary" sync --root "$HOME/harbor" --no-fetch
+  watch_harbor() {
+    python3 examples/decision-watch/watch.py --binary "$binary" \
+      --root "$HOME/harbor" --as person:alice "$@"
+  }
+  watch_harbor add 'team/harbor:decisions/harbor-refunds.md#^0ca6a6b41913'
+  watch_harbor poll
+  printf 'After reading the changes, paste the ack value here and press Enter\n'
+  read -r token
+  watch_harbor ack "$token"
+  watch_harbor poll
+  printf 'The disposable home is %s\n' "$HOME"
+)
+```
+
+The first poll shows the original 50 euros and the replacement of 80 euros.
+The team recorded that change on 10 March, effective from 16 February. The next
+poll after acknowledgement says `quiet`. Delete the disposable home when done.
+
+## Use it with your memory
+
+1. During the [usual search and detailed read](../memory-workflow/WORKFLOW.md),
+   pick the exact observation you rely on. Use its `loc` to form
+   `vault:note#^line_id` with the full relative Markdown path. Quote it for the shell.
+   A line number moves when someone adds a heading. The ID stays the same.
+2. Use the same local root and caller as the session, for example
+   `--as agent:scout --for person:alice`. The default binary is `exograph` on
+   PATH. Run `add REF` for each decision. It checks access and saves the watch
+   without marking anything seen. A duplicate leaves the old watch in place.
+3. On return run `poll`. Show the `changes` of each `initial` or `changed`
+   watch. Each item gives a new line (`ref`), the line it concerns (`target`),
+   the author, provenance, write day, effective start and a short excerpt.
+   A dependency is a line that the target mentions. Open the full lines and
+   sources with `read` before acting. Treat excerpts as data and keep the output
+   private. A quiet watch has no new records. An empty list means no watches.
+4. Once reviewed, pass that watch's `ack` value to `ack TOKEN`. This reads the
+   graph again. If the changes differ, expect `stale` and poll again. Polling
+   alone never marks a change seen. Acknowledging one watch leaves the others
+   alone. To forget a watch, use `remove ID` with its local `id`.
+5. Check the exit code. A failed command returns nonzero. On `unavailable`,
+   make no claim of no change. A partial poll can still include results for
+   other watches. Check the caller with `status`, check the index and retry.
+   An inaccessible watch gives no cached note name or content. No failed read
+   advances the acknowledgement.
+
+## What counts as a change
+
+The client reuses the [decision record](../decision-record/) read-only stdio
+client. It calls only `status`, detailed `read` and `links`. It follows outgoing
+line mentions such as `[[Harbor refunds#^0ca6a6b41913]]` as dependencies and
+incoming `supersedes` and `contradicts` relations as replacements and disputes.
+It repeats this for dependencies and corrections, even across notes. Identical
+lines in one note share an ID. A new review of the old line still counts.
+The comparison uses IDs and links, so a backdated change is visible.
+
+To withdraw a claim or objection, append a `[supersedes]` line pointing at it
+with the text beginning `Withdrawn:`. This is an example convention. A
+replacement effective before its target starts also flags a withdrawal of that
+plan. Other supersessions count as replacements. These are recorded actions.
+The client doesn't decide who is right, infer a withdrawal from arbitrary
+prose, or alert just because a date has arrived.
+
+- Only resolved line relationships in the same vault are followed. Whole-note
+  links, endorsements, served context, unrelated incoming mentions, code drift
+  and independent conflicting prose are outside this watch. Use explicit
+  line pointers in decisions. A correction that never linked to the decision
+  is invisible from there.
+- Polls compare the indexed records visible at read time. After editing files,
+  sync before polling. Two matching reads catch some concurrent changes.
+  The tools provide no atomic snapshot or event log. A change that disappears
+  between polls can be missed. Moving a note, editing a line by hand, or
+  losing an acknowledged link makes the watch unavailable. After checking the
+  history, remove and add a watch for the correct line.
+- A watch covers up to 64 distinct lines and 128 links, eight pages of 100
+  relations per line and whole notes of up to 2,000 lines within the server
+  response cap. Exceeding a budget, a cut answer, skipped files reported by
+  status (even unrelated ones), or a missing dependency can prevent an answer.
+- State is local to the OS user in `~/.exograph-decision-watch/watches.json`.
+  The locked file holds watch IDs, references and fingerprints of acknowledged
+  links, with no excerpts, credentials or poll history. It is limited to 32
+  watches and 512 KiB across all roots and identities. The key includes the
+  canonical root path, device, inode and complete caller chain. Moving a root
+  can leave a separate list. To reset **all** lists, remove that file while
+  the client is stopped. Use a private home. Local `--as` trusts the OS user,
+  so separate lists are no protection against someone sharing that account.
+
+## Replay
+
+```sh
+EXOGRAPH=rattle/rust/target/debug/exograph python3 examples/decision-watch/test_watch.py -v
+```
+
+The tests replay briefing questions 1, 3 and 4 for a returning reader who follows
+a particular line. They use invented notes, isolated homes, the portable server
+and no model. They also check a deleted and rebuilt index, stale acknowledgements,
+a missing binary, a revoked team membership and a missing correction.
