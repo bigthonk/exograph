@@ -40,13 +40,14 @@ def valid(row, runs):
 
 def read(server, vault, note, runs):
     """Accept a whole, checksum-matched source note or none of its records."""
+    if not note.startswith("sources/"):
+        raise why.CannotInspect("expected a source note")
     target = dict(vault=vault, note=note)
     body = why.page(server, "read", dict(target, max_lines=2000))
     text = body["text"]
     checksum = "sha256:" + hashlib.sha256(text.encode()).hexdigest()
     loc = dict(target, checksum=checksum)
-    if (body["truncated"] or not note.startswith("sources/")
-            or any(body["loc"].get(k) != v for k, v in loc.items())):
+    if body["truncated"] or any(body["loc"].get(k) != v for k, v in loc.items()):
         raise why.CannotInspect("unavailable source")
     lines = text.split("\n")
     if lines[0].rstrip("\r") != ("# Executions" if runs else "# Reports"):
@@ -68,7 +69,7 @@ def index(rows, field):
     return dict(by_id)
 
 
-def resolve(report, reports, executions):
+def resolve(report, reports, executions, conflicts):
     """Only explicit links within this claim can lead to a receipt."""
     seen = set()
     while True:
@@ -82,6 +83,8 @@ def resolve(report, reports, executions):
         if any(entry["record"] != row for entry in entries[1:]):
             return None, "conflicting reports"
         if "copy_of" not in row:
+            if row.get("run") in conflicts:
+                return None, "conflicting receipts"
             if row.get("run") not in executions:
                 return None, "unknown execution"
             return row["run"], None
@@ -111,11 +114,12 @@ def compare(runs, reports):
             results = by_test.setdefault(first["test"], {})
             results.setdefault(first["result"], []).append(run)
 
+    conflicts = receipts.keys() - executions.keys()
     sources = index(reports, "report")
     rows = []
     mentions = defaultdict(list)
     for name, entries in sorted(sources.items()):
-        execution, reason = resolve(name, sources, executions)
+        execution, reason = resolve(name, sources, executions, conflicts)
         if execution:
             mentions[execution].append(name)
         for entry in entries:
@@ -129,7 +133,7 @@ def compare(runs, reports):
             rows.append(row)
 
     return dict(executions=list(executions), receipts=receipts, reports=rows, by_test=by_test,
-                conflicting_runs=sorted(receipts.keys() - executions.keys()),
+                conflicting_runs=sorted(conflicts),
                 shared_fixtures=shared(executions, "fixtures"),
                 shared_assumptions=shared(executions, "assumptions"),
                 repeated_reports={k: v for k, v in mentions.items() if len(v) > 1})

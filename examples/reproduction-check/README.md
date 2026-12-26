@@ -76,7 +76,8 @@ Use nonempty strings without surrounding whitespace. Grouping uses exact
 ## Reading the JSON
 
 `executions` lists distinct visible, unambiguous receipts by ID, even when
-no report mentions them. `by_test` separates results by test version.
+no report mentions them. `conflicting_runs` lists IDs excluded because
+visible receipts disagree. `by_test` separates results by test version.
 `shared_fixtures` and `shared_assumptions` name the jobs sharing each item.
 `repeated_reports` lists the reports resolving to each job mentioned twice
 or more. Check `reports` for explicit copies, disagreements and unresolved

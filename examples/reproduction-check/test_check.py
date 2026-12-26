@@ -97,6 +97,8 @@ class Reproduction(unittest.TestCase):
         self.assertEqual(group["executions"], ["job-19"])
         self.assertEqual(len(group["receipts"]["job-17"]), 2)
         self.assertIsNone(group["reports"][0]["execution"])
+        self.assertEqual(group["reports"][0]["reason"], "conflicting receipts")
+        self.assertEqual(group["reports"][1]["reason"], "conflicting receipts")
         self.assertFalse(group["shared_fixtures"])
 
     def test_no_cross_claim_links_or_inferred_copies(self):
@@ -123,6 +125,11 @@ class Reproduction(unittest.TestCase):
         self.assertEqual([r["reason"] for r in group["reports"]], ["conflicting reports"] * 3)
 
     def test_incomplete_or_malformed_inputs(self):
+        server = Mock()
+        result = check.inspect(server, [("org", "derived.md")], [])
+        server.call.assert_not_called()
+        self.assertFalse(result["inputs_complete"])
+
         def reply(text, **changes):
             checksum = "sha256:" + hashlib.sha256(text.encode()).hexdigest()
             loc = dict(checksum=checksum, vault="org", note="sources/runs.md")
