@@ -36,7 +36,8 @@ about another day, and `--budget` sets the most bytes the copy may be. The binar
 
 ## What the next client will see
 
-Only the file. The preview lists what is in it, from the copy itself:
+The Markdown file and, if you share it, the optional revision manifest described
+below. The preview lists what is in the Markdown copy.
 
 | In the copy | Not in the copy |
 |---|---|
@@ -71,9 +72,10 @@ not exist and gives Mira the new action; his file still says what it said.
 Add `--manifest` when making the copy. Review both files, keep **Digest of the pair**
 separately and type `export`. Give the recipient the Markdown and its
 `.revisions.json` file. When they return, check those two files against the original
-digest, using your own root, identity and note. For example, with `ROOT` set to the
-fixture root and `APPROVED` set to the saved value including `sha256:`, run these
-commands from the repository root.
+digest, using your own root, identity and note. For this example, set `ROOT` to a
+disposable copy of the fixture directory. Export starts a server that can write
+an index and event log there. Run the first command from the repository root,
+then set `APPROVED` to the saved value including `sha256:` before the second.
 
 ```sh
 python3 examples/context-export/context_export.py --root "$ROOT" --as person:mira \

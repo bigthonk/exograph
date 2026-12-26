@@ -539,7 +539,8 @@ class Export:
         anchors = sorted({a["anchor"] for line in lines for a in line.obs["anchors"]})
         left = len(note.lines) - len(lines)
         out = ["What the next client will see",
-               "  Only the text above, and so will anyone it is passed on to. In it:",
+               ("  The text above and the revision manifest below. The text includes"
+                if manifest else "  Only the text above, and so will anyone it is passed on to. In it:"),
                "  - %d line%s of %s, word for word, with the tags written on %s"
                % (len(lines), "" if len(lines) == 1 else "s", note.path,
                   "it" if len(lines) == 1 else "them"),

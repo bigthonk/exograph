@@ -52,6 +52,8 @@ class Packet(unittest.TestCase):
 
     def approved(self, *args, note="Tern"):
         preview = self.export(*args, note=note)
+        self.assertIn("the revision manifest below", preview)
+        self.assertNotIn("Only the text above", preview)
         digest = re.search(r"^Digest of the pair: (sha256:[0-9a-f]{64})$", preview, re.M)[1]
         self.export(*args, "--out", self.copy, "--approve", digest, note=note)
         self.assertIn(self.manifest.read_text(), preview)
