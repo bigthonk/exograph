@@ -56,26 +56,32 @@ It prints JSON on one line, never longer than the budget. The fields are those o
 fits, all is there. Otherwise the latest earlier lines that fit are shown, and `omitted` counts the rest:
 
 ```json
-"omitted":{"previous":{"count":97,"expand":"previous/3/7be1c0a45d92f3e8"}}
+"omitted":{"previous":{"count":97,"expand":"previous/0/3/7be1c0a45d92f3e8"}}
 ```
 
-To see them, ask the same question for the same day with `--expand previous/3/7be1c0a45d92f3e8`. That
-gives the next ones, latest first day first, with a reference to what is left after them. Without
+To see them, ask the same question for the same day with `--expand previous/0/3/7be1c0a45d92f3e8`. That
+gives the next ones that fit, with a reference to what is left after them. Pages go from the latest
+first day back, and each has its lines in the order of `--json`, the earliest first. Without
 `--on` the day is today, so tomorrow the reference no longer fits.
 
 **Always shown, and word for word**: the state, its reason and the day; every line under `current`,
 `upcoming`, `unconfirmed` and `undated` with its text, author, dates and citations; and each earlier line
 
-- that only an unconfirmed line replaced,
+- that only an unconfirmed line replaced, with that one,
+- that is the last of its history, if the state is `previous` or `unknown`,
+- that replaced a line which holds again,
 - that contradicts a shown line, or that a shown line contradicts,
-- that replaced a line which holds again, or is a planned change that a shown line withdrew,
-- that is the last of its history, if the state is `previous` or `unknown`.
+- that is a planned change which a shown line withdrew. Of a plan changed again and again before
+  its first day, this is the last version.
+
+The last two go for any line shown, also one that is there because the budget had room, or on a
+page of `--expand`. So the two sides of an old dispute come together or not at all.
 
 **What can be left out**: other earlier lines, and leads. `contradictions` counts the objections
 among them, which are over. The state never changes, as it is settled before anything is left out.
 
 **If that does not fit**, nothing of the answer is shown. It exits with 3 and prints
-`{"error":"budget_too_small","max_bytes":1000,"needs_bytes":2128}`: ask again with that many. This
+`{"error":"budget_too_small","max_bytes":1000,"needs_bytes":2132}`: ask again with that many. This
 is no `unknown`, which speaks of the record. An `unknown` answer keeps its `reason`, which tells
 `no_evidence` (nothing matches) from `incomplete` (not everything could be read) and `no_vault`.
 
@@ -308,7 +314,7 @@ nowhere for each option that takes one: it must refuse the value or answer `unkn
 withdrawn, over or unconfirmed, in plain and in Unicode words. The notes are those of
 [eval/resolution_cost](../../eval/resolution_cost/README.md). It compares the answer in the least budget
 and in 6,000 bytes with the one in full and with the notes, and follows every reference. After 100 corrections `--json`
-takes 156,426 to 168,312 bytes, and the least budget is 1,203 to 2,432.
+takes 156,426 to 168,312 bytes, and the least budget is 1,207 to 2,436.
 `test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements

@@ -111,6 +111,12 @@ class Budget(unittest.TestCase):
                 left = iter(whole[name])
                 self.assertTrue(all(x in left for x in part[name]), "not lines of the answer in its order")
                 self.assertEqual(len(whole[name]) - len(part[name]), omitted.get(name, {}).get("count", 0))
+            shown = [x for name in (*KEPT, "previous") for x in part[name]]
+            ids = {x["id"] for x in shown}
+            for left in [x for x in whole["previous"] if x["id"] not in ids]:
+                self.assertFalse(ids & set(left["contradicts"]), "an objection to a shown line is left out")
+                self.assertFalse([x for x in shown if left["id"] in x["contradicts"]], "what a shown line objects to is left out")
+                self.assertNotEqual(left["ended"]["how"], "unconfirmed replacement")
         return short
 
     def test_every_recorded_answer_in_every_kind_of_budget(self):
@@ -206,13 +212,49 @@ class Budget(unittest.TestCase):
         self.assertEqual([x["line"] for x in short["previous"]], [9, 11])
         self.assertEqual(short["omitted"]["previous"]["contradictions"], 1)
 
+    def test_no_budget_shows_one_side_of_a_settled_contradiction(self):
+        """Neither an answer nor a page of its history."""
+        full = history(12)
+        pair = {full["previous"][8]["id"], full["previous"][2]["id"]}
+        full["previous"][8]["contradicts"] = [full["previous"][2]["id"]]
+        needs, seen = least(full), set()
+        for limit in range(needs, ba.size(full) + 100, 53):
+            short = self.check(full, limit)
+            seen.add(len(pair & {x["id"] for x in short["previous"]}))
+        self.assertEqual(seen, {0, 2})
+        reference = self.check(full, needs)["omitted"]["previous"]
+        for limit in range(3000, 9000, 211):
+            page = ba.expanded(full, reference["expand"], limit)
+            self.assertIn(len(pair & {x["id"] for x in page["previous"]}), (0, 2))
+            self.assertCountEqual([x["id"] for x in pages(full, reference, limit)], [x["id"] for x in full["previous"]])
+
+    def test_what_a_shown_line_withdrew_is_shown_however_the_line_came_in(self):
+        full = history(10, "disputed")
+        plan, withdrawal = full["previous"][3], full["previous"][5]
+        plan["ended"]["how"], plan["replaced_by"] = "withdrawn", [withdrawal["id"]]
+        full["current"][1]["contradicts"].append(withdrawal["id"])
+        short = self.check(full, least(full))
+        self.assertEqual([x["id"] for x in short["previous"]], [plan["id"], withdrawal["id"]])
+
+    def test_what_nobody_confirmed_is_shown_with_what_it_replaced(self):
+        full = history(10)
+        full["previous"][4]["ended"]["how"] = "unconfirmed replacement"   # by the next, itself replaced since
+        self.assertEqual([x["line"] for x in self.check(full, least(full))["previous"]], [11, 12])
+
+    def test_a_plan_changed_many_times_before_its_first_day_does_not_fill_the_answer(self):
+        full = history(100)
+        for x in full["previous"]:
+            x["ended"]["how"] = "withdrawn"
+        full["upcoming"], full["current"] = full["current"], []
+        self.assertEqual(self.check(full, least(full))["omitted"]["previous"]["count"], 99)
+
     def test_a_reference_is_good_only_for_the_answer_it_came_from(self):
         full = history(10)
         reference = self.check(full, least(full))["omitted"]["previous"]["expand"]
         changed = copy.deepcopy(full)
         changed["current"][0]["checksum"] = "sha256:" + "0" * 64
-        beyond = reference.replace("/0/", "/10/")
-        for answer, given in ((changed, reference), (history(11), reference), (full, beyond), (ask(CASES["ended"]), reference)):
+        beyond, other = reference.replace("/0/0/", "/0/10/"), reference.replace("/0/0/", "/1/0/")
+        for answer, given in ((changed, reference), (history(11), reference), (full, beyond), (full, other), (ask(CASES["ended"]), reference)):
             with self.assertRaises(ba.Refused) as caught:
                 ba.expanded(answer, given, 10 ** 6)
             self.assertEqual(caught.exception.body, {"error": "answer_changed"})
@@ -235,6 +277,17 @@ class Budget(unittest.TestCase):
             self.assertEqual((page["state"], page["reason"]), ("unknown", "same_name"))   # still to be chosen
             self.assertEqual(page["project"], {"vault": "org", "note": project["note"]})
             self.assertEqual(len(page["previous"]), count)
+
+    def test_a_reference_names_its_project_and_the_whole_answer(self):
+        same = history(10)   # one history that leads to both notes gives two equal answers
+        full = {**ask(CASES["same-name-projects"]), "projects": [
+            {"vault": "org", "note": name, "answer": copy.deepcopy(same)} for name in ("a.md", "b.md")]}
+        first, second = (x["answer"]["omitted"]["previous"]["expand"] for x in self.check(full, least(full))["projects"])
+        self.assertEqual([ba.expanded(full, x, 10 ** 6)["project"]["note"] for x in (first, second)], ["a.md", "b.md"])
+        full["projects"][1]["answer"] = history(10, "disputed")
+        with self.assertRaises(ba.Refused) as caught:   # the first project is as it was, and the answer is not
+            ba.expanded(full, first, 10 ** 6)
+        self.assertEqual(caught.exception.body, {"error": "answer_changed"})
 
     def test_leads_come_first_where_there_is_no_answer(self):
         full = {**history(10, "previous"), "state": "unknown", "reason": "unconfirmed"}
@@ -267,7 +320,7 @@ class Command(unittest.TestCase):
         code, out, _ = self.run_it("--max-bytes", "256", *self.question)
         self.assertEqual((code, json.loads(out)["error"]), (ba.REFUSED, "budget_too_small"))
         self.assertLessEqual(len(out), 256)
-        code, out, _ = self.run_it("--max-bytes", "9000", "--expand", "previous/0/" + "0" * 16, *self.question)
+        code, out, _ = self.run_it("--max-bytes", "9000", "--expand", "previous/0/0/" + "0" * 16, *self.question)
         self.assertEqual((code, json.loads(out)), (ba.REFUSED, {"error": "answer_changed"}))
 
     def test_an_error_of_the_client_is_no_answer(self):

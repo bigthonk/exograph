@@ -21,6 +21,7 @@ import current_answer
 
 LEAST = 256   # bytes: any refusal fits in them
 REFUSED = 3   # exit code: nothing of the answer is shown
+REFERENCE = r"(previous|leads)/([0-9]{1,3})/([0-9]{1,6})/([0-9a-f]{16})"
 
 
 class Refused(Exception):
@@ -40,73 +41,105 @@ def size(value):
     return len(dumps(value).encode())
 
 
-def essential(answer):
-    """The ids of the previous lines without which the answer would tell less than it does:
+class Ties:
+    """Which previous lines a shown line brings along, so that it does not tell less than it does in
+    the whole answer. This holds for every line shown, and for those it brings along in turn:
+
+    - what it contradicts, and what contradicts it;
+    - a planned change that it withdrew. One such change withdrawn by the next brings no more along;
+    - what replaced it, if it holds all the same, or if nobody confirmed the replacement.
+    """
+
+    def __init__(self, answer):
+        self.previous = {x["id"]: x for x in answer["previous"]}
+        lines = [x for name in ("current", "upcoming", "unconfirmed", "undated", "previous") for x in answer[name]]
+        self.to = {x["id"]: set() for x in lines}
+        for x in lines:
+            for at in x["contradicts"]:   # which ties both, whichever of them says so
+                self.to[x["id"]].add(at)
+                self.to.setdefault(at, set()).add(x["id"])
+            how = x.get("ended", {}).get("how")
+            if how in (None, "to be withdrawn", "unconfirmed replacement"):
+                self.to[x["id"]].update(x["replaced_by"])
+            if how == "withdrawn":
+                for at in x["replaced_by"]:
+                    if self.previous.get(at, {}).get("ended", {}).get("how") != "withdrawn":
+                        self.to.setdefault(at, set()).add(x["id"])
+
+    def along(self, ids):
+        """The previous lines among `ids`, and all that these bring along."""
+        found, todo = set(), list(ids)
+        while todo:
+            at = todo.pop()
+            if at not in found:
+                found.add(at)
+                todo += self.to.get(at, ())
+        return found & self.previous.keys()
+
+
+def essential(answer, ties):
+    """The ids of the previous lines that are always shown:
 
     - a line that is, or may be, over only because of a line nobody confirmed: one side of an open question;
     - if nothing is known to hold, the last line of each history: what held, or was said, last. A
       replacement withdrawn before its first day never held, so the line before it is a last one too;
-    - a line that replaced a shown one, which holds all the same, and a planned change that a
-      shown line withdrew;
-    - a line that a shown one contradicts, or that contradicts a shown one, and so on from there.
+    - and what these and the lines of the other lists bring along.
     """
-    previous = {x["id"]: x for x in answer["previous"]}
-    shown = {x["id"]: x for name in ("current", "upcoming", "unconfirmed", "undated") for x in answer[name]}
+    others = [x["id"] for name in ("current", "upcoming", "unconfirmed", "undated") for x in answer[name]]
     doubtful = {x["id"] for name in ("unconfirmed", "undated") for x in answer[name]}
     begun = doubtful | {x["id"] for x in answer["current"] + answer["previous"]
                         if x.get("ended", {}).get("how") != "withdrawn"}
-    kept = {x["id"] for x in previous.values()
-            if x["ended"]["how"] == "unconfirmed replacement" or doubtful & set(x["replaced_by"])
-            or answer["state"] in ("previous", "unknown") and not begun & set(x["replaced_by"])}
-    shown.update((x, previous[x]) for x in kept)
-    kept |= {at for x in shown.values() for at in x["replaced_by"] if at in previous}
-    kept |= {x["id"] for x in previous.values() if x["ended"]["how"] == "withdrawn" and shown.keys() & set(x["replaced_by"])}
-    shown.update((x, previous[x]) for x in kept)
-    sides = {}   # a contradiction ties two lines, whichever of them says so
-    for x in (*shown.values(), *previous.values()):
-        for at in x["contradicts"]:
-            sides.setdefault(x["id"], set()).add(at)
-            sides.setdefault(at, set()).add(x["id"])
-    todo = list(shown)
-    while todo:
-        new = {x for x in sides.get(todo.pop(), ()) if x in previous} - kept
-        kept |= new
-        todo += new
-    return kept
+    return ties.along(others + [
+        x["id"] for x in answer["previous"]
+        if x["ended"]["how"] == "unconfirmed replacement" or doubtful & set(x["replaced_by"])
+        or answer["state"] in ("previous", "unknown") and not begun & set(x["replaced_by"])])
 
 
 class Part:
     """One answer, of the question or of one of several projects, and how much of it is shown."""
 
-    def __init__(self, answer, project=None):
-        self.answer, self.project = answer, project
-        kept, previous = essential(answer), answer["previous"]
-        # What can be left out, by its place in the answer: earlier lines, the latest first, and leads.
-        self.rest = {"previous": [n for n in reversed(range(len(previous))) if previous[n]["id"] not in kept],
-                     "leads": list(range(len(answer["leads"])))}
+    def __init__(self, answer, number, digest, project=None):
+        self.answer, self.number, self.digest, self.project = answer, number, digest, project
+        ties, places = Ties(answer), {x["id"]: n for n, x in enumerate(answer["previous"])}
+        taken = essential(answer, ties)
+        # What can be left out, in the order it is shown if there is room: by its places in the
+        # answer, together with what it brings along. Earlier lines go from the latest first day back.
+        self.rest = {"previous": [], "leads": [[n] for n in range(len(answer["leads"]))]}
+        for x in reversed(answer["previous"]):
+            if x["id"] not in taken:
+                new = ties.along([x["id"]]) - taken
+                taken |= new
+                self.rest["previous"].append(sorted(places[at] for at in new))
         self.shown = {"previous": 0, "leads": 0}
-        self.digest = hashlib.sha256(dumps(answer).encode()).hexdigest()[:16]
+
+    def lines(self, name, start, end=None):
+        """The items of a list from one step of `rest` to another, in the order of the answer."""
+        return [self.answer[name][n] for n in sorted(sum(self.rest[name][start:end], []))]
 
     def omitted(self, name, shown):
-        """How many of a list are left out after the first `shown`, and the reference that gives them."""
-        left = [self.answer[name][n] for n in self.rest[name][shown:]]
+        """How many of a list are left out after the first steps, and the reference that gives them."""
+        left = self.lines(name, shown)
         if not left:
             return {}
         objections = sum(bool(x.get("contradicts")) for x in left)
         return {name: {"count": len(left), **({"contradictions": objections} if objections else {}),
-                       "expand": "%s/%d/%s" % (name, shown, self.digest)}}
+                       "expand": "%s/%d/%d/%s" % (name, self.number, shown, self.digest)}}
 
     def short(self):
         out, omitted = dict(self.answer), {}
         for name, shown in self.shown.items():
-            left = set(self.rest[name][shown:])
+            left = set(sum(self.rest[name][shown:], []))
             out[name] = [x for n, x in enumerate(self.answer[name]) if n not in left]
             omitted.update(self.omitted(name, shown))
         return {**out, **({"omitted": omitted} if omitted else {})}
 
 
 def parts_of(answer):
-    return [Part(answer)] + [Part(x["answer"], {k: x[k] for k in ("vault", "note")}) for x in answer.get("projects", [])]
+    """The answer, and that of each project if several have the name. A reference names one of these
+    by its number, and holds a digest of the whole."""
+    digest = hashlib.sha256(dumps(answer).encode()).hexdigest()[:16]
+    return [Part(answer, 0, digest)] + [
+        Part(x["answer"], n, digest, {k: x[k] for k in ("vault", "note")}) for n, x in enumerate(answer.get("projects", []), 1)]
 
 
 def most(count, fits):
@@ -120,8 +153,8 @@ def most(count, fits):
 
 def bounded(answer, limit):
     """`answer` as it is if it fits in `limit` bytes. Else without some earlier lines and leads, each
-    counted under `omitted`. No line is shortened, and no other line is left out: if the rest
-    does not fit, nothing is shown."""
+    counted under `omitted`. No line is shortened, none is shown without those it brings along, and
+    no other line is left out: if the rest does not fit, nothing is shown."""
     top, *projects = parts = parts_of(answer)
 
     def assembled():
@@ -144,22 +177,21 @@ def bounded(answer, limit):
 def expanded(answer, reference, limit):
     """What `reference` stands for, from the same answer asked for again, as much as fits. The state
     is that of the whole question: a page of history is no answer."""
-    name, start, digest = re.fullmatch(r"(previous|leads)/([0-9]{1,6})/([0-9a-f]{16})", reference).groups()
-    part = next((p for p in parts_of(answer) if p.digest == digest), None)
-    if part is None or int(start) >= len(part.rest[name]):
+    name, number, start, digest = re.fullmatch(REFERENCE, reference).groups()
+    parts, number, start = parts_of(answer), int(number), int(start)
+    if digest != parts[0].digest or number >= len(parts) or start >= len(parts[number].rest[name]):
         raise Refused("answer_changed")
-    start, places = int(start), part.rest[name][int(start):]
+    part = parts[number]
 
     def page(count):
         omitted = part.omitted(name, start + count)
         return {"expands": reference, **{k: answer[k] for k in ("state", "reason", "on")},
                 **({"project": part.project} if part.project else {}),
-                name: [part.answer[name][n] for n in sorted(places[:count])],
-                **({"omitted": omitted} if omitted else {})}
+                name: part.lines(name, start, start + count), **({"omitted": omitted} if omitted else {})}
 
     if size(page(1)) > limit:
         raise Refused("budget_too_small", max_bytes=limit, needs_bytes=size(page(1)))
-    return page(most(len(places), lambda count: size(page(count)) <= limit))
+    return page(most(len(part.rest[name]) - start, lambda count: size(page(count)) <= limit))
 
 
 def budget(text):
@@ -169,7 +201,7 @@ def budget(text):
 
 
 def reference(text):
-    if not re.fullmatch(r"(previous|leads)/[0-9]{1,6}/[0-9a-f]{16}", text):
+    if not re.fullmatch(REFERENCE, text):
         raise argparse.ArgumentTypeError("give a reference as an answer has it under `omitted`: %r" % text)
     return text
 
