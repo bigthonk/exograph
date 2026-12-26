@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+import moves
+
 BINARY = Path(__file__).resolve().parents[2] / "rattle/rust/target/debug/exograph"
 GROUP = {"changed": "changed", "gone": "missing", "unresolved": "unresolved"}
 MAX_ANCHORS = 50
@@ -146,6 +148,20 @@ def show_code(label, result):
         print(r"    \ No newline at end of excerpt")
 
 
+def show_moves(row):
+    result = row["moves"]
+    print(f'  {result["status"]} — {result["reason"]}')
+    for candidate in result["candidates"]:
+        old, new = row["pinned"]["loc"], candidate["loc"]
+        print("    " + display(f'{old["path"]}@{old["commit"]} → '
+                               f'{new["path"]}@{new["commit"]} ({location(new)})'))
+        print("    " + candidate["reason"])
+        for line in candidate["diff"]:
+            print("    " + display(line))
+        if candidate["shortened"]:
+            print("    … diff shortened")
+
+
 def show(report):
     if report["incomplete"]:
         print("INCOMPLETE — " + ", ".join(report["reasons"]))
@@ -167,6 +183,8 @@ def show(report):
                 print(f'  missing at {pin["head"]}, possible rename or removal')
             else:
                 print("  head unavailable for comparison")
+            if "moves" in row:
+                show_moves(row)
             for loc in row["superseded_by"]:
                 print("  superseded by " + display(location(loc)))
     if report["cursor"]:
@@ -186,6 +204,8 @@ def main():
     parser.add_argument("--allow-skip", action="store_true",
                         help="with --limit 1, allow advancing past an incomplete decision")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--find-moves", action="store_true",
+                        help="look for possible locations in indexed changes, without repinning")
     args = parser.parse_args()
     for flag in ("vault", "path", "cursor", "root", "binary", "as"):
         if getattr(args, "identity" if flag == "as" else flag) == "":
@@ -197,6 +217,11 @@ def main():
     try:
         args.binary = Path(args.binary).resolve()
         report = review(args)
+        if args.find_moves:
+            find = moves.finder(lambda tool, **params: call(args, tool, **params))
+            for group in report["groups"].values():
+                for row in group:
+                    row["moves"] = find(row)
     except (OSError, RuntimeError, ValueError) as error:
         parser.error(display(str(error)))
     if args.json:
