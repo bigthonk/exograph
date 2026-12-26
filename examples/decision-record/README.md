@@ -16,6 +16,7 @@ writing, and plays one through two assistants and a correction.
 cargo build --release
 python3 examples/decision-record/run.py         # a few seconds; ends in PASS
 python3 examples/decision-record/run_test.py    # checks the run, and breaks its rules one by one
+python3 examples/decision-record/alternative_test.py  # asks about proposals in fresh sessions
 ```
 
 Python 3.9 and Git 2.29 or later (run so far on Python 3.12). No model, no network, no account. The roots are
@@ -109,6 +110,53 @@ for the reason, the old reason taken for the new decision's, a summary taken for
 reason, session context taken or shown for evidence, a correction that is not followed, a
 check that does not look at sources, a check that lets the assistant supply the reason, a
 preview that leaves out a line, a preview that writes.
+
+## When someone proposes the same option again
+
+Before drafting a proposal, give the reader the project and the option's words. For
+example, in a fresh session after the Juniper team wrote its launch record, Bob can run
+
+```sh
+python3 examples/decision-record/decision_record.py alternative --root "$ROOT" \
+    --for person:bob --as agent:claude-code --vault team/juniper --project decisions \
+    "one region after another"
+```
+
+In the example this finds the rejection and **"Support covers one region at a time"**
+at message `m4` of `Juniper sync 2026-12-01`. The team's question, the choice of
+Thursday, its replacement by Friday and the rollback task are under `decisions`.
+Use the returned `note` with `show --vault team/juniper --note PATH` for the full record.
+To exercise this without a memory of your own, run `alternative_test.py` above. It writes
+the scenario in a temporary root and runs the lookup as a new process. `run.py --seed`
+alone creates only the sources and configuration.
+
+- A project here is one directory tree in one vault. Keep separate projects in separate
+  directories, for example `decisions/juniper` and `decisions/spruce`. Give the path without
+  a trailing slash or glob. The vault controls access. The directory narrows the results
+  within it. The command calls only `search`, `read` and `links` as the named caller.
+  The server still indexes and logs those reads.
+- All the words must occur together in one version of an option, in any order, ignoring
+  case and sentence punctuation. Record a rename with a `[supersedes]` pointer to the
+  old option. Either name then finds its history. There is no synonym or intent matching.
+- `recorded_as` describes the original entry. A stated `[rejected]` is `rejected`,
+  other rejections are `unconfirmed`, and an `[alternative]` is only `discussed`.
+  Read the later versions too. Record a reopening or changed premise by correcting the
+  affected line, or a condition for reconsidering it as a `[next]` pointing at the
+  decision. `latest` means nothing replaced that line. Check `valid` for when it holds.
+  The reader shows the words and dates without deciding whether the tradeoff still applies.
+- Only pointers connect the option to a decision. Each version keeps its own reasons.
+  `cited` requires the stated words at every cited message. `direct` gives the owner's
+  unsourced statement and where it was given. `guess` and `unverified` withhold the
+  explanation, including when a source cannot be read. For other lines, `sources` lists
+  readable message references without checking the wording, and `missing_source` flags
+  any that could not be checked. Empty lists mean no visible linked item. Older inline
+  explanations stay in the option text.
+- JSON `found` (exit 0) returns up to five options, stated rejections first, then in
+  path and line order. `more` means narrow the words. `no_match` (exit 1) means none in
+  the visible records matched. `unavailable` (exit 2) covers missing or inaccessible
+  records, incomplete searches, ambiguous corrections and exceeded limits. Check the
+  identity, vault and directory or try a smaller project. The lookup is for small
+  projects with up to 200 record search hits, 100 lines shown and 64 KiB of output.
 
 ## On a memory of your own: reading and previewing
 
@@ -307,6 +355,7 @@ reason needs another home: the user's words filed under `sources/`, and cited.
 | [CONVENTION.md](CONVENTION.md) | The convention: the lines, and what to do when reading and writing them. Copy it into a project's `AGENTS.md` |
 | [record.py](record.py) | Reads the records of a note with `read` and `links`; prints one; hands one back as a draft |
 | [draft.py](draft.py) | Checks a draft, plans and previews its lines, and writes them when asked |
-| [decision_record.py](decision_record.py) | The command line: `show` and `draft` |
+| [alternative.py](alternative.py), [alternative_test.py](alternative_test.py) | Finds proposals by their words and checks the answers in fresh sessions |
+| [decision_record.py](decision_record.py) | The command line for `show`, `alternative` and `draft` |
 | [scenario.json](scenario.json), [expected.json](expected.json) | The story, and its answer key |
 | [run.py](run.py), [run_test.py](run_test.py) | The run, and the checks on the run |
