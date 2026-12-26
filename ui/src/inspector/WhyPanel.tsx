@@ -68,8 +68,36 @@ function StandingNote({
   const { state, text } = standing(line, asOf?.slice(0, 10) ?? now, { raw, startOf });
   const prefix = asOf ? `On ${asOf.slice(0, 10)}: ` : '';
 
+  // Once verified, StandingNote reconciles with all five verified states. While
+  // verification is still loading, CurrentStateBanner owns the verified status badge
+  // ("Checking status…") and StandingNote preserves the synchronous record-level
+  // sentence expected by inspector.test.tsx and open-note.test.tsx.
   if (currentState?.status === 'ready') {
     const { evaluation } = currentState;
+    if (evaluation.state === 'current') {
+      const nextReplacement = evaluation.upcoming.find((u) => u.kind === 'replacement');
+      if (nextReplacement) {
+        return (
+          <p
+            data-standing="current"
+            className="rounded-md border border-line bg-surface-2 px-3 py-2 text-md text-fg"
+          >
+            {prefix}A newer line replaces it from {nextReplacement.effectiveFrom}.
+          </p>
+        );
+      }
+      if (state !== 'current') {
+        const since = line.valid?.from ? ` since ${line.valid.from.slice(0, 10)}` : '';
+        return (
+          <p
+            data-standing="current"
+            className="rounded-md border border-line bg-surface-2 px-3 py-2 text-md text-fg"
+          >
+            {prefix}Current{since}.
+          </p>
+        );
+      }
+    }
     if (evaluation.state === 'replaced') {
       const by = line.superseded_by ?? [];
       const singleVerifiedClean =
@@ -239,10 +267,26 @@ function FilteredReplacementNote({
   );
 }
 
+function ScopedReplacementSection({
+  line,
+  raw,
+  asOf,
+  startOf,
+}: {
+  line: ObsLine;
+  raw: string | undefined;
+  asOf: string | undefined;
+  startOf: ((loc: NoteLoc) => string | undefined) | undefined;
+}) {
+  const cache = useReadCache();
+  return <ReplacementSection line={line} raw={raw} asOf={asOf} startOf={startOf} cache={cache} />;
+}
+
 /**
- * Renders the six lineage sections with `Cited by` filtered through the positive
- * verified-readable allowlist and `Replacement` kept consistent with link-only or
- * withheld replacements. Issues the exact same `links` calls as `LineagePanel`.
+ * Renders the six lineage sections with `Cited by`, `Evidence`, and `Served` filtered
+ * through caller read vaults + verified-readable allowlists, `Replacement` scoped to
+ * verified hops (re-keyed when external verification changes), and all lineage caches
+ * reset via parent `key={sessionScopeKey}` when caller or permissions change.
  */
 function VerifiedLineage({
   line,
@@ -265,7 +309,6 @@ function VerifiedLineage({
   knownLines: KnownLineMap | undefined;
   hasRawSupersededBy: boolean;
 }) {
-  const cache = useReadCache();
   const lineKey = line.loc.line_id ?? `line-${String(line.loc.lines?.[0])}`;
   const subject = line.loc.line_id
     ? { note: line.loc.note, vault: line.loc.vault, line_id: line.loc.line_id }
@@ -285,6 +328,28 @@ function VerifiedLineage({
       ? { ...subject, kind: ['relation'], direction: 'in', limit: 20, verbosity: 'detailed' }
       : null,
   );
+
+  const safeEvidence = useMemo(() => {
+    const readableSet = readableVaults ? new Set(readableVaults) : undefined;
+    const denied = currentState.status === 'ready' && currentState.evaluation.accessDenied;
+    if (denied) return { ...evidence, edges: [] };
+    if (!readableSet) return evidence;
+    const edges = evidence.edges.filter((edge) =>
+      'note' in edge.to ? readableSet.has(edge.to.vault) : true,
+    );
+    return edges.length === evidence.edges.length ? evidence : { ...evidence, edges };
+  }, [evidence, currentState, readableVaults]);
+
+  const safeCited = useMemo(() => {
+    const readableSet = readableVaults ? new Set(readableVaults) : undefined;
+    const denied = currentState.status === 'ready' && currentState.evaluation.accessDenied;
+    if (denied) return { ...cited, edges: [] };
+    if (!readableSet) return cited;
+    const edges = cited.edges.filter((edge) =>
+      'note' in edge.to ? readableSet.has(edge.to.vault) : true,
+    );
+    return edges.length === cited.edges.length ? cited : { ...cited, edges };
+  }, [cited, currentState, readableVaults]);
 
   const safeCitedBy = useMemo(() => {
     const readableSet = readableVaults ? new Set(readableVaults) : undefined;
@@ -309,6 +374,18 @@ function VerifiedLineage({
     return edges.length === citedBy.edges.length ? citedBy : { ...citedBy, edges };
   }, [citedBy, currentState, readableVaults, knownLines]);
 
+  // Re-key ReplacementSection whenever external verified keys change so its ReadCache
+  // invalidates and never retains a pre-verification multi-hop chain.
+  const externalVerifiedKey = useMemo(() => {
+    if (currentState.status !== 'ready') return '';
+    const external: string[] = [];
+    for (const k of currentState.evaluation.verifiedReadableKeys) {
+      if (!knownLines?.has(k)) external.push(k);
+    }
+    external.sort();
+    return external.join('\n');
+  }, [currentState, knownLines]);
+
   const replaces = line.pointers.some((p) => p.type === 'supersedes');
   const replaced = (line.superseded_by?.length ?? 0) > 0;
   const useFilteredReplacement =
@@ -316,28 +393,29 @@ function VerifiedLineage({
     !replaced &&
     ((currentState.status === 'loading' && hasRawSupersededBy) ||
       (currentState.status === 'ready' &&
-        (currentState.evaluation.state === 'replaced' ||
-          currentState.evaluation.withheldSuccessors > 0)));
+        (hasRawSupersededBy ||
+          currentState.evaluation.state === 'replaced' ||
+          currentState.evaluation.withheldSuccessors > 0 ||
+          currentState.evaluation.unverifiedBranches > 0)));
 
   return (
     <div className="flex flex-col gap-6">
       <AuthorSection key={`author-${lineKey}`} author={line.author} viewer={viewer} />
-      <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={cited} asOf={asOf} />
+      <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={safeCited} asOf={asOf} />
       <TimeSection line={line} raw={raw} startOf={startOf} />
       {useFilteredReplacement ? (
         <FilteredReplacementNote currentState={currentState} asOf={asOf} />
       ) : (
-        <ReplacementSection
-          key={`replacement-${lineKey}`}
+        <ScopedReplacementSection
+          key={`replacement-${lineKey}-${externalVerifiedKey}`}
           line={line}
           raw={raw}
           asOf={asOf}
           startOf={startOf}
-          cache={cache}
         />
       )}
       <CitedBySection citedBy={safeCitedBy} asOf={asOf} />
-      <ServedSection line={line} evidence={evidence} cited={cited} asOf={asOf} />
+      <ServedSection line={line} evidence={safeEvidence} cited={safeCited} asOf={asOf} />
     </div>
   );
 }
@@ -352,6 +430,7 @@ export function WhyPanel({
   currentState,
   readableVaults,
   knownLines,
+  sessionScopeKey,
   hasRawSupersededBy = false,
   actions,
 }: {
@@ -368,10 +447,12 @@ export function WhyPanel({
   viewer?: string | undefined;
   /** Verified current-state query from NoteInspector, keeping StandingNote and lineage aligned. */
   currentState?: CurrentStateQuery | undefined;
-  /** Caller-readable vaults for defense-in-depth Cited by filtering. */
+  /** Caller-readable vaults for defense-in-depth Cited by / Served filtering. */
   readableVaults?: readonly string[] | undefined;
   /** Already-read lines in the open note, for safe pre-verification Cited by filtering. */
   knownLines?: KnownLineMap | undefined;
+  /** Caller + readable-vault revision key so lineage caches reset on permission changes. */
+  sessionScopeKey?: string | undefined;
   /** True when the unfiltered line had `superseded_by` entries that are being checked/filtered. */
   hasRawSupersededBy?: boolean | undefined;
   /** What can be done about the line: Correct or Supersede, and Endorse. */
@@ -421,6 +502,7 @@ export function WhyPanel({
       </header>
       {currentState ? (
         <VerifiedLineage
+          key={sessionScopeKey ?? 'default'}
           line={line}
           raw={raw}
           asOf={asOf}

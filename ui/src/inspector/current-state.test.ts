@@ -432,8 +432,9 @@ describe('evaluateCurrentState', () => {
       valid: { from: '2026-11-01', to: '2026-11-10' },
       superseded_by: [lineB.loc],
     });
-    // Intermediate B's links failed with 503 + Retry-After: C must NOT be unambiguous.
-    const failedMid = evaluateCurrentState({
+    // When links(B) fails with 503 + Retry-After, B is NOT verified readable (withheld
+    // from allowlist & successors), and retry metadata is preserved.
+    const failedDirect = evaluateCurrentState({
       line: lineA,
       raw: '- [decision] Policy v1 #stated (2026-11-01)',
       day: '2026-12-01',
@@ -441,19 +442,70 @@ describe('evaluateCurrentState', () => {
       readableVaults: [VAULT],
       incoming: CLEAN_INCOMING,
       nodes: new Map([
-        loaded(lineB, '- [supersedes] Policy v2 #stated (2026-11-10)', {
+        loaded(lineB, '- [supersedes] Secret Policy v2 #stated (2026-11-10)', {
           complete: false,
-          error: new ApiError(503, 'internal', 'Busy', undefined, undefined, 15),
+          error: new ApiError(
+            503,
+            'internal',
+            'Busy on decisions/secret-v2.md',
+            undefined,
+            undefined,
+            15,
+          ),
           supersedes: [],
           contradicts: [],
         }),
         loaded(lineC, '- [supersedes] Policy v3 #stated (2026-11-20)'),
       ]),
     });
-    expect(failedMid.state).toBe('replaced');
-    expect(failedMid.ambiguous).toBe(true);
-    expect(failedMid.retryable).toBe(true);
-    expect(failedMid.retryError?.retryAfter).toBe(15);
+    expect(failedDirect.state).toBe('unverifiable');
+    expect(failedDirect.retryable).toBe(true);
+    expect(failedDirect.retryError?.retryAfter).toBe(15);
+    expect(failedDirect.verifiedReadableKeys.has(lineLocKey(lineB.loc))).toBe(false);
+    const failedDirectDump = JSON.stringify({
+      ...failedDirect,
+      verifiedReadableKeys: [...failedDirect.verifiedReadableKeys],
+    });
+    expect(failedDirectDump).not.toContain('Secret Policy v2');
+    expect(failedDirectDump).not.toContain('secret-v2.md');
+
+    // When B is verified readable but B's successor C fails links(C) with 503, A is
+    // replaced & ambiguous, retryable with C's Retry-After, and C is withheld.
+    const failedSecondHop = evaluateCurrentState({
+      line: lineA,
+      raw: '- [decision] Policy v1 #stated (2026-11-01)',
+      day: '2026-12-01',
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: new Map([
+        loaded(lineB, '- [supersedes] Policy v2 #stated (2026-11-10)'),
+        loaded(lineC, '- [supersedes] Secret Policy v3 #stated (2026-11-20)', {
+          complete: false,
+          error: new ApiError(
+            503,
+            'internal',
+            'Busy on decisions/secret-v3.md',
+            undefined,
+            undefined,
+            25,
+          ),
+          supersedes: [],
+          contradicts: [],
+        }),
+      ]),
+    });
+    expect(failedSecondHop.state).toBe('replaced');
+    expect(failedSecondHop.ambiguous).toBe(true);
+    expect(failedSecondHop.retryable).toBe(true);
+    expect(failedSecondHop.retryError?.retryAfter).toBe(25);
+    expect(failedSecondHop.verifiedReadableKeys.has(lineLocKey(lineC.loc))).toBe(false);
+    const failedSecondDump = JSON.stringify({
+      ...failedSecondHop,
+      verifiedReadableKeys: [...failedSecondHop.verifiedReadableKeys],
+    });
+    expect(failedSecondDump).not.toContain('Secret Policy v3');
+    expect(failedSecondDump).not.toContain('secret-v3.md');
 
     // A replacement reference missing `line_id` must NOT be silently dropped as current.
     const malformedLoc: NoteLoc = {
@@ -520,7 +572,7 @@ describe('evaluateCurrentState', () => {
     // Cyclic node B must never be certified current.
     expect(cycleResult.successors.every((s) => s.state !== 'current')).toBe(true);
 
-    // Converging 40-node DAG (node i -> node i+1, node i+2): O(V + E), must stay fast.
+    // Bounded converging 40-node DAG (node i -> node i+1, node i+2): completes without exponential blowup.
     const count = 40;
     const dagLines: ObsLine[] = [];
     for (let i = 0; i < count; i += 1) {
@@ -885,5 +937,179 @@ describe('evaluateCurrentState', () => {
 
     resolveFetch({ more: false, edges: [] });
     await expect(pNoSignal).resolves.toEqual({ more: false, edges: [] });
+  });
+
+  it('rejects incomplete future nodes, prevents expired lines from becoming disputed or withdrawn on missing data, and strips raw error paths', () => {
+    const futureB = makeLine(10, 'bbbbbbbbbbbb', {
+      category: 'supersedes',
+      cut: true,
+      valid: { from: '2026-06-01' },
+    });
+    const lineA = makeLine(8, 'aaaaaaaaaaaa', {
+      valid: { from: '2026-01-01', to: '2026-06-01' },
+      superseded_by: [futureB.loc],
+    });
+
+    // S1: cut future replacement prevents Current certification and withholds preview.
+    const cutFuture = evaluateCurrentState({
+      line: lineA,
+      raw: '- [decision] Policy #stated (2026-01-01)',
+      day: '2026-04-01',
+      asOf: '2026-04-01',
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: new Map([loaded(futureB, '- [supersedes] Cut future #stated (2026-06-01)')]),
+    });
+    expect(cutFuture.state).toBe('unverifiable');
+    expect(cutFuture.upcoming).toEqual([]);
+
+    // S1: future replacement whose links returned 429 preserves Retry-After: 60.
+    const rateLimitedFutureB = makeLine(10, 'bbbbbbbbbbbb', {
+      category: 'supersedes',
+      valid: { from: '2026-06-01' },
+    });
+    const rateLimitedFuture = evaluateCurrentState({
+      line: lineA,
+      raw: '- [decision] Policy #stated (2026-01-01)',
+      day: '2026-04-01',
+      asOf: '2026-04-01',
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: new Map([
+        loaded(rateLimitedFutureB, '- [supersedes] Rate-limited future #stated (2026-06-01)', {
+          complete: false,
+          error: new ApiError(429, 'refused', 'Slow down on secret.md', undefined, undefined, 60),
+          supersedes: [],
+          contradicts: [],
+        }),
+      ]),
+    });
+    expect(rateLimitedFuture.state).toBe('unverifiable');
+    expect(rateLimitedFuture.upcoming).toEqual([]);
+    expect(rateLimitedFuture.retryable).toBe(true);
+    expect(rateLimitedFuture.retryError?.retryAfter).toBe(60);
+    expect(JSON.stringify(rateLimitedFuture.reasons)).not.toContain('secret.md');
+
+    // S2: expired decision with missing raw + future replacement + active contradiction -> unverifiable, NOT disputed.
+    const locD = noteLoc(15, 'dddddddddddd', VAULT, 'decisions/review.md');
+    const lineD = makeLine(
+      15,
+      'dddddddddddd',
+      { category: 'contradiction', valid: { from: '2026-02-01' } },
+      VAULT,
+      'decisions/review.md',
+    );
+    const expiredWithConflict = evaluateCurrentState({
+      line: makeLine(8, 'aaaaaaaaaaaa', {
+        valid: { from: '2026-01-01', to: '2026-03-01' },
+        superseded_by: [rateLimitedFutureB.loc],
+      }),
+      raw: undefined,
+      day: '2026-04-01',
+      asOf: '2026-04-01',
+      readableVaults: [VAULT],
+      incoming: { complete: true, supersedes: [], contradicts: [locD] },
+      nodes: new Map([
+        loaded(rateLimitedFutureB, '- [supersedes] Future #stated (2026-06-01)'),
+        loaded(lineD, '- [contradiction] Dispute #stated (2026-02-01)'),
+      ]),
+    });
+    expect(expiredWithConflict.state).toBe('unverifiable');
+    expect(expiredWithConflict.conflicts).toEqual([]);
+
+    // S3: valid.to <= day with missing raw, no superseded_by, and failed incoming links -> unverifiable, NOT withdrawn.
+    const failedEndCheck = evaluateCurrentState({
+      line: makeLine(8, 'aaaaaaaaaaaa', {
+        valid: { from: '2026-01-01', to: '2026-03-01' },
+      }),
+      raw: undefined,
+      day: '2026-04-01',
+      asOf: '2026-04-01',
+      readableVaults: [VAULT],
+      incoming: {
+        complete: false,
+        error: new ApiError(503, 'internal', 'Server busy'),
+        supersedes: [],
+        contradicts: [],
+      },
+      nodes: new Map(),
+    });
+    expect(failedEndCheck.state).toBe('unverifiable');
+    expect(failedEndCheck.retryable).toBe(true);
+
+    // S7: failed external read message containing a path never leaks into evaluation reasons.
+    const secretErr = evaluateCurrentState({
+      line: makeLine(8, 'aaaaaaaaaaaa', {
+        valid: { from: '2026-01-01' },
+        superseded_by: [noteLoc(9, '999999999999', VAULT, 'decisions/restricted-plan.md')],
+      }),
+      raw: '- [decision] Policy #stated (2026-01-01)',
+      day: '2026-04-01',
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: new Map<string, ResolvedNode>([
+        [
+          lineLocKey(noteLoc(9, '999999999999', VAULT, 'decisions/restricted-plan.md')),
+          {
+            status: 'error',
+            error: new ApiError(503, 'internal', 'Failed reading decisions/restricted-plan.md'),
+            reason: 'Failed reading decisions/restricted-plan.md',
+          },
+        ],
+      ]),
+    });
+    expect(secretErr.state).toBe('unverifiable');
+    expect(secretErr.retryable).toBe(true);
+    expect(JSON.stringify(secretErr.reasons)).not.toContain('restricted-plan.md');
+  });
+
+  it('does not evict a newer cachedLinksCall when an earlier aborted request rejects', async () => {
+    let callCount = 0;
+    let rejectFirst!: (err: unknown) => void;
+    let resolveSecond!: (val: { more: boolean; edges: never[] }) => void;
+    const api = {
+      call: () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise<{ more: boolean; edges: never[] }>((_resolve, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        return new Promise<{ more: boolean; edges: never[] }>((resolve) => {
+          resolveSecond = resolve;
+        });
+      },
+    } as unknown as ApiClient;
+
+    const cache: LinksCache = new Map();
+    const args = {
+      vault: VAULT,
+      note: 'decisions/policy.md',
+      line_id: 'aaaaaaaaaaaa',
+      kind: ['relation' as const],
+      direction: 'in' as const,
+      limit: 20,
+      verbosity: 'detailed' as const,
+    };
+
+    const c1 = new AbortController();
+    const p1 = cachedLinksCall(api, cache, args, { signal: c1.signal });
+    c1.abort();
+    await expect(p1).rejects.toThrow(/Aborted/);
+
+    // Start P2 with identical args before P1's underlying fetch rejects with AbortError.
+    const c2 = new AbortController();
+    const p2 = cachedLinksCall(api, cache, args, { signal: c2.signal });
+    rejectFirst(new DOMException('Aborted', 'AbortError'));
+    await Promise.resolve();
+
+    // A third consumer must share P2 rather than starting P3.
+    const p3 = cachedLinksCall(api, cache, args);
+    expect(callCount).toBe(2);
+
+    resolveSecond({ more: false, edges: [] });
+    await expect(p2).resolves.toEqual({ more: false, edges: [] });
+    await expect(p3).resolves.toEqual({ more: false, edges: [] });
   });
 });

@@ -40,11 +40,14 @@ export type KnownLineMap = ReadonlyMap<string, { line: ObsLine; raw: string | un
 
 /** Reference-counted cache entry so cancelling all consumers aborts the underlying fetch. */
 export interface CachedLinksEntry {
+  id: number;
   promise: Promise<LinksResult>;
   controller: AbortController;
   waiters: number;
   settled: boolean;
 }
+
+let nextCachedLinksEntryId = 0;
 
 /** Shared per-session, per-revision cache for `links` calls. */
 export type LinksCache = Map<string, CachedLinksEntry>;
@@ -116,17 +119,26 @@ export function cachedLinksCall(
   if (!entry) {
     const controller = new AbortController();
     const promise = api.call('links', args, { signal: controller.signal });
-    const created: CachedLinksEntry = { promise, controller, waiters: 0, settled: false };
+    const created: CachedLinksEntry = {
+      id: ++nextCachedLinksEntryId,
+      promise,
+      controller,
+      waiters: 0,
+      settled: false,
+    };
     entry = created;
     promise.then(
       () => {
         created.settled = true;
       },
-      () => {
+      (err: unknown) => {
         created.settled = true;
         if (cache.get(key) === created) cache.delete(key);
-        // Also clear sibling pages for the same subject on failure (e.g. cursor_expired).
-        for (const cachedKey of [...cache.keys()]) {
+        // Never evict newer requests (or any sibling on consumer-driven AbortError); only
+        // clear older sibling pages of the same subject on server failures (e.g. cursor_expired).
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        for (const [cachedKey, cachedEntry] of [...cache.entries()]) {
+          if (cachedEntry.id >= created.id) continue;
           try {
             const parsed = JSON.parse(cachedKey) as LinksArgs;
             if (
@@ -299,11 +311,7 @@ async function readLineInNote(
     if (found) return { line: found, raw: rawLine(read, found) };
     if (!read.truncated || !read.next) return undefined;
     if (read.next[0] <= from) {
-      throw new ApiError(
-        0,
-        'internal',
-        `The read of ${args.note ?? 'the note'} did not advance past line ${String(from)}.`,
-      );
+      throw new ApiError(0, 'internal', 'The server read did not advance to the next page.');
     }
     from = read.next[0];
     request = { ...args, lines: read.next };
@@ -357,7 +365,8 @@ async function fetchNodeByLoc(
     const apiErr = asApiError(error);
     if (isHiddenError(apiErr)) return { status: 'hidden' };
     if (apiErr.code === 'ambiguous') return { status: 'ambiguous' };
-    return { status: 'error', error: apiErr, reason: apiErr.message };
+    // Never propagate raw external API error messages (which may echo restricted paths).
+    return { status: 'error', error: apiErr };
   }
 }
 
@@ -399,7 +408,8 @@ async function fetchNodeByPointer(
     const apiErr = asApiError(error);
     if (isHiddenError(apiErr)) return { status: 'hidden' };
     if (apiErr.code === 'ambiguous') return { status: 'ambiguous' };
-    return { status: 'error', error: apiErr, reason: apiErr.message };
+    // Never propagate raw external API error messages (which may echo restricted paths).
+    return { status: 'error', error: apiErr };
   }
 }
 
@@ -618,6 +628,7 @@ export function useCurrentState({
   readableVaults,
   knownLines,
   revisionKey,
+  visitId = 0,
   enabled = true,
 }: {
   api: ApiClient;
@@ -631,6 +642,8 @@ export function useCurrentState({
   readableVaults: readonly string[];
   knownLines: KnownLineMap;
   revisionKey: string;
+  /** Monotonic selection-visit counter so revisiting a line always runs a fresh check. */
+  visitId?: number;
   /** False while selection settling holds back server lookups during rapid moves. */
   enabled?: boolean;
 }): CurrentStateQuery {
@@ -644,6 +657,7 @@ export function useCurrentState({
         revisionKey,
         callerKey,
         vaultsKey,
+        visitId,
         attempt,
       ])
     : null;
@@ -829,6 +843,8 @@ export function useInspectorCurrentState({
   sharedSession: SessionValue;
   currentState: CurrentStateQuery;
   safePanelLine: ObsLine | undefined;
+  sessionScopeKey: string;
+  deniedLineKeys: ReadonlySet<string>;
 } {
   const narrowReady = useNarrowSettled(inspectedKey, noteReady, !wide, delayMs);
   const callerKey = JSON.stringify([
@@ -838,6 +854,7 @@ export function useInspectorCurrentState({
     session.mode,
   ]);
   const vaultsKey = session.vaults.read.join('\n');
+  const sessionScopeKey = JSON.stringify([callerKey, vaultsKey]);
   const revisionKey = JSON.stringify([
     noteVault ?? null,
     notePath ?? null,
@@ -855,6 +872,22 @@ export function useInspectorCurrentState({
   }
   const linksCache = linksRevision.cache;
 
+  // Establish a fresh verification boundary whenever selection changes (including
+  // switching lines or clearing and re-selecting the same line) so revisiting a line
+  // never reuses stale cached root links or a stale graph from an earlier visit.
+  const [visit, setVisit] = useState<{ key: string | undefined; id: number }>(() => ({
+    key: inspectedKey,
+    id: 0,
+  }));
+  if (visit.key !== inspectedKey) {
+    setVisit({ key: inspectedKey, id: visit.id + 1 });
+  }
+  useLayoutEffect(() => {
+    for (const [k, entry] of [...linksCache.entries()]) {
+      if (entry.settled) linksCache.delete(k);
+    }
+  }, [linksCache, visit.id]);
+
   const currentState = useCurrentState({
     api: sessionCtx.api,
     linksCache,
@@ -866,15 +899,37 @@ export function useInspectorCurrentState({
     readableVaults: session.vaults.read,
     knownLines,
     revisionKey,
+    visitId: visit.id,
     enabled: wide ? !hasCurrent || restedKey === currentKey : narrowReady,
   });
 
+  // Remember lines denied (403/404 on root links) for the lifetime of this session/note
+  // revision so changing or clearing selection never restores a denied line into the UI.
+  const [deniedState, setDeniedState] = useState<{
+    revision: string;
+    keys: ReadonlySet<string>;
+  }>(() => ({ revision: revisionKey, keys: new Set<string>() }));
+  if (deniedState.revision !== revisionKey) {
+    setDeniedState({ revision: revisionKey, keys: new Set<string>() });
+  }
+  const activeDeniedKey =
+    inspectedLine && currentState.status === 'ready' && currentState.evaluation.accessDenied
+      ? lineLocKey(inspectedLine.loc)
+      : undefined;
+  if (activeDeniedKey !== undefined && !deniedState.keys.has(activeDeniedKey)) {
+    const next = new Set(deniedState.keys);
+    next.add(activeDeniedKey);
+    setDeniedState({ revision: revisionKey, keys: next });
+  }
+
   const accessFilterRef = useRef<{
     readableVaults: readonly string[];
+    knownLines: KnownLineMap;
     verifiedKeys: ReadonlySet<string> | undefined;
     accessDenied: boolean;
   }>({
     readableVaults: session.vaults.read,
+    knownLines,
     verifiedKeys:
       currentState.status === 'ready' ? currentState.evaluation.verifiedReadableKeys : undefined,
     accessDenied: currentState.status === 'ready' && currentState.evaluation.accessDenied,
@@ -882,11 +937,12 @@ export function useInspectorCurrentState({
   useLayoutEffect(() => {
     accessFilterRef.current = {
       readableVaults: session.vaults.read,
+      knownLines,
       verifiedKeys:
         currentState.status === 'ready' ? currentState.evaluation.verifiedReadableKeys : undefined,
       accessDenied: currentState.status === 'ready' && currentState.evaluation.accessDenied,
     };
-  }, [session.vaults.read, currentState]);
+  }, [session.vaults.read, knownLines, currentState]);
 
   const sharedSession = useMemo<SessionValue>(() => {
     const baseApi = sessionCtx.api;
@@ -903,19 +959,31 @@ export function useInspectorCurrentState({
           >;
         }
         if (tool === 'read') {
+          if (accessFilterRef.current.accessDenied) {
+            return Promise.reject(new ApiError(404, 'not_found', 'Not found'));
+          }
           return baseApi.call('read', args as ReadArgs, options).then((res) => {
-            const { readableVaults, verifiedKeys } = accessFilterRef.current;
+            const {
+              readableVaults,
+              knownLines: known,
+              verifiedKeys,
+              accessDenied,
+            } = accessFilterRef.current;
+            if (accessDenied) {
+              throw new ApiError(404, 'not_found', 'Not found');
+            }
             const readableSet = new Set(readableVaults);
             if (!res.lines || res.lines.length === 0) return res as ToolResult[K];
             const sanitizedLines = res.lines.map((obs) => {
               const by = obs.superseded_by;
               if (!by || by.length === 0) return obs;
-              const obsKey = lineLocKey(obs.loc);
-              const restrictToVerified = verifiedKeys !== undefined && verifiedKeys.has(obsKey);
+              // Fail closed at every forward hop: while loading, allow only lines already
+              // confirmed readable in the open note; once ready, require positive
+              // membership in verifiedReadableKeys.
               const nextBy = by.filter((loc) => {
                 if (!readableSet.has(loc.vault)) return false;
-                if (restrictToVerified) return verifiedKeys.has(lineLocKey(loc));
-                return true;
+                const locKey = lineLocKey(loc);
+                return verifiedKeys !== undefined ? verifiedKeys.has(locKey) : known.has(locKey);
               });
               if (nextBy.length === by.length) return obs;
               return { ...obs, superseded_by: nextBy };
@@ -938,5 +1006,11 @@ export function useInspectorCurrentState({
     [panelLine, session.vaults.read, currentState, knownLines],
   );
 
-  return { sharedSession, currentState, safePanelLine };
+  return {
+    sharedSession,
+    currentState,
+    safePanelLine,
+    sessionScopeKey,
+    deniedLineKeys: deniedState.keys,
+  };
 }

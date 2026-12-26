@@ -221,19 +221,46 @@ export function recordedEndDayOf(line: Pick<ObsLine, 'valid'>): string | undefin
 
 /** Normalized explicit `@effective` end day written on the line itself, when known. */
 export function explicitEndDay(
-  line: Pick<ObsLine, 'valid' | 'superseded_by'>,
+  line: Pick<ObsLine, 'valid' | 'superseded_by' | 'cut' | 'loc'>,
   raw: string | undefined,
   incomingSupersedesCount = 0,
+  incomingComplete = true,
 ): string | undefined {
   if (raw !== undefined) {
     const parsedEnd = parseLine(raw).effective?.to;
     if (parsedEnd !== undefined) return dayOf(parsedEnd);
   }
   const hasAnyReplacement = (line.superseded_by?.length ?? 0) > 0 || incomingSupersedesCount > 0;
-  if (!hasAnyReplacement && line.valid?.to !== undefined) {
+  // Without raw text, only infer an explicit end from `valid.to` when the record is not
+  // cut, incoming links completed cleanly, and no replacement reference exists.
+  if (
+    !hasAnyReplacement &&
+    incomingComplete &&
+    !isRecordCut(line) &&
+    line.valid?.to !== undefined
+  ) {
     return dayOf(line.valid.to);
   }
   return undefined;
+}
+
+/**
+ * Positive verification predicate: a node is verified readable only when its vault is
+ * caller-readable, its `read` succeeded, and its incoming `links` lookup succeeded
+ * without access denial or server error.
+ */
+function isNodeVerifiedReadable(
+  node: ResolvedNode | undefined,
+  readable: ReadonlySet<string>,
+): node is Extract<ResolvedNode, { status: 'loaded' }> {
+  return (
+    node !== undefined &&
+    node.status === 'loaded' &&
+    readable.has(node.loc.vault) &&
+    node.incoming !== undefined &&
+    !node.incoming.accessDenied &&
+    node.incoming.error === undefined
+  );
 }
 
 /**
@@ -350,11 +377,11 @@ function lineStoppedByDay(
   if (from === undefined) return { status: 'unknown', retryable: false, retryError: undefined };
   if (from > day) return { status: 'stopped' };
   if (WITHDRAWN_CATEGORIES.has(line.category)) return { status: 'stopped' };
-  const ownEnd = explicitEndDay(line, raw, incoming?.supersedes.length ?? 0);
+  const incomingBad = incoming !== undefined && isIncomingIncomplete(incoming);
+  const ownEnd = explicitEndDay(line, raw, incoming?.supersedes.length ?? 0, !incomingBad);
   if (ownEnd !== undefined && ownEnd <= day) return { status: 'stopped' };
 
   const { valid: successors, malformed } = partitionDirectSuccessors(line, incoming);
-  const incomingBad = incoming !== undefined && isIncomingIncomplete(incoming);
   let retryable = Boolean(incoming?.error);
   let retryError = incoming?.error;
 
@@ -477,15 +504,27 @@ function analyzeIncomingContradictions(
       unverified += 1;
       retryable = true;
       retryError = pickRetryError(retryError, node.error);
-      reasons.push(node.reason ?? 'A contradicting line could not be read.');
+      reasons.push('A contradicting line could not be read.');
       continue;
     }
     if (node.incoming?.accessDenied) {
       withheld += 1;
       continue;
     }
+    if (node.incoming?.error) {
+      unverified += 1;
+      retryable = true;
+      retryError = pickRetryError(retryError, node.incoming.error);
+      reasons.push('Incoming links on a contradicting line could not be verified.');
+      continue;
+    }
     const timing = effectiveTiming(node.line, day);
     if (timing.status === 'future') {
+      if (isRecordCut(node.line) || isIncomingIncomplete(node.incoming)) {
+        unverified += 1;
+        reasons.push('A scheduled contradiction record was incomplete and could not be verified.');
+        continue;
+      }
       upcoming.push({
         kind: 'contradiction',
         effectiveFrom: timing.from,
@@ -562,15 +601,29 @@ function analyzeOutgoingContradictions(
       unverified += 1;
       retryable = true;
       retryError = pickRetryError(retryError, node.error);
-      reasons.push(node.reason ?? 'The contradicted line could not be read.');
+      reasons.push('The contradicted line could not be read.');
       continue;
     }
     if (!readable.has(node.loc.vault) || node.incoming?.accessDenied) {
       withheld += 1;
       continue;
     }
+    if (node.incoming?.error) {
+      unverified += 1;
+      retryable = true;
+      retryError = pickRetryError(retryError, node.incoming.error);
+      reasons.push('Incoming links on the contradicted line could not be verified.');
+      continue;
+    }
     const timing = effectiveTiming(node.line, day);
     if (timing.status === 'future') {
+      if (isRecordCut(node.line) || isIncomingIncomplete(node.incoming)) {
+        unverified += 1;
+        reasons.push(
+          'The scheduled contradicted line record was incomplete and could not be verified.',
+        );
+        continue;
+      }
       upcoming.push({
         kind: 'contradiction',
         effectiveFrom: timing.from,
@@ -685,15 +738,10 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
 
   const citations = summarizeCitations(line);
   // Positive allowlist of locations confirmed readable (vault allowed, read succeeded,
-  // and incoming links did not deny access). Never stores hidden or failed locations.
+  // and incoming links succeeded without access denial or server error).
   const verifiedReadableKeys = new Set<string>([rootKey]);
   for (const [key, node] of nodes) {
-    if (
-      node.status === 'loaded' &&
-      readable.has(node.loc.vault) &&
-      node.incoming !== undefined &&
-      !node.incoming.accessDenied
-    ) {
+    if (isNodeVerifiedReadable(node, readable)) {
       verifiedReadableKeys.add(key);
     }
   }
@@ -713,7 +761,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     if (incoming.error) {
       retryable = true;
       retryError = pickRetryError(retryError, incoming.error);
-      reasons.push(`Incoming links could not be read (${incoming.error.message}).`);
+      reasons.push('Incoming links could not be read from the server.');
     } else if (incoming.truncated) {
       reasons.push('Incoming links exceed the check page limit, so updates may be missing.');
     } else if (incoming.cut) {
@@ -775,15 +823,27 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       rootDirectUnverified += 1;
       retryable = true;
       retryError = pickRetryError(retryError, node.error);
-      reasons.push(node.reason ?? 'A replacement line could not be read.');
+      reasons.push('A replacement line could not be read.');
       continue;
     }
     if (node.incoming?.accessDenied) {
       rootDirectHidden += 1;
       continue;
     }
+    if (node.incoming?.error) {
+      rootDirectUnverified += 1;
+      retryable = true;
+      retryError = pickRetryError(retryError, node.incoming.error);
+      reasons.push('Incoming links on a replacement could not be verified.');
+      continue;
+    }
     const timing = effectiveTiming(node.line, day);
     if (timing.status === 'future') {
+      if (isRecordCut(node.line) || isIncomingIncomplete(node.incoming)) {
+        rootDirectUnverified += 1;
+        reasons.push('A scheduled replacement record was incomplete and could not be verified.');
+        continue;
+      }
       upcoming.push({
         kind: 'replacement',
         effectiveFrom: timing.from,
@@ -866,9 +926,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
         if (currentNode.incoming?.error) {
           retryable = true;
           retryError = pickRetryError(retryError, currentNode.incoming.error);
-          reasons.push(
-            `Could not verify updates on a replacement (${currentNode.incoming.error.message}).`,
-          );
+          reasons.push('Could not verify updates on a replacement.');
         } else if (currentNode.incoming?.truncated) {
           reasons.push('Incoming links on a replacement exceeded the check page limit.');
         } else if (currentNode.incoming?.cut) {
@@ -914,15 +972,29 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
           localUnverified += 1;
           retryable = true;
           retryError = pickRetryError(retryError, nextNode.error);
-          reasons.push(nextNode.reason ?? 'A later replacement in the chain could not be read.');
+          reasons.push('A later replacement in the chain could not be read.');
           continue;
         }
         if (nextNode.incoming?.accessDenied) {
           localHidden += 1;
           continue;
         }
+        if (nextNode.incoming?.error) {
+          localUnverified += 1;
+          retryable = true;
+          retryError = pickRetryError(retryError, nextNode.incoming.error);
+          reasons.push('Incoming links on a later replacement could not be verified.');
+          continue;
+        }
         const timing = effectiveTiming(nextNode.line, day);
         if (timing.status === 'future') {
+          if (isRecordCut(nextNode.line) || isIncomingIncomplete(nextNode.incoming)) {
+            localUnverified += 1;
+            reasons.push(
+              'A scheduled later replacement record was incomplete and could not be verified.',
+            );
+            continue;
+          }
           localUpcoming.push({
             kind: 'replacement',
             effectiveFrom: timing.from,
@@ -1017,6 +1089,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
         currentNode.line,
         currentNode.raw,
         currentNode.incoming?.supersedes.length ?? 0,
+        !info.nodeIncomingIncomplete,
       );
       const termWithdrawn =
         WITHDRAWN_CATEGORIES.has(currentNode.line.category) ||
@@ -1055,11 +1128,15 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
           'This replacement is part of a cycle, so no single current successor can be chosen.';
       } else if (termWithdrawn) {
         termState = 'withdrawn';
+      } else if (!termHasStart || termExpiredUnexplained) {
+        termState = 'unverifiable';
+        anyUnverifiedNode = true;
+        unverifiableReason = !termHasStart
+          ? 'No effective date is recorded on this successor.'
+          : `Recorded validity ended on ${termValidEnd}, without an active replacement explaining it on ${day}.`;
       } else if (termConflicts.active.length > 0) {
         termState = 'disputed';
       } else if (
-        !termHasStart ||
-        termExpiredUnexplained ||
         info.localHidden > 0 ||
         info.localUnverified > 0 ||
         info.nodeCut ||
@@ -1069,13 +1146,10 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       ) {
         termState = 'unverifiable';
         anyUnverifiedNode = true;
-        unverifiableReason = !termHasStart
-          ? 'No effective date is recorded on this successor.'
-          : termExpiredUnexplained
-            ? `Recorded validity ended on ${termValidEnd}, without an active replacement explaining it on ${day}.`
-            : info.localHidden > 0 || termConflicts.withheld > 0
-              ? 'A further update is outside your current access.'
-              : 'Could not verify whether this successor is still current.';
+        unverifiableReason =
+          info.localHidden > 0 || termConflicts.withheld > 0
+            ? 'A further update is outside your current access.'
+            : 'Could not verify whether this successor is still current.';
       } else {
         termState = 'current';
       }
@@ -1158,7 +1232,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
   }
 
   // ---- 3. Check if the line is withdrawn (explicit validity end or withdrawn category) ----
-  const ownEnd = explicitEndDay(line, raw, incoming.supersedes.length);
+  const ownEnd = explicitEndDay(line, raw, incoming.supersedes.length, !incomingIncomplete);
   const isWithdrawn =
     WITHDRAWN_CATEGORIES.has(line.category) || (ownEnd !== undefined && ownEnd <= day);
   if (isWithdrawn) {
@@ -1195,7 +1269,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     };
   }
 
-  // ---- 4. Apply effective start (undated OR future) BEFORE declaring an active dispute ----
+  // ---- 4. Apply effective-interval guards (undated, future, or unexplained expiry) BEFORE disputes ----
   const rootStart = startDayOf(line);
   if (rootStart === undefined) {
     reasons.push(
@@ -1229,6 +1303,33 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       state: 'unverifiable',
       accessDenied: false,
       notYetEffective: true,
+      day,
+      historical,
+      endedOn: undefined,
+      successors: [],
+      ambiguous: false,
+      conflicts: [],
+      upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
+      withheldSuccessors,
+      withheldContradictions,
+      unverifiedBranches,
+      cycleDetected,
+      reasons: dedupeStrings(reasons),
+      retryable,
+      ...(retryError ? { retryError } : {}),
+      verifiedReadableKeys,
+      citations,
+    };
+  }
+  const rootValidEnd = recordedEndDayOf(line);
+  if (rootValidEnd !== undefined && rootValidEnd <= day) {
+    reasons.push(
+      `This line's recorded validity ended on ${rootValidEnd}, without an active replacement explaining it on ${day}.`,
+    );
+    return {
+      state: 'unverifiable',
+      accessDenied: false,
+      notYetEffective: false,
       day,
       historical,
       endedOn: undefined,
@@ -1294,14 +1395,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     };
   }
 
-  // ---- 6. Distinguish missing/incomplete/expired data from a verified negative result ----
-  const rootValidEnd = recordedEndDayOf(line);
-  const rootExpiredUnexplained = rootValidEnd !== undefined && rootValidEnd <= day;
-  if (rootExpiredUnexplained) {
-    reasons.push(
-      `This line's recorded validity ended on ${rootValidEnd}, without an active replacement explaining it on ${day}.`,
-    );
-  }
+  // ---- 6. Distinguish missing/incomplete data from a verified negative result ----
   if (withheldSuccessors > 0) {
     reasons.push('A linked replacement cannot be viewed with your current access.');
   }
@@ -1313,7 +1407,6 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     !line.loc.line_id ||
     incomingIncomplete ||
     isRecordCut(line) ||
-    rootExpiredUnexplained ||
     withheldSuccessors > 0 ||
     withheldContradictions > 0 ||
     unverifiedBranches > 0 ||

@@ -315,19 +315,6 @@ export function NoteInspector({
     [observations, update],
   );
 
-  const step = (delta: 1 | -1) => {
-    if (observations.length === 0) return;
-    const at = selected ? observations.indexOf(selected) : -1;
-    const next =
-      at < 0
-        ? delta > 0
-          ? observations[0]
-          : observations[observations.length - 1]
-        : observations[Math.min(Math.max(at + delta, 0), observations.length - 1)];
-    if (next) select(next.number);
-    listRef.current?.focus({ preventScroll: true });
-  };
-
   // ---- writes ----
   const gate = writeGate(session, note?.vault ?? vault, asOf, note?.path);
   const reasonId = useId();
@@ -359,6 +346,7 @@ export function NoteInspector({
   useEffect(() => {
     onNewObservation.current = () => {
       if (!note) return false;
+      if (note.vault && !session.vaults.read.includes(note.vault)) return false;
       if (gate.open) {
         openComposer('new');
       } else {
@@ -501,36 +489,85 @@ export function NoteInspector({
       : undefined;
   const [restedKey, setRestedKey] = useState<string | undefined>(currentKey);
 
-  const { sharedSession, currentState, safePanelLine } = useInspectorCurrentState({
-    sessionCtx,
-    session,
-    noteVault: note?.vault,
-    notePath: note?.path,
-    noteChecksum: note?.checksum,
-    noteReady: note !== undefined,
-    refreshes: query.refreshes,
-    inspectedLine: inspectedRow?.line,
-    inspectedRaw: inspectedRow?.raw,
-    inspectedKey,
-    panelLine: panelRow?.line,
-    currentKey,
-    restedKey,
-    hasCurrent: current !== undefined,
-    wide,
-    day: day.slice(0, 10),
-    asOf,
-    knownLines,
-    delayMs: REST_MS,
-  });
+  const { sharedSession, currentState, safePanelLine, sessionScopeKey, deniedLineKeys } =
+    useInspectorCurrentState({
+      sessionCtx,
+      session,
+      noteVault: note?.vault,
+      notePath: note?.path,
+      noteChecksum: note?.checksum,
+      noteReady: note !== undefined,
+      refreshes: query.refreshes,
+      inspectedLine: inspectedRow?.line,
+      inspectedRaw: inspectedRow?.raw,
+      inspectedKey,
+      panelLine: panelRow?.line,
+      currentKey,
+      restedKey,
+      hasCurrent: current !== undefined,
+      wide,
+      day: day.slice(0, 10),
+      asOf,
+      knownLines,
+      delayMs: REST_MS,
+    });
 
   const noteAccessDenied = Boolean(note?.vault && !session.vaults.read.includes(note.vault));
   const lineAccessDenied =
-    noteAccessDenied || (currentState.status === 'ready' && currentState.evaluation.accessDenied);
-  const visibleRows =
-    !noteAccessDenied && lineAccessDenied && inspectedRow
-      ? rows.filter((r) => r !== inspectedRow)
-      : rows;
+    noteAccessDenied ||
+    (inspectedRow !== undefined && deniedLineKeys.has(lineLocKey(inspectedRow.line.loc))) ||
+    (currentState.status === 'ready' && currentState.evaluation.accessDenied);
+  // Close the drawer state itself on access denial so global shortcuts (j/k/Escape) stay
+  // enabled and navigating to another line does not unexpectedly reopen a stale drawer.
+  if (drawer !== 'closed' && lineAccessDenied) setDrawer('closed');
   const effectiveDrawerShown = drawerShown && !lineAccessDenied;
+  const effectiveRequest: ComposeRequest | undefined =
+    request && !noteAccessDenied && (request.kind === 'new' || !lineAccessDenied)
+      ? request
+      : undefined;
+  const openSafeComposer = (kind: ComposeKind) => {
+    if (noteAccessDenied) return;
+    if (kind !== 'new' && lineAccessDenied) return;
+    openComposer(kind);
+  };
+  const visibleRows =
+    deniedLineKeys.size > 0
+      ? rows.filter((r) => r.kind !== 'observation' || !deniedLineKeys.has(lineLocKey(r.line.loc)))
+      : rows;
+  const stepVisible = (delta: 1 | -1) => {
+    const allowed =
+      deniedLineKeys.size > 0
+        ? observations.filter((o) => !deniedLineKeys.has(lineLocKey(o.line.loc)))
+        : observations;
+    if (allowed.length === 0) return;
+    const at = selected ? allowed.indexOf(selected) : -1;
+    const next =
+      at < 0
+        ? delta > 0
+          ? allowed[0]
+          : allowed[allowed.length - 1]
+        : allowed[Math.min(Math.max(at + delta, 0), allowed.length - 1)];
+    if (next) select(next.number);
+    listRef.current?.focus({ preventScroll: true });
+  };
+  const safeNote =
+    deniedLineKeys.size > 0 && note
+      ? (() => {
+          const deniedNums = new Set<number>();
+          const safeRows = note.rows.filter((r) => {
+            if (r.kind === 'observation' && deniedLineKeys.has(lineLocKey(r.line.loc))) {
+              deniedNums.add(r.number);
+              return false;
+            }
+            return true;
+          });
+          const safeText = new Map<number, string>();
+          for (const [num, text] of note.text) {
+            if (!deniedNums.has(num)) safeText.set(num, text);
+          }
+          return { ...note, rows: safeRows, text: safeText };
+        })()
+      : note;
 
   // Focusing the historical citation (Evidence section) from the current-state banner.
   const asideRef = useRef<HTMLElement>(null);
@@ -565,7 +602,7 @@ export function NoteInspector({
     }
   };
   useEffect(() => {
-    if (!drawerShown || !focusCitationInDrawer.current) return;
+    if (!effectiveDrawerShown || !focusCitationInDrawer.current) return;
     focusCitationInDrawer.current = false;
     const frame = window.requestAnimationFrame(() => {
       const dialog = document.querySelector('[role="dialog"][aria-label="Why this line"]');
@@ -574,7 +611,7 @@ export function NoteInspector({
     return () => {
       window.cancelAnimationFrame(frame);
     };
-  }, [drawerShown, focusEvidenceIn]);
+  }, [effectiveDrawerShown, focusEvidenceIn]);
   const listedIds = new Set(allObservations.map((o) => o.line.loc.line_id));
   const caughtUp =
     pending !== undefined &&
@@ -663,26 +700,26 @@ export function NoteInspector({
 
   // ---- keys (spec 6) ----
   useCharacterKeys(
-    compose || drawerShown
+    effectiveRequest !== undefined || effectiveDrawerShown || noteAccessDenied
       ? {}
       : {
           j: () => {
-            step(1);
+            stepVisible(1);
           },
           k: () => {
-            step(-1);
+            stepVisible(-1);
           },
           c: () => {
-            openComposer('replace');
+            openSafeComposer('replace');
           },
           s: () => {
-            openComposer('replace');
+            openSafeComposer('replace');
           },
           e: () => {
-            openComposer('endorse');
+            openSafeComposer('endorse');
           },
           n: () => {
-            openComposer('new');
+            openSafeComposer('new');
           },
         },
   );
@@ -693,7 +730,9 @@ export function NoteInspector({
   const hasSelection =
     selected !== undefined || focusedProvisional !== undefined || lineParam !== undefined;
   useEffect(() => {
-    if (overlayOpen || compose || drawerShown || !hasSelection) return;
+    if (overlayOpen || effectiveRequest !== undefined || effectiveDrawerShown || !hasSelection) {
+      return;
+    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (isTyping(event.target)) return;
@@ -704,7 +743,7 @@ export function NoteInspector({
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [overlayOpen, compose, drawerShown, hasSelection, clearSelection]);
+  }, [overlayOpen, effectiveRequest, effectiveDrawerShown, hasSelection, clearSelection]);
 
   // The scrubber never covers a focused control (spec 7).
   useEffect(() => {
@@ -788,6 +827,7 @@ export function NoteInspector({
           currentState={currentState}
           readableVaults={session.vaults.read}
           knownLines={knownLines}
+          sessionScopeKey={sessionScopeKey}
           hasRawSupersededBy={(panelRow.line.superseded_by?.length ?? 0) > 0}
           actions={
             current && (gate.open || !gate.hidden) ? (
@@ -800,7 +840,7 @@ export function NoteInspector({
                     shortcut="c"
                     reasonId={`${reasonId}-line`}
                     onClick={() => {
-                      openComposer('replace');
+                      openSafeComposer('replace');
                     }}
                   />
                   <ActionButton
@@ -809,7 +849,7 @@ export function NoteInspector({
                     shortcut="e"
                     reasonId={`${reasonId}-line`}
                     onClick={() => {
-                      openComposer('endorse');
+                      openSafeComposer('endorse');
                     }}
                   />
                 </div>
@@ -966,7 +1006,7 @@ export function NoteInspector({
                     shortcut="n"
                     reasonId={`${reasonId}-note`}
                     onClick={() => {
-                      openComposer('new');
+                      openSafeComposer('new');
                     }}
                   />
                   <GateReason gate={gate} id={`${reasonId}-note`} />
@@ -975,8 +1015,15 @@ export function NoteInspector({
             </header>
 
             <Resume
-              key={JSON.stringify([note.vault, note.path, note.checksum, day, !!asOf])}
-              note={note}
+              key={JSON.stringify([
+                note.vault,
+                note.path,
+                note.checksum,
+                day,
+                !!asOf,
+                deniedLineKeys.size,
+              ])}
+              note={safeNote ?? note}
               day={day.slice(0, 10)}
               historical={!!asOf}
               onUse={setResumeInUse}
@@ -988,6 +1035,7 @@ export function NoteInspector({
                 !pending &&
                 !!note.vault &&
                 session.vaults.read.includes(note.vault) &&
+                deniedLineKeys.size === 0 &&
                 complete(note, query.reads)
               }
             />
@@ -1023,7 +1071,7 @@ export function NoteInspector({
               {textShown ? (
                 <div className={rows.length > 0 || provisional.length > 0 ? 'mt-6' : undefined}>
                   <NoteText
-                    text={note.text}
+                    text={(safeNote ?? note).text}
                     match={match}
                     reading={query.busy}
                     partial={query.reads.some((read) => read.cut)}
@@ -1110,8 +1158,8 @@ export function NoteInspector({
           {lineage}
         </LineageDrawer>
       ) : null}
-      {request ? (
-        <ComposerHost request={request} onDone={appended} onCancel={closeComposer} />
+      {effectiveRequest ? (
+        <ComposerHost request={effectiveRequest} onDone={appended} onCancel={closeComposer} />
       ) : null}
     </div>
   );

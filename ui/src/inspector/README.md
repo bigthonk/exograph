@@ -23,7 +23,7 @@ note so a reader sees whether the choice still holds before copying it.
 | **Disputed**     | An active, unresolved `[contradiction]` line challenges this line (or this contradiction challenges a still-active line) on the selected date. Only lines already in effect on the selected date are classified as actively disputed.                                                                                    |
 | **Unverifiable** | Required verification data is missing, malformed (for example a replacement without a `line_id`), truncated, cut by the server byte cap, failed to load, undated, not yet in effect, or blocked by access boundaries. Missing data is never treated as confirmation that a decision is current.                          |
 
-4. Use the two separate actions from the banner:
+4. Actions available from the banner:
    - **Inspect historical citation**: keeps the selected line and selected effective date
      (`as_of`) intact and moves focus to its **Evidence** section (in the side panel on
      wide layouts, or by opening the **Why this line** drawer on narrow layouts below
@@ -35,7 +35,7 @@ note so a reader sees whether the choice still holds before copying it.
      incomplete checks exist, readable branches are shown with neutral links
      (**Follow branch N** / **Inspect readable branch** / **Inspect successor**) without
      picking a winner.
-   - **Retry verification**: offered when a transient server/network error occurred,
+   - **Retry verification**: shown when a transient server/network error occurred,
      honoring any server-requested `Retry-After` delay before re-sending.
 
 ## Helpers
