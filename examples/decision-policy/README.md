@@ -33,7 +33,8 @@ through 14:00 covers both reports. Nothing establishes the actual sailing time.
   opposing positions. These are groupings by option, with no assumption that
   the authors saw or replied to the choice. The choice has its own author,
   rationale and reopening condition. Keep the whole result for its scope,
-  policy version and evidence.
+  policy version and evidence. Retain the exact policy file separately
+  under its original access controls so you can reproduce the snapshot.
 
 ## From a disputed result
 
@@ -99,6 +100,9 @@ through 14:00 covers both reports. Nothing establishes the actual sailing time.
 | `ineligible` | Known participation or common ownership, or the role is absent. | 1 |
 | `hold` | Check `reason`. Missing policy, unknown authority, incomplete evidence or an invalid choice cannot establish a result. | 1 |
 | `reconsider` | Reopen review before acting on corrected evidence. | 1 |
+
+An invalid command line, such as a misspelled flag, prints usage to stderr
+and exits 2 without JSON.
 
 This is a local example for trusted, small inputs (2–256 claims, at least
 two authors and two distinct options). Use the exact fields shown. IDs and

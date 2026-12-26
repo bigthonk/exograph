@@ -116,15 +116,23 @@ class PolicyTest(unittest.TestCase):
         route = self.run_case()
         choice = fixture("choice.json")
         choice["snapshot"] = route["snapshot"]
-        self.run_case(choice, status="hold")  # Same owner, AI author.
+        self.assertEqual(self.run_case(choice, status="hold")["reason"], "wrong_reviewer")
         choice["by"] = "person:dee"
         self.run_case(choice, status="adopted")
         self.case["reviewer"] = "agent:reader"
         self.policy["principals"]["agent:reader"]["kind"] = "human"
-        self.run_case(status="hold")
+        self.assertEqual(self.run_case(status="hold")["reason"], "invalid_human")
         self.policy = fixture("policy.json")
         self.policy["classes"]["publication"]["human_only"] = 0
-        self.run_case(status="hold")
+        self.assertEqual(self.run_case(status="hold")["reason"], "invalid_rule")
+
+    def test_publication_still_requires_an_independent_human_editor(self):
+        self.case.update({"class": "publication", "reviewer": "person:dee"})
+        self.case["participants"].append("agent:reader")
+        self.assertEqual(self.run_case(status="ineligible")["reason"], "participant")
+        self.case["participants"].pop()
+        self.policy["principals"]["person:dee"]["roles"] = []
+        self.assertEqual(self.run_case(status="ineligible")["reason"], "missing_role")
 
     def test_missing_or_ambiguous_policy(self):
         for bad in (None, {}, "not json", '{"version":"a","version":"b"}'):
@@ -190,16 +198,18 @@ class PolicyTest(unittest.TestCase):
 
     def test_decision_cannot_move_to_a_different_case_or_policy(self):
         choice = fixture("choice.json")
-        self.run_case(dict(choice, option="15:00"), status="hold")
-        self.run_case(dict(choice, rationale=" "), status="hold")
+        other = self.run_case(dict(choice, option="15:00"), status="hold")
+        self.assertEqual(other["reason"], "unknown_option")
+        blank = self.run_case(dict(choice, rationale=" "), status="hold")
+        self.assertEqual(blank["reason"], "missing_rationale")
         self.case["observations"]["sources/radio.md@m6"] = "Changed in place."
-        self.run_case(choice, status="hold")
+        self.assertEqual(self.run_case(choice, status="hold")["reason"], "stale_decision")
         self.case = fixture("cedar.json")
         self.case["scope"] = "Tomorrow"
-        self.run_case(choice, status="hold")
+        self.assertEqual(self.run_case(choice, status="hold")["reason"], "stale_decision")
         self.case = fixture("cedar.json")
         self.policy["version"] = "ferries-2"
-        self.run_case(choice, status="hold")
+        self.assertEqual(self.run_case(choice, status="hold")["reason"], "stale_decision")
 
 
 if __name__ == "__main__":
