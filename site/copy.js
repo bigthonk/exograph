@@ -8,9 +8,9 @@ if (location.protocol === "file:") {
 // Without this script the link leads to the summary, which opens the details.
 for (const details of document.querySelectorAll("details[id]")) {
   const hash = "#" + details.id;
-  function openLinked() {
+  const openLinked = () => {
     if (location.hash === hash) details.open = true;
-  }
+  };
   openLinked();
   addEventListener("hashchange", openLinked);
   // Following the same link after closing the details fires no hashchange.

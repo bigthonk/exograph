@@ -74,6 +74,18 @@ test('going back to #markdown shows it again', async t => {
   await expect(lines(page)).toBeVisible();
 });
 
+test('the footer scrolls to the benchmark table and Back reopens it', async t => {
+  const page = await visit(t, home);
+  const caption = page.locator('#benchmarks caption');
+  await page.getByRole('link', { name: 'Benchmarks' }).click();
+  await expect(caption).toBeInViewport({ ratio: 1 });
+  await page.getByRole('link', { name: 'Install Exograph' }).click();
+  await page.locator('#benchmarks').evaluate(details => { details.open = false; });
+  await expect(caption).toBeHidden();
+  await page.goBack();
+  await expect(caption).toBeVisible();
+});
+
 test('without JavaScript the link leads to the heading, which opens the lines', async t => {
   for (const fragment of ['', '#markdown']) {
     const page = await visit(t, home + fragment, { javaScriptEnabled: false });

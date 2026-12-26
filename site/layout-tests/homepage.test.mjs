@@ -199,6 +199,7 @@ for (const viewport of [phone, desktop]) {
       await shown(page);
       if (id === 'benchmarks') {
         await page.locator('#benchmarks summary').click();
+        assert.ok(await page.locator('#benchmarks table').isHidden());
         await link.click();
         await shown(page);
       }
