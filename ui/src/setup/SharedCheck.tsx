@@ -6,6 +6,7 @@ import { useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { scopeOf } from '../compose/plain';
 import { expectedWriter, savedLine, testNote, type TestNote } from './marker';
+import { Prompt } from './Prompt';
 
 const SELECT = 'min-h-9 max-w-full rounded-md border border-line-control bg-surface-2 px-3 text-md';
 const FIELD = 'w-full rounded-md border border-line-control bg-surface-2 p-3 font-mono text-mono';
@@ -240,14 +241,7 @@ function Verify(props: Challenge) {
         In a fresh chat with {writer}, send this once and approve only the write to {test.vault}.
         Check here after it saves. Retry the check without repeating the write.
       </p>
-      <textarea
-        aria-label="Shared marker prompt"
-        readOnly
-        rows={5}
-        className={FIELD}
-        value={task}
-        onFocus={(e) => e.currentTarget.select()}
-      />
+      <Prompt label="Shared marker prompt" button="Copy shared marker prompt" prompt={task} />
       <Button
         aria-disabled={loading}
         onClick={() => {
@@ -275,14 +269,7 @@ function Reader({ test, writer, reader }: Challenge) {
         Marker confirmed here. In a new chat with {reader}, send only this read-only prompt. Paste
         just the reply below.
       </p>
-      <textarea
-        aria-label="Read-only prompt"
-        className={FIELD}
-        rows={5}
-        value={task}
-        readOnly
-        onFocus={(e) => e.currentTarget.select()}
-      />
+      <Prompt label="Read-only prompt" button="Copy read-only prompt" prompt={task} />
       <label className="block">
         Second assistant’s reply
         <textarea

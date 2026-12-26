@@ -65,6 +65,8 @@ async function begin() {
   expect(screen.queryByLabelText('Shared marker prompt')).toBeNull();
   await user.click(button('Prepare shared marker'));
   const task = prompt('Shared marker prompt');
+  await user.click(button('Copy shared marker prompt'));
+  expect(await navigator.clipboard.readText()).toBe(task);
   const args = JSON.parse(
     task.slice(task.indexOf('{'), task.lastIndexOf('}') + 1),
   ) as NoteAppendArgs;
@@ -148,6 +150,8 @@ async function saved() {
   await screen.findByLabelText('Read-only prompt');
   expect(screen.queryByLabelText('Shared marker prompt')).toBeNull();
   const task = prompt('Read-only prompt');
+  await user.click(button('Copy read-only prompt'));
+  expect(await navigator.clipboard.readText()).toBe(task);
   expect(task).toContain(vault);
   expect(task).toContain(loc.note);
   for (const secret of [body, loc.checksum, loc.line_id, 'person/alice', 'note_append']) {
@@ -202,6 +206,9 @@ it('keeps a missing read inconclusive and distinguishes reported access limits',
   expect(await screen.findByText(/reports no read access/)).toBeVisible();
   await submit('NOT_FOUND');
   expect(await screen.findByText(/missing or outside/)).toBeVisible();
+  await submit('UNKNOWN');
+  expect(await screen.findByText(/could not confirm its status or read the marker/)).toBeVisible();
+  expect(screen.queryByText(/Shared citation matches/)).toBeNull();
   vi.spyOn(api, 'call').mockRejectedValueOnce(new ApiError(404, 'not_found', 'Missing'));
   await submit(JSON.stringify({ loc, chain }));
   expect(await screen.findByText(/missing or outside/)).toBeVisible();

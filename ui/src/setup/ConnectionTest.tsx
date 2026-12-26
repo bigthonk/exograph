@@ -7,6 +7,7 @@ import { Button } from '../components/Button';
 import { ErrorState, LoadingState } from '../components/states';
 import { inspectLineHref, rawLine } from '../provenance';
 import { expectedWriter, savedLine, testNote } from './marker';
+import { Prompt } from './Prompt';
 
 function Receipt({
   data,
@@ -91,22 +92,12 @@ function Attempt({
   const [test] = useState(() => testNote(`person/${person}`));
   const actor = `person:${person}`;
   const prompt = `Use only the exograph MCP tools. Call status first. Stop unless the chain is ${actor} then ${agent} and ${test.vault} is writable. I choose the following test marker. Call note_append once with these exact arguments: ${JSON.stringify(test)}. Read that note back with read and report the agent, vault and line. Do not use the shell or edit files.`;
-  const [copy, setCopy] = useState('');
   const [checking, setChecking] = useState(false);
   const { data, error, loading, reload } = useToolQuery(
     'read',
     checking ? { vault: test.vault, note: test.note, verbosity: 'detailed' } : null,
   );
   const alert = error && error.code !== 'not_found' && error.code !== 'not_indexed' ? error : null;
-
-  async function copyPrompt() {
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setCopy('Prompt copied.');
-    } catch {
-      setCopy('Select the prompt and copy it by hand.');
-    }
-  }
 
   return (
     <section className="space-y-3 border-t border-line pt-5">
@@ -115,27 +106,7 @@ function Attempt({
         Paste this once in a new chat and approve the test write. Keep this page open. It checks for
         a new Markdown note under <code>vaults/{test.vault}/</code> in this root.
       </p>
-      <textarea
-        aria-label="Test prompt"
-        autoFocus={fresh}
-        readOnly
-        rows={6}
-        value={prompt}
-        onFocus={(event) => {
-          event.currentTarget.select();
-        }}
-        className="w-full rounded-md border border-line-control bg-surface-2 p-3 font-mono text-mono"
-      />
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          onClick={() => {
-            void copyPrompt();
-          }}
-        >
-          Copy prompt
-        </Button>
-        <span role="status">{copy}</span>
-      </div>
+      <Prompt label="Test prompt" button="Copy prompt" prompt={prompt} fresh={fresh} />
       <p>After the assistant replies, read the note here.</p>
       <Button
         variant="primary"
