@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 
 import type { Page } from '@playwright/test';
 
-import { removeRoot, startUi, sync, tempRoot, type UiServer } from './support/exograph.ts';
+import { call, removeRoot, startUi, sync, tempRoot, type UiServer } from './support/exograph.ts';
 import { expect, expectAccessible, open, test } from './support/test.ts';
 
 const VAULT = 'org';
@@ -164,11 +164,11 @@ test.describe('search results by recorded origin', () => {
       await expect(list.getByRole('listitem').filter({ hasText: 'A plan nobody' })).toContainText(
         'Origin not fully known: it cites something that is missing or not yours to open.',
       );
-      const closed = await server.api('read', {
-        vault: 'person/oda',
-        note: 'sources/closed-plan.md',
-      });
-      expect(closed.status).toBe(404);
+      const plan = { vault: 'person/oda', note: 'sources/closed-plan.md' };
+      expect(JSON.stringify(call(root, ['--as', 'person:oda'], 'read', plan))).toContain(
+        CLOSED_WORDS,
+      );
+      expect((await server.api('read', plan)).status).toBe(404);
       expect(await page.content()).not.toMatch(/lantern budget|person\/oda/);
       await expectAccessible(page, `/search grouped by origin (${String(width)})`);
 

@@ -528,6 +528,62 @@ describe('the results by recorded origin', () => {
     expect(list().textContent).toBe(before);
   });
 
+  it('look anew when a search is made again after one that found nothing', async () => {
+    const user = userEvent.setup();
+    const { memory, hits } = ferry();
+    const client = serving(memory, ({ query }) => page(query === 'ferry' ? hits : []));
+    client.state.links = () => Promise.reject(new ApiError(500, 'internal', 'The index broke.'));
+    renderApp(client, '/search?q=ferry&group=origin');
+    await screen.findByRole('alert');
+    const field = screen.getByRole('textbox', { name: /Search notes/ });
+    await user.type(field, 'x');
+    await waitFor(() => {
+      expect(screen.queryByRole('list', { name: 'Search results' })).toBeNull();
+    });
+    client.state.links = undefined;
+    await user.type(field, '{Backspace}');
+    await settled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(ranks()).toEqual([1, 11, 12, 13, 14]);
+  });
+
+  it('keep a disagreement told of a hit without an origin when a quiet lookup fails', async () => {
+    const memory = madeMemory(
+      [
+        { name: 'digest', text: 'East', cites: ['x'] },
+        { name: 'a', text: 'The digest says east', cites: ['digest'] },
+        { name: 'no', text: 'Not east', cites: ['y'], contradicts: ['a'] },
+      ],
+      ['x', 'y'],
+    );
+    const client = serving(
+      {
+        ...memory,
+        answer: (tool, args) => {
+          if (tool === 'read') throw new ApiError(404, 'not_found', 'gone');
+          return memory.answer(tool, args);
+        },
+      },
+      () => page([memory.hit('a')]),
+    );
+    renderApp(client, '/search?q=east&group=origin');
+    await screen.findByText(/Origin not known/);
+    expect(list()).toHaveTextContent(
+      'Disagreement: no, not among these hits, contradicts this hit',
+    );
+    const before = list().textContent;
+    client.state.links = () => Promise.reject(new ApiError(500, 'internal', 'The index broke.'));
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(asked(client, 'links')).toBe(2);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(list().textContent).toBe(before);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('keep Try again when the hit that failed is no longer found', async () => {
     const user = userEvent.setup();
     const { memory, hits } = ferry();
@@ -549,7 +605,14 @@ describe('the results by recorded origin', () => {
       expect(list()).not.toHaveTextContent('tide-survey');
     });
     expect(asked(client, 'links')).toBe(sofar);
+    let release: () => void = () => undefined;
+    const until = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    client.state.links = () => until;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    release();
     await screen.findByText('1 recorded origin among 10 of them');
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -708,7 +771,8 @@ describe('the results by recorded origin', () => {
       await screen.findByText('1 recorded origin among 1 of them, 1 not fully known');
       expect(ranks()).toEqual([1, 2]);
       expect(list()).toHaveTextContent('it cites a line that no longer holds');
-      expect(asked(client, 'search')).toBe(1);
+      // It is a reading like any other, so it keeps to the wait a server asked for.
+      expect(asked(client, 'search')).toBe(2);
     } finally {
       vi.useRealTimers();
     }

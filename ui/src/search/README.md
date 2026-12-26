@@ -32,15 +32,15 @@ with the same bytes. A line that disagrees or corrects is never folded under the
 against, even when both cite the same source. Two such lines are one group only when they say it
 of the same lines and lead to the same origins.
 
-| A row says                | Meaning                                                               | Grouped   |
-| ------------------------- | --------------------------------------------------------------------- | --------- |
-| Origin: `harbour-minutes` | Every citation led there                                              | yes       |
-| No origin recorded        | The line cites nothing. The record says so                            | no        |
-| Origin not fully known    | A citation is missing, not yours to open, unclear or too long a chain | no        |
-| Origin not known          | Its records could not be read, or are gone since the search           | no        |
-| Origin not checked yet    | The lookup is on its way                                              | as before |
-| … could not all be read   | A contradiction or correction may be recorded that is not named here  | no        |
-| nothing                   | Code, history or a whole note: there is no line to trace              | no        |
+| A row says                | Meaning                                                               | Grouped |
+| ------------------------- | --------------------------------------------------------------------- | ------- |
+| Origin: `harbour-minutes` | Every citation led there                                              | yes     |
+| No origin recorded        | The line cites nothing. The record says so                            | no      |
+| Origin not fully known    | A citation is missing, not yours to open, unclear or too long a chain | no      |
+| Origin not known          | Its records could not be read, or are gone since the search           | no      |
+| Origin not checked yet    | The lookup is on its way                                              | not yet |
+| … could not all be read   | A contradiction or correction may be recorded that is not named here  | no      |
+| nothing                   | Code, history or a whole note: there is no line to trace              | no      |
 
 ## Limits
 

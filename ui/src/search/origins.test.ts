@@ -417,6 +417,20 @@ describe('looking the origins up', () => {
     expect(error?.status).toBe(429);
   });
 
+  it('tells of the refusal that asks for the longest wait, of those that came together', async () => {
+    const { memory, hits } = ferry();
+    const { api } = asking((tool, args) => {
+      const { note } = args as { note: string };
+      if (note === 'copy-01.md') throw new ApiError(500, 'internal', 'broken');
+      if (note === 'copy-02.md') {
+        throw new ApiError(429, 'refused', 'Wait.', undefined, undefined, 60);
+      }
+      if (note === 'copy-03.md') throw new ApiError(503, 'internal', 'Wait.');
+      return memory.answer(tool, args);
+    });
+    expect((await traceHits(api, hits, live())).error?.retryAfter).toBe(60);
+  });
+
   it('tells of the refusal, not of a line that was gone before it', async () => {
     const { memory, hits } = ferry();
     const { api } = asking((tool, args) => {

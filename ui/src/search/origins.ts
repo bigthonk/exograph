@@ -112,7 +112,9 @@ class Records {
     if (this.refusal) return Promise.reject(this.refusal);
     const asked = ask().catch((cause: unknown) => {
       const failure = cause instanceof ApiError ? cause : new ApiError(0, 'network', String(cause));
-      if (failure.code !== 'not_found') this.refusal ??= failure;
+      // Of those that were on their way together, the one that asks for the longest wait.
+      const longer = (failure.retryAfter ?? 0) > (this.refusal?.retryAfter ?? 0);
+      if (failure.code !== 'not_found' && (!this.refusal || longer)) this.refusal = failure;
       throw failure;
     });
     this.asked.set(key, asked);
