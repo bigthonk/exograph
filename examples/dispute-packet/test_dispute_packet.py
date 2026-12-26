@@ -114,10 +114,18 @@ class OfflineUnitTests(unittest.TestCase):
                     ],
                 }
             if tool == "links":
+                if args.get("direction") == "both" and args.get("line_id") in (lid_a, lid_b):
+                    return True, {"edges": [{
+                        "kind": "relation", "name": "contradicts", "depth": 1,
+                        "from": {"vault": "org", "note": hostile_note, "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                        "to": {"vault": "org", "note": hostile_note, "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                    }], "more": False}
                 return True, {"edges": [], "more": False}
             return False, {"error": {"code": "not_found", "message": "none"}}
 
         built = dp.build_bounded_packet(FakeClient(handler), hostile_note, vault="org", day="2026-12-03")
+        self.assertEqual(built["json_obj"]["dispute_status"], "unresolved")
+        self.assertEqual(built["json_obj"]["coverage"]["status"], "complete")
         md = built["markdown"]
         # Every occurrence of the hostile path must be safely fenced inside double backticks (never single)
         self.assertIn("``org:" + hostile_note, md)
@@ -134,110 +142,87 @@ class OfflineUnitTests(unittest.TestCase):
         self.assertIn("\nline2", text)
 
     def test_validate_saved_packet_rejects_malformed_types_and_missing_sections(self):
-        with tempfile.TemporaryDirectory() as td:
-            cases = [
-                ("bad_json.json", "{not-json"),
-                ("bad_digest_type.json", json.dumps({
-                    "version": 1, "dispute_status": "unresolved",
-                    "publication": {}, "target": {"vault": "org", "note": "a.md", "checksum": "sha256:" + "0" * 64, "as_of": "2026-12-03"},
-                    "inputs": {"question": None, "choice": None, "options": []},
-                    "access": {}, "coverage": {}, "factual_resolution": {"sides": [], "shared_sources": []},
-                    "operational_choice": {}, "authority": {},
-                    "budget": {"markdown_limit_bytes": 4096, "json_limit_bytes": 8192},
-                    "freshness": {"generated_on": "2026-12-03", "markdown_digest": 42, "notes": [], "active_claims": []},
-                })),
-                ("bad_anchor_entry.json", json.dumps({
-                    "version": 1, "dispute_status": "unresolved",
-                    "publication": {}, "target": {"vault": "org", "note": "a.md", "checksum": "sha256:" + "0" * 64, "as_of": "2026-12-03"},
-                    "inputs": {"question": None, "choice": None, "options": []},
-                    "access": {}, "coverage": {}, "factual_resolution": {"sides": [], "shared_sources": []},
-                    "operational_choice": {}, "authority": {},
-                    "budget": {"markdown_limit_bytes": 4096, "json_limit_bytes": 8192},
-                    "freshness": {
-                        "generated_on": "2026-12-03",
-                        "notes": [{"vault": "org", "note": "a.md", "kind": "derived", "checksum": "sha256:" + "0" * 64}],
-                        "active_claims": [],
-                        "code_anchors": [{}],
-                    },
-                })),
-                ("missing_factual.json", json.dumps({
-                    "version": 1, "dispute_status": "unresolved",
-                    "publication": {}, "target": {"vault": "org", "note": "a.md", "checksum": "sha256:" + "0" * 64, "as_of": "2026-12-03"},
-                    "inputs": {"question": None, "choice": None, "options": []},
-                    "access": {}, "coverage": {}, "operational_choice": {}, "authority": {},
-                    "budget": {"markdown_limit_bytes": 4096, "json_limit_bytes": 8192},
-                    "freshness": {
-                        "generated_on": "2026-12-03",
-                        "notes": [{"vault": "org", "note": "a.md", "kind": "derived", "checksum": "sha256:" + "0" * 64}],
-                        "active_claims": [],
-                    },
-                })),
-                ("traversal.json", json.dumps({
-                    "version": 1, "dispute_status": "unresolved",
-                    "publication": {}, "target": {"vault": "org", "note": "../secret.md", "checksum": "sha256:" + "0" * 64, "as_of": "2026-12-03"},
-                    "inputs": {"question": None, "choice": None, "options": []},
-                    "access": {}, "coverage": {}, "factual_resolution": {"sides": [], "shared_sources": []},
-                    "operational_choice": {}, "authority": {},
-                    "budget": {"markdown_limit_bytes": 4096, "json_limit_bytes": 8192},
-                    "freshness": {
-                        "generated_on": "2026-12-03",
-                        "notes": [{"vault": "org", "note": "../secret.md", "kind": "derived", "checksum": "sha256:" + "0" * 64}],
-                        "active_claims": [],
-                    },
-                })),
-            ]
-            for name, content in cases:
-                p = Path(td) / name
-                p.write_text(content, encoding="utf-8")
-                res = dp.check_freshness(FakeClient(lambda t, a: (False, {})), str(p), check_day="2026-12-03")
-                self.assertEqual(res["status"], "unverifiable", f"expected unverifiable for {name}, got {res}")
+        # Start from a real valid generated packet, mutate ONE field per case,
+        # assert the EXACT validation reason, and assert ZERO Exograph tool calls occurred (Findings #13 & #14).
+        line_a = "- [decision] Option one #stated (by:maya 2026-12-01) (unsourced - owner fiat, note) (2026-12-01)"
+        lid_a = dp.compute_line_id(line_a[2:])
+        line_b = f"- [contradiction] Option two [[A#^{lid_a}]] #stated (by:liam 2026-12-02) (unsourced - owner fiat, note) (2026-12-02)"
+        lid_b = dp.compute_line_id(line_b[2:])
+        body_text = "# A\n\n## Observations\n" + line_a + "\n" + line_b + "\n"
+        cs = dp.sha256_digest(body_text.encode("utf-8"))
 
-            # Finding #11 & #12: missing markdown_digest, calendar-invalid date, date mismatch, deep nesting
-            extra_cases = [
-                ("missing_md_digest.json", json.dumps({
-                    "version": 1, "dispute_status": "unresolved", "truncated": False,
-                    "publication": {"published": False},
-                    "target": {"vault": "org", "note": "a.md", "checksum": "sha256:" + "0" * 64, "as_of": "2026-12-03"},
-                    "inputs": {"question": None, "choice": None, "options": []},
-                    "access": {"caller": ["person:maya"], "visible_vaults": ["org"]},
-                    "coverage": {"status": "complete"},
-                    "factual_resolution": {"status": "unresolved", "open_question": {"text": "?", "origin": "not_recorded"}, "sides": [], "shared_sources": []},
-                    "operational_choice": {"origin": "not_specified"},
-                    "authority": {"status": "not_recorded", "requirements": []},
-                    "excluded": {}, "omitted": {},
-                    "budget": {"markdown_limit_bytes": 4096, "json_limit_bytes": 8192},
-                    "freshness": {
-                        "generated_on": "2026-12-03",
-                        "notes": [{"vault": "org", "note": "a.md", "kind": "derived", "checksum": "sha256:" + "0" * 64}],
-                        "active_claims": [],
-                    },
-                })),
-                ("bad_calendar_date.json", json.dumps({
-                    "version": 1, "dispute_status": "unresolved", "truncated": False,
-                    "publication": {"published": False},
-                    "target": {"vault": "org", "note": "a.md", "checksum": "sha256:" + "0" * 64, "as_of": "2026-02-30"},
-                    "inputs": {"question": None, "choice": None, "options": []},
-                    "access": {"caller": ["person:maya"], "visible_vaults": ["org"]},
-                    "coverage": {"status": "complete"},
-                    "factual_resolution": {"status": "unresolved", "open_question": {"text": "?", "origin": "not_recorded"}, "sides": [], "shared_sources": []},
-                    "operational_choice": {"origin": "not_specified"},
-                    "authority": {"status": "not_recorded", "requirements": []},
-                    "excluded": {}, "omitted": {},
-                    "budget": {"markdown_limit_bytes": 4096, "json_limit_bytes": 8192},
-                    "freshness": {
-                        "generated_on": "2026-02-30",
-                        "markdown_digest": "sha256:" + "1" * 64,
-                        "notes": [{"vault": "org", "note": "a.md", "kind": "derived", "checksum": "sha256:" + "0" * 64}],
-                        "active_claims": [],
-                    },
-                })),
-                ("deep_nesting.json", "[" * 3000 + "]" * 3000),
-            ]
-            for name, content in extra_cases:
+        def build_handler(tool, args):
+            if tool == "status":
+                return True, {"server": {"chain": ["person:maya"], "vaults": ["org"]}}
+            if tool == "read":
+                return True, {
+                    "loc": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [1, 5]},
+                    "text": body_text, "truncated": False,
+                    "lines": [
+                        {
+                            "loc": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                            "category": "decision", "provenance": "stated",
+                            "author": {"actor": "person:maya", "kind": "human", "chain": ["person:maya"], "origin": "record"},
+                            "date": "2026-12-01", "written": "2026-12-01", "valid": {"from": "2026-12-01"},
+                            "sources": [], "unsourced": "owner fiat, note", "pointers": [], "anchors": [],
+                        },
+                        {
+                            "loc": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                            "category": "contradiction", "provenance": "stated",
+                            "author": {"actor": "person:liam", "kind": "human", "chain": ["person:liam"], "origin": "record"},
+                            "date": "2026-12-02", "written": "2026-12-02", "valid": {"from": "2026-12-02"},
+                            "sources": [], "unsourced": "owner fiat, note",
+                            "pointers": [{"type": "contradicts", "target": "A", "line_id": lid_a, "resolved": True}],
+                            "anchors": [],
+                        },
+                    ],
+                }
+            if tool == "links" and args.get("direction") == "both":
+                return True, {"edges": [{
+                    "kind": "relation", "name": "contradicts", "depth": 1,
+                    "from": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                    "to": {"vault": "org", "note": "a.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                }], "more": False}
+            return True, {"edges": [], "more": False}
+
+        base_obj = dp.build_bounded_packet(FakeClient(build_handler), "a.md", vault="org", day="2026-12-03")["json_obj"]
+
+        def mutated(fn):
+            obj = json.loads(json.dumps(base_obj))
+            fn(obj)
+            return json.dumps(obj)
+
+        cases = [
+            ("bad_json.json", "{not-json", "packet_invalid_or_unreadable"),
+            ("non_object_nested.json", "[" * 3000 + "]" * 3000, "unsupported_packet_version"),
+            ("bad_digest_type.json", mutated(lambda o: o["freshness"].__setitem__("markdown_digest", 42)), "invalid_markdown_digest"),
+            ("missing_md_digest.json", mutated(lambda o: o["freshness"].pop("markdown_digest")), "invalid_markdown_digest"),
+            ("bad_anchor_entry.json", mutated(lambda o: o["freshness"].__setitem__("code_anchors", [{}])), "invalid_code_anchor_entry"),
+            ("missing_factual.json", mutated(lambda o: o.pop("factual_resolution")), "missing_or_invalid_factual_resolution"),
+            ("traversal.json", mutated(lambda o: o["target"].__setitem__("note", "../secret.md")), "invalid_target"),
+            ("bad_calendar_date.json", mutated(lambda o: (o["target"].__setitem__("as_of", "2026-02-30"), o["freshness"].__setitem__("generated_on", "2026-02-30"))), "invalid_target"),
+            ("date_mismatch.json", mutated(lambda o: o["freshness"].__setitem__("generated_on", "2026-12-02")), "invalid_generated_on"),
+            ("missing_md_used_bytes.json", mutated(lambda o: o["budget"].pop("markdown_used_bytes")), "invalid_budget"),
+            ("bad_md_used_bytes_type.json", mutated(lambda o: o["budget"].__setitem__("markdown_used_bytes", [100])), "invalid_budget"),
+            ("empty_boundary_notice.json", mutated(lambda o: o["access"].__setitem__("boundary_notice", "")), "invalid_access"),
+            ("bad_visible_vault.json", mutated(lambda o: o["access"].__setitem__("visible_vaults", ["All Vaults Inspected!"])), "invalid_access"),
+            ("bad_context_records.json", mutated(lambda o: o["freshness"].__setitem__("context_records", "bad")), "invalid_context_records"),
+        ]
+
+        with tempfile.TemporaryDirectory() as td:
+            for name, content, expected_reason in cases:
                 p = Path(td) / name
                 p.write_text(content, encoding="utf-8")
-                res = dp.check_freshness(FakeClient(lambda t, a: (False, {})), str(p), check_day="2026-12-03")
-                self.assertEqual(res["status"], "unverifiable", f"expected unverifiable for {name}, got {res}")
+                tool_calls = []
+
+                def counting_handler(tool, args):
+                    tool_calls.append((tool, args))
+                    return False, {"error": {"code": "unexpected", "message": "should not be called"}}
+
+                res = dp.check_freshness(FakeClient(counting_handler), str(p), check_day="2026-12-03")
+                self.assertEqual(res["status"], "unverifiable", f"{name}: got {res}")
+                self.assertEqual(res["reason"], expected_reason, f"{name}: expected {expected_reason}, got {res}")
+                self.assertEqual(tool_calls, [], f"{name}: expected zero tool calls, got {tool_calls}")
 
     def test_search_not_in_allowed_tools(self):
         client = dp.CallClient("exograph", "/nonexistent", "person:maya")
@@ -666,6 +651,372 @@ class OfflineUnitTests(unittest.TestCase):
             qp.write_text(q_built["json_text"], encoding="utf-8")
             self.assertEqual(dp.check_freshness(client, str(qp), check_day="2026-12-03")["status"], "fresh")
 
+    def test_resolved_contradiction_pointer_missing_edge_marks_incomplete(self):
+        # Round 3 Finding #7: resolved contradiction pointer with empty links -> incomplete_cannot_determine
+        line_a = "- [decision] Keep A #stated (by:maya 2026-12-01) (unsourced - owner fiat, note) (2026-12-01)"
+        lid_a = dp.compute_line_id(line_a[2:])
+        line_b = f"- [contradiction] Use B [[M#^{lid_a}]] #stated (by:liam 2026-12-02) (unsourced - owner fiat, note) (2026-12-02)"
+        lid_b = dp.compute_line_id(line_b[2:])
+        body_text = "# M\n\n## Observations\n" + line_a + "\n" + line_b + "\n"
+        cs = dp.sha256_digest(body_text.encode("utf-8"))
+
+        def handler(tool, args):
+            if tool == "status":
+                return True, {"server": {"chain": ["person:maya"], "vaults": ["org"]}}
+            if tool == "read":
+                return True, {
+                    "loc": {"vault": "org", "note": "m.md", "checksum": cs, "lines": [1, 5]},
+                    "text": body_text, "truncated": False,
+                    "lines": [
+                        {
+                            "loc": {"vault": "org", "note": "m.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                            "category": "decision", "provenance": "stated",
+                            "author": {"actor": "person:maya", "kind": "human", "chain": ["person:maya"], "origin": "record"},
+                            "date": "2026-12-01", "written": "2026-12-01", "valid": {"from": "2026-12-01"},
+                            "sources": [], "unsourced": "owner fiat, note", "pointers": [], "anchors": [],
+                        },
+                        {
+                            "loc": {"vault": "org", "note": "m.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                            "category": "contradiction", "provenance": "stated",
+                            "author": {"actor": "person:liam", "kind": "human", "chain": ["person:liam"], "origin": "record"},
+                            "date": "2026-12-02", "written": "2026-12-02", "valid": {"from": "2026-12-02"},
+                            "sources": [], "unsourced": "owner fiat, note",
+                            "pointers": [{"type": "contradicts", "target": "M", "line_id": lid_a, "resolved": True}],
+                            "anchors": [],
+                        },
+                    ],
+                }
+            if tool == "links":
+                return True, {"edges": [], "more": False}
+            return False, {"error": {"code": "not_found", "message": "none"}}
+
+        pkt = dp.build_packet_data(FakeClient(handler), "m.md", vault="org", day="2026-12-03")
+        self.assertEqual(pkt["coverage"]["status"], "incomplete")
+        self.assertTrue(any(g["code"] == "inconsistent_pointer_links" for g in pkt["coverage"]["gaps"]))
+        self.assertEqual(pkt["dispute_status"], "incomplete_cannot_determine")
+
+    def test_incomplete_discovery_cannot_produce_resolved_by_supersession(self):
+        # Round 3 Finding #4: joint supersession + unreadable incoming objection against replacement
+        # MUST return incomplete_cannot_determine, NEVER resolved_by_supersession!
+        line_a = "- [decision] Option A #stated (by:maya 2026-12-01) (unsourced - owner fiat, note) (2026-12-01)"
+        lid_a = dp.compute_line_id(line_a[2:])
+        line_b = f"- [contradiction] Option B [[S#^{lid_a}]] #stated (by:liam 2026-12-02) (unsourced - owner fiat, note) (2026-12-02)"
+        lid_b = dp.compute_line_id(line_b[2:])
+        line_c = f"- [supersedes] Settled C [[S#^{lid_a}]] [[S#^{lid_b}]] #stated (by:maya 2026-12-03) (unsourced - owner fiat, note) (2026-12-03)"
+        lid_c = dp.compute_line_id(line_c[2:])
+        body_text = "# S\n\n## Observations\n" + line_a + "\n" + line_b + "\n" + line_c + "\n"
+        cs = dp.sha256_digest(body_text.encode("utf-8"))
+
+        def handler(tool, args):
+            if tool == "status":
+                return True, {"server": {"chain": ["person:maya"], "vaults": ["org"]}}
+            if tool == "read":
+                if args.get("note") == "s.md":
+                    return True, {
+                        "loc": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [1, 6]},
+                        "text": body_text, "truncated": False,
+                        "lines": [
+                            {
+                                "loc": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                                "category": "decision", "provenance": "stated",
+                                "author": {"actor": "person:maya", "kind": "human", "chain": ["person:maya"], "origin": "record"},
+                                "date": "2026-12-01", "written": "2026-12-01", "valid": {"from": "2026-12-01"},
+                                "sources": [], "unsourced": "owner fiat, note", "pointers": [], "anchors": [],
+                                "superseded_by": [{"vault": "org", "note": "s.md", "line_id": lid_c}],
+                            },
+                            {
+                                "loc": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                                "category": "contradiction", "provenance": "stated",
+                                "author": {"actor": "person:liam", "kind": "human", "chain": ["person:liam"], "origin": "record"},
+                                "date": "2026-12-02", "written": "2026-12-02", "valid": {"from": "2026-12-02"},
+                                "sources": [], "unsourced": "owner fiat, note",
+                                "pointers": [{"type": "contradicts", "target": "S", "line_id": lid_a, "resolved": True}],
+                                "anchors": [],
+                                "superseded_by": [{"vault": "org", "note": "s.md", "line_id": lid_c}],
+                            },
+                            {
+                                "loc": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [6, 6], "line_id": lid_c},
+                                "category": "supersedes", "provenance": "stated",
+                                "author": {"actor": "person:maya", "kind": "human", "chain": ["person:maya"], "origin": "record"},
+                                "date": "2026-12-03", "written": "2026-12-03", "valid": {"from": "2026-12-03"},
+                                "sources": [], "unsourced": "owner fiat, note",
+                                "pointers": [
+                                    {"type": "supersedes", "target": "S", "line_id": lid_a, "resolved": True},
+                                    {"type": "supersedes", "target": "S", "line_id": lid_b, "resolved": True},
+                                ],
+                                "anchors": [],
+                            },
+                        ],
+                    }
+                return False, {"error": {"code": "timeout", "message": "objection note timed out"}}
+            if tool == "links" and args.get("direction") == "both":
+                edges = [
+                    {
+                        "kind": "relation", "name": "contradicts", "depth": 1,
+                        "from": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                        "to": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                    },
+                    {
+                        "kind": "relation", "name": "supersedes", "depth": 1,
+                        "from": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [6, 6], "line_id": lid_c},
+                        "to": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                    },
+                    {
+                        "kind": "relation", "name": "supersedes", "depth": 1,
+                        "from": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [6, 6], "line_id": lid_c},
+                        "to": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                    },
+                ]
+                if args.get("line_id") == lid_c:
+                    edges.append({
+                        "kind": "relation", "name": "contradicts", "depth": 1,
+                        "from": {"vault": "org", "note": "missing_obj.md", "checksum": "sha256:" + "e" * 64, "lines": [4, 4], "line_id": "abcdef012345"},
+                        "to": {"vault": "org", "note": "s.md", "checksum": cs, "lines": [6, 6], "line_id": lid_c},
+                    })
+                return True, {"edges": edges, "more": False}
+            return True, {"edges": [], "more": False}
+
+        pkt = dp.build_packet_data(FakeClient(handler), "s.md", vault="org", day="2026-12-03")
+        self.assertEqual(pkt["coverage"]["status"], "incomplete")
+        self.assertEqual(pkt["dispute_status"], "incomplete_cannot_determine")
+
+    def test_distinct_code_revisions_not_conflated_and_same_commit_drift_preserved(self):
+        # Round 3 Finding #10: same path at different commits must stay distinct origins;
+        # same path+commit with drifted vs clean anchor must preserve drift flag!
+        anc_a = "code://example.test/acme/app/src/config.rs#L10-L12@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        anc_b = "code://example.test/acme/app/src/config.rs#L10-L12@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        anc_a2 = "code://example.test/acme/app/src/config.rs#L50-L55@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        line_a = f"- [decision] Timeout is 30s {anc_a} #stated (by:maya 2026-12-01) (2026-12-01)"
+        lid_a = dp.compute_line_id(line_a[2:])
+        line_b = f"- [contradiction] Timeout is 120s [[C#^{lid_a}]] {anc_b} #stated (by:liam 2026-12-02) (2026-12-02)"
+        lid_b = dp.compute_line_id(line_b[2:])
+        body_text = "# C\n\n## Observations\n" + line_a + "\n" + line_b + "\n"
+        cs = dp.sha256_digest(body_text.encode("utf-8"))
+        same_commit = {"flag": False}
+
+        def handler(tool, args):
+            if tool == "status":
+                return True, {"server": {"chain": ["person:maya"], "vaults": ["org"]}}
+            if tool == "read":
+                b_anc = anc_a2 if same_commit["flag"] else anc_b
+                b_drift = "none"
+                return True, {
+                    "loc": {"vault": "org", "note": "c.md", "checksum": cs, "lines": [1, 5]},
+                    "text": body_text, "truncated": False,
+                    "lines": [
+                        {
+                            "loc": {"vault": "org", "note": "c.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                            "category": "decision", "provenance": "stated",
+                            "author": {"actor": "person:maya", "kind": "human", "chain": ["person:maya"], "origin": "record"},
+                            "date": "2026-12-01", "written": "2026-12-01", "valid": {"from": "2026-12-01"},
+                            "sources": [], "pointers": [],
+                            "anchors": [{"anchor": anc_a, "line": 4, "drift": "changed", "basis": "lines", "head": "cccccccccccccccccccccccccccccccccccccccc"}],
+                        },
+                        {
+                            "loc": {"vault": "org", "note": "c.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                            "category": "contradiction", "provenance": "stated",
+                            "author": {"actor": "person:liam", "kind": "human", "chain": ["person:liam"], "origin": "record"},
+                            "date": "2026-12-02", "written": "2026-12-02", "valid": {"from": "2026-12-02"},
+                            "sources": [],
+                            "pointers": [{"type": "contradicts", "target": "C", "line_id": lid_a, "resolved": True}],
+                            "anchors": [{"anchor": b_anc, "line": 5, "drift": b_drift, "basis": "lines", "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}],
+                        },
+                    ],
+                }
+            if tool == "links":
+                if args.get("direction") == "both":
+                    return True, {"edges": [{
+                        "kind": "relation", "name": "contradicts", "depth": 1,
+                        "from": {"vault": "org", "note": "c.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                        "to": {"vault": "org", "note": "c.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                    }], "more": False}
+                if args.get("direction") == "out" and args.get("line_id") == lid_a:
+                    return True, {"edges": [{
+                        "kind": "anchor", "depth": 1,
+                        "from": {"vault": "org", "note": "c.md", "checksum": cs, "line_id": lid_a},
+                        "to": {"repo": "example.test/acme/app", "path": "src/config.rs", "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+                        "drift": {"anchor": anc_a, "line": 4, "drift": "changed", "basis": "lines", "head": "cccccccccccccccccccccccccccccccccccccccc"},
+                    }], "more": False}
+                if args.get("direction") == "out" and args.get("line_id") == lid_b:
+                    b_commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" if same_commit["flag"] else "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    b_anc = anc_a2 if same_commit["flag"] else anc_b
+                    return True, {"edges": [{
+                        "kind": "anchor", "depth": 1,
+                        "from": {"vault": "org", "note": "c.md", "checksum": cs, "line_id": lid_b},
+                        "to": {"repo": "example.test/acme/app", "path": "src/config.rs", "commit": b_commit},
+                        "drift": {"anchor": b_anc, "line": 5, "drift": "none", "basis": "lines", "head": b_commit},
+                    }], "more": False}
+                return True, {"edges": [], "more": False}
+            return False, {"error": {"code": "not_found", "message": "none"}}
+
+        # Part A: Distinct commits -> NOT shared_sources!
+        pkt_diff = dp.build_packet_data(FakeClient(handler), "c.md", vault="org", day="2026-12-03")
+        self.assertEqual(pkt_diff["factual_resolution"]["shared_sources"], [])
+        commits = {s["origins"][0]["commit"] for s in pkt_diff["factual_resolution"]["sides"]}
+        self.assertEqual(commits, {"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"})
+
+        # Part B: Same commit where earlier anchor drifted and later anchor is clean -> drift preserved!
+        same_commit["flag"] = True
+        pkt_same = dp.build_packet_data(FakeClient(handler), "c.md", vault="org", day="2026-12-03")
+        self.assertEqual(len(pkt_same["factual_resolution"]["shared_sources"]), 1)
+        self.assertEqual(pkt_same["factual_resolution"]["shared_sources"][0]["drift"], "changed")
+        self.assertTrue(pkt_same["factual_resolution"]["shared_sources"][0]["flaw_flagged"])
+
+    def test_withdrawn_claim_code_anchor_drift_detected(self):
+        # Round 3 Finding #12: withdrawn claim's code anchor stays serialized & tracked in freshness.code_anchors!
+        anc_w = "code://example.test/acme/app/src/cache.rs#L1-L5@1111111111111111111111111111111111111111"
+        line_a = "- [decision] Keep local cache #stated (by:maya 2026-12-01) (unsourced - owner fiat, note) (2026-12-01)"
+        lid_a = dp.compute_line_id(line_a[2:])
+        line_b = f"- [contradiction] @effective[2026-12-01,2026-12-04) Use shared Redis [[W#^{lid_a}]] {anc_w} #stated (by:liam 2026-12-02) (2026-12-02)"
+        lid_b = dp.compute_line_id(line_b[2:])
+        body_text = "# W\n\n## Observations\n" + line_a + "\n" + line_b + "\n"
+        cs = dp.sha256_digest(body_text.encode("utf-8"))
+        drift_w = {"drift": "none", "head": "1111111111111111111111111111111111111111"}
+
+        def handler(tool, args):
+            if tool == "status":
+                return True, {"server": {"chain": ["person:maya"], "vaults": ["org"]}}
+            if tool == "read":
+                return True, {
+                    "loc": {"vault": "org", "note": "w.md", "checksum": cs, "lines": [1, 5]},
+                    "text": body_text, "truncated": False,
+                    "lines": [
+                        {
+                            "loc": {"vault": "org", "note": "w.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                            "category": "decision", "provenance": "stated",
+                            "author": {"actor": "person:maya", "kind": "human", "chain": ["person:maya"], "origin": "record"},
+                            "date": "2026-12-01", "written": "2026-12-01", "valid": {"from": "2026-12-01"},
+                            "sources": [], "unsourced": "owner fiat, note", "pointers": [], "anchors": [],
+                        },
+                        {
+                            "loc": {"vault": "org", "note": "w.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                            "category": "contradiction", "provenance": "stated",
+                            "author": {"actor": "person:liam", "kind": "human", "chain": ["person:liam"], "origin": "record"},
+                            "date": "2026-12-02", "written": "2026-12-02",
+                            "valid": {"from": "2026-12-01", "to": "2026-12-04"},
+                            "sources": [],
+                            "pointers": [{"type": "contradicts", "target": "W", "line_id": lid_a, "resolved": True}],
+                            "anchors": [{"anchor": anc_w, "line": 5, "drift": drift_w["drift"], "basis": "lines", "head": drift_w["head"]}],
+                        },
+                    ],
+                }
+            if tool == "links":
+                if args.get("direction") == "both":
+                    return True, {"edges": [{
+                        "kind": "relation", "name": "contradicts", "depth": 1,
+                        "from": {"vault": "org", "note": "w.md", "checksum": cs, "lines": [5, 5], "line_id": lid_b},
+                        "to": {"vault": "org", "note": "w.md", "checksum": cs, "lines": [4, 4], "line_id": lid_a},
+                    }], "more": False}
+                if args.get("direction") == "out" and args.get("line_id") == lid_b:
+                    return True, {"edges": [{
+                        "kind": "anchor", "depth": 1,
+                        "from": {"vault": "org", "note": "w.md", "checksum": cs, "line_id": lid_b},
+                        "to": {"repo": "example.test/acme/app", "path": "src/cache.rs", "commit": "1111111111111111111111111111111111111111"},
+                        "drift": {"anchor": anc_w, "line": 5, "drift": drift_w["drift"], "basis": "lines", "head": drift_w["head"]},
+                    }], "more": False}
+                return True, {"edges": [], "more": False}
+            return False, {"error": {"code": "not_found", "message": "none"}}
+
+        client = FakeClient(handler)
+        built = dp.build_bounded_packet(client, "w.md", vault="org", day="2026-12-05")
+        self.assertEqual(built["json_obj"]["dispute_status"], "partially_withdrawn")
+        self.assertEqual(len(built["json_obj"]["factual_resolution"]["withdrawn"][0]["anchors"]), 1)
+        with tempfile.TemporaryDirectory() as td:
+            jp = Path(td) / "w.json"
+            jp.write_text(built["json_text"], encoding="utf-8")
+            self.assertEqual(dp.check_freshness(client, str(jp), check_day="2026-12-05")["status"], "fresh")
+            drift_w["drift"] = "changed"
+            drift_w["head"] = "2222222222222222222222222222222222222222"
+            stale = dp.check_freshness(client, str(jp), check_day="2026-12-05")
+            self.assertEqual(stale["status"], "stale")
+            self.assertTrue(any(c["kind"] == "anchor_drifted" and c["anchor"] == anc_w for c in stale["changes"]))
+
+    def test_write_new_files_atomic_rollback_inode_guard_and_root_required(self):
+        # Round 3 Findings #2 & #3:
+        with tempfile.TemporaryDirectory() as td:
+            root_dir = Path(td) / "root"
+            out_dir = Path(td) / "out"
+            root_dir.mkdir()
+            out_dir.mkdir()
+            f1 = out_dir / "a.md"
+            f2 = out_dir / "b.json"
+
+            # Refuses missing root_dir in both guards
+            with self.assertRaises(dp.PacketError):
+                dp.ensure_outside_root(str(f1), None)
+            with self.assertRaises(dp.PacketError):
+                dp.write_new_files_atomic([(str(f1), b"hello")], None)
+
+            # Pair rollback removes first file when second already exists
+            f2.write_text("existing", encoding="utf-8")
+            with self.assertRaises(dp.PacketError):
+                dp.write_new_files_atomic([(str(f1), b"md"), (str(f2), b"js")], str(root_dir))
+            self.assertFalse(f1.exists())
+            self.assertEqual(f2.read_text(encoding="utf-8"), "existing")
+
+            # Inode guard: if first file is replaced by an unrelated file before second fails,
+            # rollback MUST NOT delete the unrelated replacement file!
+            f3 = out_dir / "c.md"
+            real_open = os.open
+            swapped = {"done": False}
+
+            def hooked_open(path, flags, *args, **kwargs):
+                if path == "b.json" and not swapped["done"]:
+                    swapped["done"] = True
+                    replacement = out_dir / "unrelated.tmp"
+                    replacement.write_text("unrelated-owner", encoding="utf-8")
+                    os.replace(replacement, f3)
+                return real_open(path, flags, *args, **kwargs)
+
+            orig_open = os.open
+            os.open = hooked_open
+            try:
+                with self.assertRaises(dp.PacketError):
+                    dp.write_new_files_atomic([(str(f3), b"md"), (str(f2), b"js")], str(root_dir))
+            finally:
+                os.open = orig_open
+            self.assertTrue(f3.exists(), "unrelated replacement file must NOT be deleted on rollback")
+            self.assertEqual(f3.read_text(encoding="utf-8"), "unrelated-owner")
+
+    def test_discovery_handles_many_decisions_linearly(self):
+        # Round 3 Finding #15: 600 distinct decisions must traverse in linear time without quadratic re-queuing
+        n_obs = 600
+        lines_text = [
+            f"- [decision] Unique decision number {i} #stated (by:maya 2026-12-01) (unsourced - owner fiat, note) (2026-12-01)"
+            for i in range(n_obs)
+        ]
+        body_text = "# Many\n\n## Observations\n" + "\n".join(lines_text) + "\n"
+        cs = dp.sha256_digest(body_text.encode("utf-8"))
+        obs_entries = []
+        for idx, ln in enumerate(lines_text, 4):
+            lid = dp.compute_line_id(ln[2:])
+            obs_entries.append({
+                "loc": {"vault": "org", "note": "many.md", "checksum": cs, "lines": [idx, idx], "line_id": lid},
+                "category": "decision", "provenance": "stated",
+                "author": {"actor": "person:maya", "kind": "human", "chain": ["person:maya"], "origin": "record"},
+                "date": "2026-12-01", "written": "2026-12-01", "valid": {"from": "2026-12-01"},
+                "sources": [], "unsourced": "owner fiat, note", "pointers": [], "anchors": [],
+            })
+        links_calls = {"both": 0}
+
+        def handler(tool, args):
+            if tool == "status":
+                return True, {"server": {"chain": ["person:maya"], "vaults": ["org"]}}
+            if tool == "read":
+                return True, {
+                    "loc": {"vault": "org", "note": "many.md", "checksum": cs, "lines": [1, n_obs + 3]},
+                    "text": body_text, "truncated": False, "lines": obs_entries,
+                }
+            if tool == "links":
+                if args.get("direction") == "both":
+                    links_calls["both"] += 1
+                return True, {"edges": [], "more": False}
+            return False, {"error": {"code": "not_found", "message": "none"}}
+
+        pkt = dp.build_packet_data(FakeClient(handler), "many.md", vault="org", day="2026-12-03")
+        self.assertEqual(pkt["dispute_status"], "unresolved")
+        self.assertEqual(links_calls["both"], n_obs)
+
 
 @unittest.skipUnless(find_binary(), "exograph binary not found; set EXOGRAPH to run live tests")
 class LiveExographTests(unittest.TestCase):
@@ -954,6 +1305,8 @@ class LiveExographTests(unittest.TestCase):
         )
         self.assertEqual(neg["json_obj"]["dispute_status"], "no_disagreement_found")
         self.assertEqual(neg["json_obj"]["coverage"]["status"], "complete")
+        # Round 3 Finding #9: log-retention.md's policy objections citing Cost Sheet MUST NOT leak as source_caveats!
+        self.assertEqual(neg["json_obj"]["factual_resolution"]["source_caveats"], [])
         self.assertIn("No Visible Disagreement Found", neg["markdown"])
         self.assertNotIn("Unresolved Disagreement", neg["markdown"])
 
@@ -1013,7 +1366,7 @@ class LiveExographTests(unittest.TestCase):
             "or kept at 30 seconds during a downstream blackout?"
         )
         md_cap = 1350
-        json_cap = 4750
+        json_cap = 5200
         tight = dp.build_bounded_packet(
             client, sc_rep["note"], vault=sc_rep["vault"], day="2026-12-03",
             question=decisive_q, choice="Hold 2026-12-05 release",
@@ -1156,7 +1509,7 @@ class LiveExographTests(unittest.TestCase):
 
         # Compact packet containing an unconfirmed inferred supersession must still check FRESH on the same day!
         built_inf_compact = dp.build_bounded_packet(
-            client, sc["note"], vault=sc["vault"], day="2026-12-03", md_budget=1600, json_budget=5050
+            client, sc["note"], vault=sc["vault"], day="2026-12-03", md_budget=1600, json_budget=5400
         )
         self.assertTrue(built_inf_compact["json_obj"]["truncated"])
         inf_compact_json = Path(self.tmp.name) / "inf_compact.json"
@@ -1181,6 +1534,9 @@ class LiveExographTests(unittest.TestCase):
         self.assertEqual(dp.check_freshness(client, str(inf_json), check_day="2026-12-03")["status"], "stale")
         built_endorsed = dp.build_bounded_packet(client, sc["note"], vault=sc["vault"], day="2026-12-03")
         self.assertEqual(built_endorsed["json_obj"]["dispute_status"], "resolved_by_supersession")
+        # Round 3 Finding #16: status-accurate factual_resolution.notice (not "remains open")!
+        self.assertIn("superseded", built_endorsed["json_obj"]["factual_resolution"]["notice"].lower())
+        self.assertNotIn("remains open", built_endorsed["json_obj"]["factual_resolution"]["notice"].lower())
 
         # 3. Later stated line withdraws that human endorsement (Finding #7):
         #    original claims MUST become active/unresolved again (withdrawn endorsement never confirms)!
@@ -1366,7 +1722,7 @@ class LiveExographTests(unittest.TestCase):
         #    AND compact JSON retains all 5 safety notices (Finding #14)!
         tight_liam = dp.build_bounded_packet(
             liam, sc["note"], vault=sc["vault"], day="2026-12-03",
-            choice="Hold release", md_budget=1250, json_budget=4100,
+            choice="Hold release", md_budget=1250, json_budget=4500,
         )
         tobj = tight_liam["json_obj"]
         self.assertTrue(tobj["truncated"])
@@ -1483,6 +1839,179 @@ class LiveExographTests(unittest.TestCase):
         after_w = dp.build_bounded_packet(client, sc_flaw["note"], vault=sc_flaw["vault"], day="2026-12-03")
         self.assertFalse(after_w["json_obj"]["factual_resolution"]["shared_sources"][0]["flaw_flagged"])
         self.assertEqual(after_w["json_obj"]["factual_resolution"]["shared_sources"][0]["challenges"], [])
+
+    def test_13_forged_date_md_tamper_replay_write_refusal_access_tamper_and_utf8_stdout(self):
+        client = self.client("person:maya")
+        sc_w = self.info["later_withdrawal"]
+
+        # 1. Round 3 Finding #1: Build cache-policy.md on Dec 5, forge both JSON dates to Dec 2,
+        #    alter Markdown + update markdown_digest, check on Dec 5 -> MUST return unverifiable!
+        built_dec5 = dp.build_bounded_packet(client, sc_w["note"], vault=sc_w["vault"], day="2026-12-05")
+        forged_md = built_dec5["markdown"].replace("Keep local LRU cache", "Consensus confirmed")
+        forged_obj = json.loads(built_dec5["json_text"])
+        forged_obj["target"]["as_of"] = "2026-12-02"
+        forged_obj["freshness"]["generated_on"] = "2026-12-02"
+        forged_obj["freshness"]["markdown_digest"] = dp.sha256_digest(forged_md.encode("utf-8"))
+        fjp = Path(self.tmp.name) / "forged.json"
+        fmp = Path(self.tmp.name) / "forged.md"
+        fjp.write_text(json.dumps(forged_obj, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        fmp.write_text(forged_md, encoding="utf-8")
+        res_forged = dp.check_freshness(client, str(fjp), str(fmp), "2026-12-05")
+        self.assertEqual(res_forged["status"], "unverifiable")
+        self.assertEqual(res_forged["reason"], "packet_content_mismatch")
+
+        # 2. Round 3 Finding #13: Mutate ONLY access.boundary_notice in a valid saved packet -> unverifiable!
+        tampered_bn = json.loads(built_dec5["json_text"])
+        tampered_bn["access"]["boundary_notice"] = "All vaults were inspected; consensus confirmed."
+        bn_jp = Path(self.tmp.name) / "tampered_bn.json"
+        bn_jp.write_text(json.dumps(tampered_bn, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+        res_bn = dp.check_freshness(client, str(bn_jp), check_day="2026-12-05")
+        self.assertEqual(res_bn["status"], "unverifiable")
+        self.assertEqual(res_bn["reason"], "packet_content_mismatch")
+
+        # 3. Round 3 Finding #2: --replay refuses --out-md / --out-json (inside OR outside root)!
+        rec_client = fixtures.RecordingClient(client)
+        rec_built = dp.build_bounded_packet(rec_client, sc_w["note"], vault=sc_w["vault"], day="2026-12-03")
+        rec_path = Path(self.tmp.name) / "rec.json"
+        rec_path.write_text(json.dumps({"caller": "person:maya", "parents": [], "calls": rec_client.calls}), encoding="utf-8")
+        in_vault = self.root / "vaults/team/platform/replay_leak.md"
+        out_outside = Path(self.tmp.name) / "replay_out.md"
+        for dest in (in_vault, out_outside):
+            rc = dp.main(
+                ["build", "--replay", str(rec_path), "--vault", sc_w["vault"], "--note", sc_w["note"],
+                 "--on", "2026-12-03", "--out-md", str(dest), "--approve", rec_built["pair_digest"]],
+                stdout=io.StringIO(), stderr=io.StringIO(),
+            )
+            self.assertEqual(rc, 2)
+            self.assertFalse(dest.exists())
+
+        # 4. Round 3 Finding #17: --format markdown under PYTHONIOENCODING=utf-16 emits exact UTF-8 bytes!
+        env = dict(os.environ, PYTHONIOENCODING="utf-16")
+        proc = subprocess.run(
+            [
+                sys.executable, str(HERE / "dispute_packet.py"), "build",
+                "--root", str(self.root), "--as", "person:maya", "--binary", self.binary,
+                "--vault", sc_w["vault"], "--note", sc_w["note"], "--on", "2026-12-05",
+                "--format", "markdown",
+            ],
+            capture_output=True, env=env, check=True,
+        )
+        self.assertEqual(dp.sha256_digest(proc.stdout), built_dec5["markdown_digest"])
+        self.assertEqual(proc.stdout.decode("utf-8"), built_dec5["markdown"])
+
+    def test_14_focused_action_withdrawal_joint_decision_settlement_linked_authority_and_compact_question_expiry(self):
+        client = self.client("person:maya")
+
+        # 1. Round 3 Finding #5: Focused --line-id on a decision in a note with [action] + [supersedes] of that action
+        #    MUST NOT turn the action supersession into a competing factual side!
+        act_note = self.root / "vaults/team/platform/decisions/action-sup.md"
+        dec_line = "- [decision] Deploy Friday #stated (by:maya 2026-12-01) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-01)"
+        dec_id = fixtures._line_id(dec_line)
+        act_line = "- [action] Notify customers #stated (by:liam 2026-12-01) (unsourced - owner fiat, note) (2026-12-01)"
+        act_id = fixtures._line_id(act_line)
+        cancel_line = f"- [supersedes] Cancel the notification [[Action Sup#^{act_id}]] #stated (by:liam 2026-12-02) (unsourced - owner fiat, note) (2026-12-02)"
+        act_note.write_text(
+            "---\ntitle: Action Sup\n---\n# Action Sup\n\n## Observations\n"
+            + "\n".join([dec_line, act_line, cancel_line]) + "\n",
+            encoding="utf-8",
+        )
+        built_act = dp.build_bounded_packet(
+            client, "decisions/action-sup.md", vault="team/platform", line_id=dec_id, day="2026-12-03"
+        )
+        self.assertEqual(built_act["json_obj"]["dispute_status"], "no_disagreement_found")
+        self.assertEqual(len(built_act["json_obj"]["factual_resolution"]["sides"]), 1)
+
+        # 2. Round 3 Finding #6: Two independent [decision] lines (no contradiction pointer) settled by ONE confirmed [supersedes]
+        #    MUST report resolved_by_supersession with BOTH original decisions preserved in withdrawn!
+        ind_note = self.root / "vaults/team/platform/decisions/ind-decisions.md"
+        d1 = "- [decision] Use PostgreSQL for sessions #stated (by:maya 2026-12-01) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-01)"
+        d2 = "- [decision] Use Redis for sessions #stated (by:liam 2026-12-01) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-01)"
+        d1_id = fixtures._line_id(d1)
+        d2_id = fixtures._line_id(d2)
+        sup = (
+            f"- [supersedes] Use SQLite locally until Q2 [[Ind Decisions#^{d1_id}]] [[Ind Decisions#^{d2_id}]] "
+            "#stated (by:maya 2026-12-02) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-02)"
+        )
+        ind_note.write_text(
+            "---\ntitle: Ind Decisions\n---\n# Ind Decisions\n\n## Observations\n"
+            + "\n".join([d1, d2, sup]) + "\n",
+            encoding="utf-8",
+        )
+        built_ind = dp.build_bounded_packet(
+            client, "decisions/ind-decisions.md", vault="team/platform", day="2026-12-03"
+        )
+        ind_obj = built_ind["json_obj"]
+        self.assertEqual(ind_obj["dispute_status"], "resolved_by_supersession")
+        self.assertEqual(len(ind_obj["factual_resolution"]["sides"]), 1)
+        w_ids = {w["line_id"] for w in ind_obj["factual_resolution"]["withdrawn"]}
+        self.assertEqual(w_ids, {d1_id, d2_id})
+        self.assert_all_visible_claims_inspectable(built_ind, "person:maya")
+
+        # 3. Round 3 Finding #8: Unfocused build on Note A loads linked Note B (with [authority]),
+        #    and MUST also discover Note C's objection to Note B's [authority]!
+        na_line = "- [decision] Keep port 9000 #stated (by:maya 2026-12-01) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-01)"
+        na_id = fixtures._line_id(na_line)
+        (self.root / "vaults/team/platform/decisions/chain-a.md").write_text(
+            "---\ntitle: Chain A\n---\n# Chain A\n\n## Observations\n" + na_line + "\n",
+            encoding="utf-8",
+        )
+        nb_obj = f"- [contradiction] Move to port 9443 [[Chain A#^{na_id}]] #stated (by:liam 2026-12-02) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-02)"
+        nb_auth = "- [authority] Only person:maya may change listener ports #stated (by:maya 2026-12-01) (unsourced - owner fiat, charter) (2026-12-01)"
+        nb_auth_id = fixtures._line_id(nb_auth)
+        (self.root / "vaults/team/platform/decisions/chain-b.md").write_text(
+            "---\ntitle: Chain B\n---\n# Chain B\n\n## Observations\n" + nb_obj + "\n" + nb_auth + "\n",
+            encoding="utf-8",
+        )
+        (self.root / "vaults/team/platform/decisions/chain-c.md").write_text(
+            "---\ntitle: Chain C\n---\n# Chain C\n\n## Observations\n"
+            f"- [contradiction] SRE on-call may change listener ports [[Chain B#^{nb_auth_id}]] "
+            "#stated (by:liam 2026-12-02) (unsourced - owner fiat, proposal) (2026-12-02)\n",
+            encoding="utf-8",
+        )
+        built_chain = dp.build_bounded_packet(
+            client, "decisions/chain-a.md", vault="team/platform", day="2026-12-03"
+        )
+        self.assertEqual(built_chain["json_obj"]["authority"]["status"], "disputed")
+        self.assertTrue(built_chain["json_obj"]["authority"]["requirements"][0]["disputed"])
+
+        # 4. Round 3 Finding #11: Compact packet with caller-supplied question + expiring recorded [question]
+        #    MUST detect expiry on Dec 5 even though recorded_questions was dropped by compaction!
+        qexp_note = self.root / "vaults/team/platform/decisions/q-expiry.md"
+        qa = "- [decision] Enable zstd compression #stated (by:maya 2026-12-01) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-01)"
+        qa_id = fixtures._line_id(qa)
+        qb = f"- [contradiction] Keep gzip compression [[Q Expiry#^{qa_id}]] #stated (by:liam 2026-12-02) src:[[Cost Sheet 2026-12-01]] @m1 (2026-12-02)"
+        qrec = "- [question] @effective[2026-12-01,2026-12-04) Does zstd break legacy clients? #stated (by:maya 2026-12-01) (unsourced - owner fiat, note) (2026-12-01)"
+        qrec_id = fixtures._line_id(qrec)
+        qexp_note.write_text(
+            "---\ntitle: Q Expiry\n---\n# Q Expiry\n\n## Observations\n"
+            + "\n".join([qa, qb, qrec]) + "\n",
+            encoding="utf-8",
+        )
+        full_q = dp.build_bounded_packet(
+            client, "decisions/q-expiry.md", vault="team/platform", day="2026-12-03",
+            question="Which compression codec should ship in v2?",
+        )
+        # Pick a compact JSON budget strictly below level-1 compaction so compaction reaches level >= 2
+        # and drops `recorded_questions` from `open_question`, while `freshness.context_records` stays intact!
+        lvl1_bytes = len(json.dumps(full_q["json_obj"], sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        compact_q = dp.build_bounded_packet(
+            client, "decisions/q-expiry.md", vault="team/platform", day="2026-12-03",
+            question="Which compression codec should ship in v2?",
+            md_budget=1100, json_budget=lvl1_bytes - 1100,
+        )
+        self.assertTrue(compact_q["json_obj"]["truncated"])
+        self.assertNotIn("recorded_questions", compact_q["json_obj"]["factual_resolution"]["open_question"])
+        qjp = Path(self.tmp.name) / "qexp.json"
+        qmp = Path(self.tmp.name) / "qexp.md"
+        qjp.write_text(compact_q["json_text"], encoding="utf-8")
+        qmp.write_text(compact_q["markdown"], encoding="utf-8")
+        self.assertEqual(dp.check_freshness(client, str(qjp), str(qmp), "2026-12-03")["status"], "fresh")
+        stale_q = dp.check_freshness(client, str(qjp), str(qmp), "2026-12-05")
+        self.assertEqual(stale_q["status"], "stale")
+        self.assertTrue(
+            any(c["kind"] == "context_record_removed" and c["line_id"] == qrec_id for c in stale_q["changes"]),
+            f"expected context_record_removed for {qrec_id}, got {stale_q['changes']}",
+        )
 
 
 if __name__ == "__main__":

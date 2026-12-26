@@ -48,8 +48,9 @@ python3 examples/dispute-packet/dispute_packet.py build \
      [--option "Option A"] [--option "Option B"]
    ```
 
-   Use `--format markdown` or `--format json` to print raw bytes to stdout without writing
-   (`--format preview` escapes control and invisible characters for terminal display).
+   Use `--format markdown` or `--format json` to emit exact UTF-8 bytes directly to stdout
+   without writing (`--format preview` escapes control and invisible characters for terminal
+   display; `--replay` is preview-only and refuses `--out-md`/`--out-json`).
    Pass `--budget N` (or `--md-budget` / `--json-budget`) to bound output size in UTF-8 bytes.
 
 3. **Save local files outside the Exograph root only after confirmation** (no automatic publication):
@@ -62,8 +63,9 @@ python3 examples/dispute-packet/dispute_packet.py build \
    ```
 
    The command prints the preview and pair digest, then prompts on stdin. Only typing
-   `write` saves `0600` local files (never overwriting existing files, and refusing any
-   destination inside the Exograph root or via symlinks into it). For scripts, pass
+   `write` saves `0600` local files (never overwriting existing files, refusing any
+   destination inside `--root` or via symlinks into it, and rolling back pair writes with
+   open directory descriptors and inode verification). For scripts, pass
    `--approve sha256:<pair-digest>` copied from the preview; any change to the underlying
    notes changes the digest and refuses to write.
 
@@ -78,9 +80,11 @@ python3 examples/dispute-packet/dispute_packet.py build \
 
    `check` validates the saved packet structure, checks optional `--approved` and
    `--markdown` SHA-256 digests, verifies every tracked note under the reviewer's own
-   access boundary, and rebuilds the packet with the same build engine so confirmation
-   rules, withdrawals, effective-date expiries (including collapsed repetitions, authority
-   rules, and warnings), single-side caveats, and code anchors cannot diverge.
+   access boundary, and rebuilds the packet with the same build engine (requiring exact
+   original-date snapshot reconstruction before ever returning `fresh`) so confirmation
+   rules, withdrawals, effective-date expiries (including collapsed repetitions, recorded
+   questions, authority rules, and warnings), single-side caveats, and code anchors
+   (including withdrawn claims) cannot diverge.
 
    Exit codes:
    - `0` (`fresh`): All tracked notes match, the saved packet's substantive content matches
