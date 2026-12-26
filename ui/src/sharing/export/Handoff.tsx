@@ -161,8 +161,10 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
           </p>
           {preview.unsupported.length > 0 && (
             <p role="alert" className="rounded-md bg-warning-soft p-3 text-warning">
-              Removing the last citation leaves these observations unsupported in this copy —{' '}
-              {preview.unsupported.join(', ')}.
+              {preview.unsupported.length === 1
+                ? `Observation ${preview.unsupported[0]} is`
+                : `Observations ${preview.unsupported.join(', ')} are`}{' '}
+              unsupported in this copy because you removed the last citation.
             </p>
           )}
           {preview.text ? (

@@ -15,7 +15,7 @@ const source = 'sources/private-会議.md';
 const words = 'Rehearse on the tablet 🦆';
 const text = `- [next] ${words}\u202E [[Nested#^abc123456def]] ${ANCHOR} #stated (by:scout@abcdef12 2026-12-22) src:[[${source}]] p.42`;
 
-async function open() {
+async function chooseNote() {
   const user = userEvent.setup();
   const world = new World();
   world.notes = [{ vault: VAULT, path, since: TODAY, text }];
@@ -52,9 +52,14 @@ async function open() {
   await user.click(await screen.findByRole('button', { name: 'Prepare a text copy' }));
   expect(screen.getByRole('heading', { name: 'Prepare a text handoff' })).toHaveFocus();
   await user.selectOptions(screen.getByRole('combobox'), `${VAULT}/${path}`);
-  await user.click(screen.getByRole('button', { name: 'Preview handoff' }));
-  await screen.findByText(/Final handoff/);
   return { user, world, move: () => view.rerender(panel('other')) };
+}
+
+async function open() {
+  const panel = await chooseNote();
+  await panel.user.click(screen.getByRole('button', { name: 'Preview handoff' }));
+  await screen.findByText(/Final handoff/);
+  return panel;
 }
 
 const copy = () => screen.getByRole('button', { name: 'Copy handoff' });
@@ -97,7 +102,7 @@ it('copies exactly the visible UTF-8 text and rebuilds citations and counts afte
   expect(preview()).toContain(`[1] Code · ${ANCHOR}`);
   expect(screen.queryByRole('alert')).toBeNull();
   await user.click(screen.getByRole('checkbox', { name: /code:\/\// }));
-  expect(screen.getByRole('alert')).toHaveTextContent(/unsupported/i);
+  expect(screen.getByRole('alert')).toHaveTextContent('Observation 1 is unsupported');
   const last = preview();
   expect(last).toContain('No citation included');
   expect(last).not.toMatch(/\[1\]|code:|private|cursor|ada|canary|page 42/);
@@ -106,6 +111,26 @@ it('copies exactly the visible UTF-8 text and rebuilds citations and counts afte
   await user.click(copy());
   expect(write).toHaveBeenCalledTimes(2);
   expect(new TextEncoder().encode(await navigator.clipboard.readText())).toEqual(bytes);
+});
+
+it('explains an incomplete initial read without offering a copy', async () => {
+  const { user, world } = await chooseNote();
+  world.changeText = (answer) => ({ ...answer, cut: true });
+  await user.click(screen.getByRole('button', { name: 'Preview handoff' }));
+  expect(screen.getByRole('status')).toHaveTextContent('could not be checked for a preview');
+  expect(screen.queryByRole('button', { name: 'Copy handoff' })).toBeNull();
+  expect(screen.queryByLabelText('Exact text to copy')).toBeNull();
+});
+
+it('keeps the filtered preview available for manual copying if the clipboard refuses', async () => {
+  const { user } = await open();
+  await user.click(screen.getByRole('checkbox', { name: /Attribution/ }));
+  const before = preview();
+  const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error());
+  await user.click(copy());
+  expect(write).toHaveBeenCalledWith(before);
+  expect(screen.getByRole('status')).toHaveTextContent('copy it by hand');
+  expect(preview()).toBe(before);
 });
 
 it('refuses a copy after revocation', async () => {
