@@ -310,6 +310,292 @@ class History(unittest.TestCase):
         self.assertEqual(result["recorded"]["reason"], "server_unavailable")
         self.assertNotIn("Harbor", json.dumps(result))
 
+    def compare(self, through=DAY, later=DAY, on="2026-02-19", **kwargs):
+        return self.ask(through, on, extra=("--compare-effective", DAY,
+                                           "--compare-recorded-through", later), **kwargs)
+
+    def choice(self, category, text, tag="stated", written="2026-02-10", span=""):
+        row = (f"- [{category}] {span}{text} #{tag} (by:alice {written}) "
+               "src:[[Harbor sync 2026-02-02]] @m1 (2026-02-10)")
+        self.add(row)
+        return f"[[Harbor refunds#^{history.resolver.line_id(row)}]]"
+
+    def approve(self, *, start="2026-02-12", end=DAY, written="2026-02-12"):
+        with (self.root / "exograph.toml").open("a") as f:
+            print('\n[legacy]\nalice = "human"', file=f)
+        old = CASE["lines"]["first"]["line_id"]
+        guess = self.choice("supersedes", f"Allow 80 euros [[Harbor refunds#^{old}]]", "inferred")
+        yes = self.choice("endorsed", "Approved " + guess, written=written,
+                          span=f"@effective[{start},{end}) ")
+        return guess, yes
+
+    def test_expiry_restores_choice_and_flags_only_its_open_step(self):
+        guess, yes = self.approve()
+        (self.vault / "work.md").write_text(
+            f"# Work\n- [next] Refund 75 euros {guess} #stated (by:alice 2026-02-13) "
+            "src:[[Harbor sync 2026-02-02]] @m1 (2026-02-13)\n")
+        self.choice("next", "Unrelated")
+        done = self.choice("next", "Check " + guess)
+        self.choice("supersedes", "Done " + done, written=DAY, span=f"@effective:{DAY} ")
+        self.choice("next", "Later " + guess, span="@effective:2026-02-21 ")
+        result = self.compare()
+        self.assertEqual(result, self.compare())
+        before, after = result["before"], result["after"]
+        self.assertIn("80 euros", before["current"][0]["quote"])
+        self.assertIn("50 euros", after["current"][0]["quote"])
+        self.assertEqual(result["change"]["state"], "support_lost")
+        lost, = result["change"]["lost"]
+        self.assertEqual(lost["id"], before["current"][0]["id"])
+        self.assertEqual(lost["restored"], after["current"][0]["id"])
+        approval, = lost["approvals"]
+        self.assertIn(approval["id"].split("#")[-1], yes)
+        self.assertEqual(approval["ended"], {"how": "ended", "on": DAY})
+        self.assertEqual(approval["sources"][0]["at"], "m1")
+        self.assertEqual(lost["review"], "required")
+        action, = lost["actions"]
+        self.assertEqual(action["note"], "work.md")
+        self.assertIn("Refund 75 euros", action["quote"])
+        self.assertNotIn("checksum", json.dumps(result))
+        self.assertEqual(self.ask()["recorded"]["reason"], "unconfirmed_replacement")
+
+    def test_real_evaluation_endorsement_in_force_then_over(self):
+        cases = HERE.parents[1] / "eval/resolution_cases"
+        self.root = shutil.copytree(cases / "root", self.home / "heron")
+        result = self.ask("2026-04-14", "2026-06-30", "press hums", actor="person:nora",
+                          extra=("--vault", "org", "--note", "projects/machines.md",
+                                 "--compare-effective", "2026-07-01"))
+        self.assertEqual(result["before"]["state"], "current")
+        self.assertEqual(result["after"]["state"], "unknown")
+        self.assertEqual(result["after"]["reason"], "unconfirmed")
+        self.assertEqual(result["change"]["state"], "support_lost")
+        lost, = result["change"]["lost"]
+        self.assertEqual(lost["id"], "org:projects/machines.md#^0b3ad41b7f05")
+        approval, = lost["approvals"]
+        self.assertEqual(approval["id"], "org:projects/machines.md#^2e57ce3a8368")
+        self.assertEqual(approval["by"]["actor"], "person:nora")
+        self.assertEqual(approval["ended"], {"how": "ended", "on": "2026-07-01"})
+        self.assertIsNone(lost["restored"])
+        self.assertEqual(lost["review"], "no_linked_action")
+
+    def test_competing_unapproved_inference_cannot_hide_the_loss(self):
+        guess, _ = self.approve()
+        self.choice("supersedes", "Allow 90 euros " + guess, "inferred")
+        result = self.compare(query="Allow")
+        self.assertEqual(result["before"]["state"], "current")
+        self.assertEqual(result["after"]["state"], "current")
+        self.assertEqual(len(result["after"]["unconfirmed"]), 2)
+        self.assertEqual(result["change"]["state"], "support_lost")
+
+    def test_future_approval_and_overlapping_support(self):
+        guess, _ = self.approve(start=DAY, end="2026-02-25")
+        result = self.compare()
+        self.assertIn("50 euros", result["before"]["current"][0]["quote"])
+        self.assertIn("80 euros", result["after"]["current"][0]["quote"])
+        self.assertEqual(result["change"]["state"], "no_support_lost")
+        self.choice("endorsed", "Also agreed " + guess, span=f"@effective[2026-02-12,{DAY}) ")
+        self.assertEqual(self.compare()["change"]["state"], "no_support_lost")
+
+    def test_matching_an_explicitly_contradicted_inference_keeps_the_dispute(self):
+        guess, _ = self.approve()
+        other = self.choice("supersedes", "Allow 90 euros " + guess, "inferred")
+        self.choice("contradiction", "Do not allow 90 euros " + other)
+        result = self.compare(query="Allow")
+        self.assertEqual(result["before"]["reason"], "contradiction")
+        self.assertEqual(result["change"]["state"], "support_lost")
+
+    def test_unstamped_review_of_a_mention_is_not_an_action_gap(self):
+        guess, _ = self.approve()
+        note = self.choice("note", "See " + guess)
+        self.add(f"- [supersedes] Rename {note} #stated (2026-02-15)")
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "no_linked_action")
+        self.assertTrue(lost["actions_complete"])
+
+    def test_late_withdrawal_has_its_own_cutoff_and_evidence(self):
+        _, yes = self.approve(end="")
+        self.choice("supersedes", "Withdraw approval " + yes, written="2026-03-10",
+                    span=f"@effective:{DAY} ")
+        result = self.compare()
+        self.assertNotIn("Withdraw approval", json.dumps(result))
+        self.assertEqual(result["change"]["state"], "no_support_lost")
+        later = self.compare(later="2026-03-10")
+        self.assertEqual(result["before"], later["before"])
+        lost, = later["change"]["lost"]
+        approval, = lost["approvals"]
+        withdrawal, = approval["withdrawals"]
+        self.assertIn("Withdraw approval", withdrawal["quote"])
+        self.assertEqual(withdrawal["written"], "2026-03-10")
+        self.assertEqual(approval["ended"], {"how": "replaced", "on": DAY})
+        self.assertEqual(lost["restored"], later["after"]["current"][0]["id"])
+
+    def test_late_approval_does_not_rewrite_the_earlier_view(self):
+        self.approve(written="2026-03-10")
+        result = self.compare(later="2026-03-10")
+        self.assertNotIn("Approved", json.dumps(result["before"]))
+        self.assertIn("50 euros", result["before"]["current"][0]["quote"])
+        self.assertEqual(result["change"]["state"], "no_support_lost")
+        revised = self.compare(through="2026-03-10", later="2026-03-10")
+        self.assertEqual(revised["change"]["state"], "support_lost")
+        self.assertEqual(revised["after"], result["after"])
+
+    def test_missing_old_answer_never_means_no_change(self):
+        self.approve()
+        result = self.compare(through="2026-02-01", query="50 euros")
+        self.assertEqual(result["before"]["reason"], "no_evidence")
+        self.assertEqual(result["change"]["state"], "unknown")
+        self.assertEqual(result["after"]["state"], "current")
+        self.assertEqual(self.compare(query="courier")["change"]["state"], "unknown")
+        with (self.root / "exograph.toml").open("a") as f:
+            print("\n[people.bob]", file=f)
+        denied = self.compare(actor="person:bob")
+        self.assertEqual(denied["change"]["state"], "unknown")
+        self.assertNotIn("euros", json.dumps(denied))
+        self.note.unlink()
+        self.assertEqual(denied, self.compare())
+
+    def test_reversion_also_found_by_the_lapsed_wording(self):
+        self.approve()
+        result = self.compare(query="Allow 80")
+        self.assertEqual(result["after"]["state"], "current")
+        self.assertIn("50 euros", result["after"]["current"][0]["quote"])
+        self.assertEqual(result["change"]["state"], "support_lost")
+
+    def test_competing_approvals_do_not_make_a_unique_old_choice(self):
+        self.approve()
+        old = CASE["lines"]["first"]["line_id"]
+        other = self.choice("supersedes", f"Allow 90 euros [[Harbor refunds#^{old}]]", "inferred")
+        self.choice("endorsed", "Agreed " + other)
+        result = self.compare()
+        self.assertEqual(result["before"]["state"], "disputed")
+        self.assertEqual(result["after"]["state"], "current")
+        self.assertIn("90 euros", result["after"]["current"][0]["quote"])
+        lost, = result["change"]["lost"]
+        self.assertIsNone(lost["restored"])
+        self.assertIn("80 euros", next(x["quote"] for x in result["before"]["current"]
+                                       if x["id"] == lost["id"]))
+
+    def test_no_stamp_on_step_withholds_review_status(self):
+        guess, _ = self.approve()
+        self.add(f"- [next] Unstamped {guess} #stated (2026-02-14)")
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "unknown")
+        self.assertFalse(lost["actions"])
+
+    def test_comparison_respects_agent_ceiling_and_withholds_a_broken_history(self):
+        self.approve()
+        with (self.root / "exograph.toml").open("a") as f:
+            print('\n[agents.helper]\nowner="person:alice"\nceiling=["org"]', file=f)
+        denied = self.ask(on="2026-02-19", actor="agent:helper",
+                          extra=("--for", "person:alice", "--compare-effective", DAY))
+        self.assertEqual(denied["before"]["reason"], "not_found")
+        self.assertEqual(denied["change"]["state"], "unknown")
+        self.assertNotIn("Approved", json.dumps(denied))
+        self.note.write_text(self.note.read_text().replace("80 euros", "90 euros"))
+        result = self.compare()
+        self.assertEqual(result["before"]["reason"], "missing_or_edited_history")
+        self.assertEqual(result["change"]["state"], "unknown")
+        self.assertNotIn("euros", json.dumps(result))
+
+    def test_only_explicit_later_day_can_take_a_second_cutoff(self):
+        self.ask(extra=("--compare-recorded-through", DAY), code=2)
+        self.ask(extra=("--compare-effective", DAY), code=2)
+        self.ask(extra=("--compare-effective", "2026-03"), code=2)
+
+    def test_earlier_second_cutoff_can_hide_evidence_but_cannot_prove_expiry(self):
+        self.approve()
+        result = self.compare(later="2026-02-11")
+        self.assertEqual(result["before"]["state"], "current")
+        self.assertNotIn("Approved", json.dumps(result["after"]))
+        self.assertEqual(result["change"]["state"], "unknown")
+
+    def test_bad_step_completion_does_not_hide_loss_or_prove_the_step_closed(self):
+        guess, _ = self.approve()
+        step = self.choice("next", "Pay " + guess)
+        before = self.note.read_text()
+        for when in ("", "@effective[2026-02-15,2026-02-15) "):
+            with self.subTest(when=when):
+                self.note.write_text(before)
+                who = "(by:alice 2026-02-15)" if when else ""
+                self.add(f"- [supersedes] {when}Done {step} #stated {who} (2026-02-15)")
+                result = self.compare()
+                self.assertEqual(result["after"]["state"], "current")
+                self.assertEqual(result["change"]["state"], "support_lost")
+                self.assertEqual(result["change"]["lost"][0]["review"], "unknown")
+
+    def test_mixed_withdrawal_still_replaces_a_choice(self):
+        guess, yes = self.approve(end="")
+        old = CASE["lines"]["first"]["line_id"]
+        before = self.note.read_text()
+        for target in (guess, f"[[Harbor refunds#^{old}]]"):
+            with self.subTest(target=target):
+                self.note.write_text(before)
+                self.choice("supersedes", f"Withdraw and set 60 euros {yes} {target}",
+                            written=DAY, span=f"@effective:{DAY} ")
+                result = self.compare()
+                self.assertTrue(any("60 euros" in x["quote"] for x in result["after"]["current"]))
+                lost, = result["change"]["lost"]
+                self.assertIsNone(lost["restored"])
+                self.assertIn("60 euros", lost["approvals"][0]["withdrawals"][0]["quote"])
+
+    def test_uncertain_steps_are_flagged_even_beside_a_known_open_step(self):
+        guess, _ = self.approve()
+        self.choice("next", "Maybe pay " + guess, "inferred")
+        self.add(f"- [next] Recheck {guess} #stated (by:alice 2026-02-14)")
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "unknown")
+        self.choice("next", "Send " + guess)
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "required")
+        self.assertFalse(lost["actions_complete"])
+        self.assertEqual(len(lost["actions"]), 1)
+
+    def test_matching_steps_do_not_control_decision_history_or_warnings(self):
+        guess, _ = self.approve()
+        original = self.note.read_text()
+        expected = self.compare()
+        for case in ("unstamped", "missing_completion_stamp", "empty_range"):
+            with self.subTest(case=case):
+                self.note.write_text(original)
+                if case == "unstamped":
+                    self.add(f"- [next] Check refund limit {guess} #stated (2026-02-14)")
+                else:
+                    step = self.choice("next", "Check refund limit " + guess)
+                    if case == "empty_range":
+                        self.choice("supersedes", "Checked refund limit " + step,
+                                    span="@effective[2026-02-15,2026-02-15) ")
+                    else:
+                        self.add(f"- [supersedes] Done {step} #stated (2026-02-15)")
+                result = self.compare()
+                for side in ("before", "after"):
+                    self.assertEqual(result[side]["state"], expected[side]["state"])
+                    self.assertEqual(result[side]["warnings"], expected[side]["warnings"])
+                self.assertEqual(result["change"]["state"], "support_lost")
+                self.assertEqual(result["change"]["lost"][0]["review"], "unknown")
+
+    def test_known_loss_when_the_remaining_choice_is_indirect_or_future(self):
+        self.approve()
+        indirect = self.compare(query="Approved")
+        self.assertEqual(indirect["after"]["reason"], "indirect")
+        self.assertEqual(indirect["change"]["state"], "support_lost")
+        self.assertIsNone(indirect["change"]["lost"][0]["restored"])
+        guess = self.choice("decision", "Ship boxes", "inferred", span=f"@effective[2026-02-10,{DAY}) ")
+        self.choice("endorsed", "Agreed " + guess, span=f"@effective[2026-02-12,{DAY}) ")
+        self.choice("supersedes", "Wait " + guess, span="@effective:2026-02-25 ")
+        future = self.compare(query="Ship boxes")
+        self.assertEqual(future["after"]["reason"], "not_yet")
+        self.assertEqual(future["change"]["state"], "support_lost")
+        self.assertIsNone(future["change"]["lost"][0]["restored"])
+
+    def test_step_completion_needs_support(self):
+        guess, _ = self.approve()
+        step = self.choice("next", "Check refund limit " + guess)
+        done = self.choice("supersedes", "Done " + step, "inferred")
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "required")
+        self.choice("endorsed", "Agreed " + done)
+        closed, = self.compare()["change"]["lost"]
+        self.assertEqual(closed["review"], "no_linked_action")
+
 
 if __name__ == "__main__":
     unittest.main()
