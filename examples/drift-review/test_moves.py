@@ -198,6 +198,24 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(result["status"], "unavailable")
         self.assertFalse(result["candidates"])
 
+    def test_missing_details_are_not_a_negative_result(self):
+        self.change("client.py")
+        row, = self.rows("--path", "retries.md")
+        args = argparse.Namespace(binary=BINARY, root=self.root.path, identity="person:ines")
+        for missing in ("commits", "files", "outline"):
+            def omit(tool, **params):
+                result = review.call(args, tool, **params)
+                if missing == "files" and tool == "history":
+                    del result["commits"][0]["files"]
+                else:
+                    result.pop(missing, None)
+                return result
+
+            with self.subTest(missing=missing):
+                result = moves.finder(omit)(row)
+                self.assertEqual(result["status"], "unavailable")
+                self.assertFalse(result["candidates"])
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

@@ -61,13 +61,13 @@ def matches(old, file):
 
 def changed_paths(log, repo, pinned, head):
     """Check the entire first-parent interval before trusting even an empty list."""
-    if "error" in log or log["more"] or log.get("cut"):
+    if "error" in log or log["more"] or log.get("cut") or "commits" not in log:
         return None
     expected = head
     latest = {}
     for commit in log["commits"]:
         if (commit.get("cut") or commit["loc"] != {"repo": repo, "commit": expected}
-                or not commit.get("parents")):
+                or not commit.get("parents") or "files" not in commit):
             return None
         expected = commit["parents"][0]
         for change in commit["files"]:
@@ -117,6 +117,7 @@ def finder(call):
         for path in files:
             file = read(repo, path, head)
             if ("error" in file or file.get("cut") or file["truncated"]
+                    or ("symbol" in loc and "outline" not in file)
                     or file["loc"] != {"repo": repo, "path": path, "commit": head}):
                 return unavailable("incomplete candidate file")
             for target, code, reason in matches(old, file):
