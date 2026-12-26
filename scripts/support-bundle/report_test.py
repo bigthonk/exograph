@@ -80,7 +80,9 @@ sys.exit({code})
         }
 
     def test_allowlist_and_report_local_vault_ids(self):
-        self.fake(self.status())
+        body = self.status()
+        body["server"]["config_error"] = None
+        self.fake(body)
         first = self.run_report()
         second = self.run_report(save=False)
         self.assertEqual(first["transport"], "local-call")
@@ -134,6 +136,8 @@ else:
             ({"cut": True}, "partial"), ({"write_vaults": None}, "partial"),
             ({"write_vaults": [PRIVATE]}, "partial"),
             ({"config_error": PRIVATE}, "config"),
+            ({"chain": None}, "partial"), ({"chain": [None, AGENT]}, "partial"),
+            ({"identity_trust": [PRIVATE]}, "partial"),
             ({"identity_trust": "hosted"}, "mismatch"),
             ({"chain": ["person:" + PRIVATE, AGENT]}, "mismatch"),
         ]:
@@ -193,6 +197,10 @@ else:
     @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to the portable binary")
     def test_real_status_reach_and_failures(self):
         self.binary = Path(os.environ["EXOGRAPH"]).resolve(strict=True)
+        missing = self.run_report()
+        self.assertEqual(missing["status"], "config")
+        self.assertIsNone(missing["counts"])
+        self.assertFalse(self.root.exists())
         shutil.copytree(FIXTURE, self.root)
         config = self.root / "exograph.toml"
         config.write_text(config.read_text().replace("example", PRIVATE) + f"""
@@ -208,6 +216,8 @@ refs = ["{PRIVATE}"]
         shutil.copy(note, hidden / (PRIVATE + ".md"))
         report = self.run_report()
         self.assertEqual(report["status"], "ok")
+        self.assertIsNotNone(report["cli_version"])
+        self.assertEqual(report["cli_version"], report["server_version"])
         self.assertEqual(report["counts"]["notes"], 2)
         self.assertEqual(report["counts"]["behind"], 1)
         self.assertEqual(len(report["access"]["read"]), 3)

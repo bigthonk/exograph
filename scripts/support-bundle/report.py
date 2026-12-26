@@ -107,15 +107,18 @@ def status(args, report):
     server = body.get("server")
     if result.returncode or not isinstance(server, dict):
         return "malformed"
-    if "config_error" in server:
-        return "config"
+    config_error = server.get("config_error")
+    if config_error is not None:
+        return "config" if isinstance(config_error, str) and config_error else "partial"
 
     # A truncated list cannot establish absence. Never retry with another caller.
     if body.get("cut", False) is not False or server.get("cut", False) is not False:
         return "partial"
-    if "chain" not in server or "identity_trust" not in server:
+    chain, trust = server.get("chain"), server.get("identity_trust")
+    if (not isinstance(chain, list) or not all(isinstance(v, str) and v for v in chain)
+            or not isinstance(trust, str) or not trust):
         return "partial"
-    if server["chain"] != [args.person, args.agent] or server["identity_trust"] != "local":
+    if chain != [args.person, args.agent] or trust != "local":
         return "mismatch"
     reach = access(server, args.person)
     if reach is None:
