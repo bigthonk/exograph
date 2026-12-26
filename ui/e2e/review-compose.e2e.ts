@@ -175,6 +175,74 @@ function expectHumanLine(
 }
 
 test.describe('Review triage', () => {
+  const expectWithinBox = (
+    outer: { x: number; y: number; width: number; height: number },
+    inner: { x: number; y: number; width: number; height: number },
+    label: string,
+  ) => {
+    expect(inner.height, `${label} has height`).toBeGreaterThan(0);
+    expect(inner.y, `${label} top`).toBeGreaterThanOrEqual(outer.y - 1);
+    expect(inner.y + inner.height, `${label} bottom`).toBeLessThanOrEqual(
+      outer.y + outer.height + 1,
+    );
+    expect(inner.x, `${label} left`).toBeGreaterThanOrEqual(outer.x - 1);
+    expect(inner.x + inner.width, `${label} right`).toBeLessThanOrEqual(outer.x + outer.width + 1);
+  };
+
+  const insideDialogAndViewport = async (page: Page, dialog: Locator, target: Locator) => {
+    const vp = page.viewportSize();
+    expect(vp).not.toBeNull();
+    const d = await dialog.boundingBox();
+    const b = await target.boundingBox();
+    expect(d, 'dialog has layout bounds').not.toBeNull();
+    expect(b, 'target has layout bounds').not.toBeNull();
+    if (!vp || !d || !b) return;
+    expectWithinBox(d, b, 'inside dialog');
+    expectWithinBox({ x: 0, y: 0, width: vp.width, height: vp.height }, b, 'inside viewport');
+    await expect(target).toBeInViewport({ ratio: 1 });
+  };
+
+  const insideContainerAndViewport = async (
+    page: Page,
+    container: Locator,
+    dialog: Locator,
+    target: Locator,
+  ) => {
+    const c = await container.boundingBox();
+    const b = await target.boundingBox();
+    expect(c, 'scroll container has layout bounds').not.toBeNull();
+    expect(b, 'target has layout bounds').not.toBeNull();
+    if (c && b) expectWithinBox(c, b, 'inside scroll container');
+    await insideDialogAndViewport(page, dialog, target);
+  };
+
+  const wheelUntilWithin = async (page: Page, container: Locator, target: Locator) => {
+    const box = await container.boundingBox();
+    expect(box, 'scroll container has layout bounds').not.toBeNull();
+    if (!box) return;
+    const step = Math.max(24, Math.min(180, Math.floor(box.height * 0.4)));
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < 40; i += 1) {
+      const vp = page.viewportSize();
+      const c = await container.boundingBox();
+      const b = await target.boundingBox();
+      if (!vp || !c || !b || b.height <= 0) return;
+      const above = b.y < Math.max(c.y - 1, 0);
+      const below = b.y + b.height > Math.min(c.y + c.height + 1, vp.height + 1);
+      if (!above && !below) return;
+      await page.mouse.wheel(0, above ? -step : step);
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    }
+  };
+
+  const waitForDialogSettled = async (dialog: Locator) => {
+    await expect
+      .poll(() =>
+        dialog.evaluate((el) => el.getAnimations().every((a) => a.playState === 'finished')),
+      )
+      .toBe(true);
+  };
+
   test('lists defects and unreviewed inferences of readable vaults, by queue, with j/k and Enter', async ({
     page,
     world,
@@ -219,75 +287,6 @@ test.describe('Review triage', () => {
     page,
     world,
   }) => {
-    const expectWithinBox = (
-      outer: { x: number; y: number; width: number; height: number },
-      inner: { x: number; y: number; width: number; height: number },
-      label: string,
-    ) => {
-      expect(inner.height, `${label} has height`).toBeGreaterThan(0);
-      expect(inner.y, `${label} top`).toBeGreaterThanOrEqual(outer.y - 1);
-      expect(inner.y + inner.height, `${label} bottom`).toBeLessThanOrEqual(
-        outer.y + outer.height + 1,
-      );
-      expect(inner.x, `${label} left`).toBeGreaterThanOrEqual(outer.x - 1);
-      expect(inner.x + inner.width, `${label} right`).toBeLessThanOrEqual(
-        outer.x + outer.width + 1,
-      );
-    };
-
-    const insideDialogAndViewport = async (dialog: Locator, target: Locator) => {
-      const vp = page.viewportSize();
-      expect(vp).not.toBeNull();
-      const d = await dialog.boundingBox();
-      const b = await target.boundingBox();
-      expect(d, 'dialog has layout bounds').not.toBeNull();
-      expect(b, 'target has layout bounds').not.toBeNull();
-      if (!vp || !d || !b) return;
-      expectWithinBox(d, b, 'inside dialog');
-      expectWithinBox({ x: 0, y: 0, width: vp.width, height: vp.height }, b, 'inside viewport');
-      await expect(target).toBeInViewport({ ratio: 1 });
-    };
-
-    const insideContainerAndViewport = async (
-      container: Locator,
-      dialog: Locator,
-      target: Locator,
-    ) => {
-      const c = await container.boundingBox();
-      const b = await target.boundingBox();
-      expect(c, 'scroll container has layout bounds').not.toBeNull();
-      expect(b, 'target has layout bounds').not.toBeNull();
-      if (c && b) expectWithinBox(c, b, 'inside scroll container');
-      await insideDialogAndViewport(dialog, target);
-    };
-
-    const wheelUntilWithin = async (container: Locator, target: Locator) => {
-      const box = await container.boundingBox();
-      expect(box, 'scroll container has layout bounds').not.toBeNull();
-      if (!box) return;
-      const step = Math.max(24, Math.min(180, Math.floor(box.height * 0.4)));
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      for (let i = 0; i < 40; i += 1) {
-        const vp = page.viewportSize();
-        const c = await container.boundingBox();
-        const b = await target.boundingBox();
-        if (!vp || !c || !b || b.height <= 0) return;
-        const above = b.y < Math.max(c.y - 1, 0);
-        const below = b.y + b.height > Math.min(c.y + c.height + 1, vp.height + 1);
-        if (!above && !below) return;
-        await page.mouse.wheel(0, above ? -step : step);
-        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-      }
-    };
-
-    const waitForDialogSettled = async (dialog: Locator) => {
-      await expect
-        .poll(() =>
-          dialog.evaluate((el) => el.getAnimations().every((a) => a.playState === 'finished')),
-        )
-        .toBe(true);
-    };
-
     const expectMarginsMatchTitle = async (dialog: Locator, targets: Locator[]) => {
       await waitForDialogSettled(dialog);
       const d = await dialog.boundingBox();
@@ -338,8 +337,8 @@ test.describe('Review triage', () => {
       text,
       dialog.getByRole('group', { name: 'Evidence' }),
     ]);
-    await insideDialogAndViewport(dialog, dialog.getByRole('button', { name: 'Append' }));
-    await insideDialogAndViewport(dialog, dialog.getByRole('button', { name: 'Cancel' }));
+    await insideDialogAndViewport(page, dialog, dialog.getByRole('button', { name: 'Append' }));
+    await insideDialogAndViewport(page, dialog, dialog.getByRole('button', { name: 'Cancel' }));
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toHaveCount(0);
 
@@ -367,8 +366,8 @@ test.describe('Review triage', () => {
 
       const append = dialog.getByRole('button', { name: 'Append' });
       const cancel = dialog.getByRole('button', { name: 'Cancel' });
-      await insideDialogAndViewport(dialog, append);
-      await insideDialogAndViewport(dialog, cancel);
+      await insideDialogAndViewport(page, dialog, append);
+      await insideDialogAndViewport(page, dialog, cancel);
       await expectMarginsMatchTitle(dialog, [dialog.getByText(/Writing as/), text]);
 
       const scroller = dialog.locator('.overflow-y-auto').first();
@@ -381,15 +380,15 @@ test.describe('Review triage', () => {
         before.clientHeight,
       );
       const where = dialog.getByRole('textbox', { name: 'Where the owner stated it' });
-      await wheelUntilWithin(scroller, where);
+      await wheelUntilWithin(page, scroller, where);
       await expect
         .poll(() => scroller.evaluate((el) => el.scrollTop), {
           message: `${c.action} body scrolled past initial scrollTop`,
         })
         .toBeGreaterThan(before.scrollTop);
-      await insideContainerAndViewport(scroller, dialog, where);
+      await insideContainerAndViewport(page, scroller, dialog, where);
       // Append stays pinned in sight even after scrolling the body.
-      await insideDialogAndViewport(dialog, append);
+      await insideDialogAndViewport(page, dialog, append);
 
       await cancel.click();
       await expect(dialog).toHaveCount(0);
@@ -415,18 +414,68 @@ test.describe('Review triage', () => {
       await waitForDialogSettled(dialog);
       const scroller = dialog.locator('.overflow-y-auto').first();
       const where = dialog.getByRole('textbox', { name: 'Where the owner stated it' });
-      await wheelUntilWithin(scroller, where);
+      await wheelUntilWithin(page, scroller, where);
       await where.fill('release planning');
       await text.focus();
       await text.press('ControlOrMeta+Enter');
       const alert = dialog.getByRole('alert');
       await expect(alert).toContainText('Your text is kept; submit again.');
       await expect(alert.locator('..')).toBeFocused();
-      await insideContainerAndViewport(scroller, dialog, alert);
+      await insideContainerAndViewport(page, scroller, dialog, alert);
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await expect(dialog).toHaveCount(0);
     } finally {
       await page.unroute('**/api/review/accept');
+    }
+
+    // At 844x390, a long draft failure error stays scrollable by keyboard alone (Tab + PageDown)
+    // without trapping focus on Cancel.
+    await page.route('**/api/review/draft', async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: {
+            code: 'internal',
+            message: Array.from(
+              { length: 24 },
+              (_, i) => `Diagnostic detail line ${String(i + 1)} about the failed review draft.`,
+            ).join(' '),
+          },
+        }),
+      });
+    });
+    try {
+      const endorseErr = card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' });
+      await endorseErr.scrollIntoViewIfNeeded();
+      await endorseErr.click();
+      const alert = dialog.getByRole('alert');
+      await expect(alert).toContainText('Diagnostic detail line 24');
+      await waitForDialogSettled(dialog);
+      const body = dialog.getByRole('region', { name: 'Review draft' });
+      await expect(body).toBeFocused();
+      const errBefore = await body.evaluate((el) => ({
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+        scrollTop: el.scrollTop,
+      }));
+      expect(errBefore.scrollHeight, 'long draft error overflows body').toBeGreaterThan(
+        errBefore.clientHeight,
+      );
+      await page.keyboard.press('PageDown');
+      await expect
+        .poll(() => body.evaluate((el) => el.scrollTop), {
+          message: 'keyboard PageDown scrolls the draft error body',
+        })
+        .toBeGreaterThan(errBefore.scrollTop);
+      await page.keyboard.press('Tab');
+      const errCancel = dialog.getByRole('button', { name: 'Cancel' });
+      await expect(errCancel).toBeFocused();
+      await insideDialogAndViewport(page, dialog, errCancel);
+      await page.keyboard.press('Enter');
+      await expect(dialog).toHaveCount(0);
+    } finally {
+      await page.unroute('**/api/review/draft');
     }
 
     // At high zoom (e.g. 1280x600 at 400% -> 320x150 CSS px), the entire dialog scrolls
@@ -446,16 +495,16 @@ test.describe('Review triage', () => {
       zoomBefore.clientHeight,
     );
     const zoomWhere = dialog.getByRole('textbox', { name: 'Where the owner stated it' });
-    await wheelUntilWithin(dialog, zoomWhere);
-    await insideDialogAndViewport(dialog, zoomWhere);
+    await wheelUntilWithin(page, dialog, zoomWhere);
+    await insideDialogAndViewport(page, dialog, zoomWhere);
     const zoomAppend = dialog.getByRole('button', { name: 'Append' });
-    await wheelUntilWithin(dialog, zoomAppend);
+    await wheelUntilWithin(page, dialog, zoomAppend);
     await expect
       .poll(() => dialog.evaluate((el) => el.scrollTop), {
         message: 'zoomed dialog scrolled past initial scrollTop',
       })
       .toBeGreaterThan(zoomBefore.scrollTop);
-    await insideDialogAndViewport(dialog, zoomAppend);
+    await insideDialogAndViewport(page, dialog, zoomAppend);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toHaveCount(0);
   });
@@ -464,29 +513,31 @@ test.describe('Review triage', () => {
     await page.setViewportSize({ width: 844, height: 390 });
 
     const reachButton = async (dialog: Locator, button: Locator) => {
-      const fits = async () => {
-        const vp = page.viewportSize();
-        const d = await dialog.boundingBox();
-        const b = await button.boundingBox();
-        if (!vp || !d || !b || b.height <= 0) return false;
-        return (
-          b.y >= d.y - 1 &&
-          b.y + b.height <= d.y + d.height + 1 &&
-          b.y >= 0 &&
-          b.y + b.height <= vp.height + 1
-        );
-      };
-      if (await fits()) return;
-      const scroller = dialog.locator('.overflow-y-auto').first();
-      const box = await scroller.boundingBox();
-      expect(box, 'overflowing dialog has a scroll container').not.toBeNull();
-      if (box) {
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        for (let i = 0; i < 12 && !(await fits()); i += 1) {
-          await page.mouse.wheel(0, 240);
+      await waitForDialogSettled(dialog);
+      const insideScroll = await button.evaluate((el) => {
+        const outer = el.closest('[role="dialog"]');
+        const scroller = el.closest('.overflow-y-auto');
+        return Boolean(scroller && scroller !== outer);
+      });
+      if (insideScroll) {
+        const scroller = dialog.locator('.overflow-y-auto').first();
+        const before = await scroller.evaluate((el) => ({
+          scrollHeight: el.scrollHeight,
+          clientHeight: el.clientHeight,
+          scrollTop: el.scrollTop,
+        }));
+        await wheelUntilWithin(page, scroller, button);
+        if (before.scrollHeight > before.clientHeight) {
+          await expect
+            .poll(() => scroller.evaluate((el) => el.scrollTop), {
+              message: 'overflowing dialog scrolled past initial scrollTop',
+            })
+            .toBeGreaterThan(before.scrollTop);
         }
+        await insideContainerAndViewport(page, scroller, dialog, button);
+        return;
       }
-      expect(await fits(), 'main button is inside the dialog and viewport').toBe(true);
+      await insideDialogAndViewport(page, dialog, button);
     };
 
     // Add a memory (QuickCapture): Save stays in sight.
@@ -498,7 +549,7 @@ test.describe('Review triage', () => {
     await addDialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(addDialog).toHaveCount(0);
 
-    // Keyboard map: Close is reachable by wheel.
+    // Keyboard map: Close is reachable by wheel inside its scroll container.
     await page.getByRole('banner').getByRole('button', { name: 'Keyboard map' }).click();
     const mapDialog = page.getByRole('dialog', { name: 'Keyboard map' });
     await expect(mapDialog).toBeVisible();

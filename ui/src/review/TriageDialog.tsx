@@ -464,7 +464,12 @@ export function TriageDialog({
         </form>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col [@media(max-height:360px)]:flex-none">
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-4 [@media(max-height:360px)]:flex-none [@media(max-height:360px)]:overflow-visible">
+          <div
+            role="region"
+            aria-label="Review draft"
+            tabIndex={0}
+            className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-4 [@media(max-height:360px)]:flex-none [@media(max-height:360px)]:overflow-visible"
+          >
             {identity}
             {loadError ? (
               <ErrorState error={loadError} />

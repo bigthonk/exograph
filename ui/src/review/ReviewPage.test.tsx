@@ -618,6 +618,35 @@ describe('the review inbox', () => {
     expect(wrapper).toHaveFocus();
   });
 
+  it('keeps the scrollable error body keyboard-focusable alongside Cancel when drafting fails', async () => {
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    api.post = (route, body, options) => {
+      if (route === 'review_draft') {
+        return Promise.reject(
+          new ApiError(500, 'internal', 'The draft failed with a long diagnostic message.'),
+        );
+      }
+      return inner(route, body, options);
+    };
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Endorse' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 0f1e2d3c4b5a' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The draft failed with a long diagnostic message.',
+    );
+    const body = within(dialog).getByRole('region', { name: 'Review draft' });
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    expect(body).toHaveAttribute('tabindex', '0');
+    expect(body).toHaveFocus();
+    await user.tab();
+    expect(cancel).toHaveFocus();
+    await user.tab();
+    expect(body).toHaveFocus();
+  });
+
   it('ends the write session when the person cancels, and sends it on the write', async () => {
     const { user, api } = renderInbox();
     await screen.findByRole('list', { name: 'Review inbox' });
