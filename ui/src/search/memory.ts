@@ -30,6 +30,8 @@ export interface Place {
   focus: 'result' | 'reader' | null;
   /** The code reader was opened from the search field, where Close leads back to. */
   fromField: boolean;
+  /** The groups of the grouped view (origins.ts) whose hits are all listed. */
+  unfolded: readonly string[];
   /** How far the view was scrolled. */
   scroll: number;
   /** Where the reader, if it had the focus, or else the selected result, if any, began. */

@@ -19,7 +19,7 @@ interface View {
   /** The results are there, with the selection of `arrival`. */
   landed: boolean;
   /** What of the view is to be kept; null while its results are not there. */
-  shown: Pick<Place, 'pages' | 'selected' | 'fromField'> | null;
+  shown: Pick<Place, 'pages' | 'selected' | 'fromField' | 'unfolded'> | null;
   /** The id of the selected result. */
   row: string;
   /** Whether the code reader is open, and its pane. */
@@ -103,11 +103,13 @@ export function usePlace(view: View): {
   }, []);
 
   // The result that has the focus is the one selected. A refresh can put another in the
-  // focused row, or move the selection with its own.
+  // focused row, or move the selection with its own. What stands under a row in the grouped
+  // view keeps the focus.
   useLayoutEffect(() => {
     const result = document.getElementById(row);
     const active = document.activeElement;
-    if (result && result !== active && result.closest('ul')?.contains(active)) {
+    const rows = row.slice(0, row.lastIndexOf('-') + 1);
+    if (result && result !== active && active?.id.startsWith(rows)) {
       result.focus({ preventScroll: true });
     }
   }, [row, shown]);

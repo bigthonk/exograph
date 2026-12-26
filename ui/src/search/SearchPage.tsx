@@ -2,6 +2,7 @@
 // focuses it. Facets live in the URL. Up, Down and Enter move and open hits.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Link,
   NavigationType,
@@ -24,6 +25,7 @@ import { useLocalDay } from '../briefing/rediscovery/day';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { CodeReader } from './CodeReader';
 import { hitsDay } from './filters';
+import { GroupNotes } from './GroupNotes';
 import { HitRow } from './HitRow';
 import {
   DEFAULT_SCOPES,
@@ -42,14 +44,18 @@ import {
 } from './grammar';
 import { isNoteLoc, isReadableHit } from './loc';
 import { findMark, markOf, memoryOf } from './memory';
-import { indexOfOpened, locKey, readOpened, withOpened } from './opened';
+import { indexOfOpened, locKey, readOpened, withOpened, type Opened } from './opened';
+import { countOrigins, readGrouped, withGrouped, type HitGroup } from './origins';
 import { useFacetedSearch } from './useFacetedSearch';
+import { useOrigins } from './useOrigins';
 import { usePlace, type Arrival } from './usePlace';
 
 const DEBOUNCE_MS = 120;
 
 /** The history state of the page's own write to the address: of what is typed and opened. */
 const OWN_WRITE = 'search: written by the page';
+
+const NONE_UNFOLDED: readonly string[] = [];
 
 export default function SearchPage() {
   const api = useApi();
@@ -61,6 +67,13 @@ export default function SearchPage() {
   const state = useMemo(() => parseSearchParams(new URLSearchParams(searched)), [searched]);
   const opened = useMemo(() => readOpened(new URLSearchParams(address)), [address]);
   const reading = opened !== null;
+  // Nor for how the hits are listed.
+  const grouped = useMemo(() => readGrouped(new URLSearchParams(address)), [address]);
+  /** The address of a search, with the hits listed as they are. */
+  const addressOf = useCallback(
+    (search: string, open: Opened | null) => withOpened(withGrouped(search, grouped), open),
+    [grouped],
+  );
   const [draft, setDraft] = useState(() => formatTypedQuery(state));
   const [cursor, setCursor] = useState(0);
   // Counts the results opened here; 0 for a reader that came with the address.
@@ -76,6 +89,8 @@ export default function SearchPage() {
   const [landed, setLanded] = useState(arrival === null);
   // Whether the reader open was opened from the field, where Close leads back to.
   const [fromField, setFromField] = useState(arrival?.place?.fromField ?? false);
+  // The groups whose hits are all listed.
+  const [unfolded, setUnfolded] = useState(arrival?.place?.unfolded ?? NONE_UNFOLDED);
   // Counts the entries come to: each reads its own results, of the same search too.
   const [visit, setVisit] = useState(0);
   // Another search was typed, and the results shown are those of the one before.
@@ -87,12 +102,20 @@ export default function SearchPage() {
   const search = useFacetedSearch(searching ? state : null, arrival?.place?.pages || null, visit);
   const hits = search.hits;
   // Which lines still hold changes at midnight, with the results open.
-  useLocalDay();
+  const localDay = useLocalDay();
+  // The links between lines are those of today: they say nothing of a past day.
+  const origins = useOrigins(hits, grouped && state.as_of === '', localDay);
+  const { groups } = origins;
   const day = hitsDay(hits, state.as_of);
   const names = useNamesAmongAll(
     useMemo(
-      () => repositoriesIn(hits, search.result, opened?.loc ?? null),
-      [hits, search.result, opened],
+      () => [
+        ...repositoriesIn(hits, search.result, opened?.loc ?? null),
+        ...(groups ?? []).flatMap(({ origin }) =>
+          (origin?.places ?? []).flatMap((place) => ('repo' in place ? place.repo : [])),
+        ),
+      ],
+      [groups, hits, search.result, opened],
     ),
     search.error !== undefined,
   );
@@ -138,19 +161,38 @@ export default function SearchPage() {
       setCursor(0);
       setOpenings(0);
       setFromField(next?.place?.fromField ?? false);
+      setUnfolded(next?.place?.unfolded ?? NONE_UNFOLDED);
       setOutdated(false);
     }
   } else if (outdated && !search.loading) {
     // Whatever was chosen in the results of the search before is not a choice among these.
     setOutdated(false);
     setCursor(0);
-  } else if (!landed && !search.loading && !(search.error && arrival?.place?.selected)) {
+    setUnfolded(NONE_UNFOLDED);
+  } else if (
+    !landed &&
+    !search.loading &&
+    // The groups fold results away: it is gone back to among those that will be listed.
+    !origins.checking &&
+    !(search.error && arrival?.place?.selected)
+  ) {
     // With no result to go back to, only a reader, a search that fails is not waited for.
     setLanded(true);
     const mark = arrival?.place?.selected;
     const at = mark ? findMark(mark, hits) : opened ? indexOfOpened(opened, hits) : 0;
     setCursor(Math.max(at, 0));
   }
+
+  // The selected result is never folded away: its group is listed whole.
+  const around = groups?.find((group) => group.hits.includes(selected));
+  if (around && around.hits[0] !== selected && !unfolded.includes(around.key)) {
+    setUnfolded([...unfolded, around.key]);
+  }
+  // The hits listed, by their index, in the order they are listed in.
+  const listed = useMemo(
+    () => groups?.flatMap((group) => shownOf(group, unfolded)) ?? hits.map((_, index) => index),
+    [groups, hits, unfolded],
+  );
 
   // Not while there is only a part of what was left: that is what is kept, until the person
   // chooses something in this one.
@@ -162,8 +204,8 @@ export default function SearchPage() {
   const partial = again || (search.error && !arrival?.place?.selected);
   const pages = Math.max(search.pages, partial ? (arrival?.place?.pages ?? 0) : 0);
   const shown = useMemo(
-    () => (there ? { pages, selected: markOf(hits, selected), fromField } : null),
-    [fromField, hits, pages, selected, there],
+    () => (there ? { pages, selected: markOf(hits, selected), fromField, unfolded } : null),
+    [fromField, hits, pages, selected, there, unfolded],
   );
   const { readerLoaded, retried, wentOn } = usePlace({
     entry: key,
@@ -190,7 +232,7 @@ export default function SearchPage() {
   useEffect(() => {
     const handle = window.setTimeout(() => {
       const next = parseTypedQuery(draft, draftBase(state));
-      const serialized = withOpened(serializeSearchParams(next).toString(), opened);
+      const serialized = addressOf(serializeSearchParams(next).toString(), opened);
       if (serialized !== address) {
         setParams(serialized, { replace: true, state: OWN_WRITE });
       }
@@ -198,7 +240,7 @@ export default function SearchPage() {
     return () => {
       window.clearTimeout(handle);
     };
-  }, [address, draft, opened, setParams, state]);
+  }, [address, addressOf, draft, opened, setParams, state]);
 
   /** The person selects a result: of a part of the results, too, if there is no more. */
   const choose = useCallback(
@@ -216,10 +258,10 @@ export default function SearchPage() {
       choose(index);
       setOpenings((n) => n + 1);
       setFromField(inField);
-      const next = withOpened(searched, { loc: hit.loc, scope: hit.scope });
+      const next = addressOf(searched, { loc: hit.loc, scope: hit.scope });
       if (next !== address) setParams(next, { replace: true, state: OWN_WRITE });
     },
-    [address, choose, searched, setParams],
+    [address, addressOf, choose, searched, setParams],
   );
 
   // Move on each opening, even of the same hit, but never steal focus when a read finishes.
@@ -262,17 +304,20 @@ export default function SearchPage() {
         : selected;
       // In the list the keys go by the result that has the focus, and take it along.
       const index = Number.isFinite(focusedIndex) ? focusedIndex : selected;
-      const move = (to: number) => {
+      const move = (by: number) => {
+        const to = listed[(listed.indexOf(index) + by + listed.length) % listed.length] ?? index;
         choose(to);
         if (inList) document.getElementById(`${listId}-${String(to)}`)?.focus();
       };
       if (event.key === 'ArrowDown') {
         event.preventDefault();
-        move((index + 1) % hits.length);
+        move(1);
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
-        move((index - 1 + hits.length) % hits.length);
+        move(-1);
       } else {
+        // The links and buttons under a result do what they say.
+        if (focused && !focused.id.startsWith(`${listId}-`)) return;
         const hit = hits[index];
         if (!hit) return;
         if (isNoteLoc(hit.loc) && (inField || focused !== null)) {
@@ -289,12 +334,35 @@ export default function SearchPage() {
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [choose, draft, hits, listId, openCode, search.loading, searched, selected, state]);
+  }, [choose, draft, hits, listId, listed, openCode, search.loading, searched, selected, state]);
 
   const write = (next: SearchState) => {
     const written = serializeSearchParams(next).toString();
     // Another search closes the reader.
-    setParams(withOpened(written, written === searched ? opened : null), { replace: true });
+    setParams(addressOf(written, written === searched ? opened : null), { replace: true });
+  };
+
+  /** Lists the hits by origin, or by rank again. Nothing is searched. */
+  const regroup = () => {
+    setParams(withOpened(withGrouped(searched, !grouped), opened), {
+      replace: true,
+      state: OWN_WRITE,
+    });
+  };
+  const toggle = (group: HitGroup) => {
+    if (!unfolded.includes(group.key)) {
+      setUnfolded([...unfolded, group.key]);
+      return;
+    }
+    setUnfolded(unfolded.filter((key) => key !== group.key));
+    if (group.hits.includes(selected)) choose(group.hits[0] ?? 0);
+  };
+  const goTo = (index: number) => {
+    // Its group is unfolded for it, before it can have the focus.
+    flushSync(() => {
+      choose(index);
+    });
+    document.getElementById(`${listId}-${String(index)}`)?.focus();
   };
 
   const vaultsSearched = search.result?.vaults ?? session.vaults.read;
@@ -371,22 +439,60 @@ export default function SearchPage() {
           {searching && !search.loading && hits.length > 0
             ? `${String(hits.length)} ${hits.length === 1 ? 'hit' : 'hits'} in ${vaultsSearched.join(', ')}`
             : null}
+          {searching && !search.loading && groups && hits.length > 0 ? (
+            <p className="text-sm text-fg-muted">{originCount(groups)}</p>
+          ) : null}
         </div>
-        {onAtlas === null ? null : 'href' in onAtlas ? (
-          <p className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
-            <Link
-              to={onAtlas.href}
-              className="inline-flex h-9 items-center gap-2 rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+        {onAtlas === null ? null : (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+            <button
+              type="button"
+              aria-pressed={grouped}
+              onClick={regroup}
+              className={`h-9 rounded-md border px-3 text-md font-medium ${
+                grouped
+                  ? 'border-accent bg-accent-soft text-accent-soft-fg'
+                  : 'border-line-control bg-surface text-fg hover:bg-surface-2'
+              }`}
             >
-              <AtlasIcon size={16} />
-              Show on Atlas
-            </Link>
-            {state.scope.length > 1 ? 'Maps the matching notes; code and history stay here.' : null}
-          </p>
-        ) : (
-          <p className="text-sm text-fg-muted">Not on Atlas: {onAtlas.why}</p>
+              Group by origin
+            </button>
+            {'href' in onAtlas ? (
+              <>
+                <Link
+                  to={onAtlas.href}
+                  className="inline-flex h-9 items-center gap-2 rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
+                >
+                  <AtlasIcon size={16} />
+                  Show on Atlas
+                </Link>
+                {state.scope.length > 1 ? (
+                  <p>Maps the matching notes; code and history stay here.</p>
+                ) : null}
+              </>
+            ) : (
+              <p>Not on Atlas: {onAtlas.why}</p>
+            )}
+          </div>
         )}
       </div>
+
+      {searching && grouped ? (
+        <p className="mt-1 text-sm text-fg-muted">
+          {state.as_of === ''
+            ? 'One origin can hold different claims, and separate origins are not proved independent.'
+            : 'Not grouped for a past day: the links between lines are those of today.'}
+        </p>
+      ) : null}
+
+      {origins.error ? (
+        <div className="mt-3">
+          <p className="mb-2 text-md text-fg-muted">
+            Some origins could not be read, so those hits are on their own.
+          </p>
+          <ServerError error={origins.error} onRetry={origins.retry} />
+        </div>
+      ) : null}
 
       {!searching ? (
         <EmptyState title="Search notes, code and history.">
@@ -408,40 +514,59 @@ export default function SearchPage() {
 
       {hits.length > 0 ? (
         <ul id={listId} aria-label="Search results" className="mt-3 flex flex-col gap-2">
-          {hits.map((hit, index) => (
-            <li
-              key={hitKey(hit, index)}
-              // The result that has the focus is the one selected. Gone to while the rest is
-              // asked for again, it is chosen over the one to go back to.
-              onFocus={() => {
-                if (search.loading) choose(index);
-                else setCursor(index);
-              }}
-            >
-              <HitRow
-                hit={hit}
-                query={state.q}
-                mode={state.mode}
-                asOf={state.as_of}
-                day={day}
-                active={index === selected}
-                id={`${listId}-${String(index)}`}
-                names={names}
-                onOpenCode={(code) => {
-                  openCode(code, index, false);
-                }}
-                onOpenNote={({ loc }) => {
-                  if (!isNoteLoc(loc)) return;
-                  choose(index);
-                  rememberNote({
-                    vault: loc.vault,
-                    note: loc.note,
-                    title: loc.note.split('/').pop()?.replace(/\.md$/i, '') ?? loc.note,
-                  });
-                }}
-              />
-            </li>
-          ))}
+          {(groups ?? [null]).flatMap((group) =>
+            (group ? shownOf(group, unfolded) : listed).map((index) => {
+              const hit = hits[index];
+              return hit ? (
+                <li
+                  key={hitKey(hit, index)}
+                  className={group && index !== group.hits[0] ? 'ms-6' : undefined}
+                  // The result that has the focus is the one selected. Gone to while the rest is
+                  // asked for again, it is chosen over the one to go back to.
+                  onFocus={() => {
+                    if (search.loading) choose(index);
+                    else setCursor(index);
+                  }}
+                >
+                  <HitRow
+                    hit={hit}
+                    query={state.q}
+                    mode={state.mode}
+                    asOf={state.as_of}
+                    day={day}
+                    active={index === selected}
+                    id={`${listId}-${String(index)}`}
+                    names={names}
+                    rank={group ? index + 1 : undefined}
+                    onOpenCode={(code) => {
+                      openCode(code, index, false);
+                    }}
+                    onOpenNote={({ loc }) => {
+                      if (!isNoteLoc(loc)) return;
+                      choose(index);
+                      rememberNote({
+                        vault: loc.vault,
+                        note: loc.note,
+                        title: loc.note.split('/').pop()?.replace(/\.md$/i, '') ?? loc.note,
+                      });
+                    }}
+                  />
+                  {group && index === group.hits[0] ? (
+                    <GroupNotes
+                      group={group}
+                      hits={hits}
+                      names={names}
+                      open={unfolded.includes(group.key)}
+                      onToggle={() => {
+                        toggle(group);
+                      }}
+                      onGoTo={goTo}
+                    />
+                  ) : null}
+                </li>
+              ) : null;
+            }),
+          )}
         </ul>
       ) : null}
 
@@ -471,12 +596,27 @@ export default function SearchPage() {
             const index = fromField ? -1 : indexOfOpened(opened, hits);
             const link = index < 0 ? null : document.getElementById(`${listId}-${String(index)}`);
             (link ?? field.current)?.focus();
-            setParams(searched, { replace: true, state: OWN_WRITE });
+            setParams(addressOf(searched, null), { replace: true, state: OWN_WRITE });
           }}
         />
       ) : null}
     </Page>
   );
+}
+
+/** The hits of a group that are listed. */
+function shownOf(group: HitGroup, unfolded: readonly string[]): readonly number[] {
+  return unfolded.includes(group.key) ? group.hits : group.hits.slice(0, 1);
+}
+
+/** What the grouped view found. The hits it knows no origin of are not left out of it. */
+function originCount(groups: readonly HitGroup[]): string {
+  const states = groups.flatMap(({ hits, origin }) => hits.map(() => origin?.state ?? null));
+  const count = (wanted: string) => states.filter((state) => state === wanted).length;
+  const some = (n: number, what: string) => (n > 0 ? `, ${String(n)} ${what}` : '');
+  if (states.includes(null) || states.includes('held')) return 'Looking up their recorded origins…';
+  const origins = countOrigins(groups);
+  return `${String(origins)} recorded ${origins === 1 ? 'origin' : 'origins'} among ${String(count('traced'))} of them${some(count('none'), 'that cite nothing')}${some(count('gap') + count('failed'), 'not fully known')}${some(count('apart'), 'of code, history or whole notes')}`;
 }
 
 function hitKey(hit: Hit, index: number): string {

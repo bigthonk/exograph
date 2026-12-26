@@ -8,6 +8,7 @@ const place = (scroll: number): Place => ({
   selected: { index: 0, place: 'p', exact: 'e', lines: 'null', nth: 0 },
   focus: null,
   fromField: false,
+  unfolded: [],
   scroll,
   from: 0,
 });
