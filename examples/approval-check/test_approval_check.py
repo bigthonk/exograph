@@ -32,7 +32,10 @@ class ApprovalCheckTests(unittest.TestCase):
     def setUp(self):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        self.enterContext(patch.dict(os.environ, HOME=home.name, XDG_CONFIG_HOME=home.name))
+        env_patch = patch.dict(os.environ, HOME=home.name, XDG_CONFIG_HOME=home.name)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+
         self.root = Path(home.name) / "root"
         self.root.mkdir()
         (self.root / "exograph.toml").write_text(
@@ -88,6 +91,7 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/release-sync-2026-06-02.md"],
         )
 
     def write_source(self, rel_path, content):
@@ -102,9 +106,9 @@ class ApprovalCheckTests(unittest.TestCase):
         try:
             server.handshake("test-writer", "1")
             if read_first:
-                for src_note in read_first:
+                for target_note in read_first:
                     ok_r, body_r, _ = server.call("read", {
-                        "vault": VAULT, "note": src_note, "max_lines": 500,
+                        "vault": VAULT, "note": target_note, "max_lines": 500,
                     })
                     self.assertTrue(ok_r, body_r)
             obs = {"category": category, "text": text, "provenance": provenance, **obs_fields}
@@ -128,7 +132,7 @@ class ApprovalCheckTests(unittest.TestCase):
 
     def run_cli(self, *, decision=None, approval=None, expected_actor="person:nora",
                 effective_date="2026-06-15", vault=VAULT, caller=None,
-                approval_checksum=None, fmt="json", extra_args=()):
+                approval_checksum=None, require_source=False, fmt="json", extra_args=()):
         dec = decision or self.decision
         app = approval or self.approval
         cmd = [
@@ -149,6 +153,8 @@ class ApprovalCheckTests(unittest.TestCase):
         ]
         if approval_checksum is not None:
             cmd.extend(["--approval-checksum", approval_checksum])
+        if require_source:
+            cmd.append("--require-source")
         proc = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(proc.stderr, "", proc.stderr)
         output = json.loads(proc.stdout) if fmt == "json" else proc.stdout
@@ -172,12 +178,15 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertFalse(res["grants_permission"])
         self.assertEqual(res["reasons"], [])
         self.assertTrue(res["decision"]["revision_matches"])
+        self.assertTrue(res["approval"]["decision_revision_bound"])
         self.assertTrue(res["approval"]["covers_decision_revision"])
         self.assertEqual(res["approval"]["authorship"]["actor"], "person:nora")
         self.assertIsNone(res["approval"]["authorship"]["acted_for"])
         self.assertFalse(res["approval"]["authorship"]["delegated"])
-        self.assertEqual(res["approval"]["evidence"]["sources"][0]["classification"], "human")
-        self.assertTrue(res["approval"]["evidence"]["sources"][0]["complete"])
+        src = res["approval"]["evidence"]["sources"][0]
+        self.assertEqual(src["classification"], "human")
+        self.assertTrue(src["file_complete"])
+        self.assertTrue(src["complete"])
 
         # Delete index and rebuild: identical result, zero vault mutations.
         shutil.rmtree(self.root / "index")
@@ -194,7 +203,7 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertIn("person:nora", text_out)
 
     def test_authentic_unsourced_and_approval_category_and_inferred_decision(self):
-        # Agent drafts an inferred decision; Nora endorses it directly via unsourced owner fiat.
+        # Agent drafts an inferred decision; Nora reads it and endorses directly via owner fiat.
         inferred_dec = self.append(
             note="decisions/cache.md",
             title="Cache",
@@ -216,6 +225,7 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/cache.md"],
         )
         code, res = self.run_cli(
             decision=inferred_dec,
@@ -230,6 +240,14 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(res["approval"]["authorship"]["actor"], "person:nora")
         self.assertIsNone(res["approval"]["authorship"]["acted_for"])
         self.assertEqual(res["approval"]["evidence"]["kind"], "unsourced")
+
+        # --require-source refuses unsourced-only approvals.
+        code_req, res_req = self.run_cli(
+            decision=inferred_dec, approval=direct_approval, require_source=True,
+        )
+        self.assertEqual(code_req, 1, res_req)
+        self.assertEqual(res_req["status"], "not_approved")
+        self.assertIn("missing_evidence", res_req["reasons"])
 
     def test_authentic_human_source_past_line_2000(self):
         lines = [
@@ -254,6 +272,7 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/long-human-sync.md"],
         )
         code, res = self.run_cli(approval=app)
         self.assertEqual(code, 0, res)
@@ -278,17 +297,17 @@ class ApprovalCheckTests(unittest.TestCase):
         lines.append("m2045 github-actions[bot]: All 214 checks passed for release v2.\n")
         self.write_source("sources/release-thread-2026-06-02.md", "".join(lines))
 
-        # Cited without @mN, just like #918 finding 1.
         app = self.append(
             note="reviews/ci-tail.md",
             title="CI tail approval",
             category="endorsed",
-            text=f"Release looks green [[Release#^{self.decision['line_id']}]]",
+            text=f"Approved release [[Release#^{self.decision['line_id']}]]",
             sources=[{"title": "Release thread 2026-06-02"}],
             date="2026-06-02",
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/release-thread-2026-06-02.md"],
         )
         code, res = self.run_cli(approval=app)
         self.assertEqual(code, 1, res)
@@ -317,20 +336,21 @@ class ApprovalCheckTests(unittest.TestCase):
             note="reviews/ci-m2050.md",
             title="CI m2050",
             category="endorsed",
-            text=f"Checks green [[Release#^{self.decision['line_id']}]]",
+            text=f"Approved checks [[Release#^{self.decision['line_id']}]]",
             sources=[{"title": "Extended log 2026-06-02", "at": "m2050"}],
             date="2026-06-02",
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/extended-log-2026-06-02.md"],
         )
         code, res = self.run_cli(approval=app)
         self.assertEqual(code, 1, res)
         self.assertEqual(res["status"], "automated_evidence")
         self.assertGreater(res["approval"]["evidence"]["sources"][0]["automated_marker_line"], 2000)
 
-    def test_multiline_yaml_github_actions_and_test_category(self):
-        # #918 finding 4: `type: GitHub` continued as `Actions` on the next line.
+    def test_multiline_yaml_quoted_yaml_and_unsupported_yaml_and_automated_categories(self):
+        # 1. Multiline YAML (#918 finding 4).
         self.write_source(
             "sources/gh-actions.md",
             "---\n"
@@ -351,13 +371,71 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/gh-actions.md"],
         )
         code, res = self.run_cli(approval=app)
         self.assertEqual(code, 1, res)
         self.assertEqual(res["status"], "automated_evidence")
         self.assertIn("automated_source_metadata", res["reasons"])
 
-        # Automated category [test] offered as approval.
+        # 2. Quoted YAML key + block scalar with comment (Codex finding 3).
+        self.write_source(
+            "sources/quoted-yaml.md",
+            '---\n'
+            'title: Quoted build\n'
+            '"type": > # ci source\n'
+            '  GitHub\n'
+            '  Actions\n'
+            '---\n'
+            '# Quoted build\n\n'
+            'm1 Nora: Job finished cleanly.\n',
+        )
+        q_app = self.append(
+            note="reviews/quoted-yaml.md",
+            title="Quoted yaml approval",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "Quoted build", "at": "m1"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/quoted-yaml.md"],
+        )
+        code_q, res_q = self.run_cli(approval=q_app)
+        self.assertEqual(code_q, 1, res_q)
+        self.assertEqual(res_q["status"], "automated_evidence")
+        self.assertIn("automated_source_metadata", res_q["reasons"])
+
+        # 3. Unsupported nested YAML mapping fails closed as unknown_source_coverage (exit 2).
+        self.write_source(
+            "sources/nested-yaml.md",
+            "---\n"
+            "title: Nested meta\n"
+            "meta:\n"
+            "  type: GitHub Actions\n"
+            "---\n"
+            "# Nested meta\n\n"
+            "m1 Nora: Approved.\n",
+        )
+        n_app = self.append(
+            note="reviews/nested-yaml.md",
+            title="Nested yaml approval",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "Nested meta", "at": "m1"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/nested-yaml.md"],
+        )
+        code_n, res_n = self.run_cli(approval=n_app)
+        self.assertEqual(code_n, 2, res_n)
+        self.assertEqual(res_n["status"], "unknown_source_coverage")
+        self.assertIn("unsupported_frontmatter", res_n["reasons"])
+
+        # 4. Automated category [test] offered as approval OR as decision (Codex finding 8).
         test_line = self.append(
             note="reviews/test-result.md",
             title="Test result",
@@ -367,16 +445,146 @@ class ApprovalCheckTests(unittest.TestCase):
             date="2026-06-02",
             effective_from="2026-06-02",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/release-sync-2026-06-02.md"],
         )
         code2, res2 = self.run_cli(approval=test_line)
         self.assertEqual(code2, 1, res2)
         self.assertEqual(res2["status"], "automated_evidence")
         self.assertIn("automated_category", res2["reasons"])
 
-    # --- Verification 2: Endorsement of another revision ---
+        endorse_test = self.append(
+            note="reviews/endorse-test.md",
+            title="Endorse test",
+            category="endorsed",
+            text=f"Approved [[Test result#^{test_line['line_id']}]]",
+            sources=[{"title": "Release sync 2026-06-02", "at": "m4"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["reviews/test-result.md", "sources/release-sync-2026-06-02.md"],
+        )
+        code3, res3 = self.run_cli(decision=test_line, approval=endorse_test)
+        self.assertEqual(code3, 1, res3)
+        self.assertEqual(res3["status"], "automated_evidence")
+        self.assertIn("automated_decision_category", res3["reasons"])
 
-    def test_endorsement_of_another_revision_and_checksum_mismatch(self):
-        # Decision rev 2 supersedes rev 1.
+        # 5. Unsourced rationale citing automated CI (Codex finding 9).
+        ci_unsourced = self.append(
+            note="reviews/ci-unsourced.md",
+            title="CI unsourced",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            unsourced="CI dashboard was green",
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md"],
+        )
+        code4, res4 = self.run_cli(approval=ci_unsourced)
+        self.assertEqual(code4, 1, res4)
+        self.assertEqual(res4["status"], "automated_evidence")
+        self.assertIn("automated_unsourced_rationale", res4["reasons"])
+
+    def test_agent_speaker_page_contents_empty_message_and_date_substring(self):
+        # 1. Explicit `agent:helper:` speaker in message (Codex finding 4).
+        self.write_source(
+            "sources/agent-speaker.md",
+            "---\ntitle: Agent speaker\ntype: chat\n---\n# Agent speaker\n\n"
+            "m1 agent:helper: All 214 checks passed.\n",
+        )
+        ag_app = self.append(
+            note="reviews/agent-speaker.md",
+            title="Agent speaker approval",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "Agent speaker", "at": "m1"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/agent-speaker.md"],
+        )
+        code_a, res_a = self.run_cli(approval=ag_app)
+        self.assertEqual(code_a, 1, res_a)
+        self.assertEqual(res_a["status"], "automated_evidence")
+
+        # 2. Page citation inspects page body for bot speaker (Codex finding 5).
+        self.write_source(
+            "sources/page-bot.md",
+            "---\ntitle: Page bot\ntype: document\n---\n# Page bot\n\n"
+            "p.41\n"
+            "m1 github-actions[bot]: All 214 checks passed.\n",
+        )
+        pg_app = self.append(
+            note="reviews/page-bot.md",
+            title="Page bot approval",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "Page bot", "at": "p.41"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/page-bot.md"],
+        )
+        code_p, res_p = self.run_cli(approval=pg_app)
+        self.assertEqual(code_p, 1, res_p)
+        self.assertEqual(res_p["status"], "automated_evidence")
+
+        # 3. Empty cited message fails as unknown_source_coverage (Codex finding 6).
+        self.write_source(
+            "sources/empty-msg.md",
+            "---\ntitle: Empty msg\ntype: meeting\n---\n# Empty msg\n\n"
+            "m1 Omar: Meeting started.\n"
+            "m2\n",
+        )
+        em_app = self.append(
+            note="reviews/empty-msg.md",
+            title="Empty msg approval",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "Empty msg", "at": "m2"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/empty-msg.md"],
+        )
+        code_e, res_e = self.run_cli(approval=em_app)
+        self.assertEqual(code_e, 2, res_e)
+        self.assertEqual(res_e["status"], "unknown_source_coverage")
+        self.assertIn("empty_cited_location", res_e["reasons"])
+        self.assertFalse(res_e["approval"]["evidence"]["sources"][0]["complete"])
+
+        # 4. Date citation rejects substring match `2026-06-15009` (Codex finding 11).
+        self.write_source(
+            "sources/date-sub.md",
+            "---\ntitle: Date sub\ntype: document\n---\n# Date sub\n\n"
+            "Tracking identifier: 2026-06-15009\n",
+        )
+        dt_app = self.append(
+            note="reviews/date-sub.md",
+            title="Date sub approval",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "Date sub", "at": "2026-06-15"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/date-sub.md"],
+        )
+        code_d, res_d = self.run_cli(approval=dt_app)
+        self.assertEqual(code_d, 2, res_d)
+        self.assertEqual(res_d["status"], "unknown_source_coverage")
+        self.assertIn("cited_date_missing", res_d["reasons"])
+
+    # --- Verification 2: Endorsement of another revision & checksum binding ---
+
+    def test_endorsement_of_another_revision_and_checksum_binding(self):
+        # 1. Decision rev 2 supersedes rev 1.
         rev2 = self.append(
             note="decisions/release-v2.md",
             title="Release v2",
@@ -387,7 +595,6 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-05",
             caller=["--as", "person:nora"],
         )
-        # Nora's original endorsement covers rev 1, NOT rev 2!
         code, res = self.run_cli(decision=rev2, approval=self.approval)
         self.assertEqual(code, 1, res)
         self.assertFalse(res["approved"])
@@ -395,20 +602,46 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertIn("endorsement_covers_other_revision", res["reasons"])
         self.assertFalse(res["approval"]["covers_decision_revision"])
 
-        # Checking rev 1 on 2026-06-15 also fails because rev 1 was superseded on 2026-06-05!
+        # 2. Checking rev 1 on 2026-06-15 fails because rev 1 was superseded on 2026-06-05.
         code_sup, res_sup = self.run_cli(decision=self.decision, effective_date="2026-06-15")
         self.assertEqual(code_sup, 1, res_sup)
         self.assertEqual(res_sup["status"], "wrong_revision")
         self.assertIn("decision_superseded", res_sup["reasons"])
 
-        # Decision note modified (checksum mismatch).
-        with (self.vault / "decisions/release-v2.md").open("a", encoding="utf-8") as f:
-            f.write("\nExtra note text\n")
-        code_cs, res_cs = self.run_cli(decision=rev2, approval=self.approval)
-        self.assertEqual(code_cs, 1, res_cs)
-        self.assertEqual(res_cs["status"], "wrong_revision")
-        self.assertIn("decision_revision_mismatch", res_cs["reasons"])
-        self.assertFalse(res_cs["decision"]["revision_matches"])
+        # 3. Post-endorsement edit to decision note WITHOUT changing decision line,
+        #    and caller passes the NEW revision B checksum (Codex finding 1!).
+        dec_path = self.vault / "decisions/release.md"
+        dec_path.write_text(
+            dec_path.read_text(encoding="utf-8") + "\nAdditional unreviewed caveat\n",
+            encoding="utf-8",
+        )
+        rev_b = dict(self.decision, checksum=sha256_bytes(dec_path.read_bytes()))
+        # Check on 2026-06-04 (before rev2 takes effect on 2026-06-05) to isolate finding 1.
+        code_b, res_b = self.run_cli(decision=rev_b, approval=self.approval,
+                                     effective_date="2026-06-04")
+        self.assertEqual(code_b, 1, res_b)
+        self.assertFalse(res_b["approved"])
+        self.assertEqual(res_b["status"], "wrong_revision")
+        self.assertIn("decision_changed_since_approval", res_b["reasons"])
+        self.assertFalse(res_b["approval"]["decision_revision_bound"])
+
+        # 4. Approval written without reading the decision note at all -> unverified (exit 2).
+        unbound = self.append(
+            note="reviews/unbound.md",
+            title="Unbound",
+            category="endorsed",
+            text=f"Approved [[Release v2#^{rev2['line_id']}]]",
+            sources=[{"title": "Release sync 2026-06-02", "at": "m4"}],
+            date="2026-06-05",
+            effective_from="2026-06-05",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["sources/release-sync-2026-06-02.md"],
+        )
+        code_u, res_u = self.run_cli(decision=rev2, approval=unbound)
+        self.assertEqual(code_u, 2, res_u)
+        self.assertEqual(res_u["status"], "unknown_source_coverage")
+        self.assertIn("decision_revision_unverified", res_u["reasons"])
 
     # --- Verification 3: Agent for a person ("who acted for whom") ---
 
@@ -423,6 +656,7 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "agent:helper", "--for", "person:nora"],
+            read_first=["decisions/release.md", "sources/release-sync-2026-06-02.md"],
         )
         code, res = self.run_cli(approval=agent_app, expected_actor="person:nora")
         self.assertEqual(code, 1, res)
@@ -448,13 +682,13 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:omar"],
+            read_first=["decisions/release.md", "sources/release-sync-2026-06-02.md"],
         )
         code, res = self.run_cli(approval=omar_app, expected_actor="person:nora")
         self.assertEqual(code, 1, res)
         self.assertEqual(res["status"], "not_approved")
         self.assertIn("actor_mismatch", res["reasons"])
 
-        # Hand-written note with implicit author (no author record id in stamp).
         raw_line = (
             f"- [endorsed] @effective[2026-06-02,2026-07-01) Approved "
             f"[[Release#^{self.decision['line_id']}]] #stated (by:nora 2026-06-02) "
@@ -472,8 +706,7 @@ class ApprovalCheckTests(unittest.TestCase):
             "checksum": sha256_bytes(implicit_path.read_bytes()),
         }
         code_imp, res_imp = self.run_cli(approval=implicit_app)
-        self.assertEqual(code_imp, 1, res_imp)
-        self.assertEqual(res_imp["status"], "not_approved")
+        self.assertEqual(code_imp, 2, res_imp)
         self.assertIn("implicit_author", res_imp["reasons"])
 
     # --- Verification 4: Inferred endorsement (#977 finding 2) ---
@@ -483,13 +716,14 @@ class ApprovalCheckTests(unittest.TestCase):
             note="reviews/inferred.md",
             title="Inferred endorsement",
             category="endorsed",
-            text=f"Sounds approved [[Release#^{self.decision['line_id']}]]",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
             provenance="inferred",
             sources=[{"title": "Release sync 2026-06-02", "at": "m4"}],
             date="2026-06-02",
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/release-sync-2026-06-02.md"],
         )
         code, res = self.run_cli(approval=inferred_app)
         self.assertEqual(code, 1, res)
@@ -501,20 +735,20 @@ class ApprovalCheckTests(unittest.TestCase):
             note="reviews/hunch.md",
             title="Hunch endorsement",
             category="endorsed",
-            text=f"Probably approved [[Release#^{self.decision['line_id']}]]",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
             provenance="hunch",
             sources=[{"title": "Release sync 2026-06-02", "at": "m4"}],
             date="2026-06-02",
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/release-sync-2026-06-02.md"],
         )
         code_h, res_h = self.run_cli(approval=hunch_app)
         self.assertEqual(code_h, 1, res_h)
         self.assertEqual(res_h["status"], "inferred_approval")
         self.assertIn("hunch_approval", res_h["reasons"])
 
-        # Hand-edited line with both #inferred and #stated.
         app_path = self.vault / self.approval["note"]
         edited = app_path.read_text(encoding="utf-8").replace("#stated", "#inferred #stated")
         app_path.write_text(edited, encoding="utf-8")
@@ -529,10 +763,9 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(res_d["status"], "inferred_approval")
         self.assertIn("duplicate_provenance_token", res_d["reasons"])
 
-    # --- Expired, upcoming, superseded, and rejected endorsements ---
+    # --- Expired, upcoming, superseded, rejected, and non-affirmative endorsements ---
 
     def test_expired_upcoming_superseded_and_rejected_endorsement(self):
-        # Valid [2026-06-02, 2026-07-01): 2026-06-30 passes, 2026-07-01 expires, 2026-06-01 upcoming.
         code_ok, res_ok = self.run_cli(effective_date="2026-06-30")
         self.assertEqual(code_ok, 0, res_ok)
 
@@ -546,21 +779,39 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(res_early["status"], "not_approved")
         self.assertIn("approval_not_yet_effective", res_early["reasons"])
 
-        # Explicit rejection statement.
+        # Mid-sentence rejection (`I reject this release`) (Codex finding 2!).
         rej = self.append(
             note="reviews/reject.md",
             title="Reject",
             category="approval",
-            text=f"Reject release v2 [[Release#^{self.decision['line_id']}]]",
+            text=f"I reject this release [[Release#^{self.decision['line_id']}]]",
             unsourced="review 2026-06-02",
             date="2026-06-02",
             effective_from="2026-06-02",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md"],
         )
         code_rej, res_rej = self.run_cli(approval=rej)
         self.assertEqual(code_rej, 1, res_rej)
         self.assertEqual(res_rej["status"], "rejected")
         self.assertIn("rejection_statement", res_rej["reasons"])
+
+        # Neutral non-affirmative statement on [approval] is refused (Codex finding 2).
+        neutral = self.append(
+            note="reviews/neutral.md",
+            title="Neutral",
+            category="approval",
+            text=f"Noted for discussion [[Release#^{self.decision['line_id']}]]",
+            unsourced="review 2026-06-02",
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md"],
+        )
+        code_neu, res_neu = self.run_cli(approval=neutral)
+        self.assertEqual(code_neu, 1, res_neu)
+        self.assertEqual(res_neu["status"], "not_approved")
+        self.assertIn("missing_affirmative_statement", res_neu["reasons"])
 
         # Superseding the approval revokes it from 2026-06-10 onward.
         self.append(
@@ -578,9 +829,9 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(res_rev["status"], "expired_endorsement")
         self.assertIn("approval_superseded", res_rev["reasons"])
 
-    # --- Missing pointer & unresolved pointer ---
+    # --- Missing pointer, unresolved pointer, and borrowed pointer target ---
 
-    def test_missing_and_unresolved_pointer(self):
+    def test_missing_unresolved_and_borrowed_pointer(self):
         no_ptr = self.append(
             note="reviews/no-pointer.md",
             title="No pointer",
@@ -591,6 +842,7 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/release-sync-2026-06-02.md"],
         )
         code, res = self.run_cli(approval=no_ptr)
         self.assertEqual(code, 1, res)
@@ -607,11 +859,33 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/release-sync-2026-06-02.md"],
         )
         code2, res2 = self.run_cli(approval=bad_ptr)
         self.assertEqual(code2, 1, res2)
         self.assertEqual(res2["status"], "missing_pointer")
         self.assertIn("unresolved_pointer", res2["reasons"])
+
+        # Unresolved pointer cannot borrow another pointer's same line_id (Codex finding 7!).
+        borrowed = self.append(
+            note="reviews/borrowed.md",
+            title="Borrowed",
+            category="approval",
+            text=(f"Approved [[Release#^{self.decision['line_id']}]] "
+                  f"[[Missing#^{self.decision['line_id']}]]"),
+            unsourced="review 2026-06-02",
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md"],
+        )
+        code_b, res_b = self.run_cli(approval=borrowed)
+        self.assertEqual(code_b, 1, res_b)
+        self.assertFalse(res_b["approved"])
+        self.assertEqual(res_b["status"], "missing_pointer")
+        self.assertIn("unresolved_pointer", res_b["reasons"])
+        self.assertFalse(res_b["approval"]["covers_decision_revision"])
 
         # Self-reference (decision line offered as its own approval).
         code3, res3 = self.run_cli(approval=self.decision)
@@ -619,10 +893,10 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(res3["status"], "missing_pointer")
         self.assertIn("self_reference", res3["reasons"])
 
-    # --- Truncation & unknown source coverage ---
+    # --- Truncation, unknown source coverage, and incomplete vault index ---
 
     def test_truncation_and_unknown_source_coverage(self):
-        # 1. Source exceeds max_read_pages -> refused as unknown_source_coverage (exit 2).
+        # 1. Source exceeds max_read_pages -> unknown_source_coverage (exit 2).
         lines = ["---\ntitle: Huge sync\ntype: meeting\n---\n# Huge sync\n\n"]
         for i in range(1, 2100):
             lines.append(f"m{i} Nora: Line {i}.\n")
@@ -637,6 +911,7 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/huge-sync.md"],
         )
         with ac.connect(BINARY, self.root, ["person:omar", "agent:reader"]) as client:
             res, code = ac.check_approval(
@@ -657,7 +932,7 @@ class ApprovalCheckTests(unittest.TestCase):
             self.assertEqual(res["status"], "unknown_source_coverage")
             self.assertIn("source_truncated", res["reasons"])
 
-        # 2. Cut flag inside source response -> refused as unknown_source_coverage (exit 2).
+        # 2. Cut flag inside source response -> unknown_source_coverage (exit 2).
         with ac.connect(BINARY, self.root, ["person:omar", "agent:reader"]) as client:
             real_call = client.call
 
@@ -685,7 +960,7 @@ class ApprovalCheckTests(unittest.TestCase):
             self.assertEqual(res_cut["status"], "unknown_source_coverage")
             self.assertIn("source_truncated", res_cut["reasons"])
 
-        # 3. Missing cited message number @m999 -> unknown_source_coverage (exit 2).
+        # 3. Missing cited message number @m999 -> per-source complete=False (Codex finding 12).
         missing_msg = self.append(
             note="reviews/missing-msg.md",
             title="Missing msg",
@@ -696,11 +971,15 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/release-sync-2026-06-02.md"],
         )
         code_m, res_m = self.run_cli(approval=missing_msg)
         self.assertEqual(code_m, 2, res_m)
         self.assertEqual(res_m["status"], "unknown_source_coverage")
         self.assertIn("cited_message_missing", res_m["reasons"])
+        src_m = res_m["approval"]["evidence"]["sources"][0]
+        self.assertTrue(src_m["file_complete"])
+        self.assertFalse(src_m["complete"])
 
         # 4. Source deleted after approval -> unresolved_source (exit 2).
         (self.vault / "sources/release-sync-2026-06-02.md").unlink()
@@ -709,35 +988,33 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(res_u["status"], "unknown_source_coverage")
         self.assertIn("unresolved_source", res_u["reasons"])
 
+    def test_incomplete_vault_index_refuses_affirmative(self):
+        # A symlink in the vault is skipped by Exograph (`status.vault.skipped.unreadable == 1`)
+        # (Codex finding 10).
+        os.symlink("decisions/release.md", self.vault / "reviews/skipped-link.md")
+        code, res = self.run_cli()
+        self.assertEqual(code, 2, res)
+        self.assertFalse(res["approved"])
+        self.assertEqual(res["status"], "unknown_source_coverage")
+        self.assertIn("incomplete_vault_index", res["reasons"])
+
     def test_cited_source_changed_since_write(self):
-        # Writer reads the source in the writing session so served evidence records its checksum.
-        app = self.append(
-            note="reviews/served-check.md",
-            title="Served check",
-            category="endorsed",
-            text=f"Approved [[Release#^{self.decision['line_id']}]]",
-            sources=[{"title": "Release sync 2026-06-02", "at": "m4"}],
-            date="2026-06-02",
-            effective_from="2026-06-02",
-            effective_to="2026-07-01",
-            caller=["--as", "person:nora"],
-            read_first=["sources/release-sync-2026-06-02.md"],
-        )
-        self.assertEqual(self.run_cli(approval=app)[0], 0)
-        # Mutate the source afterwards: served checksum now disagrees with current source.
+        self.assertEqual(self.run_cli()[0], 0)
         src_path = self.vault / "sources/release-sync-2026-06-02.md"
         src_path.write_text(src_path.read_text(encoding="utf-8") + "m5 Omar: Added later.\n",
                             encoding="utf-8")
-        code, res = self.run_cli(approval=app)
+        code, res = self.run_cli()
         self.assertEqual(code, 2, res)
         self.assertFalse(res["approved"])
         self.assertEqual(res["status"], "unknown_source_coverage")
         self.assertIn("cited_source_changed_since_write", res["reasons"])
+        self.assertFalse(res["approval"]["evidence"]["sources"][0]["complete"])
 
     # --- Access boundaries & missing data vs negative result ---
 
     def test_access_boundaries_hidden_matches_absent(self):
-        # person:ada is not in team/ops.
+        # Even with a skipped file in team/ops, person:ada sees no difference vs absent vault.
+        os.symlink("decisions/release.md", self.vault / "reviews/skipped-link.md")
         code_hidden, res_hidden = self.run_cli(vault="team/ops", caller=["--as", "person:ada"])
         code_absent, res_absent = self.run_cli(vault="team/absent", caller=["--as", "person:ada"])
         self.assertEqual(code_hidden, 2, res_hidden)
@@ -746,12 +1023,10 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(res_hidden["reasons"], ["vault_unavailable"])
         self.assertNotIn("decision", res_hidden)
         self.assertNotIn("approval", res_hidden)
-        # Compare ignoring the caller's own `--vault` argument echoed in scope.
         res_hidden_norm = {**res_hidden, "scope": {**res_hidden["scope"], "vault": "X"}}
         res_absent_norm = {**res_absent, "scope": {**res_absent["scope"], "vault": "X"}}
         self.assertEqual(res_hidden_norm, res_absent_norm)
 
-        # Revoking omar's team/ops access yields the exact same missing_data result.
         cfg = self.root / "exograph.toml"
         cfg.write_text(cfg.read_text(encoding="utf-8").replace('[people.omar]\nteams = ["ops"]',
                                                                '[people.omar]'),
@@ -762,27 +1037,25 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(res_revoked["reasons"], ["vault_unavailable"])
 
     def test_missing_data_distinct_from_negative_and_invalid_input(self):
-        # Missing note in readable vault -> missing_data (exit 2).
         missing_dec = dict(self.decision, note="decisions/nonexistent.md")
         code_m, res_m = self.run_cli(decision=missing_dec)
         self.assertEqual(code_m, 2, res_m)
         self.assertEqual(res_m["status"], "missing_data")
         self.assertIn("decision_note_missing", res_m["reasons"])
 
-        # Missing line_id in matching revision -> missing_data (exit 2).
         missing_line = dict(self.approval, line_id="ffffffffffff")
         code_l, res_l = self.run_cli(approval=missing_line)
         self.assertEqual(code_l, 2, res_l)
         self.assertEqual(res_l["status"], "missing_data")
         self.assertIn("approval_line_missing", res_l["reasons"])
 
-        # Invalid expected actor (agent instead of person) -> invalid_input (exit 2).
         code_bad, res_bad = self.run_cli(expected_actor="agent:helper")
         self.assertEqual(code_bad, 2, res_bad)
         self.assertEqual(res_bad["status"], "invalid_input")
 
-        # Invalid note path (sources/ as decision note, path traversal) -> invalid_input (exit 2).
-        code_src, res_src = self.run_cli(decision=dict(self.decision, note="sources/release-sync-2026-06-02.md"))
+        code_src, res_src = self.run_cli(
+            decision=dict(self.decision, note="sources/release-sync-2026-06-02.md"),
+        )
         self.assertEqual(code_src, 2, res_src)
         self.assertEqual(res_src["status"], "invalid_input")
 
@@ -790,14 +1063,13 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(code_trav, 2, res_trav)
         self.assertEqual(res_trav["status"], "invalid_input")
 
-    # --- Read-only guard & snapshot mutation detection ---
+    # --- Read-only guard, snapshot mutation, contradictions, and multihop agents ---
 
     def test_read_only_guard_and_mid_check_mutation(self):
         with ac.connect(BINARY, self.root, ["person:omar", "agent:reader"]) as client:
             with self.assertRaises(RuntimeError):
                 client.call("note_append", {"vault": VAULT, "note": "x.md", "observations": []})
 
-            # Simulate a superseding correction landing in another note mid-check.
             real_call = client.call
             injected = {"done": False}
 
@@ -864,6 +1136,7 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "agent:sub", "--for", "person:nora", "--for", "agent:helper"],
+            read_first=["decisions/release.md", "sources/release-sync-2026-06-02.md"],
         )
         code_h, res_h = self.run_cli(approval=hop_app)
         self.assertEqual(code_h, 1, res_h)
@@ -890,6 +1163,7 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/trailer-check.md"],
         )
         code_t, res_t = self.run_cli(approval=trailer_app)
         self.assertEqual(code_t, 1, res_t)
@@ -913,6 +1187,7 @@ class ApprovalCheckTests(unittest.TestCase):
             effective_from="2026-06-02",
             effective_to="2026-07-01",
             caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/human-names.md"],
         )
         code_n, res_n = self.run_cli(approval=names_app)
         self.assertEqual(code_n, 0, res_n)
@@ -924,7 +1199,19 @@ class ApprovalCheckTests(unittest.TestCase):
         obs_line = next(ln for ln in dec_text.splitlines() if ln.startswith("- [decision]"))
         dec_path.write_text(dec_text + obs_line + "\n", encoding="utf-8")
         dup_dec = dict(self.decision, checksum=sha256_bytes(dec_path.read_bytes()))
-        code_dup, res_dup = self.run_cli(decision=dup_dec, approval=names_app)
+        dup_app = self.append(
+            note="reviews/dup-app.md",
+            title="Dup app",
+            category="endorsed",
+            text=f"Approved [[Release#^{dup_dec['line_id']}]]",
+            sources=[{"title": "Human names", "at": "m2"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/human-names.md"],
+        )
+        code_dup, res_dup = self.run_cli(decision=dup_dec, approval=dup_app)
         self.assertEqual(code_dup, 2, res_dup)
         self.assertEqual(res_dup["status"], "unknown_source_coverage")
         self.assertIn("ambiguous_decision_line_id", res_dup["reasons"])

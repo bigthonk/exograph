@@ -45,26 +45,39 @@ OBS_TOKENS = (
     r"src:\[\[[^\]]*\]\](?: @m\d+| @\d{4}(?:-\d\d){0,2}| p\.\d+)?",
 )
 CLOSING_DATE_RE = re.compile(r"\(\d{4}(?:-\d\d){0,2}\)\s*$")
+STAMP_TOKEN_RE = re.compile(r"\(by:[a-z0-9][A-Za-z0-9-]*(?:@[0-9a-f]{8})?\s+\d{4}(?:-\d{2}){0,2}\)")
+EFFECTIVE_TOKEN_RE = re.compile(r"@effective(?::\S+|\[[^)\s]*\))")
+UNSOURCED_TOKEN_RE = re.compile(r"\(unsourced - owner fiat, [^)]*\)")
 
+DECISION_CATEGORIES = frozenset({"decision", "rule", "requirement", "policy", "supersedes"})
 APPROVAL_CATEGORIES = frozenset({"endorsed", "approval"})
 AUTOMATED_CATEGORIES = frozenset({
     "test", "result", "check", "checks", "ci", "build", "evidence",
     "run", "metric", "metrics", "lint", "telemetry",
 })
-REJECTION_PREFIX_RE = re.compile(
-    r"^(?:reject(?:ed)?|deny|denied|revoke[sd]?|withdrawn\s*:|veto(?:ed)?|"
-    r"do\s+not\s+approve|not\s+approved|disapprove[sd]?|decline[sd]?|refuse[sd]?)\b",
-    re.IGNORECASE,
-)
-REJECTION_INLINE_RE = re.compile(
-    r"\b(?:not\s+approved|do\s+not\s+approve|withdrawn\s*:)\b",
-    re.IGNORECASE,
-)
-STAMP_TOKEN_RE = re.compile(r"\(by:[a-z0-9][A-Za-z0-9-]*(?:@[0-9a-f]{8})?\s+\d{4}(?:-\d{2}){0,2}\)")
-EFFECTIVE_TOKEN_RE = re.compile(r"@effective(?::\S+|\[[^)\s]*\))")
-UNSOURCED_TOKEN_RE = re.compile(r"\(unsourced - owner fiat, [^)]*\)")
 
-# Automated/CI metadata indicators in YAML frontmatter or titles.
+# Explicit rejection, conditional, and affirmative semantics for approval statements.
+REJECTION_RE = re.compile(
+    r"\b(?:reject(?:s|ed|ing)?|deny|denies|denied|denying|revoke[sd]?|revoking|"
+    r"withdrawn|withdraws?|veto(?:es|ed|ing)?|disapprove[sd]?|declin(?:e[sd]?|ing)|"
+    r"refus(?:e[sd]?|ing)|unapproved|object(?:s|ed|ing)?|"
+    r"(?:not|never|no|do\s+not|don't|cannot|can't|will\s+not|won't)\s+"
+    r"(?:approve[sd]?|approving|endorse[sd]?|endorsing|"
+    r"sign(?:s|ed|ing)?[\s-]+off|ratif(?:y|ies|ied)|confirm(?:s|ed|ing)?|authorize[sd]?))\b",
+    re.IGNORECASE,
+)
+CONDITIONAL_RE = re.compile(
+    r"\b(?:pending|awaiting|waiting\s+for|conditional|unless|except\s+if|"
+    r"subject\s+to|only\s+if|provided\s+that|hold\s+until)\b",
+    re.IGNORECASE,
+)
+AFFIRMATIVE_RE = re.compile(
+    r"\b(?:approve[sd]?|approving|endorse[sd]?|endorsing|"
+    r"sign(?:s|ed|ing)?[\s-]+off|ratif(?:y|ies|ied)|confirm(?:s|ed)?|authorize[sd]?)\b",
+    re.IGNORECASE,
+)
+
+# Automated/CI metadata indicators in YAML frontmatter, titles, or unsourced rationales.
 AUTOMATED_TYPES = frozenset({
     "ci", "ci log", "ci-log", "ci run", "ci-run", "ci check", "ci-check",
     "github actions", "github-actions", "gitlab ci", "gitlab-ci",
@@ -81,21 +94,30 @@ AUTOMATED_FM_PRESENCE_KEYS = frozenset({
     "check_run", "check_suite", "ci_provider", "runner", "generator",
 })
 AUTOMATED_TITLE_RE = re.compile(
-    r"\b(?:github[\s-]+actions|gitlab[\s-]+ci|ci[\s-]+(?:log|run|check|report|status)|"
-    r"build[\s-]+log|test[\s-]+(?:log|run)|rehearsal[\s-]+log|workflow[\s-]+run|"
+    r"\b(?:github[\s-]+actions|gitlab[\s-]+ci|ci[\s-]+(?:log|run|check|report|status|dashboard)|"
+    r"build[\s-]+log|test[\s-]+(?:log|run|suite|results?)|rehearsal[\s-]+log|workflow[\s-]+run|"
     r"check[\s-]+(?:run|suite)|pipeline[\s-]+(?:log|run)|automated[\s-]+(?:check|test|report))\b",
     re.IGNORECASE,
 )
+AUTOMATED_UNSOURCED_RE = re.compile(
+    r"\b(?:ci|github[\s-]+actions|gitlab[\s-]+ci|jenkins|circleci|buildkite|travis|"
+    r"bot|automated|automation|pipeline|workflow|test[\s-]+(?:suite|run|results?)|"
+    r"checks?\s+passed|build\s+(?:green|passed))\b",
+    re.IGNORECASE,
+)
 
-# Automated speakers on `m<N> <speaker>: <text>` lines.
+# Message, page, and speaker parsing.
 MESSAGE_LINE_RE = re.compile(r"^m([0-9]+)(?:\s+(.*))?$")
-MESSAGE_SPEAKER_RE = re.compile(r"^([^:\n]{1,80}):\s*(.*)$")
+PAGE_LINE_RE = re.compile(r"^p\.([0-9]+)(?=\s|$|[:.,;])(.*)$")
+MESSAGE_SPEAKER_RE = re.compile(
+    r"^((?:agent|person|bot|ci|system):[A-Za-z0-9._-]+|[^:\n]{1,80}):\s*(.*)$"
+)
 AUTOMATED_SPEAKER_TOKENS = frozenset({
-    "ci", "bot", "cibot", "ci-bot", "github-actions", "github actions",
+    "agent", "ci", "bot", "cibot", "ci-bot", "github-actions", "github actions",
     "gitlab-ci", "gitlab ci", "buildkite", "circleci", "jenkins", "travis",
     "workflow", "pipeline", "runner", "test-runner", "linter", "scanner",
     "automation", "automated", "auto-check", "check-bot", "merge-bot",
-    "release-bot", "dependabot", "renovate", "actions",
+    "release-bot", "dependabot", "renovate", "actions", "system",
 })
 BOT_SUFFIX_RE = re.compile(r"\[bot\]$|[-_]bot$", re.IGNORECASE)
 
@@ -119,6 +141,13 @@ UNATTRIBUTED_TEST_OUTPUT_RE = re.compile(
     r"exit\s+code\s+\d+|(?:tests?|checks?|build|pipeline)\s+(?:passed|succeeded|green))\b",
     re.IGNORECASE,
 )
+
+# Supported YAML frontmatter grammar (fail closed on unsupported constructs).
+FM_KEY_RE = re.compile(
+    r"""^(?:"([^"\n]+)"|'([^'\n]+)'|([A-Za-z0-9_-]+))\s*:(.*)$"""
+)
+FM_BLOCK_HEADER_RE = re.compile(r"^[>|](?:[+-][1-9]?|[1-9][+-]?)?(?:\s+#.*)?$")
+FM_UNSUPPORTED_VALUE_RE = re.compile(r"^(?:[&*!{]|<<\s*:)")
 
 
 class InputError(Exception):
@@ -273,6 +302,7 @@ def connect(binary, root, chain):
 
 
 def check_status(client, expected_chain, vault):
+    """Verify caller identity and vault reach before disclosing any vault state."""
     ok, body = client.call("status", {})
     if not ok or was_cut(body):
         raise MissingData("session_unavailable")
@@ -285,6 +315,20 @@ def check_status(client, expected_chain, vault):
     if not isinstance(vaults, list) or vault not in vaults:
         raise MissingData("vault_unavailable")
     return body
+
+
+def vault_index_incomplete(status_body):
+    """Check whether Exograph reports skipped files across the caller's readable vaults."""
+    vault_info = status_body.get("vault")
+    if not isinstance(vault_info, dict):
+        return True
+    skipped = vault_info.get("skipped")
+    if not isinstance(skipped, dict):
+        return True
+    oversize = skipped.get("oversize", 0)
+    unreadable = skipped.get("unreadable", 0)
+    return (type(oversize) is not int or type(unreadable) is not int
+            or oversize > 0 or unreadable > 0)
 
 
 def count_lines(text):
@@ -500,19 +544,51 @@ def statement_body(raw_line):
     return " ".join(text.split())
 
 
+def unquote_yaml_scalar(value):
+    """Unquote a single- or double-quoted scalar, or strip an inline comment."""
+    stripped = value.strip()
+    if not stripped:
+        return "", True
+    if stripped[0] in ("'", '"'):
+        quote = stripped[0]
+        out = []
+        i = 1
+        while i < len(stripped):
+            ch = stripped[i]
+            if quote == '"' and ch == "\\" and i + 1 < len(stripped):
+                out.append(stripped[i + 1])
+                i += 2
+                continue
+            if quote == "'" and ch == "'" and i + 1 < len(stripped) and stripped[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            if ch == quote:
+                trailing = stripped[i + 1:].strip()
+                if trailing and not trailing.startswith("#"):
+                    return "", False
+                return "".join(out), True
+            out.append(ch)
+            i += 1
+        return "", False
+    if FM_UNSUPPORTED_VALUE_RE.match(stripped):
+        return "", False
+    return re.sub(r"\s+#.*$", "", stripped).strip(), True
+
+
 def parse_frontmatter(text):
-    """Parse YAML frontmatter, unfolding multiline plain/quoted/block scalars."""
+    """Parse YAML frontmatter strictly; return unsupported=True on unknown syntax."""
     normalized = text.replace("\r\n", "\n")
     lines = normalized.split("\n")
     if not lines or lines[0].strip() != "---":
-        return {}, lines, 1
+        return {}, lines, 1, False
     end_idx = None
     for idx in range(1, len(lines)):
         if lines[idx].strip() in ("---", "..."):
             end_idx = idx
             break
     if end_idx is None:
-        return {}, lines, 1
+        return {}, lines, 1, True
 
     fm_lines = lines[1:end_idx]
     data = {}
@@ -522,37 +598,48 @@ def parse_frontmatter(text):
         if not line.strip() or line.lstrip().startswith("#"):
             i += 1
             continue
-        match = re.match(r"^([A-Za-z0-9_-]+)\s*:(.*)$", line)
+        if line.startswith((" ", "\t")):
+            return data, lines[end_idx + 1:], end_idx + 2, True
+        match = FM_KEY_RE.match(line)
         if not match:
-            i += 1
-            continue
-        key = match.group(1).strip().lower()
-        rest = match.group(2).strip()
+            return data, lines[end_idx + 1:], end_idx + 2, True
+        raw_key = match.group(1) or match.group(2) or match.group(3)
+        key = raw_key.strip().lower()
+        rest = match.group(4).strip()
         i += 1
 
-        if rest in (">", ">-", ">+", "|", "|-", "|+"):
+        if FM_BLOCK_HEADER_RE.fullmatch(rest):
             block_parts = []
             while i < len(fm_lines) and (fm_lines[i].startswith((" ", "\t")) or not fm_lines[i].strip()):
                 block_parts.append(fm_lines[i].strip())
                 i += 1
             joiner = "\n" if rest.startswith("|") else " "
-            value = joiner.join(p for p in block_parts if p).strip()
-            data[key] = value
+            data[key] = joiner.join(p for p in block_parts if p).strip()
             continue
 
         if rest == "":
-            # Could be a YAML list or an indented scalar on following lines.
             items = []
             scalar_parts = []
             while i < len(fm_lines):
                 nxt = fm_lines[i]
-                if not nxt.strip():
+                if not nxt.strip() or nxt.lstrip().startswith("#"):
                     i += 1
                     continue
-                if re.match(r"^\s*-\s+(.*)$", nxt):
-                    items.append(re.match(r"^\s*-\s+(.*)$", nxt).group(1).strip().strip("\"'"))
+                list_match = re.match(r"^\s*-\s+(.*)$", nxt)
+                if list_match:
+                    if scalar_parts:
+                        return data, lines[end_idx + 1:], end_idx + 2, True
+                    item_raw = list_match.group(1).strip()
+                    if FM_KEY_RE.match(item_raw):
+                        return data, lines[end_idx + 1:], end_idx + 2, True
+                    val, ok = unquote_yaml_scalar(item_raw)
+                    if not ok:
+                        return data, lines[end_idx + 1:], end_idx + 2, True
+                    items.append(val)
                     i += 1
                 elif nxt.startswith((" ", "\t")):
+                    if items or FM_KEY_RE.match(nxt.strip()):
+                        return data, lines[end_idx + 1:], end_idx + 2, True
                     scalar_parts.append(nxt.strip())
                     i += 1
                 else:
@@ -560,12 +647,15 @@ def parse_frontmatter(text):
             if items:
                 data[key] = items
             elif scalar_parts:
-                data[key] = " ".join(scalar_parts)
+                val, ok = unquote_yaml_scalar(" ".join(scalar_parts))
+                if not ok:
+                    return data, lines[end_idx + 1:], end_idx + 2, True
+                data[key] = val
             else:
                 data[key] = ""
             continue
 
-        # Single-line or multiline plain/quoted scalar (e.g. `type: GitHub\n  Actions`).
+        # Single-line or multiline plain/quoted scalar or flow list.
         parts = [rest]
         while i < len(fm_lines):
             nxt = fm_lines[i]
@@ -575,22 +665,32 @@ def parse_frontmatter(text):
             else:
                 break
         joined = " ".join(parts).strip()
-        if joined.startswith("[") and joined.endswith("]"):
-            inner = joined[1:-1].strip()
-            data[key] = [x.strip().strip("\"'") for x in inner.split(",") if x.strip()] if inner else []
-        else:
-            quoted = re.match(r"""^(['"])(.*)\1(?:\s+#.*)?$""", joined)
-            if quoted:
-                joined = quoted.group(2)
+        if joined.startswith("["):
+            bracket = re.match(r"^\[(.*)\](?:\s+#.*)?$", joined)
+            if not bracket:
+                return data, lines[end_idx + 1:], end_idx + 2, True
+            inner = bracket.group(1).strip()
+            if not inner:
+                data[key] = []
             else:
-                joined = re.sub(r"\s+#.*$", "", joined).strip()
-            data[key] = joined
+                items = []
+                for elem in inner.split(","):
+                    val, ok = unquote_yaml_scalar(elem)
+                    if not ok:
+                        return data, lines[end_idx + 1:], end_idx + 2, True
+                    items.append(val)
+                data[key] = items
+        else:
+            val, ok = unquote_yaml_scalar(joined)
+            if not ok:
+                return data, lines[end_idx + 1:], end_idx + 2, True
+            data[key] = val
 
-    return data, lines[end_idx + 1:], end_idx + 2
+    return data, lines[end_idx + 1:], end_idx + 2, False
 
 
 def note_title(text, path):
-    fm, body_lines, _ = parse_frontmatter(text)
+    fm, body_lines, _, _ = parse_frontmatter(text)
     title = fm.get("title")
     if isinstance(title, str) and title.strip():
         return title.strip()
@@ -598,6 +698,16 @@ def note_title(text, path):
         if line.startswith("# "):
             return line[2:].strip()
     return Path(path).stem
+
+
+def note_matches_target(path, title, target):
+    """Match Exograph's name resolution: exact path, exact title, or case-folded title."""
+    trimmed = target.strip()
+    if path in (target, trimmed):
+        return True
+    if title in (target, trimmed):
+        return True
+    return title.casefold() == trimmed.casefold()
 
 
 def normalize_spaces(value):
@@ -608,7 +718,7 @@ def is_automated_speaker(speaker):
     norm = normalize_spaces(speaker)
     if not norm:
         return True
-    if norm.startswith("agent:"):
+    if norm.startswith(("agent:", "bot:", "ci:", "system:")):
         return True
     if BOT_SUFFIX_RE.search(norm):
         return True
@@ -677,7 +787,7 @@ def parse_messages(body_lines, start_line_no):
             rest = (match.group(2) or "").strip()
             current = {"id": num, "start_line": lineno, "lines": [line], "rest": rest}
         elif current is not None:
-            if line.startswith("#") or line.strip() == "---":
+            if line.startswith("#") or line.strip() == "---" or PAGE_LINE_RE.match(line):
                 messages.append(current)
                 current = None
             elif line.strip():
@@ -685,6 +795,43 @@ def parse_messages(body_lines, start_line_no):
     if current is not None:
         messages.append(current)
     return messages
+
+
+def parse_pages(body_lines, start_line_no):
+    """Extract `p.<N> ...` page sections with line ranges from the full source body."""
+    pages = []
+    current = None
+    for offset, line in enumerate(body_lines):
+        lineno = start_line_no + offset
+        match = PAGE_LINE_RE.match(line)
+        if match:
+            if current is not None:
+                pages.append(current)
+            page_id = "p." + match.group(1)
+            rest = match.group(2).lstrip(" \t:.,;-")
+            current = {
+                "id": page_id,
+                "start_line": lineno,
+                "first_rest": rest,
+                "lines": [(lineno, line)],
+            }
+        elif current is not None:
+            current["lines"].append((lineno, line))
+    if current is not None:
+        pages.append(current)
+    return pages
+
+
+def message_has_content(msg):
+    """Require substantive content beyond `m<N>` and an optional `<speaker>:` prefix."""
+    rest = msg["rest"].strip()
+    extra_lines = [ln.strip() for ln in msg["lines"][1:] if ln.strip()]
+    if not rest:
+        return bool(extra_lines)
+    speaker_match = MESSAGE_SPEAKER_RE.match(rest)
+    if speaker_match:
+        return bool(speaker_match.group(2).strip()) or bool(extra_lines)
+    return True
 
 
 def message_is_automated(msg):
@@ -695,19 +842,43 @@ def message_is_automated(msg):
     speaker_match = MESSAGE_SPEAKER_RE.match(rest)
     if speaker_match:
         speaker, _ = speaker_match.groups()
-        if is_automated_speaker(speaker):
-            return True
-        return False
-    # No `<speaker>:` prefix: check for bare test/CI result output.
+        return is_automated_speaker(speaker)
     full_block = " ".join(msg["lines"])
-    if UNATTRIBUTED_TEST_OUTPUT_RE.search(full_block):
-        return True
-    return False
+    return bool(UNATTRIBUTED_TEST_OUTPUT_RE.search(full_block))
+
+
+def section_automated_line(lines_with_no):
+    """Inspect a slice of `(lineno, text)` lines for automated speakers or test output."""
+    body_only = [text for _, text in lines_with_no]
+    start_no = lines_with_no[0][0] if lines_with_no else 1
+    for lineno, line in lines_with_no:
+        if DOC_AUTOMATED_MARKER_RE.search(line):
+            return lineno
+    messages = parse_messages(body_only, start_no)
+    for msg in messages:
+        if message_is_automated(msg):
+            return msg["start_line"]
+    for lineno, line in lines_with_no:
+        if MESSAGE_LINE_RE.match(line):
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        speaker_match = MESSAGE_SPEAKER_RE.match(stripped)
+        if speaker_match:
+            if is_automated_speaker(speaker_match.group(1)):
+                return lineno
+        elif UNATTRIBUTED_TEST_OUTPUT_RE.search(stripped):
+            return lineno
+    return None
 
 
 def analyze_source(doc, at):
     """Inspect a completely read source document for automated markers and `at` coverage."""
-    fm, body_lines, body_start = parse_frontmatter(doc["text"])
+    fm, body_lines, body_start, fm_unsupported = parse_frontmatter(doc["text"])
+    if fm_unsupported:
+        return "unknown", ["unsupported_frontmatter"], None
+
     non_empty_body = [line for line in body_lines if line.strip() and not line.startswith("#")]
     if not non_empty_body:
         return "unknown", ["empty_source"], None
@@ -725,21 +896,14 @@ def analyze_source(doc, at):
     messages = parse_messages(body_lines, body_start)
 
     if at is None:
-        # Whole-source citation: any automated message anywhere in the file (including > line 2000)
-        # makes the uncited whole-source evidence automated.
-        for msg in messages:
-            if message_is_automated(msg):
-                if marker_line is None:
-                    marker_line = msg["start_line"]
-                reasons.append("automated_source_marker")
-                break
-        if not messages:
-            for offset, line in enumerate(body_lines):
-                if UNATTRIBUTED_TEST_OUTPUT_RE.search(line):
-                    if marker_line is None:
-                        marker_line = body_start + offset
-                    reasons.append("automated_source_marker")
-                    break
+        # Whole-source citation: inspect every message and line across the full file.
+        found_line = section_automated_line(
+            [(body_start + idx, ln) for idx, ln in enumerate(body_lines)]
+        )
+        if found_line is not None:
+            if marker_line is None:
+                marker_line = found_line
+            reasons.append("automated_source_marker")
     elif at.startswith("m"):
         matched = [m for m in messages if m["id"] == at]
         if not matched:
@@ -748,43 +912,77 @@ def analyze_source(doc, at):
             reasons.append("ambiguous_message_number")
         else:
             msg = matched[0]
-            if message_is_automated(msg):
+            if not message_has_content(msg):
+                reasons.append("empty_cited_location")
+            elif message_is_automated(msg):
                 if marker_line is None:
                     marker_line = msg["start_line"]
                 reasons.append("automated_source_marker")
     elif at.startswith("p."):
-        page_re = re.compile(r"(?:^|\s)" + re.escape(at) + r"(?=\s|$|[:.,;])")
-        found_lines = [
-            (body_start + idx, line) for idx, line in enumerate(body_lines)
-            if page_re.search(line)
-        ]
-        if not found_lines:
+        pages = [p for p in parse_pages(body_lines, body_start) if p["id"] == at]
+        if not pages:
             reasons.append("cited_page_missing")
+        elif len(pages) > 1:
+            reasons.append("ambiguous_page_number")
         else:
-            for lineno, line in found_lines:
-                if DOC_AUTOMATED_MARKER_RE.search(line) or UNATTRIBUTED_TEST_OUTPUT_RE.search(line):
+            page = pages[0]
+            substantive = bool(page["first_rest"].strip()) or any(
+                ln.strip() and not ln.startswith("#") for _, ln in page["lines"][1:]
+            )
+            if not substantive:
+                reasons.append("empty_cited_location")
+            else:
+                found_line = section_automated_line(page["lines"])
+                if found_line is not None:
                     if marker_line is None:
-                        marker_line = lineno
+                        marker_line = found_line
                     reasons.append("automated_source_marker")
-                    break
     else:
-        # Date reference `@YYYY-MM-DD`: check that the date appears in the source or frontmatter.
-        if at not in doc["text"]:
+        # Date reference `@YYYY-MM-DD`: require a delimited date token, never a substring.
+        date_re = re.compile(r"(?<![0-9])" + re.escape(at) + r"(?![0-9-])")
+        in_fm = any(
+            isinstance(v, str) and date_re.search(v)
+            for k, v in fm.items()
+            if k in ("date", "created", "updated", "title")
+        )
+        matched_indices = [
+            idx for idx, line in enumerate(body_lines) if date_re.search(line)
+        ]
+        if not matched_indices and not in_fm:
             reasons.append("cited_date_missing")
         else:
-            for msg in messages:
-                if message_is_automated(msg):
-                    if marker_line is None:
-                        marker_line = msg["start_line"]
-                    reasons.append("automated_source_marker")
-                    break
-            if not messages:
-                for offset, line in enumerate(body_lines):
-                    if UNATTRIBUTED_TEST_OUTPUT_RE.search(line):
+            if matched_indices:
+                # Inspect lines from matched date lines through the section body.
+                section_lines = []
+                for start_i in matched_indices:
+                    section_lines.append((body_start + start_i, body_lines[start_i]))
+                    for j in range(start_i + 1, len(body_lines)):
+                        nxt = body_lines[j]
+                        if nxt.startswith("#") or date_re.search(nxt):
+                            break
+                        section_lines.append((body_start + j, nxt))
+                # Require substantive content beyond a bare date token.
+                has_content = any(
+                    date_re.sub("", ln).strip(" \t#:.,;-()[]")
+                    for _, ln in section_lines
+                )
+                if not has_content:
+                    reasons.append("empty_cited_location")
+                else:
+                    found_line = section_automated_line(section_lines)
+                    if found_line is not None:
                         if marker_line is None:
-                            marker_line = body_start + offset
+                            marker_line = found_line
                         reasons.append("automated_source_marker")
-                        break
+            else:
+                # Date matched frontmatter: inspect the whole source body.
+                found_line = section_automated_line(
+                    [(body_start + idx, ln) for idx, ln in enumerate(body_lines)]
+                )
+                if found_line is not None:
+                    if marker_line is None:
+                        marker_line = found_line
+                    reasons.append("automated_source_marker")
 
     reasons = sorted(set(reasons))
     if any(r in ("automated_source_metadata", "automated_source_marker") for r in reasons):
@@ -825,7 +1023,11 @@ def classify_status(reasons):
     if rset & hard_coverage:
         return "unknown_source_coverage", 2
 
-    if rset & {"automated_category", "automated_source_metadata", "automated_source_marker"}:
+    if rset & {
+        "automated_category", "automated_decision_category",
+        "automated_source_metadata", "automated_source_marker",
+        "automated_unsourced_rationale",
+    }:
         return "automated_evidence", 1
     if rset & {"inferred_approval", "hunch_approval", "duplicate_provenance_token"}:
         return "inferred_approval", 1
@@ -835,8 +1037,9 @@ def classify_status(reasons):
         return "missing_pointer", 1
     if rset & {
         "decision_revision_mismatch", "decision_line_changed_or_missing",
-        "endorsement_covers_other_revision", "decision_superseded",
-        "decision_withdrawn", "decision_expired", "approval_revision_mismatch",
+        "decision_changed_since_approval", "endorsement_covers_other_revision",
+        "decision_superseded", "decision_withdrawn", "decision_expired",
+        "approval_revision_mismatch",
     }:
         return "wrong_revision", 1
     if "delegated_actor" in rset:
@@ -844,11 +1047,13 @@ def classify_status(reasons):
     if rset & {"expired_endorsement", "approval_withdrawn", "approval_superseded"}:
         return "expired_endorsement", 1
     if rset & {
+        "incomplete_vault_index", "decision_revision_unverified",
+        "cited_source_version_unverified", "unsupported_frontmatter",
         "unresolved_source", "non_source_citation", "source_unavailable",
         "cited_source_changed_since_write", "cited_message_missing",
-        "ambiguous_message_number", "cited_page_missing", "cited_date_missing",
-        "empty_source", "anchor_drift", "ambiguous_decision_line_id",
-        "ambiguous_approval_line_id",
+        "ambiguous_message_number", "cited_page_missing", "ambiguous_page_number",
+        "cited_date_missing", "empty_cited_location", "empty_source",
+        "anchor_drift", "ambiguous_decision_line_id", "ambiguous_approval_line_id",
     }:
         return "unknown_source_coverage", 2
     return "not_approved", 1
@@ -931,9 +1136,23 @@ def inspect_incoming_reviews(client, vault, doc, obs, effective_day, note_cache,
     return superseding, contradicting, active_superseded, active_contradicted
 
 
+def resolve_note_title_cached(client, vault, path, expected_checksum, note_cache, *, max_pages):
+    """Read a note's title while enforcing checksum stability."""
+    if path not in note_cache:
+        note_cache[path] = read_note_complete(
+            client, vault, path, detailed=True, max_pages=max_pages,
+            missing_reason="note_missing",
+        )
+    doc = note_cache[path]
+    if expected_checksum is not None and doc["checksum"] != expected_checksum:
+        raise CoverageError("snapshot_changed")
+    return note_title(doc["text"], path)
+
+
 def check_approval(client, *, vault, decision_note, decision_line_id, decision_checksum,
                    approval_note, approval_line_id, expected_actor, effective_date,
-                   caller_chain, approval_checksum=None, max_read_pages=MAX_READ_PAGES):
+                   caller_chain, approval_checksum=None, require_source=False,
+                   max_read_pages=MAX_READ_PAGES):
     """Run all authority, revision, validity, and complete-source checks."""
     effective_day = parse_exact_day(effective_date, "effective_date")
     scope = {
@@ -944,10 +1163,12 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
     }
 
     # 1. Verify caller session and vault reach first (Krimto's rule: hidden == absent).
-    check_status(client, caller_chain, vault)
+    status_body = check_status(client, caller_chain, vault)
 
     note_cache = {}
     reasons = []
+    if vault_index_incomplete(status_body):
+        reasons.append("incomplete_vault_index")
 
     # 2. Read decision note completely.
     try:
@@ -1036,7 +1257,12 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
             "authorship": authorship_info(dec_obs["author"]),
             "superseded_by": list(dec_obs.get("superseded_by") or []),
         })
-        # Check decision validity and incoming supersession.
+        dec_cat = dec_obs.get("category", "")
+        if dec_cat in AUTOMATED_CATEGORIES:
+            reasons.append("automated_decision_category")
+        elif dec_cat not in DECISION_CATEGORIES:
+            reasons.append("non_decision_category")
+
         reasons.extend(check_validity(dec_obs.get("valid"), effective_day, prefix="decision"))
         try:
             dec_sup, dec_con, dec_active_sup, _ = inspect_incoming_reviews(
@@ -1069,6 +1295,7 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
             "valid": app_obs.get("valid"),
             "authorship": app_auth,
             "covers_decision_revision": False,
+            "decision_revision_bound": False,
             "pointers": [],
             "evidence": {"kind": "none", "complete": False, "unsourced": None, "sources": []},
             "superseded_by": list(app_obs.get("superseded_by") or []),
@@ -1106,7 +1333,7 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
         elif prov != "stated":
             reasons.append("missing_provenance")
 
-        # Category and explicit rejection checks.
+        # Category, explicit rejection, conditional, and affirmative statement checks.
         category = app_obs.get("category", "")
         if category in AUTOMATED_CATEGORIES:
             reasons.append("automated_category")
@@ -1116,8 +1343,12 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
             reasons.append("wrong_category")
 
         body_text = statement_body(app_raw)
-        if REJECTION_PREFIX_RE.search(body_text) or REJECTION_INLINE_RE.search(body_text):
+        if REJECTION_RE.search(body_text):
             reasons.append("rejection_statement")
+        elif CONDITIONAL_RE.search(body_text):
+            reasons.append("conditional_approval")
+        elif category in APPROVAL_CATEGORIES and not AFFIRMATIVE_RE.search(body_text):
+            reasons.append("missing_affirmative_statement")
 
         # Approval validity & incoming supersession/contradiction.
         reasons.extend(check_validity(app_obs.get("valid"), effective_day, prefix="approval"))
@@ -1162,7 +1393,24 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
                 reasons.append("snapshot_changed")
                 break
 
-        # Pointer & exact decision revision coverage.
+        # Build map of note checksums served to the approval writer's session.
+        served_checksums = {}
+        for edge in out_evidence:
+            to_loc = edge.get("to")
+            if isinstance(to_loc, dict) and to_loc.get("vault") == vault and "note" in to_loc:
+                served_checksums.setdefault(to_loc["note"], set()).add(to_loc.get("checksum"))
+
+        # Bind the approval to the exact decision note checksum via served evidence.
+        if links_ok:
+            dec_served = served_checksums.get(decision_note, set())
+            if decision_checksum in dec_served:
+                approval_report["decision_revision_bound"] = True
+            elif dec_served:
+                reasons.append("decision_changed_since_approval")
+            else:
+                reasons.append("decision_revision_unverified")
+
+        # Pointer & exact decision revision coverage (matching target name, not just line_id).
         raw_pointers = POINTER_RE.findall(app_raw)
         obs_pointers = app_obs.get("pointers") or []
         pointer_edges = [
@@ -1171,7 +1419,6 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
             and isinstance(e.get("to"), dict)
             and "line_id" in e["to"]
         ]
-        # For [endorsed], require `endorses` edges; for [approval], allow `mentions` edges.
         expected_edge_name = "endorses" if category == "endorsed" else "mentions"
         matching_edges = [e for e in pointer_edges if e.get("name") == expected_edge_name]
 
@@ -1179,91 +1426,117 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
             reasons.append("missing_pointer")
         elif links_ok:
             edges_by_line_id = {}
+            target_titles = {}
+            title_load_ok = True
             for e in matching_edges:
                 to_loc = e["to"]
+                if to_loc.get("vault") != vault:
+                    continue
                 edges_by_line_id.setdefault(to_loc["line_id"], []).append(to_loc)
+                note_path = to_loc["note"]
+                if note_path not in target_titles:
+                    try:
+                        target_titles[note_path] = resolve_note_title_cached(
+                            client, vault, note_path, to_loc.get("checksum"),
+                            note_cache, max_pages=max_read_pages,
+                        )
+                    except (CoverageError, MissingData) as err:
+                        title_load_ok = False
+                        reasons.append("snapshot_changed"
+                                       if getattr(err, "reason", None) == "snapshot_changed"
+                                       else "note_truncated")
+                        break
 
-            pointer_entries = []
-            all_resolved = True
-            covers_exact = False
-            any_resolved_other = False
+            if title_load_ok:
+                def match_pointer_target(target_text, line_id_hex):
+                    cands = [
+                        c for c in edges_by_line_id.get(line_id_hex, [])
+                        if note_matches_target(c["note"], target_titles[c["note"]], target_text)
+                    ]
+                    return cands
 
-            if category == "endorsed":
-                if not obs_pointers:
+                pointer_entries = []
+                all_resolved = True
+                covers_exact = False
+                any_resolved_other = False
+
+                if category == "endorsed":
+                    if not obs_pointers:
+                        reasons.append("missing_pointer")
+                        all_resolved = False
+                    for ptr in obs_pointers:
+                        resolved_flag = bool(ptr.get("resolved")) and ptr.get("type") == "endorses"
+                        candidates = match_pointer_target(ptr["target"], ptr["line_id"]) if resolved_flag else []
+                        entry = {
+                            "target": ptr["target"],
+                            "line_id": ptr["line_id"],
+                            "resolved": bool(candidates),
+                        }
+                        if not candidates:
+                            all_resolved = False
+                        else:
+                            exact = [
+                                c for c in candidates
+                                if c.get("vault") == vault
+                                and c.get("note") == decision_note
+                                and c.get("line_id") == decision_line_id
+                                and c.get("checksum") == decision_checksum
+                            ]
+                            if exact:
+                                covers_exact = True
+                                entry["resolved_note"] = exact[0]["note"]
+                                entry["resolved_checksum"] = exact[0]["checksum"]
+                            else:
+                                any_resolved_other = True
+                                entry["resolved_note"] = candidates[0].get("note")
+                                entry["resolved_checksum"] = candidates[0].get("checksum")
+                        pointer_entries.append(entry)
+                    # Ensure every raw pointer on the line was parsed and resolved.
+                    obs_pairs = {(p["target"], p["line_id"]) for p in obs_pointers}
+                    for raw_target, raw_id in raw_pointers:
+                        if (raw_target, raw_id) not in obs_pairs:
+                            all_resolved = False
+                            pointer_entries.append({
+                                "target": raw_target, "line_id": raw_id, "resolved": False,
+                            })
+                else:
+                    for raw_target, raw_id in raw_pointers:
+                        candidates = match_pointer_target(raw_target, raw_id)
+                        entry = {
+                            "target": raw_target,
+                            "line_id": raw_id,
+                            "resolved": bool(candidates),
+                        }
+                        if not candidates:
+                            all_resolved = False
+                        else:
+                            exact = [
+                                c for c in candidates
+                                if c.get("vault") == vault
+                                and c.get("note") == decision_note
+                                and c.get("line_id") == decision_line_id
+                                and c.get("checksum") == decision_checksum
+                            ]
+                            if exact:
+                                covers_exact = True
+                                entry["resolved_note"] = exact[0]["note"]
+                                entry["resolved_checksum"] = exact[0]["checksum"]
+                            else:
+                                any_resolved_other = True
+                                entry["resolved_note"] = candidates[0].get("note")
+                                entry["resolved_checksum"] = candidates[0].get("checksum")
+                        pointer_entries.append(entry)
+
+                approval_report["pointers"] = pointer_entries
+                approval_report["covers_decision_revision"] = (
+                    covers_exact and all_resolved and approval_report["decision_revision_bound"]
+                )
+                if not all_resolved:
+                    reasons.append("unresolved_pointer")
+                if not covers_exact and any_resolved_other:
+                    reasons.append("endorsement_covers_other_revision")
+                elif not covers_exact and all_resolved:
                     reasons.append("missing_pointer")
-                    all_resolved = False
-                for ptr in obs_pointers:
-                    resolved = bool(ptr.get("resolved")) and ptr.get("type") == "endorses"
-                    candidates = edges_by_line_id.get(ptr["line_id"], [])
-                    entry = {
-                        "target": ptr["target"],
-                        "line_id": ptr["line_id"],
-                        "resolved": resolved and bool(candidates),
-                    }
-                    if not entry["resolved"]:
-                        all_resolved = False
-                    else:
-                        # Check whether this pointer resolves to the exact decision revision.
-                        exact = [
-                            c for c in candidates
-                            if c.get("vault") == vault
-                            and c.get("note") == decision_note
-                            and c.get("line_id") == decision_line_id
-                            and c.get("checksum") == decision_checksum
-                        ]
-                        if exact:
-                            covers_exact = True
-                            entry["resolved_note"] = exact[0]["note"]
-                            entry["resolved_checksum"] = exact[0]["checksum"]
-                        else:
-                            any_resolved_other = True
-                            entry["resolved_note"] = candidates[0].get("note")
-                            entry["resolved_checksum"] = candidates[0].get("checksum")
-                    pointer_entries.append(entry)
-                # Ensure no raw pointer was silently ignored.
-                obs_ids = {p["line_id"] for p in obs_pointers}
-                for raw_target, raw_id in raw_pointers:
-                    if raw_id not in obs_ids:
-                        all_resolved = False
-                        pointer_entries.append({
-                            "target": raw_target, "line_id": raw_id, "resolved": False,
-                        })
-            else:
-                for raw_target, raw_id in raw_pointers:
-                    candidates = edges_by_line_id.get(raw_id, [])
-                    entry = {
-                        "target": raw_target,
-                        "line_id": raw_id,
-                        "resolved": bool(candidates),
-                    }
-                    if not candidates:
-                        all_resolved = False
-                    else:
-                        exact = [
-                            c for c in candidates
-                            if c.get("vault") == vault
-                            and c.get("note") == decision_note
-                            and c.get("line_id") == decision_line_id
-                            and c.get("checksum") == decision_checksum
-                        ]
-                        if exact:
-                            covers_exact = True
-                            entry["resolved_note"] = exact[0]["note"]
-                            entry["resolved_checksum"] = exact[0]["checksum"]
-                        else:
-                            any_resolved_other = True
-                            entry["resolved_note"] = candidates[0].get("note")
-                            entry["resolved_checksum"] = candidates[0].get("checksum")
-                    pointer_entries.append(entry)
-
-            approval_report["pointers"] = pointer_entries
-            approval_report["covers_decision_revision"] = covers_exact and all_resolved
-            if not all_resolved:
-                reasons.append("unresolved_pointer")
-            if not covers_exact and any_resolved_other:
-                reasons.append("endorsement_covers_other_revision")
-            elif not covers_exact and all_resolved:
-                reasons.append("missing_pointer")
 
         # Anchor drift check on the approval line.
         for anchor in app_obs.get("anchors") or []:
@@ -1273,27 +1546,34 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
         # Complete evidence & source inspection.
         obs_sources = app_obs.get("sources") or []
         unsourced = app_obs.get("unsourced")
+        if unsourced is not None:
+            if not isinstance(unsourced, str) or not unsourced.strip():
+                reasons.append("missing_evidence")
+            elif (AUTOMATED_UNSOURCED_RE.search(unsourced)
+                  or AUTOMATED_TITLE_RE.search(unsourced)
+                  or DOC_AUTOMATED_MARKER_RE.search(unsourced)
+                  or UNATTRIBUTED_TEST_OUTPUT_RE.search(unsourced)):
+                reasons.append("automated_unsourced_rationale")
+
         if not obs_sources and not unsourced:
             reasons.append("missing_evidence")
         elif not obs_sources and unsourced:
+            if require_source:
+                reasons.append("missing_evidence")
+            ev_ok = (isinstance(unsourced, str) and bool(unsourced.strip())
+                     and not require_source
+                     and "automated_unsourced_rationale" not in reasons)
             approval_report["evidence"] = {
                 "kind": "unsourced",
-                "complete": True,
+                "complete": ev_ok,
                 "unsourced": unsourced,
                 "sources": [],
             }
         else:
-            # Read every `src` edge target completely and verify every declared citation.
             src_edges = [
                 e for e in out_relations
                 if e.get("name") == "src" and isinstance(e.get("to"), dict)
             ] if links_ok else []
-
-            served_checksums = {}
-            for edge in out_evidence:
-                to_loc = edge.get("to")
-                if isinstance(to_loc, dict) and to_loc.get("vault") == vault and "note" in to_loc:
-                    served_checksums.setdefault(to_loc["note"], set()).add(to_loc.get("checksum"))
 
             loaded_sources = {}
             source_titles = {}
@@ -1341,6 +1621,7 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
                         "target": target,
                         "at": at,
                         "resolved": False,
+                        "file_complete": False,
                         "complete": False,
                         "classification": "unknown",
                     })
@@ -1352,6 +1633,7 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
                         "target": target,
                         "at": at,
                         "resolved": True,
+                        "file_complete": False,
                         "complete": False,
                         "classification": "unknown",
                     })
@@ -1377,13 +1659,13 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
 
                 if len(matched_paths) != 1:
                     all_sources_complete = False
-                    # If the sole non-source edge or truncated source caused the miss, record it.
                     if not any(r in reasons for r in ("source_truncated", "non_source_citation", "snapshot_changed")):
                         reasons.append("source_unavailable")
                     source_reports.append({
                         "target": target,
                         "at": at,
                         "resolved": True,
+                        "file_complete": False,
                         "complete": False,
                         "classification": "unknown",
                     })
@@ -1399,19 +1681,27 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
                         "resolved": True,
                         "note": src_path,
                         "checksum": expected_cs,
+                        "file_complete": False,
                         "complete": False,
                         "classification": "unknown",
                     })
                     continue
 
-                # Check if write-log served evidence recorded a different version of this source.
-                if src_path in served_checksums and src_doc["checksum"] not in served_checksums[src_path]:
-                    reasons.append("cited_source_changed_since_write")
+                # Verify served evidence binds the cited source version too.
+                src_served = served_checksums.get(src_path, set())
+                version_ok = True
+                if src_doc["checksum"] not in src_served:
+                    version_ok = False
                     all_sources_complete = False
+                    if src_served:
+                        reasons.append("cited_source_changed_since_write")
+                    else:
+                        reasons.append("cited_source_version_unverified")
 
                 classification, src_reasons, marker_line = analyze_source(src_doc, at)
                 reasons.extend(src_reasons)
-                if classification == "unknown":
+                cite_complete = version_ok and classification != "unknown"
+                if not cite_complete:
                     all_sources_complete = False
                 src_entry = {
                     "target": target,
@@ -1420,7 +1710,8 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
                     "note": src_path,
                     "checksum": src_doc["checksum"],
                     "lines_read": src_doc["line_count"],
-                    "complete": True,
+                    "file_complete": True,
+                    "complete": cite_complete,
                     "classification": classification,
                 }
                 if marker_line is not None:
@@ -1437,20 +1728,22 @@ def check_approval(client, *, vault, decision_note, decision_line_id, decision_c
     # 4. Snapshot consistency check before any affirmative result.
     if not reasons:
         try:
-            check_status(client, caller_chain, vault)
+            post_status = check_status(client, caller_chain, vault)
+            if vault_index_incomplete(post_status):
+                reasons.append("incomplete_vault_index")
             checked_paths = {path: doc["checksum"] for path, doc in note_cache.items()}
             for src in (approval_report.get("evidence") or {}).get("sources") or []:
                 if src.get("note") and src.get("checksum"):
                     checked_paths[src["note"]] = src["checksum"]
             for path, expected_cs in checked_paths.items():
+                if reasons:
+                    break
                 ok, body = client.call("read", {"vault": vault, "note": path, "max_lines": 1})
                 if (not ok or was_cut(body)
                         or body.get("loc", {}).get("checksum") != expected_cs):
                     reasons.append("snapshot_changed")
                     break
             if not reasons and dec_obs is not None and app_obs is not None:
-                # Re-check incoming links so a correction written in another note mid-check
-                # cannot slip past the checksum checks above.
                 for target_obs, expected_sup in (
                     (dec_obs, decision_report.get("superseded_by") or []),
                     (app_obs, approval_report.get("superseded_by") or []),
@@ -1528,7 +1821,8 @@ def render_text(report):
         lines.append(
             f"Approval: {app.get('vault')}:{app.get('note')}#^{app.get('line_id')} "
             f"(category={app.get('category')}, provenance={app.get('provenance')}, "
-            f"covers_decision_revision={str(app.get('covers_decision_revision')).lower()})"
+            f"covers_decision_revision={str(app.get('covers_decision_revision')).lower()}, "
+            f"decision_revision_bound={str(app.get('decision_revision_bound')).lower()})"
         )
         auth = app.get("authorship")
         if isinstance(auth, dict):
@@ -1569,6 +1863,8 @@ def build_parser():
     parser.add_argument("--approval-checksum", help="Optional expected sha256 approval note checksum")
     parser.add_argument("--expected-actor", required=True, help="Expected human approver (person:<name>)")
     parser.add_argument("--effective-date", required=True, help="Effective date to check (YYYY-MM-DD)")
+    parser.add_argument("--require-source", action="store_true",
+                        help="Refuse unsourced owner-fiat approvals; require at least one cited source")
     parser.add_argument("--format", choices=("json", "text"), default="json",
                         help="Output format (default: json)")
     return parser
@@ -1621,6 +1917,7 @@ def run_cli(argv=None):
                 expected_actor=expected_actor,
                 effective_date=args.effective_date,
                 caller_chain=caller_chain,
+                require_source=args.require_source,
             )
     except MissingData as err:
         report = {
