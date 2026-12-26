@@ -1,0 +1,199 @@
+# Check a backup against an acknowledged receipt window
+
+A valid archive checksum proves only that the archive bytes survived intact; it
+says nothing about whether recent acknowledged decisions actually made it into
+the backup with their authorship, write IDs, line references and supporting
+evidence.
+
+Use this offline comparator alongside [the restore exercise](../../eval/restore/README.md)
+and [the single-observation restore drill](../restore-drill/README.md). Where the
+restore drill checks one pinned observation in depth, this script checks an
+entire pre-backup receipt window across vaults against a backup cutoff and
+reports coverage counts and the oldest unrecovered receipt.
+
+## Prepare a private receipt inventory
+
+During normal writes or step 1 of [the restore exercise](../../eval/restore/README.md),
+record each acknowledged `note_append` response (`vault`, `note`, `write_id`,
+`author`, `written`, and optionally `checksum` and `before_checksum`), the UTC
+timestamp `acknowledged_at` when the write was acknowledged, and any essential
+outgoing `evidence` targets captured from `links` (the same target shape used by
+`scripts/restore-drill/README.md`). Keep the inventory in a private directory
+outside both the live root and the backup (`umask 077`).
+
+Example inventory structure:
+
+```json
+{
+  "cutoff": "2026-12-20T12:00:00Z",
+  "receipts": [
+    {
+      "acknowledged_at": "2026-12-20T11:45:00Z",
+      "vault": "org",
+      "note": "timing.md",
+      "write_id": "8c41d2e09a7b.1",
+      "author": {
+        "id": "015ee0e9",
+        "kind": "ai",
+        "actor": "agent:scout",
+        "chain": ["person:alice", "agent:scout"],
+        "owners": {"agent:scout": "person:alice"},
+        "identity_trust": "local",
+        "origin": "record"
+      },
+      "written": [
+        {"line": 10, "line_id": "a1b2c3d4e5f6"}
+      ],
+      "before_checksum": null,
+      "checksum": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "evidence": [
+        {"vault": "org", "note": "sources/recipe.md", "checksum": "sha256:..."},
+        {"vault": "person/alice", "note": "trial.md", "checksum": "sha256:..."},
+        {"repo": "example.test/kitchen/timer", "path": "timer.py", "commit": "...", "lines": [1, 1]}
+      ]
+    }
+  ]
+}
+```
+
+Building one receipt entry from a saved `note_append` JSON (`append.json`) and
+an un-cut, single-page outgoing `evidence` `links` JSON (`links.json`) with `jq`:
+
+```sh
+umask 077
+jq -e --arg ack "2026-12-20T11:45:00Z" --slurpfile links links.json '
+  $links[0] as $page
+  | select($page.more == false and $page.cut != true and all($page.edges[]; .cut != true))
+  | select(.author.origin == "record" and .write_id and (.written | length > 0))
+  | .written[0] as $w
+  | {
+      acknowledged_at: $ack,
+      vault,
+      note,
+      write_id,
+      author,
+      written,
+      checksum,
+      evidence: [
+        $page.edges[]
+        | select(.kind == "evidence"
+                 and .from.line_id == $w.line_id
+                 and .from.lines == [$w.line, $w.line])
+        | .to
+      ]
+    }
+' append.json > receipt-0.json
+```
+
+Combine one or more receipts into `inventory.json` with the backup's RFC 3339
+`cutoff` timestamp (for example, the time writers stopped before step 2 of the
+restore exercise). `evidence`, `checksum` and `before_checksum` are optional:
+
+- Omit `evidence` (or use `[]`) for standalone unsourced writes with no read-set
+  evidence.
+- Supply `before_checksum: null` when a write created the note, or the note's
+  pre-write `sha256:...` when appending to an existing note, to sharpen the
+  distinction between an untouched pre-write snapshot (`absent`) and a
+  truncated or replaced new note (`rewritten`).
+- Keep per-caller inventories separate when readers have different vault reach
+  (for example, Alice's inventory includes cross-vault evidence in
+  `person/alice`; Bob's inventory includes only vaults Bob can read).
+
+## Run from the checkout
+
+On Linux, use Python 3.10+ and the trusted portable Exograph binary from the
+same revision as the original. Point `BACKUP` at either a stopped backup or an
+isolated restored root, and `INVENTORY` at your private `inventory.json`. Keep
+both the inventory and the executable outside the backup. Use real paths
+without symlinks or `..`.
+
+```sh
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+python3 -I scripts/backup-coverage/coverage.py "$BACKUP" \
+  --binary rattle/rust/target/debug/exograph \
+  --as person:alice \
+  --inventory "$INVENTORY"
+```
+
+Pass `--for <identity>` (repeatable, in chain order) when checking through a
+delegated local agent chain such as `--as agent:scout --for person:alice`.
+
+The comparator leaves both inputs untouched. It copies only `exograph.toml`,
+`vaults/` and `mirrors/` into a new private `0700` directory under `/tmp`,
+ignoring any existing `index/`, `credentials/` or `.lock` files. With a fresh
+home and isolated environment it runs `sync --no-fetch`, then one-shot `status`,
+`read` and `links` calls as the selected caller. No Git credentials, network,
+model calls or running upstream are needed.
+
+## Interpret the JSON
+
+The report keeps receipts in the exact order of your inventory (`index: 0..N-1`)
+and omits all note prose, paths, vault names, repository names, author IDs,
+write IDs, line IDs, checksums and raw tool diagnostics. Use `index` to map
+findings and `oldest_unrecovered` back to your private inventory.
+
+### Receipt statuses
+
+| Status | Meaning |
+| --- | --- |
+| `covered` | `acknowledged_at <= cutoff`, the vault is in the caller's reach, and the note, all expected `(line, line_id)` references, full recorded author, write ID and every listed evidence link and target matched. |
+| `after_cutoff` | `acknowledged_at > cutoff`. Expected to fall outside this backup's recovery window; not queried against the backup and not counted as unrecovered. |
+| `absent` | `acknowledged_at <= cutoff`, vault rebuild succeeded, and the write is completely absent (the note is `not_found`, or none of its `line_id`s appear and the file matches its pre-write state or ends before the expected line numbers). |
+| `rewritten` | `acknowledged_at <= cutoff` and the note exists with altered content where the write belongs (an expected `line_id` is gone while its line position holds different non-structural content, or `before_checksum` was `null` and a different file exists at that path). |
+| `partial` | `acknowledged_at <= cutoff` and part of the write survived without in-place content rewrite, but one or more required pieces failed: missing/implicit author record, missing write ID, missing or changed essential evidence (including dropped cross-vault read logs), relocated line number, or only a subset of a multi-line write present. |
+| `unverifiable` | Missing data or access boundaries prevented a reliable verdict (for example, a vault outside the caller's reach, a missing mirror for code evidence, an incomplete vault rebuild with skipped unreadable/oversize files, or a truncated/cut read). Never treated as `absent` or `covered`. |
+
+### Counts and `oldest_unrecovered`
+
+- `counts.total == counts.in_window + counts.after_cutoff`
+- `counts.in_window == counts.covered + counts.absent + counts.partial + counts.rewritten + counts.unverifiable`
+- `counts.unrecovered == counts.absent + counts.partial + counts.rewritten` (confirmed negative results only; `unverifiable` is tracked separately so missing data is never misreported as a confirmed loss)
+- `oldest_unrecovered` is `null` when `counts.unrecovered == 0`; otherwise it names `{"index", "acknowledged_at", "status"}` for the earliest unrecovered receipt by UTC `acknowledged_at` (tie-broken by lowest `index`).
+
+### Exit codes
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Offline rebuild succeeded (`rebuild == "retained"`), at least one in-window receipt was checked, and every in-window receipt is `covered` (`unrecovered == 0` and `unverifiable == 0`). Later `after_cutoff` writes do not fail exit `0`. |
+| `1` | Report written to stdout; review needed (incomplete rebuild, zero in-window receipts, or any `unrecovered` or `unverifiable` receipt). |
+| `2` | Could not run safely or validate inputs (bad arguments, unsafe path, malformed inventory, invalid config, refused caller identity, or tool error/timeout). No report is printed. |
+| `130` | Interrupted by `SIGINT`, `SIGTERM` or `SIGHUP` after removing the temporary copy. No report is printed. |
+
+## Limits
+
+- Run as a trusted operator on a trusted, self-contained schema-2 backup or
+  isolated restored root on Linux. Stop all writers and keep inputs stable
+  throughout. No nested mounts, bind aliases, linked worktrees or external Git
+  object stores. Staging rejects symlinks, hardlinks, special files, device
+  changes, `.git` files, `commondir` and object alternates. It cannot detect
+  concurrent replacements or same-device bind mounts.
+- Local `--as` / `--for` selects a read view and does not authenticate a user;
+  the operator already has filesystem access to all vaults. Do not expose this
+  command as a service. Only tool answers for the selected caller are used, so
+  receipts or cross-vault evidence in vaults outside that caller's reach report
+  `unverifiable` rather than leaking existence or reporting `missing`.
+- Checks acknowledged observation lines returned by `read(..., verbosity: "detailed")`
+  and outgoing `evidence` edges from `links`. Pure relation lines do not carry
+  per-line authorship, write IDs or evidence edges in `read`/`links` and should
+  be omitted from `written`.
+- An evidence note edited after the write but before the backup will report
+  `changed` (causing `partial`); compare with pre-backup note checksums as in
+  `scripts/restore-drill/README.md` to distinguish a pre-existing edit from a
+  backup defect.
+- Code and commit reads are bounded by Exograph's 2,000-line and 256 KiB tool
+  limits; a truncated or cut read becomes `unverifiable`.
+- On normal exit, errors and ordinary interrupts (`SIGINT`, `SIGTERM`, `SIGHUP`
+  unless already ignored), the private copy under `/tmp` is removed before
+  exiting. A forced kill (`SIGKILL`) or crash can leave a `backup-coverage-*`
+  directory under `/tmp`; inspect and remove any leftover copy yourself.
+
+## Test with invented data
+
+```sh
+python3 -IB scripts/backup-coverage/coverage_test.py --binary rattle/rust/target/debug/exograph -v
+```
+
+The tests use Git and the [public restore fixture](../../eval/restore/run.py) in
+isolated temporary homes with synthetic data only. They verify input
+preservation (bytes, modes, inodes, mtimes, ctimes), omission of private prose
+and identifiers, access boundaries, and all coverage classifications and counts.
