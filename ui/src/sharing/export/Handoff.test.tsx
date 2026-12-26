@@ -105,6 +105,7 @@ it('copies exactly the visible UTF-8 text and rebuilds citations and counts afte
   expect(screen.getByRole('alert')).toHaveTextContent('Observation 1 is unsupported');
   const last = preview();
   expect(last).toContain('No citation included');
+  expect(last).toContain('Evidence omitted');
   expect(last).not.toMatch(/\[1\]|code:|private|cursor|ada|canary|page 42/);
   const bytes = new TextEncoder().encode(last);
   expect(screen.getByText(new RegExp(`${bytes.length} bytes`))).toBeVisible();
@@ -122,7 +123,7 @@ it('explains an incomplete initial read without offering a copy', async () => {
   expect(screen.queryByLabelText('Exact text to copy')).toBeNull();
 });
 
-it('lists both affected observations when they lose their shared citation', async () => {
+async function openPair(second: 'shared' | 'unresolved' | 'uncited' = 'shared') {
   const { user, world } = await chooseNote();
   world.change = (graph) => {
     for (const folder of graph.vaults[0]?.folders ?? []) {
@@ -136,21 +137,86 @@ it('lists both affected observations when they lose their shared citation', asyn
   const first = world.changeText;
   world.changeText = (read) => {
     const result = first(read);
-    result.text += `\n- [next] Check the volume #stated src:[[${source}]] p.42`;
+    const target = second === 'shared' ? source : 'sources/missing.md';
+    result.text += '\n- [next] Check the volume #stated';
+    if (second !== 'uncited') result.text += ` src:[[${target}]] p.42`;
     result.lines?.push(
       obsLine({
         loc: { vault: VAULT, note: path, lines: [2, 2], checksum: 'canary' },
         category: 'next',
         valid: { from: TODAY },
-        sources: [{ target: source, resolved: true, at: 'p.42' }],
+        sources:
+          second === 'uncited' ? [] : [{ target, resolved: second === 'shared', at: 'p.42' }],
       }),
     );
     return result;
   };
   await user.click(screen.getByRole('button', { name: 'Preview handoff' }));
+  await screen.findByText(/Final handoff/);
+  return user;
+}
+
+const omit = () => screen.getByRole('button', { name: 'Omit unsupported observations' });
+
+it('lists both affected observations when they lose their shared citation', async () => {
+  const user = await openPair();
   await user.click(await screen.findByRole('checkbox', { name: /code:\/\// }));
   await user.click(screen.getByRole('checkbox', { name: /private-会議/ }));
   expect(screen.getByRole('alert')).toHaveTextContent('Observations 1, 2 are unsupported');
+  expect(preview().match(/Evidence omitted/g)).toHaveLength(2);
+  omit().focus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('heading', { name: 'Final handoff' })).toHaveFocus();
+  expect(screen.getByRole('status')).toHaveTextContent('Unsupported observations omitted');
+  expect(copy()).toBeDisabled();
+  expect(screen.queryByLabelText('Exact text to copy')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps a backup citation, restores shared support and omits only affected observations', async () => {
+  const user = await openPair();
+  const shared = screen.getByRole('checkbox', { name: /private-会議/ });
+  const second = screen.getByRole('checkbox', { name: /Check the volume/ });
+  await user.click(screen.getByRole('checkbox', { name: /Attribution/ }));
+  expect(screen.getByText('Citations kept 2 · removed 0')).toBeVisible();
+  await user.click(shared);
+  expect(screen.getByText('Citations kept 1 · removed 1')).toBeVisible();
+  expect(screen.getByText('Citations kept 0 · removed 1')).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('Observation 2 is unsupported');
+  expect(preview()).toMatch(/Check the volume .*Evidence omitted/);
+  expect(preview()).not.toMatch(/private|会議|page 42|cursor|ada|By |\[2\]/);
+  await user.click(shared);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(preview()).not.toContain('Evidence omitted');
+  await user.click(shared);
+  await user.click(omit());
+  expect(second).not.toBeChecked();
+  expect(preview()).toContain(words);
+  expect(preview()).toContain(`[1] Code · ${ANCHOR}`);
+  expect(preview()).not.toMatch(/volume|Evidence omitted|private|By /);
+  await user.click(copy());
+  expect(await navigator.clipboard.readText()).toBe(preview());
+
+  await user.click(second);
+  await user.click(screen.getByRole('checkbox', { name: /Rehearse/ }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Observation 1 is unsupported');
+  await user.click(omit());
+  expect(copy()).toBeDisabled();
+});
+
+it.each([
+  ['unresolved', 'Evidence unavailable'],
+  ['uncited', 'No citation recorded'],
+] as const)('keeps an %s observation when omitting unsupported ones', async (kind, summary) => {
+  const user = await openPair(kind);
+  await user.click(screen.getByRole('checkbox', { name: /code:\/\// }));
+  await user.click(screen.getByRole('checkbox', { name: /private-会議/ }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Observation 1 is unsupported');
+  await user.click(omit());
+  expect(screen.getByRole('checkbox', { name: /Check the volume/ })).toBeChecked();
+  expect(screen.getByText(summary)).toBeVisible();
+  expect(preview()).toContain(summary);
+  expect(preview()).not.toMatch(/Evidence omitted|private|scout|missing.md|Rehearse/);
 });
 
 it('does not report a change when the server could not be reached to check the copy', async () => {
@@ -167,7 +233,11 @@ it('does not report a change when the server could not be reached to check the c
 it('keeps the filtered preview available for manual copying if the clipboard refuses', async () => {
   const { user } = await open();
   await user.click(screen.getByRole('checkbox', { name: /Attribution/ }));
+  await user.click(screen.getByRole('checkbox', { name: /private-会議/ }));
+  await user.click(screen.getByRole('checkbox', { name: /code:\/\// }));
   const before = preview();
+  expect(before).toContain('Evidence omitted');
+  expect(before).not.toMatch(/private|会議|page 42|cursor|ada|code:|By /);
   const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error());
   await user.click(copy());
   expect(write).toHaveBeenCalledWith(before);
@@ -253,6 +323,16 @@ it.each(['source removed', 'partial read', 'nested token', 'changed words'] as c
       await user.click(screen.getByRole('button', { name: 'Preview handoff' }));
       expect(preview()).toContain('Some evidence unavailable');
       expect(preview()).not.toContain(source);
+      await user.click(screen.getByRole('checkbox', { name: /code:\/\// }));
+      expect(
+        screen.getByText('Citations kept 0 · removed 1 · Some evidence unavailable'),
+      ).toBeVisible();
+      expect(preview()).toContain(
+        'Evidence omitted · No citation included · Some evidence unavailable',
+      );
+      expect(preview()).not.toMatch(/private|code:|page 42/);
+      await user.click(omit());
+      expect(copy()).toBeDisabled();
     }
   },
 );
