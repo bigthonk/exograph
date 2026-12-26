@@ -33,8 +33,7 @@ The copy is disposable. For an already indexed local root, run only
 `recall.py` with your own root, identity and optional vault-relative directory.
 Use trusted local identity flags as you would for `exograph serve`. The finder
 only calls read-only MCP tools (`search`, plus bounded `links` and frontmatter
-`read` when competing notes exist) over stdio. No model or network service is
-needed.
+`read` on candidate notes) over stdio. No model or network service is needed.
 
 - On October 10 Cobalt required photo proof. On October 16 a different session
   recorded `Alias: "image receipt" = "photo proof"` in `cobalt/language.md`.
@@ -44,9 +43,10 @@ needed.
   Amber in passing, while `amber/rules.md` holds Amber's actual policy. Visible
   project fit selects `amber/rules.md` first and places `alpha/notes.md` in
   `competing`.
-- Try `shipping crates slats` in `amber`, `dock gate locks` in `cedar`,
-  `Kestrel kiln vents` in `cedar`, and `harbor customs seal` without `--project`.
-  Current status (`#stated` decision/supersedes over `#hunch` proposal,
+- Try `shipping crates slats` and `kiln shelves firebrick` in `amber`,
+  `dock gate locks` and `Kestrel kiln vents` in `cedar`, and
+  `harbor customs seal` without `--project`. Current status (`#stated`
+  decision/supersedes over `#hunch` proposal, `status: archived` note,
   `#inferred` note, or raw `sources/`) and supporting relations (human
   endorsement and resolved `src:` citations over ungrounded defects) move the
   decision ahead of distractors while keeping competing candidates visible.
@@ -57,9 +57,9 @@ needed.
   `competing`. Narrowing to `--project cobalt` or `--project ochre` selects one.
   `BTA holiday approval` is private to Zoe and yields a clean negative result
   (`outcome: "no_match"`, `missing_data: false`) for this reader.
-- Try `Lantern shifts` in `cedar`. An active `[contradiction]` disputes the
-  decision, so the finder abstains (`first_choice.reason: "disputed"`) and
-  surfaces both lines in `competing`.
+- Try `Lantern shifts` or `overnight` in `cedar`. An active `[contradiction]`
+  disputes the decision, so the finder abstains (`first_choice.reason: "disputed"`)
+  and returns both sides in `competing` and `candidates`.
 - Try `Dune permits` in Cobalt and `Lark blue badges` in Slate. Active
   same-project replacement chains resolve to the current destination with
   earlier lines in `replaces`. `Oriole sells` still selects the ferry rule
@@ -86,23 +86,26 @@ A worker or script invoking `recall.py` should inspect fields in this order:
      `competing: []`, `candidates: []`). This is a **negative result**.
    - `"incomplete"` (`decision: "abstain"`, `missing_data: true`,
      `incomplete: true`): the scan completed, but a broken replacement path or
-     unverified external contradiction prevented full verification. `first` is
-     `null` and independently supported hits appear in `competing`.
+     unverified external contradiction or note-level supersession prevented
+     full verification. `first` is `null` and independently supported hits
+     appear in `competing`.
 3. `candidates` holds up to five ordered candidates (`[first, *competing]` when
-   selected, or `competing` when abstained) for top-five recall consumers.
-   `current_answer` is always `null`.
+   selected, or equal to `competing` when abstained) for top-five recall
+   consumers. `current_answer` is always `null`.
 
 ## What gets ranked and when it abstains
 
 Each query starts a fresh scan of visible note lines using regex `.` with
 detailed results. The server applies access and the optional directory filter
-before the finder sees any text. It skips titles and removes observation
-stamps, provenance tags, source markers, validity dates and line pointers
-before matching. It leaves plain source text intact. A project for alias
-purposes is one vault and one exact parent directory. An alias declaration
-occupies a whole claim and works in either direction. The finder never caches
-vocabulary. It skips expired declarations and those with replacement links
-unless all the links are within budget and visibly start in the future.
+before the finder sees any text. Detailed observation hits missing `line`
+metadata are rejected as incomplete. The finder skips titles and removes
+observation stamps, provenance tags, source markers, validity dates and line
+pointers before matching. It leaves plain source text intact. A project for
+alias purposes is one vault and one exact parent directory. An alias
+declaration occupies a whole claim and works in either direction. The finder
+never caches vocabulary. It skips expired declarations and those with
+replacement links unless all the links are within budget and visibly start in
+the future.
 
 ### Matching and replacement walks
 
@@ -115,10 +118,10 @@ initials need at least three letters and another query word. An alias or
 initialism requires every other word on the same line.
 
 When a query includes a note's own project-specific or note-specific path token
-(excluding generic structural names and directories shared by all visible
-notes), the note can match the remaining non-empty query terms while recording
-those `project_terms` in its match reason. A query containing only path or
-title words never matches.
+(excluding generic structural names and shared directories other than the
+explicit `--project` directory itself), the note can match the remaining
+non-empty query terms while recording those `project_terms` in its match
+reason. A query containing only path or title words never matches.
 
 Of explicit `superseded_by` links, those whose targets visibly start in the
 future (`valid.from` or `written` after the local day) are ignored for today's
@@ -129,11 +132,13 @@ slots only when a direct match holds every token in that note and cannot lead.
 
 ### Explicit reranking and abstention
 
-When multiple non-context candidates compete (or a line pointer target is
-ambiguous across notes), the finder makes bounded read-only `links` calls
-(`relation`, `anchor`, `evidence`) and concise frontmatter `read` calls (lines
-1–20 for non-source notes) on up to six contending notes. Single-candidate and
-no-match queries make zero extra calls.
+For every non-context candidate note (up to six unique notes), the finder
+makes bounded read-only `links` calls (`relation`, `anchor`, `evidence`) and
+concise frontmatter `read` calls (paging in 20-line chunks up to 100 lines for
+non-source notes, failing closed as `Incomplete` if frontmatter is unterminated
+within that cap). No-match queries make zero extra calls. Server-resolved
+`links` edges are authoritative for endorsements, contradictions, and
+note-level `supersedes`/`replaces`/`deprecates` relations on inspected notes.
 
 Candidates are ranked deterministically on visible signals (never answer
 labels):
@@ -146,17 +151,19 @@ labels):
    ahead of uncited raw `sources/` lines; and those rank ahead of disputed
    lines, explicitly non-current notes (frontmatter `status`/`type` or
    note-level `supersedes`/`replaces` relations), raw `sources/` lines directly
-   cited by a competing candidate, tentative categories (`proposal`, `draft`,
-   `question`), `#hunch` lines, and retired/review-only lines (`rejected`,
-   `deprecated`, `contradiction`, `endorsed`).
+   cited by a competing candidate, missing observation metadata, tentative
+   categories (`proposal`, `draft`, `question`), `#hunch` lines, and
+   retired/review-only lines (`rejected`, `deprecated`, `contradiction`,
+   `endorsed`).
 3. **Visible project fit.** Specific path/title/project tokens matching query
    terms rank first, followed by query terms matched via active note-level
    relations.
-4. **Evidence grounding and match tier.** Grounded observations (resolved
-   `src:`, intact `code://` anchors with `drift: "none"`, recorded write-log
-   evidence, or owner fiat) outrank observations with missing or broken/drifted
-   evidence, followed by match strength tier (direct, replacement chain, alias,
-   initials, split replacement).
+4. **Evidence grounding and match tier.** Grounded observations with no broken
+   evidence (resolved `src:`, intact `code://` anchors with `drift: "none"`,
+   recorded write-log evidence, or owner fiat) outrank observations with
+   missing, unresolved, or drifted (`changed`, `gone`, `unresolved`) evidence,
+   followed by match strength tier (direct, replacement chain, alias, initials,
+   split replacement).
 5. **Supporting relations and category authority.** Active human endorsements
    (started, non-expired, non-superseded), any active endorsements, normative
    categories (`decision`, `rule`, `supersedes`, `policy`) over factual
@@ -170,8 +177,8 @@ guessing when:
 - Coverage is incomplete (`outcome: "incomplete"`, `missing_data: true`),
 - The top candidate is actively contradicted (`reason: "disputed"`),
 - No candidate has settled current status (only disputed, explicitly
-  non-current, tentative, `#hunch`, or retired/review lines matched;
-  `reason: "non_current_status"`), or
+  non-current, tentative, `#hunch`, missing-metadata, or retired/review lines
+  matched; `reason: "non_current_status"`), or
 - Two or more top candidates tie on the entire ranking tuple
   (`reason: "tied_evidence"`).
 
@@ -179,36 +186,42 @@ guessing when:
 
 Limits are 16 query words in 256 bytes, 24 MCP calls total (`PAGE = 50` hits
 or edges per call), 1 MiB of accepted MCP text payload per query, 4,096
-characters per input line, 32 alias pairs per project, 80 characters per alias
-side, eight replacement edges per path, up to eight successor dates checked per
-step, and up to six competing notes inspected via `links`/`read`.
+characters per input line, 100 frontmatter lines per note read, 32 alias pairs
+per project, 80 characters per alias side, eight replacement edges per path,
+up to eight successor dates checked per step, and up to six candidate notes
+inspected via `links`/`read`.
 
 Every response is checked against the contract shape checker, `cut`, `vaults`
-consistency, and note checksum stability. Private vaults never leak into
-vocabulary, endorsements, contradictions, note relations, or competing
-candidates. Incomplete pages, budget exhaustion, vault-list or checksum
-changes, and broken paths with no surviving independent candidate raise
-`Incomplete` so missing data is never mistaken for a negative result.
+consistency, and note checksum stability across all `search`, `links` (including
+newly encountered external endpoints), and `read` calls. Private vaults never
+leak into vocabulary, endorsements, contradictions, note relations, or
+competing candidates. Incomplete pages, budget exhaustion, vault-list or
+checksum changes, and broken paths with no surviving independent candidate
+raise `Incomplete` so missing data is never mistaken for a negative result.
 
 ### Known limitations
 
 - **Experimental status.** The first-decision safety gate passes on development
-  but fails on holdout (see Measurements below): abstaining on tied evidence
-  cut holdout distractor wrong-first hits from 2 to 1 (total wrong first from 4
-  to 3) while also abstaining on 1 distractor hit that alphabetical order had
-  previously put first. Rename wrong-first stayed at 2 with zero extra
-  `links`/`read` calls, indicating single-candidate wrong-first hits where no
-  visible competing decision was retrieved to rerank against.
-- **Uninspected titles on single-candidate queries.** To keep exact, acronym
-  and unavailable queries at zero extra calls, frontmatter `title` is read only
-  when competing candidates exist. A note whose path omits its project name can
-  be missed if its line also omits that name.
+  but fails on holdout (see Measurements below): on holdout, `distractor`
+  wrong-first fell from 2 to 1 (total wrong first from 4 to 3) and abstentions
+  rose from 0 to 2, while `distractor` R@1 moved from 4/6 to 3/6 (`R@5` stayed
+  5/6) and `rename` wrong-first stayed at 2. Aggregate holdout totals alone
+  cannot establish which individual question transitions or abstention reasons
+  caused those counts.
+- **Uninspected titles on non-matching notes.** Frontmatter `title` is read
+  only for notes that already produced a candidate hit (not every note in the
+  vault). A note whose path omits its project name can still be missed if its
+  observation lines also omit that name.
 - **Scoped `--project` verification.** Narrowing with `--project` keeps scans
   small, but if an external note outside that directory supersedes or
   contradicts a candidate, the finder cannot verify its dates and marks
   coverage incomplete.
 - **Stable root assumption.** Multi-page scans and enrichment assume the root
   does not change mid-query; detected changes fail closed with `Incomplete`.
+- **Extra calls for candidate verification.** Verifying frontmatter status and
+  external disputes/supersession adds bounded `links` and frontmatter `read`
+  calls on candidate notes (+1 to +2 calls per answerable query; 0 extra calls
+  on no-match queries).
 - **Not a full authority resolver.** `current_answer` stays `null`; use
   `examples/current-answer/` when you need full temporal/authority resolution.
 
@@ -216,12 +229,15 @@ changes, and broken paths with no surviving independent candidate raise
 
 The [development cases](cases.tsv) are independent of
 [#393](../../eval/paraphrase/). Rules, fixtures, tests and gates were frozen at
-`1cce91653` before aggregate holdout scoring. A code-audit follow-up at
-`15a9bca7d` stopped shared directories from counting as project-specific tokens
-and kept lone legacy-named paths from abstaining without explicit status; the
-replay at `15a9bca7d` produced identical non-timing metrics on both suites.
+`1cce91653` before aggregate holdout scoring. Follow-up fixes at `15a9bca7d`
+and after independent review hardened shared-directory tokens, candidate status
+and external dispute enrichment, bounded frontmatter paging, unresolved anchor
+penalties, link checksum checks, and per-question safety gating; all holdout
+score counts (`R@1`, `R@5`, wrong first, FP, abstain) remained identical on
+replay, with answerable holdout queries taking +0.5 to +1.0 calls (+35 to +69
+bytes) for candidate status/relation checks.
 
-To reproduce the four-way comparison with unmodified
+To reproduce the five-way comparison with unmodified
 [#874](https://github.com/bigthonk/exograph/pull/874) (`c49f3686a`) and
 [#911](https://github.com/bigthonk/exograph/pull/911) (`24766bd6f`) from a
 clone with that history, use the portable binary above and a fresh test home:
@@ -252,91 +268,93 @@ passes answer labels or pins to retrieval.
 Three gates run: the original vocabulary `Recall gate` against strict words,
 the `Rename gate` against strict words and `#874`, and the
 `First-decision safety gate` requiring strictly fewer total wrong-first hits
-than strict words and `#911` without losing correct first hits in any class,
-losing exact/acronym hits, losing rename top-five coverage, or adding wrong
-first hits or false positives.
+than strict words and `#911` (labeled `words baseline only` when `--with-911`
+is omitted) without losing any previously correct first answer (checked
+per-question across all answerable classes), losing exact/acronym hits, losing
+rename top-five coverage, or adding wrong first hits or false positives.
 
 ### Development
 
 | Class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| exact | literal | 4/4 | 4/4 | 0 | 0 | 0 | 358 | 1.0 | 2.31 |
-| exact | words | 4/4 | 4/4 | 0 | 0 | 0 | 528 | 1.0 | 1.78 |
-| exact | #874 | 3/4 | 3/4 | 1 | 0 | 0 | 5504 | 1.0 | 2.70 |
-| exact | #911 | 4/4 | 4/4 | 0 | 0 | 0 | 5504 | 1.0 | 2.67 |
-| exact | finder | 4/4 | 4/4 | 0 | 0 | 0 | 5504 | 1.0 | 2.83 |
-| synonym | literal | 0/1 | 0/1 | 0 | 0 | 1 | 68 | 1.0 | 1.18 |
-| synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 2.20 |
-| synonym | #874 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.08 |
-| synonym | #911 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.13 |
-| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.16 |
-| acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 1.15 |
-| acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 2.02 |
-| acronym | #874 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.53 |
-| acronym | #911 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.50 |
-| acronym | finder | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.59 |
-| rename | literal | 0/4 | 0/4 | 2 | 0 | 2 | 236 | 1.0 | 1.23 |
-| rename | words | 1/4 | 4/4 | 3 | 0 | 0 | 1250 | 1.0 | 2.01 |
-| rename | #874 | 1/4 | 1/4 | 1 | 0 | 2 | 7350 | 1.0 | 3.16 |
-| rename | #911 | 3/4 | 4/4 | 1 | 0 | 0 | 7350 | 1.0 | 3.16 |
-| rename | finder | 4/4 | 4/4 | 0 | 0 | 0 | 8294 | 2.0 | 4.68 |
-| distractor | literal | 0/5 | 1/5 | 2 | 0 | 3 | 250 | 1.0 | 1.30 |
-| distractor | words | 1/5 | 5/5 | 4 | 0 | 0 | 597 | 1.0 | 1.82 |
-| distractor | #874 | 0/5 | 4/5 | 5 | 0 | 0 | 21452 | 1.0 | 7.05 |
-| distractor | #911 | 0/5 | 4/5 | 5 | 0 | 0 | 21452 | 1.0 | 7.05 |
-| distractor | finder | 4/5 | 5/5 | 0 | 0 | 1 | 23920 | 4.8 | 12.22 |
-| unavailable | literal | - | - | 0 | 0 | 6 | 68 | 1.0 | 1.18 |
-| unavailable | words | - | - | 0 | 1 | 5 | 277 | 1.0 | 1.97 |
-| unavailable | #874 | - | - | 0 | 1 | 5 | 6313 | 1.0 | 2.87 |
-| unavailable | #911 | - | - | 0 | 0 | 6 | 6313 | 1.0 | 2.87 |
-| unavailable | finder | - | - | 0 | 0 | 6 | 6313 | 1.0 | 2.92 |
+| exact | literal | 4/4 | 4/4 | 0 | 0 | 0 | 358 | 1.0 | 1.97 |
+| exact | words | 4/4 | 4/4 | 0 | 0 | 0 | 528 | 1.0 | 2.02 |
+| exact | #874 | 3/4 | 3/4 | 1 | 0 | 0 | 5504 | 1.0 | 3.20 |
+| exact | #911 | 4/4 | 4/4 | 0 | 0 | 0 | 5504 | 1.0 | 3.22 |
+| exact | finder | 4/4 | 4/4 | 0 | 0 | 0 | 7644 | 3.0 | 6.19 |
+| synonym | literal | 0/1 | 0/1 | 0 | 0 | 1 | 68 | 1.0 | 2.00 |
+| synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 2.34 |
+| synonym | #874 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.64 |
+| synonym | #911 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.27 |
+| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 9298 | 3.0 | 7.24 |
+| acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 1.24 |
+| acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 2.15 |
+| acronym | #874 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.70 |
+| acronym | #911 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.70 |
+| acronym | finder | 2/2 | 2/2 | 0 | 0 | 0 | 6542 | 3.0 | 5.48 |
+| rename | literal | 0/4 | 0/4 | 2 | 0 | 2 | 236 | 1.0 | 1.40 |
+| rename | words | 1/4 | 4/4 | 3 | 0 | 0 | 1250 | 1.0 | 2.28 |
+| rename | #874 | 1/4 | 1/4 | 1 | 0 | 2 | 7350 | 1.0 | 3.51 |
+| rename | #911 | 3/4 | 4/4 | 1 | 0 | 0 | 7350 | 1.0 | 3.47 |
+| rename | finder | 4/4 | 4/4 | 0 | 0 | 0 | 10491 | 3.5 | 7.74 |
+| distractor | literal | 0/5 | 1/5 | 2 | 0 | 3 | 250 | 1.0 | 1.43 |
+| distractor | words | 0/5 | 5/5 | 5 | 0 | 0 | 696 | 1.0 | 2.01 |
+| distractor | #874 | 0/5 | 4/5 | 5 | 0 | 0 | 17250 | 1.0 | 6.36 |
+| distractor | #911 | 0/5 | 4/5 | 5 | 0 | 0 | 17250 | 1.0 | 6.40 |
+| distractor | finder | 5/5 | 5/5 | 0 | 0 | 0 | 19467 | 4.8 | 12.23 |
+| unavailable | literal | - | - | 0 | 0 | 6 | 68 | 1.0 | 1.28 |
+| unavailable | words | - | - | 0 | 1 | 5 | 277 | 1.0 | 2.14 |
+| unavailable | #874 | - | - | 0 | 1 | 5 | 6313 | 1.0 | 3.01 |
+| unavailable | #911 | - | - | 0 | 0 | 6 | 6313 | 1.0 | 3.06 |
+| unavailable | finder | - | - | 0 | 0 | 6 | 6313 | 1.0 | 3.08 |
 
 Development gates: **Recall gate PASS**, **Rename gate PASS**,
-**First-decision safety gate PASS**. Wrong first dropped from 6 (`#911`) and 7
-(`words`) to 0, while correct first rose from 10 to 15 (with 1 safe abstention
-on the genuinely tied cross-project case).
+**First-decision safety gate PASS**. Wrong first dropped from 6 (`#911`) and 8
+(`words`) to 0, while correct first rose from 10 (`#911`) and 5 (`words`) to 16.
+Tied cross-project queries (`photo proof refunds`, `BTA approval`), active
+disputes (`Lantern shifts`, `overnight`), and future replacements are verified
+separately in `test_recall.py`.
 
 ### Holdout
 
 | Class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.93 |
-| synonym | words | 0/6 | 0/6 | 0 | 0 | 6 | 276 | 1.0 | 1.26 |
-| synonym | #874 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 5.85 |
-| synonym | #911 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 5.90 |
-| synonym | finder | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.01 |
-| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.77 |
-| acronym | words | 0/6 | 0/6 | 0 | 0 | 6 | 380 | 1.0 | 1.30 |
-| acronym | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.79 |
-| acronym | #911 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.85 |
-| acronym | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.91 |
-| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 128 | 1.0 | 0.79 |
-| rename | words | 1/6 | 2/6 | 2 | 0 | 3 | 363 | 1.0 | 1.19 |
-| rename | #874 | 1/6 | 1/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.82 |
-| rename | #911 | 1/6 | 2/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.84 |
-| rename | finder | 1/6 | 2/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.91 |
-| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 0.86 |
-| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 1.06 |
-| exact | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.90 |
-| exact | #911 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.89 |
-| exact | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.10 |
-| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 309 | 1.0 | 0.87 |
-| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 462 | 1.0 | 1.16 |
-| distractor | #874 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 5.82 |
-| distractor | #911 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 5.86 |
-| distractor | finder | 3/6 | 5/6 | 1 | 0 | 2 | 13444 | 2.3 | 6.24 |
-| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.89 |
-| unavailable | words | - | - | 0 | 0 | 4 | 226 | 1.0 | 1.32 |
-| unavailable | #874 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.93 |
-| unavailable | #911 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.96 |
-| unavailable | finder | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.07 |
+| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 1.86 |
+| synonym | words | 0/6 | 0/6 | 0 | 0 | 6 | 276 | 1.0 | 1.55 |
+| synonym | #874 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.11 |
+| synonym | #911 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.25 |
+| synonym | finder | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.47 |
+| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.84 |
+| acronym | words | 0/6 | 0/6 | 0 | 0 | 6 | 380 | 1.0 | 1.41 |
+| acronym | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.29 |
+| acronym | #911 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.20 |
+| acronym | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13490 | 3.0 | 7.17 |
+| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 128 | 1.0 | 0.87 |
+| rename | words | 1/6 | 2/6 | 2 | 0 | 3 | 363 | 1.0 | 1.28 |
+| rename | #874 | 1/6 | 1/6 | 2 | 0 | 3 | 13421 | 2.0 | 6.00 |
+| rename | #911 | 1/6 | 2/6 | 2 | 0 | 3 | 13421 | 2.0 | 6.13 |
+| rename | finder | 1/6 | 2/6 | 2 | 0 | 3 | 13456 | 2.5 | 6.46 |
+| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 0.95 |
+| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 1.13 |
+| exact | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.12 |
+| exact | #911 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.18 |
+| exact | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13490 | 3.0 | 7.13 |
+| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 309 | 1.0 | 1.07 |
+| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 462 | 1.0 | 1.37 |
+| distractor | #874 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 6.06 |
+| distractor | #911 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 6.25 |
+| distractor | finder | 3/6 | 5/6 | 1 | 0 | 2 | 13490 | 3.0 | 7.28 |
+| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.80 |
+| unavailable | words | - | - | 0 | 0 | 4 | 226 | 1.0 | 1.31 |
+| unavailable | #874 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.88 |
+| unavailable | #911 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.98 |
+| unavailable | finder | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.03 |
 
 Holdout gates: **Recall gate PASS**, **Rename gate PASS**,
 **First-decision safety gate FAIL. Keep this experimental.** Exact (6/6),
 acronym (6/6), rename top-five coverage (2/6), and unavailable abstentions
-(4/4, 0 FP) all stayed intact at unchanged call and byte cost (2.0 calls,
-13,421 bytes). Total wrong first fell from 4 to 3 (`distractor` wrong first
-dropped from 2 to 1 at 2.3 calls / 13,444 bytes mean), while safe abstention
-also turned 1 previously-correct-first distractor hit into an abstention
-(`R@1` 3/6, `R@5` 5/6). Rename wrong first stayed at 2 with 2.0 calls (no
-competing visible candidate triggered enrichment).
+(4/4, 0 FP) all stayed intact. Total wrong first fell from 4 to 3 (`distractor`
+wrong first moved from 2 to 1 and `distractor` abstentions from 0 to 2), while
+`distractor` R@1 moved from 4/6 to 3/6 (`R@5` stayed 5/6) and `rename` wrong
+first stayed at 2. Aggregate holdout counts alone cannot establish individual
+per-question transitions or which abstention reasons fired.

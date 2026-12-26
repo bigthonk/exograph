@@ -38,17 +38,6 @@ class Portable(unittest.TestCase):
                     self.assertEqual(answer["candidates"], [])
                     self.assertFalse(answer["ambiguous"])
                     continue
-                if kind == "distractor" and query == "photo proof refunds":
-                    self.assertEqual(answer["decision"], "abstain")
-                    self.assertEqual(answer["outcome"], "abstained")
-                    self.assertEqual(answer["first_choice"]["reason"], "tied_evidence")
-                    self.assertIsNone(answer["first"])
-                    self.assertTrue(answer["ambiguous"])
-                    places = [(c["loc"]["vault"], c["loc"]["note"], c["loc"]["lines"][0])
-                              for c in answer["competing"]]
-                    self.assertIn(pin, places)
-                    self.assertEqual(answer["competing"], answer["candidates"])
-                    continue
                 self.assertEqual(answer["decision"], "select")
                 self.assertEqual(answer["outcome"], "selected")
                 candidate = answer["first"]
@@ -108,12 +97,32 @@ class Portable(unittest.TestCase):
         self.assertEqual(crates["first_choice"]["beat_competing_on"], ["current_status"])
         self.assertEqual([c["loc"]["note"] for c in crates["competing"]], ["amber/drafts.md"])
 
+        shelves = self.ask("kiln shelves firebrick", "amber")
+        self.assertEqual(shelves["decision"], "select")
+        self.assertEqual(shelves["first"]["loc"]["note"], "amber/rules.md")
+        self.assertEqual(shelves["first"]["loc"]["lines"], [14, 14])
+        self.assertEqual(shelves["first_choice"]["beat_competing_on"], ["current_status"])
+        self.assertEqual([c["loc"]["note"] for c in shelves["competing"]], ["amber/a_archive.md"])
+
         rename = self.ask("Kestrel kiln vents", "cedar")
         self.assertEqual(rename["decision"], "select")
         self.assertEqual(rename["first"]["loc"]["note"], "cedar/rules.md")
         self.assertEqual(rename["first"]["loc"]["lines"], [15, 15])
         self.assertEqual(rename["first_choice"]["beat_competing_on"], ["current_status"])
         self.assertEqual([c["loc"]["note"] for c in rename["competing"]], ["cedar/early.md"])
+
+    def test_tied_evidence_abstains_and_returns_competing_separately(self):
+        answer = self.ask("photo proof refunds")
+        self.assertEqual(answer["decision"], "abstain")
+        self.assertEqual(answer["outcome"], "abstained")
+        self.assertFalse(answer["missing_data"])
+        self.assertIsNone(answer["first"])
+        self.assertTrue(answer["ambiguous"])
+        self.assertEqual(answer["first_choice"]["reason"], "tied_evidence")
+        self.assertEqual(answer["first_choice"]["tied_count"], 2)
+        self.assertEqual(answer["competing"], answer["candidates"])
+        self.assertEqual({c["loc"]["note"] for c in answer["competing"]},
+                         {"cobalt/rules.md", "ochre/rules.md"})
 
     def test_supporting_relations_outrank_ungrounded_distractor_and_endorsement(self):
         answer = self.ask("dock gate locks", "cedar")

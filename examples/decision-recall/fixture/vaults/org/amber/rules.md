@@ -11,3 +11,4 @@ created: 2026-10-01
 
 - [decision] Kiln glaze checks require dry clay #stated (by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)
 - [decision] Crates for shipping require cedar slats #stated (by:ira 2026-10-11) src:[[Freight]] (2026-10-11)
+- [decision] Kiln shelves use thick firebrick #stated (by:ira 2026-10-14) (unsourced - owner fiat, session 2026-10-14) (2026-10-14)
