@@ -73,8 +73,9 @@ looking at replacements. Line 12 lacks blue and badges. Lines 13 and 14
 lack Lark. The chain never started.
 
 Now a partial match can start a walk. All missing words must occur on the
-destination. Only an explicit, unique `superseded_by` in the same vault
-and parent directory connects the claims. The source and `replaces` give
+destination. Of the explicit `superseded_by` links, ignore those whose
+targets visibly start in the future. Follow only a single remaining link
+in the same vault and parent directory. The source and `replaces` give
 the path and only the destination is ranked. A line with a future start
 cannot match or take over early. Use the local day, the server's
 `valid.from` (falling back to `written`) and exclusive `valid.to`
@@ -99,13 +100,15 @@ numbers instead of IDs.
 Limits are 16 query words in 256 bytes, 12 calls of 50 hits (including titles),
 1 MiB of accepted MCP text payload per query, 4,096 characters per input line,
 32 alias pairs per project, 80 characters per alias side and eight replacement
-edges per path with at most one successor per step. The client checks the byte
+edges per path. Check up to eight successor dates per step and follow at
+most one link. The client checks the byte
 budget after receiving each page. No walk makes another call.
 
 Incomplete pages, changes to the vault list or a note's checksum and
 exhausted scan budgets raise `Incomplete` and withhold all results. After
-a complete scan a cycle, fork, depth limit or missing, undated or
-out-of-project successor invalidates that path alone. The finder marks
+a complete scan a cycle, fork, depth or fan-out limit, or a missing,
+undated or out-of-project successor invalidates that path alone. Even a
+single shared word can start such a path. The finder marks
 independently supported results with `incomplete: true` at the top level.
 If none remain it raises `Incomplete` and the CLI exits with an error.
 The comparison refuses to score incomplete coverage. Paging assumes a
@@ -118,7 +121,8 @@ The [development cases](cases.tsv) are independent of
 `d67d38115` before aggregate scoring. The tables show the replay at
 `a29885d0e` after review. That revision preserves independent hits beside
 broken chains and excludes importing #874 from the timer. The scores,
-bytes and call counts were identical to the first run.
+bytes and call counts were identical to the first run. A further replay
+at `c681cd635` after checking dates before forks also preserved these results.
 To run the comparison with the
 unmodified [#874 finder](https://github.com/bigthonk/exograph/pull/874)
 from a clone with that history, use the portable binary above and a fresh
@@ -127,9 +131,11 @@ test home.
 ```sh
 mkdir -p target/review
 git show c49f3686a:examples/decision-recall/recall.py > target/review/finder874.py
-export PYTHONPATH="$PWD/target/review" HOME="$(mktemp -d)" GIT_CONFIG_NOSYSTEM=1
-python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874
-python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --holdout
+(
+  export PYTHONPATH="$PWD/target/review" HOME="$(mktemp -d)" GIT_CONFIG_NOSYSTEM=1
+  python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874
+  python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --holdout
+)
 ```
 
 One Linux run on the debug portable binary from `c42d6ea9d`.
@@ -207,7 +213,8 @@ positives.
 rename recall from 1/6 to 2/6, level with strict words. Only one rename was
 first. All six exact and six acronym hits stayed first. Wrong first hits
 stayed at four and unavailable false positives at zero. Synonyms stayed
-at 0/6. Aggregate scoring cannot tell us which path recovered a hit or why
-the other four renames missed. The scan still costs two calls and 13,421
+at 0/6. A pinned line counts even as same-note context. That could explain
+the gain. Aggregate scoring cannot tell us which path recovered a hit or
+why the other four renames missed. The scan still costs two calls and 13,421
 bytes per question, the same as #874 and considerably more than strict
 words. These results support an opt-in trial only.
