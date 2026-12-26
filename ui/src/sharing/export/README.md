@@ -1,4 +1,41 @@
-# A public picture of a private recap
+# Sharing from a private recap
+
+## Preview a text handoff
+
+[export-1, “What is left out”](../../../../eval/context-export.md) asks to see the whole copy
+and the writers, files and linked names that travel with it. The public pictures below carry
+none of those details. To send selected observations as text instead, use the same export panel.
+
+1. In **Briefing**, choose the project and **Review a week or a year**. Choose the period.
+   With **Hide sources** off, open **Make a public picture…**, then **Prepare a text copy**.
+   Picture settings and ticks apply only to pictures. No picture is made for a handoff.
+2. Choose a project note and **Preview handoff**. This reads its dated observations in effect on
+   the last day shown, up to today. It works even in a small vault. The recap exclusions apply.
+3. Untick observations, individual sources or code references, or **Attribution** for all writer
+   chains. A reference shared by several observations has one switch. Only retained observations
+   contribute references. Check the new numbers, counts and warnings under **Final handoff**.
+   An observation losing its last citation is marked in the copy and called out on screen.
+   Unresolved sources and missing or unresolved code are unavailable. A changed code pin is
+   labeled. Presence of a citation says nothing about whether it supports the claim.
+4. Read the entire plain text and press **Copy handoff**. The button rechecks the project, note
+   and access, then passes the exact preview string to the clipboard. If the browser refuses the
+   clipboard, the text can be selected by hand. **Back to pictures** discards the draft.
+
+The size counts UTF-8 bytes before clipboard or paste-target conversions. No rich text, file,
+note path, checksum, hidden metadata, source contents or session history is attached. Only
+the text inside the preview travels. The writer switch removes structured attribution. It cannot
+remove names, URLs or paths written as ordinary prose. Deselect any such observation yourself.
+Wiki links and inline code pins in prose become `…`. The references below the observations come
+from the server's resolved citations and code records. No link is followed. Control characters
+and bidirectional controls are escaped. Ambiguous nested links, incomplete readings and mixed
+revisions can prevent a handoff. The reading limits below apply.
+
+This is a selection from one note. Other views, corrections, objections or contrary evidence
+may be missing. The reader gains no project access. The copy cannot track later edits or be
+revoked. A change after the last check is invisible to the tab. A manual copy bypasses that check.
+Inspector's editable **Resume** draft is a separate workflow.
+
+## A public picture of a private recap
 
 **Question ([`eval/recap.md`](../../../../eval/recap.md)).** Can I show others how my memory grew
 this week or this year, see exactly what they will get, and be sure that no note is in it?
@@ -21,7 +58,7 @@ const read = useMemo(() => shareReader(api, [scope]), [api, scope]);
 />;
 ```
 
-## What leaves, and how it is held to that
+### What leaves in a picture, and how it is held to that
 
 1. `read.ts` lists the notes of the recap's projects on two days, the day before the period and
    its last day, with `GET /api/session` and `GET /api/graph`. A note counts on a day when one of
@@ -59,7 +96,7 @@ const read = useMemo(() => shareReader(api, [scope]), [api, scope]);
   the canvases and the encoder. A saved file is held for ten more seconds for the browser's
   download.
 
-## Limits
+### Limits of the public picture
 
 - The dots are made up. The renderer prints "6 nodes / 6 links" for a size of 10–49, and lays the
   ring out in its own way, as a closed loop that is not a circle. The panel says so.
