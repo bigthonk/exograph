@@ -293,6 +293,51 @@ fn the_page_offers_the_real_install_routes() {
     assert!(html.contains(&format!("Rust {rust} or later")));
 }
 
+/// The install command gets the latest release, so the step after it is `init` as it stands.
+/// A check for one version there would stop `init` at the next release.
+#[test]
+fn init_follows_the_install_command_whatever_the_release_is() {
+    let between = |text: &str, from: &str, to: &str| {
+        let (_, rest) = text.split_once(from).unwrap_or_else(|| panic!("no {from}"));
+        let (part, _) = rest.split_once(to).unwrap_or_else(|| panic!("no {to}"));
+        part.to_string()
+    };
+    let commands = |markdown: &str| {
+        let blocks = markdown.split("```sh\n").skip(1);
+        blocks
+            .map(|b| b.split_once("```").unwrap().0.trim_end().to_string())
+            .collect::<Vec<_>>()
+    };
+    let readme = between(
+        &read("README.md"),
+        "\n## Install\n",
+        "\n### Your first prompt\n",
+    );
+    let install =
+        "curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh";
+    assert_eq!(commands(&readme), [install, "~/.local/bin/exograph init"]);
+    let guide = between(
+        &read("docs/GUIDE.md"),
+        "\n## Set up for one person\n",
+        "\n### ",
+    );
+    assert_eq!(commands(&guide), ["exograph init"]);
+    // Nor do the words before the command name a version.
+    for (rel, section) in [("README.md", &readme), ("docs/GUIDE.md", &guide)] {
+        let (before, _) = section.split_once("exograph init\n```").unwrap();
+        let version = before
+            .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .find(|w| w.trim_matches('.').contains('.'));
+        assert_eq!(version, None, "{rel}: a version before `init`");
+    }
+    let step = between(
+        &page(),
+        "<h3>Connect your assistant</h3>",
+        "<pre class=\"big\"><code>exograph init</code></pre>",
+    );
+    assert_eq!(step.trim(), "", "nothing comes before `init`");
+}
+
 /// The step after `exograph init` gives the README's first prompt, which names Exograph:
 /// asked only to "remember", Claude Code used its own built-in memory (README.md, "Your
 /// first prompt"). Exograph is then empty, and nothing reports an error. The step's markup

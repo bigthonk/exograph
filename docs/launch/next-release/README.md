@@ -129,8 +129,10 @@ Steps 1 and 5 are for both versions. Steps 2 to 4 are for 0.2.0 alone, in the sa
 2. Apply the README patch. The archives carry the README of their commit, so it can't wait
    until after publishing. Merge it shortly before the tag: until the release is public, the README describes a version nobody can
    install. If the release is held, revert it. Its install section runs `init` only when the
-   installed program says `exograph 0.2.0`, because 0.1.0 would replace Codex's server. Change
-   that version with each later release.
+   installed program says `exograph 0.2.0`, because 0.1.0 would replace Codex's server. That is
+   for the time between the merge and publishing. Take the check out once the release is public,
+   as [#859](https://github.com/bigthonk/exograph/issues/859) did, or it stops `init` at the
+   release after it.
 3. Read the [essays](../../../site/engineering/index.html) against the new "Limits" section and
    change its digest in `site/engineering/essays.test.mjs` to
    `f50c569445f91801af9af9a118163bcb37b795f9ed1230caeff7e67f8875d4e4`. That test fails until you do.
@@ -142,8 +144,8 @@ Steps 1 and 5 are for both versions. Steps 2 to 4 are for 0.2.0 alone, in the sa
    - `site/index.html` (install, Limits, Read more), `site/start/index.html`,
      `site/atlas/index.html` and `site/engineering/index.html`.
 
-   The patched README links to the guide's "Browse your memory: source build". If that heading
-   changes, change the link too.
+   The patched README links to the guide's "Browse your memory: source build", as that heading
+   was called in v0.2.0.
 5. Merge, and make a new candidate from green `main`:
 
    ```sh
@@ -210,9 +212,10 @@ python3 docs/launch/next-release/reachable.py d9de4a653 origin/main   # what cam
 python3 docs/launch/next-release/next_release_test.py
 ```
 
-The tests need no network, and pass both before and after the README patch is applied. They
-hold the table above to `evidence.json`, the patch to the current README, and links to this
+The tests need no network, but a clone that has the commit of v0.2.0. The README has changed
+since, so they hold the patch, and the links of the README it leads to, to that commit. They
+hold the table above to `evidence.json`, and the other pages' links to this
 repository's own files to the checkout. Other links, such as those to workflow runs and issues,
-are not checked. The tests run the README's install commands, the backup and the prerelease
+are not checked. The tests run that patched README's install commands, the backup and the prerelease
 trial with a stand-in for the download, and damage a made-up release in each way that
 `post_publish.py` should notice. CI does not run them.
