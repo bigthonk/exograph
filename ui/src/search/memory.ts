@@ -28,6 +28,8 @@ export interface Place {
   selected: HitMark | null;
   /** What had the focus: a result, the code reader, or something else. */
   focus: 'result' | 'reader' | null;
+  /** The address of the link under the result that had it, if one of those did (GroupNotes). */
+  under: string | null;
   /** The code reader was opened from the search field, where Close leads back to. */
   fromField: boolean;
   /** The groups of the grouped view (origins.ts) whose hits are all listed. */

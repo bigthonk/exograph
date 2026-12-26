@@ -104,9 +104,10 @@ export default function SearchPage() {
   // Which lines still hold changes at midnight, with the results open.
   const localDay = useLocalDay();
   // The links between lines are those of today: they say nothing of a past day.
-  const origins = useOrigins(hits, grouped && state.as_of === '', localDay);
+  const origins = useOrigins(hits, search.listing, grouped && state.as_of === '', localDay);
   const { groups } = origins;
   const day = hitsDay(hits, state.as_of);
+  const keys = useMemo(() => hitKeys(hits), [hits]);
   const names = useNamesAmongAll(
     useMemo(
       () => [
@@ -173,7 +174,7 @@ export default function SearchPage() {
     !landed &&
     !search.loading &&
     // The groups fold results away: it is gone back to among those that will be listed.
-    !origins.checking &&
+    !origins.pending &&
     !(search.error && arrival?.place?.selected)
   ) {
     // With no result to go back to, only a reader, a search that fails is not waited for.
@@ -519,12 +520,12 @@ export default function SearchPage() {
               const hit = hits[index];
               return hit ? (
                 <li
-                  key={hitKey(hit, index)}
+                  key={keys[index]}
                   className={group && index !== group.hits[0] ? 'ms-6' : undefined}
                   // The result that has the focus is the one selected. Gone to while the rest is
-                  // asked for again, it is chosen over the one to go back to.
+                  // asked for again, or its origins are, it is chosen over the one to go back to.
                   onFocus={() => {
-                    if (search.loading) choose(index);
+                    if (search.loading || origins.pending) choose(index);
                     else setCursor(index);
                   }}
                 >
@@ -614,9 +615,20 @@ function originCount(groups: readonly HitGroup[]): string {
   const states = groups.flatMap(({ hits, origin }) => hits.map(() => origin?.state ?? null));
   const count = (wanted: string) => states.filter((state) => state === wanted).length;
   const some = (n: number, what: string) => (n > 0 ? `, ${String(n)} ${what}` : '');
-  if (states.includes(null) || states.includes('held')) return 'Looking up their recorded origins…';
+  if (states.includes(null)) return 'Looking up their recorded origins…';
   const origins = countOrigins(groups);
   return `${String(origins)} recorded ${origins === 1 ? 'origin' : 'origins'} among ${String(count('traced'))} of them${some(count('none'), 'that cite nothing')}${some(count('gap') + count('failed'), 'not fully known')}${some(count('apart'), 'of code, history or whole notes')}`;
+}
+
+/** One key for each hit: equal lines of a note have one id, and are told apart by order. */
+function hitKeys(hits: readonly Hit[]): string[] {
+  const seen = new Map<string, number>();
+  return hits.map((hit, index) => {
+    const key = hitKey(hit, index);
+    const nth = seen.get(key) ?? 0;
+    seen.set(key, nth + 1);
+    return nth === 0 ? key : `${key} ${String(nth)}`;
+  });
 }
 
 function hitKey(hit: Hit, index: number): string {

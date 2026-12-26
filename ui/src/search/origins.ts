@@ -41,9 +41,8 @@ export interface Tie {
  * - `gap`: a citation could not be followed to its end (`gaps` says why).
  * - `failed`: the records could not be asked for.
  * - `apart`: code, history or a whole note, which has no line to trace.
- * - `held`: it is being looked up again (`held`).
  */
-export type OriginState = 'traced' | 'none' | 'gap' | 'failed' | 'apart' | 'held';
+export type OriginState = 'traced' | 'none' | 'gap' | 'failed' | 'apart';
 
 export interface HitOrigin {
   state: OriginState;
@@ -56,8 +55,6 @@ export interface HitOrigin {
   loose: readonly TieKind[];
   /** `ties` and `loose` may lack some: that none is given does not say that none is recorded. */
   untold: boolean;
-  /** For `held`: the key of the group it was in. */
-  key?: string;
 }
 
 const APART: HitOrigin = {
@@ -68,6 +65,8 @@ const APART: HitOrigin = {
   loose: [],
   untold: false,
 };
+/** For a hit that was not asked about, as the server had failed. */
+export const FAILED: HitOrigin = { ...APART, state: 'failed', untold: true };
 
 type Caller = Pick<ApiClient, 'call'>;
 
@@ -98,7 +97,7 @@ export function knownOrigin(hit: Hit): HitOrigin | null {
  */
 class Records {
   private readonly asked = new Map<string, Promise<unknown>>();
-  private refusal: ApiError | undefined;
+  refusal: ApiError | undefined;
   private readonly api: Caller;
   private readonly signal: AbortSignal;
 
@@ -296,7 +295,7 @@ async function traceHit(
 
 export interface Traced {
   origins: Map<Hit, HitOrigin>;
-  /** Why some hits are `failed`: the first failure. */
+  /** Why some hits are `failed`: the server's refusal, before a line that is gone. */
   error: ApiError | undefined;
 }
 
@@ -326,7 +325,7 @@ export async function traceHits(
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, work));
-  return { origins, error };
+  return { origins, error: records.refusal ?? error };
 }
 
 // ---- the groups ----
@@ -363,22 +362,11 @@ export function placeKey(place: OriginPlace): string {
  * stands alone.
  */
 function groupKey(origin: HitOrigin | null): string | null {
-  if (origin?.state === 'held') return origin.key ?? null;
   if (origin?.state !== 'traced' || origin.loose.length > 0) return null;
   const said = origin.ties
     .filter(({ by }) => by === 'hit')
     .map(({ kind, other }) => JSON.stringify([kind, lineKey(other)]));
   return JSON.stringify([[...new Set(origin.places.map(placeKey))].sort(), said.sort()]);
-}
-
-/**
- * What stays of an origin while its hit is looked up again: the group it was in, so that no
- * row moves twice. Nothing that names or quotes a record, which may be closed to the viewer
- * since. Null for a hit that stood alone.
- */
-export function held(origin: HitOrigin): HitOrigin | null {
-  const key = groupKey(origin);
-  return key === null ? null : { ...APART, state: 'held', key };
 }
 
 /** The hits by recorded origin, each group where its best-ranked hit was. */
@@ -410,8 +398,7 @@ export function groupHits(
         else ties.set(same, { ...tie, of: [index], hit: at.get(lineKey(tie.other)) ?? null });
       }
     });
-    const origin = origins.find(({ state }) => state === 'held') ?? origins[0] ?? null;
-    return { key, hits: members, origin, ties: [...ties.values()] };
+    return { key, hits: members, origin: origins[0] ?? null, ties: [...ties.values()] };
   });
 }
 

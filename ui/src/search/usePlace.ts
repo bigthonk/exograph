@@ -68,6 +68,8 @@ export function usePlace(view: View): {
     memoryOf(api).keep(entry, {
       ...shown,
       focus,
+      under:
+        focus === 'result' && active !== result ? (active?.getAttribute('href') ?? null) : null,
       scroll: main.scrollTop,
       from: from ? startOf(from, main) : null,
     });
@@ -82,7 +84,10 @@ export function usePlace(view: View): {
     if (place) {
       // Measured from the same thing as when it was left: what is above it may have changed.
       const from = place.focus === 'reader' ? pane : result;
-      if (place.focus) from?.focus({ preventScroll: true });
+      const under = Array.from(result?.closest('li')?.querySelectorAll('a') ?? []).find(
+        (link) => link !== result && link.getAttribute('href') === place.under,
+      );
+      if (place.focus) (under ?? from)?.focus({ preventScroll: true });
       const moved = from && place.from !== null ? startOf(from, main) - place.from : 0;
       main.scrollTop = place.scroll + moved;
     } else {

@@ -52,13 +52,16 @@ of the same lines and lead to the same origins.
   see, not that everybody agrees.
 - A source belongs to one vault, and citations stay within it: copies in two vaults are two
   groups. Lines of two vaults that cite the same code file or commit are one.
-- A source you may not open looks the same as one that is missing, and the row names neither.
-- While a write or a new day has the origins looked up again, the groups stay and the names
-  under them go, because a source may have been closed to you since.
+- A source you may not open looks the same as one that is missing. What stands under the row names
+  neither; the line itself is given as it is written, here and in the list by rank.
+- After a write, the origins are looked up again with the search. What was found stays until the
+  answers are in, and when they fail, as the hits do. So what stands under a row can be as old as
+  the row.
 - The links are those of today, so a search with `as_of` is listed by rank.
 - Only the hits read so far are grouped. **More** adds to the groups.
-- It costs one `links` call for each line hit, and at most 12 calls for one that cites through
-  other notes. The list by rank makes none.
+- It costs one `links` call for each line hit, one more for each further 200 links of it, and the
+  calls that follow its citations through other notes. After 12 calls a hit is left as not fully
+  known. The list by rank makes none.
 
 ## Files
 

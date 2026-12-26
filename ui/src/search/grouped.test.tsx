@@ -6,7 +6,7 @@ import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { Hit, SearchArgs, SearchResult } from '../api/generated';
+import type { Hit, NoteLoc, SearchArgs, SearchResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import { SessionProvider } from '../app/session';
 import { publishMemoryChange } from '../live/changes';
@@ -29,7 +29,10 @@ function serving(memory: MadeMemory, first: Find) {
   const state = { find: first, links: undefined as (() => Promise<void>) | undefined };
   client.call = (tool, args) => {
     client.calls.push({ tool, args });
-    if (tool === 'search') return Promise.resolve(state.find(args as SearchArgs) as never);
+    // Each answer is read anew: its hits are never those of an earlier one.
+    if (tool === 'search') {
+      return Promise.resolve(structuredClone(state.find(args as SearchArgs)) as never);
+    }
     if (tool === 'read' && 'repo' in (args as object)) {
       return Promise.resolve({ loc: CODE.loc, text: 'fn ferry() {\n', truncated: false } as never);
     }
@@ -244,6 +247,52 @@ describe('the results by recorded origin', () => {
     expect(chosen()).toEqual([rows()[1]]);
   });
 
+  it('are gone back to at the link under a hit that was opened', async () => {
+    const user = userEvent.setup();
+    const { memory, hits } = ferry();
+    const router = renderApp(
+      serving(memory, () => page(hits)),
+      '/search?q=ferry&group=origin',
+    );
+    await settled();
+    act(() => {
+      within(list()).getByRole('link', { name: 'tide-survey' }).focus();
+    });
+    await user.keyboard('{Enter}');
+    expect(router.state.location.pathname).toBe('/inspect');
+    await act(() => router.navigate(-1));
+    await settled();
+    await waitFor(() => {
+      expect(within(list()).getByRole('link', { name: 'tide-survey' })).toHaveFocus();
+    });
+    expect(chosen()).toEqual([rows()[1]]);
+  });
+
+  it('do not take back what the person selected while they were looked up', async () => {
+    const user = userEvent.setup();
+    const { memory, hits } = ferry();
+    const client = serving(memory, () => page(hits));
+    const router = renderApp(client, '/search?q=ferry&group=origin');
+    await settled();
+    await user.click(more());
+    await user.click(rows()[6] as HTMLElement);
+    let release: () => void = () => undefined;
+    const until = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    client.state.links = () => until;
+    await act(() => router.navigate(-1));
+    await screen.findByText('Looking up their recorded origins…');
+    act(() => {
+      rows()[10]?.focus();
+    });
+    release();
+    await settled();
+    const survey = rows().find((row) => row.textContent.startsWith('Hit 11'));
+    expect(survey).toHaveFocus();
+    expect(chosen()).toEqual([survey]);
+  });
+
   it('come back unfolded from another search too, which starts folded', async () => {
     const user = userEvent.setup();
     const { memory, hits } = ferry();
@@ -306,9 +355,6 @@ describe('the results by recorded origin', () => {
     const client = serving(memory, () => page(hits));
     renderApp(client, '/search?q=ferry&group=origin');
     await settled();
-    act(() => {
-      within(list()).getByRole('link', { name: 'harbour-minutes' }).focus();
-    });
     memory.close('harbour-minutes');
     client.state.find = () => page(copies.map(memory.hit));
     let release: () => void = () => undefined;
@@ -319,17 +365,160 @@ describe('the results by recorded origin', () => {
     act(() => {
       publishMemoryChange('look');
     });
-    await screen.findByText('Looking up their recorded origins…');
-    // Until that is known, no record is named or quoted, and no row moves.
-    expect(within(list()).queryByRole('link', { name: 'harbour-minutes' })).toBeNull();
-    expect(list()).not.toHaveTextContent(/survey|too shallow|cannot use the east quay/);
+    // As the hits do, what was found stays until the answers are in (design spec 8.6).
+    await waitFor(() => {
+      expect(asked(client, 'links')).toBeGreaterThan(14);
+    });
     expect(ranks()).toEqual([1]);
-    expect(rows()[0]?.closest('li')).toHaveTextContent('Origin not checked yet');
-    expect(rows()[0]).toHaveFocus();
+    expect(within(list()).getByRole('link', { name: 'harbour-minutes' })).toBeInTheDocument();
     release();
     await screen.findByText('0 recorded origins among 0 of them, 10 not fully known');
     expect(ranks()).toHaveLength(10);
     expect(within(list()).queryByRole('link', { name: 'harbour-minutes' })).toBeNull();
+  });
+
+  it('stay as they are when a reading of a changed memory fails, or many follow', async () => {
+    const { memory, hits } = ferry();
+    const client = serving(memory, () => page(hits));
+    renderApp(client, '/search?q=ferry&group=origin');
+    await settled();
+    const before = list().textContent;
+    const look = async (searches: number) => {
+      act(() => {
+        publishMemoryChange('look');
+      });
+      await waitFor(
+        () => {
+          expect(asked(client, 'search')).toBe(searches);
+        },
+        { timeout: 3000 },
+      );
+    };
+    client.state.links = () => Promise.reject(new ApiError(500, 'internal', 'The index broke.'));
+    await look(2);
+    await waitFor(() => {
+      expect(asked(client, 'links')).toBeGreaterThan(14);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(list().textContent).toBe(before);
+
+    // A lookup is left to finish while the search is read again and again.
+    let release: () => void = () => undefined;
+    client.state.links = () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    const sofar = asked(client, 'links');
+    await look(3);
+    await waitFor(() => {
+      expect(asked(client, 'links')).toBe(sofar + 3);
+    });
+    await look(4);
+    expect(asked(client, 'links')).toBe(sofar + 3);
+    client.state.links = undefined;
+    release();
+  });
+
+  it('are found although the search is read again before the first answers', async () => {
+    const { memory, hits } = ferry();
+    const client = serving(memory, () => page(hits));
+    const waiting: Array<() => void> = [];
+    client.state.links = () => new Promise<void>((resolve) => waiting.push(resolve));
+    renderApp(client, '/search?q=ferry&group=origin');
+    await waitFor(() => {
+      expect(waiting).toHaveLength(3);
+    });
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => {
+      expect(asked(client, 'search')).toBe(2);
+    });
+    // Nothing was called off: 14 answers are enough, though the hits were replaced.
+    for (let answered = 0; answered < 14; answered += 1) {
+      await waitFor(() => {
+        expect(waiting.length).toBeGreaterThan(answered);
+      });
+      await act(async () => {
+        waiting[answered]?.();
+        await Promise.resolve();
+      });
+    }
+    await settled();
+    expect(ranks()).toEqual([1, 11, 12, 13, 14]);
+  });
+
+  it('are not asked for again before the person tries again, once the server refused', async () => {
+    const user = userEvent.setup();
+    const { memory, hits } = ferry();
+    const client = serving(memory, ({ cursor }) =>
+      cursor ? page(hits.slice(10)) : page(hits.slice(0, 10), 'c1'),
+    );
+    client.state.links = () =>
+      Promise.reject(new ApiError(429, 'refused', 'Too many calls.', undefined, undefined, 60));
+    renderApp(client, '/search?q=ferry&group=origin');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many calls.');
+    const sofar = asked(client, 'links');
+    client.state.links = undefined;
+    await user.click(screen.getByRole('button', { name: 'More' }));
+    await waitFor(() => {
+      expect(ranks()).toHaveLength(14);
+    });
+    expect(asked(client, 'links')).toBe(sofar);
+    expect(screen.getByRole('alert')).toHaveTextContent('Too many calls.');
+    expect(rows()[12]?.closest('li')).toHaveTextContent('Origin not known');
+  });
+
+  it('list each of two equal lines of a note once, folded or not', async () => {
+    const user = userEvent.setup();
+    const memory = madeMemory(
+      [
+        { name: 'x-one', text: 'East', cites: ['x'] },
+        { name: 'x-two', text: 'East', cites: ['x'] },
+        { name: 'twice', text: 'West', cites: ['y'] },
+      ],
+      ['x', 'y'],
+    );
+    const line = memory.hit('twice');
+    const lower = { ...line, loc: { ...(line.loc as NoteLoc), lines: [6, 6] as [number, number] } };
+    const hits = [memory.hit('x-one'), memory.hit('x-two'), line, lower];
+    renderApp(
+      serving(memory, () => page(hits)),
+      '/search?q=east&group=origin',
+    );
+    await screen.findByText('2 recorded origins among 4 of them');
+    expect(ranks()).toEqual([1, 3]);
+    const [first, second] = screen.getAllByRole('button', { name: /^Show 1 more hit / });
+    await user.click(second as HTMLElement);
+    expect(ranks()).toEqual([1, 3, 4]);
+    await user.click(first as HTMLElement);
+    expect(ranks()).toEqual([1, 2, 3, 4]);
+    await user.click(screen.getAllByRole('button', { name: /^Hide 1/ })[1] as HTMLElement);
+    expect(ranks()).toEqual([1, 2, 3]);
+    await user.click(groupButton());
+    expect(rows()).toHaveLength(4);
+  });
+
+  it('show a correction beside the line it replaces, which keeps a row of its own', async () => {
+    const memory = madeMemory(
+      [
+        { name: 'old', text: 'East', cites: ['x'] },
+        { name: 'new', text: 'West', cites: ['x'], replaces: ['old'], category: 'supersedes' },
+      ],
+      ['x'],
+    );
+    renderApp(
+      serving(memory, () => page([memory.hit('old'), memory.hit('new')])),
+      '/search?q=quay&group=origin',
+    );
+    await screen.findByText('1 recorded origin among 2 of them');
+    expect(ranks()).toEqual([1, 2]);
+    const [old, fix] = rows().map((row) => row.closest('li'));
+    expect(old).toHaveTextContent(
+      'Correction: new (hit 2) is recorded as replacing this hit: “West”',
+    );
+    expect(fix).toHaveTextContent('Correction: this hit is recorded as replacing old (hit 1)');
   });
 
   it('say when the records cannot be read, leave those hits alone, and ask again', async () => {

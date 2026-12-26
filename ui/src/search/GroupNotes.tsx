@@ -1,7 +1,7 @@
 // What a group of hits says under its first row: where it leads, who disagrees or corrects
 // it, and how many more hits it holds (README.md).
 
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import type { Hit } from '../api/generated';
@@ -78,19 +78,15 @@ export function GroupNotes({
           </button>
         ) : null}
       </div>
-      {ties.length > 0 ? (
-        <Named>
-          {ties.map((tie) => (
-            <TieText
-              key={JSON.stringify([tie.kind, tie.by, tie.other])}
-              tie={tie}
-              size={group.hits.length}
-              other={tie.hit === null ? undefined : hits[tie.hit]}
-              onGoTo={onGoTo}
-            />
-          ))}
-        </Named>
-      ) : null}
+      {ties.map((tie) => (
+        <TieText
+          key={JSON.stringify([tie.kind, tie.by, tie.other])}
+          tie={tie}
+          size={group.hits.length}
+          other={tie.hit === null ? undefined : hits[tie.hit]}
+          onGoTo={onGoTo}
+        />
+      ))}
       {(origin?.loose ?? []).map((kind) => (
         <p key={kind}>
           <Word kind={kind} /> recorded, but the line it is about is not named, missing or not yours
@@ -102,30 +98,8 @@ export function GroupNotes({
   );
 }
 
-/**
- * What names records. It goes while they are looked up again, and the focus that was on one
- * of its links goes to the row, which stays.
- */
-function Named({ children }: { children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const here = ref.current;
-    return () => {
-      const row = here?.closest('li')?.firstElementChild;
-      if (here?.contains(document.activeElement) && row instanceof HTMLElement) {
-        row.focus({ preventScroll: true });
-      }
-    };
-  }, []);
-  return (
-    <div ref={ref} className="contents">
-      {children}
-    </div>
-  );
-}
-
 function OriginText({ origin, names }: { origin: HitOrigin | null; names: RepositoryNames }) {
-  if (origin === null || origin.state === 'held') return <p>Origin not checked yet</p>;
+  if (origin === null) return <p>Origin not checked yet</p>;
   const places = (
     <Listed>
       {origin.places.map((place) => (
@@ -136,12 +110,10 @@ function OriginText({ origin, names }: { origin: HitOrigin | null; names: Reposi
   switch (origin.state) {
     case 'traced':
       return (
-        <Named>
-          <p>
-            {origin.places.length === 1 ? 'Origin: ' : 'Origins: '}
-            {places}
-          </p>
-        </Named>
+        <p>
+          {origin.places.length === 1 ? 'Origin: ' : 'Origins: '}
+          {places}
+        </p>
       );
     case 'none':
       return <p>No origin recorded: the line cites nothing.</p>;
@@ -149,12 +121,10 @@ function OriginText({ origin, names }: { origin: HitOrigin | null; names: Reposi
       return <p>Origin not known: its records could not be read.</p>;
     case 'gap':
       return (
-        <Named>
-          <p>
-            Origin not fully known: {origin.gaps.map((gap) => GAPS[gap]).join('; ')}.
-            {origin.places.length > 0 ? <> Found: {places}.</> : null}
-          </p>
-        </Named>
+        <p>
+          Origin not fully known: {origin.gaps.map((gap) => GAPS[gap]).join('; ')}.
+          {origin.places.length > 0 ? <> Found: {places}.</> : null}
+        </p>
       );
     case 'apart':
       return null;

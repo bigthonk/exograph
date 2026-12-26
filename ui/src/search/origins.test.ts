@@ -2,15 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import type { Hit, LinksArgs } from '../api/generated';
-import {
-  MAX_CALLS,
-  countOrigins,
-  groupHits,
-  held,
-  readGrouped,
-  traceHits,
-  withGrouped,
-} from './origins';
+import { MAX_CALLS, countOrigins, groupHits, readGrouped, traceHits, withGrouped } from './origins';
 import { VAULT, ferry, idOf, madeMemory, type MadeLine } from './testing';
 
 type Answer = (tool: string, args: unknown) => unknown;
@@ -424,17 +416,15 @@ describe('looking the origins up', () => {
     expect(error?.status).toBe(429);
   });
 
-  it('keeps only which hits were together while they are looked up again', async () => {
+  it('tells of the refusal, not of a line that was gone before it', async () => {
     const { memory, hits } = ferry();
-    const { origins, members } = await grouped(memory.answer, hits);
-    const again = groupHits(hits, (hit) => {
-      const origin = origins.get(hit);
-      return origin ? held(origin) : null;
+    const { api } = asking((tool, args) => {
+      const { note } = args as { note: string };
+      if (note === 'copy-01.md') throw new ApiError(404, 'not_found', 'gone');
+      if (note === 'copy-05.md') throw new ApiError(429, 'refused', 'Wait.');
+      return memory.answer(tool, args);
     });
-    expect(again.map((group) => group.hits)).toEqual(members);
-    expect(again.flatMap((group) => group.ties)).toEqual([]);
-    expect(again.flatMap((group) => group.origin?.places ?? [])).toEqual([]);
-    expect(countOrigins(again)).toBe(0);
+    expect((await traceHits(api, hits, live())).error?.status).toBe(429);
   });
 
   it('has nothing to look up for code, history and whole notes', async () => {
