@@ -163,12 +163,13 @@ def describe(kind, key, target, lines):
 
 def poll(client, watch_id, watch):
     key = parse(watch["ref"])
+    seen = watch["seen"]
+    require(isinstance(seen, list) and all(isinstance(value, str) for value in seen))
     require(key[0] in readable_vaults(client))
     changes = snapshot(client, key)
     # MCP has no snapshot transaction. Check the graph again before showing or accepting it.
     require(snapshot(client, key) == changes)
     require(key[0] in readable_vaults(client))
-    seen = watch["seen"]
     current = {digest([item["kind"], item["ref"], item["target"]]): item for item in changes}
     # The workflow is append-only. A vanished link may be missing from the index.
     require(set(seen) <= current.keys())

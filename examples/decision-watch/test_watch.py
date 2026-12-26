@@ -181,11 +181,15 @@ class Replay(unittest.TestCase):
         damaged = self.run_cli("add", COURIER)["id"]
         state = json.loads(self.state.read_bytes())
         watches, = state.values()
-        del watches[damaged]["seen"]
-        self.state.write_text(json.dumps(state))
-        items = self.run_cli("poll", code=1)["watches"]
-        self.assertEqual({i["id"]: i["status"] for i in items},
-                         {healthy: "quiet", damaged: "unavailable"})
+        entry = watches[damaged]
+        for fields in ({}, {"seen": ""}, {"seen": {}}, {"seen": [None]}):
+            with self.subTest(fields=fields):
+                watches[damaged] = {"ref": entry["ref"], **fields}
+                self.state.write_text(json.dumps(state))
+                items = self.run_cli("poll", code=1)["watches"]
+                self.assertEqual({i["id"]: i["status"] for i in items},
+                                 {healthy: "quiet", damaged: "unavailable"})
+                self.assertEqual(self.state.read_text(), json.dumps(state))
 
     def test_repeated_dependency_and_an_unresolved_copy(self):
         pointer = "[[Harbor refunds#^0ca6a6b41913]]"
