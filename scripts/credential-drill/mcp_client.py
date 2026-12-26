@@ -1,0 +1,771 @@
+"""Secret-safe Streamable HTTP MCP client and disposable root helper for credential drills.
+
+Python 3.9+ standard library only. Never acts on a real service or prints raw tokens.
+"""
+
+from datetime import datetime, timezone
+import http.client
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+
+PROTOCOL = "2025-11-25"
+PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+MAX_ANSWER_BYTES = 4 * 1024 * 1024
+JSON_CT = "application/json"
+EVENTS_CT = "text/event-stream"
+
+TOKEN_RE = re.compile(r"exg_([0-9a-f]{12})_([0-9a-f]{64})")
+ANY_TOKEN_RE = re.compile(r"exg_[0-9a-fA-F]{12}_[0-9a-fA-F]{16,}")
+SESSION_ID_RE = re.compile(r"[\x21-\x7e]{1,256}")
+SERVING_RE = re.compile(r"over HTTP at http://127\.0\.0\.1:(\d+)(/\S*)\n")
+
+START_TIMEOUT_S = 30.0
+STOP_TIMEOUT_S = 45.0
+CMD_TIMEOUT_S = 30.0
+
+MISSING_DATA_TOOL_ERRORS = frozenset({"not_indexed", "cursor_expired", "internal"})
+KNOWN_TOOL_ERRORS = frozenset({
+    "refused", "not_indexed", "cursor_expired", "internal",
+    "invalid_argument", "not_found", "ambiguous", "stale_checksum", "invalid_line",
+})
+
+O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+class DrillFailure(Exception):
+    """Structured failure separating negative results from missing/incomplete data.
+
+    `outcome_class` is either:
+    - "negative": a complete, trustworthy check disproved the requirement (exit 1)
+    - "missing_data": missing, truncated, unindexed, or unavailable evidence (exit 3)
+    """
+
+    def __init__(self, outcome_class, kind, reason, detail, client=None, **evidence):
+        super().__init__(detail)
+        if outcome_class not in ("negative", "missing_data"):
+            raise ValueError("unexpected outcome_class")
+        self.outcome_class = outcome_class
+        self.kind = kind
+        self.reason = reason
+        self.detail = detail
+        self.client = client
+        self.evidence = evidence
+
+    def to_dict(self):
+        out = {
+            "outcome_class": self.outcome_class,
+            "kind": self.kind,
+            "reason": self.reason,
+            "detail": self.detail,
+        }
+        if self.client:
+            out["client"] = self.client
+        out.update(self.evidence)
+        return out
+
+
+class ToolCallError(DrillFailure):
+    """Error body returned by an Exograph MCP tool call."""
+
+    def __init__(self, code, body, client=None):
+        outcome = "missing_data" if code in MISSING_DATA_TOOL_ERRORS else "negative"
+        kind = "missing_data" if outcome == "missing_data" else "tool_error"
+        reason = "tool_" + code if code in KNOWN_TOOL_ERRORS else "tool_error"
+        super().__init__(outcome, kind, reason, "tool call returned error code " + (code or "unknown"),
+                         client=client, tool_error_code=code or "unknown")
+        self.code = code
+        self.body = body
+
+
+def dig(value, *keys):
+    """Return nested dict member at `keys`, or None if absent or wrong shape."""
+    for key in keys:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
+def parse_rfc3339(text):
+    """Parse an RFC 3339 UTC timestamp string into an aware datetime, or None."""
+    if not isinstance(text, str) or not text:
+        return None
+    normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        dt = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    return dt.astimezone(timezone.utc)
+
+
+def expires_in_seconds(expires_text, now=None):
+    """Whole seconds remaining until `expires_text`, or None if unparseable."""
+    dt = parse_rfc3339(expires_text)
+    if dt is None:
+        return None
+    ref = now if now is not None else datetime.now(timezone.utc)
+    return int((dt - ref).total_seconds())
+
+
+class PrivateTokenFile:
+    """A private 0600 temporary file storing exactly one bearer token."""
+
+    def __init__(self, path):
+        self.path = path
+        self.removed = False
+
+    @classmethod
+    def create(cls, directory, filename, token):
+        """Write `token` to a brand-new 0600 regular file inside `directory`."""
+        if not isinstance(token, str) or not token or any(c in token for c in ("\n", "\r", "\x00")):
+            raise DrillFailure("missing_data", "internal", "invalid_token_value",
+                               "refusing to write a malformed token to disk")
+        path = os.path.join(directory, filename)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW
+        try:
+            fd = os.open(path, flags, 0o600)
+        except OSError as exc:
+            raise DrillFailure("missing_data", "internal", "token_file_create_failed",
+                               "could not create private temporary token file") from exc
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or (st.st_mode & 0o077):
+                raise DrillFailure("negative", "permission", "insecure_token_file",
+                                   "temporary token file did not have owner-only 0600 permissions")
+            with os.fdopen(fd, "wb") as handle:
+                fd = -1
+                handle.write((token + "\n").encode("ascii"))
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            if fd >= 0:
+                os.close(fd)
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise
+        return cls(path)
+
+    def read(self):
+        """Read and return the token after checking owner and 0600 permissions."""
+        flags = os.O_RDONLY | O_NOFOLLOW
+        try:
+            fd = os.open(self.path, flags)
+        except OSError as exc:
+            raise DrillFailure("missing_data", "internal", "token_file_unreadable",
+                               "private temporary token file could not be opened") from exc
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise DrillFailure("negative", "permission", "insecure_token_file",
+                                   "token path is not a regular file")
+            if st.st_uid != os.geteuid():
+                raise DrillFailure("negative", "permission", "insecure_token_file",
+                                   "token file is not owned by the current user")
+            if st.st_mode & 0o077:
+                raise DrillFailure("negative", "permission", "insecure_token_file",
+                                   "token file is accessible to group or others; expected mode 0600")
+            with os.fdopen(fd, "rb") as handle:
+                fd = -1
+                raw = handle.read(4096)
+        finally:
+            if fd >= 0:
+                os.close(fd)
+        try:
+            text = raw.decode("ascii").rstrip("\r\n")
+        except UnicodeDecodeError as exc:
+            raise DrillFailure("missing_data", "internal", "invalid_token_value",
+                               "token file did not contain valid ASCII") from exc
+        if not text or any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in text):
+            raise DrillFailure("missing_data", "internal", "invalid_token_value",
+                               "token file did not contain one single-line bearer token")
+        return text
+
+    def shred_and_unlink(self):
+        """Overwrite the token file with zero bytes and remove it."""
+        if not os.path.lexists(self.path):
+            self.removed = True
+            return
+        try:
+            fd = os.open(self.path, os.O_WRONLY | O_NOFOLLOW)
+            try:
+                st = os.fstat(fd)
+                if stat.S_ISREG(st.st_mode) and st.st_size > 0:
+                    os.write(fd, b"\x00" * st.st_size)
+                    os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(self.path)
+        except OSError:
+            pass
+        self.removed = not os.path.lexists(self.path)
+
+
+class HttpResponse:
+    """Buffered HTTP response with bounded body and parsed SSE events."""
+
+    def __init__(self, status, headers, body_bytes):
+        self.status = status
+        self.headers = {k.lower(): v for k, v in headers}
+        self.body_bytes = body_bytes
+
+    def header(self, name):
+        return self.headers.get(name.lower(), "")
+
+    def media_type(self):
+        return self.header("content-type").split(";")[0].strip().lower()
+
+    def parse_json(self):
+        try:
+            return json.loads(self.body_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+            raise DrillFailure("missing_data", "wrong_answer", "not_json",
+                               "server response was not valid JSON",
+                               http_status=self.status) from exc
+
+    def sse_events(self):
+        """Yield raw data payloads from a text/event-stream body."""
+        data = []
+        for raw_line in self.body_bytes.splitlines():
+            line = raw_line.rstrip(b"\r")
+            if line.startswith(b"data:"):
+                data.append(line[5:].lstrip(b" "))
+            elif not line and data:
+                yield b"\n".join(data)
+                data = []
+        if data:
+            yield b"\n".join(data)
+
+    def error_code(self):
+        try:
+            parsed = self.parse_json()
+        except DrillFailure:
+            return None
+        code = dig(parsed, "error", "code")
+        return code if isinstance(code, str) and code in KNOWN_TOOL_ERRORS else None
+
+    def is_service_refusal(self):
+        """True iff this is Exograph's 401 Bearer refusal per docs/CONTRACT.md §7.4."""
+        return (
+            self.status == 401
+            and self.header("www-authenticate").lower().startswith("bearer")
+            and self.error_code() == "refused"
+        )
+
+
+class LoopbackEndpoint:
+    """Loopback-only HTTP endpoint for the disposable drill server."""
+
+    def __init__(self, host, port, path):
+        if host != "127.0.0.1":
+            raise DrillFailure("negative", "configuration", "non_loopback_endpoint",
+                               "credential drill only permits loopback 127.0.0.1 endpoints")
+        self.host = host
+        self.port = port
+        self.path = path
+        self.authority = "%s:%d" % (host, port)
+
+    def request(self, method, seconds, token_file=None, session=None, version=None, message=None):
+        headers = [
+            ("Host", self.authority),
+            ("User-Agent", "exograph-credential-drill"),
+            ("Accept", EVENTS_CT if method == "GET" else JSON_CT + ", " + EVENTS_CT),
+            ("Connection", "close"),
+        ]
+        body = None
+        if message is not None:
+            body = json.dumps(message).encode("utf-8")
+            headers.append(("Content-Type", JSON_CT))
+            headers.append(("Content-Length", str(len(body))))
+        if token_file is not None:
+            headers.append(("Authorization", "Bearer " + token_file.read()))
+        if session:
+            headers.append(("Mcp-Session-Id", session))
+        if version:
+            headers.append(("MCP-Protocol-Version", version))
+
+        expired = False
+        sock = None
+        timer = None
+        response = None
+        try:
+            sock = socket.create_connection((self.host, self.port), timeout=seconds)
+
+            def on_timeout():
+                nonlocal expired
+                expired = True
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+            timer = threading.Timer(seconds, on_timeout)
+            timer.daemon = True
+            timer.start()
+
+            conn = http.client.HTTPConnection(self.host, self.port)
+            conn.sock = sock
+            conn.putrequest(method, self.path, skip_host=True, skip_accept_encoding=True)
+            for name, value in headers:
+                conn.putheader(name, value)
+            conn.endheaders(body)
+            response = conn.getresponse()
+
+            parts = []
+            taken = 0
+            while True:
+                chunk = response.read1(65536)
+                if expired:
+                    raise DrillFailure("missing_data", "transport", "timeout",
+                                       "no complete answer within %g seconds" % seconds)
+                if not chunk:
+                    if response.length:
+                        raise DrillFailure("missing_data", "transport", "connection_lost",
+                                           "connection ended before the full answer arrived")
+                    break
+                taken += len(chunk)
+                if taken > MAX_ANSWER_BYTES:
+                    raise DrillFailure("missing_data", "wrong_answer", "answer_too_large",
+                                       "server answer exceeded 4 MiB limit")
+                parts.append(chunk)
+            return HttpResponse(response.status, response.getheaders(), b"".join(parts))
+        except DrillFailure:
+            raise
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            if expired or isinstance(exc, (socket.timeout, TimeoutError)):
+                raise DrillFailure("missing_data", "transport", "timeout",
+                                   "no complete answer within %g seconds" % seconds) from None
+            raise DrillFailure("missing_data", "transport", "connection_failed",
+                               "loopback HTTP request failed before a complete answer arrived") from None
+        finally:
+            if timer is not None:
+                timer.cancel()
+            if response is not None:
+                response.close()
+            if sock is not None:
+                sock.close()
+
+
+class McpClient:
+    """One MCP client over Streamable HTTP backed by a PrivateTokenFile."""
+
+    def __init__(self, role, endpoint, token_file, timeout=10.0):
+        self.role = role
+        self.endpoint = endpoint
+        self.token_file = token_file
+        self.timeout = timeout
+        self.session = None
+        self.version = None
+        self._next_id = 0
+
+    def _next_request_id(self):
+        self._next_id += 1
+        return self._next_id
+
+    def raw_post(self, message, timeout=None, session_override=None, include_session=True):
+        session = session_override if session_override is not None else (self.session if include_session else None)
+        return self.endpoint.request(
+            "POST", timeout or self.timeout, token_file=self.token_file,
+            session=session, version=self.version if session else None, message=message,
+        )
+
+    def _http_error(self, answer, default_refused_reason="token_refused"):
+        status = answer.status
+        if status == 401:
+            return DrillFailure("negative", "permission", default_refused_reason,
+                                "credential was refused by the server (HTTP 401)",
+                                client=self.role, http_status=401)
+        if status == 403:
+            return DrillFailure("negative", "permission", "forbidden",
+                                "request was forbidden by the server (HTTP 403)",
+                                client=self.role, http_status=403)
+        if status == 404 and self.session:
+            return DrillFailure("negative", "continuity", "session_not_found",
+                                "server did not recognise the open MCP session (HTTP 404)",
+                                client=self.role, http_status=404)
+        if status == 429 or status >= 500:
+            return DrillFailure("missing_data", "unavailable", "http_%d" % status,
+                                "server could not serve the request (HTTP %d)" % status,
+                                client=self.role, http_status=status)
+        return DrillFailure("missing_data", "wrong_answer", "unexpected_status",
+                            "unexpected HTTP status %d from MCP endpoint" % status,
+                            client=self.role, http_status=status)
+
+    def _extract_reply(self, answer, expected_id):
+        media = answer.media_type()
+        if media == EVENTS_CT:
+            messages = []
+            for payload in answer.sse_events():
+                if payload.strip():
+                    try:
+                        messages.append(json.loads(payload.decode("utf-8")))
+                    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+                        raise DrillFailure("missing_data", "wrong_answer", "not_json",
+                                           "event stream carried invalid JSON",
+                                           client=self.role) from exc
+        elif media == JSON_CT:
+            messages = [answer.parse_json()]
+        else:
+            raise DrillFailure("missing_data", "wrong_answer", "not_mcp",
+                               "MCP answer was neither JSON nor an event stream",
+                               client=self.role)
+
+        for message in messages:
+            if (isinstance(message, dict) and message.get("jsonrpc") == "2.0"
+                    and type(message.get("id")) is int and message["id"] == expected_id
+                    and "method" not in message):
+                return message
+        raise DrillFailure("missing_data", "transport", "incomplete_response",
+                           "response ended without the matching JSON-RPC reply",
+                           client=self.role)
+
+    def request(self, method, params=None, timeout=None, refused_reason="token_refused"):
+        req_id = self._next_request_id()
+        message = {"jsonrpc": "2.0", "id": req_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        answer = self.raw_post(message, timeout=timeout)
+        if answer.status != 200:
+            raise self._http_error(answer, default_refused_reason=refused_reason)
+        if method == "initialize":
+            session_id = answer.header("mcp-session-id")
+            if not SESSION_ID_RE.fullmatch(session_id):
+                raise DrillFailure("missing_data", "wrong_answer", "no_session",
+                                   "initialize returned no usable Mcp-Session-Id",
+                                   client=self.role)
+            self.session = session_id
+        reply = self._extract_reply(answer, req_id)
+        if "error" in reply:
+            raise DrillFailure("missing_data", "wrong_answer", "rpc_error",
+                               "server answered with a JSON-RPC error", client=self.role)
+        result = reply.get("result")
+        if not isinstance(result, dict):
+            raise DrillFailure("missing_data", "wrong_answer", "not_mcp",
+                               "JSON-RPC reply lacked a result object", client=self.role)
+        return result
+
+    def initialize(self, refused_reason="token_refused"):
+        result = self.request(
+            "initialize",
+            {
+                "protocolVersion": PROTOCOL,
+                "capabilities": {},
+                "clientInfo": {"name": "credential-drill-" + self.role, "version": "1"},
+            },
+            refused_reason=refused_reason,
+        )
+        version = result.get("protocolVersion")
+        if version not in PROTOCOLS:
+            raise DrillFailure("missing_data", "wrong_answer", "protocol_version",
+                               "server selected an unsupported MCP protocol version",
+                               client=self.role)
+        if dig(result, "serverInfo", "name") != "exograph" or not isinstance(
+            dig(result, "capabilities", "tools"), dict
+        ):
+            raise DrillFailure("missing_data", "wrong_answer", "not_exograph",
+                               "endpoint did not identify itself as Exograph with tools",
+                               client=self.role)
+        self.version = version
+        answer = self.raw_post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        if answer.status != 202:
+            raise self._http_error(answer, default_refused_reason=refused_reason)
+        return result
+
+    def ping(self, refused_reason="token_refused"):
+        if self.request("ping", refused_reason=refused_reason) != {}:
+            raise DrillFailure("missing_data", "wrong_answer", "bad_ping",
+                               "ping returned a non-empty result", client=self.role)
+
+    def tool(self, name, arguments, timeout=None, refused_reason="token_refused"):
+        result = self.request(
+            "tools/call",
+            {"name": name, "arguments": arguments},
+            timeout=timeout,
+            refused_reason=refused_reason,
+        )
+        body = result.get("structuredContent")
+        content = result.get("content")
+        if not isinstance(body, dict) or not isinstance(content, list) or len(content) != 1:
+            raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
+                               "tool response did not carry structuredContent and one content item",
+                               client=self.role)
+        text = dig(content[0], "text")
+        if not isinstance(text, str):
+            raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
+                               "tool content item was not text", client=self.role)
+        try:
+            parsed_text = json.loads(text)
+        except (ValueError, RecursionError) as exc:
+            raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
+                               "tool text content was not valid JSON", client=self.role) from exc
+        if parsed_text != body:
+            raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
+                               "tool structuredContent and text content differed", client=self.role)
+        if result.get("isError"):
+            code = dig(body, "error", "code")
+            raise ToolCallError(code if isinstance(code, str) else "", body, client=self.role)
+        return body
+
+    def close(self):
+        if not self.session:
+            return False
+        session = self.session
+        answer = self.endpoint.request(
+            "DELETE", self.timeout, token_file=self.token_file,
+            session=session, version=self.version,
+        )
+        self.session = None
+        return answer.status in (200, 202, 204)
+
+
+class DisposableRoot:
+    """An isolated disposable Exograph root with 0700 workspace and 0600 token files."""
+
+    def __init__(self, binary, config_toml):
+        self.binary = os.path.abspath(binary)
+        self.config_toml = config_toml
+        self.workspace = tempfile.mkdtemp(prefix="exograph-credential-drill-")
+        os.chmod(self.workspace, 0o700)
+        self.root = os.path.join(self.workspace, "root")
+        self.tokens_dir = os.path.join(self.workspace, "tokens")
+        self.log_path = os.path.join(self.workspace, "server.log")
+        self.process = None
+        self.token_files = []
+        self.secrets = set()
+        self.cleaned = False
+        # Isolate HOME and strip GIT_* variables so no real user state takes part.
+        self.env = {
+            "HOME": self.workspace,
+            "LANG": "C.UTF-8",
+            "PATH": os.environ.get("PATH", os.defpath),
+        }
+
+    def prepare(self):
+        os.mkdir(self.root, 0o700)
+        os.mkdir(self.tokens_dir, 0o700)
+        self.write_config(self.config_toml)
+
+    def write_config(self, config_toml):
+        path = os.path.join(self.root, "exograph.toml")
+        tmp_path = path + ".tmp"
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                fd = -1
+                handle.write(config_toml.encode("utf-8"))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, path)
+        except BaseException:
+            if fd >= 0:
+                os.close(fd)
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+
+    def register_secret(self, value):
+        """Record a secret or canary that must never appear in drill output."""
+        if not value:
+            return
+        self.secrets.add(value)
+        match = TOKEN_RE.fullmatch(value)
+        if match:
+            # Also track the 64-hex random suffix alone so partial leaks are caught.
+            self.secrets.add(match.group(2))
+
+    def _run_cli(self, *args):
+        try:
+            done = subprocess.run(
+                [self.binary, *args],
+                env=self.env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=CMD_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise DrillFailure("missing_data", "unavailable", "cli_timeout",
+                               "exograph command timed out") from exc
+        except OSError as exc:
+            raise DrillFailure("missing_data", "unavailable", "cli_exec_failed",
+                               "could not run the exograph binary") from exc
+        stdout = done.stdout.decode("utf-8", errors="replace")
+        stderr = done.stderr.decode("utf-8", errors="replace")
+        return done.returncode, stdout, stderr
+
+    def issue_credential(self, role, as_identity, for_identities=(), expires="1h"):
+        args = ["credential", "issue", "--root", self.root, "--as", as_identity]
+        for who in for_identities:
+            args.extend(["--for", who])
+        if expires is not None:
+            args.extend(["--expires", expires])
+        rc, stdout, _stderr = self._run_cli(*args)
+        if rc != 0:
+            raise DrillFailure("negative", "permission", "credential_issue_failed",
+                               "exograph credential issue failed for " + role, client=role)
+        try:
+            data = json.loads(stdout)
+        except ValueError as exc:
+            raise DrillFailure("missing_data", "wrong_answer", "invalid_cli_json",
+                               "exograph credential issue did not return JSON", client=role) from exc
+        token = data.pop("token", None)
+        if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
+            raise DrillFailure("missing_data", "wrong_answer", "missing_issued_token",
+                               "exograph credential issue did not return a valid token", client=role)
+        cred_id = data.get("id")
+        if not isinstance(cred_id, str) or not re.fullmatch(r"[0-9a-f]{12}", cred_id):
+            raise DrillFailure("missing_data", "wrong_answer", "invalid_credential_id",
+                               "exograph credential issue did not return a valid credential id",
+                               client=role)
+        self.register_secret(token)
+        cred_file = os.path.join(self.root, "credentials", cred_id + ".json")
+        if os.path.isfile(cred_file):
+            st = os.lstat(cred_file)
+            if st.st_mode & 0o077:
+                raise DrillFailure("negative", "permission", "insecure_credential_file",
+                                   "root credential metadata file is accessible to group or others",
+                                   client=role)
+            with open(cred_file, "r", encoding="utf-8", errors="replace") as handle:
+                if self.contains_secret(handle.read()):
+                    raise DrillFailure("negative", "secret_leak", "credential_file_stored_token",
+                                       "root credential metadata file stored raw token material",
+                                       client=role)
+        token_file = PrivateTokenFile.create(self.tokens_dir, "%s-%s.token" % (role, cred_id), token)
+        self.token_files.append(token_file)
+        record = {
+            "role": role,
+            "id": cred_id,
+            "ref": data.get("ref"),
+            "chain": data.get("chain"),
+            "state": data.get("state"),
+            "created": data.get("created"),
+            "expires": data.get("expires"),
+            "revoked": data.get("revoked"),
+            "parent": data.get("parent"),
+        }
+        return record, token_file
+
+    def list_credentials(self):
+        rc, stdout, stderr = self._run_cli("credential", "list", "--root", self.root)
+        if rc != 0:
+            raise DrillFailure("missing_data", "unavailable", "credential_list_failed",
+                               "exograph credential list failed")
+        if self.contains_secret(stdout) or self.contains_secret(stderr):
+            raise DrillFailure("negative", "secret_leak", "credential_list_leaked_secret",
+                               "exograph credential list output contained a secret token")
+        if "skipped:" in stderr:
+            raise DrillFailure("missing_data", "missing_data", "unreadable_credential_file",
+                               "credential list skipped one or more unreadable credential files")
+        try:
+            items = json.loads(stdout)
+        except ValueError as exc:
+            raise DrillFailure("missing_data", "wrong_answer", "invalid_cli_json",
+                               "exograph credential list did not return JSON") from exc
+        if not isinstance(items, list):
+            raise DrillFailure("missing_data", "wrong_answer", "invalid_cli_json",
+                               "exograph credential list did not return a JSON array")
+        return items
+
+    def revoke_credential(self, cred_id):
+        rc, stdout, _stderr = self._run_cli("credential", "revoke", "--root", self.root, cred_id)
+        if rc != 0:
+            raise DrillFailure("negative", "revocation", "credential_revoke_failed",
+                               "exograph credential revoke failed")
+        if self.contains_secret(stdout):
+            raise DrillFailure("negative", "secret_leak", "credential_revoke_leaked_secret",
+                               "exograph credential revoke output contained a secret token")
+        try:
+            data = json.loads(stdout)
+        except ValueError as exc:
+            raise DrillFailure("missing_data", "wrong_answer", "invalid_cli_json",
+                               "exograph credential revoke did not return JSON") from exc
+        if not isinstance(data, dict):
+            raise DrillFailure("missing_data", "wrong_answer", "invalid_cli_json",
+                               "exograph credential revoke did not return a JSON object")
+        return data
+
+    def start_server(self):
+        fd = os.open(self.log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as log_handle:
+            self.process = subprocess.Popen(
+                [self.binary, "serve", "--root", self.root, "--http", "127.0.0.1:0"],
+                env=self.env,
+                stdin=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=log_handle,
+                start_new_session=True,
+            )
+        deadline = time.monotonic() + START_TIMEOUT_S
+        while time.monotonic() < deadline and self.process.poll() is None:
+            try:
+                with open(self.log_path, "r", encoding="utf-8", errors="replace") as handle:
+                    match = SERVING_RE.search(handle.read())
+            except OSError:
+                match = None
+            if match:
+                return LoopbackEndpoint("127.0.0.1", int(match.group(1)), match.group(2))
+            time.sleep(0.05)
+        raise DrillFailure("missing_data", "unavailable", "server_did_not_start",
+                           "disposable loopback server did not start within %gs" % START_TIMEOUT_S)
+
+    def contains_secret(self, text):
+        if not text:
+            return False
+        if ANY_TOKEN_RE.search(text):
+            return True
+        return any(secret in text for secret in self.secrets)
+
+    def cleanup(self):
+        """Stop the loopback server, shred private token files, and delete the workspace."""
+        server_stopped = True
+        server_exit_code = None
+        if self.process is not None:
+            if self.process.poll() is None:
+                try:
+                    self.process.send_signal(signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    self.process.wait(timeout=STOP_TIMEOUT_S)
+                except subprocess.TimeoutExpired:
+                    try:
+                        self.process.kill()
+                    except ProcessLookupError:
+                        pass
+                    self.process.wait(timeout=10)
+            server_exit_code = self.process.returncode
+            server_stopped = self.process.poll() is not None
+
+        removed_tokens = 0
+        for tf in self.token_files:
+            tf.shred_and_unlink()
+            if tf.removed:
+                removed_tokens += 1
+
+        if os.path.lexists(self.workspace):
+            shutil.rmtree(self.workspace, ignore_errors=True)
+        temp_removed = not os.path.lexists(self.workspace)
+        self.cleaned = server_stopped and temp_removed
+        return {
+            "server_stopped": server_stopped,
+            "server_exit_code": server_exit_code,
+            "token_files_removed": removed_tokens,
+            "token_files_total": len(self.token_files),
+            "temp_removed": temp_removed,
+        }
