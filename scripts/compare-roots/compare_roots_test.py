@@ -328,6 +328,37 @@ class Rules(unittest.TestCase):
         self.assertEqual((row["class"], row["why"]), ("divergent", ["one_write"]))
         self.assertEqual([p["note"] for p in row["differs"][0]["left"]], ["more.md"])
 
+    def test_one_unknown_correction_stands_for_one(self):
+        """Two corrections of known writes on the left. On the right, one or two unknown ones."""
+        first, one, two = ("%s.1" % (c * 12) for c in "abc")
+
+        def side(name, *writes):
+            return snap(name, note("p.md", line(8, "x", first, replaced_by=[
+                {"note": "r%d.md" % i, "line": 8} for i in range(len(writes))])),
+                *(note("r%d.md" % i, line(8, "new", w)) for i, w in enumerate(writes)))
+        for right, verdict, shown in (((None,), "divergent", 2), ((None, None), "unresolved", 0)):
+            report = run(side("a", one, two), side("b", *right))
+            row, = [r for r in report["vaults"][0]["lines"] if r["left"][0]["note"] == "p.md"]
+            self.assertEqual((row["class"], row["why"]), (verdict, ["one_write", "alike_later"]))
+            self.assertEqual(sum(len(d["left"]) for d in row["differs"]), shown)
+            self.assertEqual("more than the other, the left" in compare.render(report), shown > 0)
+
+    def test_a_map_needs_a_line_that_each_note_holds_once(self):
+        one = "a" * 12 + ".1"
+        lines = line(8, "x", one), line(9, "x")
+        rows = run(snap("a", note("p.md", *lines)), snap("b", note("p.md", *lines)),
+                   mapping(("p.md", "p.md")))["vaults"][0]["lines"]
+        self.assertEqual([r["class"] for r in rows], ["shared", "unresolved"])
+
+    def test_a_write_id_goes_before_a_map(self):
+        one = "a" * 12 + ".1"
+        rows = run(snap("a", note("p.md", line(8, "x", one))),
+                   snap("b", note("q.md", line(8, "x")), note("r.md", line(8, "x", one))),
+                   mapping(("p.md", "q.md")))["vaults"][0]["lines"]
+        self.assertEqual([(r["class"], r["why"], r["right"][0]["note"]) for r in rows],
+                         [("shared", ["one_write"], "r.md"),
+                          ("unresolved", ["no_write_right"], "q.md")])
+
     def test_a_pointer_to_a_line_that_is_gone(self):
         for ours, theirs, why in ((0, 1, ["lost_right"]), (1, 0, ["lost_left"]),
                                   (1, 1, ["lost_left", "lost_right"])):
@@ -371,9 +402,10 @@ class Rules(unittest.TestCase):
                 self.assertEqual((row["class"], row["why"]), ("divergent", ["one_write"]))
                 row = self.lineage(kind, (["n"],), ([],))
                 self.assertEqual(row["class"], "divergent")
-                self.assertEqual(row["differs"], [{"what": kind, "right": [], "left": [{
-                    "vault": VAULT, "note": "p.md", "lines": [10, 10], "line_id": sha("n|")[7:19],
-                    "checksum": row["left"][0]["checksum"]}]}])
+                self.assertEqual(row["differs"], [{
+                    "what": kind, "alike": False, "right": [], "left": [{
+                        "vault": VAULT, "note": "p.md", "lines": [10, 10],
+                        "line_id": sha("n|")[7:19], "checksum": row["left"][0]["checksum"]}]}])
 
     def test_missing_data_is_not_taken_for_a_difference(self):
         """Every pair of what the sides show, with what each may be missing. A difference is
@@ -512,79 +544,77 @@ class Rules(unittest.TestCase):
 class Histories(unittest.TestCase):
     """Random histories of a copied root, compared with what really happened."""
 
-    def side(self, rng, name, notes, retype):
-        """Goes on from a copy: writes, corrects, renames, deletes and types again."""
+    def side(self, rng, name, notes):
+        """Goes on from a copy: writes, corrects, renames, deletes and types again. A note keeps
+        its title, by which a correction in any note finds the line it is about."""
         notes = copy.deepcopy(notes)
-        renamed = {path: path for path in notes}
-        for step in range(rng.randrange(8)):
+        titles = {path: path for path in notes}
+        for step in range(rng.randrange(9)):
             path = rng.choice(sorted(notes))
             lines, write = notes[path], "%s.%d" % (sha(name)[7:19], step + 1)
-            number, what = max([7, *(x["line"] for x in lines)]) + 1, rng.randrange(6)
+            number, what = max([7, *(x["line"] for x in lines)]) + 1, rng.randrange(7)
             made = {"truth": (name, step), "about": None}
+            about = rng.choice(sorted(notes))
             if what == 0:
                 lines.append({**line(number, rng.choice("tuvw"), write, name + str(step)), **made})
-            elif what in (1, 2) and lines:
+            elif what in (1, 2, 3) and notes[about]:
                 # Of few wordings, so that both sides at times correct a line alike to the byte.
-                # A map vouches for notes and cannot tell such lines apart once an id is lost.
-                old = rng.choice(lines)["digest"]
-                word = rng.choice("tu") if retype else name
-                lines.append({**line(number, "%s not %s" % (word, old), write), **made,
-                              "about": old})
-            elif what == 3:
+                old = rng.choice(notes[about])["digest"]
+                lines.append({**line(number, "%s not %s" % (rng.choice("tu"), old), write), **made,
+                              "about": (titles[about], old)})
+            elif what == 4:
                 new = "renamed-%s-%d.md" % (name, step)
                 notes[new] = [{**x, "write": None} for x in notes.pop(path)]
-                renamed = {k: new if v == path else v for k, v in renamed.items()}
-            elif what == 4 and lines and retype:
-                # Typed again to the byte, in a write of its own.
-                old = rng.choice(lines)
-                lines.append({**old, **made, "line": number, "write": write, "about": old["about"]})
+                titles[new] = titles.pop(path)
             elif what == 5 and lines:
+                # Typed again to the byte, in a write of its own.
+                lines.append({**rng.choice(lines), "truth": made["truth"],
+                              "line": number, "write": write})
+            elif what == 6 and lines:
                 lines.remove(rng.choice(lines))
-        for path, lines in notes.items():
-            for x in lines:
-                later = [y for y in lines if y["about"] == x["digest"]]
-                x["replaced_by"] = [{"note": path, "line": y["line"]} for y in later]
-                x["lost"] = int(x["about"] is not None
-                                and all(y["digest"] != x["about"] for y in lines))
-        return notes, renamed
+        placed = [(path, x) for path in sorted(notes) for x in notes[path]]
+        for path, x in placed:
+            x["replaced_by"] = [{"note": other, "line": y["line"]} for other, y in placed
+                                if y["about"] == (titles[path], x["digest"])]
+            x["lost"] = int(x["about"] is not None and all(
+                x["about"] != (titles[other], y["digest"]) for other, y in placed))
+        return notes, {title: path for path, title in titles.items()}
 
-    def expected(self, lines, truth, paths):
-        """The class of each pair of places that holds one record, worked out from where every
-        line came from. `paths` are the notes that the map pairs."""
-        def alike(a, b):
-            return lines[0][a]["digest"] == lines[1][b]["digest"]
-
+    def expected(self, lines, paths):
+        """The class of each pair of places that holds one record, from the rules in the README.
+        `paths` are the notes that the map pairs."""
         def alone(side, place):
             return sum(p[0] == place[0] and x["digest"] == lines[side][place]["digest"]
                        for p, x in lines[side].items()) == 1
 
-        one = set()
-        for a, b in itertools.product(*lines):
-            if alike(a, b) and truth[0][a] == truth[1][b]:
-                known = lines[0][a]["write"] and lines[1][b]["write"]
-                if known or ((a[0], b[0]) in paths and alone(0, a) and alone(1, b)):
-                    one.add((a, b))
-        # Each correction was made in the note of the line it is about.
-        mates = [{pair[side] for pair in one} for side in (0, 1)]
+        def writes(a, b):
+            return lines[0][a]["write"], lines[1][b]["write"]
+
+        alike = {(a, b) for a, b in itertools.product(*lines)
+                 if lines[0][a]["digest"] == lines[1][b]["digest"]}
+        one = {(a, b) for a, b in alike if writes(a, b)[0] and writes(a, b)[0] == writes(a, b)[1]}
+        one |= {(a, b) for a, b in alike if (a[0], b[0]) in paths and None in writes(a, b)
+                and alone(0, a) and alone(1, b)}
+        taken = [{pair[side] for pair in one} for side in (0, 1)]
+        may_be_one = one | {(a, b) for a, b in alike if None in writes(a, b)
+                            and a not in taken[0] and b not in taken[1]}
+
+        def could_be_the_same(left, right, allowed):
+            """Whether the later lines can be paired off one to one, tried in every way."""
+            return len(left) == len(right) and any(
+                all(pair in allowed for pair in zip(left, order))
+                for order in itertools.permutations(right))
+
         classes = {}
         for a, b in one:
             later = [[(by["note"], by["line"]) for by in lines[side][place]["replaced_by"]]
                      for side, place in ((0, a), (1, b))]
-            certain = unsure = False
-            for side in (0, 1):
-                for x in later[side]:
-                    others = [(x, y) if side == 0 else (y, x) for y in later[1 - side]]
-                    if any(pair in one for pair in others):
-                        continue
-                    if x not in mates[side] and any(
-                            alike(*pair) and pair[1 - side] not in mates[1 - side]
-                            and None in (lines[0][pair[0]]["write"], lines[1][pair[1]]["write"])
-                            for pair in others):
-                        unsure = True
-                    else:
-                        certain = True
-            unsure = unsure or lines[0][a]["lost"] or lines[1][b]["lost"]
-            classes[a, b] = "divergent" if certain else "unresolved" if unsure else "shared"
+            if not could_be_the_same(*later, may_be_one):
+                classes[a, b] = "divergent"
+            elif could_be_the_same(*later, one) and not lines[0][a]["lost"] + lines[1][b]["lost"]:
+                classes[a, b] = "shared"
+            else:
+                classes[a, b] = "unresolved"
         return classes
 
     def check(self, seeds, mapped):
@@ -597,7 +627,7 @@ class Histories(unittest.TestCase):
                 for i in range(3)}
             sides, truth, names = [], [], []
             for name in "ab":
-                notes, renamed = self.side(rng, name, base, retype=not mapped)
+                notes, renamed = self.side(rng, name, base)
                 names.append(renamed)
                 truth.append({(path, x["line"]): x["truth"]
                               for path, lines in notes.items() for x in lines})
@@ -612,8 +642,14 @@ class Histories(unittest.TestCase):
                              unordered(run(sides[1], sides[0], back)), seed)
             by_place = [{(n["note"], x["line"]): x for n in s["vaults"][0]["notes"]
                          for x in n["lines"]} for s in sides]
-            paths = set(zip(names[0].values(), names[1].values())) if mapped else set()
-            expect = self.expected(by_place, truth, paths)
+            paths = {(names[0][n], names[1][n]) for n in base} if mapped else set()
+            expect = self.expected(by_place, paths)
+            if not mapped:
+                # Without a map, one record is exactly what came from one write that both know.
+                self.assertEqual(expect.keys(), {
+                    (a, b) for a, b in itertools.product(*by_place)
+                    if truth[0][a] == truth[1][b]
+                    and by_place[0][a]["write"] and by_place[1][b]["write"]}, seed)
             listed, rows = [set(), set()], {}
             for row in report["vaults"][0]["lines"]:
                 seen[row["class"]] += 1
@@ -901,6 +937,26 @@ class Live(unittest.TestCase):
         first, second, _ = self.snapshot(root, "x")["vaults"][0]["notes"][0]["lines"]
         self.assertEqual((first["replaced_by"], first[held]["replaced_by"]), ([], 1))
         self.assertEqual(second[held]["replaced_by"], 0)
+
+    def test_a_correction_that_names_no_line(self):
+        root = self.root()
+        example_roots.put(os.path.join(root, "vaults", VAULT, "p.md"), "\n".join([
+            "- [%s] Count daily #stated (2026)" % c
+            for c in ("supersedes", "superseded", "contradiction", "endorsed", "rule")]) + "\n")
+        kept = self.snapshot(root, "x")["vaults"][0]["notes"][0]["lines"]
+        self.assertEqual([x["lost"] for x in kept], [1, 1, 1, 1, 0])
+
+    def test_every_folder_of_the_root_is_known(self):
+        office, _ = example_roots.make(self.folder)
+        linked = os.path.join(self.folder, "linked")
+        os.makedirs(os.path.join(linked, "deep"))
+        os.symlink(linked, os.path.join(office, "vaults", "team", "linked"))
+        known = snapshot.folders_of(office)
+        for folder in (os.path.join(office, "vaults", VAULT, "projects"),
+                       os.path.join(office, "vaults", VAULT, ".exograph", "writes"),
+                       os.path.join(linked, "deep")):
+            self.assertIn(snapshot.identity(folder), known)
+        self.assertNotIn(snapshot.identity(self.folder), known)
 
     def test_a_correction_whose_line_was_edited_in_one_root(self):
         one = self.root()

@@ -29,9 +29,9 @@ WHY = {
     "one_write_two_lines": "one write, and the lines differ now",
     "maybe_missing_left": "the left snapshot may not show every later line about it",
     "maybe_missing_right": "the right snapshot may not show every later line about it",
-    "alike_later": "a later line is the same on both sides, and may not be one record",
-    "lost_left": "in the left root it points at a line that is not there",
-    "lost_right": "in the right root it points at a line that is not there",
+    "alike_later": "later lines are the same on both sides, and may not be the same records",
+    "lost_left": "in the left root it points at no line, or its pointer does not resolve",
+    "lost_right": "in the right root it points at no line, or its pointer does not resolve",
     "not_open_left": "a citation does not open to the left reader",
     "not_open_right": "a citation does not open to the right reader",
     "same_bytes": "the same bytes",
@@ -221,11 +221,13 @@ class Pair:
                 add([x for x in left if x["write"] == write],
                     [x for x in right if x["write"] == write], "one_write")
             for names in sorted((x["note"], mates[x["note"]]) for x in left if x["note"] in mates):
-                pair = [[x for x in lines if x["note"] == name and x["record"] is None]
+                pair = [[x for x in lines if x["note"] == name]
                         for lines, name in zip((left, right), names)]
                 # With several equal lines in a note, a map does not say which is which. Where
-                # both have a write id the ids differ, and a map cannot make them one.
-                if [len(lines) for lines in pair] == [1, 1] and no_write(*pair):
+                # both have a write id the ids differ, and a map cannot make them one. A line that
+                # was matched by its write id stays with that record.
+                if ([len(lines) for lines in pair] == [1, 1] and no_write(*pair)
+                        and all(line["record"] is None for lines in pair for line in lines)):
                     add(*pair, "mapped")
         return records
 
@@ -236,20 +238,11 @@ class Pair:
             later = [list({(by["note"], by["line"]): self.at[side][by["note"], by["line"]]
                            for line in lines for by in line[name]}.values())
                      for side, lines in enumerate((left, right))]
-            only = [[], []]
-            for side in (0, 1):
-                for x in later[side]:
-                    alike = [y for y in later[1 - side]
-                             if y["digest"] == x["digest"] and y["record"] == x["record"]]
-                    if x["record"] is not None and alike:
-                        continue
-                    # Neither is part of a record that both sides hold.
-                    if any(no_write([x], [y]) for y in alike):
-                        doubts.append("alike_later")
-                    else:
-                        only[side].append(x)
+            only, alike = self.unmatched(*later)
+            if alike:
+                doubts.append("alike_later")
             if any(only):
-                differs.append({"what": name, "left": [loc(x) for x in only[0]],
+                differs.append({"what": name, "alike": alike, "left": [loc(x) for x in only[0]],
                                 "right": [loc(x) for x in only[1]]})
             for side, lines in enumerate((left, right)):
                 hidden = any(line["hidden"][name] for line in lines)
@@ -269,6 +262,31 @@ class Pair:
                 doubts.append("not_open_" + side)
         verdict = "divergent" if certain else "unresolved" if doubts else "shared"
         return self.row(verdict, [why, *dict.fromkeys(doubts)], left, right, differs)
+
+    @staticmethod
+    def unmatched(left, right):
+        """Of the later lines of each side: those the other side has no counterpart for, and
+        whether some lines may be counterparts and are not known to be."""
+        only, alike = [[], []], False
+        records = [{x["record"] for x in lines} for lines in (left, right)]
+        for side, lines in enumerate((left, right)):
+            only[side] = [x for x in lines
+                          if x["record"] is not None and x["record"] not in records[1 - side]]
+        rest = [index([x for x in lines if x["record"] is None], "digest")
+                for lines in (left, right)]
+        for digest in sorted(rest[0].keys() | rest[1].keys()):
+            sides = [found.get(digest, []) for found in rest]
+            # Two lines without a common record can be one only if a write id is missing. This
+            # many pairs can be made, each line used once.
+            without = [sum(x["write"] is None for x in lines) for lines in sides]
+            having = [len(lines) - n for lines, n in zip(sides, without)]
+            first, second = min(having[0], without[1]), min(having[1], without[0])
+            pairs = first + second + min(without[0] - second, without[1] - first)
+            alike = alike or pairs > 0
+            for side in (0, 1):
+                if len(sides[side]) > pairs:
+                    only[side] += sides[side]
+        return only, alike
 
     def evidence(self, left, right):
         """Whether both cite the same documents and code. Code is compared as cited."""
@@ -497,9 +515,9 @@ def compare(left, right, mapping, one_sided=False):
 GAPS = {
     "skipped_files": "the server skipped %(count)d files somewhere in this reader's vaults",
     "citations_not_open": "%(count)d citations in %(vault)s do not open to this reader",
-    "pointers_lost": "%(count)d pointers in %(vault)s name a line that is not there",
-    "later_lines_not_shown": "%(count)d later lines about lines of %(vault)s are not shown: they "
-                             "are outside --under, or do not resolve",
+    "pointers_lost": "%(count)d pointers of lines in %(vault)s are missing or do not resolve",
+    "later_lines_not_shown": "%(count)d times a line of %(vault)s is named by a later line that is "
+                             "outside --under or does not resolve",
     "vaults_not_mapped": "%(count)d vaults of the snapshot are not in the map",
     "vault_not_in_snapshot": "%(vault)s is in the map and not in the snapshot",
     "vault_not_open": "%(vault)s is not open to this reader, or there is no such vault",
@@ -557,7 +575,9 @@ def render(report):
                     if differs["what"] in LINEAGE_TEXT:
                         for side in SIDES:
                             if differs[side]:
-                                out.append("               only the %s snapshot shows it %s %s" % (
+                                # Of lines that are alike it is not known which are more.
+                                out.append("               %s the %s snapshot shows it %s %s" % (
+                                    "more than the other," if differs["alike"] else "only",
                                     side, LINEAGE_TEXT[differs["what"]], cites(differs[side])))
                     else:
                         out.append("               the %s differ" % OTHER_TEXT[differs["what"]])

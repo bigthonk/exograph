@@ -95,8 +95,8 @@ name is the same, vault ids included.
 }
 ```
 
-Start with `"notes": []`. A vault or note is paired once. Add a pair only when you know that the two are one note, for
-example because one of you renamed it.
+Start with `"notes": []`. A vault or note is paired once. Add a pair only when you know that
+the two are one note, for example because one of you renamed it.
 
 **3. Compare.** `--json` prints the report as data, and `--one-sided` also lists the lines
 and notes that only one snapshot holds. Without it they are only counted.
@@ -130,9 +130,11 @@ Two lines are **one record** when their bytes are equal and either
   has a write id. A map cannot make one record of two writes, or one note of two in which
   every line has another write. It is taken at its word otherwise: a line typed to the byte in
   both notes, same author and day included, counts as one once a rename has cost it its id.
+  A line that was matched by its write id stays with that match.
 
-Equal lines that are not part of such a record are in rows of their own. Paths, line numbers, author ids and the 12-digit line ids are never enough. Lines are
-compared by their whole SHA-256.
+Equal lines that are not part of such a record are in rows of their own. Paths, line numbers,
+author ids and the 12-digit line ids are never enough. Lines are compared by their whole
+SHA-256.
 
 The rest follows from that:
 
@@ -142,7 +144,9 @@ The rest follows from that:
   other wrote. Look at the evidence line: when both cite the same document, they agree on
   one source and are not two.
 - **The same correction made twice is two corrections.** If each root replaced a line in a
-  write of its own, the line is divergent, even when both wrote the same words.
+  write of its own, the line is divergent, even when both wrote the same words. When a write
+  id is missing, equal corrections are counted: two here and one there is a difference, though
+  not which of the two is the extra one.
 - **A row speaks of one line and the lines that point at it.** When both roots replaced a line
   with the same correction and only one root has corrected that since, the first line is
   `shared` and the correction is `divergent`. Follow the replacements to the last one.
@@ -165,8 +169,10 @@ to it. The report keeps these apart:
   With skipped files, `shared` holds for what was read.
 - **Later lines that are not shown** are outside `--under`, or name the line by its id and do
   not resolve. The line they are about is `unresolved`, unless another difference is certain.
-- **A line that points at nothing**, such as a correction of a line that was edited by hand
-  since, is `unresolved`, also when it points at nothing in both roots.
+- **A pointer that does not resolve**, such as a correction of a line that was edited by hand
+  since, makes its line `unresolved`, also when it resolves in neither root. So does a
+  correction, objection or endorsement that names no line. The line it was meant for may still
+  be there, and is not marked.
 - **A citation that does not open** makes its line `unresolved`, also when it opens to neither
   reader: the record is the same, and its evidence is not known to be.
 
@@ -174,11 +180,10 @@ All but the first are listed under `INCOMPLETE`, with exit code 1. So are a vaul
 map or only a snapshot has, and a mapped note that its snapshot lacks. A line that was merely
 not seen on the other side is an ordinary result, with exit code 0.
 
-It also does not find a correction that names no line, and it says nothing about which
-side is right or which line holds today. When two sources of a vault share a title, the
-server opens one of them and does not say so, and that one is compared. Only observation
-lines and what they cite are compared, not a note's other text, beyond whether its bytes
-are equal.
+It says nothing about which side is right or which line holds today. When two sources of a
+vault share a title, the server opens one of them and does not say so, and that one is
+compared. Only observation lines and what they cite are compared, not a note's other text,
+beyond whether its bytes are equal.
 
 ## Who may see the files
 
@@ -191,7 +196,8 @@ are equal.
   a difference. So a note can be named for one line in it that looks like one of the other
   side. What has no counterpart is only counted, unless you ask with `--one-sided`. The text
   form has no checksums. `--json` gives those of the notes and documents it names, since
-  they are part of a citation. Neither has write ids or the digests of lines.
+  they are part of a citation. Neither has write ids, or more of a line's digest than the 12
+  digits of its line id. Those let its holder test a guess too.
 - **Neither is signed.** A snapshot is as good as the person who made it.
 - `--as` proves nothing on a local root: whoever runs it can read the files anyway. Hosted
   roots are not supported.
@@ -214,6 +220,6 @@ EXOGRAPH=rattle/rust/target/debug/exograph python3 scripts/compare-roots/compare
 ```
 
 The first runs offline on the example and on 4000 random histories of a copied root, and
-holds each verdict on a line to what really happened. The last also asks real roots in temporary
-folders. They are made by [example_roots.py](example_roots.py) or written by the binary.
-CI runs neither. The evaluation question is [eval/compare-roots.md](../../eval/compare-roots.md).
+holds the class of every pair of equal lines to one worked out apart from the script. The last
+also asks real roots in temporary folders, made by [example_roots.py](example_roots.py) or
+written by the binary. CI runs neither. The evaluation question is [eval/compare-roots.md](../../eval/compare-roots.md).

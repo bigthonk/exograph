@@ -25,6 +25,7 @@ FORMAT = "exograph-root-snapshot/1"
 JOBS = min(8, os.cpu_count() or 1)  # calls at once
 # Pointer types of contract 4.4, and what the line pointed at then is.
 POINTERS = {"supersedes": "replaced_by", "contradicts": "disputed_by", "endorses": "endorsed_by"}
+REVIEWS = ("supersedes", "contradiction", "endorsed")  # categories that must point at a line
 # Unicode White_Space, which the server trims. Python's own strip() takes more.
 SPACE = ("\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
          "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000")
@@ -181,7 +182,8 @@ def read_vault(root, vault, under):
                 "unopened": sum(not s["resolved"] for s in said["sources"]),
                 **{name: [] for name in POINTERS.values()},
                 "hidden": {name: 0 for name in POINTERS.values()},
-                "lost": sum(not p["resolved"] for p in said["pointers"]),
+                "lost": sum(not p["resolved"] for p in said["pointers"]) + (
+                    said["category"] in REVIEWS and not said["pointers"]),
             }
             for pointer in said["pointers"]:
                 if not pointer["resolved"]:
@@ -229,9 +231,7 @@ def read_vault(root, vault, under):
 def out_folder(out, root):
     """The folder to write to, held open, once it is known to be outside the root. Folders are
     told apart by the file system, since names can differ in case or lead through links."""
-    parts = ("", "*", "vaults/*", "vaults/*/*")  # each may be a link to a folder elsewhere
-    inside = {identity(path) for part in parts
-              for path in glob.glob(os.path.join(glob.escape(root), part)) if os.path.isdir(path)}
+    inside = folders_of(root)
     above = os.path.realpath(os.path.dirname(os.path.abspath(out)))
     try:
         folder = os.open(above, os.O_RDONLY | os.O_DIRECTORY)
@@ -246,6 +246,14 @@ def out_folder(out, root):
         here = identity(above)
     os.close(folder)
     raise Stop("--out is inside the root. A snapshot changes nothing there")
+
+
+def folders_of(root):
+    """The identity of every folder of the root, wherever else the file system shows it. The
+    parts of a root may be links to folders elsewhere."""
+    parts = [path for part in ("*", "vaults/*", "vaults/*/*")
+             for path in glob.glob(os.path.join(glob.escape(root), part)) if os.path.islink(path)]
+    return {identity(folder) for part in [root, *parts] for folder, _, _ in os.walk(part)}
 
 
 def identity(path):
