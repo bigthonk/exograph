@@ -39,8 +39,16 @@ def classify(event, ref, base, head, cwd="."):
     if not all(re.fullmatch("[0-9a-f]{40}", sha) and sha != "0" * 40 for sha in (base, head)):
         return "full"
     try:
-        subprocess.run(["git", "merge-base", "--is-ancestor", base, head],
-                       cwd=cwd, check=True, stderr=subprocess.PIPE)
+        if event == "pull_request":
+            # An older ancestor could hide a path restored to its old contents.
+            parents = subprocess.check_output(
+                ["git", "show", "-s", "--format=%P", head, "--"],
+                cwd=cwd, stderr=subprocess.PIPE, text=True).split()
+            if len(parents) != 2 or parents[0] != base:
+                return "full"
+        else:
+            subprocess.run(["git", "merge-base", "--is-ancestor", base, head],
+                           cwd=cwd, check=True, stderr=subprocess.PIPE)
         # A rename must include the old name. NUL is the only safe path separator.
         diff = subprocess.check_output(
             ["git", "diff", "--no-renames", "--ignore-submodules=none", "--name-only",

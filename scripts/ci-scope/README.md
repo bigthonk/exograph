@@ -6,7 +6,8 @@ choose the branch, or run `gh workflow run ci.yml --ref BRANCH`. Dispatching
 
 [CI](../../.github/workflows/ci.yml) starts on every PR and push to main. The
 scope job gets full history and compares the PR base with the tested merge
-commit, or the push's previous tip with its new tip. Git lists every changed
+commit, or the push's previous tip with its new tip. If the PR base differs
+from the merge's first parent, it runs everything. Git lists every changed
 path between those trees, including deletions and both names of a move. No
 event file list, path filter or last-commit shortcut is involved.
 
@@ -37,6 +38,8 @@ and pushes to main. Release and Pages workflows remain independent.
 result and every selected job, including the entire reusable Web workflow
 when selected. A missing, skipped, cancelled or failed required job fails
 the aggregate. GitHub displays called Web jobs under the caller's prefix.
+Use **Required checks** for branch protection. Individual jobs can be
+skipped, including **web (editorial checks)** on UI and full runs.
 
 ## Runner time
 
@@ -54,7 +57,8 @@ tests and demo that the editorial route omits.
 **Estimate only** — about 30 runner minutes saved per editorial run. This
 allows about three minutes for scope, aggregation and the focused quickstart,
 and assumes no savings from replacing the two workspace jobs with targeted
-Cargo tests. Actual savings need comparable post-change runs.
+Cargo tests. There is no estimate for the UI route, which keeps all the
+journeys. Actual savings need comparable post-change runs.
 
 ## Verify
 

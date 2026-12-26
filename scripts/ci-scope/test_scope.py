@@ -15,10 +15,11 @@ import scope
 
 class Routing(unittest.TestCase):
     def test_paths(self):
-        for path in ("site/index.html", "README.md", "docs/GUIDE.md", "docs/BENCHMARKS.md",
-                     "docs/decisions/change.md", "docs/ui/ACCEPTANCE.md"):
+        for path in ("site/index.html", "README.md", "CONTRIBUTING.md", "demo/README.md",
+                     "docs/GUIDE.md", "docs/BENCHMARKS.md", "docs/decisions/change.md",
+                     "docs/ui/ACCEPTANCE.md"):
             self.assertEqual(scope.route([path, "site/a b\nc"]), "editorial", path)
-        for path in ("ui/src/app.tsx", "ui/e2e/app.e2e.ts", "ui/index.html"):
+        for path in ("ui/src/app.tsx", "ui/e2e/app.e2e.ts", "ui/public/logo.svg", "ui/index.html"):
             self.assertEqual(scope.route([path]), "ui", path)
         for path in ("Cargo.lock", "src/lib.rs", "rattle/rt/a.rt", "rattle/rust/a.rs",
                      ".github/workflows/ci.yml", "scripts/ci-scope/scope.py", "ui/scripts/x",
@@ -44,6 +45,11 @@ class Routing(unittest.TestCase):
                     "commit", "-qm", "fixture")
                 return git("rev-parse", "HEAD")
 
+            def merge(first, second):
+                return git("-c", "user.name=Test", "-c", "user.email=test@example.test",
+                           "commit-tree", second + "^{tree}", "-p", first, "-p", second,
+                           "-m", "test merge")
+
             git("init", "-q")
             source = Path(home, "src.rs")
             source.write_text("example")
@@ -65,7 +71,16 @@ class Routing(unittest.TestCase):
             check(base, head, "full")  # Last commit alone is editorial.
             check(renamed, head, "editorial")
             check(head, deleted, "editorial")
-            check(renamed, head, "editorial", "pull_request", "refs/pull/1/merge")
+            check(renamed, merge(renamed, head), "editorial", "pull_request", "refs/pull/1/merge")
+            check(renamed, head, "full", "pull_request", "refs/pull/1/merge")
+            # A stale event base can hide a change. The merge restores src.rs
+            # to its earlier state (absent) and adds only README relative to
+            # that old base, but removes code relative to its first parent.
+            source.write_text("new code")
+            updated_base = commit()
+            restored = merge(updated_base, head)
+            check(renamed, restored, "full", "pull_request", "refs/pull/1/merge")
+            check(updated_base, restored, "full", "pull_request", "refs/pull/1/merge")
             check(renamed, head, "full", "workflow_dispatch")
             check(renamed, head, "full", "release")
             check(renamed, head, "full", "push", "refs/tags/v1")
@@ -85,6 +100,13 @@ class Required(unittest.TestCase):
         self.assertIn("    uses: ./.github/workflows/web.yml\n", self.jobs["web"])
         self.assertIn("    needs: rust\n", self.jobs["demo"])
         self.assertIn("shellcheck -s sh ui/scripts/check-web.sh", self.jobs["checks"])
+        self.assertIn("run: ui/scripts/check-web.sh checks\n", self.jobs["checks"])
+        self.assertIn("run: ui/scripts/check-web.sh journeys --project=local "
+                      "--grep 'the published quickstart'\n", self.jobs["checks"])
+        self.assertIn("run: cargo test --locked --test site\n", self.jobs["content"])
+        self.assertIn("run: cargo test --locked --manifest-path rattle/rust/Cargo.toml "
+                      "-p exograph -p exo_cli --test site --test first_prompt\n",
+                      self.jobs["content"])
         for name in ("scope", "deny", "scripts", "comparison", "demo"):
             self.assertNotIn("\n    if:", self.jobs[name])
         for name, selector in {

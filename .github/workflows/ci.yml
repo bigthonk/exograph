@@ -46,7 +46,7 @@ jobs:
     uses: ./.github/workflows/web.yml
 
   checks:
-    name: web (checks)
+    name: web (editorial checks)
     needs: scope
     if: needs.scope.outputs.route == 'editorial'
     runs-on: ubuntu-24.04
