@@ -7,6 +7,7 @@
 EXOGRAPH_BINARY names another build. Needs Python 3.9 or later, git, sha256sum and openssl.
 The roots are temporary and invented, and nothing leaves this machine.
 """
+import hashlib
 import http.client
 import http.server
 import json
@@ -21,6 +22,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -66,7 +68,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         message = json.loads(body) if body else {}
         params = message.get("params") or {}
-        seen = {"http": self.command, "host": self.headers["Host"], "session": self.headers["Mcp-Session-Id"],
+        seen = {"http": self.command, "path": self.path,
+                "host": self.headers["Host"], "session": self.headers["Mcp-Session-Id"],
                 "token": self.headers.get("Authorization", "")[7:], "id": message.get("id"),
                 "method": message.get("method"), "tool": params.get("name"), "arguments": params.get("arguments")}
         self.server.seen.append(seen)
@@ -76,7 +79,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if instead:
             status, headers, body = instead
             return self.give(status, headers, body)
-        connection = http.client.HTTPConnection(self.server.upstream.host, self.server.upstream.port)
+        with closing(http.client.HTTPConnection(self.server.upstream.host, self.server.upstream.port)) as connection:
+            self.forward(connection, seen, body)
+
+    def forward(self, connection, seen, body):
         connection.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
         connection.putheader("Host", self.server.host or self.headers["Host"])
         for name, value in self.headers.items():
@@ -152,7 +158,8 @@ class Case(unittest.TestCase):
         """Runs smoke.py. Returns its exit code and its verdict."""
         command = subprocess.Popen(
             [sys.executable, os.path.join(HERE, "smoke.py"), *args], stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, env=dict(os.environ, TMPDIR=self.temporary, **(env or {})))
+            stderr=subprocess.PIPE, text=True, env=dict(os.environ, HOME=self.temporary, TMPDIR=self.temporary,
+                                                        **(env or {})))
         if meanwhile:
             meanwhile(command)
         out, err = command.communicate(timeout=120)
@@ -283,8 +290,88 @@ class Remote(Case):
         self.assertEqual(self.proxy.tools("note_append"), [])
         self.assertEqual(self.files(), before)
         self.assertEqual(verdict["cleanup"]["note"], "not_written")
+        self.assertEqual(verdict["layers"], dict(transport="pass", protocol="pass", credential="pass",
+                                                 actor="unknown", version="unknown", visibility="unknown",
+                                                 revision="unknown"))
         for private in ("localhost", "person:ada", "Handoff", *filter(None, (s["session"] for s in self.proxy.seen))):
             self.assertNotIn(private, self.output)
+
+    def probe(self, *args, vault="team/smoke", **outcomes):
+        """The proxy counts attempts even if they failed or the server refused them."""
+        path = os.path.join(self.folder, "private-token-file")
+        with open(path, "w") as file:
+            file.write(self.tokens["B"] + "\n")
+        os.chmod(path, 0o600)
+        before = self.files()
+        code, verdict = self.check("--token-b", "file:" + path, "--reference", vault, "rota.md", *args)
+        self.assertEqual(len(self.proxy.tools("note_append")), 0)
+        self.assertTrue(self.files() == before)
+        for private in (path, "localhost", "person:ada", "person:ben", "agent:smoke", vault, "rota.md",
+                        "Handoff", "sha256:", *filter(None, (s["session"] for s in self.proxy.seen))):
+            self.assertNotIn(private, self.output)
+        expected = dict(transport="pass", protocol="pass", credential="pass", actor="unknown",
+                        version="unknown", visibility="unknown", revision="unknown")
+        expected.update(outcomes)
+        self.assertEqual(verdict["layers"], expected, self.output)
+        return code, verdict
+
+    def test_reference_and_revision_as_the_expected_reader(self):
+        self.append("person:ada", "team/smoke", "rota.md")
+        text = self.files()["vaults/team/smoke/rota.md"]
+        checksum = "sha256:" + hashlib.sha256(text).hexdigest()
+        version = subprocess.check_output([BINARY, "--version"], env=self.service.env, text=True).split()[1]
+        code, verdict = self.probe("--expect-actor", "agent:smoke-reader", "--expect-version", version,
+                                   "--expect-checksum", checksum, actor="pass", version="pass",
+                                   visibility="pass", revision="pass")
+        self.assertEqual((code, verdict["verdict"]), (0, "pass_read_only"))
+        reads = self.proxy.tools("read")
+        self.assertEqual(len(reads), 1)
+        self.assertTrue(reads[0]["token"] == self.tokens["B"])
+        self.assertEqual(reads[0]["arguments"], {"vault": "team/smoke", "note": "rota.md"})
+        newer = "sha256:" + hashlib.sha256(text + b"Newer revision\n").hexdigest()
+        _, verdict = self.probe("--expect-checksum", newer, visibility="pass", revision="fail")
+        self.assertFailed(verdict, "read", "wrong_answer", "another_revision", "B")
+        self.assertEqual(self.probe(visibility="pass")[0], 0)
+
+    def test_unverified_and_refused_references_are_distinct(self):
+        self.append("person:ada", "person/ada", "rota.md")
+        _, verdict = self.probe(vault="person/ada", visibility="fail")
+        self.assertFailed(verdict, "read", "permission", "vault_out_of_reach", "B")
+        self.assertEqual(self.proxy.tools("read"), [])
+        _, verdict = self.probe()
+        self.assertFailed(verdict, "read", "wrong_answer", "tool_not_found", "B")
+        self.append("person:ada", "team/smoke", "rota.md")
+        for change in (lambda body: body["loc"].update(note=CANARY), lambda body: body.pop("text"),
+                       lambda body: body["loc"].pop("checksum"), lambda body: body.update(cut=True),
+                       lambda body: body.update(text=CANARY), lambda body: body.update(truncated=True)):
+            self.proxy.change = lambda seen, body: seen["tool"] == "read" and change(body)
+            self.assertNotEqual(self.probe("--expect-checksum", "sha256:" + "0" * 64)[0], 0)
+
+    def test_reference_is_withheld_until_the_service_and_reader_are_verified(self):
+        self.proxy.answer = lambda _: (200, {"Content-Type": "text/html"}, CANARY.encode())
+        _, verdict = self.probe(protocol="fail", credential="unknown")
+        self.assertFailed(verdict, "endpoint", "wrong_answer", "served_without_token")
+        self.assertEqual([s["token"] for s in self.proxy.seen], [""])
+        self.proxy.answer = lambda _: None
+        _, verdict = self.probe("--expect-actor", "agent:smoke-writer", actor="fail", credential="fail")
+        self.assertFailed(verdict, "status", "permission", "another_identity", "B")
+        _, verdict = self.probe("--expect-version", "999.0.0", version="fail")
+        self.assertFailed(verdict, "status", "wrong_answer", "another_version", "B")
+        self.proxy.change = lambda seen, body: seen["tool"] == "status" and body["server"].pop("version")
+        self.assertNotEqual(self.probe("--expect-version", "999.0.0")[0], 0)
+        subprocess.run([BINARY, "credential", "revoke", "--root", self.service.root, self.tokens["B"].split("_")[1]],
+                       env=self.service.env, check=True, capture_output=True)
+        _, verdict = self.probe(protocol="unknown", credential="fail")
+        self.assertFailed(verdict, "sessions", "permission", "token_refused", "B")
+        self.assertEqual(self.proxy.tools("read"), [])
+
+    def test_reference_redirect_is_never_followed(self):
+        self.proxy.answer = lambda seen: (307, {"Location": self.proxy.url + "/other"}, CANARY.encode()) \
+            if seen["tool"] == "read" else None
+        _, verdict = self.probe()
+        self.assertFailed(verdict, "read", "transport", "redirect", "B")
+        self.assertEqual(len(self.proxy.tools("read")), 1)
+        self.assertEqual({s["path"] for s in self.proxy.seen}, {"/mcp"})
 
     def test_permitted_writes_leave_one_note_and_a_plan_that_removes_only_it(self):
         self.append("person:ada", "org", "rota.md")
@@ -373,11 +460,15 @@ class Remote(Case):
                      ["--url", plain], ["--url", self.proxy.url.replace("//", "//me:secret@")],
                      ["--url", self.proxy.url + "?a=b"], ["--url", "https://localhost:0/mcp"],
                      ["--allow-writes", "--disposable-vault", ""], ["--ca-file", ""],
-                     ["--ca-file", loose], ["--expect-a", "ada"]):
+                     ["--ca-file", loose], ["--expect-a", "ada"], ["--expect-actor", "ada"],
+                     ["--expect-version", CANARY], ["--expect-checksum", "sha256:" + "0" * 64],
+                     ["--reference", "team/*", "rota.md"], ["--reference", "org", "../rota.md"],
+                     ["--reference", "org", "rota.md", "--allow-writes", "--disposable-vault", "team/smoke"]):
             code, verdict = self.check(*args)
             self.assertEqual((code, verdict["failure"]["kind"]), (2, "configuration"), args)
             self.assertNotIn("secret", self.output)
         self.assertEqual(self.smoke("--token-a", "env:SMOKE_A")[0], 2)
+        self.assertEqual(self.smoke("--reference", "org", "rota.md")[0], 2)
         self.assertEqual(self.proxy.seen, [])
 
     def test_a_token_file(self):
@@ -468,8 +559,10 @@ class Remote(Case):
     def test_no_connection_a_wrong_certificate_and_silence(self):
         with http.server.HTTPServer(("127.0.0.1", 0), Handler) as closed:
             port = closed.server_address[1]
-        self.assertFailed(self.check(url="https://localhost:%d/mcp" % port)[1],
-                          "endpoint", "transport", "connection_refused")
+        _, verdict = self.check(url="https://localhost:%d/mcp" % port)
+        self.assertFailed(verdict, "endpoint", "transport", "connection_refused")
+        self.assertEqual(verdict["layers"]["transport"], "fail")
+        self.assertEqual(verdict["layers"]["protocol"], "unknown")
         self.assertFailed(self.check(url=self.proxy.url.replace("localhost", "127.0.0.1"))[1],
                           "endpoint", "transport", "tls_certificate")
         self.proxy.answer = lambda _: time.sleep(3)
