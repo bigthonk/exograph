@@ -73,7 +73,9 @@ Exit 2 means the drill could not run safely or complete the calls. Check
 paths, permissions, free space, JSON, local identity and binary version.
 Each command has a ten-minute timeout. Keep the backup intact on any
 failure. A missing or unverifiable result cannot establish that the original
-never had a note or supporting evidence.
+never had a note or supporting evidence. For example, a commit outside the
+tracked refs can still be on disk even though the binary returns `not_found`.
+The drill checks what the selected reader can recover through the tools.
 
 ## Limits
 

@@ -97,6 +97,40 @@ class Drill(unittest.TestCase):
                 {"kind": kind, "link": "retained", "target": "retained"}
                 for kind in ("note", "note", "code")]})
 
+    def test_symbol_and_commit(self):
+        upstream = self.work / "upstream"
+        upstream.mkdir()
+        fixture.git(upstream, "init", "-q")
+        (upstream / "timer.py").write_text("def minutes():\n    return 12\n")
+        commit = fixture.commit(upstream)
+        shutil.rmtree(self.backup / "mirrors")
+        fixture.sync(self.binary, self.backup, offline=False)
+        shutil.rmtree(upstream)
+        note = {"vault": "org", "note": "symbol.md"}
+        server = fixture.mcp.Server(self.binary, self.backup, ["--as", "person:alice"])
+        try:
+            server.handshake()
+            for args in ({"repo": fixture.REPO, "path": "timer.py", "symbol": "minutes"},
+                         {"repo": fixture.REPO, "commit": commit}):
+                ok, _, _ = server.call("read", args)
+                self.assertTrue(ok)
+            ok, _, _ = server.call("note_append", dict(note, title="Timer", observations=[{
+                "category": "fact", "text": "The timer returns twelve.",
+                "provenance": "stated", "unsourced": "Fixture",
+            }]))
+            self.assertTrue(ok)
+        finally:
+            server.close()
+            server.proc.stdout.close()
+        detail = fixture.call(self.binary, self.backup, "read", dict(note, verbosity="detailed"))
+        line, = detail["lines"]
+        self.plan = {key: line[key] for key in ("loc", "author", "write_id")}
+        links = fixture.call(self.binary, self.backup, "links", dict(note, kind=["evidence"]))
+        self.plan["evidence"] = [e["to"] for e in links["edges"]]
+        self.assertIn("minutes", [target.get("symbol") for target in self.plan["evidence"]])
+        report = self.check(0)
+        self.assertCountEqual([item["kind"] for item in report["evidence"]], ["code", "commit"])
+
     def test_lost_write_log(self):
         fixture.log_file(self.backup, "org", self.plan["write_id"]).unlink()
         report = self.check()
@@ -123,6 +157,13 @@ class Drill(unittest.TestCase):
         report = self.check()
         self.assertEqual(report["evidence"][1],
                          {"kind": "note", "link": "missing", "target": "missing"})
+
+    def test_skipped_source_is_not_missing(self):
+        with (self.backup / "vaults/org/sources/recipe.md").open("ab") as source:
+            source.truncate(8 * 1024 * 1024 + 1)
+        report = self.check()
+        self.assertEqual(report["rebuild"], "unverifiable")
+        self.assertEqual(report["evidence"][0]["target"], "unverifiable")
 
     def test_hidden_is_not_missing(self):
         before = self.check(person="bob")

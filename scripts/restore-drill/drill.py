@@ -172,7 +172,11 @@ def inspect_copy(binary, root, person, plan):
         if body.get("cut") or body["truncated"]:
             return UNKNOWN, None
         expected = {k: v for k, v in loc.items() if k != "line_id"}
-        return result(body["loc"] == expected), body
+        actual = body["loc"].copy()
+        if "symbol" in expected:
+            # A symbol edge names the symbol. read also reports its resolved span.
+            actual.pop("lines", None)
+        return result(actual == expected), body
 
     loc = plan["loc"]
     report["note"], note = read(loc, detailed=True)
