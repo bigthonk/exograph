@@ -58,6 +58,8 @@ class Citations(unittest.TestCase):
         )
         first = json.loads(output)["hits"][0]["line"]["loc"]
         self.assertEqual(first, self.loc(11))
+        example = (HERE / "README.md").read_text().split("```json")[1].split("```")[0]
+        self.assertEqual(json.loads(example), [first])
         second = self.loc(9, "revisions.md")
         last = self.loc(10, "revisions.md")
         results = self.check([first, second, last], "invalid", "invalid", "verified")
@@ -117,6 +119,16 @@ class Citations(unittest.TestCase):
         shutil.copyfile(self.org / "operations.md", team / note)
         loc = self.loc(10, note, "team/on-call")
         self.check([loc, dict(loc, vault="team/oncall")], "verified", "incomplete")
+
+    def test_missing_path_with_a_matching_title(self):
+        loc = self.loc(11)
+        note = self.org / loc["note"]
+        note.unlink()
+        (self.org / "other.md").write_text("---\ntitle: operations.md\n---\n")
+        self.check([loc], "incomplete")
+        note.write_text("shorter\n")
+        stale, = self.check([loc], "invalid")
+        self.assertEqual(stale["reason"], "revision")
 
     def test_revocation_matches_absence_even_with_same_path_in_org(self):
         config = self.root / "exograph.toml"
@@ -223,6 +235,15 @@ class Citations(unittest.TestCase):
                 with self.assertRaises(verify.Incomplete):
                     verify.trace(command, first, on)
                 read.assert_called_once_with(command, first)
+
+    def test_broken_successor_is_incomplete(self):
+        first, second = self.loc(11), self.loc(9, "revisions.md")
+        original = dict(loc=first, valid={"from": "2026-01-01"}, superseded_by=[second])
+        child = dict(loc=second, valid={"from": "2026-02-01"}, pointers=[])
+        for broken in [child, verify.Invalid("revision"), verify.Invalid("line")]:
+            with patch.object(verify, "read", side_effect=[original, broken]):
+                with self.assertRaises(verify.Incomplete):
+                    verify.trace([], first, verify.day("2026-01-31"))
 
     def test_bad_inputs(self):
         loc = self.loc(10)

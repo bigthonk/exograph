@@ -49,8 +49,9 @@ Stdout is one JSON object with `check: "structure"`, `ok`, the day `on` and
 - **1** means at least one entry is `invalid` or `incomplete`.
   An invalid citation has a reason of `line` (missing observation or wrong
   ID), `revision` (whole note checksum changed), or `not_effective`.
-  If an edit shortened the note past the cited line, the read fails with
-  `line` before a checksum can be compared.
+  For a line past the end, the verifier reads the first line in the same
+  vault to confirm the path and checksum. A different note found by title
+  or an empty file leaves the check incomplete.
   For `not_effective`, the `effective` array lists successors effective
   that day. An empty list can still mean an earlier rule applies, since the
   verifier never searches backwards. Review the new text before citing it.
@@ -76,8 +77,9 @@ The verifier checks up to 16 distinct observations per citation, with a
 future changes, and checks each target's revision, ID and return pointer.
 Validity includes `from` and excludes `to`. If the cited line and a successor
 both qualify, the result is incomplete. The day selects validity in the
-current records. It cannot reconstruct deleted history, detect unlinked
-corrections, authenticate authors, or check source contents. See the
+current records. The verifier does not surface linked contradictions or
+unlinked corrections, reconstruct deleted history, authenticate authors,
+or check source contents. See the
 [contract](../../docs/CONTRACT.md) §§3.2, 4.2, 4.4 and 7.6.
 
 ## Offline shell job

@@ -78,7 +78,18 @@ def call(command, tool, args):
 
 def read(command, loc):
     args = {k: loc[k] for k in ("vault", "note", "lines")}
-    body = call(command, "read", dict(args, verbosity="detailed"))
+    try:
+        body = call(command, "read", dict(args, verbosity="detailed"))
+    except Invalid:
+        # A past-end error has no path. The tool may have matched a title
+        # instead. Confirm the exact note and revision before rejecting a line.
+        if args["lines"] == [1, 1]:
+            raise Incomplete from None
+        args["lines"] = [1, 1]
+        try:
+            body = call(command, "read", args)
+        except Invalid:
+            raise Incomplete from None
     span = body["loc"]
     if (body["truncated"] is not False or body["vaults"] != [loc["vault"]]
             or not isinstance(span, dict) or not location({"line_id": loc["line_id"], **span})
@@ -86,7 +97,7 @@ def read(command, loc):
         raise Incomplete
     if span["checksum"] != loc["checksum"]:
         raise Invalid("revision")
-    if body["lines"] == []:
+    if args["lines"] != loc["lines"] or body["lines"] == []:
         raise Invalid("line")
     line, = body["lines"]
     actual = line["loc"]
