@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
 import { ApiError } from '../api/client';
@@ -6,6 +6,7 @@ import type { LinksArgs, LinksResult, NoteLoc } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
+import { useKeyboard } from '../keyboard/context';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { inspectHref, inspectLineHref, lineBody, rawLine, textPlace } from '../provenance';
 import { DEPTH, dependents, LIMIT, MAX_PAGES, nextCursor, type Dependent } from './impact';
@@ -51,12 +52,15 @@ function Paths({
   source,
   corrected,
   recheck,
+  onContinued,
 }: {
   source: NoteLoc;
   corrected: string;
   recheck: (expired: boolean) => void;
+  onContinued: () => void;
 }) {
   const api = useApi();
+  const { overlayOpen } = useKeyboard();
   const args: LinksArgs = {
     vault: source.vault,
     note: source.note,
@@ -72,7 +76,29 @@ function Paths({
   const [failed, setFailed] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const summary = useRef<HTMLParagraphElement>(null);
+  const focusSummary = useRef(false);
+  useLayoutEffect(() => {
+    if (focusSummary.current) summary.current?.focus();
+    focusSummary.current = false;
+  }, [extra]);
   useEffect(() => () => pending?.abort(), [pending]);
+  const cancel = useCallback(() => {
+    pending?.abort();
+    setPending(null);
+    button.current?.focus();
+  }, [pending]);
+  // Tab can leave the results while a page loads. Escape still cancels
+  // that request unless a dialog or another control owns the key.
+  useEffect(() => {
+    if (!pending || overlayOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== 'Escape') return;
+      event.preventDefault();
+      cancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pending, overlayOpen, cancel]);
   if (loading) return <p role="status">Checking incoming links…</p>;
   if (error || !data)
     return (
@@ -83,11 +109,6 @@ function Paths({
   const pages = [data, ...extra];
   const { rows, incomplete, changed } = dependents(source, corrected, pages);
   const cursor = changed ? undefined : nextCursor(pages);
-  const cancel = () => {
-    pending?.abort();
-    setPending(null);
-    button.current?.focus();
-  };
   const loadMore = async () => {
     if (!cursor || pending) return;
     const request = new AbortController();
@@ -96,8 +117,9 @@ function Paths({
     try {
       const page = await api.call('links', { ...args, cursor }, { signal: request.signal });
       if (request.signal.aborted) return;
-      if (button.current === document.activeElement) summary.current?.focus();
+      focusSummary.current = button.current === document.activeElement;
       setExtra([...extra, page]);
+      onContinued();
     } catch (failure) {
       if (request.signal.aborted) return;
       if (
@@ -113,12 +135,7 @@ function Paths({
     }
   };
   return (
-    <div
-      className="flex flex-col gap-4"
-      onKeyDown={(event) => {
-        if (pending && event.key === 'Escape') cancel();
-      }}
-    >
+    <div className="flex flex-col gap-4">
       <div className="text-sm text-fg-muted">
         <p>
           Links can point to the whole note or to lines since replaced. A mention alone does not
@@ -194,7 +211,10 @@ function VerifiedImpact() {
     'read',
     readable ? { vault, note, verbosity: 'detailed', max_lines: 2000 } : null,
   );
-  useMemoryRefresh(refresh);
+  useMemoryRefresh(() => {
+    if (!loading) setRestarted(false);
+    refresh();
+  });
   const sameNote = (loc: NoteLoc) => loc.vault === vault && loc.note === note && !loc.cut;
   const original = data?.lines?.find((l) => sameNote(l.loc) && l.loc.line_id === line);
   const changed = data?.lines?.find((l) => sameNote(l.loc) && l.loc.line_id === correction);
@@ -268,7 +288,10 @@ function VerifiedImpact() {
             key={original.loc.checksum}
             source={original.loc}
             corrected={correction}
+            onContinued={() => setRestarted(false)}
             recheck={(expired) => {
+              if (heading.current?.closest('section')?.contains(document.activeElement))
+                heading.current.focus();
               setRestarted(expired);
               reload();
             }}

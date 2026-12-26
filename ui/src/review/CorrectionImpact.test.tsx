@@ -300,6 +300,7 @@ it('reaches the dependent after 55 references by keyboard, following one cursor 
   button.focus();
   await user.keyboard('{Enter}');
   await screen.findByText(/Sell one ticket/);
+  expect(screen.getByText(/Pages checked in org: 2/)).toHaveFocus();
   const requests = api.calls.filter((call) => call.tool === 'links');
   expect(requests.map((call) => call.args)).toEqual([
     expect.objectContaining({ limit: 50 }),
@@ -338,35 +339,47 @@ it('recomputes the shortest visible path and never connects through a hidden int
   expect(screen.getByText(/Incomplete/)).toBeInTheDocument();
 });
 
-it('cancels with Escape, restores focus and ignores a late answer even after retry', async () => {
-  const { pending, finish } = delayedPage();
-  const { api, user } = openReview(replies(first, pending, { more: false, edges: [] }));
-  const button = await more();
-  await user.click(button);
-  await screen.findByRole('button', { name: 'Cancel' });
-  await user.tab();
-  expect(button).not.toHaveFocus();
-  await user.keyboard('{Escape}');
-  expect(button).toHaveFocus();
-  await user.keyboard('{Enter}');
-  await screen.findByText('Direct (1)');
-  await act(async () => {
-    finish({ more: false, edges: [mention] });
-    await pending;
-  });
-  expect(screen.queryByText(/Sell one ticket|Incomplete/)).toBeNull();
-  expect(api.calls.filter((call) => call.tool === 'links')).toHaveLength(3);
-});
+it.each([false, true])(
+  'cancels with Escape after Tab (shift=%s), restores focus and ignores a late answer even after retry',
+  async (shift) => {
+    const { pending, finish } = delayedPage();
+    const { api, user } = openReview(replies(first, pending, { more: false, edges: [] }));
+    const button = await more();
+    await user.click(button);
+    await screen.findByRole('button', { name: 'Cancel' });
+    await user.tab({ shift });
+    expect(button).not.toHaveFocus();
+    if (shift) expect(screen.getByRole('link', { name: 'Corrected' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(button).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await screen.findByText('Direct (1)');
+    await act(async () => {
+      finish({ more: false, edges: [mention] });
+      await pending;
+    });
+    expect(screen.queryByText(/Sell one ticket|Incomplete/)).toBeNull();
+    expect(api.calls.filter((call) => call.tool === 'links')).toHaveLength(3);
+  },
+);
 
 it('drops previous pages and verifies the correction again when the cursor expires', async () => {
   const { api, user } = openReview(
-    replies(first, new ApiError(410, 'cursor_expired', 'changed'), { more: false, edges: [] }),
+    replies(
+      first,
+      new ApiError(410, 'cursor_expired', 'changed'),
+      { ...first, edges: [] },
+      { more: false, edges: [] },
+    ),
   );
   await user.click(await more());
-  await screen.findByText(/No matching links/);
-  expect(screen.getByText(/started over/i)).toBeInTheDocument();
+  await screen.findByText(/started over/i);
+  expect(screen.getByRole('heading', { name: 'What needs review?' })).toHaveFocus();
   expect(screen.queryByText(/chairs/)).toBeNull();
   expect(api.calls.filter((call) => call.tool === 'read')).toHaveLength(2);
+  await user.click(await more());
+  await screen.findByText(/No matching links/);
+  expect(screen.queryByText(/started over/i)).toBeNull();
 });
 
 it('clears the previous reader’s pages and ignores an in-flight page on a session change', async () => {
