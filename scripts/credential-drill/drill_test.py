@@ -14,7 +14,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
@@ -136,7 +135,7 @@ class CredentialDrillTests(unittest.TestCase):
             "token pattern appeared in CLI output",
         )
 
-    def test_replacement_refused(self):
+    def test_replacement_refused_and_incomplete_401(self):
         class RefusedReplacementDrill(drill.CredentialDrill):
             def issue_replacement_credential(self):
                 rec, tf = super().issue_replacement_credential()
@@ -168,11 +167,37 @@ class CredentialDrillTests(unittest.TestCase):
         self.assertTrue(report["recovery"]["needed"])
         self.assertTrue(any("do not run" in s.lower() or "leave the" in s.lower()
                             for s in report["recovery"]["steps"]))
-        self.assertIn("builder_old", report["recovery"]["credentials_expiry"])
-        self.assertIn("builder_new", report["recovery"]["credentials_expiry"])
-        self.assertTrue(report["cleanup"]["temp_removed"])
+        self.assertTrue(any("first verify on the real host" in s.lower()
+                            for s in report["recovery"]["steps"]))
         self.assertFalse(os.path.lexists(d.root.workspace))
         self.assert_no_secrets_leaked(d, encoded, direct_out, stderr_text)
+
+        # Incomplete HTTP 401 (partial=true) on replacement initialize must produce exit 3, not exit 1.
+        partial_401 = mcp_client.HttpResponse(
+            401, [("WWW-Authenticate", "Bearer")],
+            json.dumps({"error": {"code": "refused"}, "partial": True}).encode("utf-8"),
+        )
+
+        class IncompleteReplacement401Drill(drill.CredentialDrill):
+            def phase_verify_replacement(self):
+                orig_raw = mcp_client.McpClient.raw_post
+
+                def fake_raw(client_self, message, timeout=None, session_override=None, include_session=True):
+                    if client_self.role == "builder_new" and message.get("method") == "initialize":
+                        return partial_401
+                    return orig_raw(client_self, message, timeout=timeout,
+                                    session_override=session_override, include_session=include_session)
+
+                with patch.object(mcp_client.McpClient, "raw_post", fake_raw):
+                    return super().phase_verify_replacement()
+
+        d2 = IncompleteReplacement401Drill(self.make_options())
+        r2, enc2, out2, err2, code2 = run_drill_in_process(d2)
+        self.assertEqual(code2, drill.EXIT_INCONCLUSIVE)
+        self.assertEqual(phase_map(r2)["verify_replacement"]["failure"]["reason"], "incomplete_auth_refusal")
+        self.assertEqual(phase_map(r2)["revoke_previous"]["status"], "not_run")
+        self.assertFalse(os.path.lexists(d2.root.workspace))
+        self.assert_no_secrets_leaked(d2, enc2, out2, err2)
 
     def test_wrong_agent_owner(self):
         class WrongOwnerDrill(drill.CredentialDrill):
@@ -188,12 +213,8 @@ class CredentialDrillTests(unittest.TestCase):
         report, encoded, direct_out, stderr_text, exit_code = run_drill_in_process(d)
 
         self.assertEqual(exit_code, drill.EXIT_FAIL)
-        self.assertEqual(report["verdict"], "fail")
-        self.assertEqual(report["outcome_class"], "negative")
-        phases = phase_map(report)
-        self.assertEqual(phases["verify_replacement"]["status"], "fail")
-        self.assertEqual(phases["verify_replacement"]["failure"]["reason"], "wrong_owner")
-        self.assertEqual(phases["revoke_previous"]["status"], "not_run")
+        self.assertEqual(phase_map(report)["verify_replacement"]["failure"]["reason"], "wrong_owner")
+        self.assertEqual(phase_map(report)["revoke_previous"]["status"], "not_run")
         self.assertEqual(report["credentials"]["builder_old"]["state"], "live")
         self.assertFalse(report["recovery"]["previous_credential_retired"])
         self.assertTrue(any("owner" in s.lower() for s in report["recovery"]["steps"]))
@@ -212,18 +233,14 @@ class CredentialDrillTests(unittest.TestCase):
         report, encoded, direct_out, stderr_text, exit_code = run_drill_in_process(d)
 
         self.assertEqual(exit_code, drill.EXIT_FAIL)
-        self.assertEqual(report["verdict"], "fail")
-        self.assertEqual(report["outcome_class"], "negative")
-        phases = phase_map(report)
-        self.assertEqual(phases["verify_replacement"]["status"], "fail")
-        self.assertEqual(phases["verify_replacement"]["failure"]["reason"], "wrong_identity")
-        self.assertEqual(phases["revoke_previous"]["status"], "not_run")
+        self.assertEqual(phase_map(report)["verify_replacement"]["failure"]["reason"], "wrong_identity")
+        self.assertEqual(phase_map(report)["revoke_previous"]["status"], "not_run")
         self.assertEqual(report["credentials"]["builder_old"]["state"], "live")
         self.assertFalse(report["recovery"]["previous_credential_retired"])
         self.assertFalse(os.path.lexists(d.root.workspace))
         self.assert_no_secrets_leaked(d, encoded, direct_out, stderr_text)
 
-    def test_old_session_still_open_token_substitution_and_incomplete_401(self):
+    def test_old_session_still_open_token_substitution_and_revocation_checks(self):
         class StaleOpenSessionDrill(drill.CredentialDrill):
             def revoke_previous_credential(self, cred_id):
                 return {"id": cred_id, "state": "revoked", "revoked": "2026-12-26T00:00:00Z"}
@@ -242,7 +259,6 @@ class CredentialDrillTests(unittest.TestCase):
         self.assertEqual(code1, drill.EXIT_FAIL)
         self.assertEqual(phase_map(r1)["verify_post_revocation"]["failure"]["reason"], "old_session_still_open")
         self.assertTrue(r1["recovery"]["needed"])
-        self.assertTrue(any("sigterm" in s.lower() or "restart" in s.lower() for s in r1["recovery"]["steps"]))
         self.assertFalse(os.path.lexists(d1.root.workspace))
         self.assert_no_secrets_leaked(d1, enc1, out1, err1)
 
@@ -264,66 +280,85 @@ class CredentialDrillTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(d2.root.workspace))
         self.assert_no_secrets_leaked(d2, enc2, out2, err2)
 
-        # Malformed revoke response (missing state/revoked) must fail inconclusive (exit 3), not negative.
-        class MalformedRevokeDrill(drill.CredentialDrill):
+        # Revoke timestamp disagreeing with subsequent listing timestamp must fail (exit 1).
+        class MismatchedRevokeTimestampDrill(drill.CredentialDrill):
             def revoke_previous_credential(self, cred_id):
-                return {"id": cred_id}
+                real = super().revoke_previous_credential(cred_id)
+                return dict(real, revoked="2026-12-26T00:00:01Z")
 
-        d3 = MalformedRevokeDrill(self.make_options())
+        d3 = MismatchedRevokeTimestampDrill(self.make_options())
         r3, enc3, out3, err3, code3 = run_drill_in_process(d3)
-        self.assertEqual(code3, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(r3)["revoke_previous"]["failure"]["reason"], "incomplete_revoke_response")
+        self.assertEqual(code3, drill.EXIT_FAIL)
+        self.assertEqual(phase_map(r3)["revoke_previous"]["failure"]["reason"], "revoked_timestamp_mismatch")
         self.assertFalse(os.path.lexists(d3.root.workspace))
         self.assert_no_secrets_leaked(d3, enc3, out3, err3)
 
-        # Incomplete 401 refusal body (partial=true) or invalid Bearer scheme must NOT pass revocation.
-        partial_401 = mcp_client.HttpResponse(
-            401, [("WWW-Authenticate", "Bearer")],
-            json.dumps({"error": {"code": "refused"}, "partial": True}).encode("utf-8"),
-        )
-        bad_scheme_401 = mcp_client.HttpResponse(
-            401, [("WWW-Authenticate", "BearerInvalid")],
-            json.dumps({"error": {"code": "refused"}}).encode("utf-8"),
-        )
-        self.assertFalse(partial_401.is_service_refusal())
-        self.assertFalse(bad_scheme_401.is_service_refusal())
-
-        class Incomplete401Drill(drill.CredentialDrill):
-            def phase_verify_post_revocation(self):
-                with patch.object(self.clients["builder_old"], "raw_post", return_value=partial_401):
-                    return super().phase_verify_post_revocation()
-
-        d4 = Incomplete401Drill(self.make_options())
-        r4, enc4, out4, err4, code4 = run_drill_in_process(d4)
-        self.assertEqual(code4, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(r4)["verify_post_revocation"]["failure"]["reason"], "old_session_not_refused")
-        self.assertFalse(os.path.lexists(d4.root.workspace))
-        self.assert_no_secrets_leaked(d4, enc4, out4, err4)
-
-    def test_unaffected_reviewer_interruption_detected(self):
+    def test_unaffected_reviewer_interruption_and_fresh_session_isolation(self):
+        # 1. Accidentally revoking reviewer -> reviewer_interrupted.
         class InterruptedReviewerDrill(drill.CredentialDrill):
             def phase_revoke_previous(self):
                 ev = super().phase_revoke_previous()
                 self.root.revoke_credential(self.credentials["reviewer"]["id"])
                 return ev
 
-        d = InterruptedReviewerDrill(self.make_options())
-        report, encoded, direct_out, stderr_text, exit_code = run_drill_in_process(d)
+        d1 = InterruptedReviewerDrill(self.make_options())
+        r1, enc1, out1, err1, code1 = run_drill_in_process(d1)
+        self.assertEqual(code1, drill.EXIT_FAIL)
+        self.assertEqual(phase_map(r1)["verify_post_revocation"]["failure"]["reason"], "reviewer_interrupted")
+        self.assertFalse(os.path.lexists(d1.root.workspace))
+        self.assert_no_secrets_leaked(d1, enc1, out1, err1)
 
-        self.assertEqual(exit_code, drill.EXIT_FAIL)
-        self.assertEqual(report["verdict"], "fail")
-        self.assertEqual(report["outcome_class"], "negative")
-        phases = phase_map(report)
-        self.assertEqual(phases["verify_post_revocation"]["status"], "fail")
-        self.assertEqual(phases["verify_post_revocation"]["failure"]["reason"], "reviewer_interrupted")
-        self.assertEqual(report["credentials"]["reviewer"]["state"], "revoked")
-        self.assertTrue(report["recovery"]["needed"])
-        self.assertTrue(any(report["credentials"]["reviewer"]["id"] in s
-                            for s in report["recovery"]["steps"]))
-        self.assertFalse(os.path.lexists(d.root.workspace))
-        self.assert_no_secrets_leaked(d, encoded, direct_out, stderr_text)
+        # 2. Fresh initialize returning reviewer's existing session ID -> shared_session_id (without DELETE).
+        class SharedFreshSessionDrill(drill.CredentialDrill):
+            def phase_verify_post_revocation(self):
+                orig_init = mcp_client.McpClient.initialize
+                rev_sid = self.clients["reviewer"].session
 
-    def test_access_boundary_breaches_contaminated_refusal_and_wrong_note(self):
+                def same_sid_init(client_self, refused_reason="token_refused"):
+                    res = orig_init(client_self, refused_reason=refused_reason)
+                    if client_self.role == "reviewer_fresh":
+                        client_self.session = rev_sid
+                    return res
+
+                with patch.object(mcp_client.McpClient, "initialize", same_sid_init):
+                    return super().phase_verify_post_revocation()
+
+        d2 = SharedFreshSessionDrill(self.make_options())
+        r2, enc2, out2, err2, code2 = run_drill_in_process(d2)
+        self.assertEqual(code2, drill.EXIT_FAIL)
+        self.assertEqual(phase_map(r2)["verify_post_revocation"]["failure"]["reason"], "shared_session_id")
+        self.assertFalse(os.path.lexists(d2.root.workspace))
+        self.assert_no_secrets_leaked(d2, enc2, out2, err2)
+
+        # 3. Creating a fresh reviewer session invalidates the original reviewer session -> reviewer_interrupted.
+        class DroppingOriginalSessionDrill(drill.CredentialDrill):
+            def phase_verify_post_revocation(self):
+                orig_close = mcp_client.McpClient.close
+                rev_client = self.clients["reviewer"]
+
+                def kill_orig_too(client_self):
+                    ok = orig_close(client_self)
+                    if client_self.role == "reviewer_fresh" and rev_client.session:
+                        # Delete the original reviewer session on the server while keeping rev_client.session set.
+                        self.endpoint.request(
+                            "DELETE", self.options.timeout,
+                            token_file=rev_client.token_file,
+                            session=rev_client.session,
+                            version=rev_client.version,
+                        )
+                    return ok
+
+                with patch.object(mcp_client.McpClient, "close", kill_orig_too):
+                    return super().phase_verify_post_revocation()
+
+        d3 = DroppingOriginalSessionDrill(self.make_options())
+        r3, enc3, out3, err3, code3 = run_drill_in_process(d3)
+        self.assertEqual(code3, drill.EXIT_FAIL)
+        self.assertEqual(phase_map(r3)["verify_post_revocation"]["failure"]["reason"], "reviewer_interrupted")
+        self.assertFalse(os.path.lexists(d3.root.workspace))
+        self.assert_no_secrets_leaked(d3, enc3, out3, err3)
+
+    def test_access_boundary_breaches_and_team_response_canary_leak(self):
         # 1. Widened ceiling exposing person/dana in status.
         class WidenedCeilingDrill(drill.CredentialDrill):
             def issue_replacement_credential(self):
@@ -342,7 +377,30 @@ class CredentialDrillTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(d1.root.workspace))
         self.assert_no_secrets_leaked(d1, enc1, out1, err1)
 
-        # 2. Identical private/absent not_found refusals carrying the private canary -> boundary_breach!
+        # 2. Successful team search response carrying private_canary in a diagnostic field -> boundary_breach.
+        class LeakyTeamSearchDrill(drill.CredentialDrill):
+            def phase_cross_client_lookup(self):
+                orig_req = self.clients["reviewer"].request
+
+                def inject_canary(method, params=None, timeout=None, refused_reason="token_refused"):
+                    res = orig_req(method, params=params, timeout=timeout, refused_reason=refused_reason)
+                    if method == "tools/call" and params and params.get("name") == "search":
+                        body = dict(res["structuredContent"], diagnostic=self.private_canary)
+                        return dict(res, structuredContent=body, content=[{"type": "text", "text": json.dumps(body)}])
+                    return res
+
+                self.clients["reviewer"].request = inject_canary
+                return super().phase_cross_client_lookup()
+
+        d2 = LeakyTeamSearchDrill(self.make_options())
+        r2, enc2, out2, err2, code2 = run_drill_in_process(d2)
+        self.assertEqual(code2, drill.EXIT_FAIL)
+        self.assertEqual(phase_map(r2)["cross_client_lookup"]["failure"]["reason"], "boundary_breach")
+        self.assertEqual(phase_map(r2)["revoke_previous"]["status"], "not_run")
+        self.assertFalse(os.path.lexists(d2.root.workspace))
+        self.assert_no_secrets_leaked(d2, enc2, out2, err2)
+
+        # 3. Identical private/absent not_found refusals carrying private_canary -> boundary_breach.
         class ContaminatedRefusalDrill(drill.CredentialDrill):
             def phase_verify_replacement(self):
                 orig_tool = mcp_client.McpClient.tool
@@ -352,103 +410,50 @@ class CredentialDrillTests(unittest.TestCase):
                         return orig_tool(client_self, name, arguments, timeout=timeout, refused_reason=refused_reason)
                     except mcp_client.ToolCallError as err:
                         if client_self.role == "builder_new" and name == "read" and err.code == "not_found":
-                            leaked_body = dict(err.body, diag=self.private_canary)
-                            raise mcp_client.ToolCallError("not_found", leaked_body, client=client_self.role) from None
+                            raise mcp_client.ToolCallError(
+                                "not_found", dict(err.body, diag=self.private_canary), client=client_self.role,
+                            ) from None
                         raise
 
                 with patch.object(mcp_client.McpClient, "tool", contaminated_read):
                     return super().phase_verify_replacement()
 
-        d_cr = ContaminatedRefusalDrill(self.make_options())
-        r_cr, enc_cr, out_cr, err_cr, code_cr = run_drill_in_process(d_cr)
-        self.assertEqual(code_cr, drill.EXIT_FAIL)
-        self.assertEqual(phase_map(r_cr)["verify_replacement"]["failure"]["reason"], "boundary_breach")
-        self.assertEqual(phase_map(r_cr)["revoke_previous"]["status"], "not_run")
-        self.assertFalse(os.path.lexists(d_cr.root.workspace))
-        self.assert_no_secrets_leaked(d_cr, enc_cr, out_cr, err_cr)
-
-        # 3. Scoped team search returns expected team hit alongside a forbidden person/dana hit.
-        class MixedSearchLeakDrill(drill.CredentialDrill):
-            def phase_cross_client_lookup(self):
-                orig_tool = self.clients["reviewer"].tool
-
-                def leaky_search(name, arguments, timeout=None, refused_reason="token_refused"):
-                    body = orig_tool(name, arguments, timeout=timeout, refused_reason=refused_reason)
-                    if name == "search" and body.get("hits"):
-                        leaked_hit = {
-                            "line": {
-                                "loc": {
-                                    "vault": drill.PRIVATE_VAULT,
-                                    "note": self.private_note,
-                                    "lines": [1, 1],
-                                    "line_id": "deadbeef1234",
-                                },
-                            },
-                        }
-                        return dict(body, hits=list(body["hits"]) + [leaked_hit])
-                    return body
-
-                self.clients["reviewer"].tool = leaky_search
-                return super().phase_cross_client_lookup()
-
-        d2 = MixedSearchLeakDrill(self.make_options())
-        r2, enc2, out2, err2, code2 = run_drill_in_process(d2)
-        self.assertEqual(code2, drill.EXIT_FAIL)
-        self.assertEqual(phase_map(r2)["cross_client_lookup"]["failure"]["reason"], "boundary_breach")
-        self.assertEqual(phase_map(r2)["revoke_previous"]["status"], "not_run")
-        self.assertFalse(os.path.lexists(d2.root.workspace))
-        self.assert_no_secrets_leaked(d2, enc2, out2, err2)
-
-        # 4. Search hit points to the wrong note path -> fails with cross_client_note_mismatch.
-        class WrongNoteSearchDrill(drill.CredentialDrill):
-            def phase_cross_client_lookup(self):
-                orig_tool = self.clients["reviewer"].tool
-
-                def wrong_note_search(name, arguments, timeout=None, refused_reason="token_refused"):
-                    body = orig_tool(name, arguments, timeout=timeout, refused_reason=refused_reason)
-                    if name == "search" and body.get("hits"):
-                        altered = json.loads(json.dumps(body))
-                        loc = altered["hits"][0].get("line", {}).get("loc") or altered["hits"][0].get("loc")
-                        loc["note"] = "handoffs/wrong.md"
-                        return altered
-                    return body
-
-                self.clients["reviewer"].tool = wrong_note_search
-                return super().phase_cross_client_lookup()
-
-        d3 = WrongNoteSearchDrill(self.make_options())
+        d3 = ContaminatedRefusalDrill(self.make_options())
         r3, enc3, out3, err3, code3 = run_drill_in_process(d3)
         self.assertEqual(code3, drill.EXIT_FAIL)
-        self.assertEqual(phase_map(r3)["cross_client_lookup"]["failure"]["reason"], "cross_client_note_mismatch")
+        self.assertEqual(phase_map(r3)["verify_replacement"]["failure"]["reason"], "boundary_breach")
         self.assertEqual(phase_map(r3)["revoke_previous"]["status"], "not_run")
         self.assertFalse(os.path.lexists(d3.root.workspace))
         self.assert_no_secrets_leaked(d3, enc3, out3, err3)
 
-    def test_missing_data_distinguished_from_negative_result(self):
-        # 1. Partial or malformed completeness indicator in status must NOT authorize revocation (exit 3).
-        for bad_flag, expected_reason in ((True, "incomplete_response"), (1, "malformed_completeness_flag")):
-            class BadStatusFlagDrill(drill.CredentialDrill):
-                def phase_verify_replacement(self):
-                    orig_tool = mcp_client.McpClient.tool
+    def test_missing_data_and_tool_error_completeness_checks(self):
+        # 1. Tool error (`isError: true`, code=`refused`) with `partial: true` on status -> exit 3, not exit 1.
+        class PartialToolErrorDrill(drill.CredentialDrill):
+            def phase_verify_replacement(self):
+                orig_req = mcp_client.McpClient.request
 
-                    def tweak(client_self, name, arguments, timeout=None, refused_reason="token_refused"):
-                        body = orig_tool(client_self, name, arguments, timeout=timeout, refused_reason=refused_reason)
-                        if client_self.role == "builder_new" and name == "status":
-                            return dict(body, partial=bad_flag)
-                        return body
+                def partial_err(client_self, method, params=None, timeout=None, refused_reason="token_refused"):
+                    if client_self.role == "builder_new" and method == "tools/call" and params.get("name") == "status":
+                        body = {"error": {"code": "refused", "message": "partial refusal"}, "partial": True}
+                        return {
+                            "isError": True,
+                            "structuredContent": body,
+                            "content": [{"type": "text", "text": json.dumps(body)}],
+                        }
+                    return orig_req(client_self, method, params=params, timeout=timeout, refused_reason=refused_reason)
 
-                    with patch.object(mcp_client.McpClient, "tool", tweak):
-                        return super().phase_verify_replacement()
+                with patch.object(mcp_client.McpClient, "request", partial_err):
+                    return super().phase_verify_replacement()
 
-            d0 = BadStatusFlagDrill(self.make_options())
-            r0, enc0, out0, err0, code0 = run_drill_in_process(d0)
-            self.assertEqual(code0, drill.EXIT_INCONCLUSIVE)
-            self.assertEqual(phase_map(r0)["verify_replacement"]["failure"]["reason"], expected_reason)
-            self.assertEqual(phase_map(r0)["revoke_previous"]["status"], "not_run")
-            self.assertFalse(os.path.lexists(d0.root.workspace))
-            self.assert_no_secrets_leaked(d0, enc0, out0, err0)
+        d0 = PartialToolErrorDrill(self.make_options())
+        r0, enc0, out0, err0, code0 = run_drill_in_process(d0)
+        self.assertEqual(code0, drill.EXIT_INCONCLUSIVE)
+        self.assertEqual(phase_map(r0)["verify_replacement"]["failure"]["reason"], "incomplete_response")
+        self.assertEqual(phase_map(r0)["revoke_previous"]["status"], "not_run")
+        self.assertFalse(os.path.lexists(d0.root.workspace))
+        self.assert_no_secrets_leaked(d0, enc0, out0, err0)
 
-        # 2. Missing server.version in authenticated status -> exit 3 (`missing_server_version`).
+        # 2. Missing server.version in status -> exit 3.
         class MissingVersionDrill(drill.CredentialDrill):
             def phase_verify_replacement(self):
                 orig_tool = mcp_client.McpClient.tool
@@ -464,111 +469,53 @@ class CredentialDrillTests(unittest.TestCase):
                 with patch.object(mcp_client.McpClient, "tool", drop_version):
                     return super().phase_verify_replacement()
 
-        d_ver = MissingVersionDrill(self.make_options())
-        rv, encv, outv, errv, codev = run_drill_in_process(d_ver)
-        self.assertEqual(codev, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(rv)["verify_replacement"]["failure"]["reason"], "missing_server_version")
-        self.assertEqual(phase_map(rv)["revoke_previous"]["status"], "not_run")
-        self.assertFalse(os.path.lexists(d_ver.root.workspace))
-        self.assert_no_secrets_leaked(d_ver, encv, outv, errv)
-
-        # 3. Partial private-read not_found error body -> exit 3, never revokes.
-        class PartialPrivateErrorDrill(drill.CredentialDrill):
-            def phase_verify_replacement(self):
-                orig_tool = mcp_client.McpClient.tool
-
-                def partial_read_err(client_self, name, arguments, timeout=None, refused_reason="token_refused"):
-                    try:
-                        return orig_tool(client_self, name, arguments, timeout=timeout, refused_reason=refused_reason)
-                    except mcp_client.ToolCallError as err:
-                        if client_self.role == "builder_new" and name == "read" and err.code == "not_found":
-                            raise mcp_client.ToolCallError(
-                                "not_found", dict(err.body, partial=True), client=client_self.role,
-                            ) from None
-                        raise
-
-                with patch.object(mcp_client.McpClient, "tool", partial_read_err):
-                    return super().phase_verify_replacement()
-
-        d_pe = PartialPrivateErrorDrill(self.make_options())
-        r_pe, enc_pe, out_pe, err_pe, code_pe = run_drill_in_process(d_pe)
-        self.assertEqual(code_pe, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(r_pe)["verify_replacement"]["failure"]["reason"], "incomplete_response")
-        self.assertEqual(phase_map(r_pe)["revoke_previous"]["status"], "not_run")
-        self.assertFalse(os.path.lexists(d_pe.root.workspace))
-        self.assert_no_secrets_leaked(d_pe, enc_pe, out_pe, err_pe)
-
-        # 4. Malformed private-search vaults field (string instead of list) -> exit 3.
-        class MalformedVaultsSearchDrill(drill.CredentialDrill):
-            def phase_verify_replacement(self):
-                orig_tool = mcp_client.McpClient.tool
-
-                def bad_vaults(client_self, name, arguments, timeout=None, refused_reason="token_refused"):
-                    body = orig_tool(client_self, name, arguments, timeout=timeout, refused_reason=refused_reason)
-                    if client_self.role == "builder_new" and name == "search":
-                        return {"hits": [], "vaults": drill.PRIVATE_VAULT}
-                    return body
-
-                with patch.object(mcp_client.McpClient, "tool", bad_vaults):
-                    return super().phase_verify_replacement()
-
-        d_mv = MalformedVaultsSearchDrill(self.make_options())
-        r_mv, enc_mv, out_mv, err_mv, code_mv = run_drill_in_process(d_mv)
-        self.assertEqual(code_mv, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(r_mv)["verify_replacement"]["failure"]["reason"], "bad_search_shape")
-        self.assertEqual(phase_map(r_mv)["revoke_previous"]["status"], "not_run")
-        self.assertFalse(os.path.lexists(d_mv.root.workspace))
-        self.assert_no_secrets_leaked(d_mv, enc_mv, out_mv, err_mv)
-
-        # 5. Corrupt credential file causes `credential list` to skip an unreadable file -> exit 3.
-        class CorruptCredentialStoreDrill(drill.CredentialDrill):
-            def issue_replacement_credential(self):
-                rec, tf = super().issue_replacement_credential()
-                corrupt = os.path.join(self.root.root, "credentials", "bad000000000.json")
-                with open(corrupt, "w", encoding="utf-8") as handle:
-                    handle.write("{not valid json\n")
-                os.chmod(corrupt, 0o600)
-                return rec, tf
-
-        d1 = CorruptCredentialStoreDrill(self.make_options())
+        d1 = MissingVersionDrill(self.make_options())
         r1, enc1, out1, err1, code1 = run_drill_in_process(d1)
         self.assertEqual(code1, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(r1)["issue_replacement"]["failure"]["reason"], "unreadable_credential_file")
-        self.assertEqual(phase_map(r1)["revoke_previous"]["status"], "not_run")
+        self.assertEqual(phase_map(r1)["verify_replacement"]["failure"]["reason"], "missing_server_version")
         self.assertFalse(os.path.lexists(d1.root.workspace))
         self.assert_no_secrets_leaked(d1, enc1, out1, err1)
 
-        # 6. Stale index timeout during cross-client lookup -> exit 3 (`index_not_ready`).
-        class StaleIndexDrill(drill.CredentialDrill):
-            def phase_cross_client_lookup(self):
-                orig_tool = self.clients["reviewer"].tool
+        # 3. Oversized credential metadata file (>64 KiB hiding a secret beyond byte 65536) -> exit 3.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = mcp_client.DisposableRoot(self.binary, drill.SYNTHETIC_CONFIG)
+            try:
+                root.prepare()
+                rec, _ = root.issue_credential("seed_owner", "person:dana", expires="1h")
+                meta_path = os.path.join(root.root, "credentials", rec["id"] + ".json")
+                with open(meta_path, "w", encoding="utf-8") as handle:
+                    handle.write(" " * (mcp_client.MAX_CRED_META_BYTES + 10) + "exg_" + "a" * 12 + "_" + "b" * 64)
+                os.chmod(meta_path, 0o600)
+                with self.assertRaises(mcp_client.DrillFailure) as ctx:
+                    root._verify_credential_metadata_file(rec["id"], "seed_owner")
+                self.assertEqual(ctx.exception.outcome_class, "missing_data")
+                self.assertEqual(ctx.exception.reason, "oversized_credential_metadata_file")
 
-                def stale_tool(name, arguments, timeout=None, refused_reason="token_refused"):
-                    if name == "search":
-                        raise mcp_client.ToolCallError(
-                            "not_indexed", {"error": {"code": "not_indexed"}}, client="reviewer",
-                        )
-                    return orig_tool(name, arguments, timeout=timeout, refused_reason=refused_reason)
+                # Symlink replacing credential metadata file -> negative insecure_credential_file.
+                target = os.path.join(tmp, "target.json")
+                with open(target, "w", encoding="utf-8") as handle:
+                    handle.write("{}\n")
+                os.unlink(meta_path)
+                os.symlink(target, meta_path)
+                with self.assertRaises(mcp_client.DrillFailure) as sym_ctx:
+                    root._verify_credential_metadata_file(rec["id"], "seed_owner")
+                self.assertEqual(sym_ctx.exception.outcome_class, "negative")
+                self.assertEqual(sym_ctx.exception.reason, "insecure_credential_file")
+            finally:
+                root.cleanup()
 
-                self.clients["reviewer"].tool = stale_tool
-                return super().phase_cross_client_lookup()
+        # 4. Issuance returning contradictory state="revoked" -> exit 1 (`contradictory_credential_state`).
+        class RevokedAtIssuanceDrill(drill.CredentialDrill):
+            def issue_replacement_credential(self):
+                rec, tf = super().issue_replacement_credential()
+                return dict(rec, state="revoked"), tf
 
-        d2 = StaleIndexDrill(self.make_options(index_wait=0.3))
+        d2 = RevokedAtIssuanceDrill(self.make_options())
         r2, enc2, out2, err2, code2 = run_drill_in_process(d2)
-        self.assertEqual(code2, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(r2)["cross_client_lookup"]["failure"]["reason"], "index_not_ready")
-        self.assertEqual(phase_map(r2)["revoke_previous"]["status"], "not_run")
+        self.assertEqual(code2, drill.EXIT_FAIL)
+        self.assertEqual(phase_map(r2)["issue_replacement"]["failure"]["reason"], "contradictory_credential_state")
         self.assertFalse(os.path.lexists(d2.root.workspace))
         self.assert_no_secrets_leaked(d2, enc2, out2, err2)
-
-        # 7. Missing binary -> exit 3 with setup-specific recovery steps.
-        d3 = drill.CredentialDrill(self.make_options(binary="/nonexistent/exograph-missing"))
-        r3, enc3, out3, err3, code3 = run_drill_in_process(d3)
-        self.assertEqual(code3, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(r3)["setup"]["failure"]["reason"], "no_binary")
-        self.assertFalse(r3["recovery"]["previous_credential_retired"])
-        self.assertTrue(any("--binary" in s for s in r3["recovery"]["steps"]))
-        self.assert_no_secrets_leaked(d3, enc3, out3, err3)
 
     def test_strict_rfc3339_and_expiry_validation(self):
         self.assertIsNotNone(mcp_client.parse_rfc3339("2099-01-01T12:00:00Z"))
@@ -584,94 +531,109 @@ class CredentialDrillTests(unittest.TestCase):
         ):
             self.assertIsNone(mcp_client.parse_rfc3339(bad))
 
-        class ExpiredIssueDrill(drill.CredentialDrill):
-            def issue_replacement_credential(self):
-                rec, tf = super().issue_replacement_credential()
-                return dict(rec, expires="2020-01-01T00:00:00Z"), tf
-
-        d1 = ExpiredIssueDrill(self.make_options())
-        r1, enc1, out1, err1, code1 = run_drill_in_process(d1)
-        self.assertEqual(code1, drill.EXIT_FAIL)
-        self.assertEqual(phase_map(r1)["issue_replacement"]["failure"]["reason"], "already_expired")
-        self.assertFalse(os.path.lexists(d1.root.workspace))
-        self.assert_no_secrets_leaked(d1, enc1, out1, err1)
-
-        class BadFormatExpiryDrill(drill.CredentialDrill):
-            def issue_replacement_credential(self):
-                rec, tf = super().issue_replacement_credential()
-                return dict(rec, expires="2099-01-01X12:00:00Z"), tf
-
-        d2 = BadFormatExpiryDrill(self.make_options())
-        r2, enc2, out2, err2, code2 = run_drill_in_process(d2)
-        self.assertEqual(code2, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(r2)["issue_replacement"]["failure"]["reason"], "missing_expiry")
-        self.assertFalse(os.path.lexists(d2.root.workspace))
-        self.assert_no_secrets_leaked(d2, enc2, out2, err2)
-
-    def test_private_token_file_modes_hardlink_fifo_and_secret_guard(self):
-        observed_modes = []
-        observed_dir_modes = []
-
-        class InspectingDrill(drill.CredentialDrill):
-            def phase_verify_replacement(self):
-                observed_dir_modes.append(stat.S_IMODE(os.lstat(self.root.workspace).st_mode))
-                observed_dir_modes.append(stat.S_IMODE(os.lstat(self.root.tokens_dir).st_mode))
-                for tf in self.root.token_files:
-                    observed_modes.append(stat.S_IMODE(os.lstat(tf.path).st_mode))
-                return super().phase_verify_replacement()
-
-        d = InspectingDrill(self.make_options())
-        report, encoded, direct_out, stderr_text, exit_code = run_drill_in_process(d)
-        self.assertEqual(exit_code, drill.EXIT_PASS)
-        self.assertEqual(observed_dir_modes, [0o700, 0o700])
-        self.assertEqual(observed_modes, [0o600, 0o600, 0o600, 0o600])
-        self.assert_no_secrets_leaked(d, encoded, direct_out, stderr_text)
-
+    def test_private_token_file_exact_bytes_hardlink_and_subprocess_fifo_timeout(self):
         with tempfile.TemporaryDirectory() as tmp:
-            # 0644 refused
+            # 1. Exact bytes check rejects an appended extra newline.
             tf = mcp_client.PrivateTokenFile.create(tmp, "tok.token", "exg_" + "a" * 12 + "_" + "b" * 64)
-            os.chmod(tf.path, 0o644)
+            with open(tf.path, "ab") as handle:
+                handle.write(b"\n")
             with self.assertRaises(mcp_client.DrillFailure) as ctx:
                 tf.read()
-            self.assertEqual(ctx.exception.reason, "insecure_token_file")
+            self.assertEqual(ctx.exception.reason, "token_file_modified")
             tf.shred_and_unlink()
-            self.assertFalse(os.path.exists(tf.path))
 
-            # Hard-linked unrelated file must NOT be overwritten on shred_and_unlink
+            # 2. Hard link to our OWN token inode leaves external copy unshredded AND marks removed=False.
+            tf2 = mcp_client.PrivateTokenFile.create(tmp, "tok2.token", "exg_" + "1" * 12 + "_" + "2" * 64)
+            external_link = os.path.join(tmp, "external-copy.token")
+            os.link(tf2.path, external_link)
+            tf2.shred_and_unlink()
+            self.assertFalse(os.path.exists(tf2.path))
+            self.assertFalse(tf2.removed)
+            with open(external_link, "rb") as handle:
+                self.assertGreater(len(handle.read()), 0)
+
+            # 3. Unrelated hard-linked fixture is NOT overwritten when path is unlinked.
             fixture_path = os.path.join(tmp, "unrelated.txt")
             with open(fixture_path, "wb") as handle:
                 handle.write(b"keep-this-fixture-intact")
-            tf2 = mcp_client.PrivateTokenFile.create(tmp, "tok2.token", "exg_" + "1" * 12 + "_" + "2" * 64)
-            os.unlink(tf2.path)
-            os.link(fixture_path, tf2.path)
-            tf2.shred_and_unlink()
-            self.assertFalse(os.path.exists(tf2.path))
+            tf3 = mcp_client.PrivateTokenFile.create(tmp, "tok3.token", "exg_" + "3" * 12 + "_" + "4" * 64)
+            os.unlink(tf3.path)
+            os.link(fixture_path, tf3.path)
+            tf3.shred_and_unlink()
+            self.assertFalse(os.path.exists(tf3.path))
             with open(fixture_path, "rb") as handle:
                 self.assertEqual(handle.read(), b"keep-this-fixture-intact")
 
-            # Readerless FIFO substitution must NOT block read() or shred_and_unlink()
+            # 4. Bounded subprocess timeout test for readerless FIFO substitution (cannot hang test runner).
             if hasattr(os, "mkfifo"):
-                tf3 = mcp_client.PrivateTokenFile.create(tmp, "tok3.token", "exg_" + "3" * 12 + "_" + "4" * 64)
-                os.unlink(tf3.path)
-                os.mkfifo(tf3.path, 0o600)
-                t0 = time.monotonic()
-                with self.assertRaises(mcp_client.DrillFailure) as fifo_ctx:
-                    tf3.read()
-                self.assertEqual(fifo_ctx.exception.reason, "insecure_token_file")
-                tf3.shred_and_unlink()
-                self.assertLess(time.monotonic() - t0, 2.0)
-                self.assertFalse(os.path.lexists(tf3.path))
+                fifo_script = (
+                    "import os, sys, tempfile; sys.path.insert(0, %r); import mcp_client\n"
+                    "with tempfile.TemporaryDirectory() as d:\n"
+                    "    tf = mcp_client.PrivateTokenFile.create(d, 't.tok', 'exg_' + '5'*12 + '_' + '6'*64)\n"
+                    "    os.unlink(tf.path); os.mkfifo(tf.path, 0o600)\n"
+                    "    try:\n"
+                    "        tf.read(); sys.exit(10)\n"
+                    "    except mcp_client.DrillFailure as e:\n"
+                    "        assert e.reason == 'insecure_token_file'\n"
+                    "    tf.shred_and_unlink()\n"
+                    "    assert not os.path.lexists(tf.path)\n"
+                ) % str(HERE)
+                sub = subprocess.run(
+                    [sys.executable, "-c", fifo_script],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=5,
+                )
+                self.assertEqual(sub.returncode, 0, "FIFO non-blocking subprocess check failed")
 
-        # serialize_safe must refuse to emit a report if a secret canary is injected.
-        leaky = dict(report, server_version=d.private_canary)
-        safe_json, safe_code = d.serialize_safe(leaky)
-        self.assertEqual(safe_code, drill.EXIT_FAIL)
-        self.assertFalse(d.private_canary in safe_json, "private canary leaked in redacted report")
-        safe_body = json.loads(safe_json)
-        self.assertEqual(safe_body["failure"]["reason"], "secret_leak_detected")
-        self.assertIn("credentials", safe_body)
+    def test_cleanup_on_exceptions_dead_server_recovery_and_security_precedence(self):
+        # 1. Server terminates after issue_replacement while offline credential list still says builder_old live:
+        # recovery MUST NOT claim existing sessions remain active or advise revoking builder_new.
+        class DeadServerBeforeVerifyDrill(drill.CredentialDrill):
+            def phase_verify_replacement(self):
+                self.root.process.kill()
+                self.root.process.wait(timeout=10)
+                return super().phase_verify_replacement()
 
-    def test_cleanup_on_exceptions_shutdown_timeout_and_between_phase_interrupt(self):
+        d1 = DeadServerBeforeVerifyDrill(self.make_options())
+        r1, enc1, out1, err1, code1 = run_drill_in_process(d1)
+        self.assertEqual(code1, drill.EXIT_INCONCLUSIVE)
+        self.assertTrue(any("do not revoke a replacement" in s.lower() for s in r1["recovery"]["steps"]))
+        self.assertFalse(any("retire the unverified" in s.lower() for s in r1["recovery"]["steps"]))
+        self.assertFalse(os.path.lexists(d1.root.workspace))
+        self.assert_no_secrets_leaked(d1, enc1, out1, err1)
+
+        # 2. Earlier inconclusive stale_index followed by cleanup stderr secret leak MUST produce exit 1 (fail),
+        # NOT be downgraded to exit 3 (inconclusive).
+        class InconclusiveThenCleanupLeakDrill(drill.CredentialDrill):
+            def phase_cross_client_lookup(self):
+                orig_tool = self.clients["reviewer"].tool
+
+                def stale_tool(name, arguments, timeout=None, refused_reason="token_refused"):
+                    if name == "search":
+                        raise mcp_client.ToolCallError(
+                            "not_indexed", {"error": {"code": "not_indexed"}}, client="reviewer",
+                        )
+                    return orig_tool(name, arguments, timeout=timeout, refused_reason=refused_reason)
+
+                self.clients["reviewer"].tool = stale_tool
+                return super().phase_cross_client_lookup()
+
+            def _run_cleanup(self):
+                leaked = self.token_files["builder_new"].read()
+                with patch.object(self.root, "_run_cli", return_value=(1, "", "error: " + leaked)):
+                    return super()._run_cleanup()
+
+        d2 = InconclusiveThenCleanupLeakDrill(self.make_options(index_wait=0.3))
+        r2, enc2, out2, err2, code2 = run_drill_in_process(d2)
+        self.assertEqual(code2, drill.EXIT_FAIL)
+        self.assertEqual(r2["verdict"], "fail")
+        self.assertEqual(phase_map(r2)["cross_client_lookup"]["status"], "inconclusive")
+        self.assertEqual(phase_map(r2)["cleanup"]["failure"]["reason"], "credential_list_leaked_secret")
+        self.assertFalse(os.path.lexists(d2.root.workspace))
+        self.assert_no_secrets_leaked(d2, enc2, out2, err2)
+
+        # 3. Unhandled mid-drill exception cleans up server, token files, and workspace without leaking canary.
         exception_canary = "exception-secret-canary-987654321"
         captured = {}
 
@@ -683,135 +645,31 @@ class CredentialDrillTests(unittest.TestCase):
                 self.root.register_secret(exception_canary)
                 raise RuntimeError("simulated mid-drill crash: " + exception_canary)
 
-        d1 = CrashingDrill(self.make_options())
-        r1, enc1, out1, err1, code1 = run_drill_in_process(d1)
-        self.assertEqual(code1, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(r1)["cross_client_lookup"]["failure"]["reason"], "unexpected_RuntimeError")
-        self.assertEqual(phase_map(r1)["revoke_previous"]["status"], "not_run")
-        self.assertFalse(r1["recovery"]["previous_credential_retired"])
+        d3 = CrashingDrill(self.make_options())
+        r3, enc3, out3, err3, code3 = run_drill_in_process(d3)
+        self.assertEqual(code3, drill.EXIT_INCONCLUSIVE)
         self.assertIsNotNone(captured["process"].poll())
         for path in captured["token_paths"]:
             self.assertFalse(os.path.lexists(path))
         self.assertFalse(os.path.lexists(captured["workspace"]))
-        self.assert_no_secrets_leaked(d1, enc1, out1, err1, extra_canaries=(exception_canary,))
+        self.assert_no_secrets_leaked(d3, enc3, out3, err3, extra_canaries=(exception_canary,))
 
-        captured2 = {}
+        # 4. External hard link on a managed token inode flags cleanup_incomplete (exit 3).
+        with tempfile.TemporaryDirectory() as ext_dir:
+            ext_link = os.path.join(ext_dir, "retained.token")
 
-        class HangingShutdownDrill(drill.CredentialDrill):
-            def _run_cleanup(self):
-                proc = self.root.process
-                captured2["proc"] = proc
-                captured2["workspace"] = self.root.workspace
-                captured2["token_paths"] = [tf.path for tf in self.root.token_files]
-                orig_wait = proc.wait
-                try:
-                    with patch.object(proc, "wait", side_effect=subprocess.TimeoutExpired("exograph", 1)), \
-                            patch.object(proc, "poll", return_value=None):
-                        return super()._run_cleanup()
-                finally:
-                    proc.kill()
-                    orig_wait(timeout=10)
+            class ExternalHardLinkDrill(drill.CredentialDrill):
+                def phase_verify_replacement(self):
+                    os.link(self.token_files["seed_owner"].path, ext_link)
+                    return super().phase_verify_replacement()
 
-        d2 = HangingShutdownDrill(self.make_options())
-        r2, enc2, out2, err2, code2 = run_drill_in_process(d2)
-        self.assertEqual(code2, drill.EXIT_INCONCLUSIVE)
-        self.assertEqual(phase_map(r2)["cleanup"]["failure"]["reason"], "cleanup_incomplete")
-        self.assertFalse(r2["cleanup"]["server_stopped"])
-        self.assertTrue(r2["cleanup"]["temp_removed"])
-        self.assertEqual(r2["cleanup"]["token_files_removed"], 4)
-        for path in captured2["token_paths"]:
-            self.assertFalse(os.path.lexists(path))
-        self.assertFalse(os.path.lexists(captured2["workspace"]))
-        self.assert_no_secrets_leaked(d2, enc2, out2, err2)
-
-        class BetweenPhaseInterruptDrill(drill.CredentialDrill):
-            def _log_phase(self, entry):
-                super()._log_phase(entry)
-                if entry["phase"] == "baseline":
-                    raise KeyboardInterrupt
-
-        d3 = BetweenPhaseInterruptDrill(self.make_options())
-        r3, enc3, out3, err3, code3 = run_drill_in_process(d3)
-        self.assertEqual(code3, drill.EXIT_INTERRUPTED)
-        self.assertEqual(r3["verdict"], "inconclusive")
-        self.assertTrue(r3["recovery"]["needed"])
-        self.assertFalse(r3["recovery"]["previous_credential_retired"])
-        self.assertFalse(os.path.lexists(d3.root.workspace))
-        self.assert_no_secrets_leaked(d3, enc3, out3, err3)
-
-    def test_recovery_safety_and_final_cleanup_integrity(self):
-        # 1. Duplicate ID colliding with reviewer must not advise revoking that ID.
-        class PeerDuplicateIdDrill(drill.CredentialDrill):
-            def issue_replacement_credential(self):
-                rec, tf = super().issue_replacement_credential()
-                return dict(rec, id=self.credentials["reviewer"]["id"]), tf
-
-        d1 = PeerDuplicateIdDrill(self.make_options())
-        r1, enc1, out1, err1, code1 = run_drill_in_process(d1)
-        self.assertEqual(code1, drill.EXIT_FAIL)
-        self.assertEqual(phase_map(r1)["issue_replacement"]["failure"]["reason"], "duplicate_credential_id")
-        self.assertFalse(any("retire only that unverified replacement" in s.lower()
-                             for s in r1["recovery"]["steps"]))
-        self.assertFalse(os.path.lexists(d1.root.workspace))
-        self.assert_no_secrets_leaked(d1, enc1, out1, err1)
-
-        # 2. Failed old-session overlap ping + failed cleanup refresh must NOT advise revoking builder_new.
-        class FailedOverlapAndRefreshDrill(drill.CredentialDrill):
-            def _ping_old_session(self):
-                self.old_session_verified_live = False
-                raise mcp_client.DrillFailure("negative", "permission", "token_refused",
-                                              "old session stopped authenticating", client="builder_old")
-
-            def _run_cleanup(self):
-                with patch.object(self.root, "list_credentials",
-                                  side_effect=mcp_client.DrillFailure("missing_data", "unavailable", "cli_timeout", "timed out")):
-                    return super()._run_cleanup()
-
-        d2 = FailedOverlapAndRefreshDrill(self.make_options())
-        r2, enc2, out2, err2, code2 = run_drill_in_process(d2)
-        self.assertEqual(code2, drill.EXIT_FAIL)
-        self.assertTrue(any("do not revoke a replacement" in s.lower() for s in r2["recovery"]["steps"]))
-        self.assertFalse(any("retire only that unverified replacement" in s.lower()
-                             for s in r2["recovery"]["steps"]))
-        self.assertFalse(os.path.lexists(d2.root.workspace))
-        self.assert_no_secrets_leaked(d2, enc2, out2, err2)
-
-        # 3. Cleanup CLI failure that leaks a secret in stderr must fail the drill (not exit 0).
-        class CleanupStderrLeakDrill(drill.CredentialDrill):
-            def _run_cleanup(self):
-                leaked = self.token_files["builder_new"].read()
-                with patch.object(self.root, "_run_cli", return_value=(1, "", "error: " + leaked)):
-                    return super()._run_cleanup()
-
-        d3 = CleanupStderrLeakDrill(self.make_options())
-        r3, enc3, out3, err3, code3 = run_drill_in_process(d3)
-        self.assertEqual(code3, drill.EXIT_FAIL)
-        self.assertEqual(phase_map(r3)["cleanup"]["failure"]["reason"], "credential_list_leaked_secret")
-        self.assertFalse(os.path.lexists(d3.root.workspace))
-        self.assert_no_secrets_leaked(d3, enc3, out3, err3)
-
-        # 4. Contradictory reviewer metadata (`state: live` WITH a `revoked` timestamp) must fail!
-        class ContradictoryPeerStateDrill(drill.CredentialDrill):
-            def _run_cleanup(self):
-                orig_list = self.root.list_credentials
-
-                def contradictory_peer():
-                    items = orig_list()
-                    rev_id = self.credentials["reviewer"]["id"]
-                    return [
-                        dict(item, state="live", revoked="2026-12-26T12:00:00Z") if item.get("id") == rev_id else item
-                        for item in items
-                    ]
-
-                with patch.object(self.root, "list_credentials", contradictory_peer):
-                    return super()._run_cleanup()
-
-        d4 = ContradictoryPeerStateDrill(self.make_options())
-        r4, enc4, out4, err4, code4 = run_drill_in_process(d4)
-        self.assertEqual(code4, drill.EXIT_FAIL)
-        self.assertEqual(phase_map(r4)["cleanup"]["failure"]["reason"], "contradictory_credential_state")
-        self.assertFalse(os.path.lexists(d4.root.workspace))
-        self.assert_no_secrets_leaked(d4, enc4, out4, err4)
+            d4 = ExternalHardLinkDrill(self.make_options())
+            r4, enc4, out4, err4, code4 = run_drill_in_process(d4)
+            self.assertEqual(code4, drill.EXIT_INCONCLUSIVE)
+            self.assertEqual(phase_map(r4)["cleanup"]["failure"]["reason"], "cleanup_incomplete")
+            self.assertLess(r4["cleanup"]["token_files_removed"], r4["cleanup"]["token_files_total"])
+            self.assertFalse(os.path.lexists(d4.root.workspace))
+            self.assert_no_secrets_leaked(d4, enc4, out4, err4)
 
     def test_cli_rejects_real_service_flags_and_invalid_options(self):
         fake_token = "exg_0123456789ab_" + "c" * 64

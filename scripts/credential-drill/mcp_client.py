@@ -4,6 +4,7 @@ Python 3.9+ standard library only. Never acts on a real service or prints raw to
 """
 
 from datetime import datetime, timezone
+import errno
 import hashlib
 import http.client
 import json
@@ -21,6 +22,8 @@ import time
 PROTOCOL = "2025-11-25"
 PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 MAX_ANSWER_BYTES = 4 * 1024 * 1024
+MAX_TOKEN_FILE_BYTES = 4096
+MAX_CRED_META_BYTES = 65536
 JSON_CT = "application/json"
 EVENTS_CT = "text/event-stream"
 
@@ -111,6 +114,24 @@ def dig(value, *keys):
     return value
 
 
+def check_complete_body(body, client_role=None):
+    """Raise missing_data DrillFailure if `body` is not a dict or has incomplete/non-bool flags."""
+    if not isinstance(body, dict):
+        raise DrillFailure("missing_data", "wrong_answer", "incomplete_response",
+                           "tool answer was not a JSON object", client=client_role)
+    for flag in COMPLETENESS_FLAGS:
+        if flag in body:
+            val = body[flag]
+            if val is True:
+                raise DrillFailure("missing_data", "missing_data", "incomplete_response",
+                                   "tool answer was incomplete (%s=true)" % flag,
+                                   client=client_role, incomplete_flag=flag)
+            if val is not False:
+                raise DrillFailure("missing_data", "wrong_answer", "malformed_completeness_flag",
+                                   "tool answer carried non-boolean completeness indicator %s" % flag,
+                                   client=client_role, incomplete_flag=flag)
+
+
 def has_incomplete_flag(body):
     """Return True if any completeness indicator is present and not literally False."""
     if not isinstance(body, dict):
@@ -160,22 +181,27 @@ def expires_in_seconds(expires_text, now=None):
 
 
 class PrivateTokenFile:
-    """A private 0600 temporary file storing one bearer token, bound by inode and SHA-256."""
+    """A private 0600 temporary file storing one bearer token, bound by inode and exact-file SHA-256."""
 
-    def __init__(self, path, expected_sha256, dev, ino):
+    def __init__(self, path, expected_raw_sha256, dev, ino):
         self.path = path
-        self.expected_sha256 = expected_sha256
+        self.expected_raw_sha256 = expected_raw_sha256
         self.dev = dev
         self.ino = ino
+        self.shredded = False
         self.removed = False
 
     @classmethod
     def create(cls, directory, filename, token):
-        """Write `token` to a brand-new 0600 regular file inside `directory`."""
-        if not isinstance(token, str) or not token or any(c in token for c in ("\n", "\r", "\x00")):
+        """Write `token + '\\n'` to a brand-new 0600 regular file inside `directory`."""
+        if not isinstance(token, str) or not token or any(ord(c) < 0x21 or ord(c) > 0x7E for c in token):
             raise DrillFailure("missing_data", "internal", "invalid_token_value",
                                "refusing to write a malformed token to disk")
-        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        raw_bytes = (token + "\n").encode("ascii")
+        if len(raw_bytes) > MAX_TOKEN_FILE_BYTES:
+            raise DrillFailure("missing_data", "internal", "invalid_token_value",
+                               "token exceeded maximum private token file size")
+        digest = hashlib.sha256(raw_bytes).hexdigest()
         path = os.path.join(directory, filename)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW
         try:
@@ -191,7 +217,7 @@ class PrivateTokenFile:
             dev, ino = st.st_dev, st.st_ino
             with os.fdopen(fd, "wb") as handle:
                 fd = -1
-                handle.write((token + "\n").encode("ascii"))
+                handle.write(raw_bytes)
                 handle.flush()
                 os.fsync(handle.fileno())
         except BaseException:
@@ -205,7 +231,7 @@ class PrivateTokenFile:
         return cls(path, digest, dev, ino)
 
     def read(self):
-        """Read and return the token after non-blocking open and owner/0600/inode/SHA-256 checks."""
+        """Read and return the token after non-blocking open and exact-bytes SHA-256 verification."""
         flags = os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK
         try:
             fd = os.open(self.path, flags)
@@ -228,28 +254,37 @@ class PrivateTokenFile:
                                    "private temporary token file identity or link count changed unexpectedly")
             with os.fdopen(fd, "rb") as handle:
                 fd = -1
-                raw = handle.read(4096)
+                raw = handle.read(MAX_TOKEN_FILE_BYTES + 1)
         finally:
             if fd >= 0:
                 os.close(fd)
+        if len(raw) > MAX_TOKEN_FILE_BYTES:
+            raise DrillFailure("missing_data", "internal", "token_file_modified",
+                               "private temporary token file grew past expected size")
+        if hashlib.sha256(raw).hexdigest() != self.expected_raw_sha256:
+            raise DrillFailure("missing_data", "internal", "token_file_modified",
+                               "private temporary token file bytes changed unexpectedly during the drill")
+        if not raw.endswith(b"\n"):
+            raise DrillFailure("missing_data", "internal", "token_file_modified",
+                               "private temporary token file lacked its single terminating newline")
         try:
-            text = raw.decode("ascii").rstrip("\r\n")
+            text = raw[:-1].decode("ascii")
         except UnicodeDecodeError as exc:
             raise DrillFailure("missing_data", "internal", "invalid_token_value",
                                "token file did not contain valid ASCII") from exc
         if not text or any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in text):
             raise DrillFailure("missing_data", "internal", "invalid_token_value",
                                "token file did not contain one single-line bearer token")
-        actual_sha256 = hashlib.sha256(text.encode("ascii")).hexdigest()
-        if actual_sha256 != self.expected_sha256:
-            raise DrillFailure("missing_data", "internal", "token_file_modified",
-                               "private temporary token file changed unexpectedly during the drill")
         return text
 
     def shred_and_unlink(self):
-        """Non-blocking shred of the original single-link regular token file, then unlink."""
+        """Non-blocking shred of the original single-link regular token file, then unlink.
+
+        Sets `removed = True` ONLY when the pathname is gone AND the original single-link
+        file was shredded (so an external hard link retaining the secret flags incomplete cleanup).
+        """
         if not os.path.lexists(self.path):
-            self.removed = True
+            self.removed = self.shredded
             return
         try:
             # O_NONBLOCK prevents hanging if the path was replaced by a readerless FIFO.
@@ -258,9 +293,11 @@ class PrivateTokenFile:
                 st = os.fstat(fd)
                 # Never overwrite a non-regular file, substituted inode, or hard-linked file.
                 if (stat.S_ISREG(st.st_mode) and st.st_dev == self.dev
-                        and st.st_ino == self.ino and st.st_nlink == 1 and st.st_size > 0):
-                    os.write(fd, b"\x00" * st.st_size)
-                    os.fsync(fd)
+                        and st.st_ino == self.ino and st.st_nlink == 1):
+                    if st.st_size > 0:
+                        os.write(fd, b"\x00" * st.st_size)
+                        os.fsync(fd)
+                    self.shredded = True
             finally:
                 os.close(fd)
         except OSError:
@@ -269,7 +306,7 @@ class PrivateTokenFile:
             os.unlink(self.path)
         except OSError:
             pass
-        self.removed = not os.path.lexists(self.path)
+        self.removed = (not os.path.lexists(self.path)) and self.shredded
 
 
 class HttpResponse:
@@ -436,11 +473,12 @@ class LoopbackEndpoint:
 class McpClient:
     """One MCP client over Streamable HTTP backed by a PrivateTokenFile."""
 
-    def __init__(self, role, endpoint, token_file, timeout=10.0):
+    def __init__(self, role, endpoint, token_file, timeout=10.0, secret_scanner=None):
         self.role = role
         self.endpoint = endpoint
         self.token_file = token_file
         self.timeout = timeout
+        self.secret_scanner = secret_scanner
         self.session = None
         self.version = None
         self._next_id = 0
@@ -459,8 +497,12 @@ class McpClient:
     def _http_error(self, answer, default_refused_reason="token_refused"):
         status = answer.status
         if status == 401:
-            return DrillFailure("negative", "permission", default_refused_reason,
-                                "credential was refused by the server (HTTP 401)",
+            if answer.is_service_refusal():
+                return DrillFailure("negative", "permission", default_refused_reason,
+                                    "credential was refused by the server (HTTP 401)",
+                                    client=self.role, http_status=401)
+            return DrillFailure("missing_data", "wrong_answer", "incomplete_auth_refusal",
+                                "HTTP 401 response was not a complete Exograph Bearer refusal",
                                 client=self.role, http_status=401)
         if status == 403:
             return DrillFailure("negative", "permission", "forbidden",
@@ -588,6 +630,13 @@ class McpClient:
         if parsed_text != body:
             raise DrillFailure("missing_data", "wrong_answer", "not_tool_result",
                                "tool structuredContent and text content differed", client=self.role)
+        # Validate completeness BEFORE classifying either success or tool error bodies.
+        check_complete_body(body, self.role)
+        # Scan every response delivered to an unauthorized client for secret/canary disclosure.
+        if self.secret_scanner is not None and self.secret_scanner(text):
+            raise DrillFailure("negative", "boundary", "boundary_breach",
+                               "unauthorized client received a tool response containing private canary or secret material",
+                               client=self.role)
         if result.get("isError"):
             code = dig(body, "error", "code")
             raise ToolCallError(code if isinstance(code, str) else "", body, client=self.role)
@@ -688,7 +737,7 @@ class DisposableRoot:
         return done.returncode, stdout, stderr
 
     def _verify_credential_metadata_file(self, cred_id, role):
-        """Require root/credentials/<id>.json to exist with owner-only 0600 mode and no raw token."""
+        """Require root/credentials/<id>.json to exist with owner-only 0600 mode, <=64 KiB, and no raw token."""
         creds_dir = os.path.join(self.root, "credentials")
         try:
             dir_st = os.lstat(creds_dir)
@@ -704,12 +753,26 @@ class DisposableRoot:
 
         cred_file = os.path.join(creds_dir, cred_id + ".json")
         try:
-            fd = os.open(cred_file, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            lst = os.lstat(cred_file)
         except FileNotFoundError as exc:
             raise DrillFailure("missing_data", "missing_data", "missing_credential_metadata_file",
                                "expected root credential metadata file was absent after issuance",
                                client=role) from exc
         except OSError as exc:
+            raise DrillFailure("missing_data", "missing_data", "missing_credential_metadata_file",
+                               "expected root credential metadata file could not be inspected",
+                               client=role) from exc
+        if not stat.S_ISREG(lst.st_mode):
+            raise DrillFailure("negative", "permission", "insecure_credential_file",
+                               "root credential metadata path is not a regular file",
+                               client=role)
+        try:
+            fd = os.open(cred_file, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise DrillFailure("negative", "permission", "insecure_credential_file",
+                                   "root credential metadata path is a symbolic link",
+                                   client=role) from exc
             raise DrillFailure("missing_data", "missing_data", "missing_credential_metadata_file",
                                "expected root credential metadata file could not be opened",
                                client=role) from exc
@@ -722,10 +785,15 @@ class DisposableRoot:
                                    client=role)
             with os.fdopen(fd, "rb") as handle:
                 fd = -1
-                content = handle.read(65536).decode("utf-8", errors="replace")
+                raw = handle.read(MAX_CRED_META_BYTES + 1)
         finally:
             if fd >= 0:
                 os.close(fd)
+        if len(raw) > MAX_CRED_META_BYTES:
+            raise DrillFailure("missing_data", "wrong_answer", "oversized_credential_metadata_file",
+                               "root credential metadata file exceeded 64 KiB scan bound",
+                               client=role)
+        content = raw.decode("utf-8", errors="replace")
         if self.contains_secret(content):
             raise DrillFailure("negative", "secret_leak", "credential_file_stored_token",
                                "root credential metadata file stored raw token material",
