@@ -1,0 +1,959 @@
+#!/usr/bin/env python3
+"""Colocated tests for examples/expiry-review using public synthetic fixtures.
+
+Runs against the real portable `exograph` binary in isolated temporary homes.
+No network, private data, credentials, or model calls.
+"""
+
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+import expiry_review
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+BINARY = Path(os.environ.get("EXOGRAPH", REPO / "rattle/rust/target/debug/exograph"))
+
+
+def lid(line):
+    return expiry_review.line_id_of(line)
+
+
+def tree_digest(root):
+    """Map every regular file relative path under root to its SHA-256 digest."""
+    out = {}
+    for path in sorted(Path(root).rglob("*")):
+        if path.is_file():
+            rel = str(path.relative_to(root))
+            out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
+
+
+class ParserUnitTests(unittest.TestCase):
+    def test_effective_parsing_and_malformed_detection(self):
+        good = "- [assumption] @effective[2026-01-01,2026-04-01) Rate holds #stated (2026-01-01)"
+        eff = expiry_review.parse_effective_tokens(good)
+        self.assertIsNone(eff["malformed"])
+        self.assertEqual(eff["from_date"], datetime.date(2026, 1, 1))
+        self.assertEqual(eff["to_date"], datetime.date(2026, 4, 1))
+        self.assertEqual(eff["to_precision"], "day")
+
+        month = "- [assumption] @effective[2026-01,2026-04) Quarterly cap #stated (2026-01-05)"
+        eff_m = expiry_review.parse_effective_tokens(month)
+        self.assertIsNone(eff_m["malformed"])
+        self.assertEqual(eff_m["to_date"], datetime.date(2026, 4, 1))
+        self.assertEqual(eff_m["to_precision"], "month")
+
+        inverted = "- [assumption] @effective[2026-05-01,2026-04-01) Backwards #stated (2026-01-01)"
+        self.assertEqual(
+            expiry_review.parse_effective_tokens(inverted)["malformed"],
+            "inverted_effective_range",
+        )
+
+        bad = "- [assumption] @effective[2026-01-01,TBD) Unclear end #stated (2026-01-01)"
+        self.assertEqual(
+            expiry_review.parse_effective_tokens(bad)["malformed"],
+            "malformed_effective_token",
+        )
+
+        # Open-ended @effective:DATE has no end date and is not malformed.
+        open_eff = "- [fact] @effective:2024-01-01 Permanent rule #stated (2024-01-01)"
+        parsed_open = expiry_review.parse_effective_tokens(open_eff)
+        self.assertIsNone(parsed_open["malformed"])
+        self.assertIsNone(parsed_open["to_date"])
+
+    def test_review_deadline_parsing_ignores_prose_and_metadata(self):
+        cases = [
+            ("- [assumption] Check rate; review-by: 2026-04-10 #stated (2026-01-01)",
+             datetime.date(2026, 4, 10), None),
+            ("- [assumption] Check rate; review_by: 2026-04-10 #stated (2026-01-01)",
+             datetime.date(2026, 4, 10), None),
+            ("- [assumption] Check rate, review by 2026-04-10 #stated (2026-01-01)",
+             datetime.date(2026, 4, 10), None),
+            ("- [assumption] Check rate; review-by:2026-04-10. #stated (2026-01-01)",
+             datetime.date(2026, 4, 10), None),
+            ("- [fact] Security review by Alice passed #stated (2026-01-10)",
+             None, None),
+            ("- [fact] Noted in src:[[Review by 2026-04-10]] @m1 #stated (2026-01-10)",
+             None, None),
+            ("- [assumption] Needs check; review-by: TBD #stated (2026-01-10)",
+             None, "invalid_review_deadline"),
+            ("- [assumption] Needs check; review-by: 2026-02-30 #stated (2026-01-10)",
+             None, "invalid_review_deadline"),
+            ("- [assumption] Needs check; review by 2026-04 #stated (2026-01-10)",
+             None, "imprecise_review_deadline"),
+            ("- [assumption] Needs check; review-by: #stated (2026-01-10)",
+             None, "invalid_review_deadline"),
+            ("- [assumption] review-by: 2026-04-01 and review-by: 2026-05-01 #stated (2026-01-10)",
+             None, "conflicting_review_deadlines"),
+        ]
+        for raw, expected_date, expected_issue in cases:
+            with self.subTest(raw=raw):
+                parsed = expiry_review.parse_review_deadlines(raw)
+                self.assertEqual(parsed["date"], expected_date)
+                self.assertEqual(parsed["issue"], expected_issue)
+
+
+class EndToEndExpiryReviewTests(unittest.TestCase):
+    def setUp(self):
+        if not BINARY.is_file():
+            self.skipTest(f"exograph binary not built at {BINARY}")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.env = dict(os.environ, HOME=str(self.home), XDG_CONFIG_HOME=str(self.home))
+        self.root = self.home / "root"
+        self._init_root()
+
+    def _init_root(self):
+        (self.root / "vaults/org/sources").mkdir(parents=True)
+        (self.root / "vaults/team/shipping/sources").mkdir(parents=True)
+        (self.root / "vaults/team/unrelated/sources").mkdir(parents=True)
+        (self.root / "exograph.toml").write_text(
+            'schema = 2\n'
+            'organisation = "harbor-example"\n\n'
+            '[people.alice]\n'
+            'teams = ["shipping", "unrelated"]\n\n'
+            '[people.bob]\n'
+            'teams = []\n\n'
+            '[agents.scout]\n'
+            'kind = "ai"\n'
+            'owner = "person:alice"\n',
+            encoding="utf-8",
+        )
+
+    def write_note(self, vault, rel_path, content):
+        path = self.root / "vaults" / vault / rel_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def sync(self):
+        subprocess.run(
+            [str(BINARY), "sync", "--root", str(self.root), "--no-fetch"],
+            env=self.env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def run_cli(self, *args, caller="person:alice", owners=(), expected_code=0, json_mode=True):
+        cmd = [
+            sys.executable,
+            str(HERE / "expiry_review.py"),
+            "--binary", str(BINARY),
+            "--root", str(self.root),
+            "--as", caller,
+        ]
+        for owner in owners:
+            cmd.extend(["--for", owner])
+        if json_mode:
+            cmd.append("--json")
+        cmd.extend(args)
+        proc = subprocess.run(cmd, env=self.env, text=True, capture_output=True, timeout=60)
+        self.assertEqual(proc.returncode, expected_code, (proc.stdout, proc.stderr))
+        self.assertEqual(proc.stderr, "")
+        return json.loads(proc.stdout) if json_mode else proc.stdout
+
+    def test_fixed_dates_same_day_boundaries_and_window_edges(self):
+        self.write_note(
+            "team/shipping",
+            "sources/rates.md",
+            "# Rates memo\nm1 Temporary courier promo ends 2026-04-01.\n"
+            "m2 Packaging quote review due 2026-04-01.\n"
+            "m3 Warehouse lease ends 2026-05-01, review by 2026-04-15.\n"
+            "m4 Port fee estimate ends 2026-04-02.\n",
+        )
+        eff_line = (
+            "- [assumption] @effective[2026-01-01,2026-04-01) Temporary courier promo holds at 4 EUR/kg "
+            "#stated (by:alice 2026-01-01) src:[[Rates memo]] @m1 (2026-01-01)"
+        )
+        rev_line = (
+            "- [assumption] Packaging box estimate stays at 0.80 EUR; review-by: 2026-04-01 "
+            "#inferred (by:alice 2026-01-05) src:[[Rates memo]] @m2 (2026-01-05)"
+        )
+        both_line = (
+            "- [assumption] @effective[2026-01-01,2026-05-01) Warehouse staging rate; review-by: 2026-04-15 "
+            "#stated (by:alice 2026-01-02) src:[[Rates memo]] @m3 (2026-01-02)"
+        )
+        edge_line = (
+            "- [assumption] @effective[2026-01-01,2026-04-02) Port surcharge waiver "
+            "#stated (by:alice 2026-01-02) src:[[Rates memo]] @m4 (2026-01-02)"
+        )
+        self.write_note(
+            "team/shipping",
+            "shipping/boundaries.md",
+            "# Boundaries\n\n## Observations\n"
+            + "\n".join([eff_line, rev_line, both_line, edge_line])
+            + "\n",
+        )
+        self.sync()
+
+        eff_ref = f"team/shipping:shipping/boundaries.md#^{lid(eff_line)}"
+        rev_ref = f"team/shipping:shipping/boundaries.md#^{lid(rev_line)}"
+        both_ref = f"team/shipping:shipping/boundaries.md#^{lid(both_line)}"
+        edge_ref = f"team/shipping:shipping/boundaries.md#^{lid(edge_line)}"
+
+        # 1. Exact window boundary: on 2026-03-18 with window=14 (through 2026-04-01),
+        # 2026-04-01 is approaching, while 2026-04-02 and 2026-04-15 are beyond_window.
+        r1 = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-18", "--window-days", "14")
+        self.assertTrue(r1["complete"])
+        self.assertEqual(r1["already_expired"], [])
+        self.assertEqual([i["ref"] for i in r1["approaching_review"]], sorted([eff_ref, rev_ref]))
+        self.assertEqual(r1["summary"]["beyond_window"], 2)
+
+        # 2. Same-day boundary on 2026-04-01 (window=14 -> through 2026-04-15):
+        # - @effective[...,2026-04-01) is EXCLUSIVE -> already_expired (0 days overdue).
+        # - review-by: 2026-04-01 is INCLUSIVE -> approaching_review (due_today=True, 0 days remaining).
+        # - both_line (review-by: 2026-04-15) and edge_line (ends 2026-04-02) are approaching.
+        r2 = self.run_cli("--vault", "team/shipping", "--as-of", "2026-04-01", "--window-days", "14")
+        self.assertEqual([i["ref"] for i in r2["already_expired"]], [eff_ref])
+        self.assertEqual(r2["already_expired"][0]["triggers"][0]["days_overdue"], 0)
+        approaching_by_ref = {i["ref"]: i for i in r2["approaching_review"]}
+        self.assertEqual(set(approaching_by_ref), {rev_ref, edge_ref, both_ref})
+        self.assertTrue(approaching_by_ref[rev_ref]["triggers"][0]["due_today"])
+        self.assertEqual(approaching_by_ref[rev_ref]["triggers"][0]["days_remaining"], 0)
+
+        # 3. Day after (2026-04-02): eff_line (1d overdue), rev_line (1d overdue),
+        # and edge_line (0d overdue) are ALL already_expired!
+        r3 = self.run_cli("--vault", "team/shipping", "--as-of", "2026-04-02", "--window-days", "14")
+        self.assertEqual(
+            {i["ref"] for i in r3["already_expired"]},
+            {eff_ref, rev_ref, edge_ref},
+        )
+        self.assertEqual([i["ref"] for i in r3["approaching_review"]], [both_ref])
+
+        # 4. On 2026-04-16: both_line's review deadline (2026-04-15) passed -> already_expired,
+        # while its effective_end (2026-05-01) is still recorded as approaching in triggers.
+        r4 = self.run_cli("--vault", "team/shipping", "--as-of", "2026-04-16", "--window-days", "20")
+        both_item = next(i for i in r4["already_expired"] if i["ref"] == both_ref)
+        self.assertEqual(both_item["trigger_date"], "2026-04-15")
+        kinds = {t["kind"]: t["status"] for t in both_item["triggers"]}
+        self.assertEqual(kinds, {"review_deadline": "already_expired", "effective_end": "approaching_review"})
+
+    def test_extension_supersedes_expiry_and_preserves_downstream_decision_links(self):
+        self.write_note(
+            "team/shipping",
+            "sources/sla.md",
+            "# Courier SLA\nm1 Initial temporary SLA runs through 2026-04-01.\n"
+            "m2 Addendum extends SLA through 2026-07-01.\n"
+            "m3 Delayed replacement starts 2026-05-01.\n",
+        )
+        a1 = (
+            "- [assumption] @effective[2026-01-01,2026-04-01) Temporary courier SLA guarantees 48h "
+            "#stated (by:alice 2026-01-01) src:[[Courier SLA]] @m1 (2026-01-01)"
+        )
+        gap_a1 = (
+            "- [assumption] @effective[2026-01-01,2026-04-01) Temporary customs broker rate "
+            "#stated (by:alice 2026-01-01) src:[[Courier SLA]] @m1 (2026-01-01)"
+        )
+        self.write_note(
+            "team/shipping",
+            "shipping/assumptions.md",
+            "# Shipping Assumptions\n\n## Observations\n" + a1 + "\n" + gap_a1 + "\n",
+        )
+        d1 = (
+            f"- [decision] Promise 2-day delivery using [[Shipping Assumptions#^{lid(a1)}]] "
+            "#stated (by:alice 2026-01-10) (unsourced - owner fiat, ops meeting) (2026-01-10)"
+        )
+        self.write_note(
+            "team/shipping",
+            "shipping/decisions.md",
+            "# Shipping Decisions\n\n## Observations\n" + d1 + "\n",
+        )
+        self.sync()
+
+        # Before extension: on 2026-03-25, a1 is approaching and supports d1 at 1 hop.
+        before = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14")
+        a1_ref = f"team/shipping:shipping/assumptions.md#^{lid(a1)}"
+        d1_ref = f"team/shipping:shipping/decisions.md#^{lid(d1)}"
+        self.assertEqual(before["approaching_review"][0]["ref"], a1_ref)
+        self.assertEqual(before["approaching_review"][0]["decision_count"], 1)
+        self.assertEqual(before["approaching_review"][0]["decisions"][0]["hops"], 1)
+
+        # Now record a contiguous extension in a DIFFERENT path (shipping/updates.md),
+        # AND a delayed replacement for gap_a1 that leaves an April gap!
+        a2 = (
+            f"- [supersedes] @effective[2026-04-01,2026-07-01) Courier SLA extended through June "
+            f"[[Shipping Assumptions#^{lid(a1)}]] #stated (by:alice 2026-03-20) "
+            "src:[[Courier SLA]] @m2 (2026-03-20)"
+        )
+        gap_a2 = (
+            f"- [supersedes] @effective[2026-05-01,2026-09-01) New broker starts May "
+            f"[[Shipping Assumptions#^{lid(gap_a1)}]] #stated (by:alice 2026-03-20) "
+            "src:[[Courier SLA]] @m3 (2026-03-20)"
+        )
+        self.write_note(
+            "team/shipping",
+            "shipping/updates.md",
+            "# Shipping Updates\n\n## Observations\n" + a2 + "\n" + gap_a2 + "\n",
+        )
+        self.sync()
+
+        a2_ref = f"team/shipping:shipping/updates.md#^{lid(a2)}"
+        gap_a1_ref = f"team/shipping:shipping/assumptions.md#^{lid(gap_a1)}"
+
+        # On 2026-03-25 (even scoped to shipping/assumptions.md!):
+        # - a1 is covered by a2 (beyond window), so a1 does NOT alert.
+        # - gap_a1 has an uncovered April gap before gap_a2 starts 2026-05-01, so gap_a1 STILL alerts!
+        after = self.run_cli(
+            "--vault", "team/shipping", "--path", "shipping/assumptions.md",
+            "--as-of", "2026-03-25", "--window-days", "14",
+        )
+        self.assertTrue(after["complete"])
+        self.assertEqual([i["ref"] for i in after["approaching_review"]], [gap_a1_ref])
+        self.assertEqual(after["summary"]["superseded_covered"], 1)
+        self.assertEqual(after["summary"]["beyond_window"], 2)
+
+        # On 2026-06-20 (window=14): a2 is approaching (ends 2026-07-01) AND still links
+        # to d1 via a2 --(supersedes)--> a1 --(mentions)--> d1 (2 hops)!
+        june = self.run_cli(
+            "--vault", "team/shipping", "--path", "shipping/assumptions.md",
+            "--as-of", "2026-06-20", "--window-days", "14",
+        )
+        self.assertEqual([i["ref"] for i in june["approaching_review"]], [a2_ref])
+        entry = june["approaching_review"][0]
+        self.assertEqual(entry["decision_count"], 1)
+        self.assertEqual(entry["decisions"][0]["ref"], d1_ref)
+        self.assertEqual(entry["decisions"][0]["hops"], 2)
+        self.assertEqual(
+            [hop.get("relation") for hop in entry["decisions"][0]["path"]],
+            [None, "supersedes", "mentions"],
+        )
+
+        # On 2026-07-01: a2 itself is already_expired on its same-day exclusive boundary.
+        july = self.run_cli("--vault", "team/shipping", "--as-of", "2026-07-01", "--window-days", "14")
+        expired_refs = [i["ref"] for i in july["already_expired"]]
+        self.assertIn(a2_ref, expired_refs)
+
+    def test_widely_reused_source_prioritization_shortest_paths_and_unknown_validity(self):
+        # One widely reused sources/ transcript cited by both expiring and unrelated lines.
+        self.write_note(
+            "team/shipping",
+            "sources/ops-sync.md",
+            "# Ops Sync 2026-01\nm1 Shared carrier rate expires 2026-04-05.\n"
+            "m2 Single-region tax waiver expires 2026-04-02.\n"
+            "m3 Unrelated office policy from 2022.\n",
+        )
+
+        # 1. Widely reused expiring assumption (expires 2026-04-05, supports 3 unique decisions:
+        #    D1 via direct 1-hop AND indirect 2-hop diamond, D2 via 2-hop rule, D3 via [reason]).
+        a_shared = (
+            "- [assumption] @effective[2026-01-01,2026-04-05) ExpressCo hub rate holds at 3 EUR/kg "
+            "#stated (by:alice 2026-01-05) src:[[Ops Sync 2026-01]] @m1 (2026-01-05)"
+        )
+        # 2. Earlier-expiring assumption supporting only 1 decision (expires 2026-04-02).
+        a_single = (
+            "- [assumption] @effective[2026-01-01,2026-04-02) Regional customs waiver applies "
+            "#stated (by:alice 2026-01-05) src:[[Ops Sync 2026-01]] @m2 (2026-01-05)"
+        )
+        # 3. Unlinked expiring assumption (expires 2026-04-03, 0 decisions).
+        a_unlinked = (
+            "- [assumption] @effective[2026-01-01,2026-04-03) Trial courier label discount "
+            "#stated (by:alice 2026-01-05) src:[[Ops Sync 2026-01]] @m1 (2026-01-05)"
+        )
+        # 4. Already expired assumption (expired 2026-03-20, supports D1).
+        a_expired = (
+            "- [assumption] @effective[2026-01-01,2026-03-20) Winter fuel surcharge cap "
+            "#stated (by:alice 2026-01-05) src:[[Ops Sync 2026-01]] @m1 (2026-01-05)"
+        )
+        # 5. Old assumption from 2022 with NO end date and NO review deadline -> unknown_validity
+        #    (NEVER inferred expired from age!).
+        a_old_unknown = (
+            "- [assumption] Depot conveyor handles 200 boxes/hour "
+            "#inferred (by:alice 2022-03-01) src:[[Ops Sync 2026-01]] @m3 (2022-03-01)"
+        )
+        # 6. Completely undated estimate -> unknown_validity.
+        a_undated = (
+            "- [estimate] Annual packing tape spend stays under 1000 EUR "
+            "#hunch (by:alice 2026-01-05) (unsourced - owner fiat, planning)"
+        )
+        # 7. Old [fact] from 2022 (no end date, no review-by, not assumption/estimate) ->
+        #    NEVER inferred expired and not noise in unknown_validity.
+        old_fact = (
+            "- [fact] Warehouse doors open at 06:00 local time "
+            "#stated (by:alice 2022-01-10) src:[[Ops Sync 2026-01]] @m3 (2022-01-10)"
+        )
+        # 8. Observation with invalid review deadline -> unknown_validity.
+        bad_rev = (
+            "- [fact] Cold-chain backup capacity; review-by: TBD "
+            "#stated (by:alice 2026-01-05) src:[[Ops Sync 2026-01]] @m1 (2026-01-05)"
+        )
+        self.write_note(
+            "team/shipping",
+            "shipping/assumptions.md",
+            "# Shipping Assumptions\n\n## Observations\n"
+            + "\n".join([a_shared, a_single, a_unlinked, a_expired, a_old_unknown, a_undated, old_fact, bad_rev])
+            + "\n",
+        )
+
+        # Intermediate rule & contradiction & unrelated sibling citing the SAME sources/ file.
+        mid_rule = (
+            f"- [rule] Consolidate north parcels via ExpressCo [[Shipping Assumptions#^{lid(a_shared)}]] "
+            "#inferred (by:alice 2026-01-10) src:[[Ops Sync 2026-01]] @m1 (2026-01-10)"
+        )
+        contradiction = (
+            f"- [contradiction] ExpressCo rate may already exclude island routes "
+            f"[[Shipping Assumptions#^{lid(a_shared)}]] #hunch (by:alice 2026-02-01) "
+            "(unsourced - owner fiat, note) (2026-02-01)"
+        )
+        self.write_note(
+            "team/shipping",
+            "shipping/rules.md",
+            "# Shipping Rules\n\n## Observations\n" + mid_rule + "\n" + contradiction + "\n",
+        )
+
+        # Decisions:
+        # D1: directly mentions a_shared (1 hop) AND mentions mid_rule (2 hops -> diamond!),
+        #     AND mentions a_expired.
+        d1 = (
+            f"- [decision] Route priority parcels via ExpressCo [[Shipping Assumptions#^{lid(a_shared)}]] "
+            f"under [[Shipping Rules#^{lid(mid_rule)}]] and [[Shipping Assumptions#^{lid(a_expired)}]] "
+            "#stated (by:alice 2026-01-12) (unsourced - owner fiat, ops) (2026-01-12)"
+        )
+        # D2: depends on a_shared via mid_rule (2 hops), and on a_old_unknown (1 hop).
+        d2 = (
+            f"- [decision] Schedule north hub truck at 19:00 per [[Shipping Rules#^{lid(mid_rule)}]] "
+            f"and [[Shipping Assumptions#^{lid(a_old_unknown)}]] "
+            "#stated (by:alice 2026-01-12) (unsourced - owner fiat, ops) (2026-01-12)"
+        )
+        # D3: linked via a [reason] line (decision-record convention: reason points to BOTH a_shared and D3).
+        d3 = (
+            "- [decision] Offer flat 6 EUR regional checkout shipping "
+            "#stated (by:alice 2026-01-12) (unsourced - owner fiat, pricing) (2026-01-12)"
+        )
+        # D4: depends only on a_single.
+        d4 = (
+            f"- [decision] Skip broker pre-clearance in zone B [[Shipping Assumptions#^{lid(a_single)}]] "
+            "#stated (by:alice 2026-01-12) (unsourced - owner fiat, customs) (2026-01-12)"
+        )
+        # D_retired: old superseded & ended decision pointing to a_shared (must NOT count!).
+        d_retired = (
+            f"- [decision] Old night-shift route [[Shipping Assumptions#^{lid(a_shared)}]] "
+            "#stated (by:alice 2026-01-12) (unsourced - owner fiat, ops) (2026-01-12)"
+        )
+        d_unrelated_same_src = (
+            "- [decision] Paint depot signage blue "
+            "#stated (by:alice 2026-01-12) src:[[Ops Sync 2026-01]] @m3 (2026-01-12)"
+        )
+        d_reason = (
+            f"- [reason] Flat 6 EUR margin holds under [[Shipping Assumptions#^{lid(a_shared)}]] "
+            f"for [[Shipping Decisions#^{lid(d3)}]] "
+            "#stated (by:alice 2026-01-12) src:[[Ops Sync 2026-01]] @m1 (2026-01-12)"
+        )
+        d_retired_repl = (
+            f"- [supersedes] @effective:2026-02-01 Replaced night shift with rail "
+            f"[[Shipping Decisions#^{lid(d_retired)}]] #stated (by:alice 2026-02-01) "
+            "(unsourced - owner fiat, ops) (2026-02-01)"
+        )
+        self.write_note(
+            "team/shipping",
+            "shipping/decisions.md",
+            "# Shipping Decisions\n\n## Observations\n"
+            + "\n".join([d1, d2, d3, d4, d_retired, d_unrelated_same_src, d_reason, d_retired_repl])
+            + "\n",
+        )
+        self.sync()
+
+        # Run with check_shapes=True via run_review to validate all MCP contract shapes too!
+        config = {
+            "root": str(self.root),
+            "chain": ["person:alice"],
+            "binary": str(BINARY),
+            "vaults": ["team/shipping"],
+            "path": None,
+            "as_of": datetime.date(2026, 3, 25),
+            "window_days": 14,
+            "assumption_kinds": ("assumption", "estimate"),
+            "max_candidates": 200,
+            "max_search_pages": 20,
+            "max_depth": 5,
+            "max_visits": 64,
+            "max_total_visits": 500,
+            "max_link_pages": 4,
+            "max_read_pages": 4,
+        }
+        with expiry_review.ReadOnlyClient(BINARY, self.root, ["person:alice"], check_shapes=True) as client:
+            inspector = expiry_review.Inspector(client, config)
+            report = inspector.build_report()
+            self.assertEqual(client.server.violations, [])
+
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["status"], "complete")
+
+        # Verify bucket separation:
+        a_shared_ref = f"team/shipping:shipping/assumptions.md#^{lid(a_shared)}"
+        a_single_ref = f"team/shipping:shipping/assumptions.md#^{lid(a_single)}"
+        a_unlinked_ref = f"team/shipping:shipping/assumptions.md#^{lid(a_unlinked)}"
+        a_expired_ref = f"team/shipping:shipping/assumptions.md#^{lid(a_expired)}"
+        a_old_unknown_ref = f"team/shipping:shipping/assumptions.md#^{lid(a_old_unknown)}"
+        a_undated_ref = f"team/shipping:shipping/assumptions.md#^{lid(a_undated)}"
+        bad_rev_ref = f"team/shipping:shipping/assumptions.md#^{lid(bad_rev)}"
+        old_fact_ref = f"team/shipping:shipping/assumptions.md#^{lid(old_fact)}"
+
+        # Already expired: ONLY a_expired (never a_old_unknown or old_fact!).
+        self.assertEqual([i["ref"] for i in report["already_expired"]], [a_expired_ref])
+
+        # Approaching review ORDERING:
+        # a_shared (3 unique decisions, 2026-04-05) MUST outrank a_single (1 decision, 2026-04-02),
+        # which outranks a_unlinked (0 decisions, 2026-04-03)!
+        self.assertEqual(
+            [i["ref"] for i in report["approaching_review"]],
+            [a_shared_ref, a_single_ref, a_unlinked_ref],
+        )
+
+        # Check a_shared unique decisions & shortest paths:
+        shared_entry = report["approaching_review"][0]
+        d1_ref = f"team/shipping:shipping/decisions.md#^{lid(d1)}"
+        d2_ref = f"team/shipping:shipping/decisions.md#^{lid(d2)}"
+        d3_ref = f"team/shipping:shipping/decisions.md#^{lid(d3)}"
+        d4_ref = f"team/shipping:shipping/decisions.md#^{lid(d4)}"
+        d_retired_ref = f"team/shipping:shipping/decisions.md#^{lid(d_retired)}"
+        d_unrelated_ref = f"team/shipping:shipping/decisions.md#^{lid(d_unrelated_same_src)}"
+
+        self.assertEqual(shared_entry["decision_count"], 3)
+        decs_by_ref = {d["ref"]: d for d in shared_entry["decisions"]}
+        self.assertEqual(set(decs_by_ref), {d1_ref, d2_ref, d3_ref})
+        self.assertNotIn(d_retired_ref, decs_by_ref)
+        self.assertNotIn(d_unrelated_ref, decs_by_ref)
+        # D1 had a 1-hop direct path AND a 2-hop diamond path -> shortest is 1 hop!
+        self.assertEqual(decs_by_ref[d1_ref]["hops"], 1)
+        self.assertGreaterEqual(decs_by_ref[d1_ref]["alternate_paths_omitted"], 1)
+        self.assertEqual(decs_by_ref[d2_ref]["hops"], 2)
+        self.assertEqual(decs_by_ref[d3_ref]["hops"], 2)
+        self.assertEqual(
+            [hop.get("relation") for hop in decs_by_ref[d3_ref]["path"]],
+            [None, "mentions", "reason_for"],
+        )
+
+        # Unknown validity: a_old_unknown (1 decision -> ranks first!), a_undated, bad_rev.
+        # Old [fact] is absent from ALL buckets.
+        unknown_refs = [i["ref"] for i in report["unknown_validity"]]
+        self.assertEqual(unknown_refs[0], a_old_unknown_ref)
+        self.assertEqual(set(unknown_refs), {a_old_unknown_ref, a_undated_ref, bad_rev_ref})
+        self.assertNotIn(old_fact_ref, json.dumps(report))
+
+        # Grouped by unique downstream decision (`by_decision`):
+        # D1 (1 expired, 1 approaching) ranks FIRST!
+        # D4 (0 expired, 1 approaching at 2026-04-02) ranks ahead of D2/D3 (1 approaching at 2026-04-05)!
+        # D2 (1 approaching at 2026-04-05, 1 unknown) ranks ahead of D3 (1 approaching at 2026-04-05, 0 unknown)!
+        self.assertEqual(
+            [g["decision"]["ref"] for g in report["by_decision"]],
+            [d1_ref, d4_ref, d2_ref, d3_ref],
+        )
+        self.assertEqual(report["by_decision"][0]["counts"], {
+            "already_expired": 1, "approaching_review": 1, "unknown_validity": 0
+        })
+
+        # Verify text rendering works cleanly too (no crashes, contains key sections).
+        text = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14", json_mode=False)
+        self.assertIn("ALREADY EXPIRED (1)", text)
+        self.assertIn("APPROACHING REVIEW (3)", text)
+        self.assertIn("UNKNOWN VALIDITY (3)", text)
+        self.assertIn("BY UNIQUE DOWNSTREAM DECISION (4)", text)
+        self.assertIn("do not automatically invalidate", text)
+
+    def test_high_volume_unrelated_project_scoping_and_budget_limits(self):
+        # Target project: 1 expiring assumption supporting 1 decision.
+        self.write_note("team/shipping", "sources/s.md", "# S\nm1 Temp rate.\n")
+        target_a = (
+            "- [assumption] @effective[2026-01-01,2026-04-05) Target courier promo "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        self.write_note("team/shipping", "project-a/sla.md", "# Target SLA\n\n## Observations\n" + target_a + "\n")
+        target_d = (
+            f"- [decision] Use target courier [[Target SLA#^{lid(target_a)}]] "
+            "#stated (by:alice 2026-01-02) (unsourced - owner fiat, ops) (2026-01-02)"
+        )
+        self.write_note("team/shipping", "project-a/dec.md", "# Target Dec\n\n## Observations\n" + target_d + "\n")
+
+        # High-volume unrelated project in BOTH another vault (team/unrelated) AND another path
+        # of the same vault (unrelated/): 250 plain old facts + 25 expiring items.
+        self.write_note("team/unrelated", "sources/u.md", "# U\nm1 Bulk log.\n")
+        bulk_facts = [
+            f"- [fact] Unrelated metric {i} was {i * 10} #stated (by:alice 2023-01-01) src:[[U]] @m1 (2023-01-01)"
+            for i in range(220)
+        ]
+        bulk_expiring = [
+            f"- [assumption] @effective[2026-01-01,2026-04-04) Unrelated temp quota {i} "
+            f"#stated (by:alice 2026-01-01) src:[[U]] @m1 (2026-01-01)"
+            for i in range(25)
+        ]
+        self.write_note(
+            "team/unrelated",
+            "bulk/notes.md",
+            "# Bulk Unrelated\n\n## Observations\n" + "\n".join(bulk_facts + bulk_expiring) + "\n",
+        )
+        same_vault_bulk = [
+            f"- [fact] Same-vault unrelated log {i} #stated (by:alice 2023-02-01) src:[[S]] @m1 (2023-02-01)"
+            for i in range(120)
+        ]
+        self.write_note(
+            "team/shipping",
+            "unrelated/noise.md",
+            "# Noise\n\n## Observations\n" + "\n".join(same_vault_bulk) + "\n",
+        )
+        self.sync()
+
+        target_ref = f"team/shipping:project-a/sla.md#^{lid(target_a)}"
+
+        # 1. Scoped to team/shipping: completely ignores team/unrelated's 245 lines AND ignores
+        #    the 120 plain old [fact] lines in unrelated/noise.md!
+        scoped = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14")
+        self.assertTrue(scoped["complete"])
+        self.assertEqual([i["ref"] for i in scoped["approaching_review"]], [target_ref])
+        self.assertEqual(scoped["summary"]["candidates_inspected"], 1)
+
+        # 2. Scoped by --path too:
+        by_path = self.run_cli(
+            "--vault", "team/shipping", "--path", "project-a/**",
+            "--as-of", "2026-03-25", "--window-days", "14",
+        )
+        self.assertTrue(by_path["complete"])
+        self.assertEqual([i["ref"] for i in by_path["approaching_review"]], [target_ref])
+
+        # 3. Unscoped with a tight candidate budget hits the high-volume unrelated vault cleanly
+        #    and reports missing coverage visibly (incomplete, exit 1).
+        capped = self.run_cli(
+            "--as-of", "2026-03-25", "--window-days", "14", "--max-candidates", "5",
+            expected_code=1,
+        )
+        self.assertFalse(capped["complete"])
+        self.assertEqual(capped["status"], "incomplete")
+        self.assertIn("candidate_limit_reached", [g["reason"] for g in capped["coverage"]["gaps"]])
+
+    def test_traversal_limits_depth_and_visits_make_missing_coverage_visible(self):
+        self.write_note("team/shipping", "sources/chain.md", "# Chain\nm1 Base.\n")
+        n0 = (
+            "- [assumption] @effective[2026-01-01,2026-04-01) Chain root estimate "
+            "#stated (by:alice 2026-01-01) src:[[Chain]] @m1 (2026-01-01)"
+        )
+        n1 = f"- [rule] Hop 1 depends on [[Chain Notes#^{lid(n0)}]] #inferred (by:alice 2026-01-02) src:[[Chain]] @m1 (2026-01-02)"
+        n2 = f"- [rule] Hop 2 depends on [[Chain Notes#^{lid(n1)}]] #inferred (by:alice 2026-01-02) src:[[Chain]] @m1 (2026-01-02)"
+        n3 = f"- [decision] Hop 3 decision [[Chain Notes#^{lid(n2)}]] #stated (by:alice 2026-01-03) (unsourced - owner fiat, ops) (2026-01-03)"
+        self.write_note(
+            "team/shipping",
+            "chain.md",
+            "# Chain Notes\n\n## Observations\n" + "\n".join([n0, n1, n2, n3]) + "\n",
+        )
+        self.sync()
+
+        # Full depth (default 5): complete and finds Hop 3 decision at 3 hops.
+        full = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14")
+        self.assertTrue(full["complete"])
+        self.assertEqual(full["approaching_review"][0]["decision_count"], 1)
+        self.assertEqual(full["approaching_review"][0]["decisions"][0]["hops"], 3)
+
+        # Capped depth=2: stops before Hop 3, marks incomplete with max_depth_reached.
+        shallow = self.run_cli(
+            "--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14",
+            "--max-depth", "2", expected_code=1,
+        )
+        self.assertFalse(shallow["complete"])
+        self.assertEqual(shallow["approaching_review"][0]["decision_count"], 0)
+        self.assertIn("max_depth_reached", [g["reason"] for g in shallow["coverage"]["gaps"]])
+
+        # Capped visits=2: marks incomplete with max_visits_reached.
+        tight_visits = self.run_cli(
+            "--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14",
+            "--max-visits", "2", expected_code=1,
+        )
+        self.assertFalse(tight_visits["complete"])
+        self.assertIn("max_visits_reached", [g["reason"] for g in tight_visits["coverage"]["gaps"]])
+
+    def test_access_boundaries_negative_result_vs_missing_data_and_agent_chain(self):
+        self.write_note("org", "sources/public.md", "# Public\nm1 Shared notice.\n")
+        pub_a = (
+            "- [assumption] @effective[2026-01-01,2026-04-01) Public lobby hours promo "
+            "#stated (by:alice 2026-01-01) src:[[Public]] @m1 (2026-01-01)"
+        )
+        self.write_note("org", "public/hours.md", "# Public Hours\n\n## Observations\n" + pub_a + "\n")
+
+        self.write_note("team/shipping", "sources/secret.md", "# Secret\nm1 Confidential freight margin.\n")
+        priv_a = (
+            "- [assumption] @effective[2026-01-01,2026-03-10) Confidential freight margin secret-token-99 "
+            "#stated (by:alice 2026-01-01) src:[[Secret]] @m1 (2026-01-01)"
+        )
+        self.write_note("team/shipping", "private/margin.md", "# Secret Margin\n\n## Observations\n" + priv_a + "\n")
+        self.sync()
+
+        # 1. Bob (not in team/shipping) sees ONLY org, with zero leakage of team/shipping.
+        bob = self.run_cli("--as-of", "2026-03-25", "--window-days", "14", caller="person:bob")
+        self.assertTrue(bob["complete"])
+        self.assertEqual(bob["scope"]["searched_vaults"], ["org", "person/bob"])
+        self.assertEqual(len(bob["approaching_review"]), 1)
+        self.assertEqual(bob["already_expired"], [])
+        raw_bob = json.dumps(bob)
+        self.assertNotIn("shipping", raw_bob)
+        self.assertNotIn("secret-token-99", raw_bob)
+        self.assertNotIn("margin", raw_bob)
+
+        # 2. Bob explicitly requesting team/shipping gets unavailable (missing access),
+        #    NOT a clean empty negative result, and no leak of vault contents.
+        bob_denied = self.run_cli(
+            "--vault", "team/shipping", "--as-of", "2026-03-25",
+            caller="person:bob", expected_code=1,
+        )
+        self.assertEqual(bob_denied["status"], "unavailable")
+        self.assertFalse(bob_denied["complete"])
+        self.assertEqual(bob_denied["error"]["code"], "scope_not_readable")
+        self.assertNotIn("secret-token-99", json.dumps(bob_denied))
+
+        # 3. Genuine negative result: Bob scopes to org/empty/** -> complete=True, exit 0, 0 items.
+        bob_empty = self.run_cli(
+            "--vault", "org", "--path", "empty/**", "--as-of", "2026-03-25",
+            caller="person:bob", expected_code=0,
+        )
+        self.assertEqual(bob_empty["status"], "complete")
+        self.assertTrue(bob_empty["complete"])
+        self.assertEqual(bob_empty["already_expired"], [])
+        self.assertEqual(bob_empty["approaching_review"], [])
+        self.assertEqual(bob_empty["unknown_validity"], [])
+
+        # 4. Agent acting for Alice sees Alice's vaults cleanly.
+        agent = self.run_cli(
+            "--vault", "team/shipping", "--as-of", "2026-03-25",
+            caller="agent:scout", owners=("person:alice",),
+        )
+        self.assertTrue(agent["complete"])
+        self.assertEqual(len(agent["already_expired"]), 1)
+
+        # 5. Missing binary -> unavailable, exit 1 (distinguished from negative result).
+        offline = self.run_cli(
+            "--binary", str(self.home / "no-such-exograph"),
+            "--as-of", "2026-03-25", expected_code=1,
+        )
+        self.assertEqual(offline["status"], "unavailable")
+        self.assertFalse(offline["complete"])
+
+    def test_no_automatic_invalidation_and_index_rebuild_invariance(self):
+        self.write_note("team/shipping", "sources/s.md", "# S\nm1 Expired rate.\n")
+        expired_a = (
+            "- [assumption] @effective[2026-01-01,2026-03-01) Expired rate estimate "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        self.write_note("team/shipping", "a.md", "# A\n\n## Observations\n" + expired_a + "\n")
+        dec = (
+            f"- [decision] Ship by van [[A#^{lid(expired_a)}]] "
+            "#stated (by:alice 2026-01-02) (unsourced - owner fiat, ops) (2026-01-02)"
+        )
+        self.write_note("team/shipping", "d.md", "# D\n\n## Observations\n" + dec + "\n")
+        self.sync()
+
+        before_vaults = tree_digest(self.root / "vaults")
+        before_config = (self.root / "exograph.toml").read_bytes()
+        first = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14")
+        after_vaults = tree_digest(self.root / "vaults")
+        after_config = (self.root / "exograph.toml").read_bytes()
+
+        # No automatic invalidation: zero bytes changed in any vault or config file!
+        self.assertEqual(before_vaults, after_vaults)
+        self.assertEqual(before_config, after_config)
+        self.assertEqual(len(first["already_expired"]), 1)
+        self.assertEqual(first["already_expired"][0]["decision_count"], 1)
+
+        # Confirm via Exograph read that neither the assumption nor decision was superseded.
+        read_out = subprocess.run(
+            [str(BINARY), "call", "--root", str(self.root), "--as", "person:alice",
+             "read", json.dumps({"vault": "team/shipping", "note": "a.md", "verbosity": "detailed"})],
+            env=self.env, check=True, text=True, capture_output=True,
+        )
+        read_body = json.loads(read_out.stdout)
+        self.assertEqual(read_body["lines"][0].get("superseded_by"), None)
+
+        # Standing Exograph invariant: delete index, rebuild, get identical answers.
+        shutil.rmtree(self.root / "index")
+        self.sync()
+        second = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14")
+        self.assertEqual(first, second)
+
+    def test_single_observation_note_level_link_and_multi_line_unattributed_notice(self):
+        self.write_note("team/shipping", "sources/s.md", "# S\nm1 Memo.\n")
+        solo = (
+            "- [assumption] @effective[2026-01-01,2026-04-01) Solo vendor quote "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        self.write_note("team/shipping", "solo.md", "# Solo Quote\n\n## Observations\n" + solo + "\n")
+
+        multi_1 = (
+            "- [assumption] @effective[2026-01-01,2026-04-01) Multi line one "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        multi_2 = (
+            "- [fact] Unrelated second line in same note "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        self.write_note(
+            "team/shipping", "multi.md",
+            "# Multi Note\n\n## Observations\n" + multi_1 + "\n" + multi_2 + "\n",
+        )
+        dec_solo = (
+            "- [decision] Use solo vendor [[Solo Quote]] "
+            "#stated (by:alice 2026-01-02) (unsourced - owner fiat, ops) (2026-01-02)"
+        )
+        dec_multi = (
+            "- [decision] Reference whole [[Multi Note]] without line pointer "
+            "#stated (by:alice 2026-01-02) (unsourced - owner fiat, ops) (2026-01-02)"
+        )
+        self.write_note(
+            "team/shipping", "decs.md",
+            "# Decs\n\n## Observations\n" + dec_solo + "\n" + dec_multi + "\n",
+        )
+        self.sync()
+
+        report = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14")
+        self.assertTrue(report["complete"])
+        by_ref = {i["ref"]: i for i in report["approaching_review"]}
+        solo_ref = f"team/shipping:solo.md#^{lid(solo)}"
+        multi_ref = f"team/shipping:multi.md#^{lid(multi_1)}"
+        # Single-observation note link is followed unambiguously:
+        self.assertEqual(by_ref[solo_ref]["decision_count"], 1)
+        self.assertEqual(by_ref[solo_ref]["decisions"][0]["path"][1]["relation"], "note_mentions")
+        # Multi-observation note link is NOT guessed, and IS reported visibly:
+        self.assertEqual(by_ref[multi_ref]["decision_count"], 0)
+        self.assertEqual(len(report["coverage"]["unattributed_note_links"]), 1)
+        self.assertEqual(report["coverage"]["unattributed_note_links"][0]["to_note"], "team/shipping:multi.md")
+
+    def test_expiring_decision_self_support_and_future_decision_replacement(self):
+        self.write_note("team/shipping", "sources/s.md", "# S\nm1 Temporary manual review.\n")
+        expiring_dec = (
+            "- [decision] @effective[2026-01-01,2026-04-01) Manually inspect oversized crates "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        downstream_dec = (
+            f"- [decision] Reserve extra dock bay for [[Manual#^{lid(expiring_dec)}]] "
+            "#stated (by:alice 2026-01-02) (unsourced - owner fiat, ops) (2026-01-02)"
+        )
+        future_repl = (
+            f"- [supersedes] @effective:2026-05-01 Automate dock bay assignment "
+            f"[[Manual#^{lid(downstream_dec)}]] #stated (by:alice 2026-03-10) "
+            "(unsourced - owner fiat, ops) (2026-03-10)"
+        )
+        self.write_note(
+            "team/shipping",
+            "manual.md",
+            "# Manual\n\n## Observations\n"
+            + "\n".join([expiring_dec, downstream_dec, future_repl])
+            + "\n",
+        )
+        self.sync()
+
+        # On 2026-03-25: expiring_dec supports itself (0 hops) AND downstream_dec (1 hop,
+        # still active because its replacement does not take effect until 2026-05-01).
+        march = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14")
+        self.assertEqual(len(march["approaching_review"]), 1)
+        entry = march["approaching_review"][0]
+        self.assertEqual(entry["decision_count"], 2)
+        self.assertEqual([d["hops"] for d in entry["decisions"]], [0, 1])
+
+        # On 2026-05-01: downstream_dec has been replaced and ended; expiring_dec itself is
+        # already_expired and counts only itself (1 unique active decision).
+        may = self.run_cli("--vault", "team/shipping", "--as-of", "2026-05-01", "--window-days", "14")
+        self.assertEqual(len(may["already_expired"]), 1)
+        self.assertEqual(may["already_expired"][0]["decision_count"], 1)
+        self.assertEqual(may["already_expired"][0]["decisions"][0]["hops"], 0)
+
+    def test_cli_rejects_invalid_as_of_and_empty_flags(self):
+        for bad_args in (
+            ("--as-of", "2026-02-30"),
+            ("--as-of", "2026-04"),
+            ("--window-days", "-1"),
+            ("--max-candidates", "0"),
+            ("--vault", ""),
+            ("--path", ""),
+        ):
+            with self.subTest(bad_args=bad_args):
+                proc = subprocess.run(
+                    [sys.executable, str(HERE / "expiry_review.py"),
+                     "--binary", str(BINARY), "--root", str(self.root), "--as", "person:alice",
+                     *bad_args],
+                    env=self.env, text=True, capture_output=True, timeout=30,
+                )
+                self.assertEqual(proc.returncode, 2)
+
+
+class IncompleteAndFailureModeUnitTests(unittest.TestCase):
+    def _config(self):
+        return {
+            "root": ".",
+            "chain": ["person:alice"],
+            "binary": "exograph",
+            "vaults": [],
+            "path": None,
+            "as_of": datetime.date(2026, 3, 25),
+            "window_days": 14,
+            "assumption_kinds": ("assumption", "estimate"),
+            "max_candidates": 200,
+            "max_search_pages": 2,
+            "max_depth": 5,
+            "max_visits": 64,
+            "max_total_visits": 500,
+            "max_link_pages": 2,
+            "max_read_pages": 2,
+        }
+
+    def test_skipped_files_and_cut_search_surface_incomplete_coverage(self):
+        client = Mock(chain=["person:alice"])
+
+        def fake_call(tool, **args):
+            if tool == "status":
+                return True, {
+                    "server": {"chain": ["person:alice"], "vaults": ["org"]},
+                    "vault": {"skipped": {"unreadable": 0, "oversize": 2}},
+                }
+            if tool == "search":
+                return True, {
+                    "vaults": ["org"],
+                    "hits": [],
+                    "more": False,
+                    "cut": True,
+                }
+            raise AssertionError(f"unexpected call {tool}")
+
+        client.call.side_effect = fake_call
+        report = expiry_review.Inspector(client, self._config()).build_report()
+        self.assertEqual(report["status"], "incomplete")
+        self.assertFalse(report["complete"])
+        reasons = {g["reason"] for g in report["coverage"]["gaps"]}
+        self.assertIn("vault_skipped_files", reasons)
+        self.assertIn("search_response_cut", reasons)
+
+    def test_mid_run_access_revocation_fails_closed(self):
+        client = Mock(chain=["person:alice"])
+        status_calls = {"n": 0}
+
+        def fake_call(tool, **args):
+            if tool == "status":
+                status_calls["n"] += 1
+                vaults = ["org", "team/shipping"] if status_calls["n"] == 1 else ["org"]
+                return True, {
+                    "server": {"chain": ["person:alice"], "vaults": vaults},
+                    "vault": {"skipped": {"unreadable": 0, "oversize": 0}},
+                }
+            if tool == "search":
+                return True, {"vaults": ["org", "team/shipping"], "hits": [], "more": False}
+            raise AssertionError(f"unexpected call {tool}")
+
+        client.call.side_effect = fake_call
+        with self.assertRaises(expiry_review.Unavailable) as ctx:
+            expiry_review.Inspector(client, self._config()).build_report()
+        self.assertEqual(ctx.exception.code, "access_revoked")
+
+    def test_read_only_client_refuses_note_append(self):
+        client = expiry_review.ReadOnlyClient.__new__(expiry_review.ReadOnlyClient)
+        with self.assertRaises(expiry_review.Unavailable) as ctx:
+            client.call("note_append", note="x.md")
+        self.assertEqual(ctx.exception.code, "read_only")
+
+
+if __name__ == "__main__":
+    unittest.main()

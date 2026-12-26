@@ -1,0 +1,1625 @@
+#!/usr/bin/env python3
+"""Scoped read-only report prioritizing expiring assumptions by downstream decisions.
+
+Consumes only Exograph's existing read-only MCP tools (`status`, `search`, `read`,
+`links`) over stdio. Never writes to the vault, syncs, fetches, or invalidates
+observations automatically. See README.md.
+"""
+
+import argparse
+from collections import deque
+import datetime
+import fnmatch
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import threading
+import time
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / "eval"))
+import mcp  # noqa: E402
+
+SESSION_TIMEOUT_SECONDS = 120
+START_WAIT_SECONDS = 10
+
+DEFAULT_WINDOW_DAYS = 30
+DEFAULT_ASSUMPTION_KINDS = ("assumption", "estimate")
+DEFAULT_MAX_CANDIDATES = 200
+DEFAULT_MAX_SEARCH_PAGES = 20
+DEFAULT_SEARCH_PAGE_SIZE = 100
+DEFAULT_MAX_DEPTH = 5
+DEFAULT_MAX_VISITS = 64
+DEFAULT_MAX_TOTAL_VISITS = 500
+DEFAULT_MAX_LINK_PAGES = 4
+DEFAULT_LINK_PAGE_SIZE = 100
+DEFAULT_MAX_READ_PAGES = 4
+DEFAULT_READ_PAGE_LINES = 2000
+MAX_SUPERSESSION_DEPTH = 16
+MAX_SUPERSESSION_EXPAND = 200
+
+ISO_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATE_PART_RE = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$")
+EFFECTIVE_VALID_RE = re.compile(
+    r"@effective(?::(\d{4}(?:-\d{2}(?:-\d{2})?)?)\b"
+    r"|\[(\d{4}(?:-\d{2}(?:-\d{2})?)?),[ \t]*(\d{4}(?:-\d{2}(?:-\d{2})?)?)?\))"
+)
+EFFECTIVE_ANY_RE = re.compile(r"@effective(?:[\[(][^\s]*|:[^\s]*)?")
+REVIEW_COLON_RE = re.compile(r"\breview[-_ ]by:(?:[ \t]*([^\s,;)\]]+))?", re.IGNORECASE)
+REVIEW_SPACE_DATE_RE = re.compile(
+    r"\breview[-_ ]by[ \t]+(\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?)\b",
+    re.IGNORECASE,
+)
+
+# Exograph Contract §4.2 metadata tokens stripped before parsing body review markers.
+METADATA_TOKENS = (
+    re.compile(r"src:\[\[[^\]]*\]\](?: @m\d+| @\d{4}(?:-\d\d){0,2}| p\.\d+)?"),
+    re.compile(r"\[\[[^\]]*\]\]"),
+    re.compile(r"code://\S+"),
+    re.compile(r"\(by:[^)]*\)"),
+    re.compile(r"\(unsourced - owner fiat, [^)]*\)"),
+    re.compile(r"#(?:stated|inferred|hunch)\b"),
+)
+
+RELATION_ORDER = {
+    "mentions": 0,
+    "endorses": 1,
+    "note_mentions": 2,
+    "note_src": 3,
+    "reason_for": 4,
+    "supersedes": 5,
+}
+
+DISCLAIMER = (
+    "Read-only review report. Approaching deadlines, past end dates, and unknown "
+    "validity do not automatically invalidate or supersede any observation or decision."
+)
+
+
+class Unavailable(Exception):
+    """The report cannot be produced safely (server, auth, or scope failure)."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def was_cut(value):
+    """Whether any object in an MCP response reports `cut: true` (Contract §3.2)."""
+    if isinstance(value, dict):
+        return value.get("cut") is True or any(was_cut(v) for v in value.values())
+    if isinstance(value, list):
+        return any(was_cut(v) for v in value)
+    return False
+
+
+def split_lines(text):
+    """Split note text the way Exograph counts lines (LF only, stripping trailing CR)."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines = lines[:-1]
+    return [line[:-1] if line.endswith("\r") else line for line in lines]
+
+
+def line_id_of(raw_line):
+    """Contract §4.4: first 12 hex digits of SHA-256 without leading `- ` or trailing space."""
+    body = re.sub(r"^\s*- ", "", raw_line).rstrip()
+    return hashlib.sha256(body.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
+def ref_of(key):
+    return f"{key[0]}:{key[1]}#^{key[2]}"
+
+
+def key_of(loc):
+    return (loc["vault"], loc["note"], loc["line_id"])
+
+
+def parse_exact_day(value):
+    """Parse a strict YYYY-MM-DD calendar date, returning datetime.date or None."""
+    if not isinstance(value, str) or not ISO_DAY_RE.fullmatch(value):
+        return None
+    try:
+        return datetime.date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def parse_contract_date(value):
+    """Parse a Contract §4.2 date (YYYY | YYYY-MM | YYYY-MM-DD) to (first_day, precision).
+
+    Returns (None, None) when invalid.
+    """
+    if not isinstance(value, str):
+        return None, None
+    match = DATE_PART_RE.fullmatch(value)
+    if not match:
+        return None, None
+    year = int(match.group(1))
+    month = int(match.group(2)) if match.group(2) is not None else 1
+    day = int(match.group(3)) if match.group(3) is not None else 1
+    precision = "day" if match.group(3) is not None else ("month" if match.group(2) is not None else "year")
+    try:
+        return datetime.date(year, month, day), precision
+    except ValueError:
+        return None, None
+
+
+def strip_for_body(raw_line):
+    """Return observation text without category, @effective, metadata tokens, or closing date."""
+    text = re.sub(r"^\s*- \[[^\]]*\] ", "", raw_line.strip())
+    text = EFFECTIVE_VALID_RE.sub(" ", text)
+    text = re.sub(r"\(\d{4}(?:-\d\d){0,2}\)\s*$", "", text)
+    for pattern in METADATA_TOKENS:
+        text = pattern.sub(" ", text)
+    return " ".join(text.split())
+
+
+def strip_metadata_keep_effective(raw_line):
+    """Strip citations, links, anchors, stamps, and closing date, keeping @effective tokens."""
+    text = re.sub(r"^\s*- \[[^\]]*\] ", "", raw_line.strip())
+    text = re.sub(r"\(\d{4}(?:-\d\d){0,2}\)\s*$", "", text)
+    for pattern in METADATA_TOKENS:
+        text = pattern.sub(" ", text)
+    return text
+
+
+def excerpt_of(raw_line, limit=160):
+    body = strip_for_body(raw_line)
+    if len(body) <= limit:
+        return body
+    return body[: limit - 3] + "..."
+
+
+def parse_effective_tokens(raw_line):
+    """Parse explicit `@effective` syntax from the raw observation text.
+
+    Returns dict with keys:
+      - has_token: bool (whether any `@effective` token appeared outside metadata)
+      - from_date: datetime.date | None
+      - to_date: datetime.date | None (exclusive, only when explicitly written)
+      - to_raw: str | None
+      - to_precision: str | None
+      - malformed: str | None (reason if malformed or inverted)
+    """
+    cleaned = strip_metadata_keep_effective(raw_line)
+    raw_matches = list(EFFECTIVE_ANY_RE.finditer(cleaned))
+    if not raw_matches:
+        return {
+            "has_token": False,
+            "from_date": None,
+            "to_date": None,
+            "to_raw": None,
+            "to_precision": None,
+            "malformed": None,
+        }
+    valid_matches = list(EFFECTIVE_VALID_RE.finditer(cleaned))
+    # Contract §4.2: the last valid @effective token wins; if any @effective[...] appears
+    # after the last valid token or none are valid, flag malformed.
+    last_valid = None
+    for match in valid_matches:
+        start_raw = match.group(1) or match.group(2)
+        end_raw = match.group(3)
+        from_date, _ = parse_contract_date(start_raw)
+        if from_date is None:
+            continue
+        if end_raw is not None:
+            to_date, to_prec = parse_contract_date(end_raw)
+            if to_date is None:
+                continue
+        else:
+            to_date, to_prec = None, None
+        last_valid = (match.start(), match.end(), from_date, to_date, end_raw, to_prec)
+
+    if last_valid is None:
+        return {
+            "has_token": True,
+            "from_date": None,
+            "to_date": None,
+            "to_raw": None,
+            "to_precision": None,
+            "malformed": "malformed_effective_token",
+        }
+
+    _, _, from_date, to_date, end_raw, to_prec = last_valid
+    # Flag if there is an unparsed @effective[...] or @effective(...) token in the line
+    # and no valid @effective superseded it after its span.
+    for raw_match in raw_matches:
+        if raw_match.start() >= last_valid[1] or (
+            raw_match.start() == last_valid[0] and raw_match.end() > last_valid[1]
+        ):
+            return {
+                "has_token": True,
+                "from_date": None,
+                "to_date": None,
+                "to_raw": None,
+                "to_precision": None,
+                "malformed": "malformed_effective_token",
+            }
+    if to_date is not None and from_date >= to_date:
+        return {
+            "has_token": True,
+            "from_date": from_date,
+            "to_date": to_date,
+            "to_raw": end_raw,
+            "to_precision": to_prec,
+            "malformed": "inverted_effective_range",
+        }
+    return {
+        "has_token": True,
+        "from_date": from_date,
+        "to_date": to_date,
+        "to_raw": end_raw,
+        "to_precision": to_prec,
+        "malformed": None,
+    }
+
+
+def parse_review_deadlines(raw_line):
+    """Parse explicit review deadline markers from observation body text.
+
+    Recognizes:
+      - `review-by: <token>`, `review_by: <token>`, `review by: <token>` (case-insensitive)
+      - `review by <YYYY[-MM[-DD]]>` / `review-by <YYYY[-MM[-DD]]>` (date-shaped tokens)
+    Ignores ordinary prose like "review by Alice" and ignores metadata/citations.
+
+    Returns dict:
+      - date: datetime.date | None
+      - raw: str | None
+      - issue: str | None (reason when a marker exists but is invalid/imprecise/conflicting)
+    """
+    body = strip_for_body(raw_line)
+    # Collect spans from colon-form first, then space-date form outside colon spans.
+    colon_spans = []
+    tokens = []
+    for match in REVIEW_COLON_RE.finditer(body):
+        colon_spans.append((match.start(), match.end()))
+        raw_val = match.group(1)
+        token = raw_val.rstrip(".,;:!?") if raw_val is not None else ""
+        tokens.append((match.start(), token))
+    for match in REVIEW_SPACE_DATE_RE.finditer(body):
+        if any(s <= match.start() < e for s, e in colon_spans):
+            continue
+        tokens.append((match.start(), match.group(1)))
+    if not tokens:
+        return {"date": None, "raw": None, "issue": None}
+    tokens.sort(key=lambda item: item[0])
+
+    valid_dates = []
+    bad_raw = None
+    bad_reason = None
+    for _, raw in tokens:
+        parsed = parse_exact_day(raw)
+        if parsed is not None:
+            valid_dates.append((parsed, raw))
+        elif re.fullmatch(r"\d{4}(?:-\d{1,2})?", raw):
+            bad_raw = raw
+            bad_reason = "imprecise_review_deadline"
+        else:
+            bad_raw = raw
+            bad_reason = "invalid_review_deadline"
+
+    if bad_reason is not None and not valid_dates:
+        return {"date": None, "raw": bad_raw, "issue": bad_reason}
+    distinct = sorted({d for d, _ in valid_dates})
+    if len(distinct) > 1 or (bad_reason is not None and valid_dates):
+        raw_parts = [d.isoformat() for d in distinct]
+        if bad_raw is not None:
+            raw_parts.append(bad_raw or "<empty>")
+        return {
+            "date": None,
+            "raw": ", ".join(raw_parts),
+            "issue": "conflicting_review_deadlines",
+        }
+    chosen_date, chosen_raw = valid_dates[0]
+    return {"date": chosen_date, "raw": chosen_raw, "issue": None}
+
+
+class ReadOnlyClient:
+    """One read-only stdio MCP session with `exograph serve`.
+
+    Refuses `note_append` locally so this client can never mutate a vault.
+    """
+
+    def __init__(self, binary, root, chain, name="expiry-review", version="1", check_shapes=False):
+        self.chain = list(chain)
+        flags = ["--as", self.chain[-1]] + [x for owner in self.chain[:-1] for x in ("--for", owner)]
+        try:
+            self.server = mcp.Server(str(binary), str(root), flags, check_shapes=check_shapes)
+        except OSError:
+            raise Unavailable("server_unavailable", "exograph binary could not be started") from None
+        self.timer = threading.Timer(SESSION_TIMEOUT_SECONDS, self.server.proc.kill)
+        self.timer.start()
+        self.hello = (name, version)
+
+    def __enter__(self):
+        try:
+            self.server.handshake(*self.hello)
+        except Exception:
+            self.__exit__(None, None, None)
+            raise Unavailable("server_unavailable", "exograph serve failed to initialize") from None
+        return self
+
+    def __exit__(self, *_):
+        try:
+            self.server.close()
+        finally:
+            try:
+                self.server.proc.stdout.close()
+            except Exception:
+                pass
+            self.timer.cancel()
+
+    def call(self, tool, **args):
+        if tool == "note_append":
+            raise Unavailable("read_only", "read-only client refuses note_append")
+        deadline = time.monotonic() + START_WAIT_SECONDS
+        while True:
+            try:
+                ok, body, _ = self.server.call(tool, args)
+            except Exception:
+                raise Unavailable("server_unavailable", f"MCP protocol failure on {tool}") from None
+            if ok:
+                return True, body
+            code = (body.get("error") or {}).get("code") if isinstance(body, dict) else None
+            if code != "not_indexed" or time.monotonic() > deadline:
+                return False, body
+            time.sleep(0.2)
+
+
+def display(value):
+    """Escape control characters for safe terminal rendering without altering JSON."""
+    text = str(value).replace("\\", "\\\\")
+    return "".join(ch if ch.isprintable() else repr(ch)[1:-1] for ch in text)
+
+
+def check_vault_scope(readable_vaults, requested_vaults):
+    """Match optional `--vault` filters against readable vaults without probing disk."""
+    if not requested_vaults:
+        return list(readable_vaults)
+    matched = []
+    for pattern in requested_vaults:
+        hits = [v for v in readable_vaults if fnmatch.fnmatchcase(v, pattern)]
+        if not hits:
+            raise Unavailable(
+                "scope_not_readable",
+                "requested vault scope is not readable by this caller",
+            )
+        for vault in hits:
+            if vault not in matched:
+                matched.append(vault)
+    return sorted(matched)
+
+
+class Inspector:
+    """Bounded, read-only expiry review over one MCP session."""
+
+    def __init__(self, client, config):
+        self.client = client
+        self.config = config
+        self.as_of = config["as_of"]
+        self.window_days = config["window_days"]
+        self.window_end = self.as_of + datetime.timedelta(days=self.window_days)
+        self.assumption_kinds = tuple(config["assumption_kinds"])
+
+        self.readable_vaults = []
+        self.scoped_vaults = []
+        self.notes = {}          # (vault, note) -> parsed note dict | None
+        self.checksums = {}      # (vault, note) -> checksum
+        self.note_links = {}     # (vault, note, direction) -> (edges, complete)
+        self.line_links = {}     # (vault, note, line_id, direction) -> (edges, complete)
+        self.gaps = []
+        self._gap_keys = set()
+        self.unattributed_note_links = []
+        self._unattributed_keys = set()
+        self.total_visits = 0
+        self.beyond_window_count = 0
+        self.superseded_covered_count = 0
+
+    def add_gap(self, reason, detail=None, ref=None):
+        gap = {"reason": reason}
+        if ref is not None:
+            gap["ref"] = ref
+        if detail is not None:
+            gap["detail"] = detail
+        sig = json.dumps(gap, sort_keys=True)
+        if sig not in self._gap_keys:
+            self._gap_keys.add(sig)
+            self.gaps.append(gap)
+
+    def check_status(self, initial=False):
+        ok, body = self.client.call("status")
+        if not ok or not isinstance(body, dict):
+            raise Unavailable("status_failed", "status call failed")
+        if was_cut(body):
+            raise Unavailable("status_cut", "status response was shortened")
+        server = body.get("server") or {}
+        if server.get("config_error"):
+            raise Unavailable("config_error", "root configuration has an active error")
+        if server.get("chain") != self.client.chain:
+            raise Unavailable("identity_mismatch", "server identity chain does not match caller")
+        vaults = list(server.get("vaults") or [])
+        if initial:
+            skipped = (body.get("vault") or {}).get("skipped") or {}
+            if skipped.get("unreadable", 0) > 0 or skipped.get("oversize", 0) > 0:
+                self.add_gap(
+                    "vault_skipped_files",
+                    detail=(
+                        f"index skipped unreadable={skipped.get('unreadable', 0)}, "
+                        f"oversize={skipped.get('oversize', 0)}"
+                    ),
+                )
+        return vaults
+
+    def _check_revision(self, loc):
+        note_key = (loc["vault"], loc["note"])
+        checksum = loc.get("checksum")
+        if not checksum:
+            return
+        previous = self.checksums.get(note_key)
+        if previous is None:
+            self.checksums[note_key] = checksum
+        elif previous != checksum:
+            self.add_gap("note_changed_during_scan", ref=f"{loc['vault']}:{loc['note']}")
+
+    def load_note(self, vault, note_path):
+        """Read a derived note in bounded pages and verify line IDs against text."""
+        cache_key = (vault, note_path)
+        if cache_key in self.notes:
+            return self.notes[cache_key]
+        if vault not in self.readable_vaults:
+            self.add_gap("note_outside_readable_vaults")
+            self.notes[cache_key] = None
+            return None
+
+        args = {
+            "vault": vault,
+            "note": note_path,
+            "verbosity": "detailed",
+            "max_lines": DEFAULT_READ_PAGE_LINES,
+        }
+        loc = None
+        all_text = []
+        all_obs = []
+        truncated = False
+        for _ in range(self.config["max_read_pages"]):
+            ok, body = self.client.call("read", **args)
+            if not ok:
+                self.add_gap("note_unavailable", ref=f"{vault}:{note_path}")
+                self.notes[cache_key] = None
+                return None
+            if was_cut(body):
+                self.add_gap("note_read_cut", ref=f"{vault}:{note_path}")
+                self.notes[cache_key] = None
+                return None
+            if vault not in (body.get("vaults") or []):
+                self.add_gap("note_vault_mismatch", ref=f"{vault}:{note_path}")
+                self.notes[cache_key] = None
+                return None
+            page_loc = body.get("loc") or {}
+            if (page_loc.get("vault"), page_loc.get("note")) != (vault, note_path):
+                self.add_gap("note_target_mismatch", ref=f"{vault}:{note_path}")
+                self.notes[cache_key] = None
+                return None
+            self._check_revision(page_loc)
+            if loc is None:
+                loc = page_loc
+            elif page_loc.get("checksum") != loc.get("checksum"):
+                self.add_gap("note_changed_during_scan", ref=f"{vault}:{note_path}")
+                self.notes[cache_key] = None
+                return None
+            page_lines = split_lines(body.get("text") or "")
+            span = page_loc.get("lines")
+            if span and len(page_lines) != span[1] - span[0] + 1:
+                self.add_gap("note_span_mismatch", ref=f"{vault}:{note_path}")
+                self.notes[cache_key] = None
+                return None
+            first_line = span[0] if span else 1
+            for obs in body.get("lines") or []:
+                obs_loc = obs.get("loc") or {}
+                line_num = (obs_loc.get("lines") or [0])[0]
+                offset = line_num - first_line
+                if not (0 <= offset < len(page_lines)):
+                    self.add_gap("note_line_out_of_range", ref=f"{vault}:{note_path}")
+                    continue
+                raw_text = page_lines[offset]
+                if line_id_of(raw_text) != obs_loc.get("line_id"):
+                    self.add_gap("note_line_id_mismatch", ref=f"{vault}:{note_path}")
+                    continue
+                all_obs.append((obs, raw_text))
+            all_text.extend(page_lines)
+            if not body.get("truncated"):
+                truncated = False
+                break
+            next_span = body.get("next")
+            if not next_span:
+                truncated = True
+                break
+            args["lines"] = next_span
+            truncated = True
+
+        if truncated:
+            self.add_gap("note_truncated", ref=f"{vault}:{note_path}")
+
+        by_id = {}
+        ordered_obs = []
+        for obs, raw_text in all_obs:
+            ident = obs["loc"]["line_id"]
+            if ident not in by_id:
+                record = self._build_obs(obs, raw_text)
+                by_id[ident] = record
+                ordered_obs.append(record)
+
+        parsed = {
+            "vault": vault,
+            "note": note_path,
+            "checksum": loc["checksum"] if loc else None,
+            "by_id": by_id,
+            "observations": ordered_obs,
+            "complete": not truncated,
+        }
+        self.notes[cache_key] = parsed
+        return parsed
+
+    def _build_obs(self, obs, raw_text):
+        loc = obs["loc"]
+        eff = parse_effective_tokens(raw_text)
+        review = parse_review_deadlines(raw_text)
+        author = obs.get("author") or {}
+        valid = obs.get("valid") or {}
+        return {
+            "key": key_of(loc),
+            "ref": ref_of(key_of(loc)),
+            "vault": loc["vault"],
+            "note": loc["note"],
+            "line": loc["lines"][0],
+            "line_id": loc["line_id"],
+            "checksum": loc["checksum"],
+            "category": obs["category"],
+            "provenance": obs.get("provenance"),
+            "author": {
+                "actor": author.get("actor"),
+                "kind": author.get("kind"),
+                "chain": author.get("chain") or ([author["actor"]] if author.get("actor") else []),
+            },
+            "written": obs.get("written"),
+            "date": obs.get("date"),
+            "valid": valid,
+            "effective": eff,
+            "review_deadline": review,
+            "sources": list(obs.get("sources") or []),
+            "unsourced": obs.get("unsourced"),
+            "pointers": list(obs.get("pointers") or []),
+            "anchors": [
+                {"anchor": a["anchor"], "drift": a["drift"], "basis": a["basis"]}
+                for a in (obs.get("anchors") or [])
+            ],
+            "superseded_by": [key_of(s) for s in (obs.get("superseded_by") or [])],
+            "raw_text": raw_text,
+            "excerpt": excerpt_of(raw_text),
+        }
+
+    def get_obs(self, key):
+        note = self.load_note(key[0], key[1])
+        if note is None:
+            return None
+        return note["by_id"].get(key[2])
+
+    def _fetch_links(self, subject_args, direction, label_ref):
+        args = dict(subject_args)
+        args.update(
+            direction=direction,
+            kind=["relation"],
+            depth=1,
+            limit=DEFAULT_LINK_PAGE_SIZE,
+        )
+        edges = []
+        for _ in range(self.config["max_link_pages"]):
+            ok, body = self.client.call("links", **args)
+            if not ok:
+                self.add_gap("links_unavailable", ref=label_ref)
+                return edges, False
+            if was_cut(body):
+                self.add_gap("links_response_cut", ref=label_ref)
+                return edges, False
+            for edge in body.get("edges") or []:
+                for end_name in ("from", "to"):
+                    end = edge.get(end_name) or {}
+                    if "note" in end:
+                        if end.get("vault") not in self.readable_vaults:
+                            self.add_gap("links_vault_mismatch", ref=label_ref)
+                            return edges, False
+                        self._check_revision(end)
+                edges.append(edge)
+            if not body.get("more"):
+                return edges, True
+            cursor = body.get("cursor")
+            if not cursor:
+                self.add_gap("links_missing_cursor", ref=label_ref)
+                return edges, False
+            args["cursor"] = cursor
+        self.add_gap("links_page_limit", ref=label_ref)
+        return edges, False
+
+    def get_line_links(self, key, direction):
+        cache_key = (key[0], key[1], key[2], direction)
+        if cache_key not in self.line_links:
+            subject = {"vault": key[0], "note": key[1], "line_id": key[2]}
+            self.line_links[cache_key] = self._fetch_links(subject, direction, ref_of(key))
+        return self.line_links[cache_key]
+
+    def get_note_links(self, vault, note_path, direction):
+        cache_key = (vault, note_path, direction)
+        if cache_key not in self.note_links:
+            subject = {"vault": vault, "note": note_path}
+            self.note_links[cache_key] = self._fetch_links(subject, direction, f"{vault}:{note_path}")
+        return self.note_links[cache_key]
+
+    def _run_search(self, label, query, mode, candidates, kind=None):
+        args = {
+            "query": query,
+            "mode": mode,
+            "scope": ["notes"],
+            "verbosity": "detailed",
+            "limit": DEFAULT_SEARCH_PAGE_SIZE,
+        }
+        if self.config["vaults"]:
+            args["vault"] = list(self.config["vaults"])
+        if self.config["path"]:
+            args["path"] = self.config["path"]
+        if kind:
+            args["kind"] = list(kind)
+
+        for _ in range(self.config["max_search_pages"]):
+            ok, body = self.client.call("search", **args)
+            if not ok:
+                code = (body.get("error") or {}).get("code") if isinstance(body, dict) else None
+                if code == "not_indexed":
+                    raise Unavailable("notes_unindexed", "notes index is not ready")
+                self.add_gap("search_failed", detail=label)
+                return
+            cut = was_cut(body)
+            if cut:
+                self.add_gap("search_response_cut", detail=label)
+            unindexed = body.get("unindexed") or {}
+            if unindexed.get("notes"):
+                raise Unavailable("notes_unindexed", "notes index is not ready")
+            if body.get("partial"):
+                self.add_gap("search_partial", detail=label)
+            for skip in body.get("skipped") or []:
+                if skip.get("scope") == "notes":
+                    self.add_gap("search_skipped_notes", detail=label)
+            for vault in body.get("vaults") or []:
+                if vault not in self.readable_vaults:
+                    raise Unavailable("vault_scope_mismatch", "search returned an unreadable vault")
+
+            for hit in body.get("hits") or []:
+                loc = hit.get("loc") or {}
+                if "line_id" not in loc or loc.get("note", "").startswith("sources/"):
+                    continue
+                if loc.get("vault") not in self.scoped_vaults:
+                    continue
+                self._check_revision(loc)
+                k = key_of(loc)
+                if k not in candidates:
+                    if len(candidates) >= self.config["max_candidates"]:
+                        self.add_gap("candidate_limit_reached", detail=label)
+                        return
+                    candidates[k] = loc
+
+            if cut or not body.get("more"):
+                return
+            cursor = body.get("cursor")
+            if not cursor:
+                self.add_gap("search_missing_cursor", detail=label)
+                return
+            args["cursor"] = cursor
+        self.add_gap("search_page_limit", detail=label)
+
+    def discover_candidates(self):
+        """Find scoped observations with @effective ranges, review deadlines, or assumption kinds."""
+        candidates = {}
+        self._run_search("effective_ranges", r"@effective[\[(]", "regex", candidates)
+        self._run_search("review_deadlines", r"\breview[-_ ]by\b", "regex", candidates)
+        if self.assumption_kinds:
+            self._run_search(
+                "assumption_kinds",
+                "- [",
+                "literal",
+                candidates,
+                kind=self.assumption_kinds,
+            )
+        return sorted(candidates.keys())
+
+    def _is_ended_on_as_of(self, obs):
+        """True when a superseded observation has a valid.to <= as_of (already replaced)."""
+        if not obs["superseded_by"]:
+            return False
+        end_str = obs["valid"].get("to")
+        if not end_str:
+            return False
+        end_date, _ = parse_contract_date(end_str)
+        return end_date is not None and end_date <= self.as_of
+
+    def _effective_start_of(self, obs):
+        start_str = obs["valid"].get("from") or obs.get("written")
+        if not start_str:
+            return None
+        parsed, _ = parse_contract_date(start_str)
+        return parsed
+
+    def _supersession_coverage(self, obs, deadline_date):
+        """Inspect `superseded_by` to determine if a replacement covers `obs` at `deadline_date`.
+
+        Returns (covered, superseder_keys, issues):
+          - covered: True only when at least one readable superseder takes effect on or
+            before `deadline_date` (or on/before `as_of` when `deadline_date` is None),
+            with no unreadable/ambiguous replacement obscuring it.
+          - superseder_keys: readable superseder keys found so they can be evaluated too.
+          - issues: list of coverage/ambiguity issue strings.
+        """
+        if not obs["superseded_by"]:
+            return False, [], []
+        issues = []
+        superseders = []
+        for s_key in obs["superseded_by"]:
+            if s_key[0] not in self.readable_vaults:
+                self.add_gap("superseder_unreadable", ref=obs["ref"])
+                issues.append("superseder_unreadable")
+                continue
+            s_obs = self.get_obs(s_key)
+            if s_obs is None:
+                self.add_gap("superseder_missing", ref=obs["ref"])
+                issues.append("superseder_missing")
+                continue
+            superseders.append(s_obs)
+        if not superseders:
+            return False, [], issues
+
+        cutoff = deadline_date if deadline_date is not None else self.as_of
+        covering = []
+        uncovered = False
+        undated = False
+        for s_obs in superseders:
+            s_start = self._effective_start_of(s_obs)
+            if s_start is None:
+                undated = True
+                uncovered = True
+            elif s_start <= cutoff:
+                covering.append(s_obs)
+            else:
+                uncovered = True
+        if undated:
+            issues.append("undated_superseder")
+        if len(superseders) > 1 and uncovered:
+            issues.append("partial_supersession_fork")
+        covered = bool(covering) and not issues
+        return covered, [s["key"] for s in superseders], issues
+
+    def classify_observation(self, obs):
+        """Classify an observation into already_expired, approaching_review, unknown_validity, or None.
+
+        Never infers expiry from observation age alone.
+        Returns (bucket, details_dict) or (None, None) when covered/outside-window/not applicable.
+        """
+        eff = obs["effective"]
+        rev = obs["review_deadline"]
+        is_assumption_kind = obs["category"] in self.assumption_kinds
+
+        triggers = []
+        unknown_reasons = []
+        warnings = []
+
+        # 1. Explicit @effective end date (exclusive per Contract §4.2).
+        if eff["malformed"]:
+            unknown_reasons.append(eff["malformed"])
+        elif eff["to_date"] is not None:
+            end_date = eff["to_date"]
+            if self.as_of >= end_date:
+                status = "already_expired"
+                delta = (self.as_of - end_date).days
+            elif end_date <= self.window_end:
+                status = "approaching_review"
+                delta = (end_date - self.as_of).days
+            else:
+                status = "beyond_window"
+                delta = (end_date - self.as_of).days
+            triggers.append(
+                {
+                    "kind": "effective_end",
+                    "date": end_date.isoformat(),
+                    "raw": eff["to_raw"],
+                    "precision": eff["to_precision"],
+                    "boundary": "exclusive",
+                    "status": status,
+                    "days_remaining": delta if status != "already_expired" else 0,
+                    "days_overdue": delta if status == "already_expired" else 0,
+                    "due_today": False,
+                }
+            )
+
+        # 2. Explicitly recorded review deadline (inclusive: due on that day, overdue the next day).
+        if rev["date"] is not None:
+            r_date = rev["date"]
+            if self.as_of > r_date:
+                status = "already_expired"
+                delta = (self.as_of - r_date).days
+            elif r_date <= self.window_end:
+                status = "approaching_review"
+                delta = (r_date - self.as_of).days
+            else:
+                status = "beyond_window"
+                delta = (r_date - self.as_of).days
+            triggers.append(
+                {
+                    "kind": "review_deadline",
+                    "date": r_date.isoformat(),
+                    "raw": rev["raw"],
+                    "precision": "day",
+                    "boundary": "inclusive",
+                    "status": status,
+                    "days_remaining": delta if status != "already_expired" else 0,
+                    "days_overdue": delta if status == "already_expired" else 0,
+                    "due_today": r_date == self.as_of,
+                }
+            )
+            if rev["issue"]:
+                warnings.append(rev["issue"])
+        elif rev["issue"]:
+            unknown_reasons.append(rev["issue"])
+
+        # 3. Determine earliest relevant date for supersession coverage checks.
+        earliest_trigger_date = None
+        if triggers:
+            earliest_trigger_date = min(datetime.date.fromisoformat(t["date"]) for t in triggers)
+
+        if obs["superseded_by"]:
+            covered, _, sup_issues = self._supersession_coverage(obs, earliest_trigger_date)
+            if covered:
+                self.superseded_covered_count += 1
+                return None, None
+            for issue in sup_issues:
+                if issue not in unknown_reasons:
+                    unknown_reasons.append(issue)
+
+        # 4. Priority of status: already_expired > approaching_review > unknown_validity > beyond_window.
+        expired = [t for t in triggers if t["status"] == "already_expired"]
+        if expired:
+            earliest = min(expired, key=lambda t: (t["date"], t["kind"]))
+            return "already_expired", {
+                "trigger_date": earliest["date"],
+                "triggers": sorted(triggers, key=lambda t: (t["date"], t["kind"])),
+                "unknown_reasons": unknown_reasons,
+                "warnings": warnings,
+            }
+
+        approaching = [t for t in triggers if t["status"] == "approaching_review"]
+        if approaching:
+            earliest = min(approaching, key=lambda t: (t["date"], t["kind"]))
+            return "approaching_review", {
+                "trigger_date": earliest["date"],
+                "triggers": sorted(triggers, key=lambda t: (t["date"], t["kind"])),
+                "unknown_reasons": unknown_reasons,
+                "warnings": warnings,
+            }
+
+        if unknown_reasons:
+            return "unknown_validity", {
+                "trigger_date": None,
+                "triggers": sorted(triggers, key=lambda t: (t["date"], t["kind"])),
+                "unknown_reasons": sorted(set(unknown_reasons)),
+                "warnings": warnings,
+            }
+
+        if triggers:
+            # All explicit triggers are valid and strictly beyond the lookahead window.
+            self.beyond_window_count += 1
+            return None, None
+
+        # 5. No explicit effective end date and no explicit review deadline.
+        # Never infer expiry from age alone: surface scoped assumption/estimate kinds
+        # as unknown_validity instead.
+        if is_assumption_kind:
+            reason = (
+                "undated_observation"
+                if not obs["valid"].get("from")
+                else "no_end_date_or_review_deadline"
+            )
+            return "unknown_validity", {
+                "trigger_date": None,
+                "triggers": [],
+                "unknown_reasons": [reason],
+                "warnings": warnings,
+            }
+
+        return None, None
+
+    def _expand_superseders(self, initial_keys):
+        """Include active superseding extensions reachable from scoped candidates.
+
+        If a scoped assumption A1 was extended by A2 in another path of the same
+        readable vault, A2 must also be evaluated so extensions are tracked cleanly.
+        """
+        expanded = set(initial_keys)
+        added = 0
+        queue = deque((k, 0) for k in initial_keys)
+        visited = set(initial_keys)
+        while queue:
+            key, depth = queue.popleft()
+            obs = self.get_obs(key)
+            if obs is None:
+                continue
+            for s_key in obs["superseded_by"]:
+                if s_key[0] not in self.readable_vaults:
+                    self.add_gap("superseder_unreadable", ref=obs["ref"])
+                    continue
+                if depth + 1 > MAX_SUPERSESSION_DEPTH:
+                    self.add_gap("supersession_depth_limit", ref=obs["ref"])
+                    continue
+                if s_key in visited:
+                    continue
+                if added >= MAX_SUPERSESSION_EXPAND:
+                    self.add_gap("supersession_expand_limit", ref=obs["ref"])
+                    return sorted(expanded)
+                visited.add(s_key)
+                expanded.add(s_key)
+                added += 1
+                queue.append((s_key, depth + 1))
+        return sorted(expanded)
+
+    def _active_observations_in_note(self, vault, note_path):
+        note = self.load_note(vault, note_path)
+        if note is None:
+            return [], False
+        active = [obs for obs in note["observations"] if not self._is_ended_on_as_of(obs)]
+        return active, note["complete"]
+
+    def _downstream_neighbors(self, obs, is_start_chain):
+        """Return deterministically ordered `(relation, neighbor_obs)` downstream steps."""
+        key = obs["key"]
+        candidates = []
+
+        # 1. If starting from an active [supersedes] extension (or traversing its
+        # replaced chain), include the replaced line(s) so downstream decisions that
+        # pointed at the original line remain linked to the extension.
+        if is_start_chain and obs["category"] == "supersedes":
+            out_edges, _ = self.get_line_links(key, "out")
+            for edge in out_edges:
+                if edge.get("name") != "supersedes":
+                    continue
+                target = edge.get("to") or {}
+                if "line_id" not in target:
+                    continue
+                t_obs = self.get_obs(key_of(target))
+                if t_obs is None:
+                    self.add_gap("superseded_target_unavailable", ref=obs["ref"])
+                    continue
+                candidates.append(("supersedes", t_obs))
+
+        # 2. Incoming line-level support edges (mentions, endorses). Never follow
+        # contradicts or incoming supersedes as downstream reliance.
+        in_edges, _ = self.get_line_links(key, "in")
+        for edge in in_edges:
+            name = edge.get("name")
+            if name not in ("mentions", "endorses"):
+                continue
+            src = edge.get("from") or {}
+            if "line_id" not in src:
+                continue
+            s_obs = self.get_obs(key_of(src))
+            if s_obs is None:
+                self.add_gap("dependent_unavailable", ref=obs["ref"])
+                continue
+            candidates.append((name, s_obs))
+
+        # 3. Incoming note-level mentions/src edges: follow ONLY when this note has a
+        # single active observation; otherwise record ambiguity without guessing.
+        note_in_edges, _ = self.get_note_links(obs["vault"], obs["note"], "in")
+        note_level_refs = [
+            edge for edge in note_in_edges
+            if "line_id" not in (edge.get("to") or {})
+            and edge.get("name") in ("mentions", "src")
+            and "line_id" in (edge.get("from") or {})
+        ]
+        if note_level_refs:
+            active_in_note, note_complete = self._active_observations_in_note(obs["vault"], obs["note"])
+            if note_complete and len(active_in_note) == 1 and active_in_note[0]["key"] == key:
+                for edge in note_level_refs:
+                    s_obs = self.get_obs(key_of(edge["from"]))
+                    if s_obs is None:
+                        self.add_gap("dependent_unavailable", ref=obs["ref"])
+                        continue
+                    candidates.append(("note_" + edge["name"], s_obs))
+            elif note_complete:
+                for edge in note_level_refs:
+                    src = edge["from"]
+                    item = {
+                        "from_ref": ref_of(key_of(src)),
+                        "to_note": f"{obs['vault']}:{obs['note']}",
+                        "relation": edge["name"],
+                    }
+                    sig = json.dumps(item, sort_keys=True)
+                    if sig not in self._unattributed_keys:
+                        self._unattributed_keys.add(sig)
+                        self.unattributed_note_links.append(item)
+
+        # 4. Decision-record convention: a `[reason]` line points AT the `[decision]` it
+        # explains. Follow outgoing `mentions` from a reached `[reason]` only to `[decision]` lines.
+        if obs["category"] == "reason":
+            out_edges, _ = self.get_line_links(key, "out")
+            for edge in out_edges:
+                if edge.get("name") != "mentions":
+                    continue
+                target = edge.get("to") or {}
+                if "line_id" not in target:
+                    continue
+                t_obs = self.get_obs(key_of(target))
+                if t_obs is not None and t_obs["category"] == "decision":
+                    candidates.append(("reason_for", t_obs))
+
+        # Deterministic sort so BFS shortest-path tie-breaking is reproducible.
+        candidates.sort(key=lambda item: (RELATION_ORDER.get(item[0], 99), item[1]["ref"]))
+        seen = set()
+        unique = []
+        for relation, target_obs in candidates:
+            pair = (relation, target_obs["key"])
+            if pair not in seen:
+                seen.add(pair)
+                unique.append((relation, target_obs))
+        return unique
+
+    def _hop_summary(self, obs, relation=None):
+        hop = {
+            "ref": obs["ref"],
+            "vault": obs["vault"],
+            "note": obs["note"],
+            "line": obs["line"],
+            "line_id": obs["line_id"],
+            "checksum": obs["checksum"],
+            "category": obs["category"],
+            "excerpt": obs["excerpt"],
+        }
+        if relation is not None:
+            hop["relation"] = relation
+        if obs["sources"]:
+            hop["sources"] = obs["sources"]
+        if obs["anchors"]:
+            hop["anchors"] = obs["anchors"]
+        return hop
+
+    def find_downstream_decisions(self, start_obs):
+        """Bounded BFS from `start_obs` to unique active downstream `[decision]` lines."""
+        start_key = start_obs["key"]
+        max_depth = self.config["max_depth"]
+        max_visits = self.config["max_visits"]
+        max_total = self.config["max_total_visits"]
+
+        # Map key -> (hops, path_list, is_start_chain)
+        start_path = [self._hop_summary(start_obs)]
+        queue = deque([(start_obs, 0, start_path, True)])
+        visited_depth = {start_key: 0}
+        visits_here = 0
+        decisions = {}            # decision_key -> decision record dict
+        alternate_hits = {}       # decision_key -> count of additional non-shortest paths
+
+        while queue:
+            current, depth, path, is_start_chain = queue.popleft()
+            if visits_here >= max_visits:
+                self.add_gap("max_visits_reached", ref=start_obs["ref"])
+                break
+            if self.total_visits >= max_total:
+                self.add_gap("max_total_visits_reached", ref=start_obs["ref"])
+                break
+            visits_here += 1
+            self.total_visits += 1
+
+            if current["category"] == "decision" and not self._is_ended_on_as_of(current):
+                if current["key"] not in decisions:
+                    decisions[current["key"]] = {
+                        "ref": current["ref"],
+                        "vault": current["vault"],
+                        "note": current["note"],
+                        "line": current["line"],
+                        "line_id": current["line_id"],
+                        "checksum": current["checksum"],
+                        "excerpt": current["excerpt"],
+                        "author": current["author"],
+                        "provenance": current["provenance"],
+                        "written": current["written"],
+                        "valid": current["valid"],
+                        "hops": depth,
+                        "path": path,
+                    }
+
+            if depth >= max_depth:
+                # Check whether unvisited active downstream links exist beyond max_depth
+                # so missing coverage is made visible without false positives on cycles.
+                has_more = any(
+                    nxt["key"] not in visited_depth
+                    and ((is_start_chain and rel == "supersedes") or not self._is_ended_on_as_of(nxt))
+                    for rel, nxt in self._downstream_neighbors(current, is_start_chain)
+                )
+                if has_more:
+                    self.add_gap(
+                        "max_depth_reached",
+                        ref=start_obs["ref"],
+                        detail=f"stopped at depth {max_depth} from {current['ref']}",
+                    )
+                continue
+
+            for relation, nxt in self._downstream_neighbors(current, is_start_chain):
+                nxt_key = nxt["key"]
+                # Skip retired non-extension intermediate nodes (superseded & already ended).
+                next_is_start_chain = is_start_chain and relation == "supersedes"
+                if not next_is_start_chain and self._is_ended_on_as_of(nxt):
+                    continue
+                if nxt_key in visited_depth:
+                    if nxt["category"] == "decision" and not self._is_ended_on_as_of(nxt):
+                        alternate_hits[nxt_key] = alternate_hits.get(nxt_key, 0) + 1
+                    continue
+                visited_depth[nxt_key] = depth + 1
+                nxt_path = path + [self._hop_summary(nxt, relation=relation)]
+                queue.append((nxt, depth + 1, nxt_path, next_is_start_chain))
+
+        out = []
+        for d_key, item in decisions.items():
+            item["alternate_paths_omitted"] = alternate_hits.get(d_key, 0)
+            out.append(item)
+        out.sort(key=lambda d: (d["hops"], d["ref"]))
+        return out
+
+    def build_report(self):
+        self.readable_vaults = self.check_status(initial=True)
+        self.scoped_vaults = check_vault_scope(self.readable_vaults, self.config["vaults"])
+
+        initial_candidates = self.discover_candidates()
+        all_candidates = self._expand_superseders(initial_candidates)
+
+        buckets = {
+            "already_expired": [],
+            "approaching_review": [],
+            "unknown_validity": [],
+        }
+
+        for key in all_candidates:
+            obs = self.get_obs(key)
+            if obs is None:
+                continue
+            bucket, details = self.classify_observation(obs)
+            if bucket is None:
+                continue
+            decisions = self.find_downstream_decisions(obs)
+            shortest_hops = decisions[0]["hops"] if decisions else None
+            entry = {
+                "status": bucket,
+                "ref": obs["ref"],
+                "vault": obs["vault"],
+                "note": obs["note"],
+                "line": obs["line"],
+                "line_id": obs["line_id"],
+                "checksum": obs["checksum"],
+                "category": obs["category"],
+                "provenance": obs["provenance"],
+                "author": obs["author"],
+                "written": obs["written"],
+                "date": obs["date"],
+                "valid": obs["valid"],
+                "excerpt": obs["excerpt"],
+                "sources": obs["sources"],
+                "anchors": obs["anchors"],
+                "trigger_date": details["trigger_date"],
+                "triggers": details["triggers"],
+                "unknown_reasons": details["unknown_reasons"],
+                "warnings": details["warnings"],
+                "decision_count": len(decisions),
+                "shortest_hops": shortest_hops,
+                "decisions": decisions,
+            }
+            buckets[bucket].append(entry)
+
+        # Verify access did not narrow mid-run and touched notes did not change.
+        final_vaults = self.check_status(initial=False)
+        if not set(self.scoped_vaults).issubset(set(final_vaults)):
+            raise Unavailable("access_revoked", "vault access changed during review")
+
+        # Prioritize each bucket: unique downstream decisions desc, earliest trigger date asc,
+        # shortest hops asc, canonical ref asc.
+        def sort_key(entry):
+            hops_rank = entry["shortest_hops"] if entry["shortest_hops"] is not None else 10**9
+            date_rank = entry["trigger_date"] or "9999-99-99"
+            return (-entry["decision_count"], date_rank, hops_rank, entry["ref"])
+
+        for bucket_name in buckets:
+            buckets[bucket_name].sort(key=sort_key)
+
+        # Group by unique downstream decisions, linking the shortest relevant evidence path
+        # for each supporting assumption.
+        decision_groups = {}
+        for bucket_name in ("already_expired", "approaching_review", "unknown_validity"):
+            for entry in buckets[bucket_name]:
+                for dec in entry["decisions"]:
+                    group = decision_groups.get(dec["ref"])
+                    if group is None:
+                        group = {
+                            "decision": {
+                                "ref": dec["ref"],
+                                "vault": dec["vault"],
+                                "note": dec["note"],
+                                "line": dec["line"],
+                                "line_id": dec["line_id"],
+                                "checksum": dec["checksum"],
+                                "excerpt": dec["excerpt"],
+                                "author": dec["author"],
+                                "provenance": dec["provenance"],
+                                "written": dec["written"],
+                                "valid": dec["valid"],
+                            },
+                            "already_expired": [],
+                            "approaching_review": [],
+                            "unknown_validity": [],
+                        }
+                        decision_groups[dec["ref"]] = group
+                    group[bucket_name].append(
+                        {
+                            "assumption_ref": entry["ref"],
+                            "category": entry["category"],
+                            "excerpt": entry["excerpt"],
+                            "trigger_date": entry["trigger_date"],
+                            "triggers": entry["triggers"],
+                            "unknown_reasons": entry["unknown_reasons"],
+                            "hops": dec["hops"],
+                            "alternate_paths_omitted": dec["alternate_paths_omitted"],
+                            "path": dec["path"],
+                        }
+                    )
+
+        by_decision = []
+        for group in decision_groups.values():
+            for bucket_name in ("already_expired", "approaching_review", "unknown_validity"):
+                group[bucket_name].sort(
+                    key=lambda item: (
+                        item["trigger_date"] or "9999-99-99",
+                        item["hops"],
+                        item["assumption_ref"],
+                    )
+                )
+            group["counts"] = {
+                "already_expired": len(group["already_expired"]),
+                "approaching_review": len(group["approaching_review"]),
+                "unknown_validity": len(group["unknown_validity"]),
+            }
+            by_decision.append(group)
+
+        def decision_sort_key(group):
+            urgent_dates = [
+                item["trigger_date"]
+                for item in group["already_expired"] + group["approaching_review"]
+                if item["trigger_date"]
+            ]
+            earliest = min(urgent_dates) if urgent_dates else "9999-99-99"
+            counts = group["counts"]
+            return (
+                -counts["already_expired"],
+                -counts["approaching_review"],
+                earliest,
+                -counts["unknown_validity"],
+                group["decision"]["ref"],
+            )
+
+        by_decision.sort(key=decision_sort_key)
+
+        complete = len(self.gaps) == 0
+        return {
+            "status": "complete" if complete else "incomplete",
+            "complete": complete,
+            "as_of": self.as_of.isoformat(),
+            "window_days": self.window_days,
+            "window_end": self.window_end.isoformat(),
+            "scope": {
+                "requested_vaults": list(self.config["vaults"]),
+                "searched_vaults": self.scoped_vaults,
+                "path": self.config["path"],
+                "assumption_kinds": list(self.assumption_kinds),
+            },
+            "limits": {
+                "max_candidates": self.config["max_candidates"],
+                "max_search_pages": self.config["max_search_pages"],
+                "max_depth": self.config["max_depth"],
+                "max_visits": self.config["max_visits"],
+                "max_total_visits": self.config["max_total_visits"],
+                "max_link_pages": self.config["max_link_pages"],
+                "max_read_pages": self.config["max_read_pages"],
+            },
+            "summary": {
+                "already_expired": len(buckets["already_expired"]),
+                "approaching_review": len(buckets["approaching_review"]),
+                "unknown_validity": len(buckets["unknown_validity"]),
+                "unique_decisions_affected": len(by_decision),
+                "beyond_window": self.beyond_window_count,
+                "superseded_covered": self.superseded_covered_count,
+                "candidates_inspected": len(all_candidates),
+                "total_visits": self.total_visits,
+            },
+            "already_expired": buckets["already_expired"],
+            "approaching_review": buckets["approaching_review"],
+            "unknown_validity": buckets["unknown_validity"],
+            "by_decision": by_decision,
+            "coverage": {
+                "complete": complete,
+                "gaps": self.gaps,
+                "unattributed_note_links": sorted(
+                    self.unattributed_note_links,
+                    key=lambda x: (x["to_note"], x["from_ref"], x["relation"]),
+                ),
+            },
+            "disclaimer": DISCLAIMER,
+        }
+
+
+def format_path(path):
+    parts = []
+    for hop in path:
+        prefix = f"--({hop['relation']})--> " if "relation" in hop else ""
+        parts.append(f"{prefix}[{hop['category']}] {hop['ref']}")
+    return " ".join(parts)
+
+
+def render_text(report):
+    lines = []
+    header = (
+        f"Expiry review ({report['status'].upper()})  as_of={report['as_of']}  "
+        f"window={report['window_days']}d (through {report['window_end']})"
+    )
+    lines.append(display(header))
+    if report["status"] == "unavailable":
+        lines.append("UNAVAILABLE — " + display(report.get("error", {}).get("message", "unable to inspect")))
+        lines.append(report["disclaimer"])
+        return "\n".join(lines)
+
+    vaults_text = ", ".join(report["scope"]["searched_vaults"]) or "(none)"
+    scope_line = f"Scope: vaults=[{vaults_text}]"
+    if report["scope"]["path"]:
+        scope_line += f"  path={report['scope']['path']}"
+    lines.append(display(scope_line))
+
+    if not report["complete"]:
+        lines.append("INCOMPLETE COVERAGE — missing data may hide additional expiring assumptions or decisions:")
+        for gap in report["coverage"]["gaps"]:
+            extra = []
+            if "ref" in gap:
+                extra.append(gap["ref"])
+            if "detail" in gap:
+                extra.append(gap["detail"])
+            suffix = f" ({'; '.join(extra)})" if extra else ""
+            lines.append("  - " + display(gap["reason"] + suffix))
+    unattributed = report["coverage"].get("unattributed_note_links") or []
+    if unattributed:
+        lines.append(
+            f"Note: {len(unattributed)} whole-note link(s) to multi-observation notes were not "
+            "attributed; use [[Note#^line_id]] pointers for exact lineage."
+        )
+
+    summary = report["summary"]
+    lines.append(
+        f"Summary: {summary['already_expired']} already expired, "
+        f"{summary['approaching_review']} approaching review, "
+        f"{summary['unknown_validity']} unknown validity, "
+        f"{summary['unique_decisions_affected']} unique decisions affected, "
+        f"{summary['beyond_window']} beyond window"
+    )
+
+    sections = (
+        ("ALREADY EXPIRED", report["already_expired"]),
+        ("APPROACHING REVIEW", report["approaching_review"]),
+        ("UNKNOWN VALIDITY", report["unknown_validity"]),
+    )
+    for title, items in sections:
+        lines.append(f"\n{title} ({len(items)})")
+        if not items:
+            lines.append("  None.")
+            continue
+        for item in items:
+            dec_label = "decision" if item["decision_count"] == 1 else "decisions"
+            if item["trigger_date"]:
+                when = ", ".join(
+                    f"{t['kind']}={t['date']} ({t['boundary']})"
+                    for t in item["triggers"]
+                )
+            else:
+                when = "unknown (" + ", ".join(item["unknown_reasons"]) + ")"
+            lines.append(
+                display(
+                    f"  * [{item['category']}] {item['ref']}  "
+                    f"({item['decision_count']} unique {dec_label})  {when}"
+                )
+            )
+            lines.append("    " + display(item["excerpt"]))
+            for dec in item["decisions"]:
+                hop_word = "hop" if dec["hops"] == 1 else "hops"
+                lines.append(
+                    display(
+                        f"    -> decision {dec['ref']} ({dec['hops']} {hop_word}): {dec['excerpt']}"
+                    )
+                )
+                lines.append("       path: " + display(format_path(dec["path"])))
+
+    lines.append(f"\nBY UNIQUE DOWNSTREAM DECISION ({len(report['by_decision'])})")
+    if not report["by_decision"]:
+        lines.append("  None.")
+    else:
+        for group in report["by_decision"]:
+            dec = group["decision"]
+            c = group["counts"]
+            lines.append(
+                display(
+                    f"  * {dec['ref']}  "
+                    f"[expired={c['already_expired']}, approaching={c['approaching_review']}, "
+                    f"unknown={c['unknown_validity']}]"
+                )
+            )
+            lines.append("    " + display(dec["excerpt"]))
+            for label, bucket_key in (
+                ("expired", "already_expired"),
+                ("approaching", "approaching_review"),
+                ("unknown", "unknown_validity"),
+            ):
+                for support in group[bucket_key]:
+                    when = support["trigger_date"] or ", ".join(support["unknown_reasons"])
+                    lines.append(
+                        display(
+                            f"    - ({label}: {when}, {support['hops']} hops) "
+                            + format_path(support["path"])
+                        )
+                    )
+
+    lines.append("\n" + report["disclaimer"])
+    return "\n".join(lines)
+
+
+def run_review(config, check_shapes=False):
+    """Run one read-only expiry review and return the structured report dict."""
+    try:
+        root = Path(config["root"]).resolve(strict=True)
+    except OSError:
+        return unavailable_report(config, "root_unavailable", "root path does not exist")
+
+    try:
+        with ReadOnlyClient(
+            config["binary"], root, config["chain"], check_shapes=check_shapes
+        ) as client:
+            inspector = Inspector(client, config)
+            return inspector.build_report()
+    except Unavailable as exc:
+        return unavailable_report(config, exc.code, exc.message)
+    except (OSError, RuntimeError, LookupError, ValueError, TypeError):
+        return unavailable_report(config, "unavailable", "review could not be completed")
+
+
+def unavailable_report(config, code, message):
+    as_of = config["as_of"]
+    window_days = config["window_days"]
+    return {
+        "status": "unavailable",
+        "complete": False,
+        "as_of": as_of.isoformat(),
+        "window_days": window_days,
+        "window_end": (as_of + datetime.timedelta(days=window_days)).isoformat(),
+        "scope": {
+            "requested_vaults": list(config["vaults"]),
+            "searched_vaults": [],
+            "path": config["path"],
+            "assumption_kinds": list(config["assumption_kinds"]),
+        },
+        "error": {"code": code, "message": message},
+        "already_expired": [],
+        "approaching_review": [],
+        "unknown_validity": [],
+        "by_decision": [],
+        "coverage": {
+            "complete": False,
+            "gaps": [{"reason": code, "detail": message}],
+            "unattributed_note_links": [],
+        },
+        "disclaimer": DISCLAIMER,
+    }
+
+
+def positive_int(value):
+    parsed = int(value)
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be >= 1")
+    return parsed
+
+
+def non_negative_int(value):
+    parsed = int(value)
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be >= 0")
+    return parsed
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", required=True, help="Exograph root directory")
+    parser.add_argument("--as", dest="actor", required=True, help="caller identity, e.g. person:alice")
+    parser.add_argument("--for", dest="owners", action="append", default=[],
+                        help="owner identity in caller chain (repeatable)")
+    parser.add_argument("--binary", default=os.environ.get("EXOGRAPH", "exograph"),
+                        help="path to exograph executable")
+    parser.add_argument("--vault", dest="vaults", action="append", default=[],
+                        help="restrict scan to vault id or glob (repeatable)")
+    parser.add_argument("--path", default=None, help="restrict scan to note path or glob")
+    parser.add_argument("--as-of", dest="as_of", default=None,
+                        help="fixed review date YYYY-MM-DD (default: today)")
+    parser.add_argument("--window-days", type=non_negative_int, default=DEFAULT_WINDOW_DAYS,
+                        help=f"lookahead days for approaching review (default: {DEFAULT_WINDOW_DAYS})")
+    parser.add_argument("--assumption-kind", dest="assumption_kinds", action="append", default=None,
+                        help="observation category checked for unknown validity (repeatable; "
+                             "default: assumption, estimate)")
+    parser.add_argument("--max-candidates", type=positive_int, default=DEFAULT_MAX_CANDIDATES)
+    parser.add_argument("--max-search-pages", type=positive_int, default=DEFAULT_MAX_SEARCH_PAGES)
+    parser.add_argument("--max-depth", type=non_negative_int, default=DEFAULT_MAX_DEPTH)
+    parser.add_argument("--max-visits", type=positive_int, default=DEFAULT_MAX_VISITS)
+    parser.add_argument("--max-total-visits", type=positive_int, default=DEFAULT_MAX_TOTAL_VISITS)
+    parser.add_argument("--max-link-pages", type=positive_int, default=DEFAULT_MAX_LINK_PAGES)
+    parser.add_argument("--max-read-pages", type=positive_int, default=DEFAULT_MAX_READ_PAGES)
+    parser.add_argument("--json", action="store_true", help="output structured JSON")
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    for flag, value in (("root", args.root), ("as", args.actor), ("binary", args.binary)):
+        if value == "":
+            parser.error(f"--{flag} cannot be empty")
+    if args.path == "":
+        parser.error("--path cannot be empty")
+    for vault in args.vaults:
+        if vault == "":
+            parser.error("--vault cannot be empty")
+    if args.as_of is not None:
+        as_of = parse_exact_day(args.as_of)
+        if as_of is None:
+            parser.error("--as-of requires a valid YYYY-MM-DD calendar date")
+    else:
+        as_of = datetime.date.today()
+
+    kinds = tuple(args.assumption_kinds) if args.assumption_kinds is not None else DEFAULT_ASSUMPTION_KINDS
+    for kind in kinds:
+        if kind == "":
+            parser.error("--assumption-kind cannot be empty")
+
+    config = {
+        "root": args.root,
+        "chain": list(args.owners) + [args.actor],
+        "binary": args.binary,
+        "vaults": list(args.vaults),
+        "path": args.path,
+        "as_of": as_of,
+        "window_days": args.window_days,
+        "assumption_kinds": kinds,
+        "max_candidates": args.max_candidates,
+        "max_search_pages": args.max_search_pages,
+        "max_depth": args.max_depth,
+        "max_visits": args.max_visits,
+        "max_total_visits": args.max_total_visits,
+        "max_link_pages": args.max_link_pages,
+        "max_read_pages": args.max_read_pages,
+    }
+    report = run_review(config)
+    if args.json:
+        print(json.dumps(report, sort_keys=True, indent=2))
+    else:
+        print(render_text(report))
+    return 0 if report["status"] == "complete" else 1
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")
+    sys.exit(main())

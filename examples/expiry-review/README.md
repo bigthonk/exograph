@@ -1,0 +1,184 @@
+# Prioritize expiring assumptions by the decisions they support
+
+A temporary service agreement, rate cap, or estimate can expire before anyone
+records a `[supersedes]` line. This read-only example scans a chosen scope of
+an Exograph root for upcoming effective end dates, explicitly recorded review
+deadlines, and assumptions with unknown validity, then prioritizes them by the
+unique active downstream decisions they support and links the shortest relevant
+evidence paths.
+
+It uses only Exograph's existing read-only stdio MCP tools (`status`, `search`,
+`read`, and `links`). It never calls `note_append`, edits notes, syncs, fetches,
+or invalidates observations automatically.
+
+## Try it offline
+
+From the repository root, with Python 3.10+ and the portable Exograph binary:
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+(
+  export HOME="$(mktemp -d)"
+  root="$HOME/root"
+  mkdir -p "$root/vaults/team/shipping/sources"
+  cat > "$root/exograph.toml" <<'EOF'
+schema = 2
+organisation = "harbor-example"
+
+[people.alice]
+teams = ["shipping"]
+EOF
+  printf '# Courier SLA\nm1 Promo rate of 4 EUR/kg ends 2026-04-01.\n' \
+    > "$root/vaults/team/shipping/sources/sla.md"
+  cat > "$root/vaults/team/shipping/assumptions.md" <<'EOF'
+# Shipping Assumptions
+
+## Observations
+- [assumption] @effective[2026-01-01,2026-04-01) Promo rate of 4 EUR/kg holds #stated (by:alice 2026-01-01) src:[[Courier SLA]] @m1 (2026-01-01)
+EOF
+  line_id=$(python3 -c 'import hashlib; s="[assumption] @effective[2026-01-01,2026-04-01) Promo rate of 4 EUR/kg holds #stated (by:alice 2026-01-01) src:[[Courier SLA]] @m1 (2026-01-01)"; print(hashlib.sha256(s.encode()).hexdigest()[:12])')
+  cat > "$root/vaults/team/shipping/decisions.md" <<EOF
+# Shipping Decisions
+
+## Observations
+- [decision] Route priority parcels via ExpressCo [[Shipping Assumptions#^${line_id}]] #stated (by:alice 2026-01-02) (unsourced - owner fiat, ops) (2026-01-02)
+EOF
+  binary=rattle/rust/target/debug/exograph
+  "$binary" sync --root "$root" --no-fetch
+  python3 examples/expiry-review/expiry_review.py \
+    --binary "$binary" --root "$root" --as person:alice \
+    --vault team/shipping --as-of 2026-03-25 --window-days 14
+  python3 examples/expiry-review/expiry_review.py \
+    --binary "$binary" --root "$root" --as person:alice \
+    --vault team/shipping --as-of 2026-04-01 --window-days 14 --json
+)
+```
+
+On `2026-03-25` the assumption appears under `APPROACHING REVIEW` supporting one
+unique decision at 1 hop. On `2026-04-01` (the exclusive effective end date) it
+moves to `ALREADY EXPIRED`, while the note itself remains untouched until a
+person records a correction or extension.
+
+## Use it from the existing memory workflow
+
+Use this report alongside the [memory workflow](../memory-workflow/WORKFLOW.md)
+and the [decision record convention](../decision-record/CONVENTION.md):
+
+1. **Record bounded validity or an explicit review deadline when writing an assumption.**
+   - Use Exograph's standard `effective_from` and `effective_to` arguments on
+     `note_append` (written as `@effective[from,to)` per
+     [Contract §4.2](../../docs/CONTRACT.md#42-lines)).
+   - Or add an explicit review deadline marker in the observation text:
+     `review-by: YYYY-MM-DD`, `review_by: YYYY-MM-DD`, or `review by YYYY-MM-DD`
+     (for example: `Temporary vendor estimate; review-by: 2026-04-15`).
+   - Tie downstream rules, reasons, and decisions to the assumption using exact
+     line pointers `[[Note Title#^<line_id>]]`.
+2. **Run a scoped review on a synced root.**
+   - Always pass the same `--root`, `--as`, and any `--for` flags as your normal
+     session so Exograph enforces the caller's vault access.
+   - Narrow large roots with `--vault` (repeatable, accepts exact vault IDs or
+     globs such as `team/*`) and `--path` (a note path or glob such as
+     `shipping/**`).
+   - Pass `--as-of YYYY-MM-DD` for deterministic dates and `--window-days N`
+     (default `30`) for the approaching-review lookahead horizon.
+3. **Act on the report through ordinary Exograph writes.**
+   - Open the listed observation references and cited sources with `read` before
+     changing any decision.
+   - To **extend** a temporary assumption, append a `[supersedes]` line pointing
+     to `[[Note Title#^<old_line_id>]]` with the new `@effective[from,to)` range
+     (starting on or before the old end date so there is no uncovered gap) or
+     new `review-by: YYYY-MM-DD`. Downstream decisions that pointed to the
+     original line remain linked to the extension through the `supersedes` edge.
+   - To **retire or replace** an assumption permanently, append a `[supersedes]`
+     line with an open-ended `@effective:YYYY-MM-DD` (or closing date) and no
+     review deadline.
+   - To **update an impacted decision**, append a `[supersedes]` line on the
+     decision note using the normal confirmation flow.
+
+## Status buckets, boundaries, and ordering
+
+The report separates findings into three distinct sections and also groups them
+by unique downstream decisions (`by_decision`):
+
+| Section | Meaning | Same-day boundary (`as_of == date`) |
+| --- | --- | --- |
+| `already_expired` | Explicit `@effective` end date has arrived/passed, or explicit `review-by` deadline has passed | `@effective[from,to)` is **exclusive** (`as_of >= to` is expired). `review-by` is **inclusive** (`as_of > date` is overdue). |
+| `approaching_review` | Effective end date (`as_of < to <= as_of + window_days`) or review deadline (`as_of <= date <= as_of + window_days`) falls in the lookahead window | `review-by` on `as_of` is `approaching_review` with `due_today: true` (`days_remaining: 0`). |
+| `unknown_validity` | Scoped `[assumption]` / `[estimate]` lines with no effective end date or review deadline (including undated lines), malformed/inverted `@effective` tokens, invalid/imprecise/conflicting `review-by` markers, or ambiguous/undated superseders | Never promoted to `already_expired` from age alone. |
+
+- **Never inferred from age:** an old `[fact]` or `[rule]` with no end date and
+  no review deadline is never flagged as expired; an old `[assumption]` or
+  `[estimate]` with no end date or review deadline stays in `unknown_validity`.
+- **Prioritization within each section:** unique active downstream decisions
+  supported (descending), earliest trigger date (ascending), shortest hop count
+  (ascending), and canonical reference (`vault:note#^line_id`).
+- **Grouping by unique downstream decisions (`by_decision`):** each unique
+  active `[decision]` appears once even when multiple paths reach it, linking
+  the shortest relevant evidence path (breadth-first search with deterministic
+  tie-breaking) and counting omitted alternate paths. Retired decisions
+  (`superseded_by` with `valid.to <= as_of`) are excluded.
+- **Supported downstream edges:** incoming line-level `mentions` and `endorses`
+  edges; outgoing `supersedes` edges from an active extension back to the
+  replaced line(s); outgoing `mentions` from a reached `[reason]` line to the
+  `[decision]` it explains; and incoming note-level `mentions`/`src` edges only
+  when the target note has a single active observation. `contradicts` edges and
+  sibling observations sharing a `sources/` document are never treated as
+  downstream support.
+
+## Access boundaries and missing data vs. negative results
+
+- **Access preservation:** the script never opens vault files directly. It
+  verifies `status.server.chain` and `status.server.vaults` at start and end of
+  each run. Requesting a `--vault` outside the caller's readable vaults returns
+  `status: "unavailable"` (`complete: false`, exit `1`) without revealing
+  whether that vault exists.
+- **Negative result vs. missing data:**
+  - Exit code `0` (`status: "complete"`, `complete: true`): `status` was healthy
+    with zero skipped files, all searches and reads finished without cuts or
+    truncation, and traversal stayed within all budgets. Empty buckets mean no
+    matching items exist in the searched readable scope.
+  - Exit code `1` (`status: "incomplete"` or `"unavailable"`, `complete: false`):
+    the report lists every gap in `coverage.gaps` (for example
+    `candidate_limit_reached`, `max_depth_reached`, `max_visits_reached`,
+    `vault_skipped_files`, `search_response_cut`, `scope_not_readable`, or
+    `server_unavailable`). Never treat an incomplete or unavailable run as proof
+    that nothing is expiring.
+
+## Limitations
+
+- **Explicit syntax only:** free-form prose deadlines without `@effective[from,to)`
+  or `review-by` / `review_by` / `review by <date>` are not parsed. Ordinary
+  prose such as `"review by Alice"` and dates inside `src:[[...]]` titles are
+  ignored.
+- **Derived notes only:** `sources/` files are immutable text in Exograph and
+  are not parsed for observations or validity intervals.
+- **Line pointers for multi-observation notes:** whole-note `[[Note]]` links to
+  notes containing more than one active observation are never guessed; they are
+  listed under `coverage.unattributed_note_links` so authors can replace them
+  with `[[Note#^line_id]]` pointers.
+- **Bounded traversal:** defaults cap discovery at 200 candidates and 20 search
+  pages per query, reads at 4 pages of 2,000 lines, links at 4 pages of 100
+  edges per node, and downstream BFS at depth 5, 64 visits per assumption, and
+  500 total visits (all adjustable via CLI flags). Narrow large vaults with
+  `--vault` and `--path`.
+- **No atomic snapshot across calls:** MCP tools do not share a transaction.
+  The client checks note checksums and re-checks readable vaults at the end of
+  the run, flagging `note_changed_during_scan` or failing closed on access
+  changes. Run `exograph sync --no-fetch` after local edits.
+- **Local identity trust:** local `--as` / `--for` flags trust the OS user
+  running the binary. Keep report output within the same audience as the vaults
+  it read.
+
+## Verify offline
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+EXOGRAPH=rattle/rust/target/debug/exograph python3 -m unittest discover -s examples/expiry-review -v
+```
+
+The test suite uses synthetic fixtures in isolated temporary homes and checks
+fixed dates, same-day boundaries, extensions (contiguous and gapped), one
+widely reused assumption and shared `sources/` file, a high-volume unrelated
+project, ordering, traversal limits, access boundaries, negative results vs.
+missing data, MCP response shapes, no automatic invalidation, and identical
+output after deleting and rebuilding the index.
