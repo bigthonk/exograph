@@ -16,6 +16,8 @@ import tempfile
 import threading
 import time
 
+from investigate import shared
+
 MAX_REPLY = 64 * 1024
 MAX_TEXT = 2000
 MAX_INFERENCES = 10
@@ -30,8 +32,10 @@ Reply with one JSON object and nothing else:
 Each inference cites one or more ids from `evidence`. Name no other id or link anywhere.
 Lines that share an origin in `shared_origins` are not separate support. confidence is low, medium or high.
 uncertainty says what is unknown or could be wrong, and is never empty. inferences may be empty."""
-IDENT = re.compile(r"\bE\d+\b", re.IGNORECASE)
-REFERENCE = re.compile(r"\[\[.*?\]\]|(?:code|https?)://[^\s\[\]]*[^\s\[\].,;:!?)]|#\^\w+|\b[0-9a-f]{12,64}\b")
+# The usual ways to write a reference in text. `_E9_` is one too, so an underscore ends a word here.
+IDENT = re.compile(r"(?<![^\W_])E\d+(?![^\W_])", re.IGNORECASE)
+REFERENCE = re.compile(r"\[\[.*?\]\]|[a-z][a-z0-9+.-]*://[^\s\[\]]*[^\s\[\].,;:!?)*_]|#\^\w+|[^\s\[\]()]+\.md(?![^\W_])"
+                       r"|(?<![^\W_])[0-9a-f]{12,64}(?![^\W_])", re.IGNORECASE)
 
 
 class PolicyError(Exception):
@@ -100,9 +104,12 @@ def request(answer, policy):
                 "evidence": [{"id": x["id"], "role": x["role"], "quote": x["quote"], "from": x["from"], "to": x["to"],
                               **{name: [i for i in x[name] if i in ids] for name in ("replaces", "replaced_by", "contradicts")}}
                              for x in items],
-                "shared_origins": [{"lines": [x["line"] for x in o["lines"] if x["line"] in ids],
-                                    "cited_by": [i for i in o["cited_by"] if i in ids]}
-                                   for o in answer["origins"] if o["shared"] and any(x["line"] in ids for x in o["lines"])]}
+                "shared_origins": []}
+        for origin in answer["origins"]:   # worked out again from these lines alone
+            lines = [x for x in origin["lines"] if x["line"] in ids]
+            if lines and shared(lines):
+                body["shared_origins"].append({"lines": [x["line"] for x in lines],
+                                               "cited_by": [i for i in origin["cited_by"] if i in ids]})
         return json.dumps(body, ensure_ascii=False).encode()
 
     chosen = [x for x in allowed if x["needed"]]

@@ -10,10 +10,12 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import setup_path  # noqa: F401
 import assist
 import compare
+import investigate
 import studio
 from fixture_root import id_of
 from studio import DAY, SEALED, ref, said
@@ -242,6 +244,47 @@ class Rules(Studio):
                 self.assertNotIn("person/alice", plain(hidden))
 
 
+    def test_same_words_are_no_dispute(self):
+        long = "The %s doors face the yard at the %s entrance"
+        many = " ".join("w%d" % n for n in range(45))
+        lines = [said("fact", long % (many, side), "ada", "2026-01-01", "[[Desk book]]") for side in ("north", "south")]
+        more = said("fact", long % (many, "north") + " and the south", "ada", "2026-01-01", "[[Desk book]]")
+        huge = said("fact", " ".join("v%d" % n for n in range(80)), "ada", "2026-01-01", "[[Desk book]]")
+        cites = [said("decision", text, "cy", "2026-02-01", "[[Doors#^%s]]" % id_of(line)) for text, line in (("Vans stop there", lines[0]), ("Carts wait", huge))]
+        with studio.studio(BINARY, {**studio.NOTES, "org/doors.md": ("Doors", "\n".join((*lines, more, huge))), "org/vans.md": ("Vans", "\n".join(cites))}) as root:
+            a = self.ask("Where do vans stop?", root=root)
+            self.assertEqual((a["status"], [b["standing"] for b in a["basis"]]), ("current", ["holds"]))
+            a = self.ask("Where do carts wait?", root=root)   # it has more words than one search takes
+            self.assertEqual((a["status"], a["gaps"][0]["why"]), ("review", investigate.NO_STANDING))
+
+    def test_undated_objection_is_shown(self):
+        doubt = "- [contradiction] Measured at 5 kg %s #stated src:[[March meeting]]" % ref("Shelf", SMALL)
+        with studio.studio(BINARY, {**studio.NOTES, "org/shelf.md": ("Shelf", SMALL + "\n" + doubt), "org/boxes.md": ("Boxes", MIDDLE)}) as root:
+            a = self.ask("Are boxes fine?", root=root)
+            self.assertEqual((a["status"], a["basis"][0]["standing"]), ("review", "unsettled"))
+            shown, = [e for e in a["evidence"] if e["quote"] == doubt]
+            self.assertTrue(shown["needed"])
+            self.assertEqual(a["contrary"], [{"line": shown["id"], "against": "E2"}])
+
+    def test_a_failed_trace_is_no_answer(self):
+        args, launch = {"question": "Which pallets may go up?"}, (BINARY, self.root, list(ALICE))
+        real = investigate.Reading.call
+        for tool in ("read", "links"):
+            seen = []
+
+            def call(client, name, args):
+                if name == tool and args.get("max_lines" if tool == "read" else "kind") in (2000, ["relation", "anchor"]):
+                    seen.append(name)
+                    return False, {"error": {"code": "not_indexed", "message": "/secret/path"}}
+                return real(client, name, args)
+            with patch.object(investigate.Reading, "call", call), patch.object(investigate.time, "sleep"):
+                a = investigate.investigate(launch, args, DAY, threading.Event())
+            self.assertEqual((a["status"], a["reason"], len(seen)), ("not_checked", "failed", investigate.TRIES))
+            self.assertNotIn("secret", plain(a))
+        with patch.object(investigate, "MAX_RECORDS", 1):
+            self.assertEqual(investigate.investigate(launch, args, DAY, threading.Event())["status"], "review")
+
+
 class Model(Studio):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
@@ -297,6 +340,32 @@ class Model(Studio):
             self.assertEqual((got["status"], got["reason"], got["request_sent"], got["sent"]), ("refused", reason, False, []))
         self.assertEqual(self.requests(), [])
 
+    def test_the_request_does_not_depend_on_what_is_withheld(self):
+        pin = "code://example.test/team/desk/%s@" + "a" * 40
+        anchor = {"note": "x", "drift": "changed"}
+        answers = []
+        for private, shared in (("one", True), ("two two", False)):   # an answer as made of an org and a private line
+            answer = investigate.empty("Where?", DAY, "current", None)
+            answer["evidence"] = [
+                {"id": "E%d" % n, "vault": vault, "role": role, "needed": n == 1, "quote": quote, "from": DAY, "to": None,
+                 "replaces": [], "replaced_by": [], "contradicts": [], "anchors": [anchor]}
+                for n, vault, role, quote in ((1, "org", "current", "org line"), (2, "person/alice", "previous", private))]
+            ends = [{"line": "E1", "path": ["E1"], "citations": 1, "converges": False}, {"line": "E2", "path": ["E2"], "citations": 1, "converges": False}]
+            answer["origins"] = [{"id": "O1", "at": pin % "plan", "lines": ends if shared else ends[:1], "cited_by": ["E1", "E2"][:1 + shared], "shared": shared}]
+            answer["gaps"] = [{"line": "E2", "at": "E2", "why": "x"}] if shared else []
+            answers.append(answer)
+        self.allow()
+        sent = [assist.request(a, assist.load(self.policy))[0] for a in answers]
+        self.assertEqual(sent[0], sent[1])
+        self.assertEqual(json.loads(sent[0])["shared_origins"], [])
+        texts = ["Clay orders go to " + SEALED, "Clay orders go nowhere"]   # and the same over the real server
+        for text in texts:
+            notes = {**studio.NOTES, "person/alice/clay.md": ("Old", said("rule", text, "alice", "2025-01-01", effective="@effective[2025-01-01,2025-06-01) "))}
+            with studio.studio(BINARY, notes) as root:
+                self.ask("Where do clay orders go?", *self.allow(), root=root, use_model=True)
+        first, second = self.requests()
+        self.assertEqual(first, second)
+
     def test_budget(self):
         question = "Where is the kiln key?"
         full = self.ask(question, *self.allow(), use_model=True)["assistance"]["request_bytes"]
@@ -325,7 +394,9 @@ class Model(Studio):
         given = "What does E990 say? See E98 [[Desk book]] and https://example.test/a."
         for text, fine in (("E1 says so", True), ("E99 says so", False), ("E98 says so", False), ("e990 says so", False),
                            ("the [[Desk book]] says so", True), ("the [[Desk]] says so", False), ("at https://example.test/a, yes", True),
-                           ("at https://example.test/", False), ("line #^83ee61277fb9", False), ("83ee61277fb9", False)):
+                           ("at https://example.test/", False), ("line #^83ee61277fb9", False), ("83ee61277fb9", False),
+                           ("see _E99_", False), ("see **E1**", True), ("HTTPS://example.test/b", False), ("83EE61277FB9", False),
+                           ("in org:secret.md", False), ("ftp://example.test/b", False)):
             raw = json.dumps({"inferences": [{"text": text, "cites": ["E1"], "confidence": "low"}], "uncertainty": "Some."}).encode()
             self.assertEqual(assist.judge(raw, {"E1"}, given)[1], None if fine else "invented_citation", text)
 

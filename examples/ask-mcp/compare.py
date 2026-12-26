@@ -34,10 +34,10 @@ def ask(binary, root, questions, day=studio.DAY):
 
 
 def search(client, question):
-    """The observation lines that one search for the same words gives, best first, and its size."""
+    """The observation lines that one search for the same words gives, by text, and its size."""
     ok, body = client.call("search", {"scope": ["notes"], "query": " ".join(subject(question)[0]), "verbosity": "detailed"})
     assert ok
-    return [(h["text"][0], bool(h.get("superseded_by"))) for h in body["hits"] if "line" in h and "matched" not in h], len(json.dumps(body).encode())
+    return sorted((h["text"][0], bool(h.get("superseded_by"))) for h in body["hits"] if "line" in h and "matched" not in h), len(json.dumps(body).encode())
 
 
 def main():
@@ -48,7 +48,7 @@ def main():
     with studio.studio(binary) as root:
         answers = ask(binary, root, [case[0] for case in studio.CASES.values()])
         with Session(binary, root, ["--as", "person:alice"]) as client:
-            for (case, (question, found_by_search, status, lines, sentence)), (answer, size) in zip(studio.CASES.items(), answers):
+            for (case, (question, found_by_search, status, lines, conclusion)), (answer, size) in zip(studio.CASES.items(), answers):
                 hits, found = search(client, question)
                 print("%s: %s" % (case, question))
                 print("  search, %d bytes, %d full match%s" % (found, len(hits), "" if len(hits) == 1 else "es"))
@@ -60,9 +60,9 @@ def main():
                     print("    %s %s: %s%s" % (item["id"], item["role"], item["quote"].split(" #stated")[0], extra))
                 for sentence in answer["follows"]:
                     print("    > " + sentence)
-                failed |= ({text for text, _ in hits} != found_by_search or answer["status"] != status
-                           or {(e["quote"], e["role"]) for e in answer["evidence"]} != lines
-                           or (sentence is not None and sentence not in answer["follows"]))
+                failed |= (hits != sorted(found_by_search) or answer["status"] != status
+                           or sorted((e["quote"], e["role"]) for e in answer["evidence"]) != sorted(lines)
+                           or conclusion not in answer["follows"] + [None])
     print("FAILED" if failed else "PASS")
     return failed
 

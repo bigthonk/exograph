@@ -57,7 +57,7 @@ The pallet decision holds, but it cites a lifting limit of 80 kg, and that was c
 | `status` | Rule |
 | --- | --- |
 | `current` | One stated or endorsed line holds, and nothing it was found to rest on is in doubt. |
-| `review` | One line holds, but something it rests on was replaced, ended or disputed, is an inference that nobody endorsed, or is not settled for another reason, or pinned code changed. The line itself was not revoked. |
+| `review` | One line holds, but something it rests on was replaced, ended or disputed, is an inference that nobody endorsed, or is not settled for another reason, or pinned code changed, or some of it could not be read. The line itself was not revoked. |
 | `disputed` | More than one line holds. None is chosen. |
 | `ended` | The record says that what held has ended. |
 | `unsettled` | There are lines, but they settle nothing. `reason` says why. |
@@ -67,7 +67,7 @@ The pallet decision holds, but it cites a lifting limit of 80 kg, and that was c
 - `follows` says in sentences what the rules conclude, and `cites` which lines carry it.
 - `evidence` has each line with a short id, its role, exact quote, place, checksum, author,
   dates and links. `basis` is a line that another rests on, `basis_correction` what
-  replaced or disputes that.
+  replaced, disputes or may change that. `needed` marks what may hold and all that bears on it.
 - `basis` gives the path from a line to each thing it rests on, and how that stands.
 - `origins` lists the source files and code that the citations lead to. `shared` marks one
   reached in more than one way, and `cited_by` lists the lines that cite it themselves. Several reports of one notice are one origin.
@@ -110,18 +110,20 @@ and `withheld` list the ids.
 - If a line that may hold, or that such a line rests on, is outside the policy or the
   budget, nothing is sent. Half a dispute would mislead. Older and future lines can be left
   out, and then the request says that it is not complete.
-- If the policy withholds any line, the status is not sent either, since it rests on all.
+- If the policy withholds any line, the status is not sent either, since it rests on all. The
+  program can tell that lines are missing, and from the numbering how many, but not what they say.
 - `max_bytes` covers the whole request. There is one request per call and no second try.
 - The program gets an empty working directory and only the environment variables named in
   `env`. At the time limit, or if the question is cancelled, it is ended with the programs
   it started in its process group.
 
 **What comes back.** Each inference must cite at least one line that was sent, and the reply
-must say what is uncertain. A reply that cites an id it was not sent, writes such an id, a link or a
-hash in its text, has any other field or states no uncertainty is refused whole, and none of its text is shown.
+must say what is uncertain. A reply that cites an id it was not sent, writes such an id, a link, a
+note's file name or a hash in its text, has any other field or states no uncertainty is refused whole, and none of its text is shown.
 The rest of the answer never changes. Inferences are labelled and authorize nothing. This
 server has no way to write to memory.
 
+The check of the text knows the usual ways to write a reference, not every one. Go by `cites`.
 A valid citation does not show that the inference is right. The program itself runs with
 your rights, and it can send what it was given wherever you let it.
 
@@ -132,12 +134,14 @@ your rights, and it can send what it was given wherever you let it.
 - Two matching lines that could both be true are `disputed`. Narrow the words or the project.
 - A cited note with several recorded lines is a gap, since the record does not say which was
   meant. So is a citation that leads nowhere, to a vault this reader cannot read, or in a circle.
-- At most 12 lines are traced, 60 records read and 12 checked for corrections. More is a gap.
+- At most 12 lines are traced, 60 records read and 12 checked for corrections. More is a gap,
+  and a line whose trace ends that way is `review`.
 - What this reader may not read is left out without a word, so `nothing_found` cannot say
   whether somebody else has a record. The count of skipped notes covers all vaults this
   reader may read.
 - Each question starts a fresh `exograph serve` and works on one question at a time, eight
   waiting at most. The [limits of current-answer](../current-answer/README.md#limits) apply.
+- An answer never holds a diagnostic. What Exograph itself prints goes to the server's stderr.
 - Local stdio trusts whoever starts it. Never share a process between people.
 
 ## Verify
