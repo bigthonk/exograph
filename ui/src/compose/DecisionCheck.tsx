@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { SearchResult } from '../api/generated';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
-import { AuthorChip, ProvenanceChip, currentDay, parseLine } from '../provenance';
+import { AuthorChip, ProvenanceChip, anchorSpans, currentDay, parseLine } from '../provenance';
 import { hitReplaced, hitReplacements } from '../search/filters';
 import { MAX_TEXT, textLength, type Draft } from './draft';
 
@@ -11,11 +11,19 @@ const LIMIT = 20;
 const SHOW = 3;
 const TIMEOUT_MS = 4000;
 
-// Search the decision's words, independent of its title or amount. Compare bodies
-// locally too: a search hit can owe its rank to its stamp or source.
+// Evidence can differ even for the same decision. Keep the original for
+// display, and fall back to it for a draft consisting only of anchors.
+function wording(text: string) {
+  let body = text;
+  for (const [start, end] of anchorSpans(text).reverse()) {
+    body = body.slice(0, start) + ' ' + body.slice(end);
+  }
+  return body.replace(/\s+/g, ' ').trim();
+}
+
 function terms(text: string) {
   const tokens = text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
-  return new Set(tokens.filter((token) => /\p{L}/u.test(token)));
+  return new Set(tokens.filter((token) => /^\p{L}/u.test(token)));
 }
 
 function overlaps(words: Set<string>, body: string) {
@@ -25,7 +33,8 @@ function overlaps(words: Set<string>, body: string) {
 }
 
 function compare(answer: SearchResult, text: string, vaults: string[]) {
-  const words = terms(text);
+  const draft = wording(text);
+  const words = terms(draft);
   let incomplete = Boolean(
     !answer.hits ||
     answer.more ||
@@ -65,8 +74,9 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
       incomplete = true;
       return [];
     }
-    const exact = body === text;
-    if (!exact && !overlaps(words, body)) return [];
+    const candidate = wording(body);
+    const exact = draft ? candidate === draft : body === text;
+    if (!exact && !overlaps(words, candidate)) return [];
     const { superseded, later } = hitReplaced(hit, currentDay([line.written]));
     // Corrections are filed as supersedes. Keep the decision as history
     // and cite the replacement without treating its old text as current.
@@ -144,18 +154,22 @@ function Lookup({ text }: { text: string }) {
       controller.abort();
       setResult('The check timed out.');
     }, TIMEOUT_MS);
-    // Words search prefers hits containing every term. A short query
-    // still finds a changed verb alongside an exact repeat.
+    // Words search requires every term when any line holds them all.
+    // A short query can find a changed verb alongside an exact repeat.
+    const draft = wording(request.text);
     const query =
-      [...terms(request.text)]
+      [...terms(draft)]
         .sort((a, b) => b.length - a.length)
         .slice(0, 2)
-        .join(' ') || request.text;
+        .join(' ') ||
+      draft ||
+      request.text;
     void request.api
       .call(
         'search',
         {
           query,
+          ...(!draft ? { mode: 'literal' as const } : {}),
           scope: ['notes'],
           vault: request.read,
           kind: ['decision'],

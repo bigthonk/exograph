@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { ApiError } from '../api/client';
 import type { SearchResult } from '../api/generated';
 import { CaptureHost, requestCapture } from './capture';
 import { Composer } from './Composer';
@@ -132,6 +133,47 @@ it('keeps letters and digits together for an exact repeat', async () => {
   expect(api.calls.find((c) => c.tool === 'search')?.args).toMatchObject({ query: 'ship v2' });
 });
 
+it('compares decisions independently of code evidence and preserves cited anchors', async () => {
+  const { rival, api } = await open();
+  const anchor = 'code://example.test/acme/payments/src/refund.rs@' + 'a'.repeat(40);
+  const earlier = words + ' ' + anchor.replace('a'.repeat(40), 'b'.repeat(40));
+  rival('org', 'notes/code.md', raw(earlier));
+  rival('org', 'notes/code.md', raw('Enable logging ' + anchor));
+  change('What should be remembered?', words + ' ' + anchor);
+  fireEvent.click(check());
+  const list = await screen.findByRole('list', { name: 'Related decisions' });
+  expect(api.calls.find((c) => c.tool === 'search')?.args).toMatchObject({ query: 'refund limit' });
+  expect(within(list).getAllByText('Same wording')).toHaveLength(2);
+  expect(within(list).getByText(words)).toBeVisible();
+  expect(within(list).getByText(earlier)).toBeVisible();
+  expect(list).toHaveTextContent(other);
+  expect(list).not.toHaveTextContent('Enable logging');
+});
+
+it('checks an anchor alone by its full text without using the path as shared words', async () => {
+  const { rival, api } = await open();
+  const anchor = 'code://example.test/acme/payments/src/refund.rs@' + 'a'.repeat(40);
+  rival('org', 'notes/code.md', raw(anchor));
+  rival('org', 'notes/code.md', raw('Enable logging ' + anchor));
+  change('What should be remembered?', anchor);
+  fireEvent.click(check());
+  const list = await screen.findByRole('list', { name: 'Related decisions' });
+  expect(api.calls.find((c) => c.tool === 'search')?.args).toMatchObject({ query: anchor });
+  expect(list).toHaveTextContent('Same wording');
+  expect(list).not.toHaveTextContent('Enable logging');
+});
+
+it('finds changed amounts with attached units beside an exact match', async () => {
+  const { rival } = await open();
+  rival('org', 'notes/logs.md', raw('Keep logs 90days'));
+  rival('org', 'notes/logs.md', raw('Keep logs 30days'));
+  change('What should be remembered?', 'Keep logs 90days');
+  fireEvent.click(check());
+  const list = await screen.findByRole('list', { name: 'Related decisions' });
+  expect(list).toHaveTextContent('Keep logs 90days');
+  expect(list).toHaveTextContent('Keep logs 30days');
+});
+
 it('reports truncation when four matches fit in one page', async () => {
   const { rival } = await open();
   rival('org', 'notes/first.md', raw(words));
@@ -184,11 +226,12 @@ it('keeps the check across an equivalent session refresh and a refused save', as
   const list = await screen.findByRole('list', { name: 'Related decisions' });
   switchSession({ ...ALICE, vaults: { ...ALICE.vaults, read: [...ALICE.vaults.read] } });
   expect(api.calls.filter((c) => c.tool === 'search')).toHaveLength(1);
-  const append = vi.spyOn(transport, 'append').mockRejectedValueOnce(new Error('unavailable'));
+  const append = vi
+    .spyOn(transport, 'append')
+    .mockRejectedValueOnce(new ApiError(422, 'invalid_line', 'Line refused'));
   fireEvent.click(save);
-  await waitFor(() => {
-    expect(append).toHaveBeenCalledTimes(1);
-  });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Line refused');
+  expect(append).toHaveBeenCalledTimes(1);
   expect(list).toBeVisible();
 });
 

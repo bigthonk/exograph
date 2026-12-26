@@ -5,7 +5,8 @@ In **Add a memory**, choose **Decision**, type the decision and select
 `decision` as the category and use the same button above Preview.
 
 The check searches notes you can read, including read-only vaults, across
-topics. **Same wording** means the decision text matches. **Possible overlap**
+topics. **Same wording** means the decision text matches after ignoring
+spacing and code anchors. **Possible overlap**
 means the lines share words. They may agree, disagree or concern different
 things. Compare amounts, dates and context yourself.
 
@@ -18,10 +19,12 @@ checks still apply.
 ## Limits
 
 - One search takes up to four seconds and asks for 20 hits. It uses the
-  two longest distinct words, keeping digits in words like Q3 but ignoring
-  standalone numbers so a changed amount can still match. With no letters
-  it searches the text as entered. Search prefers lines with both words.
-  It can miss paraphrases, different wording and recent changes.
+  two longest distinct words starting with a letter, keeping Q3 but ignoring
+  90days and standalone numbers so a changed amount can still match.
+  Without such words it searches the wording itself. A draft made entirely
+  of code anchors uses their full text. If any line holds both search words,
+  lines with only one are left out. The check can miss paraphrases, different
+  wording and recent changes.
 - Up to three matching `decision` lines are shown. Other than exact repeats,
   they must share at least two thirds of the larger set of distinct words.
   Unreplaced lines come first, then history. Within each group, identical
