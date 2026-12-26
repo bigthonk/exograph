@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 from statistics import mean
 import subprocess
+import sys
 import tempfile
 from time import perf_counter
 
@@ -133,14 +134,19 @@ def report(groups):
         print(kind, method, *recall, sum(wrong), sum(fp), sum(abstain),
               f"{mean(sizes):.0f}", f"{mean(calls):.1f}", f"{mean(ms):.2f}", sep="\t")
 
-    print("Recall gate", "PASS" if passes(groups) else "FAIL")
+    ok = passes(groups)
+    print("Recall gate", "PASS" if ok else "FAIL")
     if ("rename", "#874") in groups:
-        print("Rename gate", "PASS" if rename_passes(groups) else "FAIL")
+        ren_ok = rename_passes(groups)
+        print("Rename gate", "PASS" if ren_ok else "FAIL")
+        ok = ok and ren_ok
+    safe_ok = safety_passes(groups)
     if ("exact", "#911") in groups:
-        print("First-decision safety gate", "PASS" if safety_passes(groups) else "FAIL")
+        print("First-decision safety gate", "PASS" if safe_ok else "FAIL")
     else:
         print("First-decision safety gate (words baseline only)",
-              "PASS" if safety_passes(groups) else "FAIL")
+              "PASS" if safe_ok else "FAIL")
+    return ok and safe_ok
 
 
 def rename_passes(groups):
@@ -220,5 +226,9 @@ if __name__ == "__main__":
     parser.add_argument("--holdout", action="store_true", help="only after freezing the finder")
     parser.add_argument("--with-874", action="store_true", help="compare with finder874 on PYTHONPATH")
     parser.add_argument("--with-911", action="store_true", help="compare with finder911 on PYTHONPATH")
+    parser.add_argument("--enforce-gates", action="store_true",
+                        help="exit non-zero if any reported gate fails")
     args = parser.parse_args()
-    report(compare(args.binary, args.holdout, args.with_874, args.with_911))
+    all_ok = report(compare(args.binary, args.holdout, args.with_874, args.with_911))
+    if args.enforce_gates and not all_ok:
+        sys.exit(1)

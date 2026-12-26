@@ -153,6 +153,8 @@ def _parse_yaml_scalar(raw):
 
 def _split_yaml_mapping(line):
     """Split a top-level YAML key: value line, supporting plain and quoted keys."""
+    if line[0] == "?" and (len(line) == 1 or line[1].isspace()):
+        raise Incomplete("unsupported explicit YAML mapping in frontmatter")
     if line[0] == '"':
         i = 1
         while i < len(line):
@@ -180,23 +182,23 @@ def _split_yaml_mapping(line):
             i += 1
         raise Incomplete("unterminated quoted YAML mapping key")
     if ":" not in line:
-        return None, None
+        raise Incomplete("unsupported YAML frontmatter structure")
     key, value = line.split(":", 1)
-    return key.strip(), value
+    key = key.strip()
+    if not key:
+        raise Incomplete("unsupported empty YAML mapping key")
+    return key, value
 
 
 def parse_frontmatter(text, truncated=False):
     """Parse leading YAML frontmatter. Returns (meta, complete).
 
     Fails closed (raises Incomplete) on unterminated frontmatter in a complete read
-    or unsupported YAML scalar syntax for tracked keys.
+    or unsupported YAML structure/scalar syntax.
     """
     lines = text.splitlines()
-    if not lines or lines[0] != "---":
-        if lines and not lines[0][0].isspace() and lines[0].strip() == "---":
-            pass
-        else:
-            return {}, True
+    if not lines or not lines[0] or lines[0][0].isspace() or lines[0].strip() != "---":
+        return {}, True
     meta = {}
     current_key = None
     in_ignored_block = False
@@ -212,6 +214,8 @@ def parse_frontmatter(text, truncated=False):
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
+            if current_key is None:
+                raise Incomplete("indented top-level YAML frontmatter")
             if current_key in tracked:
                 if current_key in ("status", "type"):
                     raise Incomplete(f"multiline YAML value for frontmatter {current_key}")
@@ -224,9 +228,6 @@ def parse_frontmatter(text, truncated=False):
         if stripped.startswith("#"):
             continue
         key, value = _split_yaml_mapping(line)
-        if key is None:
-            current_key = None
-            continue
         key = key.casefold()
         current_key = key
         val_stripped = value.strip()
@@ -255,7 +256,7 @@ def normalize_superseded_by(hit):
 def is_line_hit(hit):
     """True for any observation or source line hit (as distinct from a title-only hit)."""
     loc = hit["loc"]
-    return "lines" in loc or "line_id" in loc or "line" in hit or "text" in hit
+    return "lines" in loc or "line_id" in loc or "by" in hit or "line" in hit or "text" in hit
 
 
 class Search:
@@ -327,10 +328,14 @@ class Search:
                 if hit["scope"] != "notes":
                     raise Incomplete("unexpected non-note hit")
                 self._check_note_loc(hit["loc"], require_project=True)
-                if is_line_hit(hit) and "lines" not in hit["loc"]:
-                    raise Incomplete("line hit missing line range")
-                if mode == "regex" and "line_id" in hit["loc"] and "line" not in hit:
-                    raise Incomplete("detailed observation hit missing line metadata")
+                if is_line_hit(hit):
+                    if "lines" not in hit["loc"]:
+                        raise Incomplete("line hit missing line range")
+                    obs_like = ("line_id" in hit["loc"] or "by" in hit
+                                or (hit.get("text") and bool(re.match(r"^\s*-\s+\[[^]]+\]", hit["text"][0]))))
+                    if (mode == "regex" and not hit["loc"]["note"].startswith("sources/")
+                            and obs_like and "line" not in hit):
+                        raise Incomplete("detailed observation hit missing line metadata")
                 hits.append(normalize_superseded_by(hit))
             if not body["more"]:
                 return hits
@@ -363,24 +368,24 @@ class Search:
             returned = loc.get("lines")
             chunk_text = body.get("text", "")
             chunk_lines = chunk_text.splitlines()
+            truncated = bool(body.get("truncated"))
             if returned is not None:
                 if (len(returned) != 2 or returned[0] != line_start
                         or not (line_start <= returned[1] <= line_end)):
                     raise Incomplete("read returned inconsistent line span")
                 expected_count = returned[1] - returned[0] + 1
-                if chunk_text and len(chunk_lines) != expected_count:
+                if len(chunk_lines) != expected_count:
                     raise Incomplete("read line count disagreed with span")
                 ret_end = returned[1]
             else:
-                if chunk_text:
+                if chunk_text or truncated:
                     raise Incomplete("read span response missing lines")
                 ret_end = line_start - 1
             chunks.append(chunk_text)
-            combined = "\n".join(c for c in chunks if c)
-            truncated = bool(body.get("truncated"))
+            combined = "\n".join(chunks)
             if truncated:
                 nxt = body.get("next")
-                if not nxt or nxt[0] != ret_end + 1:
+                if not nxt or nxt[0] != ret_end + 1 or not chunk_lines:
                     raise Incomplete("non-contiguous frontmatter pagination")
                 more_possible = True
             else:
@@ -419,6 +424,8 @@ def project(loc):
 
 
 def location(loc):
+    if "lines" not in loc:
+        raise Incomplete("note location missing line range")
     return (loc["vault"], loc["note"], tuple(loc["lines"]),
             loc.get("line_id"), loc["checksum"])
 
@@ -471,25 +478,47 @@ def expired(hit, today):
     return bool(end and end <= today)
 
 
+def _resolve_replacement_loc(loc, by_note_lid):
+    """Resolve a replacement target loc (which may omit `lines`) against scanned hits."""
+    if not isinstance(loc, dict):
+        raise Incomplete("malformed replacement location")
+    if "lines" in loc:
+        return loc
+    lid = loc.get("line_id")
+    if not lid:
+        return loc  # Leave unresolvable; follow() will fail closed as Incomplete.
+    matches = by_note_lid.get((loc["vault"], loc["note"], lid), [])
+    if len(matches) == 1 and matches[0]["checksum"] == loc["checksum"]:
+        return matches[0]
+    return loc
+
+
 def started_hits(hits, today, scheduled=None):
     """Remove only visibly future links, before separating aliases and claims."""
     normalized = [normalize_superseded_by(hit) for hit in hits]
+    by_note_lid = defaultdict(list)
     for hit in normalized:
         if is_line_hit(hit) and "lines" not in hit["loc"]:
             raise Incomplete("line hit missing line range")
+        loc = hit["loc"]
+        if "lines" in loc and loc.get("line_id"):
+            by_note_lid[(loc["vault"], loc["note"], loc["line_id"])].append(loc)
     future = {location(hit["loc"]): start(hit) for hit in normalized
               if "lines" in hit["loc"] and start(hit) > today}
     for hit in normalized:
         if "lines" not in hit["loc"] or start(hit) > today:
             continue
         links = hit.get("superseded_by", [])
-        # Leave oversized forks unresolved without examining their targets.
-        if future and 0 < len(links) <= MAX_SUCCESSORS:
+        if links and len(links) <= MAX_SUCCESSORS:
+            resolved = [_resolve_replacement_loc(loc, by_note_lid) for loc in links]
             upcoming = [{"loc": loc, "effective_from": future[location(loc)]}
-                        for loc in links if location(loc) in future]
+                        for loc in resolved if "lines" in loc and location(loc) in future]
             if upcoming and scheduled is not None:
                 scheduled[location(hit["loc"])] = upcoming
-            hit = dict(hit, superseded_by=[loc for loc in links if location(loc) not in future])
+            remaining = [loc for loc in resolved
+                         if not ("lines" in loc and location(loc) in future)]
+            if remaining != links:
+                hit = dict(hit, superseded_by=remaining)
         yield hit
 
 
@@ -499,7 +528,10 @@ def follow(hit, lines):
     while replacements := hit.get("superseded_by"):
         if len(replacements) != 1:
             raise Incomplete("replacement fork")
-        successor = lines.get(location(replacements[0]))
+        target_loc = replacements[0]
+        if "lines" not in target_loc:
+            raise Incomplete("unresolvable replacement target missing line range")
+        successor = lines.get(location(target_loc))
         if (not successor or project(successor["loc"]) != project(hit["loc"])
                 or not start(successor)):
             raise Incomplete("missing, undated, or out-of-project replacement")
@@ -510,68 +542,38 @@ def follow(hit, lines):
     return hit, chain
 
 
-def specific_path_tokens(raw_hits, explicit_project=None):
-    """Tokens from visible non-source note paths that uniquely identify a project or note.
-
-    A directory segment is treated as a shared grouping directory (not project-specific)
-    when it directly or indirectly groups multiple distinct child directories or multiple
-    distinct non-generic note stems, independent of unrelated sibling subtrees.
-    """
-    notes = {(hit["loc"]["vault"], hit["loc"]["note"])
-             for hit in raw_hits if not hit["loc"]["note"].startswith("sources/")}
-    explicit_tokens = (
-        {tok for tok in tokens(explicit_project)
-         if len(tok) >= 2 and not tok.isdigit() and tok not in GENERIC_PATH_TOKENS}
-        if explicit_project else set()
-    )
-    dir_owners = defaultdict(set)
-    prefix_children = defaultdict(set)
-    prefix_distinct_stems = defaultdict(set)
-    stem_owners = defaultdict(set)
-    note_dir_entries = {}
-    note_stem_tokens = {}
-
-    for vault, note in notes:
-        path = PurePosixPath(note)
-        parts = [p for p in path.parent.parts if p not in ("", ".")]
-        s_toks = {tok for tok in tokens(path.stem)
-                  if len(tok) >= 2 and not tok.isdigit() and tok not in GENERIC_PATH_TOKENS}
-        for tok in s_toks:
-            stem_owners[tok].add((vault, note))
-        entries = []
-        for idx, part in enumerate(parts):
-            prefix = (vault, tuple(parts[:idx + 1]))
-            if idx + 1 < len(parts):
-                child = parts[idx + 1]
-                child_toks = {t for t in tokens(child)
-                              if len(t) >= 2 and not t.isdigit() and t not in GENERIC_PATH_TOKENS}
-                if child_toks:
-                    prefix_children[prefix].add(child)
-            elif s_toks:
-                prefix_distinct_stems[prefix].add(frozenset(s_toks))
-            for tok in tokens(part):
+def raw_note_project_tokens(note, meta=None):
+    """Non-generic project/topic tokens visible in a non-source note's path and frontmatter."""
+    if note.startswith("sources/"):
+        return set()
+    path = PurePosixPath(note)
+    parts = [p for p in path.parent.parts if p not in ("", ".")] + [path.stem]
+    toks = {
+        tok for part in parts for tok in tokens(part)
+        if len(tok) >= 2 and not tok.isdigit() and tok not in GENERIC_PATH_TOKENS
+    }
+    if meta:
+        for field in ("title", "project"):
+            for tok in tokens(meta.get(field, "")):
                 if len(tok) >= 2 and not tok.isdigit() and tok not in GENERIC_PATH_TOKENS:
-                    entries.append((tok, prefix))
-                    dir_owners[tok].add(prefix)
-        note_dir_entries[(vault, note)] = entries
-        note_stem_tokens[(vault, note)] = s_toks
+                    toks.add(tok)
+    return toks
 
-    out = {}
-    for key in notes:
-        specific_dirs = set()
-        for tok, prefix in note_dir_entries[key]:
-            if len(dir_owners[tok]) != 1:
-                continue
-            is_grouping = (len(prefix_children[prefix]) > 1
-                           or len(prefix_distinct_stems[prefix]) > 1)
-            if tok in explicit_tokens or not is_grouping:
-                specific_dirs.add(tok)
-        specific_stems = {
-            tok for tok in note_stem_tokens[key]
-            if len(stem_owners[tok]) == 1
-        }
-        out[key] = specific_dirs | specific_stems
-    return out
+
+def differential_project_tokens(candidate_note_keys, note_meta):
+    """Tokens that distinguish each competing candidate note from its competitors.
+
+    Any token shared by all competing candidate notes (for example, a common parent
+    directory) is excluded so it neither breaks ties nor depends on unrelated notes
+    elsewhere in the vault.
+    """
+    per_note = {
+        nk: raw_note_project_tokens(nk[1], note_meta.get(nk))
+        for nk in candidate_note_keys
+    }
+    non_source = [toks for nk, toks in per_note.items() if not nk[1].startswith("sources/")]
+    shared = set.intersection(*non_source) if len(non_source) > 1 else set()
+    return {nk: toks - shared for nk, toks in per_note.items()}
 
 
 def is_non_current_path(note):
@@ -686,7 +688,7 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
     note_key = (loc["vault"], loc["note"])
     line = hit.get("line")
     is_source_layer = loc["note"].startswith("sources/")
-    missing_obs_meta = not is_source_layer and "line_id" in loc and line is None
+    missing_obs_meta = not is_source_layer and ("line_id" in loc or "by" in hit) and line is None
     is_context = int(entry["rank"] == 7)
 
     # 1. Visible project fit.
@@ -918,7 +920,7 @@ def _resolve_end_keys(end, allowed_set, by_note_line_id, by_note_lines):
 
 
 def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_locs,
-                      note_tokens, endorsements, contradictions, ambiguous_targets,
+                      endorsements, contradictions, ambiguous_targets,
                       broken_contradiction_sources, broken_contradiction_targets, today):
     """Inspect links and frontmatter for candidate notes within call and byte budgets."""
     if not isinstance(search, Search):
@@ -927,11 +929,11 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
             for entry in ranked.values() if entry["hit"]["loc"].get("line_id")
         }
         inc = bool(ambiguous_targets) or bool(broken_contradiction_targets & candidate_vids)
-        return {}, {}, {}, set(), inc
+        return {}, {}, {}, set(), set(), inc
 
     non_context = [entry for entry in ranked.values() if entry["rank"] < 7]
     if not non_context:
-        return {}, {}, {}, set(), False
+        return {}, {}, {}, set(), set(), False
 
     contending_notes = []
     seen_notes = set()
@@ -975,7 +977,9 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
     active_non_source_notes = {
         (hit["loc"]["vault"], hit["loc"]["note"])
         for hit in lines.values()
-        if not hit["loc"]["note"].startswith("sources/") and not expired(hit, today)
+        if not hit["loc"]["note"].startswith("sources/")
+        and not expired(hit, today)
+        and not hit.get("superseded_by")
     }
     active_alias_notes = {
         (hit["loc"]["vault"], hit["loc"]["note"])
@@ -999,7 +1003,9 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
         lambda: {"project_terms": set(), "supporting": [], "superseded_by_note": []}
     )
     write_evidence = defaultdict(int)
+    seen_evidence = set()
     cited_source_notes = set()
+    retired_alias_candidates = set()
 
     def get_meta(nk):
         if nk in meta_cache:
@@ -1016,7 +1022,7 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
         return edges
 
     def is_superseded_by_active_note(nk):
-        """Check 1-hop note-level supersession on a supporting/review note."""
+        """Check 1-hop note-level supersession on a supporting/review/alias note."""
         for edge in get_links(nk):
             if edge["kind"] != "relation":
                 continue
@@ -1044,7 +1050,7 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
         return False
 
     def supporting_note_is_current(nk):
-        """For positive endorsement or relation credit: require non-archived, non-superseded note."""
+        """For positive endorsement, alias, or relation credit: non-archived, non-superseded."""
         if nk[1].startswith("sources/") or is_non_current_path(nk[1]):
             return False
         if is_explicit_non_current_meta(get_meta(nk)):
@@ -1056,6 +1062,15 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
         if nk[1].startswith("sources/"):
             return False
         return not is_explicit_non_current_meta(get_meta(nk))
+
+    # Verify alias source notes used by any candidate; retired alias vocabulary cannot select.
+    for ckey, entry in ranked.items():
+        if entry["reason"].get("kind") == "recorded alias":
+            alias_loc = entry["reason"].get("source")
+            if isinstance(alias_loc, dict) and "note" in alias_loc:
+                alias_nk = (alias_loc["vault"], alias_loc["note"])
+                if not supporting_note_is_current(alias_nk):
+                    retired_alias_candidates.add(ckey)
 
     for vault, note in contending_notes:
         nk = (vault, note)
@@ -1069,20 +1084,25 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
             src = edge["from"]
             dst = edge["to"]
             if kind == "evidence" and isinstance(src, dict) and "note" in src:
+                dst_sig = json.dumps(dst, sort_keys=True)
                 for skey in _resolve_end_keys(src, candidate_locs, by_note_line_id, by_note_lines):
-                    write_evidence[skey] += 1
+                    ev_key = (skey, dst_sig)
+                    if ev_key not in seen_evidence:
+                        seen_evidence.add(ev_key)
+                        write_evidence[skey] += 1
                 continue
             if kind != "relation":
                 continue
             name = edge.get("name", "")
             if (name in ("endorses", "contradicts") and isinstance(src, dict)
-                    and isinstance(dst, dict) and "note" in src and "note" in dst
-                    and ("line_id" in src or "lines" in src)
-                    and ("line_id" in dst or "lines" in dst)):
+                    and isinstance(dst, dict) and "note" in src and "note" in dst):
+                if ("line_id" not in src and "lines" not in src) or (
+                        "line_id" not in dst and "lines" not in dst):
+                    if name == "contradicts" and (dst["vault"], dst["note"]) == nk:
+                        incomplete = True
+                    continue
                 dkeys = _resolve_end_keys(dst, candidate_locs, by_note_line_id, by_note_lines)
                 if not dkeys:
-                    # Only fail closed if the contradiction's destination on this candidate
-                    # note cannot be resolved to any scanned line at all.
                     if (name == "contradicts" and (dst["vault"], dst["note"]) == nk
                             and not _resolve_end_keys(dst, all_scanned_line_keys,
                                                       by_note_line_id, by_note_lines)):
@@ -1097,6 +1117,20 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
                     if name == "contradicts":
                         incomplete = True
                     continue
+                # Verify any superseded contradiction source has a clean replacement chain,
+                # even when its search `pointers` field was empty.
+                if name == "contradicts":
+                    broken_sup = False
+                    for sk in skeys:
+                        if sk in lines and not expired(lines[sk], today) and lines[sk].get("superseded_by"):
+                            try:
+                                follow(lines[sk], lines)
+                            except Incomplete:
+                                broken_sup = True
+                                break
+                    if broken_sup:
+                        incomplete = True
+                        continue
                 active_skeys = [
                     sk for sk in skeys
                     if sk not in future_locs and sk not in inactive_locs
@@ -1113,10 +1147,13 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
                 src_hit = lines[skey]
                 src_loc = src_hit["loc"]
                 if name == "endorses":
+                    edge_kind = edge.get("by", {}).get("kind")
+                    hit_kind = author_kind(src_hit)
+                    if edge_kind is not None and hit_kind is not None and edge_kind != hit_kind:
+                        raise Incomplete("conflicting author metadata on endorsement")
                     if not supporting_note_is_current((src_loc["vault"], src_loc["note"])):
                         continue
-                    is_human = (edge.get("by", {}).get("kind") == "human"
-                                or author_kind(src_hit) == "human")
+                    is_human = (hit_kind == "human") if hit_kind is not None else (edge_kind == "human")
                     for dkey in dkeys:
                         endorsements[dkey][skey] = (src_loc, is_human)
                 else:
@@ -1167,27 +1204,11 @@ def enrich_candidates(search, ranked, raw_hits, lines, future_locs, inactive_loc
                         {"name": name, "note": other[1], "vault": other[0]}
                     )
                     note_relations[nk]["project_terms"].update(
-                        note_tokens.get(other, set())
+                        raw_note_project_tokens(other[1], get_meta(other))
                     )
 
-    # Augment note_tokens with specific frontmatter title/project tokens across competing notes.
-    if len(note_meta) > 1:
-        fm_token_owners = defaultdict(set)
-        fm_per_note = {}
-        for nk, meta in note_meta.items():
-            toks = set()
-            for field in ("title", "project"):
-                for tok in tokens(meta.get(field, "")):
-                    if len(tok) >= 2 and not tok.isdigit() and tok not in GENERIC_PATH_TOKENS:
-                        toks.add(tok)
-                        fm_token_owners[tok].add(nk)
-            fm_per_note[nk] = toks
-        for nk, toks in fm_per_note.items():
-            specific_fm = {t for t in toks if len(fm_token_owners[t]) == 1}
-            if specific_fm:
-                note_tokens[nk] = note_tokens.get(nk, set()) | specific_fm
-
-    return note_meta, note_relations, write_evidence, cited_source_notes, incomplete
+    return (note_meta, note_relations, write_evidence,
+            cited_source_notes, retired_alias_candidates, incomplete)
 
 
 def find(search, question):
@@ -1208,7 +1229,6 @@ def find(search, question):
     future_locs = {location(hit["loc"]) for hit in raw_hits
                    if "lines" in hit["loc"] and start(hit) > today}
     explicit_project = search.project if isinstance(getattr(search, "project", None), str) else None
-    note_tokens = specific_path_tokens(raw_hits, explicit_project)
     scheduled = {}
     lines = {}
     inactive_locs = set()
@@ -1245,33 +1265,15 @@ def find(search, question):
     incomplete = False
     for hit in lines.values():
         source = hit["loc"]
-        note_key = (source["vault"], source["note"])
         text = claim(hit)
         words = tokens(text)
-        proj_aliases = aliases[project(source)]
-        evidence = match(query, text, words, proj_aliases, capitals)
-        used_project_terms = []
-        active_wanted = wanted
-
+        evidence = match(query, text, words, aliases[project(source)], capitals)
         if not evidence:
-            project_overlap = wanted & note_tokens.get(note_key, set())
-            if project_overlap:
-                residual_query = [w for w in query if w not in project_overlap]
-                if residual_query:
-                    evidence = match(residual_query, text, words, proj_aliases, capitals)
-                    if evidence:
-                        used_project_terms = sorted(project_overlap)
-                    else:
-                        active_wanted = set(residual_query)
-                        used_project_terms = sorted(project_overlap)
-
-        if not evidence:
-            shared = active_wanted.intersection(words)
+            shared = wanted.intersection(words)
             if not shared:
                 continue
             if not hit.get("superseded_by"):
-                if (not used_project_terms and not expired(hit, today)
-                        and 2 * len(shared) >= len(wanted)):
+                if not expired(hit, today) and 2 * len(shared) >= len(wanted):
                     fragments.append((hit, text, sorted(shared)))
                 continue
         try:
@@ -1288,8 +1290,6 @@ def find(search, question):
             rank, reason = evidence
             reason = dict(reason)
             reason.setdefault("source", source)
-            if used_project_terms:
-                reason["project_terms"] = used_project_terms
             if rank <= 1:
                 if chain:
                     rank += 2
@@ -1298,14 +1298,12 @@ def find(search, question):
         else:
             # A former name and a new qualifier can live on different lines.
             # Require every missing word on this path's destination.
-            missing = active_wanted - shared
+            missing = wanted - shared
             if not chain or not missing.issubset(tokens(claim(dest))):
                 continue
             rank = 6
             reason = {"kind": "replacement", "source": source,
                       "from": sorted(shared), "to": sorted(missing)}
-            if used_project_terms:
-                reason["project_terms"] = used_project_terms
         entry = {
             "rank": rank,
             "chain_len": len(chain),
@@ -1339,12 +1337,19 @@ def find(search, question):
     }
     relevant_ambiguous = ambiguous_targets & candidate_vault_ids
 
-    note_meta, note_relations, write_evidence, cited_sources, enrich_incomplete = enrich_candidates(
+    (note_meta, note_relations, write_evidence, cited_sources,
+     retired_alias_candidates, enrich_incomplete) = enrich_candidates(
         search, ranked, raw_hits, lines, future_locs, inactive_locs,
-        note_tokens, endorsements, contradictions, relevant_ambiguous,
+        endorsements, contradictions, relevant_ambiguous,
         broken_contradiction_sources, broken_contradiction_targets, today
     )
+    for ckey in retired_alias_candidates:
+        ranked.pop(ckey, None)
     incomplete = incomplete or enrich_incomplete
+
+    candidate_note_keys = {(e["hit"]["loc"]["vault"], e["hit"]["loc"]["note"])
+                           for e in ranked.values()}
+    note_tokens = differential_project_tokens(candidate_note_keys, note_meta)
 
     evaluated = {}
     for key, entry in ranked.items():

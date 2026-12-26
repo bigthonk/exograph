@@ -115,13 +115,10 @@ replacement chain, and finally same-note context. Tokens are case-folded runs
 of letters, digits or underscores. Initials must be consecutive and two to six
 letters long. Short forms in notes must be uppercase. In a query, lowercase
 initials need at least three letters and another query word. An alias or
-initialism requires every other word on the same line.
-
-When a query includes a note's own project-specific or note-specific path token
-(excluding generic structural names and shared directories other than the
-explicit `--project` directory itself), the note can match the remaining
-non-empty query terms while recording those `project_terms` in its match
-reason. A query containing only path or title words never matches.
+initialism requires every other word on the same line. Visible project fit
+uses path, stem, and frontmatter `title`/`project` tokens only to rerank
+competing candidates (subtracting tokens shared by all competing notes); it
+does not invent new lexical matches.
 
 Of explicit `superseded_by` links, those whose targets visibly start in the
 future (`valid.from` or `written` after the local day) are ignored for today's
@@ -225,10 +222,11 @@ raise `Incomplete` so missing data is never mistaken for a negative result.
 - **Extra calls for candidate verification.** Verifying frontmatter status and
   external disputes/supersession adds bounded `links` and frontmatter `read`
   calls on candidate notes (typically +2 calls per inspected non-source note or
-  +1 for a source note, plus bounded checks on separate endorsing/replacing or
-  positively-linked notes; 0 extra calls on no-match queries, including holdout
-  `synonym` and `unavailable`; mean 3.0–4.8 calls on answerable development
-  classes and 2.5–3.0 on holdout classes with returned candidates).
+  +1 for a source note, plus bounded checks on separate endorsing, alias,
+  replacing, or positively-linked notes; 0 extra calls on no-match queries,
+  including holdout `synonym` and `unavailable`; mean 3.0–5.0 calls on
+  answerable development classes and 2.5–3.0 on holdout classes with returned
+  candidates).
 - **Not a full authority resolver.** `current_answer` stays `null`; use
   `examples/current-answer/` when you need full temporal/authority resolution.
 
@@ -261,7 +259,7 @@ git show 24766bd6f:examples/decision-recall/recall.py > target/review/finder911.
 (
   export PYTHONPATH="$PWD/target/review" HOME="$(mktemp -d)" GIT_CONFIG_NOSYSTEM=1
   trap 'rm -rf "$HOME"' EXIT
-  python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --with-911
+  python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --with-911 --enforce-gates
   python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --with-874 --with-911 --holdout
 )
 ```
@@ -298,7 +296,7 @@ hit, or adding any unavailable false positive (all checked per question).
 | synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 2.34 |
 | synonym | #874 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.64 |
 | synonym | #911 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.27 |
-| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 9298 | 3.0 | 7.24 |
+| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 9855 | 5.0 | 8.63 |
 | acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 1.24 |
 | acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 2.15 |
 | acronym | #874 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.70 |
@@ -309,11 +307,11 @@ hit, or adding any unavailable false positive (all checked per question).
 | rename | #874 | 1/4 | 1/4 | 1 | 0 | 2 | 7350 | 1.0 | 3.51 |
 | rename | #911 | 3/4 | 4/4 | 1 | 0 | 0 | 7350 | 1.0 | 3.47 |
 | rename | finder | 4/4 | 4/4 | 0 | 0 | 0 | 10491 | 3.5 | 7.74 |
-| distractor | literal | 0/5 | 1/5 | 2 | 0 | 3 | 250 | 1.0 | 1.43 |
-| distractor | words | 0/5 | 5/5 | 5 | 0 | 0 | 696 | 1.0 | 2.01 |
-| distractor | #874 | 0/5 | 4/5 | 5 | 0 | 0 | 17250 | 1.0 | 6.36 |
-| distractor | #911 | 0/5 | 4/5 | 5 | 0 | 0 | 17250 | 1.0 | 6.40 |
-| distractor | finder | 5/5 | 5/5 | 0 | 0 | 0 | 19467 | 4.8 | 12.23 |
+| distractor | literal | 1/5 | 2/5 | 2 | 0 | 2 | 299 | 1.0 | 1.37 |
+| distractor | words | 0/5 | 5/5 | 5 | 0 | 0 | 696 | 1.0 | 1.98 |
+| distractor | #874 | 0/5 | 5/5 | 5 | 0 | 0 | 17255 | 1.0 | 5.98 |
+| distractor | #911 | 0/5 | 5/5 | 5 | 0 | 0 | 17255 | 1.0 | 5.99 |
+| distractor | finder | 5/5 | 5/5 | 0 | 0 | 0 | 19475 | 4.8 | 11.58 |
 | unavailable | literal | - | - | 0 | 0 | 6 | 68 | 1.0 | 1.28 |
 | unavailable | words | - | - | 0 | 1 | 5 | 277 | 1.0 | 2.14 |
 | unavailable | #874 | - | - | 0 | 1 | 5 | 6313 | 1.0 | 3.01 |
