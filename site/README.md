@@ -1,12 +1,9 @@
 # The project website
 
-The [Exograph homepage](https://exograph.ai/) leads to a fictional Atlas
-handoff. It shows how supported assistants share explicitly recorded notes.
-People can install the software locally or try a self-hosted preview.
-Its fictional release example distinguishes a passing test from a person's approval.
-The three perspectives are readable in sequence without JavaScript. With JavaScript,
-`copy.js` adds the participant controls and command copying. The site is static
-and needs no build step.
+The [Exograph homepage](https://exograph.ai/) introduces collective intelligence through
+the relationship between evidence and agreement. The site is static. It has no page-view tracker. GitHub repository
+traffic counts visits to the repository separately. Keep article links and demo
+actions usable without JavaScript.
 
 ## Preview
 
@@ -23,8 +20,7 @@ Then open <http://127.0.0.1:8000/>.
 | `/` | The landing page: `#install`, `#benchmarks`, `#mission`, `#agents`, `#data` and `#limits` are its deep links |
 | [Atlas](https://exograph.ai/atlas/) | Explore the fictional Kestrel graph, or read the handoff without JavaScript. |
 | [Quickstart](https://exograph.ai/start/) | Record, correct and retrieve a note with one assistant. |
-| [Early access](https://exograph.ai/early-access/) | Read about proposed managed hosting. Submissions are disabled. |
-| [Simulated replay](https://exograph.ai/demo/) | Switch assistants and check a correction in a public sample. The separate [Larkspur demo](../demo/README.md#larkspur-one-week) runs locally. |
+| [Simulated replay](https://exograph.ai/demo/) | Switch assistants and check a correction in a public sample. |
 | [Decision stories](https://exograph.ai/scenarios/) | Trace three decisions and check their sources. |
 | [Building Exograph with Exograph](https://exograph.ai/experience/) | Trace one real mistake from the claim to the correction. |
 | [The mission](https://exograph.ai/mission/) | Why the connections between people, software and agents matter. |
@@ -40,9 +36,8 @@ row below the name at 860 px and stand three to a row at 640 px. Avoid seven, wh
 alone on a phone, and check how three or four wrap. A `nav` elsewhere on a page keeps its own
 layout.
 
-The opening buttons lead to Atlas and early access. The local install, quickstart
-and real story in `experience/` are also on the first screen. The three sample
-stories are in the navigation. Atlas links to the original replay at `/demo/`.
+The opening buttons lead to Atlas and the essay. The homepage links to the
+quickstart and install steps. The essay explains the motivation for keeping provenance.
 
 With Node and the [UI's browser test setup](../ui/e2e/README.md), run the layout tests from
 the repository root:
@@ -72,16 +67,15 @@ python3 scripts/pages/pages.py check "$out"
 node scripts/discovery/discovery.mjs check "$out"
 tests/public-site/check --local "$out"
 SITE_DIR="$out" SITE_URL="file://$out/index.html" node --test site/layout-tests/*.test.mjs site/evidence-tests/*.test.mjs site/design/tests/*.test.mjs
-node --test site/launch-hero/*.test.mjs site/atlas/*.test.mjs site/start/*.test.mjs site/early-access/*.test.mjs
+node --test site/launch-hero/*.test.mjs site/atlas/*.test.mjs site/start/*.test.mjs
 ```
 
 The design tests load public assets from the export and the unpublished specimen from source.
 For the portable binary check, follow the [quickstart test](start/README.md#reproduce-the-checks).
 A merge to main publishes the site. Before merging, [capture the Atlas assets](atlas/README.md#check-from-the-repository-root)
 and complete the [privacy check](../scripts/launch-privacy/README.md) with a private word list
-and human review of the screenshots, icon and [still](launch-hero/README.md).
-Keep video out until approved. Before collecting
-any requests, the owner must [approve the destination and test deletion](early-access/README.md#before-it-opens).
+and human review of the screenshots, icon and [homepage](launch-hero/README.md).
+Keep video out until approved.
 
 ## Checks
 

@@ -13,7 +13,7 @@ import { publishMemoryChange, subscribeMemoryReadings } from '../../live/changes
 import { NO_FILTERS } from '../model';
 import { quietCanvas } from '../test-helpers';
 import { Mount } from './example/Mount';
-import { FAILURES, LocalMemory, NOTE, SESSION, WRITTEN } from './testing';
+import { EMPTY, FAILURES, LocalMemory, NOTE, POPULATED, SESSION, WRITTEN } from './testing';
 import { LATE_MS } from './useFirstWrite';
 
 beforeEach(quietCanvas);
@@ -345,6 +345,164 @@ describe('the first write', () => {
     expect(onFirstMemory).toHaveBeenCalledExactlyOnceWith({ vault: 'person/alice' });
     // The person was elsewhere on the page, and stays there.
     expect(document.activeElement).toBe(before);
+  });
+
+  // The page can read the map between the write and its event: on Check again, or when the
+  // person comes back to the window.
+  describe('on the map before its live event came', () => {
+    const FOUND = 'The first note is on the map, in person/alice.';
+    const NAMED = `The first note is on the map: ${NOTE}, in person/alice.`;
+    const note = () => screen.findByText('Fernhill picnic, in person/alice');
+
+    /** The map has the note, and the stream has said nothing. */
+    async function ahead(listing?: 'cut' | 'not there') {
+      const onFirstMemory = vi.fn();
+      const { memory } = open({ onFirstMemory });
+      await title(EMPTY_TITLE);
+      const answers = memory.graph;
+      if (listing)
+        vi.spyOn(memory, 'graph').mockImplementation(async (query, ...rest) => {
+          const answer = await answers(query, ...rest);
+          if (query.vault === undefined) return answer;
+          return listing === 'cut' ? { ...answer, cut: true } : EMPTY;
+        });
+      memory.indexed = 0;
+      await userEvent.click(button('Check again'));
+      await waitFor(() => {
+        expect(panel()).toBeNull();
+      });
+      expect(said()).toBe(FOUND);
+      expect(onFirstMemory).toHaveBeenCalledExactlyOnceWith({ vault: 'person/alice' });
+      return { memory, answers, onFirstMemory };
+    }
+
+    it('is named and pointed out once the event is there, and only then', async () => {
+      const { onFirstMemory } = await ahead();
+      expect(await note()).not.toHaveAttribute('aria-current');
+      act(() => {
+        publishLiveEvent(WRITTEN);
+      });
+      expect(said()).toBe(NAMED);
+      expect(await note()).toHaveAttribute('aria-current', 'true');
+      const whole = { vault: 'person/alice', note: NOTE, line: '58944434dae2' };
+      expect(onFirstMemory.mock.calls).toEqual([[{ vault: 'person/alice' }], [whole]]);
+      act(() => {
+        publishLiveEvent(write('person/alice', 'projects/other.md'));
+      });
+      expect(onFirstMemory).toHaveBeenCalledTimes(2);
+    });
+
+    it('is not taken for the note of another write', async () => {
+      const { onFirstMemory } = await ahead();
+      await note();
+      act(() => {
+        publishLiveEvent(write('person/alice', 'projects/other.md'));
+      });
+      expect(said()).toBe(FOUND);
+      expect(onFirstMemory).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['in another vault', 'org', NOTE, undefined],
+      ['in the same vault', 'person/alice', 'projects/other.md', undefined],
+      ['once its listing was cut', 'person/alice', 'projects/other.md', 'cut'],
+      ['in another vault before it was listed', 'org', NOTE, 'not there'],
+    ] as const)(
+      'is not taken for another that came in its place: %s',
+      async (_, vault, path, listing) => {
+        const { memory, answers, onFirstMemory } = await ahead(listing);
+        if (listing !== 'not there') await note();
+        vi.spyOn(memory, 'graph').mockImplementation(async (...asked) => {
+          const swap: Record<string, string> = { [vault]: 'person/alice', [NOTE]: path };
+          if (vault === 'org') swap['person/alice'] = 'org';
+          const answer = JSON.stringify(await answers(...asked));
+          return JSON.parse(
+            answer.replace(/"([^"]+)"/g, (all, word: string) =>
+              swap[word] ? `"${swap[word]}"` : all,
+            ),
+          ) as Awaited<ReturnType<typeof answers>>;
+        });
+        const asked = memory.asked;
+        await readAfter(() => {
+          publishMemoryChange('look');
+        });
+        await waitFor(() => {
+          expect(memory.asked).toBeGreaterThan(asked + 1);
+        });
+        await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+        act(() => {
+          publishLiveEvent(write(vault, path));
+        });
+        expect(said()).not.toMatch(/on the map: /);
+        expect(onFirstMemory).toHaveBeenCalledOnce();
+      },
+    );
+
+    it('is not taken for one that came after the count had gone to another vault', async () => {
+      const { memory, answers, onFirstMemory } = await ahead('not there');
+      const reads = async (graph: typeof memory.graph) => {
+        vi.spyOn(memory, 'graph').mockImplementation(graph);
+        await readAfter(() => {
+          publishMemoryChange('look');
+        });
+        await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      };
+      // Neither vault is listed with a note while the count goes from the one to the other.
+      const vaults = POPULATED.vaults.map((v) => ({ ...v, notes: v.id === 'org' ? 1 : 0 }));
+      await reads(({ vault }) =>
+        Promise.resolve(vault === undefined ? { ...POPULATED, vaults } : EMPTY),
+      );
+      const other = 'projects/other.md';
+      await reads(
+        async (...asked) =>
+          JSON.parse(
+            JSON.stringify(await answers(...asked)).replaceAll(NOTE, other),
+          ) as typeof EMPTY,
+      );
+      await note();
+      act(() => {
+        publishLiveEvent(write('person/alice', other));
+      });
+      expect(said()).toBe(FOUND);
+      expect(await note()).not.toHaveAttribute('aria-current');
+      expect(onFirstMemory).toHaveBeenCalledOnce();
+    });
+
+    it('is named once it is listed, however long after an event that came in time', async () => {
+      // Not the date: the next reading is a second after the last one, in the tests after this too.
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+      const { memory, answers, onFirstMemory } = await ahead('not there');
+      act(() => {
+        publishLiveEvent(WRITTEN);
+      });
+      act(() => {
+        vi.advanceTimersByTime(LATE_MS + 1000);
+      });
+      expect(said()).toBe(FOUND);
+      vi.spyOn(memory, 'graph').mockImplementation(answers);
+      await readAfter(() => {
+        publishMemoryChange('look');
+      });
+      await waitFor(() => {
+        expect(said()).toBe(NAMED);
+      });
+      expect(onFirstMemory).toHaveBeenCalledTimes(2);
+    });
+
+    it('is not told of again by a write long after it', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const { onFirstMemory } = await ahead();
+      await note();
+      act(() => {
+        vi.advanceTimersByTime(LATE_MS);
+      });
+      act(() => {
+        publishLiveEvent(WRITTEN);
+      });
+      expect(said()).toBe(FOUND);
+      expect(await note()).not.toHaveAttribute('aria-current');
+      expect(onFirstMemory).toHaveBeenCalledOnce();
+    });
   });
 
   it('takes no replay, refusal, read or vault out of reach for a write', async () => {

@@ -14,7 +14,7 @@ Alice opens a new chat in Cursor and asks:
 
 Cursor wasn't there for the earlier conversations. Alice, Bob and Claude Code left notes about them.
 
-The story is invented and the clients are simulated. The answers are real Exograph output with some fields left out. We recorded it in one go, so every stamp says 2026-12-24. The date at the end of a line is when the thing was said.
+The story is invented and the clients are simulated. The answers are real Exograph output with some fields left out. The recording took one session, so every stamp says 2026-12-24. The date at the end of a line is when the thing was said.
 
 ### 1. Check who you are
 
