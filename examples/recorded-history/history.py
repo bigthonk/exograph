@@ -5,6 +5,7 @@ from datetime import date
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 
@@ -12,7 +13,8 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "current-answer"), str(HERE.parents[1] / "eval")]
 import current_answer as resolver  # noqa: E402
-from snapshot import Incomplete, Unavailable, config, offline, serving, snapshot  # noqa: E402
+from snapshot import (Incomplete, ServerUnavailable, Unavailable, config, offline,  # noqa: E402
+                      serving, snapshot)
 
 
 def day(text):
@@ -63,6 +65,7 @@ def project(client, args, files):
     """Blank excluded rows, keeping physical line numbers. Take no derived dates or links."""
     reader = resolver.Reader(client)
     projected = dict(files)
+    unstamped = set()
     undated_targets = set()
     gap = False
     for name, text in files.items():
@@ -77,6 +80,7 @@ def project(client, args, files):
         for number, obs in whole[1].items():
             written = stamp(obs)
             if written is None:
+                unstamped.add(obs["loc"]["line_id"])
                 undated_targets.update(p["line_id"] for p in obs["pointers"])
             if written is None or written > args.recorded_through:
                 rows[number - 1] = ""
@@ -84,7 +88,7 @@ def project(client, args, files):
             # even when the new wording no longer matches. Never return its details.
             gap |= broken(obs)
         projected[name] = "\n".join(rows)
-    return projected, undated_targets, gap
+    return projected, unstamped, undated_targets, gap
 
 
 def resolve(client, args):
@@ -141,7 +145,7 @@ def compare(args, scratch):
     with serving(args, scratch / "all", settings, files) as client:
         current, answer = resolve(client, args)
         missing = any(stamp(line.obs) is None for line in answer.seeds)
-        projected, targets, gap = project(client, args, files)
+        projected, unstamped, targets, gap = project(client, args, files)
 
     with serving(args, scratch / "then", settings, projected) as client:
         recorded, past = resolve(client, args)
@@ -151,6 +155,9 @@ def compare(args, scratch):
                 raise Incomplete
             # An unstamped objection, replacement or endorsement need not match the query.
             missing |= line.obs["loc"]["line_id"] in targets
+            # Conversely the match can point at a target blanked for lack of a stamp.
+            missing |= any(not p["resolved"] and p["line_id"] in unstamped
+                           for p in line.obs["pointers"])
         historical_citations(recorded)
     if missing:
         recorded = unknown("missing_write_day")
@@ -173,6 +180,8 @@ def report(args):
             current, recorded = compare(args, Path(tmp))
     except Unavailable:
         current = recorded = unknown("not_found")
+    except ServerUnavailable:
+        current = recorded = unknown("server_unavailable")
     except (Incomplete, OSError, ValueError, KeyError, TypeError, RuntimeError,
             resolver.DamagedText, resolver.Moved, resolver.ToolError):
         current = recorded = unknown("incomplete")
@@ -200,7 +209,13 @@ def main():
     parser.add_argument("--recorded-through", required=True, type=day)
     parser.add_argument("query", help="words from a decision in the note")
     args = parser.parse_args()
-    if not resolver.words_of(args.query) or len(args.query.encode()) > resolver.MAX_QUERY:
+    if not shutil.which(args.binary):
+        parser.error("cannot find an executable for --binary")
+    try:
+        size = len(args.query.encode())
+    except UnicodeEncodeError:
+        parser.error("give a UTF-8 query")
+    if not resolver.words_of(args.query) or size > resolver.MAX_QUERY:
         parser.error("give decision words up to 4096 bytes")
     print(json.dumps(report(args), indent=2))
 

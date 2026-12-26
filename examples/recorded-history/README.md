@@ -36,11 +36,13 @@ Repeat the question with a different cutoff. Both dates are required, in
 Each side has its own `state`. In a `current` answer, read the quote and line ID
 in `current[0]`. Check `written` beside `from` and the exclusive `to`. A
 `disputed` answer keeps the alternatives. `previous` gives only history.
-For `unknown`, read `reason` and withhold judgment even if there are leads.
+For `unknown`, read `reason` and withhold judgment even if lines are listed.
 The program prints JSON including uncertainty on success. Invalid arguments
 exit with status 2.
 
-Give words from an observation in one exact derived note path. The
+Give words from an observation in one exact derived note path. Use words from
+the earlier line. Searching for “80 euros” alone gives no February match,
+since only the March correction uses those words. The
 [current-answer resolver](../current-answer/README.md) follows replacements,
 objections and endorsements within the vault, even across notes and changes
 of wording. Its matching rules, provenance checks and limits apply. A source
@@ -54,8 +56,8 @@ contents of an earlier vault, when a line first arrived, what anyone saw or
 what they knew. It does not implement the [proposal for verified UTC
 instants](../../docs/decisions/2026-12-23-knowledge-at-time.md).
 
-- `missing_write_day` means a matching observation or a review of relevant
-  evidence lacks a full write day. No observation, source or file date fills it in.
+- `missing_write_day` means a match, a review of relevant evidence or its
+  target lacks a full write day. No observation, source or file date fills it in.
 - `same_day_order_unknown` flags multiple related observations stamped on
   the same day. There is no within-day cutoff or last-writer tie break.
 - `missing_or_edited_history` withholds the historical result if a review
@@ -67,7 +69,8 @@ instants](../../docs/decisions/2026-12-23-knowledge-at-time.md).
   sources. Even a stated decision can lack supporting evidence.
 - An inaccessible or absent note gives `not_found`. Incomplete reads,
   damaged files or failed checks give `unknown`. None establishes absence
-  of a decision.
+  of a decision. For `server_unavailable`, check the binary, configuration
+  and caller chain. The server can refuse to start for an unknown identity.
 
 ## What runs
 

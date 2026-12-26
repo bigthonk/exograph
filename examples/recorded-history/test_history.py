@@ -38,10 +38,10 @@ class History(unittest.TestCase):
             print(line, file=f)
 
     def ask(self, through=DAY, on=DAY, query=QUESTION["query"], actor="person:alice",
-            extra=(), code=0):
+            extra=(), code=0, binary=BINARY):
         before = tree(self.root)
         result = subprocess.run(
-            [sys.executable, "-B", HERE / "history.py", "--binary", BINARY, "--root", self.root,
+            [sys.executable, "-B", HERE / "history.py", "--binary", binary, "--root", self.root,
              "--vault", CASE["vault"], "--note", CASE["note"], "--as", actor,
              "--effective", on, "--recorded-through", through, *extra, query],
             env={"HOME": str(self.home), "PATH": os.defpath, "TMPDIR": str(self.root)},
@@ -83,6 +83,31 @@ class History(unittest.TestCase):
             past = self.ask("2026-03-10", on)["recorded"]
             self.assertEqual(past["state"], "current")
             self.assertIn(amount + " euros", past["current"][0]["quote"])
+            if on == "2026-02-15":
+                self.assertEqual(past["current"][0]["to"], "2026-02-16")
+
+    def test_real_server_write_with_author_and_read_set(self):
+        # The unchanged runner makes a second Harbor root using note_append.
+        work = self.home / "axes"
+        subprocess.run([sys.executable, "-B", AXES / "run.py", "--binary", BINARY,
+                        "--keep", work], check=True, stdout=subprocess.PIPE, timeout=60,
+                       env={"HOME": str(self.home), "PATH": os.defpath, "TMPDIR": str(self.home)})
+        self.root = work / "note_append"
+        vault = self.root / "vaults" / CASE["vault"]
+        log, = (vault / ".exograph/writes").glob("*/*.jsonl")
+        entry = json.loads(log.read_text())
+        # A read-set continuation in this vault is not a missing write.
+        continuation = {"v": 1, "write": "abcdef123456.1", "time": entry["time"], "vault": "org",
+                        "notes": [{"path": CASE["note"], "checksum": entry["after"], "at": 0}]}
+        with log.open("a") as f:
+            print(json.dumps(continuation), file=f)
+        written = entry["lines"][0].split("(by:")[1].split(")")[0].split()[-1]
+        past = self.ask(written)["recorded"]
+        self.assertEqual(past["state"], "current")
+        line, = past["current"]
+        self.assertEqual(line["by"]["kind"], "human")
+        self.assertEqual(line["quote"], entry["lines"][0])
+        self.assertIn("80 euros", line["quote"])
 
     def test_denied_and_missing_are_indistinguishable(self):
         with (self.root / "exograph.toml").open("a") as f:
@@ -126,6 +151,15 @@ class History(unittest.TestCase):
         self.assertEqual(self.ask(query="box supplier")["recorded"]["reason"], "undated")
         self.add(LATE.replace("(by:alice 2026-03-10)", "").replace("refund limit", "ceiling"))
         self.assertEqual(self.ask()["recorded"]["reason"], "missing_write_day")
+
+    def test_unstamped_target_of_a_stamped_match(self):
+        text = self.note.read_text().replace("(by:alice 2026-02-02) ", "")
+        self.note.write_text(text)
+        first, = [row for row in text.splitlines() if "50 euros" in row]
+        key = hashlib.sha256(first[2:].encode()).hexdigest()[:12]
+        self.add(LATE.replace(CASE["lines"]["first"]["line_id"], key))
+        past = self.ask("2026-03-10", query="80 euros")["recorded"]
+        self.assertEqual(past["reason"], "missing_write_day")
 
     def test_unconfirmed_change_does_not_win(self):
         self.add(LATE.replace("#stated", "#inferred"))
@@ -197,6 +231,15 @@ class History(unittest.TestCase):
         self.ask("2026-02-29", code=2)
         self.ask(on="2026-02", code=2)
         self.ask(on="20260201", code=2)
+
+    def test_bad_query_and_missing_executable(self):
+        self.assertIn("UTF-8", self.ask(query=b"limit\xff", code=2))
+        self.assertIn("binary", self.ask(binary=self.home / "absent", code=2))
+
+    def test_rejected_caller_cannot_start_server(self):
+        result = self.ask(actor="person:undefined")
+        self.assertEqual(result["recorded"]["reason"], "server_unavailable")
+        self.assertNotIn("Harbor", json.dumps(result))
 
 
 if __name__ == "__main__":

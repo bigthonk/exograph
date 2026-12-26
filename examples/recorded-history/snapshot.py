@@ -18,6 +18,10 @@ class Unavailable(Exception):
     pass
 
 
+class ServerUnavailable(Exception):
+    pass
+
+
 @contextmanager
 def directory(name, parent=None):
     # On a case-folding volume, a departed member's vault may still exist.
@@ -137,7 +141,10 @@ def serving(args, root: Path, settings, files):
         caller.extend(["--for", identity])
     server = mcp.Server(args.binary, root, caller)
     try:
-        server.handshake()
+        try:
+            server.handshake()
+        except (RuntimeError, BrokenPipeError) as error:
+            raise ServerUnavailable from error
         client = Client(server)
         ok, status = client.call("status", {})
         if not ok or status["server"].get("config_error"):
