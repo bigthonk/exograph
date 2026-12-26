@@ -110,6 +110,41 @@ class MoveTest(unittest.TestCase):
         self.assertNotIn("proposal", self.symbol())
         self.assertEqual({p: p.read_bytes() for p in vault.rglob("*") if p.is_file()}, originals)
 
+    def test_recheck_observed_copy_and_revert(self):
+        self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        copied = self.change("copy.py", remove=None)
+        self.change(remove="copy.py")
+        self.assertEqual(self.recheck(proposal)["status"], "confirmed")
+        # A claim that the proposal came from the ambiguous commit must fail.
+        altered = dict(proposal, head=copied, candidate=dict(proposal["candidate"], commit=copied))
+        result = self.recheck(altered)
+        self.assertEqual(result["status"], "review")
+        self.assertIn("observed head", result["reason"])
+        self.change("retry.py", remove="client.py")
+        result = self.recheck(proposal)
+        self.assertEqual(result["status"], "review")
+        self.assertIn("no longer drifts", result["reason"])
+
+    def test_recheck_cli(self):
+        head = self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        path = self.root.path.parent / "move.json"
+        path.write_text(json.dumps(proposal), encoding="utf-8")
+        output = self.cli("--recheck", path)
+        self.assertIn("confirmed", output)
+        self.assertIn("client.py@" + head, output)
+        del proposal["candidate"]["path"]
+        path.write_text(json.dumps(proposal), encoding="utf-8")
+        for args, reason in [(("",), "cannot be empty"), ((path,), "incomplete or inconsistent"),
+                             ((path, "--allow-skip"), "scope"), ((path, "--limit", "1"), "scope")]:
+            result = subprocess.run([sys.executable, HERE / "review.py", "--root", self.root.path,
+                                     "--as", "person:ines", "--binary", BINARY, "--recheck", *args],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(reason, result.stderr)
+            self.assertFalse(result.stdout)
+
     def test_recheck_missing_branch(self):
         self.change("client.py")
         proposal = self.symbol()["proposal"]

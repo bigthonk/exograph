@@ -207,13 +207,14 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--find-moves", action="store_true",
                       help="look for possible locations in indexed changes, without repinning")
-    mode.add_argument("--recheck", type=Path, metavar="FILE",
+    mode.add_argument("--recheck", metavar="FILE",
                       help="recheck one saved moves.proposal JSON object")
     args = parser.parse_args()
-    for flag in ("vault", "path", "cursor", "root", "binary", "as"):
+    for flag in ("vault", "path", "cursor", "root", "binary", "as", "recheck"):
         if getattr(args, "identity" if flag == "as" else flag) == "":
             parser.error(f"--{flag} cannot be empty")
-    if args.recheck and (args.vault or args.path or args.cursor or args.limit is not None):
+    if args.recheck and (args.vault or args.path or args.cursor or args.allow_skip
+                         or args.limit is not None):
         parser.error("--recheck takes its scope from the proposal")
     if args.limit is None:
         args.limit = 20
@@ -228,7 +229,7 @@ def main():
             return call(args, tool, **params)
 
         if args.recheck:
-            proposal = json.loads(args.recheck.read_text(encoding="utf-8"))
+            proposal = json.loads(Path(args.recheck).read_text(encoding="utf-8"))
             result = moves.recheck(invoke, proposal)
             if args.json:
                 print(json.dumps(result, indent=2))

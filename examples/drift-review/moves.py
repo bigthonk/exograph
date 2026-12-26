@@ -189,10 +189,15 @@ def recheck(call, proposal):
     decision = proposal.get("decision")
     observed = proposal.get("head")
     candidate = proposal.get("candidate")
-    if (not isinstance(decision, dict) or not isinstance(observed, str)
-            or not isinstance(candidate, dict) or candidate.get("commit") != observed
-            or not all(isinstance(decision.get(k), str) for k in ("vault", "note"))
-            or not isinstance(decision.get("lines"), list)):
+
+    def has_strings(obj, *keys):
+        return isinstance(obj, dict) and all(isinstance(obj.get(k), str) and obj[k] for k in keys)
+
+    if (not has_strings(proposal, "head", "ref", "anchor")
+            or not has_strings(decision, "vault", "note", "line_id", "checksum")
+            or not isinstance(decision.get("lines"), list)
+            or not has_strings(proposal.get("pinned"), "repo", "path", "commit")
+            or not has_strings(candidate, "repo", "path") or candidate.get("commit") != observed):
         raise ValueError("incomplete or inconsistent move proposal")
 
     def visible_pin():
