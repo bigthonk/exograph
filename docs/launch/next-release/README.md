@@ -101,7 +101,7 @@ or downgrade was tried: those steps in the notes follow from the formula. There 
 
 ## Prerelease or release
 
-What each kind of version needs. For 0.2.0, the second column was done.
+What each kind of version needs. The column for 0.2.0 was done.
 
 | Step | 0.2.0-rc.1 | 0.2.0 |
 | --- | --- | --- |

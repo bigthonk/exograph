@@ -163,15 +163,15 @@ that GitHub's virtual Macs can't keep. The programs are those of the public
 
 GitHub's machines ran the parity check and the tests in [one run](https://github.com/bigthonk/exograph/actions/runs/51875497991), each
 once, and the opener and MCP in [another](https://github.com/bigthonk/exograph/actions/runs/51877044538). Both are from a
-[scratch branch](https://github.com/bigthonk/exograph/tree/bigthonk/i350-scratch-native) that is never merged and has the scripts. In the first
+[scratch branch](https://github.com/bigthonk/exograph/tree/f242293f030adfaa017da6affd07af8e8711843c) that is never merged and has the scripts. In the first
 run the Linux arm64 parity job ends red after its passed report: a later step lacked its script, which the second run has.
 
 - **Parity** is 140 local and 143 hosted browser journeys and three process scenarios, with none omitted, in Chromium
   without a window. The reports have the areas and what no journey covers.
 - **The root tests** are `tests/ui*.rs` and `tests/live_events.rs`, with `EXOGRAPH_UI_TEST_BIN` set to the installed
   program. Some hold the reference in the same process. They cover the eight tool routes, sessions, graph, activity,
-  review and its actions, events and trace of [API v1](../contract/api-v1.json). Four of them expected the original's
-  version, and take it from the program under test since this record. One test of `--open` is for Linux alone.
+  review and its actions, events and trace of [API v1](../contract/api-v1.json). They are the tag's, but for `tests/ui_api.rs`: four of
+  its tests expected the original's version, and take it from the program under test since this record. One test of `--open` is for Linux alone.
 - **Opener and MCP:** `exograph ui --open` with no opener on `PATH`, where Chromium signed in by the printed link, and with
   a stand-in for `xdg-open` or `open`. It got one private file (mode 0600) and no token. Chromium signed in through that file, the address
   lost the token, and the file was gone after the server stopped. MCP over stdio, and over HTTP with and
@@ -185,7 +185,7 @@ Ubuntu 24.04. The other checks of these files are in the [release review](../lau
 
 | Check | Apple silicon | Intel | Cause |
 |---|---|---|---|
-| Atlas pan and zoom: no frame over 50 ms | local, hosted | local, hosted | The machine is too slow to judge it |
+| Atlas pan and zoom, in the check named for a p95 frame of 16.7 ms: no frame over 50 ms | local, hosted | local, hosted | The machine is too slow to judge it |
 | Palette open within 50 ms | local, hosted | local, hosted | The same |
 | Select, facet and drawer within 100 ms | local, hosted | hosted | The same |
 | The first note takes the place of the steps, on a phone | local | | [#854](https://github.com/bigthonk/exograph/issues/854), in part a fault of 0.2.0 |

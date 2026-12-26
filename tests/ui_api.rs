@@ -322,6 +322,7 @@ fn version() -> String {
     let said = String::from_utf8(out.stdout).unwrap();
     said.strip_prefix("exograph ")
         .and_then(|rest| rest.strip_suffix('\n'))
+        .filter(|v| !v.is_empty() && !v.contains(char::is_whitespace))
         .unwrap_or_else(|| panic!("--version says {said:?}"))
         .to_string()
 }
