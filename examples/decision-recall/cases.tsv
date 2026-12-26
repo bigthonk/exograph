@@ -1,0 +1,11 @@
+class	project	query	line
+exact	cobalt	photo proof is mandatory	12
+exact	cobalt	approval from finance	13
+synonym	cobalt	image receipt refunds	12
+acronym	cobalt	BTA approval	13
+acronym	ochre	BTA approval	13
+rename	cobalt	Dune permits	16
+unavailable	cobalt	BTA holiday approval	-
+unavailable	cobalt	ink voucher refunds	-
+unavailable	cobalt	refunds for ceramics	-
+unavailable	ochre	image receipt refunds	-

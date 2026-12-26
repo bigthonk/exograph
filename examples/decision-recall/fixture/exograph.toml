@@ -1,0 +1,12 @@
+schema = 2
+organisation = "kiln"
+
+[people.ira]
+[people.zoe]
+[agents.quill]
+kind = "ai"
+owner = "person:ira"
+
+[legacy]
+ira = "human"
+zoe = "human"
