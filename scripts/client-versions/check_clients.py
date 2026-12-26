@@ -10,10 +10,12 @@ tables or network ports, never edits clients, never terminates apps, and never
 reveals credentials.
 
 Exit codes:
-  0  All active targets verified clean with live observations matching intended release and root.
-  1  One or more mismatches, stale processes, source builds, wrong roots or inaccessible remotes.
-  2  Invalid invocation or unreadable explicit input file.
-  3  No mismatches found, but one or more configured instances are unobservable (manual check needed).
+  0  All active targets verified clean with live version and live root evidence.
+  1  One or more mismatches, stale processes, source builds, wrong roots, incomplete
+     or inaccessible probes, or non-executable binaries.
+  2  Invalid invocation or unreadable/missing explicit input file.
+  3  No concrete mismatch found, but live version, live root or unexecuted binary
+     version remains unobservable (manual verification required).
 """
 
 from __future__ import annotations
@@ -30,13 +32,15 @@ import diagnose
 import probes
 
 
-def _parse_key_value(raw: str, flag_name: str) -> tuple[str, str]:
+def _parse_key_value(
+    raw: str, flag_name: str, allowed_targets: tuple[str, ...] = configs.ALL_TARGETS
+) -> tuple[str, str]:
     if "=" not in raw:
         raise ValueError(f"{flag_name} expects <target>=<value>, got {raw!r}")
     target, value = raw.split("=", 1)
     target = target.strip().lower()
-    if target not in configs.ALL_TARGETS:
-        allowed = ", ".join(configs.ALL_TARGETS)
+    if target not in allowed_targets:
+        allowed = ", ".join(allowed_targets)
         raise ValueError(f"unknown target {target!r} for {flag_name}; expected one of: {allowed}")
     value = value.strip()
     if not value:
@@ -83,6 +87,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Explicit path to the installed exograph executable.",
     )
     parser.add_argument(
+        "--expected-sha256",
+        help="Optional full SHA-256 hex digest of the trusted release executable.",
+    )
+    parser.add_argument(
         "--home",
         help="Explicit home directory (useful for isolated or disposable test homes).",
     )
@@ -113,7 +121,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ui-url", help="Explicit URL of a running Exograph UI server.")
     parser.add_argument("--ui-token-env", help="Environment variable holding the UI bearer token.")
     parser.add_argument("--ui-token-file", help="Private file holding the UI bearer token.")
-    parser.add_argument("--ui-root", help="Explicit local root path expected for the UI server.")
     parser.add_argument("--ui-host-header", help="Optional Host header for the UI probe.")
     parser.add_argument("--ui-ca-file", help="Optional PEM CA bundle for HTTPS UI probes.")
 
@@ -121,7 +128,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--http-url", help="Explicit URL of a running Exograph HTTP /mcp endpoint.")
     parser.add_argument("--http-token-env", help="Environment variable holding the HTTP bearer token.")
     parser.add_argument("--http-token-file", help="Private file holding the HTTP bearer token.")
-    parser.add_argument("--http-root", help="Explicit local root path expected for the HTTP server.")
     parser.add_argument("--http-host-header", help="Optional Host header for the HTTP MCP probe.")
     parser.add_argument("--http-ca-file", help="Optional PEM CA bundle for HTTPS HTTP probes.")
 
@@ -140,9 +146,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Load a captured live `status` tool JSON output for TARGET (manual introspection fallback).",
     )
     parser.add_argument(
+        "--client-token-env",
+        action="append",
+        default=[],
+        metavar="CLIENT=ENV_VAR",
+        help="Explicitly authorize an env var token for probing CLIENT's configured remote URL.",
+    )
+    parser.add_argument(
+        "--client-token-file",
+        action="append",
+        default=[],
+        metavar="CLIENT=FILE",
+        help="Explicitly authorize a token file for probing CLIENT's configured remote URL.",
+    )
+    parser.add_argument(
         "--probe-configured-remotes",
         action="store_true",
-        help="Authorize probing remote HTTP MCP URLs configured inside client configs.",
+        help="Authorize probing enabled remote HTTP MCP URLs configured inside client configs (never reads arbitrary env vars).",
+    )
+    parser.add_argument(
+        "--allow-exec-configured",
+        action="store_true",
+        help="Allow executing enabled configured client binaries that differ from --binary for `--version`.",
     )
     parser.add_argument(
         "--expect-client",
@@ -160,12 +185,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-exec",
         action="store_true",
-        help="Do not run `--version` on local binaries.",
+        help="Do not run `--version` on any local binaries.",
     )
     parser.add_argument(
         "--redact-paths",
         action="store_true",
-        help="Abbreviate home paths in configured_command for shareable output.",
+        help="Replace local paths with opaque or abbreviated placeholders for shareable output.",
     )
     parser.add_argument(
         "--json",
@@ -208,19 +233,27 @@ def format_report(report: dict[str, Any]) -> str:
             lines.append(
                 f"  On-disk bin ver:  {t['configured_binary_version']} ({origin}; disk only, not live)"
             )
+        if t.get("observed_endpoint_version") is not None and t["target"] in configs.CLIENTS:
+            lines.append(
+                f"  Endpoint probe:   {t['observed_endpoint_version']} (new probe connection, not client's open session)"
+            )
         live = t["observed_live_version"] or "unobservable"
         if t.get("live_observation_source"):
             live = f"{live} (via {t['live_observation_source']})"
         lines.append(f"  Observed live:    {live}")
-        root_id = t["root_identity"] or "unknown"
-        root_info = t.get("root") or {}
-        if root_info.get("matches_intended") is True:
-            root_id = f"{root_id} (matches intended)"
-        elif root_info.get("matches_intended") is False:
-            root_id = f"{root_id} (MISMATCH vs intended)"
-        elif root_info.get("basis") == "remote_status_path_unobservable":
-            root_id = f"{root_id} (remote status only; local path unobservable)"
-        lines.append(f"  Root identity:    {root_id}")
+
+        cfg_root = t.get("configured_root_identity")
+        live_root = t.get("observed_live_root_identity")
+        if live_root:
+            root_line = f"{live_root} (live verified)" if t.get("root_identity_verified_live") else f"{live_root} (live MISMATCH)"
+        elif cfg_root:
+            root_line = f"{cfg_root} (configured only; live root unobservable)"
+        elif t.get("remote_status_fingerprint"):
+            root_line = f"unobservable (status fingerprint {t['remote_status_fingerprint']})"
+        else:
+            root_line = "unknown"
+        lines.append(f"  Root identity:    {root_line}")
+
         if t.get("process"):
             p = t["process"]
             p_desc = f"pid {p['pid']} ({p['state']})"
@@ -229,7 +262,7 @@ def format_report(report: dict[str, Any]) -> str:
             elif p.get("exe_matches_configured") is False or p.get("exe_matches_installed") is False:
                 p_desc += " [running executable differs from disk]"
             elif p.get("exe_matches_installed") is True:
-                p_desc += " [exe inode matches disk; live MCP handshake still unverified]"
+                p_desc += " [exe inode matches disk]"
             lines.append(f"  Process check:    {p_desc}")
         if t["flags"]:
             lines.append(f"  Flags:            {', '.join(t['flags'])}")
@@ -266,8 +299,6 @@ def main(argv: list[str] | None = None) -> int:
     os_name = args.os_name or ("darwin" if sys.platform == "darwin" else "linux")
     path_env = args.path_env if args.path_env is not None else os.environ.get("PATH")
 
-    # Respect EXOGRAPH_ROOT / CLAUDE_CONFIG_DIR / CODEX_HOME / EXOGRAPH_INSTALL_DIR
-    # only when --home was not overridden, so isolated test homes stay isolated.
     isolated = args.home is not None
     intended_root = args.intended_root
     if intended_root is None and not isolated:
@@ -300,14 +331,21 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     overrides: dict[str, pathlib.Path] = {}
-    for client, flag_val in (
-        ("claude-code", args.claude_code_config),
-        ("claude-desktop", args.claude_desktop_config),
-        ("cursor", args.cursor_config),
-        ("codex", args.codex_config),
+    for client, flag_name, flag_val in (
+        ("claude-code", "--claude-code-config", args.claude_code_config),
+        ("claude-desktop", "--claude-desktop-config", args.claude_desktop_config),
+        ("cursor", "--cursor-config", args.cursor_config),
+        ("codex", "--codex-config", args.codex_config),
     ):
         if flag_val:
-            overrides[client] = pathlib.Path(flag_val)
+            override_path = pathlib.Path(flag_val)
+            if not override_path.is_file():
+                print(
+                    f"error: explicit config file for {flag_name} does not exist or is not a file",
+                    file=sys.stderr,
+                )
+                return diagnose.EXIT_USAGE
+            overrides[client] = override_path
 
     pids: dict[str, int] = {}
     for raw in args.pid:
@@ -328,10 +366,25 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: could not load --live-status {raw!r}: {exc}", file=sys.stderr)
             return diagnose.EXIT_USAGE
 
+    client_tokens: dict[str, str] = {}
     try:
+        for raw in args.client_token_env:
+            client, env_name = _parse_key_value(raw, "--client-token-env", configs.CLIENTS)
+            if client in client_tokens:
+                raise ValueError(f"duplicate token authorization for {client}")
+            tok = os.environ.get(env_name)
+            if tok and tok.strip():
+                client_tokens[client] = tok.strip()
+        for raw in args.client_token_file:
+            client, file_path = _parse_key_value(raw, "--client-token-file", configs.CLIENTS)
+            if client in client_tokens:
+                raise ValueError(f"duplicate token authorization for {client}")
+            tok = pathlib.Path(file_path).read_text(encoding="utf-8").strip()
+            if tok:
+                client_tokens[client] = tok
         ui_token = _read_token(args.ui_token_env, args.ui_token_file, "ui")
         http_token = _read_token(args.http_token_env, args.http_token_file, "http")
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return diagnose.EXIT_USAGE
 
@@ -339,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
         intended_release=args.intended_release,
         intended_root=intended_root,
         binary_path=args.binary,
+        expected_sha256=args.expected_sha256,
         home=home,
         os_name=os_name,
         path_env=path_env,
@@ -348,17 +402,17 @@ def main(argv: list[str] | None = None) -> int:
         server_name=args.server_name,
         ui_url=args.ui_url,
         ui_token=ui_token,
-        ui_root=args.ui_root,
         ui_host_header=args.ui_host_header,
         ui_ca_file=args.ui_ca_file,
         http_url=args.http_url,
         http_token=http_token,
-        http_root=args.http_root,
         http_host_header=args.http_host_header,
         http_ca_file=args.http_ca_file,
         pids=pids,
         live_status_captures=captures,
+        client_tokens=client_tokens,
         probe_configured_remotes=args.probe_configured_remotes,
+        allow_exec_configured=args.allow_exec_configured,
         expected_clients=set(args.expect_client),
         allow_exec=not args.no_exec,
         timeout=args.timeout,

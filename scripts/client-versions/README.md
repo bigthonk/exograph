@@ -19,24 +19,47 @@ correction survives an installed cross-client handoff) by verifying *which binar
 
 ## Safety guarantees
 
-- **Read-only:** never terminates an app or server, never edits client configurations,
-  never runs `exograph init`, `sync`, or writes to any memory root.
+- **Read-only diagnosis:** makes no intentional changes to notes, indexed data, or client
+  configurations; never terminates an app or server, never edits client files, and never
+  runs `exograph init` or `sync`. (Note: if you invoke Exograph's own `status` tool
+  manually against a legacy `0.1.0` SQLite index, SQLite may create `-wal` and `-shm`
+  files beside `index.db`, as noted in [docs/support/setup.md](../../docs/support/setup.md).)
+- **No execution of untrusted configured binaries by default:** only the operator's
+  authorized `--binary` (and configured entries matching its exact inode) are executed for
+  `--version`. Different configured executables are inspected by path, permissions and
+  SHA-256 without running them unless `--allow-exec-configured` is passed, and disabled
+  entries are never executed or probed.
 - **Explicit paths and authorized probes only — no scanning:** reads only the documented
-  config file for each client (or explicit `--*-config` overrides), inspects only explicit
-  PIDs (`--pid`), and contacts only explicit URLs (`--ui-url`, `--http-url`, or opted-in
-  `--probe-configured-remotes`). Never scans filesystems, process tables, or network ports.
-- **No credential disclosure:** bearer tokens are passed only by environment variable name
-  (`--http-token-env`, `--ui-token-env`) or private file (`--http-token-file`,
-  `--ui-token-file`), never as command-line values. Config `env` and `headers` values, URL
-  userinfo/queries/fragments, and token shapes are stripped before output.
-- **Opaque root identity:** local roots are reported by a deterministic SHA-256 digest
-  (`root:<16-hex>`) of their canonical real path, so symlinked paths to the same memory
-  match while distinct roots (even with the same `organisation` name) do not — without
-  exposing raw filesystem paths.
+  config file for each client (or explicit `--*-config` overrides, exiting `2` if an
+  explicit override file is missing), inspects only explicit PIDs (`--pid`), and contacts
+  only explicit URLs (`--ui-url`, `--http-url`, or opted-in `--probe-configured-remotes`).
+  Never scans filesystems, process tables, or network ports.
+- **No credential disclosure or arbitrary env-var exfiltration:** bearer tokens are passed
+  only by environment variable name (`--http-token-env`, `--ui-token-env`,
+  `--client-token-env`) or private file (`--*-token-file`), never as command-line values.
+  Config-supplied `bearer_token_env_var` names are **never** read automatically. Non-loopback
+  plaintext `http://` authenticated probes are refused (`insecure_transport`). Config `env`
+  and `headers` values, URL userinfo/queries/fragments/token segments, and untrusted remote
+  fields are stripped or allowlist-validated before output.
+- **Opaque root identity & strict live-root verification:** local roots are reported by a
+  deterministic SHA-256 digest (`root:<16-hex>`) of their canonical real path. Configured
+  root identity (`configured_root_identity`) and independently observed live root identity
+  (`observed_live_root_identity`) are kept strictly separate. Because Exograph's `status`
+  tool omits local filesystem paths, a live `status` check alone cannot certify the live
+  root (`unobservable_live_root`, exit `3`); pass `--pid <target>=<pid>` on Linux to verify
+  the running process's actual `--root` and launch environment. Pass `--redact-paths` to
+  replace local paths in `configured_command` with opaque placeholders for sharing reports.
+- **Honest binary provenance:** path-based classification (`heuristic_release_path`,
+  `source_build`, `cargo_install`, `custom_path`) is a heuristic only — a locally compiled
+  binary copied into `~/.local/bin/exograph` cannot be distinguished by path alone. Pass
+  `--expected-sha256 <hex>` to verify cryptographic provenance against a trusted release
+  digest.
 - **Honest live observation:** a fresh CLI `exograph --version` invocation checks the file
   on disk only; it **cannot** establish the version of an already-running stdio client.
-  Unobserved configured instances are explicitly flagged `unobservable_instance` (exit `3`)
-  with client-specific manual fallback instructions.
+  Similarly, probing a remote URL from this tool opens a new connection and cannot prove
+  which backend serves an already-open client session. Unobserved configured instances are
+  explicitly flagged (`unobservable_instance` / `unobservable_live_root`, exit `3`) with
+  client-specific manual fallback instructions.
 
 Standard library only (Python 3.9+).
 
@@ -48,8 +71,8 @@ python3 scripts/client-versions/check_clients.py \
   --intended-root "$HOME/exograph"
 ```
 
-With authorized UI and HTTP probes, explicit server PIDs, and manual `status` captures
-from stdio clients:
+With authorized UI and HTTP probes, explicit server PIDs, release SHA-256 verification,
+and manual `status` captures from stdio clients:
 
 ```sh
 python3 scripts/client-versions/check_clients.py \
@@ -58,10 +81,13 @@ python3 scripts/client-versions/check_clients.py \
   --binary "$HOME/.local/bin/exograph" \
   --ui-url http://127.0.0.1:4747 \
   --ui-token-env EXOGRAPH_UI_TOKEN \
+  --pid ui=12340 \
   --http-url https://memory.example.org/mcp \
   --http-token-env EXOGRAPH_HTTP_TOKEN \
+  --pid http=12341 \
   --pid claude-code=12345 \
   --live-status claude-code=/tmp/claude-status.json \
+  --redact-paths \
   --json
 ```
 
@@ -69,10 +95,10 @@ python3 scripts/client-versions/check_clients.py \
 
 | Exit | Meaning |
 |---|---|
-| `0` | All active targets verified clean: live observations match intended release and root |
-| `1` | One or more concrete mismatches, stale processes, source builds, wrong roots, missing binaries, or inaccessible/unauthorized remotes |
-| `2` | Invalid CLI usage or unreadable explicit input file |
-| `3` | No concrete mismatch found, but at least one configured instance is `unobservable_instance` and requires manual verification |
+| `0` | All active targets verified clean with live version and live root evidence |
+| `1` | One or more concrete mismatches, stale processes, conflicting evidence, wrong chains, source builds, wrong roots, non-executable binaries, or incomplete/inaccessible/unauthorized probes |
+| `2` | Invalid CLI usage or missing/unreadable explicit input file |
+| `3` | No concrete mismatch found, but at least one configured instance has unobservable live version, live root, or unexecuted binary version (manual check required) |
 
 ### What is reported per target
 
@@ -80,16 +106,18 @@ For each of **Claude Code**, **Claude Desktop**, **Cursor**, **Codex**, **UI** a
 **HTTP**, the report separates:
 
 1. **Intended release** (`--intended-release`)
-2. **Installed version** (on-disk binary version, origin, digest, and `PATH` shadowing)
+2. **Installed version** (on-disk binary version, path heuristic, digest, optional
+   `--expected-sha256` verification, and `PATH` shadowing)
 3. **Configured command** (sanitized launch command or endpoint URL, plus on-disk version
    of a local configured command, explicitly marked *disk only, not live*)
 4. **Observed live MCP / UI server version** (only populated by an authorized live HTTP
    `initialize` + `status` probe, live UI `/api/session` + `/api/status` probe, or an
-   operator-captured live client `status` tool response)
+   operator-captured live client `status` tool response; endpoint probes for client configs
+   are reported separately as `observed_endpoint_version`)
 5. **Transport** (`stdio`, `streamable-http`, `sse`, `http-ui`, or `none`)
-6. **Opaque root identity** (`root:<16-hex>` for canonical local paths, or
-   `remote-status:<16-hex>` when only remote `status` is observable — noting that `status`
-   omits the server's local filesystem path)
+6. **Opaque root identity** (separating `configured_root_identity` from
+   `observed_live_root_identity` and `remote_status_fingerprint`, where `status` alone
+   cannot prove the server's local filesystem path)
 
 ### Explicit config paths (no scanning)
 
@@ -107,24 +135,23 @@ For each of **Claude Code**, **Claude Desktop**, **Cursor**, **Codex**, **UI** a
 
 Stdio MCP servers run as private child processes of each assistant app. Neither this tool
 nor a fresh `exograph --version` shell command can read their private stdio pipes. When a
-client is flagged `unobservable_instance`:
+client is flagged `unobservable_instance` or `unobservable_live_root`:
 
 1. **Claude Code:** In the running session, call Exograph's `status` tool with `{}` (or
    inspect `/mcp`). Verify `server.version`, `server.role` and `server.chain` (expected
    `["person:<you>", "agent:claude-code"]`).
 2. **Claude Desktop:** In an open chat, ask Claude Desktop to call Exograph's `status`
-   tool with `{}`. Verify `server.version` and `server.chain`. Note that closing the
-   window does not always stop the MCP child; use full Quit (`Cmd+Q` on macOS or Quit from
-   the app menu).
+   tool with `{}`. Verify `server.version` and `server.chain`. Closing a window does not
+   always stop the MCP child; use full Quit (`Cmd+Q` on macOS or Quit from the app menu).
 3. **Cursor:** Check Cursor's MCP settings panel to confirm `exograph` is enabled and
    connected, then ask Cursor to call `status` with `{}` and verify `server.version` and
    `server.chain`.
 4. **Codex:** In an active Codex session, ask Codex to call `status` with `{}`. Note that
    `codex mcp get exograph` inspects saved configuration only, not a running session.
-5. **Optional capture verification:** Save a client's read-only `status` JSON response
-   (keeping private notes/credentials out of shared logs) and pass
-   `--live-status <client>=<file>` to `check_clients.py` to verify version parity
-   automatically alongside config, binary, and root checks.
+5. **Combining version + live-root evidence:** Save a client's read-only `status` JSON
+   response (keeping private notes/credentials out of shared logs) and pass
+   `--live-status <client>=<file>` together with `--pid <client>=<pid>` (on Linux) to
+   verify both live version/chain and live root path simultaneously.
 
 ---
 
@@ -149,7 +176,7 @@ python3 scripts/client-versions/check_clients.py \
 Record:
 - The opaque `Intended root` ID (and check whether any client points at a different root,
   such as a separate legacy root like `~/exograph-legacy`).
-- Which binary path each client is configured to run (e.g., `~/.local/bin/exograph`,
+- Which binary path each client is configured to run (for example `~/.local/bin/exograph`,
   Homebrew, `~/.cargo/bin/exograph`, or a checkout source build under `target/`).
 - Whether `PATH` shadowing exists (`path_shadowing` flag).
 
@@ -162,16 +189,15 @@ local notes.
    `exograph serve --http` server before copying, so no write or SQLite transaction is in
    flight.
 2. Back up your primary memory root into a new private directory (`0700`), rejecting
-   unexpected symlinks first (the same safety check used in the 0.2.0 release notes):
+   unexpected symlinks first (the same safety check used in the 0.2.0 release notes) and
+   capturing the backup path in `BACKUP_DIR` in your current shell:
 
    ```sh
-   (
-   set -eu
-   memory="$HOME/exograph"
-   [ ! -e "$memory" ] || memory="$(cd -P "$memory" && pwd -P)"
-   links="$(
-     [ -e "$memory" ] || exit 0
-     cd "$memory" || exit 1
+   MEMORY_DIR="$HOME/exograph"
+   [ ! -e "$MEMORY_DIR" ] || MEMORY_DIR="$(cd -P "$MEMORY_DIR" && pwd -P)"
+   LINKS="$(
+     [ -e "$MEMORY_DIR" ] || exit 0
+     cd "$MEMORY_DIR" || exit 1
      [ ! -L exograph.toml ] || [ -f exograph.toml ] || echo ./exograph.toml
      for d in . ./credentials ./index ./mirrors ./vaults ./vaults/person ./vaults/team ./vaults/agent; do
        if [ "$d" = . ] || [ -L "$d" ]; then
@@ -181,21 +207,23 @@ local notes.
        fi
      done
    )"
-   if [ -n "$links" ]; then
-     printf '%s\n' "Nothing was copied. Unexpected symlinks in $memory:" "$links" >&2
-     exit 1
+   if [ -n "$LINKS" ]; then
+     printf '%s\n' "Nothing was copied. Unexpected symlinks in $MEMORY_DIR:" "$LINKS" >&2
+     false
+   else
+     BACKUP_DIR="$(mktemp -d "$HOME/exograph-backup-before-upgrade.XXXXXX")"
+     chmod 700 "$BACKUP_DIR"
+     cp -RLp "$MEMORY_DIR" "$BACKUP_DIR/memory"
+     printf 'Backed up primary root to %s/memory\n' "$BACKUP_DIR"
    fi
-   backup="$(mktemp -d "$HOME/exograph-backup-before-upgrade.XXXXXX")"
-   chmod 700 "$backup"
-   cp -RLp "$memory" "$backup/memory"
-   echo "Backed up primary root to $backup/memory"
-   )
    ```
+
+   Record the printed `$BACKUP_DIR` value somewhere private before continuing.
 
 3. **Separate legacy root:** If you maintain a separate legacy root (for example,
    `$HOME/exograph-legacy` pinned to `0.1.0` while active clients use `$HOME/exograph`, or
-   a root you plan to retire), run the same read-only backup loop for that directory too
-   into its own private backup folder (for example `$HOME/exograph-legacy-backup.XXXXXX`).
+   a root you plan to retire), run the same symlink check and copy into its own private
+   backup folder (for example `LEGACY_BACKUP_DIR="$(mktemp -d "$HOME/exograph-legacy-backup.XXXXXX")"`).
    Keep its `exograph.toml` and `vaults/` untouched until post-upgrade verification passes.
 
 ### 3. Install the intended release
@@ -205,19 +233,26 @@ Install the release binary without editing clients automatically:
 - Release installer:
   ```sh
   curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.2.0/install.sh | sh
+  EXO_NEW="$HOME/.local/bin/exograph"
   ```
 - Or Homebrew:
   ```sh
   brew update && brew upgrade bigthonk/tap/exograph
+  EXO_NEW="$(brew --prefix)/bin/exograph"
   ```
 - **Avoid `cargo install exograph` for 0.2.0:** crates.io still serves `0.1.0`, and
   `~/.cargo/bin/exograph` can shadow `~/.local/bin/exograph` on `PATH`.
 
-Check the on-disk binary (`~/.local/bin/exograph --version`) and review whether any client
-still points to a hardcoded old path, a checkout source build, or the separate legacy
-root. If a client config must change, edit it deliberately using that client's documented
-procedure (see [docs/GUIDE.md](../../docs/GUIDE.md#check-the-clients)); never let a
-diagnostic tool edit client configs for you.
+Verify the explicit executable path directly (not bare `exograph`, which may be shadowed):
+
+```sh
+"$EXO_NEW" --version
+```
+
+Review whether any client still points to a hardcoded old path, a checkout source build, or
+the separate legacy root. If a client config must change, edit it deliberately using that
+client's documented procedure (see [docs/GUIDE.md](../../docs/GUIDE.md#check-the-clients));
+never let a diagnostic tool edit client configs for you.
 
 ### 4. Restart clients and servers (manual, graceful)
 
@@ -230,12 +265,12 @@ Restart each surface **manually** (never force-kill an app):
 2. **Claude Desktop:** fully quit the application (`Cmd+Q` / Quit menu) and reopen it.
 3. **Cursor:** reload MCP servers in Cursor settings or fully quit and reopen Cursor.
 4. **Codex:** end active Codex sessions and start a new session.
-5. **UI (`exograph ui`):** stop the running local UI process cleanly (`Ctrl-C` / `SIGTERM`)
-   and restart with the new binary and intended `--root`.
-6. **Hosted HTTP (`exograph serve --http`):** send `SIGTERM` so in-flight tool calls
-   finish within their grace window, then start the service with the new binary and
-   intended `--root` (and `--ui` if serving the web UI). Keep bearer tokens in private
-   secret stores or environment variables, never in shell history or logs.
+5. **UI (`"$EXO_NEW" ui --root "$HOME/exograph"`):** stop the running local UI process
+   cleanly (`Ctrl-C` / `SIGTERM`) and restart with `"$EXO_NEW"` and the intended `--root`.
+6. **Hosted HTTP (`"$EXO_NEW" serve --root ... --http ...`):** send `SIGTERM` so in-flight
+   tool calls finish within their grace window, then start the service with `"$EXO_NEW"`
+   and the intended `--root` (and `--ui` if serving the web UI). Keep bearer tokens in
+   private secret stores or environment variables, never in shell history or logs.
 
 ### 5. Reindex
 
@@ -245,9 +280,10 @@ their indexes separately inside the same root.
 
 - Notes in `0.2.0` are searchable immediately.
 - Code repositories are indexed automatically by the first `0.2.0` server that acquires
-  `index/rattle-v1/sync.lock`, or you can reindex explicitly before starting assistants:
+  `index/rattle-v1/sync.lock`, or you can reindex explicitly before starting assistants
+  using the verified absolute executable path:
   ```sh
-  exograph sync --root "$HOME/exograph"
+  "$EXO_NEW" sync --root "$HOME/exograph"
   ```
   (Add `--no-fetch` to reindex existing local mirrors offline.)
 - Leave any legacy `index/index.db` in place until rollback is no longer needed; `0.2.0`
@@ -257,15 +293,15 @@ their indexes separately inside the same root.
 
 ### 6. Verification
 
-Run `check_clients.py` against the intended release and intended root, supplying explicit
-URLs/token env vars for UI and HTTP and (optionally) explicit PIDs and live `status`
-captures from stdio clients:
+Run `check_clients.py` against the intended release, verified binary path, and intended
+root, supplying explicit URLs/token env vars for UI and HTTP and explicit PIDs / live
+`status` captures where available:
 
 ```sh
 python3 scripts/client-versions/check_clients.py \
   --intended-release 0.2.0 \
   --intended-root "$HOME/exograph" \
-  --binary "$HOME/.local/bin/exograph" \
+  --binary "$EXO_NEW" \
   --ui-url http://127.0.0.1:4747 \
   --ui-token-env EXOGRAPH_UI_TOKEN \
   --http-url https://memory.example.org/mcp \
@@ -273,15 +309,17 @@ python3 scripts/client-versions/check_clients.py \
 ```
 
 Confirm:
-- `Installed binary` matches `--intended-release`, is a `release_install` (not
-  `source_build`), and has no `path_shadowing`.
+- `Installed binary` matches `--intended-release`, is executable, has no `source_build` or
+  `path_shadowing` flags (and matches `--expected-sha256` if supplied).
 - Every active client shows:
-  - `Configured cmd` pointing to the intended binary (not a source build or old path)
-  - `Root identity` matching `Intended root` (not the separate legacy root)
+  - `Configured cmd` pointing to `"$EXO_NEW"` (not a source build or old path)
+  - `Configured root` and `Observed live root` matching `Intended root` (not the separate
+    legacy root)
   - `Observed live` equal to `--intended-release` (via live probe for UI/HTTP, or via the
     [manual fallback](#manual-fallback-for-clients-without-introspection) / `--live-status`
     for stdio clients)
-  - No `stale_process`, `version_mismatch`, `root_mismatch`, or `inaccessible_remote` flags
+  - Zero `stale_process`, `version_mismatch`, `conflicting_live_evidence`,
+    `identity_mismatch`, `root_mismatch`, `probe_incomplete`, or `inaccessible_remote` flags
 - In each client's live `status` output, check that `totals.behind` drops to `0` once
   reindexing completes and no repository reports an unexpected `sync_error`.
 
@@ -301,19 +339,21 @@ upgrade:
    # If installed via Homebrew (tap only carries the latest version):
    # brew uninstall exograph
    curl -fsSL https://github.com/bigthonk/exograph/releases/download/v0.1.0/install.sh | sh
+   EXO_OLD="$HOME/.local/bin/exograph"
    ```
-3. Confirm `~/.local/bin/exograph --version` reports `exograph 0.1.0`. If any client still
-   points to a different binary path (such as Homebrew), update it manually.
-4. Refresh the `0.1.0` SQLite index over the notes written since the upgrade:
+3. Confirm `"$EXO_OLD" --version` reports `exograph 0.1.0`. If any client still points to a
+   different binary path (such as Homebrew), update it manually.
+4. Refresh the `0.1.0` SQLite index over the notes written since the upgrade using the
+   verified `0.1.0` executable path:
    ```sh
-   ~/.local/bin/exograph sync --root "$HOME/exograph" --no-fetch
+   "$EXO_OLD" sync --root "$HOME/exograph" --no-fetch
    ```
 5. Restart your assistants and HTTP server, then verify rollback with:
    ```sh
    python3 scripts/client-versions/check_clients.py \
      --intended-release 0.1.0 \
      --intended-root "$HOME/exograph" \
-     --binary "$HOME/.local/bin/exograph"
+     --binary "$EXO_OLD"
    ```
 
 #### Option B: Restore the pre-upgrade snapshot or switch back to a separate legacy root
@@ -322,18 +362,23 @@ Use this if you want the exact pre-upgrade root state (this discards any notes w
 the upgraded root after the backup) or if you kept a separate legacy root untouched.
 
 1. Gracefully quit all assistants and stop all Exograph servers.
-2. Reinstall `0.1.0` as in Option A.
+2. Reinstall `0.1.0` as in Option A and confirm `"$EXO_OLD" --version` says `exograph 0.1.0`.
 3. Either:
-   - **Restore snapshot:** move the upgraded root aside (for example,
-     `mv "$HOME/exograph" "$HOME/exograph-failed-0.2.0"`), then copy the private backup
-     back into place with `cp -RLp "$backup/memory" "$HOME/exograph"`, **or**
+   - **Restore snapshot:** set `BACKUP_DIR` explicitly to the private backup folder printed
+     in Step 2, verify its `exograph.toml` exists before moving anything, then restore:
+     ```sh
+     BACKUP_DIR="$HOME/exograph-backup-before-upgrade.<replace-with-your-dir>"
+     test -f "$BACKUP_DIR/memory/exograph.toml"
+     mv "$HOME/exograph" "$HOME/exograph-failed-0.2.0"
+     cp -RLp "$BACKUP_DIR/memory" "$HOME/exograph"
+     ```
    - **Switch back to the separate legacy root:** leave the upgraded root aside for
      inspection and manually point each client's `--root` (and hosted server `--root`)
      back to the separate legacy root (for example, `$HOME/exograph-legacy`).
 4. Restart your assistants and HTTP server, then verify with `check_clients.py` targeting
-   `--intended-release 0.1.0` and `--intended-root "$HOME/exograph-legacy"` (or the
-   restored root) so every client's opaque `root_identity` confirms it is back on the
-   expected root and `0.1.0` binary.
+   `--intended-release 0.1.0`, `--binary "$EXO_OLD"`, and `--intended-root "$HOME/exograph-legacy"`
+   (or the restored root) so every client's opaque `root_identity` confirms it is back on
+   the expected root and `0.1.0` binary.
 
 ---
 

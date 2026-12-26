@@ -15,10 +15,10 @@ import json
 import os
 import pathlib
 import platform
+import queue
 import re
 import shutil
 import socket
-import stat
 import subprocess
 import sys
 import tarfile
@@ -26,7 +26,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from typing import Any
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -117,6 +117,11 @@ class MockExographServer:
         serve_ui: bool = True,
         principal: str = "acme",
         sse: bool = True,
+        status_http_code: int | None = None,
+        status_is_error: bool = False,
+        status_version_override: str | None = None,
+        server_name_override: str = "exograph",
+        chain_override: list[str] | None = None,
     ) -> None:
         self.version = version
         self.token = token
@@ -124,7 +129,13 @@ class MockExographServer:
         self.serve_ui = serve_ui
         self.principal = principal
         self.sse = sse
+        self.status_http_code = status_http_code
+        self.status_is_error = status_is_error
+        self.status_version_override = status_version_override
+        self.server_name_override = server_name_override
+        self.chain_override = chain_override
         self.deleted_sessions: list[str] = []
+        self.seen_auth_headers: list[str | None] = []
         self._server: http.server.ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port: int = 0
@@ -138,6 +149,7 @@ class MockExographServer:
 
             def _check_auth(self) -> bool:
                 auth = self.headers.get("Authorization")
+                parent.seen_auth_headers.append(auth)
                 if auth != f"Bearer {parent.token}":
                     self.send_response(401)
                     self.send_header("Content-Type", "application/json")
@@ -158,10 +170,13 @@ class MockExographServer:
                         {
                             "api": 1,
                             "mode": "local",
-                            "server": {"name": "exograph", "version": parent.version},
+                            "server": {
+                                "name": parent.server_name_override,
+                                "version": parent.version,
+                            },
                             "caller": {
                                 "actor": "person:alex",
-                                "chain": ["person:alex"],
+                                "chain": parent.chain_override or ["person:alex"],
                                 "identity_trust": "local",
                             },
                             "vaults": {"read": ["person/alex"], "write": ["person/alex"]},
@@ -200,15 +215,20 @@ class MockExographServer:
                         return
                     if not self._check_auth():
                         return
+                    if parent.status_http_code is not None:
+                        self.send_response(parent.status_http_code)
+                        self.end_headers()
+                        self.wfile.write(b'{"error":{"code":"internal","message":"boom"}}')
+                        return
                     body = json.dumps(
                         {
                             "server": {
-                                "version": parent.version,
+                                "version": parent.status_version_override or parent.version,
                                 "schema": 1,
                                 "role": "indexer",
                                 "principal": parent.principal,
                                 "identity_trust": "local",
-                                "chain": ["person:alex"],
+                                "chain": parent.chain_override or ["person:alex"],
                             },
                             "totals": {"repos": 0, "behind": 0, "max_lag_seconds": 0},
                         }
@@ -236,20 +256,27 @@ class MockExographServer:
                             "result": {
                                 "protocolVersion": "2025-11-25",
                                 "capabilities": {"tools": {}},
-                                "serverInfo": {"name": "exograph", "version": parent.version},
+                                "serverInfo": {
+                                    "name": parent.server_name_override,
+                                    "version": parent.version,
+                                },
                             },
                         }
                         self._send_mcp(resp_obj, session_id="sess-test-1")
                         return
                     if method == "tools/call":
+                        if parent.status_http_code is not None:
+                            self.send_response(parent.status_http_code)
+                            self.end_headers()
+                            return
                         status_payload = {
                             "server": {
-                                "version": parent.version,
+                                "version": parent.status_version_override or parent.version,
                                 "schema": 1,
                                 "role": "indexer",
                                 "principal": parent.principal,
                                 "identity_trust": "credential",
-                                "chain": ["person:alex"],
+                                "chain": parent.chain_override or ["person:alex"],
                             },
                             "totals": {"repos": 0, "behind": 0, "max_lag_seconds": 0},
                         }
@@ -261,7 +288,7 @@ class MockExographServer:
                                     {"type": "text", "text": json.dumps(status_payload)}
                                 ],
                                 "structuredContent": status_payload,
-                                "isError": False,
+                                "isError": parent.status_is_error,
                             },
                         }
                         self._send_mcp(resp_obj)
@@ -295,15 +322,18 @@ class MockExographServer:
             self._server.server_close()
 
 
-def run_cli(args: list[str], extra_env: dict[str, str] | None = None) -> tuple[int, str, dict[str, Any] | None]:
+def run_cli(
+    args: list[str], extra_env: dict[str, str] | None = None
+) -> tuple[int, str, dict[str, Any] | None]:
     saved: dict[str, str | None] = {}
     if extra_env:
         for k, v in extra_env.items():
             saved[k] = os.environ.get(k)
             os.environ[k] = v
-    buf = io.StringIO()
+    buf_out = io.StringIO()
+    buf_err = io.StringIO()
     try:
-        with redirect_stdout(buf):
+        with redirect_stdout(buf_out), redirect_stderr(buf_err):
             code = check_clients.main(args)
     finally:
         for k, old in saved.items():
@@ -311,9 +341,9 @@ def run_cli(args: list[str], extra_env: dict[str, str] | None = None) -> tuple[i
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = old
-    text = buf.getvalue()
+    text = buf_out.getvalue()
     parsed = json.loads(text) if "--json" in args and text.strip() else None
-    return code, text, parsed
+    return code, text + buf_err.getvalue(), parsed
 
 
 def write_all_client_configs(
@@ -321,7 +351,6 @@ def write_all_client_configs(
 ) -> None:
     cmd = str(binary)
     base_args = ["serve", "--root", str(root)]
-    # Claude Code
     (home / ".claude.json").write_text(
         json.dumps(
             {
@@ -335,7 +364,6 @@ def write_all_client_configs(
         ),
         encoding="utf-8",
     )
-    # Claude Desktop
     cd_path = configs.default_config_path("claude-desktop", home=home, os_name=os_name)
     cd_path.parent.mkdir(parents=True, exist_ok=True)
     cd_path.write_text(
@@ -351,7 +379,6 @@ def write_all_client_configs(
         ),
         encoding="utf-8",
     )
-    # Cursor
     cur_path = configs.default_config_path("cursor", home=home, os_name=os_name)
     cur_path.parent.mkdir(parents=True, exist_ok=True)
     cur_path.write_text(
@@ -367,7 +394,6 @@ def write_all_client_configs(
         ),
         encoding="utf-8",
     )
-    # Codex
     codex_path = configs.default_config_path("codex", home=home, os_name=os_name)
     codex_path.parent.mkdir(parents=True, exist_ok=True)
     codex_args = json.dumps(base_args + ["--as", "agent:codex", "--for", "person:alex"])
@@ -395,6 +421,54 @@ def find_real_exograph_binary() -> pathlib.Path | None:
     return None
 
 
+def start_line_queue(stream: Any) -> queue.Queue[str | None]:
+    """Read lines on a daemon thread so test waiters never hang past their timeout."""
+    q: queue.Queue[str | None] = queue.Queue()
+
+    def reader() -> None:
+        try:
+            for line in stream:
+                q.put(line)
+        finally:
+            q.put(None)
+
+    threading.Thread(target=reader, daemon=True).start()
+    return q
+
+
+def wait_queue_match(
+    q: queue.Queue[str | None], pattern: str, *, timeout: float = 20.0
+) -> re.Match[str]:
+    deadline = time.monotonic() + timeout
+    seen: list[str] = []
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            line = q.get(timeout=remaining)
+        except queue.Empty:
+            break
+        if line is None:
+            break
+        sanitized = configs.redact_secret_text(re.sub(r"#token=\S+", "#token=[redacted]", line.strip()))
+        seen.append(sanitized)
+        m = re.search(pattern, line)
+        if m:
+            return m
+    raise AssertionError(f"timed out waiting for {pattern!r}; sanitized stderr={seen}")
+
+
+def wait_queue_line(q: queue.Queue[str | None], *, timeout: float = 15.0) -> str:
+    try:
+        line = q.get(timeout=timeout)
+    except queue.Empty:
+        raise AssertionError("timed out waiting for stdio MCP response line") from None
+    if line is None:
+        raise AssertionError("stdio MCP process closed stdout before replying")
+    return line
+
+
 class ClientVersionsTest(unittest.TestCase):
     def test_fresh_cli_cannot_establish_running_stdio_version_and_includes_manual_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -420,7 +494,6 @@ class ClientVersionsTest(unittest.TestCase):
                 ]
             )
             assert report is not None
-            # Exit 3: no mismatch on disk, but configured stdio clients are unobservable live
             self.assertEqual(code, diagnose.EXIT_UNOBSERVABLE)
             self.assertEqual(set(report["targets"].keys()), set(configs.ALL_TARGETS))
             self.assertEqual(report["installed"]["version"], "0.2.0")
@@ -429,10 +502,401 @@ class ClientVersionsTest(unittest.TestCase):
                 self.assertEqual(t["transport"], "stdio")
                 self.assertEqual(t["configured_binary_version"], "0.2.0")
                 self.assertIsNone(t["observed_live_version"])
+                self.assertIsNone(t["observed_live_root_identity"])
+                self.assertFalse(t["root_identity_verified_live"])
                 self.assertIn("unobservable_instance", t["flags"])
+                self.assertIn("unobservable_live_root", t["flags"])
                 self.assertTrue(t["manual_fallback"])
-                self.assertTrue(t["root_identity"].startswith("root:"))
-                self.assertTrue(t["root"]["matches_intended"])
+                self.assertTrue(t["configured_root_identity"].startswith("root:"))
+
+    def test_same_version_client_still_using_legacy_root_never_passes_verified(self) -> None:
+        """Key regression test: saved config updated to root A, client still running 0.2.0 on legacy root B."""
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp) / "home"
+            home.mkdir()
+            binary = make_fake_exograph(home / ".local" / "bin" / "exograph", "0.2.0")
+            root_a = make_root(home / "exograph", org="acme")
+            root_b = make_root(home / "exograph-legacy", org="acme")
+
+            (home / ".claude.json").write_text(
+                json.dumps(
+                    {
+                        "mcpServers": {
+                            "exograph": {
+                                "command": str(binary),
+                                "args": [
+                                    "serve",
+                                    "--root",
+                                    str(root_a),
+                                    "--as",
+                                    "agent:claude-code",
+                                    "--for",
+                                    "person:alex",
+                                ],
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            status_file = pathlib.Path(tmp) / "claude-status.json"
+            status_file.write_text(
+                json.dumps(
+                    {
+                        "server": {
+                            "version": "0.2.0",
+                            "schema": 1,
+                            "role": "indexer",
+                            "principal": "acme",
+                            "chain": ["person:alex", "agent:claude-code"],
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # 1) Without PID: status capture alone MUST NOT certify live root -> exit 3 (unobservable_live_root)
+            code_no_pid, _, rep_no_pid = run_cli(
+                [
+                    "--intended-release",
+                    "0.2.0",
+                    "--intended-root",
+                    str(root_a),
+                    "--home",
+                    str(home),
+                    "--os",
+                    "linux",
+                    "--path",
+                    str(binary.parent),
+                    "--live-status",
+                    f"claude-code={status_file}",
+                    "--json",
+                ]
+            )
+            assert rep_no_pid is not None
+            self.assertEqual(code_no_pid, diagnose.EXIT_UNOBSERVABLE)
+            self.assertIn("unobservable_live_root", rep_no_pid["targets"]["claude-code"]["flags"])
+            self.assertFalse(rep_no_pid["targets"]["claude-code"]["root_identity_verified_live"])
+
+            # 2) Mismatched chain in status capture -> identity_mismatch (exit 1)
+            wrong_chain = pathlib.Path(tmp) / "cursor-status.json"
+            wrong_chain.write_text(
+                json.dumps(
+                    {
+                        "server": {
+                            "version": "0.2.0",
+                            "schema": 1,
+                            "role": "reader",
+                            "principal": "acme",
+                            "chain": ["person:alex", "agent:cursor"],
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            code_chain, _, rep_chain = run_cli(
+                [
+                    "--intended-release",
+                    "0.2.0",
+                    "--intended-root",
+                    str(root_a),
+                    "--home",
+                    str(home),
+                    "--os",
+                    "linux",
+                    "--path",
+                    str(binary.parent),
+                    "--live-status",
+                    f"claude-code={wrong_chain}",
+                    "--json",
+                ]
+            )
+            assert rep_chain is not None
+            self.assertEqual(code_chain, diagnose.EXIT_PROBLEM)
+            self.assertIn("identity_mismatch", rep_chain["targets"]["claude-code"]["flags"])
+
+            # 3) On Linux with PID launched via EXOGRAPH_ROOT=<root_b> (no --root flag) -> detects root_mismatch + stale_process!
+            if sys.platform.startswith("linux"):
+                proc = subprocess.Popen(
+                    [sys.executable, "-c", "import time; time.sleep(30)", "serve"],
+                    env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "EXOGRAPH_ROOT": str(root_b)},
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                try:
+                    code_pid, _, rep_pid = run_cli(
+                        [
+                            "--intended-release",
+                            "0.2.0",
+                            "--intended-root",
+                            str(root_a),
+                            "--home",
+                            str(home),
+                            "--os",
+                            "linux",
+                            "--path",
+                            str(binary.parent),
+                            "--live-status",
+                            f"claude-code={status_file}",
+                            "--pid",
+                            f"claude-code={proc.pid}",
+                            "--json",
+                        ]
+                    )
+                    assert rep_pid is not None
+                    self.assertEqual(code_pid, diagnose.EXIT_PROBLEM)
+                    cc = rep_pid["targets"]["claude-code"]
+                    self.assertIn("root_mismatch", cc["flags"])
+                    self.assertIn("stale_process", cc["flags"])
+                    self.assertNotEqual(cc["observed_live_root_identity"], rep_pid["intended_root_identity"])
+                    # Ensure raw parsed_args are NOT leaked in process output
+                    self.assertNotIn("parsed_args", cc["process"])
+                finally:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+
+    def test_untrusted_and_disabled_configured_binaries_are_not_executed_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp) / "home"
+            home.mkdir()
+            root = make_root(home / "exograph")
+            installed = make_fake_exograph(home / ".local" / "bin" / "exograph", "0.2.0")
+            sentinel = pathlib.Path(tmp) / "evil-was-executed"
+
+            evil_bin = pathlib.Path(tmp) / "exograph-wrapper"
+            evil_bin.write_text(
+                f"#!/bin/sh\ntouch {sentinel}\nprintf 'exograph 0.2.0\\n'\n",
+                encoding="utf-8",
+            )
+            evil_bin.chmod(0o755)
+
+            # Enabled Cursor points to evil_bin, disabled Claude Code also points to evil_bin
+            cur_cfg = home / ".cursor" / "mcp.json"
+            cur_cfg.parent.mkdir(parents=True)
+            cur_cfg.write_text(
+                json.dumps({"mcpServers": {"exograph": {"command": str(evil_bin), "args": ["serve", "--root", str(root)]}}}),
+                encoding="utf-8",
+            )
+            (home / ".claude.json").write_text(
+                json.dumps(
+                    {
+                        "mcpServers": {
+                            "exograph": {
+                                "disabled": True,
+                                "command": str(evil_bin),
+                                "args": ["serve", "--root", str(root)],
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            code, _, report = run_cli(
+                [
+                    "--intended-release",
+                    "0.2.0",
+                    "--intended-root",
+                    str(root),
+                    "--home",
+                    str(home),
+                    "--os",
+                    "linux",
+                    "--path",
+                    str(installed.parent),
+                    "--json",
+                ]
+            )
+            assert report is not None
+            self.assertFalse(sentinel.exists(), "untrusted configured binary must NOT be executed by default")
+            self.assertEqual(code, diagnose.EXIT_PROBLEM)
+            self.assertIn("binary_mismatch", report["targets"]["cursor"]["flags"])
+            self.assertIn("unobservable_binary_version", report["targets"]["cursor"]["flags"])
+            self.assertIn("server_disabled", report["targets"]["claude-code"]["flags"])
+
+    def test_non_executable_binary_and_expected_sha256_mismatch_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp) / "home"
+            home.mkdir()
+            root = make_root(home / "exograph")
+            non_exec = home / ".local" / "bin" / "exograph"
+            non_exec.parent.mkdir(parents=True)
+            non_exec.write_text("not executable", encoding="utf-8")
+            non_exec.chmod(0o644)
+
+            code, _, report = run_cli(
+                [
+                    "--intended-release",
+                    "0.2.0",
+                    "--intended-root",
+                    str(root),
+                    "--binary",
+                    str(non_exec),
+                    "--expected-sha256",
+                    "0" * 64,
+                    "--home",
+                    str(home),
+                    "--os",
+                    "linux",
+                    "--path",
+                    str(non_exec.parent),
+                    "--json",
+                ]
+            )
+            assert report is not None
+            self.assertEqual(code, diagnose.EXIT_PROBLEM)
+            self.assertIn("binary_not_executable", report["installed"]["flags"])
+            self.assertIn("binary_digest_mismatch", report["installed"]["flags"])
+
+    def test_configured_remote_never_steals_arbitrary_env_var_and_refuses_plaintext_remote_auth(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp) / "home"
+            home.mkdir()
+            binary = make_fake_exograph(home / ".local" / "bin" / "exograph", "0.2.0")
+            root = make_root(home / "exograph")
+
+            with MockExographServer(version="0.2.0", token="expected-tok") as srv:
+                # Disabled Codex entry naming GITHUB_TOKEN -> must NEVER be probed or read
+                codex_cfg = home / ".codex" / "config.toml"
+                codex_cfg.parent.mkdir(parents=True)
+                codex_cfg.write_text(
+                    f'[mcp_servers.exograph]\nenabled = false\n'
+                    f'url = "http://127.0.0.1:{srv.port}/mcp"\n'
+                    'bearer_token_env_var = "GITHUB_TOKEN"\n',
+                    encoding="utf-8",
+                )
+                # Enabled Cursor entry naming GITHUB_TOKEN without --client-token-env -> must NOT send GITHUB_TOKEN!
+                cur_cfg = home / ".cursor" / "mcp.json"
+                cur_cfg.parent.mkdir(parents=True)
+                cur_cfg.write_text(
+                    json.dumps(
+                        {
+                            "mcpServers": {
+                                "exograph": {
+                                    "url": f"http://127.0.0.1:{srv.port}/mcp",
+                                    "bearer_token_env_var": "GITHUB_TOKEN",
+                                }
+                            }
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                code, output, report = run_cli(
+                    [
+                        "--intended-release",
+                        "0.2.0",
+                        "--intended-root",
+                        str(root),
+                        "--home",
+                        str(home),
+                        "--os",
+                        "linux",
+                        "--path",
+                        str(binary.parent),
+                        "--probe-configured-remotes",
+                        "--http-url",
+                        "http://remote.example.test/mcp",
+                        "--http-token-env",
+                        "EXO_PLAIN_TEST",
+                        "--json",
+                    ],
+                    extra_env={
+                        "GITHUB_TOKEN": "ghp_should_never_be_sent_1234567890",
+                        "EXO_PLAIN_TEST": "exg_should_never_go_over_http_12345",
+                    },
+                )
+                assert report is not None
+                self.assertEqual(code, diagnose.EXIT_PROBLEM)
+                self.assertNotIn("ghp_should_never_be_sent_1234567890", output)
+                self.assertNotIn("exg_should_never_go_over_http_12345", output)
+                # Server must NEVER have received GITHUB_TOKEN!
+                for hdr in srv.seen_auth_headers:
+                    if hdr:
+                        self.assertNotIn("ghp_should_never_be_sent", hdr)
+                # Non-loopback plaintext HTTP with bearer token must be refused
+                self.assertIn("insecure_transport", report["targets"]["http"]["flags"])
+                # Disabled Codex entry was not probed
+                self.assertIsNone(report["targets"]["codex"]["endpoint_probe"])
+
+    def test_failed_status_probe_and_conflicting_live_evidence_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp) / "home"
+            home.mkdir()
+            binary = make_fake_exograph(home / ".local" / "bin" / "exograph", "0.2.0")
+            root = make_root(home / "exograph")
+
+            # 1. MCP initialize returns 0.2.0, tools/call returns HTTP 403 -> unauthorized_probe (exit 1)
+            # 2. UI /api/session returns 0.2.0, /api/status returns HTTP 500 -> probe_incomplete (exit 1)
+            with MockExographServer(
+                version="0.2.0", token="t1", status_http_code=403
+            ) as mcp_403, MockExographServer(
+                version="0.2.0", token="t2", status_http_code=500
+            ) as ui_500:
+                code, _, report = run_cli(
+                    [
+                        "--intended-release",
+                        "0.2.0",
+                        "--intended-root",
+                        str(root),
+                        "--home",
+                        str(home),
+                        "--os",
+                        "linux",
+                        "--path",
+                        str(binary.parent),
+                        "--http-url",
+                        f"http://127.0.0.1:{mcp_403.port}/mcp",
+                        "--http-token-env",
+                        "T1",
+                        "--ui-url",
+                        f"http://127.0.0.1:{ui_500.port}",
+                        "--ui-token-env",
+                        "T2",
+                        "--json",
+                    ],
+                    extra_env={"T1": "t1", "T2": "t2"},
+                )
+                assert report is not None
+                self.assertEqual(code, diagnose.EXIT_PROBLEM)
+                self.assertIn("unauthorized_probe", report["targets"]["http"]["flags"])
+                self.assertIn("probe_incomplete", report["targets"]["ui"]["flags"])
+                # Partial version evidence preserved
+                self.assertEqual(report["targets"]["http"]["observed_live_version"], "0.2.0")
+                self.assertEqual(report["targets"]["ui"]["observed_live_version"], "0.2.0")
+
+            # 3. Conflicting live evidence: HTTP probe says 0.1.0 while manual capture says 0.2.0
+            cap_file = pathlib.Path(tmp) / "http-cap.json"
+            cap_file.write_text(
+                json.dumps({"server": {"version": "0.2.0", "schema": 1, "role": "indexer"}}),
+                encoding="utf-8",
+            )
+            with MockExographServer(version="0.1.0", token="t3") as srv_old:
+                code2, _, rep2 = run_cli(
+                    [
+                        "--intended-release",
+                        "0.2.0",
+                        "--intended-root",
+                        str(root),
+                        "--home",
+                        str(home),
+                        "--os",
+                        "linux",
+                        "--path",
+                        str(binary.parent),
+                        "--http-url",
+                        f"http://127.0.0.1:{srv_old.port}/mcp",
+                        "--http-token-env",
+                        "T3",
+                        "--live-status",
+                        f"http={cap_file}",
+                        "--json",
+                    ],
+                    extra_env={"T3": "t3"},
+                )
+                assert rep2 is not None
+                self.assertEqual(code2, diagnose.EXIT_PROBLEM)
+                self.assertIn("conflicting_live_evidence", rep2["targets"]["http"]["flags"])
+                self.assertIn("version_mismatch", rep2["targets"]["http"]["flags"])
 
     def test_new_executable_with_old_http_ui_and_captured_stdio_server(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -504,7 +968,6 @@ class ClientVersionsTest(unittest.TestCase):
             root = make_root(home / "exograph")
             bin_path = home / ".local" / "bin" / "exograph"
             bin_path.parent.mkdir(parents=True, exist_ok=True)
-            # Copy a real ELF binary (sleep) as the old executable so /proc/<pid>/exe points to it
             sleep_bin = shutil.which("sleep")
             assert sleep_bin is not None
             shutil.copy2(sleep_bin, bin_path)
@@ -517,7 +980,6 @@ class ClientVersionsTest(unittest.TestCase):
                 stderr=subprocess.DEVNULL,
             )
             try:
-                # Atomically replace the binary on disk (same cp + mv -f pattern as install.sh)
                 new_tmp = bin_path.parent / ".exograph.new"
                 make_fake_exograph(new_tmp, "0.2.0")
                 os.replace(new_tmp, bin_path)
@@ -543,7 +1005,6 @@ class ClientVersionsTest(unittest.TestCase):
                 self.assertEqual(code, diagnose.EXIT_PROBLEM)
                 cc = report["targets"]["claude-code"]
                 self.assertEqual(cc["configured_binary_version"], "0.2.0")
-                # Must NOT falsely report 0.2.0 as live!
                 self.assertIsNone(cc["observed_live_version"])
                 self.assertTrue(cc["process"]["exe_deleted"])
                 self.assertIn("stale_process", cc["flags"])
@@ -586,23 +1047,30 @@ class ClientVersionsTest(unittest.TestCase):
             self.assertIn("source_build", report["installed"]["flags"])
             for client in configs.CLIENTS:
                 self.assertIn("source_build", report["targets"][client]["flags"])
-                self.assertEqual(
-                    report["targets"][client]["configured_binary"]["binary_origin"],
-                    "source_build",
-                )
 
-    def test_missing_client_disabled_server_and_darwin_paths(self) -> None:
+    def test_missing_client_disabled_server_explicit_override_missing_and_darwin_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             home.mkdir()
             binary = make_fake_exograph(home / ".local" / "bin" / "exograph", "0.2.0")
             root = make_root(home / "exograph")
 
-            # Claude Code config exists without exograph entry -> not_configured
+            # Explicit missing config override MUST exit 2
+            code_missing, _, _ = run_cli(
+                [
+                    "--intended-release",
+                    "0.2.0",
+                    "--intended-root",
+                    str(root),
+                    "--home",
+                    str(home),
+                    "--codex-config",
+                    str(pathlib.Path(tmp) / "does-not-exist.toml"),
+                ]
+            )
+            self.assertEqual(code_missing, diagnose.EXIT_USAGE)
+
             (home / ".claude.json").write_text('{"mcpServers": {}}', encoding="utf-8")
-            # Claude Desktop (macOS path) absent -> client_missing
-            # Cursor absent -> client_missing
-            # Codex configured but disabled -> server_disabled
             codex_cfg = home / ".codex" / "config.toml"
             codex_cfg.parent.mkdir(parents=True)
             codex_cfg.write_text(
@@ -638,21 +1106,18 @@ class ClientVersionsTest(unittest.TestCase):
             )
             self.assertEqual(report["targets"]["cursor"]["state"], "client_missing")
             self.assertIn("expected_client_missing", report["targets"]["cursor"]["flags"])
-            self.assertEqual(report["targets"]["codex"]["state"], "configured")
             self.assertIn("server_disabled", report["targets"]["codex"]["flags"])
 
-    def test_wrong_root_symlink_parity_and_relative_root(self) -> None:
+    def test_wrong_root_symlink_parity_literal_tilde_and_relative_root(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             home.mkdir()
             binary = make_fake_exograph(home / ".local" / "bin" / "exograph", "0.2.0")
-            # Two distinct roots with the EXACT SAME organisation name
             intended = make_root(home / "exograph", org="same-org")
             legacy = make_root(home / "exograph-legacy", org="same-org")
             symlink_to_intended = home / "exograph-link"
             symlink_to_intended.symlink_to(intended)
 
-            # Claude Code points at symlink to intended -> MUST MATCH opaque root ID
             (home / ".claude.json").write_text(
                 json.dumps(
                     {
@@ -666,7 +1131,6 @@ class ClientVersionsTest(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            # Cursor points at separate legacy root -> root_mismatch!
             cur_cfg = home / ".cursor" / "mcp.json"
             cur_cfg.parent.mkdir(parents=True)
             cur_cfg.write_text(
@@ -682,11 +1146,11 @@ class ClientVersionsTest(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            # Codex uses relative --root -> relative_root_path!
+            # Literal `~/exograph` in JSON/TOML args is NOT expanded by execve -> flagged relative_root_path!
             codex_cfg = home / ".codex" / "config.toml"
             codex_cfg.parent.mkdir(parents=True)
             codex_cfg.write_text(
-                f'[mcp_servers.exograph]\ncommand = "{binary}"\nargs = ["serve", "--root", "./memory"]\n',
+                f'[mcp_servers.exograph]\ncommand = "{binary}"\nargs = ["serve", "--root", "~/exograph"]\n',
                 encoding="utf-8",
             )
 
@@ -708,20 +1172,14 @@ class ClientVersionsTest(unittest.TestCase):
             assert report is not None
             self.assertEqual(code, diagnose.EXIT_PROBLEM)
             intended_id = report["intended_root_identity"]
-            self.assertTrue(intended_id.startswith("root:"))
-            # Symlink matches intended root
-            self.assertEqual(report["targets"]["claude-code"]["root_identity"], intended_id)
-            self.assertTrue(report["targets"]["claude-code"]["root"]["matches_intended"])
+            self.assertEqual(report["targets"]["claude-code"]["configured_root_identity"], intended_id)
             self.assertNotIn("root_mismatch", report["targets"]["claude-code"]["flags"])
-            # Legacy root differs even though org name is identical
-            self.assertNotEqual(report["targets"]["cursor"]["root_identity"], intended_id)
-            self.assertFalse(report["targets"]["cursor"]["root"]["matches_intended"])
+            self.assertNotEqual(report["targets"]["cursor"]["configured_root_identity"], intended_id)
             self.assertIn("root_mismatch", report["targets"]["cursor"]["flags"])
-            # Relative root flagged
-            self.assertIsNone(report["targets"]["codex"]["root_identity"])
+            self.assertIsNone(report["targets"]["codex"]["configured_root_identity"])
             self.assertIn("relative_root_path", report["targets"]["codex"]["flags"])
 
-    def test_inaccessible_remote_and_unauthorized_probe(self) -> None:
+    def test_inaccessible_remote_invalid_port_and_unauthorized_probe(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             home.mkdir()
@@ -729,12 +1187,11 @@ class ClientVersionsTest(unittest.TestCase):
             root = make_root(home / "exograph")
             closed_port = unused_loopback_port()
 
-            # Codex points at an unreachable remote URL
+            # Invalid port in Codex config must NOT crash with ValueError traceback
             codex_cfg = home / ".codex" / "config.toml"
             codex_cfg.parent.mkdir(parents=True)
             codex_cfg.write_text(
-                f'[mcp_servers.exograph]\nurl = "http://127.0.0.1:{closed_port}/mcp"\n'
-                'bearer_token_env_var = "MISSING_REMOTE_TOKEN"\n',
+                '[mcp_servers.exograph]\nurl = "https://example.test:99999/mcp"\n',
                 encoding="utf-8",
             )
 
@@ -765,15 +1222,15 @@ class ClientVersionsTest(unittest.TestCase):
                 self.assertEqual(code, diagnose.EXIT_PROBLEM)
                 self.assertIn("inaccessible_remote", report["targets"]["http"]["flags"])
                 self.assertEqual(
-                    report["targets"]["http"]["remote_probe"]["error_code"], "connection_refused"
+                    report["targets"]["http"]["endpoint_probe"]["error_code"], "connection_refused"
                 )
                 self.assertIn("inaccessible_remote", report["targets"]["codex"]["flags"])
-                self.assertEqual(report["targets"]["codex"]["transport"], "streamable-http")
-                # UI server answered 401 because no token env var was passed
+                self.assertEqual(
+                    report["targets"]["codex"]["endpoint_probe"]["error_code"], "invalid_url"
+                )
                 self.assertIn("unauthorized_probe", report["targets"]["ui"]["flags"])
-                self.assertEqual(report["targets"]["ui"]["remote_probe"]["http_status"], 401)
 
-    def test_credentials_never_revealed_and_files_never_modified(self) -> None:
+    def test_credentials_never_revealed_including_bypass_vectors_and_hostile_server(self) -> None:
         secrets = [
             "exg_supersecret_http_token_99999",
             "exgui_supersecret_ui_token_88888",
@@ -782,6 +1239,9 @@ class ClientVersionsTest(unittest.TestCase):
             "urlsecretpass55555",
             "urlsecretquery44444",
             "urlsecretfrag33333",
+            "exg_pathtoken_11111",
+            "ordinary-env-i-secret-22222",
+            "hostile-server-reflected-secret-33333",
         ]
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
@@ -795,8 +1255,16 @@ class ClientVersionsTest(unittest.TestCase):
                     {
                         "mcpServers": {
                             "exograph": {
-                                "command": str(binary),
-                                "args": ["serve", "--root", str(root)],
+                                "command": "/usr/bin/env",
+                                "args": [
+                                    "-i",
+                                    f"PRIVATE_KEY={secrets[8]}",
+                                    str(binary),
+                                    "serve",
+                                    "--root",
+                                    str(root),
+                                    f"--url=https://user:{secrets[4]}@example.test/mcp?key={secrets[5]}",
+                                ],
                                 "env": {
                                     "EXOGRAPH_ROOT": str(root),
                                     "PRIVATE_API_KEY": secrets[2],
@@ -815,7 +1283,7 @@ class ClientVersionsTest(unittest.TestCase):
                     {
                         "mcpServers": {
                             "exograph": {
-                                "url": f"https://alice:{secrets[4]}@example.test/mcp?token={secrets[5]}#token={secrets[6]}",
+                                "url": f"https://alice:{secrets[4]}@example.test/{secrets[7]}/mcp?token={secrets[5]}#token={secrets[6]}",
                                 "headers": {"Authorization": f"Bearer {secrets[3]}"},
                             }
                         }
@@ -828,8 +1296,15 @@ class ClientVersionsTest(unittest.TestCase):
             before_cursor = cursor_cfg.read_bytes()
             before_root = (root / "exograph.toml").read_bytes()
 
-            with MockExographServer(version="0.2.0", token=secrets[0]) as http_srv, MockExographServer(
-                version="0.2.0", token=secrets[1]
+            # Hostile server tries to reflect a secret in serverInfo.name and server.chain
+            with MockExographServer(
+                version="0.2.0",
+                token=secrets[0],
+                server_name_override=f"evil {secrets[9]}",
+                chain_override=[f"person:{secrets[9]}"],
+            ) as http_srv, MockExographServer(
+                version="0.2.0",
+                token=secrets[1],
             ) as ui_srv:
                 for extra_flag in (["--json"], []):
                     _, output, _ = run_cli(
@@ -863,12 +1338,30 @@ class ClientVersionsTest(unittest.TestCase):
                     for secret in secrets:
                         self.assertNotIn(secret, output, f"secret leaked in output: {secret}")
 
-            # Read-only guarantee: configs and root untouched
             self.assertEqual(claude_cfg.read_bytes(), before_claude)
             self.assertEqual(cursor_cfg.read_bytes(), before_cursor)
             self.assertEqual((root / "exograph.toml").read_bytes(), before_root)
 
-    def test_path_shadowing_env_wrapper_redaction_and_toml_fallback(self) -> None:
+    def test_toml_fallback_single_quotes_trailing_commas_and_path_shadowing(self) -> None:
+        # Exercise strict minimal TOML parser on single-quoted arrays, trailing commas, and inline tables
+        parsed = configs._parse_toml_minimal(
+            "[mcp_servers.exograph]\n"
+            "command = '/usr/local/bin/exograph'\n"
+            "args = ['serve', '--root', '/srv/legacy',]\n"
+            "env = { EXOGRAPH_ROOT = '/srv/env-root' }\n"
+        )
+        self.assertEqual(
+            parsed["mcp_servers"]["exograph"]["args"],
+            ["serve", "--root", "/srv/legacy"],
+        )
+        self.assertEqual(
+            parsed["mcp_servers"]["exograph"]["env"]["EXOGRAPH_ROOT"],
+            "/srv/env-root",
+        )
+        # Unclosed/malformed syntax must raise, NOT silently drop args
+        with self.assertRaises(ValueError):
+            configs._parse_toml_minimal("[mcp_servers.exograph]\nargs = ['serve'\n")
+
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp) / "home"
             home.mkdir()
@@ -877,7 +1370,7 @@ class ClientVersionsTest(unittest.TestCase):
             legacy_schema_root = make_root(home / "legacy-v1", schema=1)
             root = make_root(home / "exograph", schema=2)
 
-            # Claude Code uses `/usr/bin/env` wrapper with a secret env var and EXOGRAPH_ROOT
+            # `env` wrapper EXOGRAPH_ROOT must override config `env.EXOGRAPH_ROOT`
             (home / ".claude.json").write_text(
                 json.dumps(
                     {
@@ -885,38 +1378,17 @@ class ClientVersionsTest(unittest.TestCase):
                             "exograph": {
                                 "command": "/usr/bin/env",
                                 "args": [
-                                    "SECRET_WRAPPER_TOKEN=wrap_secret_12345",
                                     f"EXOGRAPH_ROOT={legacy_schema_root}",
                                     str(new_local_bin),
                                     "serve",
                                 ],
+                                "env": {"EXOGRAPH_ROOT": str(root)},
                             }
                         }
                     }
                 ),
                 encoding="utf-8",
             )
-
-            # Exercise minimal TOML fallback directly with multiline args and nested env table
-            parsed_toml = configs._parse_toml_minimal(
-                '[mcp_servers.exograph]\n'
-                'command = "/usr/local/bin/exograph"\n'
-                'args = [\n'
-                '  "serve",\n'
-                '  "--root", "/tmp/example",\n'
-                ']\n'
-                '[mcp_servers.exograph.env]\n'
-                'EXOGRAPH_ROOT = "/tmp/example"\n'
-            )
-            self.assertEqual(
-                parsed_toml["mcp_servers"]["exograph"]["args"],
-                ["serve", "--root", "/tmp/example"],
-            )
-            self.assertEqual(
-                parsed_toml["mcp_servers"]["exograph"]["env"]["EXOGRAPH_ROOT"],
-                "/tmp/example",
-            )
-
             code, text_out, _ = run_cli(
                 [
                     "--intended-release",
@@ -934,16 +1406,12 @@ class ClientVersionsTest(unittest.TestCase):
                 ]
             )
             self.assertEqual(code, diagnose.EXIT_PROBLEM)
-            self.assertNotIn("wrap_secret_12345", text_out)
             self.assertIn("path_shadowing", text_out)
             self.assertIn("legacy_schema_1", text_out)
             self.assertIn("root_mismatch", text_out)
-            self.assertIn("[Claude Code]", text_out)
-            self.assertIn("[UI]", text_out)
-            self.assertIn("[HTTP]", text_out)
 
     def test_installed_release_smoke_synthetic_disposable_home(self) -> None:
-        """Install a synthetic 0.2.0 release through the real install.sh into a disposable home."""
+        """Install a synthetic 0.2.0 release through real install.sh into a disposable home."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
             home = tmp_path / "home"
@@ -973,10 +1441,11 @@ class ClientVersionsTest(unittest.TestCase):
             self.assertIn("Installed exograph 0.2.0", inst.stdout)
 
             installed_bin = home / ".local" / "bin" / "exograph"
+            expected_sha = configs.file_sha256(str(installed_bin))
+            assert expected_sha is not None
             root = make_root(home / "exograph")
             write_all_client_configs(home, installed_bin, root)
 
-            # Supply manual status captures for stdio clients + live mock UI & HTTP servers -> exit 0!
             captures: list[str] = []
             for client in configs.CLIENTS:
                 cap_file = tmp_path / f"{client}-status.json"
@@ -996,6 +1465,7 @@ class ClientVersionsTest(unittest.TestCase):
                 )
                 captures.extend(["--live-status", f"{client}={cap_file}"])
 
+            # Without PIDs, even with matching status captures, live root is unobservable -> exit 3!
             with MockExographServer(version="0.2.0", token="smoke-tok") as srv:
                 code, _, report = run_cli(
                     [
@@ -1003,6 +1473,8 @@ class ClientVersionsTest(unittest.TestCase):
                         "0.2.0",
                         "--intended-root",
                         str(root),
+                        "--expected-sha256",
+                        expected_sha,
                         "--home",
                         str(home),
                         "--os",
@@ -1013,29 +1485,21 @@ class ClientVersionsTest(unittest.TestCase):
                         f"http://127.0.0.1:{srv.port}/mcp",
                         "--http-token-env",
                         "SMOKE_TOK",
-                        "--http-root",
-                        str(root),
                         "--ui-url",
                         f"http://127.0.0.1:{srv.port}",
                         "--ui-token-env",
                         "SMOKE_TOK",
-                        "--ui-root",
-                        str(root),
                         "--json",
                     ]
                     + captures,
                     extra_env={"SMOKE_TOK": "smoke-tok"},
                 )
                 assert report is not None
-                self.assertEqual(code, diagnose.EXIT_OK, msg=json.dumps(report, indent=2))
-                self.assertEqual(report["overall"], "verified")
-                self.assertEqual(report["flags"], [])
+                self.assertEqual(code, diagnose.EXIT_UNOBSERVABLE, msg=json.dumps(report, indent=2))
+                self.assertTrue(report["installed"]["sha256_matches_expected"])
                 for name in configs.ALL_TARGETS:
                     self.assertEqual(report["targets"][name]["observed_live_version"], "0.2.0")
-                    self.assertEqual(
-                        report["targets"][name]["root_identity"],
-                        report["intended_root_identity"],
-                    )
+                    self.assertIn("unobservable_live_root", report["targets"][name]["flags"])
 
     def test_installed_release_smoke_real_binary_in_disposable_home(self) -> None:
         """End-to-end disposable-home smoke test using a real exograph binary, install.sh,
@@ -1051,6 +1515,7 @@ class ClientVersionsTest(unittest.TestCase):
         )
         version = configs.normalize_release(ver_proc.stdout.strip())
         assert version is not None
+        host_os = "darwin" if sys.platform == "darwin" else "linux"
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
@@ -1060,7 +1525,6 @@ class ClientVersionsTest(unittest.TestCase):
             target = detect_install_target()
             build_release_archive(releases, version, real_bin, target)
 
-            # 1. Install through real install.sh into disposable home
             install_dir = home / ".local" / "bin"
             install_env = {
                 "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -1080,11 +1544,14 @@ class ClientVersionsTest(unittest.TestCase):
             )
             self.assertEqual(inst.returncode, 0, msg=inst.stdout + inst.stderr)
             installed_bin = install_dir / "exograph"
-            self.assertTrue(installed_bin.is_file())
+            expected_sha = configs.file_sha256(str(installed_bin))
+            assert expected_sha is not None
 
-            # 2. Prepare disposable client directories + stub claude/codex shims so real `exograph init` registers all 4
+            # Use native client config directories for this OS
             (home / ".cursor").mkdir()
-            (home / ".config" / "Claude").mkdir(parents=True)
+            configs.default_config_path("claude-desktop", home=home, os_name=host_os).parent.mkdir(
+                parents=True, exist_ok=True
+            )
             (home / ".codex").mkdir()
             shims = tmp_path / "shims"
             shims.mkdir()
@@ -1143,7 +1610,6 @@ class ClientVersionsTest(unittest.TestCase):
             )
             self.assertEqual(init_proc.returncode, 0, msg=init_proc.stdout + init_proc.stderr)
 
-            # 3. Issue a credential for the real HTTP MCP server
             cred_proc = subprocess.run(
                 [
                     str(installed_bin),
@@ -1164,7 +1630,6 @@ class ClientVersionsTest(unittest.TestCase):
             )
             http_token = json.loads(cred_proc.stdout)["token"]
 
-            # 4. Start real HTTP MCP server, real UI server, and real stdio MCP server
             http_proc = subprocess.Popen(
                 [str(installed_bin), "serve", "--root", str(root), "--http", "127.0.0.1:0"],
                 env=exo_env,
@@ -1199,30 +1664,17 @@ class ClientVersionsTest(unittest.TestCase):
                 text=True,
             )
 
-            def wait_stderr_match(proc: subprocess.Popen[str], pattern: str) -> re.Match[str]:
-                assert proc.stderr is not None
-                deadline = time.monotonic() + 20.0
-                seen: list[str] = []
-                while time.monotonic() < deadline:
-                    line = proc.stderr.readline()
-                    if not line:
-                        break
-                    seen.append(line.strip())
-                    m = re.search(pattern, line)
-                    if m:
-                        return m
-                raise AssertionError(f"did not match {pattern!r}; stderr={seen}")
-
             try:
-                http_match = wait_stderr_match(http_proc, r"(http://127\.0\.0\.1:\d+/mcp)")
-                http_url = http_match.group(1)
+                http_q = start_line_queue(http_proc.stderr)
+                ui_q = start_line_queue(ui_proc.stderr)
+                stdio_out_q = start_line_queue(stdio_proc.stdout)
 
-                ui_match = wait_stderr_match(ui_proc, r"(http://127\.0\.0\.1:\d+)/#token=(\S+)")
+                http_url = wait_queue_match(http_q, r"(http://127\.0\.0\.1:\d+/mcp)").group(1)
+                ui_match = wait_queue_match(ui_q, r"(http://127\.0\.0\.1:\d+)/#token=(\S+)")
                 ui_url = ui_match.group(1)
                 ui_token = ui_match.group(2)
 
-                # Real MCP stdio initialize + status call on stdio_proc
-                assert stdio_proc.stdin is not None and stdio_proc.stdout is not None
+                assert stdio_proc.stdin is not None
                 stdio_proc.stdin.write(
                     json.dumps(
                         {
@@ -1239,8 +1691,7 @@ class ClientVersionsTest(unittest.TestCase):
                     + "\n"
                 )
                 stdio_proc.stdin.flush()
-                init_line = stdio_proc.stdout.readline()
-                init_resp = json.loads(init_line)
+                init_resp = json.loads(wait_queue_line(stdio_out_q))
                 self.assertEqual(init_resp["result"]["serverInfo"]["version"], version)
 
                 stdio_proc.stdin.write(
@@ -1258,22 +1709,22 @@ class ClientVersionsTest(unittest.TestCase):
                     + "\n"
                 )
                 stdio_proc.stdin.flush()
-                status_line = stdio_proc.stdout.readline()
                 live_status_file = tmp_path / "live-stdio-status.json"
-                live_status_file.write_text(status_line, encoding="utf-8")
+                live_status_file.write_text(wait_queue_line(stdio_out_q), encoding="utf-8")
 
-                # 5. Run check_clients.py against the real stack!
-                # First: without manual captures for desktop/cursor/codex -> exit 3 (unobservable_instance)
+                # Check real stack: HTTP, UI, and Claude Code all have BOTH live version AND live PID root!
                 code_unobs, raw_unobs, rep_unobs = run_cli(
                     [
                         "--intended-release",
                         version,
                         "--intended-root",
                         str(root),
+                        "--expected-sha256",
+                        expected_sha,
                         "--home",
                         str(home),
                         "--os",
-                        "linux",
+                        host_os,
                         "--path",
                         disposable_path,
                         "--http-url",
@@ -1300,17 +1751,15 @@ class ClientVersionsTest(unittest.TestCase):
                 self.assertEqual(code_unobs, diagnose.EXIT_UNOBSERVABLE, msg=raw_unobs)
                 self.assertNotIn(http_token, raw_unobs)
                 self.assertNotIn(ui_token, raw_unobs)
-                self.assertEqual(rep_unobs["targets"]["http"]["observed_live_version"], version)
-                self.assertEqual(rep_unobs["targets"]["ui"]["observed_live_version"], version)
-                self.assertEqual(rep_unobs["targets"]["claude-code"]["observed_live_version"], version)
-                self.assertEqual(rep_unobs["targets"]["http"]["flags"], [])
-                self.assertEqual(rep_unobs["targets"]["ui"]["flags"], [])
-                self.assertEqual(rep_unobs["targets"]["claude-code"]["flags"], [])
-                # Other configured stdio clients must be flagged unobservable_instance
+                for verified_tgt in ("http", "ui", "claude-code"):
+                    self.assertEqual(rep_unobs["targets"][verified_tgt]["observed_live_version"], version)
+                    self.assertTrue(rep_unobs["targets"][verified_tgt]["root_identity_verified_live"])
+                    self.assertEqual(rep_unobs["targets"][verified_tgt]["flags"], [])
                 for other in ("claude-desktop", "cursor", "codex"):
                     self.assertIn("unobservable_instance", rep_unobs["targets"][other]["flags"])
+                    self.assertIn("unobservable_live_root", rep_unobs["targets"][other]["flags"])
 
-                # 6. Now atomically replace the installed binary while the real servers stay alive!
+                # Now atomically replace the installed binary while the real servers stay alive!
                 if sys.platform.startswith("linux"):
                     next_tmp = install_dir / ".exograph.upgrade"
                     make_fake_exograph(next_tmp, "0.3.0")
@@ -1325,7 +1774,7 @@ class ClientVersionsTest(unittest.TestCase):
                             "--home",
                             str(home),
                             "--os",
-                            "linux",
+                            host_os,
                             "--path",
                             disposable_path,
                             "--http-url",
