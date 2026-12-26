@@ -172,11 +172,14 @@ as limited. This does not establish which caused which.
 Use attempt names from the private report in a private review file, e.g.
 
 ```json
-{"A-broad-1-1.1": {"first_answer": {"text_index": 1, "by": "judge", "result": "wrong", "why": "Only mentioned the day."}}}
+{"explore-A-broad-1-1.1": {"first_answer": {"text_index": 1, "by": "judge", "result": "wrong", "why": "Only mentioned the day."}}}
 ```
 
-Run `python3 "$BASE" --work "$RUNS" collect --review "$RUNS/review.json"` with
-the same full review file on each collection. Only open items can be settled.
+Run `python3 "$BASE" --work "$RUNS" collect --review "$RUNS/explore-review.json"`.
+For pinned attempts use `--study pinned collect --review "$RUNS/pinned-review.json"`.
+Keep the full review file for each study in this workspace. Use the names
+including the study prefix. Only open items can be settled.
 Use `right` or `wrong`, or `writer` for a reader item lost at recording.
-Writer items use `writer.guess` and `writer.next`. Publish only reviewed,
+Judge `writer.guess` and `writer.next` once under the shared writer attempt
+(for example `explore-A1-writer-1`). Publish only reviewed,
 redacted aggregates, including misses, ungraded attempts and open items.

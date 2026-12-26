@@ -95,6 +95,12 @@ def fingerprint(binary):
                 "protocol": scenario.protocol_digest(), "diagnostic": PROMPTS}
 
 
+def save(path, data):
+    part = path.with_suffix(".part")
+    trial.save(part, data)
+    part.replace(path)
+
+
 def authorize(setup, paid, usd, external):
     require(not any(os.getenv(k) for k in ("CI", "GITHUB_ACTIONS")), "paid runs are disabled in CI")
     require(paid and math.isfinite(usd) and usd > 0, "authorize one session with a positive USD budget")
@@ -121,6 +127,8 @@ def start(root, job, binary, paid, usd, external, retry):
         require(not retry, "nothing to retry")
     number = len(old) + 1
     if kind == "writer":
+        if not root.exists():
+            save(root.parent / (root.name + "-pin.json"), fingerprint(binary))
         claim = group / str(number)
         claim.mkdir(parents=True)
         folder = claim / "trial"

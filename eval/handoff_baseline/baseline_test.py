@@ -187,6 +187,36 @@ class Sessions(unittest.TestCase):
         self.assertIsNone(row["reader_medians"]["usd"])
         self.assertEqual(row["reader_medians"]["seconds"], row["attempts"][-1]["measures"]["reader"]["seconds"])
 
+    def test_refused_run_does_not_pin(self):
+        work = self.root.parent
+        (work / ".handoff-baseline").touch()
+        trial.save(work / "checked.json", study.fingerprint(self.binary))
+        args = SimpleNamespace(work=work, study="explore", command="run", binary=self.binary,
+                               paid=True, external_cap=False, budget_usd=2, retry=False)
+        with patch.object(baseline.Path, "is_relative_to", return_value=False):
+            for args.session in ("A1-typo", "B1-writer", "A1-A"):
+                with self.assertRaises(checks.Refused):
+                    baseline.execute(args)
+                self.assertFalse((work / "explore-pin.json").exists())
+
+    def test_review_is_scoped_to_study_and_writer(self):
+        finding = {"result": "wrong", "by": "judge", "why": "lost the uncertainty"}
+        for study_name in ("explore", "pinned"):
+            self.root = self.root.parent / study_name
+            self.play("A1-writer", "flattens")
+            self.play("A1-B")
+        pinned = report.collect(self.root, {})
+        reader = pinned["directions"]["A to B"]["attempts"][0]["name"]
+        writer = pinned["writers"]["A"]["attempts"][0]["name"]
+        self.assertEqual((writer, reader), ("pinned-A1-writer-1", "pinned-A-B-1-1.1"))
+        for key, item in [("explore-A1-writer-1", "writer.guess"), ("explore-A-B-1-1.1", "priority"),
+                          (reader, "writer.guess")]:
+            with self.assertRaises(checks.Refused):
+                report.collect(self.root, {key: {item: finding}})
+        fixed = report.collect(self.root, {writer: {"writer.guess": finding}})
+        self.assertEqual(fixed["writers"]["A"]["attempts"][0]["writer"]["guess"][0], "wrong")
+        self.assertEqual(fixed["directions"]["A to B"]["attempts"][0]["writer"]["guess"][0], "wrong")
+
     def test_interrupted_collection_and_review(self):
         self.play("B1-writer", "unconnected")
         self.play("B1-writer", "marks", retry=True)

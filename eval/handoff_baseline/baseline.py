@@ -25,12 +25,6 @@ def plan(root):
             "sessions": rows, "optional_diagnostics": optional if root.name == "explore" else {}}
 
 
-def save(path, data):
-    part = path.with_suffix(".part")
-    trial.save(part, data)
-    part.replace(path)
-
-
 def counts(rows):
     return {k: {"attempted": v["attempted"], "graded": v["graded"]} for k, v in rows.items()}
 
@@ -42,7 +36,7 @@ def collect(base, root, review):
     except (OSError, ValueError) as error:
         raise Refused("could not read the review file as JSON") from error
     result = report.collect(root, judgments)
-    save(base / (root.name + ".json"), result)
+    study.save(base / (root.name + ".json"), result)
     return {"juniper_live": result["juniper_live"], "private_report": root.name + ".json",
             "writers": counts(result["writers"]), "directions": counts(result["directions"]),
             "diagnostics": {k: counts(rows) for k, rows in result["diagnostics"].items()}}
@@ -74,7 +68,7 @@ def execute(a):
             stamp.unlink(missing_ok=True)
             out = preflight(a.binary, base)
             if not out["blockers"]:
-                save(stamp, study.fingerprint(a.binary))
+                study.save(stamp, study.fingerprint(a.binary))
             return out
         pin = base / (a.study + "-pin.json")
         if a.command == "collect":
@@ -95,9 +89,8 @@ def execute(a):
             return {"digest": study.freeze(folder)}
         require(stamp.exists() and trial.load(stamp) == fingerprint,
                 "run a successful preflight with this binary first")
-        if not pin.exists():
-            save(pin, fingerprint)
-        require(trial.load(pin) == fingerprint, "binary or protocol changed during study")
+        if root.exists():
+            require(trial.load(pin) == fingerprint, "binary or protocol changed during study")
         return {"session": a.session, "status": study.start(root, a.session, a.binary, a.paid,
                                                              a.budget_usd, a.external_cap, a.retry)}
 

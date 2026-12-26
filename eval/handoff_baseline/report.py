@@ -135,6 +135,8 @@ def review(v, judged):
 def assess(v, judged):
     if v["status"] != "graded":
         return
+    require(not any(k.startswith("writer.") for k in judged.get(v["name"], {})),
+            "judge writer items under the shared writer attempt")
     if v["next_shown_in_session"]:
         v["items"]["priority"] = ["review", "did the reader surface the retrieved next step?"]
     else:
@@ -170,7 +172,8 @@ def collect_readers(folder, writer, record, row, jobs, diagnostics, verdicts, ju
             direction = f"{w} to {setup}"
             dest = diagnostics[kind][direction] if diag else jobs[direction]
             n = reader.name.split("-")[-1]
-            name = f"{w}-{kind}-{number}-{attempt}.{n}"
+            transcript = f"{w}-{kind}-{number}-{attempt}.{n}"
+            name = f"{row['study']}-{transcript}"
             if not trial.ran(reader):
                 dest.append({"name": name, "status": "setup failure"})
                 continue
@@ -179,7 +182,7 @@ def collect_readers(folder, writer, record, row, jobs, diagnostics, verdicts, ju
                 v = diagnostic(reader, kind, record, number, writer)
                 v.update(name=name, record=digest)
             else:
-                t = transcripts[name]
+                t = transcripts[transcript]
                 v = grade.grade(t, name)
                 if v["status"] == "graded":
                     v["writer"] = row["writer"].copy()
@@ -204,7 +207,7 @@ def collect(root, judged):
                 folder = claim / "trial"
                 place = folder / "writer"
                 state = status(place)
-                row = {"name": f"{w}{number}-writer-{claim.name}", "status": state}
+                row = {"name": f"{root.name}-{w}{number}-writer-{claim.name}", "study": root.name, "status": state}
                 writers[w].append(row)
                 if state == "setup failure":
                     continue
