@@ -17,7 +17,8 @@ import { CONFIG } from '../../e2e/support/vaults.ts';
 
 const DURATIONS = ['--duration-fast', '--duration-base', '--duration-slow', '--duration-live'];
 const PRIVATE_TEXT = /person\/bob|budget\.md|Private budget|Budget approved/i;
-const SAMPLE_TEXT = /Larkspur|releases\/schedule\.md|support\/handoff\.md/i;
+const SAMPLE_TEXT =
+  /Larkspur|releases\/schedule\.md|support\/handoff\.md|release-meeting\.md|last-three-releases\.md|sample\/larkspur/i;
 const ALLOWED_READ_CALLS = new Set([
   'GET /api/session',
   'GET /api/graph',
@@ -109,12 +110,14 @@ try {
       });
       const page = await context.newPage();
       const apiCalls = [];
+      const apiPayloads = [];
       let inFlight = 0;
       const isStream = (url) => url.pathname === '/api/events';
       page.on('request', (req) => {
         const url = new URL(req.url());
         if (url.pathname.startsWith('/api/')) {
           apiCalls.push(`${req.method()} ${url.pathname}`);
+          apiPayloads.push(`${req.method()} ${url.pathname}${url.search} ${req.postData() ?? ''}`);
           if (!isStream(url)) inFlight += 1;
         }
       });
@@ -138,8 +141,9 @@ try {
       );
       assert.equal(overflowBefore, false, `${theme}: horizontal overflow at 360px before steps`);
 
-      // Wait for initial non-SSE Atlas read requests to settle before starting walkthrough
-      // interactions; walkthrough actions themselves must initiate zero API calls.
+      // Wait for initial non-SSE Atlas read requests to settle on this isolated quiescent root
+      // before starting walkthrough interactions; interactions inside the walkthrough must
+      // initiate zero API calls.
       await expect.poll(() => inFlight, { timeout: 5000 }).toBe(0);
       const callsBeforeWalkthrough = apiCalls.length;
 
@@ -223,9 +227,12 @@ try {
       await expect(palette).not.toContainText(SAMPLE_TEXT);
       await page.keyboard.press('Escape');
 
-      // Every API call in the entire session stayed strictly within the read-only allowlist.
+      // Every API call in the entire session stayed strictly within the read-only allowlist
+      // and carried no sample identifiers in query strings or request bodies.
       const unexpected = apiCalls.filter((call) => !ALLOWED_READ_CALLS.has(call));
       assert.deepEqual(unexpected, [], `${theme}: unexpected non-read API calls`);
+      const sampleLeaks = apiPayloads.filter((payload) => SAMPLE_TEXT.test(payload));
+      assert.deepEqual(sampleLeaks, [], `${theme}: sample data leaked into API request`);
       await context.close();
     }
 

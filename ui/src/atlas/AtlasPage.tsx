@@ -1253,6 +1253,7 @@ function LiveAtlas({
     snapshot,
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
+    Boolean(read.loading || read.error || repositories.error),
   );
   // The first steps (onboarding/) are for a memory the server has counted no note, source or
   // unreadable file in. Its repositories say nothing of that: `exograph init --repo .` makes

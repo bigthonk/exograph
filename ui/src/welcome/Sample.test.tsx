@@ -7,7 +7,7 @@ import { answerFromWorld, makeFixtureWorld } from '../atlas/fixture';
 import { graphClient, quietCanvas, renderApp } from '../atlas/test-helpers';
 import { recentNotes, rememberNote, resetRecentNotes } from '../command/recent';
 import { publishMemoryChange } from '../live/changes';
-import { STATUS } from '../test/fixtures';
+import { SESSION, STATUS } from '../test/fixtures';
 import { SAMPLE_PROJECT } from './sample-data';
 import { Sample } from './Sample';
 import { exitWalkthroughSearch, isWalkthroughRequested, walkthroughHref } from './useFirstRun';
@@ -18,6 +18,20 @@ const fresh = {
   totals: { ...STATUS.totals, repos: 0 },
   repos: [],
 };
+
+const sampleRead = (vault: string, note: string) => ({
+  note: {
+    vault,
+    note,
+    lines: [1, 1] as [number, number],
+    checksum: `sha256:${'a'.repeat(64)}`,
+  },
+  title: 'Existing note',
+  text: '# Existing note\n',
+  lines: [],
+  truncated: false,
+  by: { actor: SESSION.caller.actor, kind: 'human' as const },
+});
 
 const empty = {
   vaults: [{ id: 'eng', notes: 0 }],
@@ -143,10 +157,12 @@ describe('Sample correction walkthrough', () => {
     expect(
       within(dialog).getByText(/Holiday weeks were not recorded in the Release meeting source/),
     ).toBeVisible();
-    // Source excerpt itself genuinely omits holiday weeks rather than stating any holiday rule.
+    // Both source excerpts are rendered and genuinely omit any holiday rule.
     expect(SAMPLE_PROJECT.correctionLine.sourceExcerpt).not.toMatch(/holiday/i);
     const comparison = evidence.querySelector('dl');
     expect(comparison).not.toBeNull();
+    expect(comparison).toHaveTextContent(SAMPLE_PROJECT.correctionLine.sourceExcerpt);
+    expect(comparison).toHaveTextContent(SAMPLE_PROJECT.oldLine.sourceExcerpt);
     expect(comparison?.textContent).not.toMatch(/holiday/i);
 
     // Tab to Text alternative (stable accessible name with aria-pressed toggle).
@@ -266,7 +282,7 @@ describe('reopening the walkthrough in a populated root', () => {
 
     const client = graphClient({
       answer: (query) => answerFromWorld(world, query),
-      tools: { status: STATUS },
+      tools: { status: STATUS, read: sampleRead('eng', firstNote) },
     });
     const router = renderApp(
       client,
@@ -389,6 +405,66 @@ describe('reopening the walkthrough in a populated root', () => {
     renderApp(client, '/atlas?vault=eng&walkthrough=1');
     expect(await screen.findByRole('alert')).toHaveTextContent('Listing failed');
     expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+  });
+
+  it('keeps a retained status failure visible and retryable when navigating to /atlas?walkthrough=1', async () => {
+    const user = userEvent.setup();
+    const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+    const call = vi
+      .spyOn(client, 'call')
+      .mockRejectedValueOnce(new ApiError(503, 'internal', 'Busy'));
+    const router = renderApp(client, '/');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Busy');
+    await act(() => router.navigate('/atlas?walkthrough=1'));
+    const alert = screen.getByRole('alert');
+    expect(alert).toBeVisible();
+    expect(alert).toHaveTextContent('Busy');
+    expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+    call.mockRestore();
+    await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+  });
+
+  it('never masks a refused selected-note read behind the reopened walkthrough', async () => {
+    const world = makeFixtureWorld(['eng'], 2);
+    const firstNote = world.vaults[0]?.notes[0]?.path;
+    if (!firstNote) throw new Error('fixture note required');
+    const client = graphClient({
+      answer: (query) => answerFromWorld(world, query),
+      tools: { status: STATUS, read: sampleRead('eng', firstNote) },
+    });
+    const original = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementation((tool, args, options) => {
+      if (tool === 'read')
+        return Promise.reject(new ApiError(403, 'refused', 'Note access denied'));
+      return original(tool, args, options);
+    });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(firstNote)}&walkthrough=1`);
+    expect(await screen.findByText(/Note access denied/)).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+  });
+
+  it('does not permanently disable automatic first-run checks after visiting walkthrough on a source-only root', async () => {
+    const user = userEvent.setup();
+    let statusResult = { ...fresh, vault: { ...fresh.vault, notes: 1 } };
+    const client = graphClient({ answer: () => empty, tools: { status: statusResult } });
+    const original = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementation((tool, args, options) => {
+      if (tool === 'status') return Promise.resolve(statusResult);
+      return original(tool, args, options);
+    });
+    const router = renderApp(client, '/atlas?walkthrough=1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Return to current project' }));
+    expect(
+      await screen.findByRole('heading', { name: '1 note in sources/ is ready to search.' }),
+    ).toBeVisible();
+
+    // Source is later removed externally; navigating back to unfiltered /atlas restores Welcome.
+    statusResult = fresh;
+    await act(() => router.navigate('/atlas?vault=eng'));
+    await act(() => router.navigate('/atlas'));
+    expect(await screen.findByRole('heading', { name: 'Welcome to Exograph' })).toBeVisible();
   });
 
   it('does not trigger first-memory arrival on a source-only root if another client writes while walkthrough is open', async () => {

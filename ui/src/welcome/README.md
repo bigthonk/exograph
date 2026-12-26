@@ -36,12 +36,15 @@ decision relationships matter without granting access to personal history.
 ## Isolation and access boundaries
 
 - **Disposable local data only**: all sample text and state live in React state inside
-  `Sample.tsx` and `sample-data.ts`. Walkthrough actions initiate no `/api/*` reads or
-  writes, open no write session, write nothing to `localStorage` or `sessionStorage`, and
-  never record sample notes in the command palette’s recent items (`ui/src/command/recent.ts`).
-  While reopened over an active Atlas session, the underlying Atlas view’s own read-only
-  background refreshes or selected-note reads may still run independently without receiving
-  any sample data or sending any write.
+  `Sample.tsx` and `sample-data.ts`. Steps inside the walkthrough (choosing an action,
+  following the correction, inspecting evidence, toggling the text alternative, resetting)
+  initiate no `/api/*` reads or writes, open no write session, write nothing to
+  `localStorage` or `sessionStorage`, and never record sample notes in the command palette’s
+  recent items (`ui/src/command/recent.ts`). Leaving the Welcome dialog via **Exit to
+  current project** navigates to the Atlas and refreshes the real graph just like **Open
+  Atlas**. While reopened over an active Atlas session (`?walkthrough=1`), the underlying
+  Atlas view’s own read-only background refreshes or selected-note reads may still run
+  independently without receiving any sample data or sending any write.
 - **Private history stays separate**: another person’s unreadable vaults or notes never
   appear in the walkthrough, and reopening in a populated root does not trigger extra
   `status` calls or alter the Atlas’s onboarding state.
@@ -50,10 +53,11 @@ decision relationships matter without granting access to personal history.
     walkthrough labels that explicitly as a missing record rather than a negative decision
     that holidays never shift shipping.
   - On real roots, `useFirstRun.ts` never treats an unavailable, refused (`401`/`403`),
-    `not_indexed`, `cut`, failed vault listing or `as_of`-rejected response as an empty
-    root. Reopening via `?walkthrough=1` waits for a ready overview with no overview,
-    vault-listing, retained status or date errors, so real server errors and access
-    refusals stay visible instead of being masked by sample data.
+    `not_indexed`, `cut`, failed vault listing, refused selected-note read or
+    `as_of`-rejected response as an empty root. Reopening via `?walkthrough=1` waits for a
+    ready overview with no overview, vault-listing, selected-note read, retained status or
+    date errors, so real server errors and access refusals stay visible and retryable
+    instead of being masked by sample data.
 
 ## Limitations
 
@@ -61,12 +65,13 @@ decision relationships matter without granting access to personal history.
   and sources. It does not inspect, validate or modify your real vaults, MCP clients or
   permissions.
 - Reopening with `?walkthrough=1` requires a signed-in, reachable Atlas overview with no
-  active overview, vault-listing, status or date errors; when the server is unreachable or
-  refuses access, the real sign-in or error state stays in front.
+  active overview, vault-listing, selected-note read, status or date errors; when the server
+  is unreachable or refuses access, the real sign-in or error state stays in front.
 - Demonstration state is discarded whenever you reset, close the dialog or leave the page.
-- No model calls or write calls are made during the walkthrough; walkthrough actions initiate
-  no network requests, though the mounted Atlas session underneath `?walkthrough=1` may still
-  perform its own read-only background refresh.
+- No model calls or write calls are made during the walkthrough; interactions inside the
+  walkthrough initiate no network requests, though exiting the Welcome dialog via **Exit to
+  current project** refreshes the Atlas graph and the mounted Atlas session underneath
+  `?walkthrough=1` may still perform its own read-only background refresh.
 
 ## Verification
 

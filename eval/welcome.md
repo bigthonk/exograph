@@ -35,9 +35,15 @@ missing record from a negative result), reading an accessible text alternative, 
 the walkthrough in a populated root — without modifying real vaults or leaking sample items
 into recent items? (#973)
 
-Run `cd ui && npx vitest run src/welcome/Sample.test.tsx src/welcome/Welcome.test.tsx` and
-`EXOGRAPH_BIN=<path> node --experimental-strip-types ui/src/welcome/check-walkthrough.mjs`.
-On `da96ac42a`, `Sample.tsx` offers only a single toggle with no dependent-work step, no
-evidence or missing-record inspection, no accessible text alternative, and no way to reopen
-the walkthrough on a populated root, so the new `Sample.test.tsx` cases and
-`check-walkthrough.mjs` fail there and pass after #973. No model runs.
+Run from the repository root:
+
+```sh
+(cd ui && npx vitest run src/welcome/Sample.test.tsx src/welcome/Welcome.test.tsx)
+EXOGRAPH_BIN="$PWD/target/portable/debug/exograph" \
+  node --experimental-strip-types ui/src/welcome/check-walkthrough.mjs
+```
+
+Running `check-walkthrough.mjs` with `EXOGRAPH_BIN` pointed at a binary built from
+`da96ac42a` fails because `/atlas?walkthrough=1` does not open the walkthrough and the
+three-step controls, evidence comparison and accessible text alternative do not exist
+there; both commands pass after #973. No model runs.
