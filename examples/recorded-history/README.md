@@ -31,6 +31,66 @@ Repeat the question with a different cutoff. Both dates are required, in
 | Feb 20 | Mar 10 | €80 | €80, line `c850201323f6` |
 | Feb 15 | Mar 10 | €50 | €50, ends Feb 16 |
 
+## Did an approval run out?
+
+Add `--compare-effective` to the same command. For example, the workshop
+in the [resolution cases](../../eval/resolution_cases/README.md) has an
+explanation for a noisy press. Nora approved it until the July service.
+Keep the record fixed at 14 April and move the effective day by one day.
+
+```sh
+python3 examples/recorded-history/history.py --binary "$EXOGRAPH" \
+  --root eval/resolution_cases/root --as person:nora --vault org \
+  --note projects/machines.md --effective 2026-06-30 \
+  --recorded-through 2026-04-14 --compare-effective 2026-07-01 "press hums"
+```
+
+`before.current` gives the belt explanation. On 1 July the same line is
+in `after.unconfirmed`. The team should check the cause before relying on it.
+`change.lost[0].approvals` gives Nora's exact line and its exclusive end.
+There is no recorded alternative here.
+
+The second effective day must be later. Both views use the same inclusive
+write cutoff unless you also give `--compare-recorded-through YYYY-MM-DD`.
+For example, add `--compare-effective 2026-02-21 --compare-recorded-through 2026-03-10`
+to the Harbor command to include the late correction only on the second side.
+Changing both dates can show the effect of new information as well as time
+passing. The comparison prints only the two projected views.
+
+Read `change.state` first.
+
+- `support_lost` means at least one previously supported inference lost
+  its last active human approval. Match each `lost[].id` to `before.current`.
+  Each approval cites its end and any effective `[supersedes]` withdrawal
+  in `withdrawals`. An expired approval needs no new write.
+- `restored` names the choice in `after.current` that the inference directly
+  replaced and that applies again. A null value means no such unique
+  predecessor was established. Check the second view for a different choice,
+  a dispute or uncertainty. A dispute can lose one supported alternative
+  without either side having been the sole answer.
+- `review: required` lists open `actions` to reconsider before proceeding.
+  Use the [decision record convention](../decision-record/CONVENTION.md)
+  and write a `[next]` line pointing at the choice, even across notes in the
+  same vault. For example, when approval for an €80 limit ends and €50
+  applies again, review an open €75 refund linked to the €80 line.
+  Only stated or human-endorsed steps active on the second day count.
+  A supported replacement closes the step. Record a new linked `[next]`
+  for new work. `no_linked_action` covers only these explicit links.
+  An undated or unconfirmed step can leave review `unknown`.
+- `no_support_lost` means no such loss between the endpoints. Other
+  changes and lapses followed by renewal can still have occurred.
+  `unknown` withholds the comparison when a view cannot be reconstructed.
+  A known approval end can still be reported when the remaining inference
+  alone leaves the decision unknown.
+
+In comparison mode only, a replacement displaces a choice when stated or
+endorsed by a human. An unsupported replacement can still point back to a
+single predecessor. A stated `[endorsed]` line counts only with a human
+author and only while it applies. A withdrawal must point at that approval.
+The command cannot infer a withdrawal, a dependency or completion from prose.
+Use a query specific to the decision. Without `--compare-effective`, the
+single-day resolver still withholds an answer for an unconfirmed replacement.
+
 ## Read the answer
 
 Each side has its own `state`. In a `current` answer, read the quote and line ID

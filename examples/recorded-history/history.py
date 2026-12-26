@@ -13,6 +13,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "current-answer"), str(HERE.parents[1] / "eval")]
 import current_answer as resolver  # noqa: E402
+from comparison import Choices, explain, uncertain  # noqa: E402
 from snapshot import (Incomplete, ServerUnavailable, Unavailable, config, offline,  # noqa: E402
                       serving, snapshot)
 
@@ -69,6 +70,7 @@ def project(client, args, files):
     projected = dict(files)
     unstamped = set()
     undated_targets = set()
+    undated_actions = set()
     gap = False
     for name, text in files.items():
         if name.startswith(("sources/", ".exograph/")):
@@ -84,21 +86,24 @@ def project(client, args, files):
             if written is None:
                 unstamped.add(obs["loc"]["line_id"])
                 undated_targets.update(p["line_id"] for p in obs["pointers"])
+                if obs["category"] == "next":
+                    undated_actions.update(at for _, at, cites, _ in
+                                           resolver.links_of(rows[number - 1]) if at and not cites)
             if written is None or written > args.recorded_through:
                 rows[number - 1] = ""
             # A dangling correction can be the only sign of a since-edited decision,
             # even when the new wording no longer matches. Never return its details.
             gap |= broken(obs)
         projected[name] = "\n".join(rows)
-    return projected, unstamped, undated_targets, gap
+    return projected, unstamped, undated_targets, gap, undated_actions
 
 
-def resolve(client, args, *, historical=False):
+def resolve(client, args, *, historical=False, policy=resolver.Answer):
     # The same resolver as current-answer, for an exact path in a static, private copy.
     reader = resolver.Reader(client)
     loc = {"vault": args.vault, "note": args.note}
     where = {"vault": [args.vault], "path": resolver.within(loc)}
-    answer = resolver.Answer(reader, args.query, where, args.effective, resolver.note_of(loc))
+    answer = policy(reader, args.query, where, args.effective, resolver.note_of(loc))
     while True:
         calls = len(reader.asked)
         result = answer.result()
@@ -119,43 +124,33 @@ def resolve(client, args, *, historical=False):
            or any(not s["resolved"] for s in obs["sources"]) for obs in lines):
         warnings.append("incomplete_evidence")
     result["warnings"] = warnings
-    trim_citations(result, historical)
+    for group in GROUPS:
+        for line in result[group]:
+            trim(line, historical)
     return result, answer
 
 
-def trim_citations(result, historical):
-    for group in GROUPS:
-        for line in result[group]:
-            # Offline servers cannot verify anchors, so has_source can be misleading.
-            line.pop("has_source")
-            for anchor in line["anchors"]:
-                anchor.pop("drift")
-            if not historical:
-                continue
-            # Omit the synthetic checksum and today's source file metadata.
-            line.pop("checksum")
-            for source in line["sources"]:
-                source.pop("file")
-                source.pop("resolved")
+def trim(line, historical=True):
+    # Offline servers cannot verify anchors, so has_source can be misleading.
+    line.pop("has_source")
+    for anchor in line["anchors"]:
+        anchor.pop("drift")
+    if historical:
+        # Omit the synthetic checksum and today's source file metadata.
+        line.pop("checksum")
+        for source in line["sources"]:
+            source.pop("file")
+            source.pop("resolved")
+    return line
 
 
-def compare(args, scratch):
-    original = config(args.root)
-    settings = offline(args.binary, scratch, original)
-    # status on the config alone runs the server's real chain and ceiling checks
-    # before we even enter the selected vault.
-    with serving(args, scratch / "access", settings, {}):
-        pass
-    files = snapshot(args.root, args.vault)
-    if args.note not in files or args.note.startswith(("sources/", ".exograph/")):
-        raise Unavailable
-    with serving(args, scratch / "all", settings, files) as client:
-        current, answer = resolve(client, args)
-        missing = any(stamp(line.obs) is None for line in answer.seeds)
-        projected, unstamped, targets, gap = project(client, args, files)
-
-    with serving(args, scratch / "then", settings, projected) as client:
-        recorded, past = resolve(client, args, historical=True)
+def recorded_at(args, scratch, settings, files, full, policy, before=None):
+    current, answer = resolve(full, args)
+    missing = any(stamp(line.obs) is None for line in answer.seeds)
+    projected, unstamped, targets, gap, actions = project(full, args, files)
+    with serving(args, scratch, settings, projected) as client:
+        recorded, past = resolve(client, args, historical=True, policy=policy)
+        change = explain(before, recorded, past, actions, trim) if before else None
         for line in past.reader.lines.values():
             written = stamp(line.obs)
             if written is None or written > args.recorded_through:
@@ -169,31 +164,63 @@ def compare(args, scratch):
         recorded = unknown("missing_write_day")
     elif gap or log_gap(files) or "missing_or_edited_target" in recorded["warnings"]:
         recorded = unknown("missing_or_edited_history")
-    elif current["reason"] == "incomplete":
+    elif current["reason"] == "incomplete" or (before and past.reader.full):
         recorded = unknown("incomplete")
+    if recorded["state"] == "unknown" and recorded["reason"] != "unconfirmed":
+        change = uncertain()
+    return current, recorded, change
+
+
+def compare(args, scratch, later):
+    original = config(args.root)
+    settings = offline(args.binary, scratch, original)
+    # Check today's chain and ceiling before entering the selected vault.
+    with serving(args, scratch / "access", settings, {}):
+        pass
+    files = snapshot(args.root, args.vault)
+    if args.note not in files or args.note.startswith(("sources/", ".exograph/")):
+        raise Unavailable
+    with serving(args, scratch / "all", settings, files) as full:
+        policy = Choices if later else resolver.Answer
+        current, recorded, _ = recorded_at(args, scratch / "then", settings, files, full, policy)
+        if later:
+            _, after, change = recorded_at(later, scratch / "later", settings, files, full, policy, recorded)
+        else:
+            after, change = current, None
     if snapshot(args.root, args.vault) != files or config(args.root) != original:
         raise Incomplete
-    return current, recorded
+    return recorded, after, change
 
 
 def report(args):
+    later = None
+    change = uncertain()
+    if getattr(args, "compare_effective", None):
+        later = argparse.Namespace(**vars(args))
+        later.effective = args.compare_effective
+        later.recorded_through = args.compare_recorded_through or args.recorded_through
     try:
         # Avoid even tempfile's directory probes in a TMPDIR inside the source.
         scratch = Path("/tmp").resolve()
         if scratch.is_relative_to(args.root.resolve()):
             raise Incomplete
         with tempfile.TemporaryDirectory(dir=scratch) as tmp:
-            current, recorded = compare(args, Path(tmp))
+            recorded, other, change = compare(args, Path(tmp), later)
     except Unavailable:
-        current = recorded = unknown("not_found")
+        other = recorded = unknown("not_found")
     except ServerUnavailable:
-        current = recorded = unknown("server_unavailable")
+        other = recorded = unknown("server_unavailable")
     except (Incomplete, OSError, ValueError, KeyError, TypeError, RuntimeError,
             resolver.DamagedText, resolver.Moved, resolver.ToolError):
-        current = recorded = unknown("incomplete")
+        other = recorded = unknown("incomplete")
+    first = {"effective": args.effective, "recorded_through": args.recorded_through, **recorded}
+    if later:
+        second = {"effective": later.effective, "recorded_through": later.recorded_through, **other}
+        views = {"before": first, "after": second, "change": change}
+    else:
+        views = {"current_evidence": {"effective": args.effective, **other}, "recorded": first}
     return {
-        "current_evidence": {"effective": args.effective, **current},
-        "recorded": {"effective": args.effective, "recorded_through": args.recorded_through, **recorded},
+        **views,
         "limits": [
             "Surviving stamped observations only. This cannot prove what anyone knew.",
             "Edits and deletions may be undetectable. No historical snapshot is available.",
@@ -213,8 +240,15 @@ def main():
     parser.add_argument("--note", required=True, help="exact derived note path in this vault")
     parser.add_argument("--effective", required=True, type=day)
     parser.add_argument("--recorded-through", required=True, type=day)
+    parser.add_argument("--compare-effective", type=day, help="compare with this later effective day")
+    parser.add_argument("--compare-recorded-through", type=day,
+                        help="second write cutoff (default: the first cutoff)")
     parser.add_argument("query", help="words from a decision in the note")
     args = parser.parse_args()
+    if args.compare_recorded_through and not args.compare_effective:
+        parser.error("--compare-recorded-through requires --compare-effective")
+    if args.compare_effective and args.compare_effective <= args.effective:
+        parser.error("--compare-effective must be later than --effective")
     if not shutil.which(args.binary):
         parser.error("cannot find an executable for --binary")
     try:
