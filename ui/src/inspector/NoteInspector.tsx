@@ -1,13 +1,13 @@
 // One note in the inspector (design spec 8.3, 8.4, wireframe 13.4): the note on the
 // left, the lineage of the selected line on the right, the time-travel bar under both.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router';
 
 import { MAX_RETRY_AFTER } from '../api/client';
 import type { AppendResult, Loc, NoteLoc } from '../api/generated';
 import { useRetryAfter } from '../api/useRetryAfter';
-import { useReadySession } from '../app/session-context';
+import { SessionContext, useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Kbd } from '../components/Kbd';
 import { ServerError } from '../components/RetryLater';
@@ -33,9 +33,11 @@ import {
   type NoteRow,
 } from '../provenance';
 import { AsOfBar, BadAsOf } from './AsOfBar';
-import { AtRest } from './AtRest';
+import { AtRest, REST_MS } from './AtRest';
 import { onNewObservationRequest } from './compose-request';
 import { ComposerHost } from './ComposerHost';
+import { lineLocKey } from './current-state';
+import { CurrentStateBanner } from './CurrentStateBanner';
 import { REASON_NOT_A_PERSON, writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
@@ -46,6 +48,7 @@ import { complete } from './resume-draft';
 import { WhyPanel } from './WhyPanel';
 import { noteTicks } from './ticks';
 import { useAsOf } from './useAsOf';
+import { useInspectorCurrentState, type KnownLineMap } from './useCurrentState';
 import { useNote } from './useNote';
 import { useWide } from './useWide';
 
@@ -148,6 +151,7 @@ export function NoteInspector({
   appended?: AppendResult | undefined;
 }) {
   const session = useReadySession();
+  const sessionCtx = useSession();
   const { overlayOpen } = useKeyboard();
   const [params, setParams] = useSearchParams();
   const lineParam = params.get('line') ?? undefined;
@@ -260,14 +264,16 @@ export function NoteInspector({
   const listRef = useRef<HTMLUListElement>(null);
 
   // Below 1100px the lineage is a modal drawer, opened with Enter, a click, or the
-  // Why this line button; j and k only move the selection (spec 4, 11).
+  // Why this line / Inspect historical citation button; j and k only move the selection.
   const wide = useWide();
   // A click selects the line and opens the drawer at once, but the address names the line
   // a render later: "opening" waits for it, and only an open drawer closes for want of one.
   const [drawer, setDrawer] = useState<'closed' | 'opening' | 'open'>('closed');
-  if (drawer === 'opening' && current !== undefined) setDrawer('open');
-  if (drawer === 'open' && current === undefined) setDrawer('closed');
-  const drawerShown = !wide && drawer !== 'closed' && current !== undefined;
+  const drawerHasTarget =
+    current !== undefined || (focusedProvisional === undefined && lineParam !== undefined);
+  if (drawer === 'opening' && drawerHasTarget) setDrawer('open');
+  if (drawer === 'open' && !drawerHasTarget) setDrawer('closed');
+  const drawerShown = !wide && drawer !== 'closed' && drawerHasTarget;
   // What opened the drawer gets the focus back (spec 7): the list, or the button.
   const drawerOpener = useRef<HTMLElement | null>(null);
   const openDrawer = useCallback(() => {
@@ -309,19 +315,6 @@ export function NoteInspector({
     [observations, update],
   );
 
-  const step = (delta: 1 | -1) => {
-    if (observations.length === 0) return;
-    const at = selected ? observations.indexOf(selected) : -1;
-    const next =
-      at < 0
-        ? delta > 0
-          ? observations[0]
-          : observations[observations.length - 1]
-        : observations[Math.min(Math.max(at + delta, 0), observations.length - 1)];
-    if (next) select(next.number);
-    listRef.current?.focus({ preventScroll: true });
-  };
-
   // ---- writes ----
   const gate = writeGate(session, note?.vault ?? vault, asOf, note?.path);
   const reasonId = useId();
@@ -349,10 +342,13 @@ export function NoteInspector({
   // The palette's New observation: the composer, as `n`, or the reason it is off. With
   // no note shown (still loading, or not found), the palette opens the composer on its
   // own instead.
+  const composeBlockedRef = useRef(false);
   const onNewObservation = useRef<() => boolean>(() => false);
   useEffect(() => {
     onNewObservation.current = () => {
       if (!note) return false;
+      if (composeBlockedRef.current) return false;
+      if (note.vault && !session.vaults.read.includes(note.vault)) return false;
       if (gate.open) {
         openComposer('new');
       } else {
@@ -460,7 +456,175 @@ export function NoteInspector({
 
   // Caught up: every appended line is listed, and a replaced line names its replacement,
   // in the whole note, whatever day is shown.
-  const allObservations = allRows.filter((r): r is Observation => r.kind === 'observation');
+  const allObservations = useMemo(
+    () => allRows.filter((r): r is Observation => r.kind === 'observation'),
+    [allRows],
+  );
+  const knownLines = useMemo<KnownLineMap>(() => {
+    const map = new Map<string, { line: Observation['line']; raw: string | undefined }>();
+    for (const obs of allObservations) {
+      if (obs.line.loc.line_id) {
+        map.set(lineLocKey(obs.line.loc), { line: obs.line, raw: obs.raw });
+      }
+    }
+    return map;
+  }, [allObservations]);
+
+  // A bookmarked line may exist in the note even when `asOf` hides it from the filtered list.
+  const hiddenByDateRow: Observation | undefined =
+    current === undefined && focusedProvisional === undefined && lineParam
+      ? allObservations.find((o) => o.line.loc.line_id === lineParam)
+      : undefined;
+  const inspectedRow = current ?? hiddenByDateRow;
+  // When a bookmarked line is hidden by `asOf`, the reader can still inspect its historical
+  // citation in place (wide panel or narrow drawer) without dropping the selected `as_of`.
+  const archiveScope = JSON.stringify([lineParam ?? null, asOf ?? null]);
+  const [archivedInspect, setArchivedInspect] = useState<string | null>(null);
+  const showingArchivedInPanel = hiddenByDateRow !== undefined && archivedInspect === archiveScope;
+  const panelRow = current ?? (showingArchivedInPanel ? hiddenByDateRow : undefined);
+
+  const currentKey =
+    current && note ? `${note.vault ?? ''}:${note.path}:${String(current.number)}` : undefined;
+  const inspectedKey =
+    inspectedRow && note
+      ? `${note.vault ?? ''}:${note.path}:${String(inspectedRow.number)}`
+      : undefined;
+  const [restedKey, setRestedKey] = useState<string | undefined>(currentKey);
+
+  const {
+    sharedSession,
+    currentState,
+    safePanelLine,
+    sessionScopeKey,
+    deniedLineKeys,
+    blockedKeys,
+  } = useInspectorCurrentState({
+    sessionCtx,
+    session,
+    noteVault: note?.vault,
+    notePath: note?.path,
+    noteChecksum: note?.checksum,
+    noteReady: note !== undefined,
+    refreshes: query.refreshes,
+    inspectedLine: inspectedRow?.line,
+    inspectedRaw: inspectedRow?.raw,
+    inspectedKey,
+    panelLine: panelRow?.line,
+    currentKey,
+    restedKey,
+    hasCurrent: current !== undefined,
+    wide,
+    day: day.slice(0, 10),
+    asOf,
+    knownLines,
+    delayMs: REST_MS,
+  });
+
+  const noteAccessDenied = Boolean(note?.vault && !session.vaults.read.includes(note.vault));
+  const lineAccessDenied =
+    noteAccessDenied ||
+    (inspectedRow !== undefined && deniedLineKeys.has(lineLocKey(inspectedRow.line.loc))) ||
+    (currentState.status === 'ready' && currentState.evaluation.accessDenied);
+  useLayoutEffect(() => {
+    composeBlockedRef.current = noteAccessDenied || lineAccessDenied;
+  }, [noteAccessDenied, lineAccessDenied]);
+  // Close the drawer state itself on access denial so global shortcuts (j/k/Escape) stay
+  // enabled and navigating to another line does not unexpectedly reopen a stale drawer.
+  if (drawer !== 'closed' && lineAccessDenied) setDrawer('closed');
+  const effectiveDrawerShown = drawerShown && !lineAccessDenied;
+  const effectiveRequest: ComposeRequest | undefined =
+    request && !noteAccessDenied && !lineAccessDenied ? request : undefined;
+  // Clear rejected compose URL params so navigating away from a denied line does not
+  // activate a stale compose=replace/new on the next readable selection.
+  useEffect(() => {
+    if (compose && (noteAccessDenied || lineAccessDenied)) closeComposer();
+  }, [compose, noteAccessDenied, lineAccessDenied, closeComposer]);
+  const openSafeComposer = (kind: ComposeKind) => {
+    if (noteAccessDenied || lineAccessDenied) return;
+    openComposer(kind);
+  };
+  const visibleRows =
+    deniedLineKeys.size > 0
+      ? rows.filter((r) => r.kind !== 'observation' || !deniedLineKeys.has(lineLocKey(r.line.loc)))
+      : rows;
+  const stepVisible = (delta: 1 | -1) => {
+    const allowed =
+      deniedLineKeys.size > 0
+        ? observations.filter((o) => !deniedLineKeys.has(lineLocKey(o.line.loc)))
+        : observations;
+    if (allowed.length === 0) return;
+    const at = selected ? allowed.indexOf(selected) : -1;
+    const next =
+      at < 0
+        ? delta > 0
+          ? allowed[0]
+          : allowed[allowed.length - 1]
+        : allowed[Math.min(Math.max(at + delta, 0), allowed.length - 1)];
+    if (next) select(next.number);
+    listRef.current?.focus({ preventScroll: true });
+  };
+  const safeNote =
+    deniedLineKeys.size > 0 && note
+      ? (() => {
+          const deniedNums = new Set<number>();
+          const safeRows = note.rows.filter((r) => {
+            if (r.kind === 'observation' && deniedLineKeys.has(lineLocKey(r.line.loc))) {
+              deniedNums.add(r.number);
+              return false;
+            }
+            return true;
+          });
+          const safeText = new Map<number, string>();
+          for (const [num, text] of note.text) {
+            if (!deniedNums.has(num)) safeText.set(num, text);
+          }
+          return { ...note, rows: safeRows, text: safeText };
+        })()
+      : note;
+
+  // Focusing the historical citation (Evidence section) from the current-state banner.
+  const asideRef = useRef<HTMLElement>(null);
+  const focusCitationInDrawer = useRef(false);
+  const focusEvidenceIn = useCallback((container: ParentNode | null) => {
+    if (!container) return false;
+    const headings = container.querySelectorAll<HTMLElement>('h3');
+    for (const h of headings) {
+      if (h.textContent.trim() === 'Evidence') {
+        h.tabIndex = -1;
+        h.scrollIntoView({ block: 'nearest' });
+        h.focus();
+        return true;
+      }
+    }
+    return false;
+  }, []);
+  const inspectCitation = () => {
+    if (hiddenByDateRow) {
+      setArchivedInspect(archiveScope);
+    }
+    if (wide) {
+      if (currentKey) setRestedKey(currentKey);
+      if (!focusEvidenceIn(asideRef.current)) {
+        window.requestAnimationFrame(() => {
+          focusEvidenceIn(asideRef.current);
+        });
+      }
+    } else {
+      focusCitationInDrawer.current = true;
+      openDrawer();
+    }
+  };
+  useEffect(() => {
+    if (!effectiveDrawerShown || !focusCitationInDrawer.current) return;
+    focusCitationInDrawer.current = false;
+    const frame = window.requestAnimationFrame(() => {
+      const dialog = document.querySelector('[role="dialog"][aria-label="Why this line"]');
+      focusEvidenceIn(dialog);
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+    };
+  }, [effectiveDrawerShown, focusEvidenceIn]);
   const listedIds = new Set(allObservations.map((o) => o.line.loc.line_id));
   const caughtUp =
     pending !== undefined &&
@@ -549,26 +713,26 @@ export function NoteInspector({
 
   // ---- keys (spec 6) ----
   useCharacterKeys(
-    compose || drawerShown
+    effectiveRequest !== undefined || effectiveDrawerShown || noteAccessDenied
       ? {}
       : {
           j: () => {
-            step(1);
+            stepVisible(1);
           },
           k: () => {
-            step(-1);
+            stepVisible(-1);
           },
           c: () => {
-            openComposer('replace');
+            openSafeComposer('replace');
           },
           s: () => {
-            openComposer('replace');
+            openSafeComposer('replace');
           },
           e: () => {
-            openComposer('endorse');
+            openSafeComposer('endorse');
           },
           n: () => {
-            openComposer('new');
+            openSafeComposer('new');
           },
         },
   );
@@ -579,7 +743,9 @@ export function NoteInspector({
   const hasSelection =
     selected !== undefined || focusedProvisional !== undefined || lineParam !== undefined;
   useEffect(() => {
-    if (overlayOpen || compose || drawerShown || !hasSelection) return;
+    if (overlayOpen || effectiveRequest !== undefined || effectiveDrawerShown || !hasSelection) {
+      return;
+    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (isTyping(event.target)) return;
@@ -590,7 +756,7 @@ export function NoteInspector({
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [overlayOpen, compose, drawerShown, hasSelection, clearSelection]);
+  }, [overlayOpen, effectiveRequest, effectiveDrawerShown, hasSelection, clearSelection]);
 
   // The scrubber never covers a focused control (spec 7).
   useEffect(() => {
@@ -658,17 +824,28 @@ export function NoteInspector({
 
   const whole = !query.busy && !query.paused && !query.error;
   const lineage = (
-    <>
-      {current ? (
+    <SessionContext.Provider value={sharedSession}>
+      {lineAccessDenied ? (
+        <p className="text-md text-fg-muted">
+          Your current access does not include this line, so its details are withheld.
+        </p>
+      ) : panelRow && safePanelLine ? (
         <WhyPanel
-          line={current.line}
-          raw={current.raw}
+          line={safePanelLine}
+          raw={panelRow.raw}
           asOf={asOf}
           now={day}
           startOf={startOf}
           viewer={session.caller.actor}
+          currentState={currentState}
+          readableVaults={session.vaults.read}
+          knownLines={knownLines}
+          sessionScopeKey={sessionScopeKey}
+          deniedLineKeys={deniedLineKeys}
+          blockedKeys={blockedKeys}
+          hasRawSupersededBy={(panelRow.line.superseded_by?.length ?? 0) > 0}
           actions={
-            gate.open || !gate.hidden ? (
+            current && (gate.open || !gate.hidden) ? (
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap gap-2">
                   <ActionButton
@@ -678,7 +855,7 @@ export function NoteInspector({
                     shortcut="c"
                     reasonId={`${reasonId}-line`}
                     onClick={() => {
-                      openComposer('replace');
+                      openSafeComposer('replace');
                     }}
                   />
                   <ActionButton
@@ -687,7 +864,7 @@ export function NoteInspector({
                     shortcut="e"
                     reasonId={`${reasonId}-line`}
                     onClick={() => {
-                      openComposer('endorse');
+                      openSafeComposer('endorse');
                     }}
                   />
                 </div>
@@ -721,7 +898,7 @@ export function NoteInspector({
           Select a line to see who wrote it, on what evidence, and what replaced it.
         </p>
       )}
-    </>
+    </SessionContext.Provider>
   );
 
   return (
@@ -748,191 +925,232 @@ export function NoteInspector({
         </div>
       ) : null}
 
+      {inspectedRow ? (
+        <CurrentStateBanner
+          line={inspectedRow.line}
+          raw={lineAccessDenied ? undefined : inspectedRow.raw}
+          asOf={asOf}
+          hiddenByDate={hiddenByDateRow !== undefined}
+          accessDenied={lineAccessDenied}
+          query={currentState}
+          onInspectCitation={inspectCitation}
+        />
+      ) : null}
+
       <div className="grid min-w-0 items-start gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(360px,440px)]">
         {/* The note */}
-        <section
-          aria-labelledby="inspector-note-title"
-          className="min-w-0 rounded-lg border border-line bg-surface shadow-sm"
-        >
-          <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line p-4">
-            <div className="min-w-0">
-              <h2 id="inspector-note-title" className="text-lg break-words text-fg">
-                {note.title}
-              </h2>
-              <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
-                {note.vault ? <span className="font-medium text-fg">{note.vault}</span> : null}
-                <span className="font-mono text-mono break-all">{note.path}</span>
-                <span className="font-mono text-mono" title={note.checksum}>
-                  {shortChecksum(note.checksum)}
-                </span>
-              </p>
-              <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-fg-muted tabular-nums">
-                {allRows.length === 0 && textShown ? (
-                  whole ? (
-                    <span>
-                      {note.text.size === 1
-                        ? '1 line of text'
-                        : `${String(note.text.size)} lines of text`}
-                    </span>
-                  ) : null
-                ) : (
-                  <span>{counts.lines === 1 ? '1 line' : `${String(counts.lines)} lines`}</span>
-                )}
-                {counts.relations > 0 ? (
-                  <span>
-                    {counts.relations === 1
-                      ? '1 relation'
-                      : `${String(counts.relations)} relations`}
-                  </span>
-                ) : null}
-                {counts.stated > 0 ? (
-                  <span className="text-prov-stated">{counts.stated} stated</span>
-                ) : null}
-                {counts.inferred > 0 ? (
-                  <span className="text-prov-inferred">{counts.inferred} inferred</span>
-                ) : null}
-                {counts.hunch > 0 ? (
-                  <span className="text-prov-hunch">{counts.hunch} hunch</span>
-                ) : null}
-                {counts.defects > 0 ? (
-                  <span className="text-warning">
-                    {counts.defects === 1 ? '1 defect' : `${String(counts.defects)} defects`}
-                  </span>
-                ) : null}
-              </p>
-            </div>
-            {!wide && current ? (
-              <Button variant="secondary" onClick={openDrawer}>
-                Why this line
-              </Button>
-            ) : null}
-            {gate.open || !gate.hidden ? (
-              <div className="flex flex-col items-end gap-2">
-                <ActionButton
-                  gate={gate}
-                  label="New observation"
-                  shortcut="n"
-                  reasonId={`${reasonId}-note`}
-                  onClick={() => {
-                    openComposer('new');
-                  }}
-                />
-                <GateReason gate={gate} id={`${reasonId}-note`} />
-              </div>
-            ) : null}
-          </header>
-
-          <Resume
-            key={JSON.stringify([note.vault, note.path, note.checksum, day, !!asOf])}
-            note={note}
-            day={day.slice(0, 10)}
-            historical={!!asOf}
-            onUse={setResumeInUse}
-            changed={changed}
-            buttonRef={resumeButton}
-            ready={
-              !query.busy &&
-              !query.error &&
-              !pending &&
-              !!note.vault &&
-              session.vaults.read.includes(note.vault) &&
-              complete(note, query.reads)
-            }
-          />
-
-          <div className="p-3">
-            {rows.length === 0 && provisional.length === 0 ? (
-              textShown && allRows.length === 0 ? null : (
-                <EmptyState icon={<InspectorIcon size={22} />} title="No lines here">
-                  {whole && !written
-                    ? 'This note is empty.'
-                    : asOf
-                      ? `No line of this note is valid on ${asOf}.`
-                      : 'None in what is read of this note so far.'}
-                </EmptyState>
-              )
-            ) : (
-              <LineList
-                onClear={clearSelection}
-                clearable={hasSelection}
-                onOpen={wide ? undefined : openDrawer}
-                listRef={listRef}
-                title={note.title}
-                rows={rows}
-                selected={selected?.number}
-                onSelect={select}
-                provisional={provisional}
-                activeProvisional={focusedProvisional}
-                supersedingFor={supersedingFor}
-                day={day}
-                startOf={startOf}
-              />
-            )}
-            {textShown ? (
-              <div className={rows.length > 0 || provisional.length > 0 ? 'mt-6' : undefined}>
-                <NoteText
-                  text={note.text}
-                  match={match}
-                  reading={query.busy}
-                  partial={query.reads.some((read) => read.cut)}
-                  pastDate={asOf !== undefined}
-                />
-              </div>
-            ) : null}
-            {pending?.timedOut ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
-                <span>
-                  The index has not listed the new line yet. It is written; it will appear once
-                  indexed.
-                </span>
-                <Button
-                  variant="secondary"
-                  aria-disabled={retryWait > 0 || undefined}
-                  aria-describedby={retryWait > 0 ? 'inspector-pending-wait' : undefined}
-                  onClick={() => {
-                    if (retryWait > 0) return;
-                    setPending((p) => (p ? { ...p, timedOut: false } : p));
-                    query.reload();
-                  }}
-                  className={
-                    retryWait > 0
-                      ? 'cursor-not-allowed border-line-control bg-surface-2 text-fg-subtle hover:bg-surface-2'
-                      : ''
-                  }
+        {noteAccessDenied ? (
+          <div className="rounded-lg border border-line bg-surface">
+            <EmptyState
+              icon={<InspectorIcon size={22} />}
+              title="Your current access does not include this note."
+              action={
+                <RouterLink
+                  to="/search"
+                  className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
                 >
-                  Retry
-                </Button>
-                {retryWait > 0 ? (
-                  <span id="inspector-pending-wait" className="sr-only">
-                    The server asked to wait before trying again.
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
-            {query.continuing ? (
-              <div className="mt-3 flex items-center justify-between gap-3 text-md text-fg-muted">
-                <LoadingState label="Loading more of the note" lines={1} />
-                <Button variant="ghost" onClick={query.stop}>
-                  Stop
-                </Button>
-              </div>
-            ) : null}
-            {query.paused ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
-                <span className="tabular-nums">
-                  The note goes on from line {query.paused.next[0]}.
-                </span>
-                <Button variant="secondary" onClick={query.resume}>
-                  Load the rest
-                </Button>
-              </div>
-            ) : null}
+                  Open Search
+                </RouterLink>
+              }
+            >
+              Read access for this vault is unavailable under your current session, so its contents
+              are withheld.
+            </EmptyState>
           </div>
-        </section>
+        ) : (
+          <section
+            aria-labelledby="inspector-note-title"
+            className="min-w-0 rounded-lg border border-line bg-surface shadow-sm"
+          >
+            <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line p-4">
+              <div className="min-w-0">
+                <h2 id="inspector-note-title" className="text-lg break-words text-fg">
+                  {note.title}
+                </h2>
+                <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
+                  {note.vault ? <span className="font-medium text-fg">{note.vault}</span> : null}
+                  <span className="font-mono text-mono break-all">{note.path}</span>
+                  <span className="font-mono text-mono" title={note.checksum}>
+                    {shortChecksum(note.checksum)}
+                  </span>
+                </p>
+                <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-fg-muted tabular-nums">
+                  {allRows.length === 0 && textShown ? (
+                    whole ? (
+                      <span>
+                        {note.text.size === 1
+                          ? '1 line of text'
+                          : `${String(note.text.size)} lines of text`}
+                      </span>
+                    ) : null
+                  ) : (
+                    <span>{counts.lines === 1 ? '1 line' : `${String(counts.lines)} lines`}</span>
+                  )}
+                  {counts.relations > 0 ? (
+                    <span>
+                      {counts.relations === 1
+                        ? '1 relation'
+                        : `${String(counts.relations)} relations`}
+                    </span>
+                  ) : null}
+                  {counts.stated > 0 ? (
+                    <span className="text-prov-stated">{counts.stated} stated</span>
+                  ) : null}
+                  {counts.inferred > 0 ? (
+                    <span className="text-prov-inferred">{counts.inferred} inferred</span>
+                  ) : null}
+                  {counts.hunch > 0 ? (
+                    <span className="text-prov-hunch">{counts.hunch} hunch</span>
+                  ) : null}
+                  {counts.defects > 0 ? (
+                    <span className="text-warning">
+                      {counts.defects === 1 ? '1 defect' : `${String(counts.defects)} defects`}
+                    </span>
+                  ) : null}
+                </p>
+              </div>
+              {!wide && current && !lineAccessDenied ? (
+                <Button variant="secondary" onClick={openDrawer}>
+                  Why this line
+                </Button>
+              ) : null}
+              {gate.open || !gate.hidden ? (
+                <div className="flex flex-col items-end gap-2">
+                  <ActionButton
+                    gate={gate}
+                    label="New observation"
+                    shortcut="n"
+                    reasonId={`${reasonId}-note`}
+                    onClick={() => {
+                      openSafeComposer('new');
+                    }}
+                  />
+                  <GateReason gate={gate} id={`${reasonId}-note`} />
+                </div>
+              ) : null}
+            </header>
+
+            <Resume
+              key={JSON.stringify([
+                note.vault,
+                note.path,
+                note.checksum,
+                day,
+                !!asOf,
+                deniedLineKeys.size,
+              ])}
+              note={safeNote ?? note}
+              day={day.slice(0, 10)}
+              historical={!!asOf}
+              onUse={setResumeInUse}
+              changed={changed}
+              buttonRef={resumeButton}
+              ready={
+                !query.busy &&
+                !query.error &&
+                !pending &&
+                !!note.vault &&
+                session.vaults.read.includes(note.vault) &&
+                deniedLineKeys.size === 0 &&
+                complete(note, query.reads)
+              }
+            />
+
+            <div className="p-3">
+              {visibleRows.length === 0 && provisional.length === 0 ? (
+                textShown && allRows.length === 0 ? null : (
+                  <EmptyState icon={<InspectorIcon size={22} />} title="No lines here">
+                    {whole && !written
+                      ? 'This note is empty.'
+                      : asOf
+                        ? `No line of this note is valid on ${asOf}.`
+                        : 'None in what is read of this note so far.'}
+                  </EmptyState>
+                )
+              ) : (
+                <LineList
+                  onClear={clearSelection}
+                  clearable={hasSelection}
+                  onOpen={wide ? undefined : openDrawer}
+                  listRef={listRef}
+                  title={note.title}
+                  rows={visibleRows}
+                  selected={selected?.number}
+                  onSelect={select}
+                  provisional={provisional}
+                  activeProvisional={focusedProvisional}
+                  supersedingFor={supersedingFor}
+                  day={day}
+                  startOf={startOf}
+                />
+              )}
+              {textShown ? (
+                <div className={rows.length > 0 || provisional.length > 0 ? 'mt-6' : undefined}>
+                  <NoteText
+                    text={(safeNote ?? note).text}
+                    match={match}
+                    reading={query.busy}
+                    partial={query.reads.some((read) => read.cut)}
+                    pastDate={asOf !== undefined}
+                  />
+                </div>
+              ) : null}
+              {pending?.timedOut ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
+                  <span>
+                    The index has not listed the new line yet. It is written; it will appear once
+                    indexed.
+                  </span>
+                  <Button
+                    variant="secondary"
+                    aria-disabled={retryWait > 0 || undefined}
+                    aria-describedby={retryWait > 0 ? 'inspector-pending-wait' : undefined}
+                    onClick={() => {
+                      if (retryWait > 0) return;
+                      setPending((p) => (p ? { ...p, timedOut: false } : p));
+                      query.reload();
+                    }}
+                    className={
+                      retryWait > 0
+                        ? 'cursor-not-allowed border-line-control bg-surface-2 text-fg-subtle hover:bg-surface-2'
+                        : ''
+                    }
+                  >
+                    Retry
+                  </Button>
+                  {retryWait > 0 ? (
+                    <span id="inspector-pending-wait" className="sr-only">
+                      The server asked to wait before trying again.
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {query.continuing ? (
+                <div className="mt-3 flex items-center justify-between gap-3 text-md text-fg-muted">
+                  <LoadingState label="Loading more of the note" lines={1} />
+                  <Button variant="ghost" onClick={query.stop}>
+                    Stop
+                  </Button>
+                </div>
+              ) : null}
+              {query.paused ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
+                  <span className="tabular-nums">
+                    The note goes on from line {query.paused.next[0]}.
+                  </span>
+                  <Button variant="secondary" onClick={query.resume}>
+                    Load the rest
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </section>
+        )}
 
         {/* The lineage of the selected line: beside the note from 1100px. */}
         {wide ? (
           <aside
+            ref={asideRef}
             aria-label="Why this line"
             className={`min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm min-[1100px]:sticky min-[1100px]:top-6 min-[1100px]:overflow-y-auto ${
               // It stops above the bar, below the banner of a past day when there is one.
@@ -942,7 +1160,7 @@ export function NoteInspector({
             }`}
           >
             {/* A key marks the line at once; its lineage follows when it stays. */}
-            <AtRest about={current && `${note.vault ?? ''}:${note.path}:${String(current.number)}`}>
+            <AtRest about={currentKey} onShown={setRestedKey}>
               {lineage}
             </AtRest>
           </aside>
@@ -951,13 +1169,13 @@ export function NoteInspector({
 
       {bar}
 
-      {drawerShown ? (
+      {effectiveDrawerShown ? (
         <LineageDrawer onClose={closeDrawer} returnFocus={drawerOpener}>
           {lineage}
         </LineageDrawer>
       ) : null}
-      {request ? (
-        <ComposerHost request={request} onDone={appended} onCancel={closeComposer} />
+      {effectiveRequest ? (
+        <ComposerHost request={effectiveRequest} onDone={appended} onCancel={closeComposer} />
       ) : null}
     </div>
   );

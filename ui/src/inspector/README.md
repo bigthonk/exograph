@@ -1,0 +1,92 @@
+# Inspector current-state check
+
+Opening a bookmarked `/inspect` permalink to an observation line retains the archived
+line's historical context while showing a prominent **Decision status** banner above the
+note so a reader sees whether the choice still holds before copying it.
+
+## Workflow
+
+1. Open any note line in the Inspector (for example
+   `/inspect?vault=<vault>&note=<path>&line=<line_id>`, optionally with `&as_of=YYYY-MM-DD`).
+2. While incoming relation links (`links`) and forward replacements (`read`) are being
+   checked, the banner displays **Checking status…** (`aria-busy="true"`). No transient
+   **Current** badge is shown before verification completes. Once verified, **Why this
+   line** also aligns its standing note with disputed, withdrawn, or unverifiable results.
+3. Once verified for the selected effective date (`as_of`, or today when viewing **Now**),
+   the banner classifies the line into one of five states:
+
+| State            | Meaning on the selected effective date                                                                                                                                                                                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Current**      | Verified in effect on the date: valid start on or before the date, no active replacement, withdrawal, or contradiction, and all checks completed cleanly. Scheduled future changes (effective after the selected date) are noted separately with a preview link.                                                         |
+| **Replaced**     | At least one active replacement has taken effect on or before the selected date. The check walks forward through multi-hop replacement chains to find the applicable terminal successor(s) on that date, without picking a winner on branches, cycles, or incomplete intermediate checks.                                |
+| **Withdrawn**    | The line's explicit `@effective[from, to)` validity ended on or before the selected date (or it carries a `withdrawn`/`retracted` category) with no active replacement found on that date. When replacement checks fail or are incomplete, the banner states that explicitly rather than claiming no replacement exists. |
+| **Disputed**     | An active, unresolved `[contradiction]` line challenges this line (or this contradiction challenges a still-active line) on the selected date. Only lines already in effect on the selected date are classified as actively disputed.                                                                                    |
+| **Unverifiable** | Required verification data is missing, malformed (for example a replacement without a `line_id`), truncated, cut by the server byte cap, failed to load, undated, not yet in effect, or blocked by access boundaries. Missing data is never treated as confirmation that a decision is current.                          |
+
+4. Actions available from the banner:
+   - **Inspect historical citation**: keeps the selected line and selected effective date
+     (`as_of`) intact and moves focus to its **Evidence** section (in the side panel on
+     wide layouts, or by opening the **Why this line** drawer on narrow layouts below
+     `1100px`, including when `as_of` hides the archived line from the filtered list).
+   - **Follow applicable successor**: shown only when a single unambiguous, verified
+     current terminal successor exists (including through multiple replacements). Opens it
+     directly while preserving `as_of` and browser history so **Back** returns to the
+     original permalink. When branches, cycles, disputes, withheld successors, or
+     incomplete checks exist, readable branches are shown with neutral links
+     (**Follow branch N** / **Inspect readable branch** / **Inspect successor**) without
+     picking a winner.
+   - **Retry verification**: shown when a transient server/network error occurred,
+     honoring any server-requested `Retry-After` delay before re-sending.
+
+## Helpers
+
+- `current-state.ts` (`evaluateCurrentState`): pure bounded-graph evaluation engine
+  (enforcing the 40-node cap and cycle detection directly) over `ObsLine`, selected
+  effective day, `readableVaults`, incoming `links`, and loaded forward nodes (including
+  both incoming and outgoing contradictions on the selected line and terminal successors).
+- `useCurrentState.ts` (`useCurrentState`, `cachedLinksCall`): loads incoming relation
+  links (capped at 10 pages per line and 40 fetched nodes per run) and walks forward
+  replacements and contradictions, sharing page 1 of the selected line's incoming `links`
+  within a single selection visit with `LineagePanel`, honoring `Retry-After` cooldowns
+  across both the banner and lineage requests, resetting caches when caller identity
+  (actor, chain, `identity_trust`, mode), readable vaults, selection visit, or note
+  revision change, fetching fresh incoming links for external nodes on each check,
+  cancelling underlying requests when all consumers abort, and settling behind `AtRest` /
+  narrow selection settling during rapid keyboard navigation.
+- `CurrentStateBanner.tsx`: renders the status banner, historical context, successor/branch
+  or conflict lists, scheduled future changes, `Retry-After`-aware retry button, and
+  separate citation/successor actions on both wide and narrow layouts, suppressing
+  protected text and citations when access is denied.
+
+## Access boundaries and limitations
+
+- **Consistent access enforcement**: every successor and contradiction is checked against
+  `session.vaults.read` as well as server responses (`404 not_found` / `403 refused`) at
+  every stage (`read` and `links`). Only positively verified readable locations
+  (`verifiedReadableKeys`) are allowed into the banner, **Why this line**,
+  **Replacement**, and **Cited by**; any unverified, failed, or access-denied node is
+  withheld (text, vault, note path, and line id). If access to the selected line or note
+  vault is denied or revoked while mounted, protected content, citations, and lineage
+  details are suppressed. Caches and evaluations reset whenever caller identity
+  (including `identity_trust`) or readable vaults change.
+- **Missing data vs. negative result**: server errors (`503`, `429`, network failures),
+  server byte-cap truncation (`cut: true`, including cut records in contradiction
+  resolution), expired validity (`valid.to <= day`) without an active replacement
+  explaining it, malformed replacement/contradiction references lacking `line_id`,
+  incoming link paging beyond 10 pages, chain walks beyond 40 nodes, ambiguous titles, or
+  missing line ids / effective dates yield **Unverifiable** (or mark a replacement
+  ambiguous) rather than **Current**.
+- **Deleted vs. unauthorized**: the server intentionally returns `not_found` for both
+  deleted notes and vaults the caller cannot read, so both are treated identically as
+  withheld/unavailable.
+- **Valid time vs. write time**: `as_of` filters by valid time (`@effective` / observation
+  dates, per `docs/CONTRACT.md`), and pointers resolve within the pointing note's vault
+  (contract 7.8 row 39).
+- **Withdrawal representation**: Exograph's contract represents a withdrawn decision via
+  an explicit `@effective[from, to)` end date with no active replacement (or an explicit
+  `withdrawn`/`retracted` category). Free-text remarks without an effective end or
+  `[supersedes]`/`[contradiction]` pointer are not inferred by wording.
+- **Clock**: when viewing **Now**, today's date comes from `currentDay` (client clock,
+  adjusted by one day if the server has already dated a line tomorrow).
+
+Run `npm test -- src/inspector/` from `ui/` to run the unit and integration tests.
