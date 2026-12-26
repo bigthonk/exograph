@@ -11,7 +11,13 @@ import type { Reading } from './reading';
 
 const PREFIX = 'exograph.checkpoints.1.';
 
-/** Digests of how a line stands, how its cited code compares, and which write made it ('' if unknown). */
+/** An anchor whose code was not available, in the marks of a line's code. */
+export const UNAVAILABLE = '-';
+
+/**
+ * Digests of how a line stands, how each anchor of its code compares (joined by dots, ''
+ * without any), and which write made it ('' if unknown).
+ */
 export type Marks = readonly [standing: string, code: string, write: string];
 
 export interface Checkpoint {
@@ -38,15 +44,19 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isDigest = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 
+const MARKS = [/^[a-f0-9]{16}$/, /^(([a-f0-9]{8}|-)(\.([a-f0-9]{8}|-))*)?$/, /^([a-f0-9]{16})?$/];
+
 function isMarks(value: unknown): value is Marks {
   return (
     Array.isArray(value) &&
-    value.length === 3 &&
-    value.every(
-      (mark, i) => typeof mark === 'string' && /^[a-f0-9]{16}$|^$/.test(mark) && (i === 2 || mark),
-    )
+    value.length === MARKS.length &&
+    MARKS.every((form, i) => typeof value[i] === 'string' && form.test(value[i]))
   );
 }
+
+/** A day the browser can show, in milliseconds. */
+const isTime = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && !Number.isNaN(new Date(value as number).getTime());
 
 /** The whole checkpoint or nothing: with a part of one, old entries would look new. */
 function parse(text: string): Checkpoint | null {
@@ -58,7 +68,7 @@ function parse(text: string): Checkpoint | null {
   }
   if (!isRecord(value)) return null;
   const { reader, at, open, notes } = value;
-  if (!isDigest(reader) || !Number.isSafeInteger(at) || !isRecord(notes)) return null;
+  if (!isDigest(reader) || !isTime(at) || !isRecord(notes)) return null;
   if (!Array.isArray(open) || !open.every(isDigest)) return null;
   const read = new Map<string, Map<string, Marks>>();
   for (const [note, lines] of Object.entries(notes)) {
@@ -70,7 +80,9 @@ function parse(text: string): Checkpoint | null {
     }
     read.set(note, kept);
   }
-  return { reader, at: at as number, open: new Set(open), notes: read };
+  // One is never made of an empty view: there would be nothing to know its root by.
+  if (![...read.values()].some((lines) => lines.size > 0)) return null;
+  return { reader, at, open: new Set(open), notes: read };
 }
 
 export function storedText(bookmark: string): string | null {

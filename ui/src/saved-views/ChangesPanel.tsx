@@ -10,7 +10,7 @@ import { useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { ServerError } from '../components/RetryLater';
 import { driftText, replacementStart } from '../provenance/plain';
-import { inspectLineHref, lineBody, replacementsOn, standing, worstDrift } from '../provenance';
+import { inspectLineHref, lineBody, replacementsOn, standing } from '../provenance';
 import { bookmarks, type Bookmark } from './bookmarks';
 import {
   checkpointOf,
@@ -44,26 +44,26 @@ function When({ at }: { at: number }) {
 }
 
 /** A line's words without the ids of the lines it points at. */
-const textOf = ({ raw, title }: Entry) =>
-  lineBody(raw ?? '')
+const textOf = ({ known, title }: Entry) =>
+  lineBody(known.raw ?? '')
     .replace(/\s*\[\[[^[\]]*#\^[0-9a-f]{12}\]\]/g, '')
     .trim() || title;
 
 /** How a line stands on the reading's day, in a sentence that needs no other panel. */
-function standingText({ line, raw }: Entry, day: string): string {
-  const by = replacementsOn(line, day, { raw });
-  if (by.some((one) => one.started)) return 'A newer line replaces it.';
-  const from = replacementStart(line, { raw })?.day;
+function standingText({ line, known }: Entry, day: string): string {
+  const by = replacementsOn(line, day, known);
+  const from = replacementStart(line, known)?.day;
+  if (by.some((one) => one.started))
+    return `A newer line replaces it${from ? '' : ', from a day that is not known here'}.`;
   if (by.length) return `A newer line will replace it${from ? ` from ${from}` : ' later'}.`;
-  const now = standing(line, day, { raw });
+  const now = standing(line, day, known);
   return now.state === 'undated' ? 'No newer line replaces it now.' : now.text;
 }
 
 function changedText({ entry, standing, code }: Changed, day: string): string {
-  const drift = worstDrift(entry.line.anchors);
   const compared =
-    drift === 'none' ? 'Its code now matches the version cited.' : drift ? driftText(drift) : '';
-  return [standing ? standingText(entry, day) : '', code ? compared : ''].filter(Boolean).join(' ');
+    code === 'none' ? 'Its code now matches the version cited.' : code ? driftText(code) : '';
+  return [standing ? standingText(entry, day) : '', compared].filter(Boolean).join(' ');
 }
 
 interface Row {
@@ -95,8 +95,8 @@ function Entries({
       {why ? <p className="text-fg-muted">{why}</p> : null}
       <ul aria-label={label} className="flex flex-col gap-2 pt-1">
         {(all ? rows : rows.slice(0, ROWS)).map(({ entry, says }) => {
-          const { line, lineKey, raw, vault, note, title } = entry;
-          const newer = replacementsOn(line, day, { raw });
+          const { line, lineKey, known, vault, note, title } = entry;
+          const newer = replacementsOn(line, day, known);
           return (
             <li key={lineKey} className="border-l-2 border-line pl-2">
               <button
@@ -187,8 +187,8 @@ function Summary({
   if (!changes.known) {
     return (
       <>
-        None of the entries of your checkpoint of {since} were found. They may have been edited or
-        removed, your access may have changed, or this address may now serve another root. So
+        None of the entries of your checkpoint of {since} were recognised. They may have been edited
+        or removed, your access may have changed, or this address may now serve another root. So
         nothing here is called new.
       </>
     );
@@ -198,7 +198,7 @@ function Summary({
     changes.opened.length ? `${changes.opened.length.toLocaleString()} visible since then` : '',
     changes.changed.length ? `${changes.changed.length.toLocaleString()} changed` : '',
     changes.codeless.length
-      ? `${changes.codeless.length.toLocaleString()} with code that cannot be compared now`
+      ? `${changes.codeless.length.toLocaleString()} with code that could not be compared`
       : '',
     notVisible(changes) ? `${notVisible(changes).toLocaleString()} no longer visible` : '',
     changes.unchecked ? `${changes.unchecked.toLocaleString()} not checked` : '',
@@ -249,11 +249,19 @@ function Reasons({
       );
     if (changes.known && changes.gone.lines)
       reasons.push(
-        `${some(changes.gone.lines, 'entry', 'entries')} of ${some(changes.gone.notes, 'note')} no longer listed: removed, renamed or moved.`,
+        `${some(changes.gone.lines, 'entry', 'entries')} of ${some(changes.gone.notes, 'note')} no longer listed. ${changes.gone.notes === 1 ? 'It' : 'They'} may have been removed, renamed or moved, or the server may leave ${changes.gone.notes === 1 ? 'it' : 'them'} out, for example as too large.`,
       );
     if (changes.closed)
       reasons.push(
         `${some(changes.closed, 'entry is', 'entries are')} in a vault you cannot open now. That does not mean ${changes.closed === 1 ? 'it was' : 'they were'} removed.`,
+      );
+    if (changes.blind)
+      reasons.push(
+        `${some(changes.blind, 'entry cites', 'entries cite')} code that is not available here, so whether that code changed is not known.`,
+      );
+    if (changes.known && changes.byWords)
+      reasons.push(
+        'No write is recorded for the entries of the checkpoint, so they were recognised by their note and words alone. If this address may serve another root now, do not rely on this comparison.',
       );
     if (changes.unchecked)
       reasons.push(
@@ -276,7 +284,10 @@ function Reasons({
     reasons.push(`${some(gaps.notes, 'note was', 'notes were')} not read, or not to the end.`);
   if (reasons.length === 0) return null;
   return (
-    <ul aria-label="Not shown" className="flex list-disc flex-col gap-1 pl-4 text-fg-muted">
+    <ul
+      aria-label="Limits of this check"
+      className="flex list-disc flex-col gap-1 pl-4 text-fg-muted"
+    >
       {reasons.map((reason, i) => (
         <li key={i}>{reason}</li>
       ))}
@@ -289,15 +300,15 @@ interface Result {
   reading?: Reading;
   stored?: Stored;
   error?: Error;
-  /** After an error: a checkpoint is stored, and can be removed without a reading. */
-  held?: boolean;
+  /** After an error: what is stored, which can be removed without a reading. */
+  held?: string | null;
 }
 
-function hasStored(id: string): boolean {
+function heldText(id: string): string | null {
   try {
-    return storedText(id) !== null;
+    return storedText(id);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -348,7 +359,7 @@ export function ChangesPanel({
       if (signal.aborted) return;
       setResult({
         turn,
-        held: hasStored(id),
+        held: heldText(id),
         error:
           failure instanceof ApiError
             ? failure
@@ -362,6 +373,7 @@ export function ChangesPanel({
 
   const current = result?.turn === turn ? result : null;
   const { reading, stored, error, held } = current ?? {};
+  const kept = stored ? stored.text : (held ?? null);
   const changes = reading && stored?.checkpoint ? compare(stored.checkpoint, reading) : null;
   const checkAgain = () => {
     setSaid(null);
@@ -389,10 +401,18 @@ export function ChangesPanel({
   function reset() {
     if (!current) return;
     try {
+      const text = storedText(id);
+      if (text !== null && text !== kept) {
+        setSaid({
+          text: 'The checkpoint was changed in another tab. Check again before you remove it.',
+          failed: true,
+        });
+        return;
+      }
       removeCheckpoint(id);
       setResult({
         ...current,
-        held: false,
+        held: null,
         ...(reading ? { stored: { text: null, checkpoint: null, unusable: false } } : {}),
       });
       setSaid({ text: 'Checkpoint removed.' });
@@ -458,7 +478,7 @@ export function ChangesPanel({
           {list(
             'Code not compared',
             changes.codeless.map((entry) => ({ entry })),
-            'The code they cite is not available here now. That does not mean it changed.',
+            'Code they cite is not available here now, or was not at the checkpoint. Whether it changed is not known.',
           )}
           {list(
             'No longer in this view',
@@ -474,21 +494,21 @@ export function ChangesPanel({
       ) : null}
       {reading ? <Reasons reading={reading} changes={changes} onSelect={onSelect} /> : null}
       {reading && stored ? (
-        isWhole(reading) && reading.vaults.size > 0 ? (
+        isWhole(reading) && reading.entries.some((entry) => !entry.out) ? (
           <Button onClick={setCheckpoint}>
             {stored.checkpoint ? 'Move checkpoint here' : 'Set checkpoint'}
           </Button>
         ) : (
           <p>
-            {reading.vaults.size === 0
-              ? 'A checkpoint cannot be set while you can open none of this view.'
+            {isWhole(reading)
+              ? reading.vaults.size === 0
+                ? 'A checkpoint cannot be set while you can open none of this view.'
+                : 'This view holds no entry now, so no checkpoint can be set.'
               : `A checkpoint needs the whole view, up to ${MAX_NOTES} notes and ${MAX_ENTRIES.toLocaleString()} entries. Check again, or pin the notes you follow and save them as a view of their own.`}
           </p>
         )
       ) : null}
-      {held || (stored && stored.text !== null) ? (
-        <Button onClick={reset}>Remove checkpoint</Button>
-      ) : null}
+      {kept !== null ? <Button onClick={reset}>Remove checkpoint</Button> : null}
       {error ? null : (
         <Button
           ref={again}

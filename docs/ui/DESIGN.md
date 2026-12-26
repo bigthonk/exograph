@@ -938,14 +938,15 @@ same paths there. Removing a bookmark leaves the
 vault alone. The name is stored on this device, so choose one suitable for
 anyone with access to the browser profile.
 
-Changes, beside a bookmark, compares the view with the checkpoint the person set there:
-new, changed and no longer visible entries, each with its line on the map and its evidence.
-It reads on demand, and only "Set checkpoint" and "Move checkpoint here" mark anything as
-seen. The panel keeps apart an entry that was edited or removed, one in a vault that is not
-open to the reader now, and one the reading did not reach, and says "Nothing changed" only
-after reading the whole view. The checkpoint is an entry of its own in browser storage: a
-time and salted digests, with no note text, title, path or vault. Removing it or its
-bookmark starts over. See `ui/src/saved-views/README.md` for its rules and limits.
+Changes, beside a bookmark, compares the view with the checkpoint the person set there: new,
+changed and no longer visible entries. An entry that can still be read has its line on the
+map and its evidence; the others are counted, with the reason. It reads on demand, and only
+"Set checkpoint" and "Move checkpoint here" mark anything as seen. The panel keeps apart an
+entry that was edited or removed, one in a vault that is not open to the reader now, and one
+the reading did not reach, and says "Nothing changed" only after reading the whole view. The
+checkpoint is an entry of its own in browser storage: a time and salted digests, with no
+note text, title, path or vault. Removing it or its bookmark starts over. See
+`ui/src/saved-views/README.md` for its rules and limits.
 
 On a hosted server, use Share current view and copy the View reference field.
 It opens after sign-in with Live off and shows only items still readable by that reader.

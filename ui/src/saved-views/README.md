@@ -36,32 +36,33 @@ An entry is one observation line.
   among the lines. On the map the same filters choose notes. A view of a past day has the
   lines that hold on that day.
 
-| The panel says             | It means                                                                                                                          |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| New in this view           | The checkpoint does not have the line. It may be a correction with an old date, or an older line that the filters let through now |
-| Changed                    | The same line is now replaced, started or ceased to hold, or the code it cites compares differently                               |
-| Code not compared          | The code the line cites is not available here now. Whether it changed is not known                                                |
-| No longer in this view     | The line is still in its note, but not on the view's day or not within its filters                                                |
-| Edited or removed          | Its note was read whole and does not hold the line as it was. An edited line has a new id, so its new words are listed as new     |
-| No longer listed           | A complete listing does not name the note: it was removed, renamed or moved                                                       |
-| In a vault you cannot open | The vault is not among those you can read now. Nothing is said about whether the entry still exists                               |
-| Not checked                | The reading did not get there: a page or size limit, or a note that could not be read                                             |
-| Visible since then         | The entry is in a vault that was not open to you at the checkpoint, so it may be older than that                                  |
+| The panel says             | It means                                                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New in this view           | The checkpoint does not have the line. It may be a correction with an old date, or an older line that the filters let through now                       |
+| Changed                    | The same line is now replaced, started or ceased to hold, or the code it cites compares differently                                                     |
+| Code not compared          | Code the line cites is not available here now, or was not at the checkpoint. Whether it changed is not known                                            |
+| No longer in this view     | The line is still in its note, but not on the view's day or not within its filters                                                                      |
+| Edited or removed          | Its note was read whole and does not hold the line as it was. An edited line has a new id, so its new words are listed as new. The title opens the note |
+| No longer listed           | A complete listing does not name the note. It may have been removed, renamed or moved, or the server may leave it out, as it does a note over 8 MiB     |
+| In a vault you cannot open | The vault is not among those you can read now. Nothing is said about whether the entry still exists                                                     |
+| Not checked                | The reading did not get there: a page or size limit, or a note that could not be read                                                                   |
+| Visible since then         | The entry is in a vault that was not open to you at the checkpoint, so it may be older than that                                                        |
 
-"Nothing changed" is said only after the whole view was read. A reading that fell short
-says what is missing, and no checkpoint can be set from it, since old entries would look new
-later.
+"Nothing changed" is said only after the whole view was read. A reading that fell short says
+what is missing, and no checkpoint can be set from it, since old entries would look new
+later. Nor can one be set from a view that holds no entry.
 
 ## What is stored
 
 `localStorage` has one entry for each checkpoint, `exograph.checkpoints.1.<bookmark id>`:
-a time, and digests of the reader, the open vaults, the notes, the lines, how each line stood
-and which write made it. The digests are SHA-256 with the random salt of the bookmark's own
-reference, cut to 128 bits (64 for the last two). There is no text, title, path, vault, line
-id, name or token, so an entry that is gone can be counted but not named. The digests are no
-encryption: someone with this browser profile can test a guess, and can see how many notes
-and lines there are, and when the checkpoint was set. The bookmark beside it holds the name
-you gave it and your actor and chain, as before.
+a time, and digests of the reader, the open vaults, the notes, the lines, how each line
+stood and which write made it. The digests are SHA-256 with the random salt of the
+bookmark's own reference, cut to 128 bits (64 for how a line stood and its write, 32 for
+each of its code anchors). There is no text, title, path, vault, line id, name or token, so
+an entry that is gone can be counted but not named. The digests are no encryption: someone
+with this browser profile can test a guess, and can see how many notes and lines there are,
+and when the checkpoint was set. The bookmark beside it holds the name you gave it and your
+actor and chain, as before.
 
 - **Identity.** A bookmark and its checkpoint belong to one mode, actor and chain. Another
   person or agent chain on the same browser sees neither.
@@ -69,8 +70,9 @@ you gave it and your actor and chain, as before.
   look alike. The browser keeps storage apart by origin; beyond that, a check has to meet at
   least one line of the checkpoint, by its place, words and write, before it calls anything
   new or gone. When it meets none it says that this may be another root, and lists what is
-  there without a claim. A copy of a root cannot be told from the original, and neither can
-  a checkpoint without entries.
+  there without a claim. When no line of the checkpoint has a recorded write, as in notes
+  written by hand, place and words have to do, and the panel says so. A copy of a root
+  cannot be told from the original.
 - **Access.** The server is asked who you are and what you can read before and after each
   reading. If that changed, the page starts again with the new access and shows none of it.
 
@@ -81,6 +83,8 @@ you gave it and your actor and chain, as before.
   save them as a view of their own when a view is larger.
 - A line that disputes another is listed only if it belongs to the view itself.
 - Identical lines of one note share an id, and count as one entry.
+- A replaced line that has an end of its own does not say when it was replaced. The check
+  then reads the notes of its replacements too, at most 100.
 - Checkpoints stay in this browser. They do not follow you to another device or port.
 
 ## The files

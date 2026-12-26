@@ -4,20 +4,22 @@
 // apart. Read-only: `GET /api/graph` lists the notes, `read` gives their lines.
 
 import { ApiError, type ApiClient } from '../api/client';
-import type { GraphNote, ObsLine, ReadArgs, Session } from '../api/generated';
+import type { GraphNote, NoteLoc, ObsLine, ReadArgs, Session } from '../api/generated';
 import { asOfDay } from '../atlas/day';
 import { topFolder } from '../atlas/model';
 import { inTurn } from '../briefing/load';
 import {
   currentDay,
+  firstReplacementStart,
   hasDrift,
   holdsOn,
   isSuperseded,
   rawLine,
   replacementsOn,
   standing,
+  type KnownOfLine,
 } from '../provenance';
-import type { Checkpoint, Marks } from './checkpoint';
+import { UNAVAILABLE, type Checkpoint, type Marks } from './checkpoint';
 import { MAX_PAGES, openReference, type Opened } from './reference';
 
 /** Notes one check reads. A checkpoint needs all of a view's notes to be among them. */
@@ -35,7 +37,8 @@ export interface Entry {
   noteKey: string;
   lineKey: string;
   line: ObsLine;
-  raw: string | undefined;
+  /** Its text, and when the lines that replace it start. */
+  known: KnownOfLine;
   marks: Marks;
   /** Why the view leaves the line out although its note holds it; null for an entry. */
   out: 'date' | 'filters' | null;
@@ -251,6 +254,7 @@ async function readOnce(
     }),
     IN_FLIGHT,
   );
+  const starts = await replacementStarts(read, api, signal);
   const now = asOf === null ? null : asOfDay(asOf);
   const day = now ?? currentDay(read.flatMap(({ lines }) => lines.map(({ line }) => line.written)));
 
@@ -272,12 +276,19 @@ async function readOnce(
       .flatMap(({ noteKey, note, lines }) =>
         lines.map(async ({ lineId, line, raw }): Promise<Entry> => {
           const lineKey = await id('line', note.vault, note.path, lineId);
-          // Only from the line's own record, so that two readings of the same line agree
-          // whatever else each of them read.
-          const by = replacementsOn(line, day, { raw })
+          // Its own record names the first start, unless it has an end of its own. So two
+          // readings of a line agree whatever else each of them read.
+          const known: KnownOfLine = needsStart({ line, raw })
+            ? { raw, startOf: (loc) => starts.of.get(placeOf(loc)) }
+            : { raw };
+          const by = replacementsOn(line, day, known)
             .map(({ loc, started }) => JSON.stringify([loc.vault, loc.note, loc.line_id, started]))
             .sort();
-          const drift = line.anchors.map((anchor) => JSON.stringify([anchor.anchor, anchor.drift]));
+          const code = line.anchors.map(async ({ drift }, i) =>
+            drift === 'unresolved'
+              ? UNAVAILABLE
+              : (await id('code', lineKey, String(i), drift)).slice(0, 8),
+          );
           return {
             vault: note.vault,
             note: note.path,
@@ -285,10 +296,10 @@ async function readOnce(
             noteKey,
             lineKey,
             line,
-            raw,
+            known,
             marks: [
-              await mark('standing', lineKey, standing(line, day, { raw }).state, ...by),
-              await mark('code', lineKey, ...drift),
+              await mark('standing', lineKey, standing(line, day, known).state, ...by),
+              (await Promise.all(code)).join('.'),
               line.write_id ? await mark('write', line.write_id) : '',
             ],
             out: await outside(line),
@@ -308,12 +319,15 @@ async function readOnce(
     notes,
     entries,
     absent: missing.filter((key) => vaults.get(vaultOf(key)) === 'whole').length,
-    shut: chosen
-      ? missing.filter((key) => !vaults.has(vaultOf(key))).length
-      : [...wanted].filter((key) => !vaults.has(key)).length,
+    // A vault that a shortened list does not name may be open.
+    shut: reach
+      ? 0
+      : chosen
+        ? missing.filter((key) => !vaults.has(vaultOf(key))).length
+        : [...wanted].filter((key) => !vaults.has(key)).length,
     gaps: {
       listing: [...vaults.values()].includes('partial'),
-      notes: [...notes.values()].filter((note) => !note.read).length,
+      notes: [...notes.values()].filter((note) => !note.read).length + starts.unread,
       entries: entries.filter((entry) => !entry.out).length > MAX_ENTRIES,
       reach,
     },
@@ -326,10 +340,49 @@ interface Line {
   raw: string | undefined;
 }
 
+const placeOf = ({ vault, note, line_id }: NoteLoc) => JSON.stringify([vault, note, line_id]);
+
+/** Whether only its replacements can tell when `line` was replaced (contract 4.2). */
+const needsStart = ({ line, raw }: Pick<Line, 'line' | 'raw'>) =>
+  (line.superseded_by?.length ?? 0) > 0 && firstReplacementStart(line, raw) === undefined;
+
+/** When the lines that replace those read start, also of notes outside the view. */
+async function replacementStarts(
+  read: ReadonlyArray<{ note: Pick<GraphNote, 'vault' | 'path'>; lines: Line[] }>,
+  api: ApiClient,
+  signal: AbortSignal,
+) {
+  const of = new Map<string, string | undefined>();
+  const add = (lines: Line[]) => {
+    for (const { line } of lines) of.set(placeOf(line.loc), line.valid?.from);
+  };
+  const seen = new Set<string>();
+  for (const { note, lines } of read) {
+    seen.add(JSON.stringify([note.vault, note.path]));
+    add(lines);
+  }
+  const others = new Map<string, { vault: string; path: string }>();
+  for (const line of read.flatMap(({ lines }) => lines).filter(needsStart))
+    for (const { vault, note } of line.line.superseded_by ?? []) {
+      const key = JSON.stringify([vault, note]);
+      if (!seen.has(key)) others.set(key, { vault, path: note });
+    }
+  let unread = Math.max(0, others.size - MAX_NOTES);
+  await inTurn(
+    [...others.values()].slice(0, MAX_NOTES).map((note) => async () => {
+      const lines = await readLines(api, note, signal);
+      if (lines) add(lines);
+      else unread += 1;
+    }),
+    IN_FLIGHT,
+  );
+  return { of, unread };
+}
+
 /** The observation lines of a note, or null when not all of them could be read. */
 async function readLines(
   api: ApiClient,
-  { vault, path }: GraphNote,
+  { vault, path }: Pick<GraphNote, 'vault' | 'path'>,
   signal: AbortSignal,
 ): Promise<Line[] | null> {
   const lines = new Map<string, Line>();

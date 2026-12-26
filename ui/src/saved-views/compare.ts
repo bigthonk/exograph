@@ -1,30 +1,35 @@
 // What changed between a checkpoint and a reading. Only what the reading shows is called
 // new or changed, and only what it can rule out is called gone.
 
-import { worstDrift } from '../provenance';
-import type { Checkpoint } from './checkpoint';
+import { worstDrift, type DriftState } from '../provenance';
+import { UNAVAILABLE, type Checkpoint, type Marks } from './checkpoint';
 import type { Entry, ListedNote, Reading } from './reading';
 
 export interface Changed {
   entry: Entry;
   /** It was replaced, or began or ceased to hold. */
   standing: boolean;
-  /** The code it cites compares differently. */
-  code: boolean;
+  /** How the code compares now that compared differently then; undefined when none did. */
+  code: DriftState | undefined;
 }
 
 export interface Changes {
   /**
-   * False when no entry of the checkpoint was met. Then nothing tells an edited memory from
-   * another root on the same address, and `fresh` is what the view holds, not what is new.
+   * False when no entry of the checkpoint was recognised by its place, words and write. Then
+   * nothing tells an edited memory from another root on the same address, and `fresh` is what
+   * the view holds, not what is new.
    */
   known: boolean;
+  /** No entry of the checkpoint has a known write, so place and words had to do. */
+  byWords: boolean;
   fresh: Entry[];
   /** Entries in a vault that was not open to the reader then, so they may be older. */
   opened: Entry[];
   changed: Changed[];
-  /** Nothing else differs, but the code they cite is not available now, so it was not compared. */
+  /** Nothing else differs, but code they cite was available only then or only now. */
   codeless: Entry[];
+  /** How many entries cite code that was available neither then nor now. */
+  blind: number;
   /** Still in their note, but outside the view's date or filters. */
   left: Entry[];
   /** Lines that their note, read whole, no longer holds as they were. */
@@ -37,13 +42,31 @@ export interface Changes {
   unchecked: number;
 }
 
+/** The anchors of one line then and now: those that compare differently, and what is missing. */
+function codeOf([, then]: Marks, { marks: [, now], line }: Entry) {
+  const [a, b] = [then.split('.'), now.split('.')];
+  const pairs = b.map((mark, i) => ({ then: a[i] ?? UNAVAILABLE, mark, anchor: line.anchors[i] }));
+  const differ = pairs.filter((pair) => pair.then !== pair.mark);
+  const moved = differ.filter((pair) => pair.then !== UNAVAILABLE && pair.mark !== UNAVAILABLE);
+  return {
+    code: worstDrift(moved.flatMap(({ anchor }) => anchor ?? [])),
+    /** One was compared then or now, but not both times. */
+    lost: differ.length > moved.length,
+    blind: pairs.some((pair) => pair.then === UNAVAILABLE && pair.mark === UNAVAILABLE),
+  };
+}
+
 export function compare(checkpoint: Checkpoint, reading: Reading): Changes {
   const changes: Changes = {
     known: true,
+    byWords: ![...checkpoint.notes.values()].some((lines) =>
+      [...lines.values()].some(([, , write]) => write),
+    ),
     fresh: [],
     opened: [],
     changed: [],
     codeless: [],
+    blind: 0,
     left: [],
     edited: [],
     gone: { notes: 0, lines: 0 },
@@ -63,18 +86,16 @@ export function compare(checkpoint: Checkpoint, reading: Reading): Changes {
       continue;
     }
     // The same words at the same place, from two different writes, are two roots' lines.
-    met ||= !then[2] || !marks[2] || then[2] === marks[2];
+    met ||= then[2] === marks[2] && (then[2] !== '' || changes.byWords);
     const standing = then[0] !== marks[0];
-    const code = then[1] !== marks[1];
+    const { code, lost, blind } = codeOf(then, entry);
     if (out) changes.left.push(entry);
-    else if (code && !standing && worstDrift(entry.line.anchors) === 'unresolved')
-      changes.codeless.push(entry);
     else if (standing || code) changes.changed.push({ entry, standing, code });
+    else if (lost) changes.codeless.push(entry);
+    else if (blind) changes.blind += 1;
   }
 
-  let count = 0;
   for (const [noteKey, lines] of checkpoint.notes) {
-    count += lines.size;
     const note = reading.notes.get(noteKey);
     const vault = reading.vaults.get(noteKey.split('.')[0] ?? '');
     if (note?.read) {
@@ -90,7 +111,7 @@ export function compare(checkpoint: Checkpoint, reading: Reading): Changes {
       changes.unchecked += lines.size;
     }
   }
-  if (met || count === 0) return changes;
+  if (met) return changes;
   return {
     ...changes,
     known: false,
@@ -98,6 +119,7 @@ export function compare(checkpoint: Checkpoint, reading: Reading): Changes {
     opened: [],
     changed: [],
     codeless: [],
+    blind: 0,
     left: [],
   };
 }

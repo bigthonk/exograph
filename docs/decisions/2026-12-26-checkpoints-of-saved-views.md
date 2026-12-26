@@ -14,9 +14,12 @@
    an entry that is gone can only be counted.
 3. **It is compared by line id, not by date.** A correction written later with an earlier
    date is new, because the checkpoint does not have it.
-4. **A reading that is not whole sets no checkpoint** and is never the ground for "removed"
-   or "nothing changed". A vault out of reach is told apart from a note that is gone.
+4. **A reading that is not whole sets no checkpoint** and never says "nothing changed", and
+   what it did not reach is not called removed. A vault out of reach is told apart from a
+   note that is gone.
 5. **The root is recognised by its lines.** The session names no root, and this change adds
-   nothing to the contract. A check that meets no line of the checkpoint claims nothing new
-   and nothing removed. An id of the root in `GET /api/session` would settle it, and needs a
-   change of the contract.
+   nothing to the contract. A check that meets no line of the checkpoint, with the same
+   write, claims nothing new and nothing removed. An empty view sets no checkpoint, since
+   there would be nothing to meet. When no write is recorded for any line of the checkpoint,
+   place and words have to do, and the panel says that this is weaker. An id of the root in
+   `GET /api/session` would settle it, and needs a change of the contract.

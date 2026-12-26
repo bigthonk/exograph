@@ -6,7 +6,7 @@ import { ApiError } from '../api/client';
 import { NO_FILTERS } from '../atlas/model';
 import { HOME } from '../atlas/url';
 import { withSession } from '../provenance/testing';
-import { bookmarks, forget } from './bookmarks';
+import { bookmarks, forget, save } from './bookmarks';
 import type { Bookmark } from './bookmarks';
 import { SavedViews } from './SavedViews';
 import { locOf, Memory, saveView } from './testing';
@@ -30,6 +30,12 @@ beforeEach(() => {
     shared: { [B.path]: { title: 'Approval policy', lines: [{ ...POLICY }] } },
   };
 });
+
+/** As the server gives a line that D45 replaced. */
+const REPLACED = {
+  valid: { from: '2026-11-01', to: '2026-11-10' },
+  superseded_by: [locOf(A.vault, A.path, D45.id)],
+};
 
 const panel = () => screen.getByRole('region', { name: 'Changes in Launch' });
 const ready = () => within(panel()).findByText(/checkpoint of|No checkpoint|cannot be read/);
@@ -146,7 +152,7 @@ it('says how an entry changed: replaced, and its code', async () => {
   await saveView(memory.session, 'Launch', { pins: [A] });
   await checkpoint();
   memory.note(A.vault, A.path).lines = [
-    { ...D30, superseded_by: [locOf(A.vault, A.path, D45.id)] },
+    { ...D30, ...REPLACED },
     { ...POLICY, anchors: [{ ...anchor, drift: 'changed' as const }] },
   ];
   await checked();
@@ -166,16 +172,97 @@ it('does not call an entry changed when its code can no longer be compared', asy
   await checkpoint();
   code('unresolved');
   await checked();
-  expect(panel()).toHaveTextContent(/: 1 with code that cannot be compared now\./);
+  expect(panel()).toHaveTextContent(/: 1 with code that could not be compared\./);
   expect(names('Code not compared')).toEqual([D30.text]);
-  expect(panel()).toHaveTextContent('That does not mean it changed.');
+  expect(panel()).toHaveTextContent('Whether it changed is not known.');
   expect(panel()).not.toHaveTextContent(/Nothing changed|\d changed/);
 
+  // Out of sight both times: nothing differs, and nothing is claimed of the code.
   await press('Move checkpoint here');
-  code('none');
+  expect(panel()).toHaveTextContent('Nothing changed since');
+  expect(panel()).toHaveTextContent('1 entry cites code that is not available here');
+
+  code('changed');
+  await checked();
+  expect(names('Code not compared')).toEqual([D30.text]);
+  expect(panel()).not.toHaveTextContent(/\d changed/);
+});
+
+it('judges each code anchor of an entry by itself', async () => {
+  const code = (...drifts: Array<'none' | 'changed' | 'gone' | 'unresolved'>) => {
+    memory.note(A.vault, A.path).lines = [
+      {
+        ...D30,
+        anchors: drifts.map((drift, i) => ({
+          anchor: `code://${i}`,
+          line: 1,
+          basis: 'lines',
+          drift,
+        })),
+      },
+    ];
+  };
+  code('gone', 'none');
+  await saveView(memory.session, 'Launch', { pins: [A] });
+  await checkpoint();
+  code('gone', 'unresolved');
+  await checked();
+  expect(names('Code not compared')).toEqual([D30.text]);
+  expect(panel()).not.toHaveTextContent(/\d changed/);
+
+  // The sentence is of the anchor that moved, not of the one that was gone before.
+  code('gone', 'changed');
   await checked();
   expect(names('Changed')).toEqual([D30.text]);
+  expect(panel()).toHaveTextContent('This code has changed since the version cited.');
+  expect(panel()).not.toHaveTextContent('no longer exists');
+
+  code('changed', 'none');
+  await checked();
+  expect(names('Changed')).toEqual([D30.text]);
+  code('none', 'none');
+  await checked();
   expect(panel()).toHaveTextContent('Its code now matches the version cited.');
+
+  // Replaced, and its code out of sight: the replacement is what is known.
+  code('gone', 'unresolved');
+  const [line] = memory.note(A.vault, A.path).lines;
+  if (line) Object.assign(line, REPLACED);
+  await checked();
+  expect(names('Changed')).toEqual([D30.text]);
+  expect(panel()).toHaveTextContent('A newer line replaces it.');
+});
+
+it('does not call a replacement that starts later one of the day of the view', async () => {
+  const later = { vault: 'eng', path: 'later.md' };
+  await saveView(memory.session, 'Launch', { pins: [A], loc: { asOf: '2026-11-20' } });
+  const old = {
+    ...D30,
+    text: `${D30.text} @effective[2026-11-01,2026-12-31)`,
+    valid: { from: '2026-11-01', to: '2026-12-31' },
+  };
+  memory.note(A.vault, A.path).lines = [old];
+  await checkpoint();
+  // The line has an end of its own, so only its replacement, in a note outside the view,
+  // tells when it is replaced.
+  memory.note(A.vault, A.path).lines = [
+    { ...old, superseded_by: [locOf(later.vault, later.path, D45.id)] },
+  ];
+  const notes = memory.vaults['eng'] ?? {};
+  notes[later.path] = { title: 'Later', lines: [{ ...D45, valid: { from: '2026-12-01' } }] };
+  await checked();
+  expect(names('Changed')).toEqual([D30.text]);
+  expect(panel()).toHaveTextContent('A newer line will replace it from 2026-12-01.');
+  expect(panel()).not.toHaveTextContent('A newer line replaces it.');
+
+  // Without that note the start is not known, and the reading is not whole.
+  memory.before = ({ tool, note }) => {
+    if (tool === 'read' && note === later.path) throw new ApiError(500, 'internal', 'Unreadable');
+  };
+  await checked();
+  expect(panel()).toHaveTextContent('1 note was not read');
+  expect(panel()).toHaveTextContent('replaces it, from a day that is not known here.');
+  expect(within(panel()).queryByRole('button', { name: /Move|Set checkpoint/ })).toBeNull();
 });
 
 it('names each edited note, also two with one title, and opens it', async () => {
@@ -188,10 +275,9 @@ it('names each edited note, also two with one title, and opens it', async () => 
   memory.note(A.vault, A.path).lines = [];
   memory.note(other.vault, other.path).lines = [];
   await checked();
-  const links = within(within(panel()).getByRole('list', { name: 'Not shown' })).getAllByRole(
-    'button',
-    { name: 'Refund window' },
-  );
+  const links = within(
+    within(panel()).getByRole('list', { name: 'Limits of this check' }),
+  ).getAllByRole('button', { name: 'Refund window' });
   expect(links).toHaveLength(2);
   for (const link of links) await user.click(link);
   expect(selected.mock.calls).toEqual([
@@ -211,7 +297,7 @@ it('tells an edited entry and a removed note apart from the rest', async () => {
   expect(panel()).toHaveTextContent(/: 1 new, 2 no longer visible\./);
   expect(panel()).toHaveTextContent('Refund window: 1 entry was edited or removed.');
   expect(panel()).toHaveTextContent(
-    '1 entry of 1 note no longer listed: removed, renamed or moved.',
+    '1 entry of 1 note no longer listed. It may have been removed, renamed or moved, or the server may leave it out',
   );
 });
 
@@ -316,7 +402,9 @@ it.each<[string, RegExp, () => void]>([
   await checked();
   expect(panel()).toHaveTextContent(says);
   expect(panel()).toHaveTextContent('2 entries were not checked');
-  expect(panel()).not.toHaveTextContent(/no longer listed|entries are in a vault|Nothing changed/);
+  expect(panel()).not.toHaveTextContent(
+    /no longer listed|in a vault you cannot open|Nothing changed/,
+  );
   expect(within(panel()).queryByRole('button', { name: /Move|Set checkpoint/ })).toBeNull();
 });
 
@@ -399,23 +487,74 @@ it('claims nothing when another root answers on the same address', async () => {
   expect(names('In this view now')).toEqual([D30.text, D45.text]);
 });
 
+it('does not know a root by a line that both hold without a write', async () => {
+  const template = { id: '00000000dd01', text: 'Fill in below' };
+  memory.note(A.vault, A.path).lines = [template, D30];
+  await saveView(memory.session, 'Launch', { pins: [A] });
+  await checkpoint();
+  memory.note(A.vault, A.path).lines = [template, D45];
+  await checked();
+  expect(panel()).toHaveTextContent('this address may now serve another root');
+  expect(panel()).not.toHaveTextContent(/\d (new|changed|no longer visible)/);
+});
+
+it('compares hand-written lines by their words, and says so', async () => {
+  const [one, two] = [
+    { id: '00000000dd01', text: 'Written by hand' },
+    { id: '00000000dd02', text: 'Also by hand' },
+  ];
+  memory.note(A.vault, A.path).lines = [one];
+  await saveView(memory.session, 'Launch', { pins: [A] });
+  await checkpoint();
+  memory.note(A.vault, A.path).lines = [one, two];
+  await checked();
+  expect(names('New in this view')).toEqual([two.text]);
+  expect(panel()).toHaveTextContent('recognised by their note and words alone');
+});
+
+it('sets no checkpoint of a view without entries', async () => {
+  memory.note(A.vault, A.path).lines = [];
+  const saved = await saveView(memory.session, 'Launch', { pins: [A] });
+  await checked();
+  expect(panel()).toHaveTextContent('This view holds no entry now, so no checkpoint can be set.');
+  expect(within(panel()).queryByRole('button', { name: 'Set checkpoint' })).toBeNull();
+
+  memory.note(A.vault, A.path).lines = [D30];
+  await checkpoint();
+  const key = 'exograph.checkpoints.1.' + saved.id;
+  const kept = localStorage.getItem(key) ?? '';
+  // Stored without a line, or with a time no date can show, it is not used.
+  for (const broken of [
+    kept.replace(/"notes":.*/, '"notes":{}}'),
+    kept.replace(/"at":\d+/, '"at":9007199254740991'),
+  ]) {
+    localStorage.setItem(key, broken);
+    await checked();
+    expect(panel()).toHaveTextContent('cannot be read, so nothing was compared.');
+  }
+});
+
 it('keeps one reader away from the checkpoint of another', async () => {
   const alice = memory.session;
-  await saveView(alice, 'Launch', { pins: [A] });
+  const { fragment } = await saveView(alice, 'Launch', { pins: [A] });
   await checkpoint();
-  const bob = { ...alice, caller: { ...alice.caller, actor: 'person:bob' } };
-  memory.session = bob;
-  const saved = await saveView(bob, 'Launch', { pins: [A] });
-  await checked();
-  expect(panel()).toHaveTextContent('No checkpoint yet.');
+  const hers = localStorage.getItem(checkpoints()[0] ?? '') ?? '';
+  for (const caller of [
+    { ...alice.caller, actor: 'person:bob' },
+    { ...alice.caller, chain: [...alice.caller.chain, 'agent:helper'] },
+  ]) {
+    memory.session = { ...alice, caller };
+    // The same reference, so that nothing but the reader differs.
+    save(memory.session, 'Launch', fragment);
+    await checked();
+    expect(panel()).toHaveTextContent('No checkpoint yet.');
 
-  // Alice's checkpoint put under Bob's bookmark is not his.
-  localStorage.setItem(
-    'exograph.checkpoints.1.' + saved.id,
-    localStorage.getItem(checkpoints()[0] ?? '') ?? '',
-  );
-  await checked();
-  expect(panel()).toHaveTextContent('cannot be read, so nothing was compared.');
+    // Alice's checkpoint put under this reader's bookmark is not theirs.
+    const [own] = bookmarks(memory.session);
+    localStorage.setItem('exograph.checkpoints.1.' + (own?.id ?? ''), hers);
+    await checked();
+    expect(panel()).toHaveTextContent('cannot be read, so nothing was compared.');
+  }
   memory.session = alice;
   await checked();
   expect(panel()).toHaveTextContent('Nothing changed since');
@@ -460,6 +599,9 @@ it('leaves the checkpoint of another tab in place', async () => {
   await press('Move checkpoint here');
   expect(within(panel()).getByRole('alert')).toHaveTextContent('changed in another tab');
   expect(localStorage.getItem(key)).toBe(later);
+  await press('Remove checkpoint');
+  expect(within(panel()).getByRole('alert')).toHaveTextContent('Check again before you remove it');
+  expect(localStorage.getItem(key)).toBe(later);
   forget(memory.session, saved.id);
   await press('Move checkpoint here');
   expect(within(panel()).getByRole('alert')).toHaveTextContent('removed in another tab');
@@ -477,7 +619,6 @@ it('stores a time and digests, and no word, title, path, vault, line id or name'
     'Refund',
     'Approval',
     D30.id,
-    'aa30',
     POLICY.id,
     's1.',
     'alice',
