@@ -4,6 +4,7 @@ import type { SearchResult } from '../api/generated';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { AuthorChip, ProvenanceChip, anchorSpans, currentDay, parseLine } from '../provenance';
+import { rangeText } from '../provenance/plain';
 import { hitReplaced, hitReplacements } from '../search/filters';
 import { MAX_TEXT, textLength, type Draft } from './draft';
 
@@ -26,15 +27,26 @@ function terms(text: string) {
   return new Set(tokens.filter((token) => /^\p{L}/u.test(token)));
 }
 
-function overlaps(words: Set<string>, body: string) {
-  const other = terms(body);
+// A currency amount like USD500 can hide a different amount if used
+// in the query. Prefer longer words made up entirely of letters.
+function queryRank(word: string) {
+  return /\p{N}/u.test(word) ? Math.min(2, word.length) : word.length;
+}
+
+// Keep the unit when comparing values such as USD500 and USD750.
+function comparisonTerms(text: string) {
+  return new Set([...terms(text)].map((word) => word.replace(/\p{N}+/gu, '#')));
+}
+
+function overlap(words: Set<string>, body: string) {
+  const other = comparisonTerms(body);
   const shared = [...words].filter((word) => other.has(word)).length;
-  return shared > 0 && shared * 3 >= Math.max(words.size, other.size) * 2;
+  return shared / Math.max(1, words.size, other.size);
 }
 
 function compare(answer: SearchResult, text: string, vaults: string[]) {
   const draft = wording(text);
-  const words = terms(draft);
+  const words = comparisonTerms(draft);
   let incomplete = Boolean(
     !answer.hits ||
     answer.more ||
@@ -76,7 +88,8 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
     }
     const candidate = wording(body);
     const exact = draft ? candidate === draft : body === text;
-    if (!exact && !overlaps(words, candidate)) return [];
+    const score = exact ? 2 : overlap(words, candidate);
+    if (score < 2 / 3) return [];
     const { superseded, later } = hitReplaced(hit, currentDay([line.written]));
     // Corrections are filed as supersedes. Keep the decision as history
     // and cite the replacement without treating its old text as current.
@@ -85,11 +98,9 @@ function compare(answer: SearchResult, text: string, vaults: string[]) {
       .filter((r) => !r.cut && r.vault === loc.vault && r.note && r.line_id)
       .slice(0, SHOW);
     if (replacements.length !== by.length) incomplete = true;
-    return [{ exact, body, raw, loc, line, superseded, later, replacements }];
+    return [{ exact, score, body, raw, loc, line, superseded, later, replacements }];
   });
-  candidates.sort(
-    (a, b) => Number(a.superseded) - Number(b.superseded) || Number(b.exact) - Number(a.exact),
-  );
+  candidates.sort((a, b) => Number(a.superseded) - Number(b.superseded) || b.score - a.score);
   return {
     candidates: candidates.slice(0, SHOW),
     incomplete: incomplete || candidates.length > SHOW,
@@ -159,7 +170,7 @@ function Lookup({ text }: { text: string }) {
     const draft = wording(request.text);
     const query =
       [...terms(draft)]
-        .sort((a, b) => b.length - a.length)
+        .sort((a, b) => queryRank(b) - queryRank(a))
         .slice(0, 2)
         .join(' ') ||
       draft ||
@@ -226,8 +237,10 @@ function Lookup({ text }: { text: string }) {
           {matches.map(({ exact, body, raw, loc, line, later, superseded, replacements }) => (
             <li key={JSON.stringify(loc)} className="rounded-md border border-line p-3 break-words">
               <p className="font-medium">{exact ? 'Same wording' : 'Possible overlap'}</p>
+              {exact && body !== text ? <p>Code anchors differ.</p> : null}
               {superseded ? <p className="font-medium">Replaced decision</p> : null}
               <p className="text-md text-fg">{body}</p>
+              {line.valid ? <p>Recorded dates · {rangeText(line.valid)}</p> : null}
               {later ? <p>Will be replaced from {later}</p> : null}
               <p>
                 {loc.vault} · {loc.note} · {loc.line_id}

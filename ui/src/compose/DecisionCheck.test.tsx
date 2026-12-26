@@ -144,6 +144,7 @@ it('compares decisions independently of code evidence and preserves cited anchor
   const list = await screen.findByRole('list', { name: 'Related decisions' });
   expect(api.calls.find((c) => c.tool === 'search')?.args).toMatchObject({ query: 'refund limit' });
   expect(within(list).getAllByText('Same wording')).toHaveLength(2);
+  expect(within(list).getAllByText('Code anchors differ.')).toHaveLength(2);
   expect(within(list).getByText(words)).toBeVisible();
   expect(within(list).getByText(earlier)).toBeVisible();
   expect(list).toHaveTextContent(other);
@@ -172,6 +173,36 @@ it('finds changed amounts with attached units beside an exact match', async () =
   const list = await screen.findByRole('list', { name: 'Related decisions' });
   expect(list).toHaveTextContent('Keep logs 90days');
   expect(list).toHaveTextContent('Keep logs 30days');
+});
+
+it('finds a changed currency amount alongside an exact match', async () => {
+  const { rival } = await open();
+  rival('org', 'notes/pay.md', raw('Set the limit to USD500'));
+  rival('org', 'notes/pay.md', raw('Set the limit to USD750'));
+  change('What should be remembered?', 'Set the limit to USD500');
+  fireEvent.click(check());
+  const list = await screen.findByRole('list', { name: 'Related decisions' });
+  expect(list).toHaveTextContent('Set the limit to USD500');
+  expect(list).toHaveTextContent('Set the limit to USD750');
+});
+
+it('shows dated decisions from a partial word match without reporting missing data', async () => {
+  const { hits = [] } = await fakeMemory(seed).api.call('search', { query: 'refund' });
+  const hit = hits[0];
+  if (!hit?.line) throw new Error('Missing decision');
+  const valid = { from: '2025-01-01', to: '2025-07-01' };
+  await open(() => ({
+    more: false,
+    match: 'partial',
+    words: 2,
+    hits: [{ ...hit, line: { ...hit.line, valid }, matched: 1 }],
+  }));
+  change('What should be remembered?', 'Set the refund ceiling to $500');
+  fireEvent.click(check());
+  const list = await screen.findByRole('list', { name: 'Related decisions' });
+  expect(list).toHaveTextContent(other);
+  expect(list).toHaveTextContent('2025-01-01 until 2025-07-01');
+  expect(screen.queryByText(/check was incomplete/)).toBeNull();
 });
 
 it('reports truncation when four matches fit in one page', async () => {
