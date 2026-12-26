@@ -197,6 +197,21 @@ describe('a first-time user', () => {
 });
 
 describe('correcting', () => {
+  it('does not carry accumulated replacement pointers into the next correction', async () => {
+    const memory = fakeMemory(SEED);
+    const old = memory.idOf('Thursday');
+    memory.rival(
+      VAULT,
+      NOTE,
+      `- [supersedes] Friday. Replaces [[Launch date#^${old}]], replacing [[Launch date#^aaaaaaaaaaaa]] #stated (2026-12-18)`,
+    );
+    const { user } = setup(memory);
+    run('capture.correct');
+    await user.type(await screen.findByLabelText('Which memory is wrong?'), 'Friday');
+    await user.click(await screen.findByRole('button', { name: /Friday/ }));
+    expect(await screen.findByLabelText('What should it say instead?')).toHaveValue('Friday.');
+  });
+
   it('lists only current memories, and offers the current one for a replaced one', async () => {
     const memory = fakeMemory(SEED);
     const old = memory.idOf('Thursday');
