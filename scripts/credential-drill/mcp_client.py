@@ -28,6 +28,9 @@ TOKEN_RE = re.compile(r"exg_([0-9a-f]{12})_([0-9a-f]{64})")
 ANY_TOKEN_RE = re.compile(r"exg_[0-9a-fA-F]{12}_[0-9a-fA-F]{16,}")
 SESSION_ID_RE = re.compile(r"[\x21-\x7e]{1,256}")
 SERVING_RE = re.compile(r"over HTTP at http://127\.0\.0\.1:(\d+)(/\S*)\n")
+RFC3339_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2})[Tt](\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(?:([Zz])|([+-])(\d{2}):(\d{2}))$"
+)
 
 START_TIMEOUT_S = 30.0
 STOP_TIMEOUT_S = 45.0
@@ -106,12 +109,27 @@ def dig(value, *keys):
 
 
 def parse_rfc3339(text):
-    """Parse an RFC 3339 UTC timestamp string into an aware datetime, or None."""
+    """Strictly parse an RFC 3339 timestamp string into a UTC datetime, or None."""
     if not isinstance(text, str) or not text:
         return None
-    normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+    match = RFC3339_RE.fullmatch(text)
+    if match is None:
+        return None
+    date_part, time_part, frac_part, z_part, sign_part, off_h, off_m = match.groups()
+    if z_part is not None:
+        tz_part = "+00:00"
+    else:
+        if int(off_h) > 23 or int(off_m) > 59:
+            return None
+        tz_part = "%s%s:%s" % (sign_part, off_h, off_m)
+    if frac_part is not None:
+        # Normalize fractional seconds to 6 digits so Python 3.9/3.10 fromisoformat accepts them.
+        frac_norm = "." + (frac_part[:6].ljust(6, "0"))
+    else:
+        frac_norm = ""
+    iso_text = "%sT%s%s%s" % (date_part, time_part, frac_norm, tz_part)
     try:
-        dt = datetime.fromisoformat(normalized)
+        dt = datetime.fromisoformat(iso_text)
     except ValueError:
         return None
     if dt.tzinfo is None:
@@ -129,11 +147,13 @@ def expires_in_seconds(expires_text, now=None):
 
 
 class PrivateTokenFile:
-    """A private 0600 temporary file storing exactly one bearer token with digest binding."""
+    """A private 0600 temporary file storing one bearer token, bound by inode and SHA-256."""
 
-    def __init__(self, path, expected_sha256):
+    def __init__(self, path, expected_sha256, dev, ino):
         self.path = path
         self.expected_sha256 = expected_sha256
+        self.dev = dev
+        self.ino = ino
         self.removed = False
 
     @classmethod
@@ -155,6 +175,7 @@ class PrivateTokenFile:
             if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or (st.st_mode & 0o077):
                 raise DrillFailure("negative", "permission", "insecure_token_file",
                                    "temporary token file did not have owner-only 0600 permissions")
+            dev, ino = st.st_dev, st.st_ino
             with os.fdopen(fd, "wb") as handle:
                 fd = -1
                 handle.write((token + "\n").encode("ascii"))
@@ -168,10 +189,10 @@ class PrivateTokenFile:
             except OSError:
                 pass
             raise
-        return cls(path, digest)
+        return cls(path, digest, dev, ino)
 
     def read(self):
-        """Read and return the token after checking owner, 0600 mode, and SHA-256 digest."""
+        """Read and return the token after checking owner, 0600 mode, inode, and SHA-256."""
         flags = os.O_RDONLY | O_NOFOLLOW
         try:
             fd = os.open(self.path, flags)
@@ -189,6 +210,9 @@ class PrivateTokenFile:
             if st.st_mode & 0o077:
                 raise DrillFailure("negative", "permission", "insecure_token_file",
                                    "token file is accessible to group or others; expected mode 0600")
+            if st.st_dev != self.dev or st.st_ino != self.ino or st.st_nlink != 1:
+                raise DrillFailure("missing_data", "internal", "token_file_modified",
+                                   "private temporary token file identity or link count changed unexpectedly")
             with os.fdopen(fd, "rb") as handle:
                 fd = -1
                 raw = handle.read(4096)
@@ -210,7 +234,7 @@ class PrivateTokenFile:
         return text
 
     def shred_and_unlink(self):
-        """Overwrite the token file with zero bytes and remove it."""
+        """Overwrite the original single-link token file with zeroes, then unlink the path."""
         if not os.path.lexists(self.path):
             self.removed = True
             return
@@ -218,7 +242,9 @@ class PrivateTokenFile:
             fd = os.open(self.path, os.O_WRONLY | O_NOFOLLOW)
             try:
                 st = os.fstat(fd)
-                if stat.S_ISREG(st.st_mode) and st.st_size > 0:
+                # Never overwrite a substituted inode or a hard-linked file.
+                if (stat.S_ISREG(st.st_mode) and st.st_dev == self.dev
+                        and st.st_ino == self.ino and st.st_nlink == 1 and st.st_size > 0):
                     os.write(fd, b"\x00" * st.st_size)
                     os.fsync(fd)
             finally:
@@ -642,12 +668,18 @@ class DisposableRoot:
         return done.returncode, stdout, stderr
 
     def issue_credential(self, role, as_identity, for_identities=(), expires="1h"):
+        expected_chain = [*for_identities, as_identity]
         args = ["credential", "issue", "--root", self.root, "--as", as_identity]
         for who in for_identities:
             args.extend(["--for", who])
         if expires is not None:
             args.extend(["--expires", expires])
         rc, stdout, stderr = self._run_cli(*args)
+        # Scan stderr unconditionally (and stdout on failure) before checking return code.
+        if self.contains_secret(stderr) or (rc != 0 and self.contains_secret(stdout)):
+            raise DrillFailure("negative", "secret_leak", "credential_issue_leaked_secret",
+                               "exograph credential issue leaked secret material in diagnostics",
+                               client=role)
         if rc < 0:
             raise DrillFailure("missing_data", "unavailable", "cli_terminated_by_signal",
                                "exograph credential issue was terminated by a signal", client=role)
@@ -666,6 +698,10 @@ class DisposableRoot:
             raise DrillFailure("missing_data", "wrong_answer", "invalid_cli_json",
                                "exograph credential issue did not return a JSON object", client=role)
         token = data.pop("token", None)
+        if self.contains_secret(json.dumps(data)):
+            raise DrillFailure("negative", "secret_leak", "credential_issue_leaked_secret",
+                               "exograph credential issue included a secret in non-token metadata",
+                               client=role)
         token_match = TOKEN_RE.fullmatch(token) if isinstance(token, str) else None
         if token_match is None:
             raise DrillFailure("missing_data", "wrong_answer", "missing_issued_token",
@@ -678,6 +714,14 @@ class DisposableRoot:
         if token_match.group(1) != cred_id:
             raise DrillFailure("negative", "identity", "token_id_mismatch",
                                "issued token prefix did not match the reported credential id",
+                               client=role)
+        chain = data.get("chain")
+        if not isinstance(chain, list) or not chain or not all(isinstance(x, str) for x in chain):
+            raise DrillFailure("missing_data", "wrong_answer", "missing_chain",
+                               "exograph credential issue omitted a valid chain list", client=role)
+        if chain != expected_chain:
+            raise DrillFailure("negative", "identity", "wrong_identity",
+                               "exograph credential issue returned a different chain than requested",
                                client=role)
         self.register_secret(token)
         cred_file = os.path.join(self.root, "credentials", cred_id + ".json")
@@ -698,7 +742,7 @@ class DisposableRoot:
             "role": role,
             "id": cred_id,
             "ref": data.get("ref"),
-            "chain": data.get("chain"),
+            "chain": chain,
             "state": data.get("state"),
             "created": data.get("created"),
             "expires": data.get("expires"),
@@ -709,15 +753,16 @@ class DisposableRoot:
 
     def list_credentials(self):
         rc, stdout, stderr = self._run_cli("credential", "list", "--root", self.root)
+        # Scan captured output for secrets regardless of exit status.
+        if self.contains_secret(stdout) or self.contains_secret(stderr):
+            raise DrillFailure("negative", "secret_leak", "credential_list_leaked_secret",
+                               "exograph credential list output contained a secret token")
         if rc < 0:
             raise DrillFailure("missing_data", "unavailable", "cli_terminated_by_signal",
                                "exograph credential list was terminated by a signal")
         if rc != 0:
             raise DrillFailure("missing_data", "unavailable", "credential_list_failed",
                                "exograph credential list failed")
-        if self.contains_secret(stdout) or self.contains_secret(stderr):
-            raise DrillFailure("negative", "secret_leak", "credential_list_leaked_secret",
-                               "exograph credential list output contained a secret token")
         if "skipped:" in stderr:
             raise DrillFailure("missing_data", "missing_data", "unreadable_credential_file",
                                "credential list skipped one or more unreadable credential files")
@@ -733,6 +778,10 @@ class DisposableRoot:
 
     def revoke_credential(self, cred_id):
         rc, stdout, stderr = self._run_cli("credential", "revoke", "--root", self.root, cred_id)
+        # Scan captured output for secrets regardless of exit status.
+        if self.contains_secret(stdout) or self.contains_secret(stderr):
+            raise DrillFailure("negative", "secret_leak", "credential_revoke_leaked_secret",
+                               "exograph credential revoke output contained a secret token")
         if rc < 0:
             raise DrillFailure("missing_data", "unavailable", "cli_terminated_by_signal",
                                "exograph credential revoke was terminated by a signal")
@@ -742,9 +791,6 @@ class DisposableRoot:
                                    "exograph credential revoke refused the request")
             raise DrillFailure("missing_data", "unavailable", "credential_revoke_unavailable",
                                "exograph credential revoke exited abnormally")
-        if self.contains_secret(stdout) or self.contains_secret(stderr):
-            raise DrillFailure("negative", "secret_leak", "credential_revoke_leaked_secret",
-                               "exograph credential revoke output contained a secret token")
         try:
             data = json.loads(stdout)
         except ValueError as exc:

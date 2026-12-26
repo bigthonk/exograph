@@ -32,6 +32,7 @@ import time
 
 from mcp_client import (
     ANY_TOKEN_RE,
+    PROTOCOLS,
     DisposableRoot,
     DrillFailure,
     McpClient,
@@ -64,7 +65,9 @@ REVIEWER_VAULTS = frozenset({ORG_VAULT, TEAM_VAULT})
 SEED_OWNER_CHAIN = ["person:dana"]
 
 WRITE_TIMEOUT_MIN_S = 40.0
-DURATION_RE = re.compile(r"^([1-9][0-9]*)([smhd])$")
+MIN_REMAINING_BEFORE_REVOKE_S = 5
+# Bound digit count (3650d = 315,360,000s, 9 digits) so huge inputs never hit int() digit limits.
+DURATION_RE = re.compile(r"^([1-9][0-9]{0,9})([smhd])$")
 DURATION_SCALES = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 MIN_EXPIRES_S = 30
 MAX_EXPIRES_S = 3650 * 86400
@@ -167,7 +170,7 @@ def parse_args(argv):
     parser.add_argument("--timeout", type=float, default=10.0,
                         help="per-request timeout in seconds, up to 300 (writes use at least 40s; default: 10)")
     parser.add_argument("--index-wait", type=float, default=30.0,
-                        help="max seconds to wait for index visibility, up to 300 (default: 30)")
+                        help="max seconds to wait per indexed lookup, up to 300 (default: 30)")
     options = parser.parse_args(argv)
 
     seconds = parse_duration_seconds(options.expires)
@@ -348,7 +351,7 @@ def _extract_line_id_hash(note_text, marker):
 
 
 def build_recovery(failed_phase, failure, credentials, previous_retired, interrupted=False):
-    """Build explicit, actionable operator recovery steps tailored to a failure."""
+    """Build explicit, continuity-preserving operator recovery steps tailored to a failure."""
     expiry_summary = {}
     now = datetime.now(timezone.utc)
     for role, rec in sorted(credentials.items()):
@@ -374,10 +377,21 @@ def build_recovery(failed_phase, failure, credentials, previous_retired, interru
     old_id = old_rec.get("id") or "<old_id>"
     new_id = new_rec.get("id") or "<new_id>"
     rev_id = rev_rec.get("id") or "<reviewer_id>"
+    old_state = old_rec.get("state") or "unknown"
     old_exp = old_rec.get("expires") or "unknown"
+    old_remaining = expires_in_seconds(old_rec.get("expires"), now=now)
+    old_confirmed_live = (old_state == "live" and old_remaining is not None and old_remaining > 0)
     new_exp = new_rec.get("expires") or "unknown"
     reason = failure.reason if failure is not None else "signal"
     outcome_class = failure.outcome_class if failure is not None else "missing_data"
+
+    # A replacement is only distinct if its ID collides with NO other role in the drill.
+    other_ids = {rec.get("id") for r, rec in credentials.items() if r != "builder_new" and rec.get("id")}
+    distinct_replacement = (
+        bool(new_rec.get("id"))
+        and new_rec.get("id") not in other_ids
+        and reason != "duplicate_credential_id"
+    )
 
     steps = []
     if not old_rec.get("id") and previous_retired is False:
@@ -395,20 +409,27 @@ def build_recovery(failed_phase, failure, credentials, previous_retired, interru
             )
         steps.append("Do not revoke any credential on a real service until the disposable drill passes.")
         steps.append("Re-run `python3 scripts/credential-drill/drill.py` and confirm `verdict` is `pass`.")
+    elif previous_retired is False and not old_confirmed_live:
+        impact = (
+            "disposable rehearsal previous credential (%s) is not confirmed live (state=%s, expires=%s); "
+            "do not retire any replacement until active continuity is confirmed"
+            % (old_id, old_state, old_exp)
+        )
+        steps.extend([
+            "Run `exograph credential list --root <root>` on the real host and confirm which credentials are currently `live` and unexpired before revoking anything.",
+            "Do NOT revoke a replacement credential while the previous credential's state is `%s` (expires %s), as the replacement may be the only working credential."
+            % (old_state, old_exp),
+            "If no verified live credential remains for the client, issue a fresh replacement with `--expires`, verify authenticated MCP `status` and cross-client lookup, and only then retire old credentials.",
+            "Re-run `python3 scripts/credential-drill/drill.py` until verdict is `pass` before rotating a real client.",
+        ])
     elif previous_retired is False:
         impact = (
-            "disposable rehearsal previous credential (%s, expires %s) was NOT revoked; existing sessions remain active"
+            "disposable rehearsal previous credential (%s, expires %s) was NOT revoked and remained live; existing sessions remain active"
             % (old_id, old_exp)
         )
         steps.append(
             "On a real host, leave the current active credential in place (disposable drill ID %s, expires %s); "
             "do not run `exograph credential revoke` on it yet." % (old_id, old_exp)
-        )
-        # Only advise revoking a replacement if it is distinct from the active credential.
-        distinct_replacement = (
-            new_rec.get("id")
-            and new_rec.get("id") != old_rec.get("id")
-            and reason != "duplicate_credential_id"
         )
         if distinct_replacement:
             steps.append(
@@ -418,7 +439,7 @@ def build_recovery(failed_phase, failure, credentials, previous_retired, interru
             )
         elif reason == "duplicate_credential_id":
             steps.append(
-                "Do not revoke any credential while ID collision is unresolved; inspect `exograph credential list --root <root>` "
+                "Do not revoke any credential while an ID collision is unresolved; inspect `exograph credential list --root <root>` "
                 "and verify the binary release before issuing credentials."
             )
         if reason == "replacement_refused":
@@ -454,7 +475,7 @@ def build_recovery(failed_phase, failure, credentials, previous_retired, interru
             "disposable rehearsal previous credential (%s) was revoked, but post-revocation verification failed (%s)"
             % (old_id, reason)
         )
-        if reason in ("old_session_still_open", "old_token_still_accepted", "revocation_not_recorded"):
+        if reason in ("old_session_still_open", "old_token_still_accepted", "revocation_not_recorded", "contradictory_final_state"):
             steps.extend([
                 "Run `exograph credential list --root <root>` to confirm the retired ID (disposable drill ID %s) is recorded as `revoked` on the exact root served by the running server." % old_id,
                 "Verify the running `exograph serve --http` process uses that same `--root` and that no reverse proxy caches authenticated `/mcp` responses.",
@@ -616,6 +637,18 @@ class CredentialDrill:
 
     def _record_credential(self, role, record, token_file):
         self.token_files[role] = token_file
+        cred_id = record.get("id")
+        if not isinstance(cred_id, str) or not cred_id:
+            raise DrillFailure("missing_data", "wrong_answer", "invalid_credential_id",
+                               "issued credential lacked a valid id", client=role)
+        for existing_role, existing_rec in self.credentials.items():
+            if existing_role != role and existing_rec.get("id") == cred_id:
+                raise DrillFailure("negative", "identity", "duplicate_credential_id",
+                                   "credential id collided with %s" % existing_role, client=role)
+        chain = _string_list(record.get("chain"))
+        if not chain:
+            raise DrillFailure("missing_data", "wrong_answer", "missing_chain",
+                               "issued credential lacked a valid chain", client=role)
         expires = record.get("expires")
         if not expires or parse_rfc3339(expires) is None:
             self.credentials[role] = record
@@ -632,7 +665,21 @@ class CredentialDrill:
 
     def _refresh_credential_states(self):
         listed = self.root.list_credentials()
-        by_id = {item.get("id"): item for item in listed if isinstance(item, dict)}
+        by_id = {}
+        for item in listed:
+            if not isinstance(item, dict):
+                raise DrillFailure("missing_data", "wrong_answer", "invalid_cli_json",
+                                   "credential list contained a non-object entry")
+            item_id = item.get("id")
+            if not isinstance(item_id, str) or not item_id:
+                raise DrillFailure("missing_data", "wrong_answer", "invalid_credential_id",
+                                   "credential list contained an entry without a valid id")
+            if item_id in by_id:
+                raise DrillFailure("negative", "identity", "duplicate_credential_list_entry",
+                                   "credential list reported duplicate records for one credential id")
+            by_id[item_id] = item
+
+        validated = {}
         for role, rec in self.credentials.items():
             found = by_id.get(rec["id"])
             if found is None:
@@ -646,27 +693,39 @@ class CredentialDrill:
             listed_expires = found.get("expires")
             if not listed_expires or parse_rfc3339(listed_expires) is None:
                 raise DrillFailure("missing_data", "wrong_answer", "missing_expiry",
-                                   "credential list omitted a valid expiry timestamp", client=role)
+                                   "credential list omitted a valid RFC 3339 expiry timestamp",
+                                   client=role)
             if rec.get("expires") and listed_expires != rec.get("expires"):
                 raise DrillFailure("negative", "configuration", "expiry_mismatch",
                                    "credential list expiry disagreed with the issued expiry timestamp",
                                    client=role)
             listed_chain = _string_list(found.get("chain"))
-            if listed_chain is None:
+            if not listed_chain:
                 raise DrillFailure("missing_data", "wrong_answer", "missing_chain",
                                    "credential list omitted chain for an issued credential",
                                    client=role)
-            if rec.get("chain") is not None and listed_chain != rec.get("chain"):
+            if not rec.get("chain"):
+                raise DrillFailure("missing_data", "wrong_answer", "missing_chain",
+                                   "issued credential record lacked chain metadata", client=role)
+            if listed_chain != rec["chain"]:
                 raise DrillFailure("negative", "identity", "chain_mismatch",
                                    "credential list chain disagreed with the issued credential chain",
                                    client=role)
-            rec["state"] = state
-            rec["expires"] = listed_expires
-            rec["revoked"] = found.get("revoked")
+            revoked_at = found.get("revoked")
+            if revoked_at is not None and parse_rfc3339(revoked_at) is None:
+                raise DrillFailure("missing_data", "wrong_answer", "invalid_revoked_timestamp",
+                                   "credential list returned a non-RFC 3339 revoked timestamp",
+                                   client=role)
+            validated[role] = (state, listed_expires, revoked_at)
+
+        for role, (state, listed_expires, revoked_at) in validated.items():
+            self.credentials[role]["state"] = state
+            self.credentials[role]["expires"] = listed_expires
+            self.credentials[role]["revoked"] = revoked_at
         return by_id
 
-    def _poll_search(self, client, query, vault, expected_line_id, allowed_vaults=None):
-        """Poll detailed notes search within --index-wait while validating every returned hit's vault."""
+    def _poll_search(self, client, query, vault, expected_note, expected_line_id, allowed_vaults=None):
+        """Poll detailed notes search within --index-wait while checking every hit's vault and note."""
         permitted = set(allowed_vaults) if allowed_vaults is not None else {vault}
         deadline = time.monotonic() + self.options.index_wait
         pause = 0.15
@@ -683,7 +742,7 @@ class CredentialDrill:
                                    "written note did not appear in search within --index-wait",
                                    client=client.role, attempts=attempts)
             attempts += 1
-            call_timeout = min(self.options.timeout, max(0.05, remaining))
+            call_timeout = min(self.options.timeout, remaining)
             try:
                 body = client.tool(
                     "search",
@@ -724,14 +783,19 @@ class CredentialDrill:
             for hit in hits:
                 loc = dig(hit, "line", "loc") or dig(hit, "loc")
                 hit_vault = dig(loc, "vault")
-                if not isinstance(hit_vault, str) or not hit_vault:
+                hit_note = dig(loc, "note")
+                if not isinstance(hit_vault, str) or not hit_vault or not isinstance(hit_note, str) or not hit_note:
                     raise DrillFailure("missing_data", "wrong_answer", "bad_search_shape",
-                                       "search hit omitted vault location", client=client.role)
+                                       "search hit omitted vault or note location", client=client.role)
                 if hit_vault not in permitted:
                     raise DrillFailure("negative", "boundary", "boundary_breach",
                                        "search returned a hit from an unexpected or forbidden vault",
                                        client=client.role)
                 if dig(loc, "line_id") == expected_line_id:
+                    if hit_note != expected_note:
+                        raise DrillFailure("negative", "visibility", "cross_client_note_mismatch",
+                                           "search hit matched line id in a different note than expected",
+                                           client=client.role)
                     matched = hit
             if matched is not None:
                 if time.monotonic() > deadline:
@@ -773,6 +837,7 @@ class CredentialDrill:
                                    "private note read did not return not_found",
                                    client=client.role, tool_error_code=private_err.code) from None
             private_body = private_err.body
+            _check_complete_body(private_body, client.role)
         else:
             raise DrillFailure("negative", "boundary", "boundary_breach",
                                "client read another person's private note", client=client.role)
@@ -787,6 +852,7 @@ class CredentialDrill:
                                    "absent note probe did not return not_found",
                                    client=client.role) from None
             absent_body = absent_err.body
+            _check_complete_body(absent_body, client.role)
         else:
             raise DrillFailure("missing_data", "wrong_answer", "unexpected_absent_read",
                                "absent note probe unexpectedly succeeded", client=client.role)
@@ -797,9 +863,9 @@ class CredentialDrill:
                                "private note refusal differed from a nonexistent note refusal",
                                client=client.role)
 
-        for search_args in (
-            {"query": self.private_canary, "scope": ["notes"], "limit": 10},
-            {"query": self.private_canary, "scope": ["notes"], "vault": [PRIVATE_VAULT], "limit": 10},
+        for scoped, search_args in (
+            (False, {"query": self.private_canary, "scope": ["notes"], "limit": 10}),
+            (True, {"query": self.private_canary, "scope": ["notes"], "vault": [PRIVATE_VAULT], "limit": 10}),
         ):
             search_body = client.tool("search", search_args)
             _check_complete_body(search_body, client.role)
@@ -811,8 +877,12 @@ class CredentialDrill:
                 raise DrillFailure("negative", "boundary", "boundary_breach",
                                    "private canary appeared in search results for an agent outside the private vault",
                                    client=client.role)
-            vaults = search_body.get("vaults")
-            if isinstance(vaults, list) and PRIVATE_VAULT in vaults:
+            vaults = _string_list(search_body.get("vaults"))
+            if vaults is None:
+                raise DrillFailure("missing_data", "wrong_answer", "bad_search_shape",
+                                   "private boundary search omitted a valid vaults string list",
+                                   client=client.role)
+            if PRIVATE_VAULT in vaults or (scoped and vaults != []):
                 raise DrillFailure("negative", "boundary", "boundary_breach",
                                    "private vault appeared in search vaults list for an outside agent",
                                    client=client.role)
@@ -937,8 +1007,8 @@ class CredentialDrill:
                                "private seed write returned an incomplete line id",
                                client="seed_owner")
         # Confirm the private canary is indexed before testing that agents receive 0 hits for it.
-        self._poll_search(seed_client, self.private_canary, PRIVATE_VAULT, seed_line_id,
-                          allowed_vaults={PRIVATE_VAULT})
+        self._poll_search(seed_client, self.private_canary, PRIVATE_VAULT, self.private_note,
+                          seed_line_id, allowed_vaults={PRIVATE_VAULT})
         seed_client.close()
 
         old_client.initialize()
@@ -963,8 +1033,8 @@ class CredentialDrill:
             BUILDER_OWNERS,
             title="Credential rotation drill " + self.run_id,
         )
-        hit, attempts = self._poll_search(rev_client, self.pre_marker, TEAM_VAULT, self.pre_line_id,
-                                          allowed_vaults={TEAM_VAULT})
+        hit, attempts = self._poll_search(rev_client, self.pre_marker, TEAM_VAULT, self.handoff_note,
+                                          self.pre_line_id, allowed_vaults={TEAM_VAULT})
         if dig(hit, "line", "author") is not None:
             _verify_author_record(dig(hit, "line", "author"), BUILDER_CHAIN, BUILDER_OWNERS, "reviewer")
         note = self._read_note_checked(rev_client, TEAM_VAULT, self.handoff_note)
@@ -992,10 +1062,6 @@ class CredentialDrill:
 
     def phase_issue_replacement(self):
         new_rec, new_tf = self.issue_replacement_credential()
-        if new_rec["id"] == self.credentials["builder_old"]["id"]:
-            raise DrillFailure("negative", "identity", "duplicate_credential_id",
-                               "replacement credential reused the previous credential id",
-                               client="builder_new")
         self._record_credential("builder_new", new_rec, new_tf)
         by_id = self._refresh_credential_states()
         for role in ("builder_old", "builder_new", "reviewer"):
@@ -1081,7 +1147,8 @@ class CredentialDrill:
         )
 
         # 2. Reviewer (on its existing uninterrupted session) searches and reads the new observation.
-        hit, rev_attempts = self._poll_search(rev_client, self.post_marker, TEAM_VAULT, self.post_line_id,
+        hit, rev_attempts = self._poll_search(rev_client, self.post_marker, TEAM_VAULT,
+                                              self.handoff_note, self.post_line_id,
                                               allowed_vaults={TEAM_VAULT})
         if dig(hit, "line", "author") is not None:
             _verify_author_record(dig(hit, "line", "author"), BUILDER_CHAIN, BUILDER_OWNERS, "reviewer")
@@ -1110,7 +1177,8 @@ class CredentialDrill:
             expected_checksum=self.latest_checksum,
         )
         _, new_attempts = self._poll_search(new_client, self.reviewer_reply_marker, TEAM_VAULT,
-                                            self.reviewer_reply_line_id, allowed_vaults={TEAM_VAULT})
+                                            self.handoff_note, self.reviewer_reply_line_id,
+                                            allowed_vaults={TEAM_VAULT})
         reply_note = self._read_note_checked(new_client, TEAM_VAULT, self.handoff_note)
         if reply_note["loc"]["checksum"] != self.latest_checksum:
             raise DrillFailure("negative", "visibility", "cross_client_checksum_mismatch",
@@ -1141,19 +1209,41 @@ class CredentialDrill:
         return self.root.revoke_credential(cred_id)
 
     def phase_revoke_previous(self):
+        # Verify builder_old is still unexpired and its open session still works IMMEDIATELY
+        # before revocation, so post-revocation 401s prove revocation rather than session drop/expiry.
+        old_rec = self.credentials["builder_old"]
+        old_id = old_rec["id"]
+        remaining = expires_in_seconds(old_rec.get("expires"))
+        if remaining is None or remaining < MIN_REMAINING_BEFORE_REVOKE_S:
+            raise DrillFailure("missing_data", "configuration", "credential_expired_during_drill",
+                               "previous credential is too close to natural expiry to prove revocation",
+                               client="builder_old")
+        self.clients["builder_old"].ping()
+
         # Deliberately keep builder_old's MCP session OPEN across revocation!
-        old_id = self.credentials["builder_old"]["id"]
         result = self.revoke_previous_credential(old_id)
-        if result.get("id") != old_id or result.get("state") != "revoked" or not result.get("revoked"):
+        res_id = result.get("id")
+        res_state = result.get("state")
+        res_revoked = result.get("revoked")
+        if not isinstance(res_id, str) or not isinstance(res_state, str) or parse_rfc3339(res_revoked) is None:
+            raise DrillFailure("missing_data", "wrong_answer", "incomplete_revoke_response",
+                               "credential revoke response lacked valid id, state, or RFC 3339 revoked timestamp",
+                               client="builder_old")
+        if res_id != old_id or res_state != "revoked":
             raise DrillFailure("negative", "revocation", "revocation_not_recorded",
                                "credential revoke did not report the previous credential as revoked",
                                client="builder_old")
         self.old_credential_revoked = True
 
         by_id = self._refresh_credential_states()
-        if by_id[old_id].get("state") != "revoked" or not by_id[old_id].get("revoked"):
+        listed_old = by_id[old_id]
+        if listed_old.get("state") != "revoked":
             raise DrillFailure("negative", "revocation", "revocation_not_recorded",
                                "credential list still did not report the previous credential as revoked",
+                               client="builder_old")
+        if parse_rfc3339(listed_old.get("revoked")) is None:
+            raise DrillFailure("missing_data", "wrong_answer", "missing_revoked_timestamp",
+                               "credential list omitted a valid RFC 3339 revoked timestamp",
                                client="builder_old")
         for peer_role in ("builder_new", "reviewer", "seed_owner"):
             peer_state = by_id[self.credentials[peer_role]["id"]].get("state")
@@ -1164,11 +1254,12 @@ class CredentialDrill:
 
         return {
             "revoked_id": old_id,
-            "revoked_at": by_id[old_id].get("revoked"),
+            "revoked_at": listed_old.get("revoked"),
+            "old_session_alive_immediately_before_revoke": True,
             "old_session_kept_open_for_check": bool(self.clients["builder_old"].session),
         }
 
-    def _check_revoked_probe(self, old_client, probe, req_id, accepted_reason, not_refused_reason, label):
+    def _check_revoked_probe(self, old_client, probe, req_id, method, accepted_reason, not_refused_reason, label):
         if probe.is_service_refusal():
             return
         if probe.status == 429 or probe.status >= 500:
@@ -1177,12 +1268,25 @@ class CredentialDrill:
                                client="builder_old", http_status=probe.status)
         if probe.status == 200:
             reply = old_client.extract_reply(probe, req_id)
-            if isinstance(reply.get("result"), dict) and "error" not in reply:
-                raise DrillFailure("negative", "revocation", accepted_reason,
-                                   "%s was still accepted after revocation" % label,
-                                   client="builder_old", http_status=200)
-            raise DrillFailure("missing_data", "wrong_answer", "unexpected_rpc_error_on_revoked_probe",
-                               "%s returned HTTP 200 without a valid authenticated result" % label,
+            result = reply.get("result")
+            if "error" not in reply and isinstance(result, dict):
+                if method == "initialize":
+                    is_success = (
+                        result.get("protocolVersion") in PROTOCOLS
+                        and dig(result, "serverInfo", "name") == "exograph"
+                        and isinstance(dig(result, "capabilities", "tools"), dict)
+                    )
+                else:
+                    is_success = (
+                        not result.get("isError")
+                        and isinstance(dig(result, "structuredContent", "server"), dict)
+                    )
+                if is_success:
+                    raise DrillFailure("negative", "revocation", accepted_reason,
+                                       "%s was still accepted after revocation" % label,
+                                       client="builder_old", http_status=200)
+            raise DrillFailure("missing_data", "wrong_answer", "unexpected_rpc_response_on_revoked_probe",
+                               "%s returned HTTP 200 without a valid authenticated %s result" % (label, method),
                                client="builder_old", http_status=200)
         raise DrillFailure("missing_data", "wrong_answer", not_refused_reason,
                            "%s did not receive Exograph's 401 Bearer refusal" % label,
@@ -1206,7 +1310,7 @@ class CredentialDrill:
             "params": {"name": "status", "arguments": {}},
         })
         self._check_revoked_probe(
-            old_client, open_probe, open_req_id,
+            old_client, open_probe, open_req_id, "tools/call",
             "old_session_still_open", "old_session_not_refused",
             "still-open MCP session of revoked credential",
         )
@@ -1227,10 +1331,17 @@ class CredentialDrill:
             include_session=False,
         )
         self._check_revoked_probe(
-            old_client, fresh_probe, fresh_req_id,
+            old_client, fresh_probe, fresh_req_id, "initialize",
             "old_token_still_accepted", "old_token_not_refused",
             "new session attempt with revoked credential",
         )
+
+        # Confirm builder_old has not naturally expired during the revocation probes.
+        remaining_after = expires_in_seconds(self.credentials["builder_old"].get("expires"))
+        if remaining_after is None or remaining_after <= 0:
+            raise DrillFailure("missing_data", "configuration", "credential_expired_during_drill",
+                               "previous credential naturally expired before post-revocation probes finished",
+                               client="builder_old")
 
         # 3. Unaffected reviewer MUST continue on the exact same open MCP session without interruption.
         if rev_client.session != self.reviewer_session_id:
@@ -1268,7 +1379,8 @@ class CredentialDrill:
             "builder_new", forbidden_vaults=(PRIVATE_VAULT,),
         )
         _, post_attempts = self._poll_search(new_client, self.post_revoke_marker, TEAM_VAULT,
-                                             self.post_revoke_line_id, allowed_vaults={TEAM_VAULT})
+                                             self.handoff_note, self.post_revoke_line_id,
+                                             allowed_vaults={TEAM_VAULT})
         final_note = self._read_note_checked(new_client, TEAM_VAULT, self.handoff_note)
         if final_note["loc"]["checksum"] != self.latest_checksum:
             raise DrillFailure("negative", "visibility", "post_revocation_checksum_mismatch",
@@ -1297,20 +1409,42 @@ class CredentialDrill:
             "historical_attribution_preserved": True,
         }
 
+    def _validate_final_rotation_states(self):
+        """Confirm final on-disk credential states match a clean rotation before reporting pass."""
+        old_rec = self.credentials.get("builder_old") or {}
+        if old_rec.get("state") != "revoked" or parse_rfc3339(old_rec.get("revoked")) is None:
+            raise DrillFailure("negative", "revocation", "contradictory_final_state",
+                               "final credential listing no longer showed previous credential as revoked",
+                               client="builder_old")
+        for role in ("builder_new", "reviewer", "seed_owner"):
+            state = (self.credentials.get(role) or {}).get("state")
+            if state != "live":
+                raise DrillFailure("negative", "continuity", "contradictory_final_state",
+                                   "final credential listing showed %s as %s instead of live" % (role, state),
+                                   client=role)
+
     def _run_cleanup(self):
         start = time.monotonic()
-        cleanup_security_failure = None
+        cleanup_failure = None
+        all_operational_passed = (self.first_failure is None and not self.interrupted)
 
-        # Best-effort refresh of on-disk credential states before removing the disposable root;
-        # never suppress a detected security violation (e.g. secret leak in credential list).
+        # Refresh on-disk credential states before removing the disposable root.
+        # If all operational phases passed, validate final states strictly and never discard errors;
+        # if an earlier phase already failed, still surface any negative security failure (e.g. secret leak).
         if self.root is not None and self.credentials:
             try:
                 self._refresh_credential_states()
+                if all_operational_passed:
+                    self._validate_final_rotation_states()
             except DrillFailure as err:
-                if err.outcome_class == "negative":
-                    cleanup_security_failure = err
-            except Exception:
-                pass
+                if all_operational_passed or err.outcome_class == "negative":
+                    cleanup_failure = err
+            except Exception as exc:
+                if all_operational_passed:
+                    cleanup_failure = DrillFailure(
+                        "missing_data", "internal", "unexpected_" + type(exc).__name__,
+                        "unexpected internal error during final credential refresh",
+                    )
 
         sessions_closed = 0
         if self.root is not None and self.root.is_server_alive():
@@ -1351,8 +1485,8 @@ class CredentialDrill:
             "evidence": info,
             "ms": round((time.monotonic() - start) * 1000),
         }
-        if cleanup_security_failure is not None:
-            self._record_failure(entry, "cleanup", cleanup_security_failure)
+        if cleanup_failure is not None:
+            self._record_failure(entry, "cleanup", cleanup_failure)
         elif (not info["temp_removed"] or not info["server_stopped"]
               or info["token_files_removed"] != info["token_files_total"]):
             failure = DrillFailure("missing_data", "internal", "cleanup_incomplete",
