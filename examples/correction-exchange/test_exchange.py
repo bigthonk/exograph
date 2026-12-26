@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -70,6 +70,17 @@ class CorrectionExchangeTests(unittest.TestCase):
             "XDG_CONFIG_HOME": str(self.home),
             "EXOGRAPH_BINARY": str(BINARY),
         }
+        # Apply isolated HOME and XDG_CONFIG_HOME before any fixture MCP server starts.
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                HOME=str(self.home),
+                XDG_CONFIG_HOME=str(self.home),
+                EXOGRAPH_BINARY=str(BINARY),
+            )
+        )
+        self.assertEqual(os.environ["HOME"], str(self.home))
+        self.assertEqual(os.environ["XDG_CONFIG_HOME"], str(self.home))
 
         # ---- Origin root (Cedar Lab) ----
         self.origin = self.home / "origin-cedar"
@@ -232,15 +243,16 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         return target
 
-    def run_cli(self, *args, code=0, binary=BINARY):
+    def run_cli(self, *args, code=0, binary=BINARY, extra_env=None):
         cmd = [sys.executable, str(HERE / "exchange.py"), *args]
         if "--binary" not in args:
             cmd.extend(["--binary", str(binary)])
+        env = dict(self.env, **(extra_env or {}))
         proc = subprocess.run(
             cmd,
             text=True,
             capture_output=True,
-            env=self.env,
+            env=env,
             timeout=30,
         )
         self.assertEqual(proc.returncode, code, (proc.stdout, proc.stderr))
@@ -316,6 +328,8 @@ class CorrectionExchangeTests(unittest.TestCase):
             *extra,
         )
         self.assertEqual(preview["status"], "preview")
+        self.assertIn("withheld_structured_fields", preview)
+        self.assertIn("operator_review_required", preview)
         self.assertFalse(Path(out_path).exists())
         written = self.run_cli(
             "publish",
@@ -356,7 +370,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             "public/results.md",
             {
                 "category": "endorsed",
-                "text": f"Reviewed calibration audit [[Public Results#^{l2_id}]]",
+                "text": f"Reviewed calibration logs [[Public Results#^{l2_id}]]",
                 "provenance": "stated",
                 "date": "2026-02-21",
                 "unsourced": "peer review",
@@ -369,7 +383,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         notice_path = self.home / "notice-2.json"
         preview_pub, notice = self.emit_notice(
             l2_ref,
-            "Thermal limit lowered from 50 C to 35 C after calibration audit.",
+            "Thermal limit lowered from 50 C to 35 C after laboratory review.",
             notice_path,
         )
         self.assertEqual(vault_snapshot(self.origin), origin_before)
@@ -380,7 +394,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(notice["superseded_revision"], self.base_ref["revision"])
         self.assertEqual(notice["effective_date"], "2026-02-20")
         self.assertEqual(notice["review"]["basis"], "human-endorsed")
-        self.assertIn("author_and_reviewer_identities", preview_pub["excluded"])
+        self.assertIn("author_and_reviewer_identities", preview_pub["withheld_structured_fields"])
 
         # Notice contains no origin internal paths, org names, actors, line_ids, or recipient data.
         raw_notice_text = notice_path.read_text(encoding="utf-8")
@@ -390,9 +404,21 @@ class CorrectionExchangeTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, raw_notice_text)
 
-        # Delete the entire origin root before recipient runs: proves 100% offline, no callback.
+        # Delete the entire origin root before recipient runs: proves offline execution.
         shutil.rmtree(self.origin)
         self.assertFalse(self.origin.exists())
+
+        # Block Python socket creation in the recipient subprocess via sitecustomize.py.
+        no_net_dir = self.home / "no_net_py"
+        no_net_dir.mkdir()
+        (no_net_dir / "sitecustomize.py").write_text(
+            "import socket\n"
+            "def _blocked(*args, **kwargs):\n"
+            "    raise RuntimeError('outbound sockets are disabled')\n"
+            "socket.socket = _blocked\n"
+            "socket.create_connection = _blocked\n",
+            encoding="utf-8",
+        )
 
         recipient_before = vault_snapshot(self.recipient)
         prev = self.run_cli(
@@ -402,15 +428,44 @@ class CorrectionExchangeTests(unittest.TestCase):
             "--mappings", str(self.mappings_path),
             "--notice", str(notice_path),
             "--state", str(self.state_path),
+            extra_env={"PYTHONPATH": str(no_net_dir)},
         )
         self.assertEqual(prev["status"], "ok")
         self.assertEqual(prev["delivery"], "applicable")
         self.assertTrue(prev["complete"])
+        self.assertTrue(prev["local_refs_checked"])
         self.assertEqual(prev["authority"], "advisory_only")
         self.assertIs(prev["remote_authority_claimed"], False)
         self.assertEqual(prev["vault_writes"], 0)
         self.assertFalse(self.state_path.exists())
         self.assertEqual(vault_snapshot(self.recipient), recipient_before)
+
+        # When strace is installed, verify zero AF_INET/AF_INET6 connect() syscalls across
+        # the recipient Python process and its descendant exograph subprocesses.
+        if shutil.which("strace"):
+            trace_file = self.home / "connect.trace"
+            traced = subprocess.run(
+                [
+                    "strace", "-f", "-e", "trace=connect", "-o", str(trace_file),
+                    sys.executable, str(HERE / "exchange.py"),
+                    "preview",
+                    "--binary", str(BINARY),
+                    "--root", str(self.recipient),
+                    "--as", "person:dana",
+                    "--mappings", str(self.mappings_path),
+                    "--notice", str(notice_path),
+                    "--state", str(self.state_path),
+                ],
+                text=True,
+                capture_output=True,
+                env=self.env,
+                timeout=30,
+                check=True,
+            )
+            self.assertEqual(json.loads(traced.stdout), prev)
+            trace_text = trace_file.read_text(encoding="utf-8")
+            self.assertNotIn("AF_INET", trace_text)
+            self.assertNotIn("AF_INET6", trace_text)
 
         by_ref = {item["ref"]: item for item in prev["affected_refs"]}
         self.assertEqual(set(by_ref), {self.r1_ref, self.h1_ref})
@@ -494,7 +549,10 @@ class CorrectionExchangeTests(unittest.TestCase):
 
         # Revoke Eli's team membership: team/ops also becomes unavailable with zero leak.
         cfg = self.recipient / "exograph.toml"
-        cfg.write_text(cfg.read_text(encoding="utf-8").replace('[people.eli]\nteams = ["ops"]', "[people.eli]"), encoding="utf-8")
+        cfg.write_text(
+            cfg.read_text(encoding="utf-8").replace('[people.eli]\nteams = ["ops"]', "[people.eli]"),
+            encoding="utf-8",
+        )
         eli_revoked = self.run_cli(
             "preview",
             "--root", str(self.recipient),
@@ -524,7 +582,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertIs(offline["complete"], False)
         self.assertIsNone(offline["affected_refs"])
 
-    def test_out_of_order_duplicate_and_stale_delivery(self):
+    def test_out_of_order_duplicate_stale_and_gap_access_checks(self):
         l2_id, l2_ref = self.add_correction_l2(endorse=True)
         n2_path = self.home / "notice-2.json"
         _, n2 = self.emit_notice(l2_ref, "Thermal limit reduced to 35 C.", n2_path)
@@ -551,6 +609,33 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertTrue(prev3["complete"])
         self.assertEqual(len(prev3["affected_refs"]), 2)
 
+        # Updating baseline_sequence/baseline_revision invalidates old ack_token (Fix #3).
+        m_v2 = self.write_mappings(
+            [
+                {
+                    "origin_id": ORIGIN_ID,
+                    "stable_ref": STABLE_REF,
+                    "baseline_revision": n2["revision"],
+                    "baseline_sequence": 2,
+                    "local_refs": [self.r1_ref, self.h1_ref],
+                }
+            ],
+            path=self.home / "mappings-v2.json",
+        )
+        stale_base_tok = self.run_cli(
+            "ack",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(m_v2),
+            "--notice", str(n3_path),
+            "--state", str(self.state_path),
+            "--token", prev3["ack_token"],
+            code=1,
+        )
+        self.assertEqual(stale_base_tok["status"], "stale_token")
+        self.assertEqual(stale_base_tok["delivery"], "applicable")
+
+        # Ack notice-3 with original baseline-1 mapping.
         ack3 = self.run_cli(
             "ack",
             "--root", str(self.recipient),
@@ -564,7 +649,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(ack3["highest_sequence"], 3)
         self.assertEqual(ack3["missing_sequences"], [2])
 
-        # 2. Replay notice-3 -> duplicate (idempotent).
+        # 2. Replay notice-3 with unchanged mapping -> duplicate (idempotent).
         dup3 = self.run_cli(
             "preview",
             "--root", str(self.recipient),
@@ -574,7 +659,9 @@ class CorrectionExchangeTests(unittest.TestCase):
             "--state", str(self.state_path),
         )
         self.assertEqual(dup3["delivery"], "duplicate")
+        self.assertIs(dup3["mapping_changed"], False)
         self.assertIs(dup3["action_needed"], False)
+        self.assertIs(dup3["local_refs_checked"], False)
         self.assertEqual(dup3["affected_refs"], [])
         self.assertNotIn("ack_token", dup3)
 
@@ -589,7 +676,42 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(ack_dup3["status"], "duplicate")
 
-        # 3. Deliver notice-2 late -> stale gap-filler; ack closes gap without regressing seq 3.
+        # 3. Stale gap-filler MUST verify recipient access and completeness (Fix #4).
+        offline_gap = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+            binary=str(self.home / "missing-exograph"),
+            code=2,
+        )
+        self.assertEqual(offline_gap["status"], "unavailable")
+        self.assertIs(offline_gap["complete"], False)
+        self.assertNotIn("ack_token", offline_gap)
+
+        cfg = self.recipient / "exograph.toml"
+        orig_cfg = cfg.read_text(encoding="utf-8")
+        cfg.write_text(
+            orig_cfg.replace('[people.dana]\nteams = ["ops"]', "[people.dana]"),
+            encoding="utf-8",
+        )
+        revoked_gap = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+            code=2,
+        )
+        self.assertEqual(revoked_gap["status"], "incomplete")
+        self.assertIs(revoked_gap["complete"], False)
+        self.assertNotIn("ack_token", revoked_gap)
+        cfg.write_text(orig_cfg, encoding="utf-8")
+
+        # With valid access, stale gap-filler preview verifies refs and allows acking the gap.
         prev2 = self.run_cli(
             "preview",
             "--root", str(self.recipient),
@@ -601,6 +723,8 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(prev2["delivery"], "stale")
         self.assertIs(prev2["fills_gap"], True)
         self.assertIs(prev2["action_needed"], False)
+        self.assertIs(prev2["local_refs_checked"], True)
+        self.assertTrue(prev2["complete"])
         self.assertEqual(prev2["superseded_by_recorded"], n3["revision"])
         self.assertEqual(prev2["missing_sequences"], [])
         self.assertIn("ack_token", prev2)
@@ -629,6 +753,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             "--state", str(self.state_path),
         )
         self.assertEqual(dup2["delivery"], "duplicate")
+        self.assertIs(dup2["mapping_changed"], False)
 
         # 5. Stale notice predating baseline (recipient adopted seq 3 directly).
         m_v3 = self.write_mappings(
@@ -653,6 +778,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(stale_base["delivery"], "stale")
         self.assertIs(stale_base["fills_gap"], False)
+        self.assertIs(stale_base["local_refs_checked"], False)
         self.assertEqual(stale_base["stale_reason"], "at_or_before_baseline")
         self.assertNotIn("ack_token", stale_base)
         not_ackable = self.run_cli(
@@ -667,7 +793,93 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(not_ackable["status"], "not_ackable")
 
-    def test_unknown_publisher_unmapped_reference_conflict_and_tampering(self):
+    def test_duplicate_repreviews_when_mapping_gains_new_decision(self):
+        _, l2_ref = self.add_correction_l2(endorse=True)
+        n2_path = self.home / "notice-2.json"
+        self.emit_notice(l2_ref, "Thermal limit reduced to 35 C.", n2_path)
+
+        # First map only team/ops adoption (without Dana's private decision).
+        self.write_mappings(
+            [
+                {
+                    "origin_id": ORIGIN_ID,
+                    "stable_ref": STABLE_REF,
+                    "baseline_revision": self.base_ref["revision"],
+                    "baseline_sequence": 1,
+                    "local_refs": [self.r1_ref],
+                }
+            ]
+        )
+        first = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+        )
+        self.run_cli(
+            "ack",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+            "--token", first["ack_token"],
+        )
+
+        # Dana now adds her hidden private decision to local_refs and replays notice 2.
+        self.write_mappings(
+            [
+                {
+                    "origin_id": ORIGIN_ID,
+                    "stable_ref": STABLE_REF,
+                    "baseline_revision": self.base_ref["revision"],
+                    "baseline_sequence": 1,
+                    "local_refs": [self.r1_ref, self.h1_ref],
+                }
+            ]
+        )
+        replayed = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+        )
+        self.assertEqual(replayed["delivery"], "duplicate")
+        self.assertIs(replayed["mapping_changed"], True)
+        self.assertIs(replayed["action_needed"], True)
+        self.assertIs(replayed["local_refs_checked"], True)
+        self.assertTrue(replayed["complete"])
+        self.assertEqual({item["ref"] for item in replayed["affected_refs"]}, {self.r1_ref, self.h1_ref})
+        self.assertIn("ack_token", replayed)
+
+        # Ack updates mapped_refs_digest; next replay is idempotent with mapping_changed=False.
+        re_acked = self.run_cli(
+            "ack",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+            "--token", replayed["ack_token"],
+        )
+        self.assertEqual(re_acked["status"], "acknowledged")
+        settled = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+        )
+        self.assertEqual(settled["delivery"], "duplicate")
+        self.assertIs(settled["mapping_changed"], False)
+        self.assertIs(settled["action_needed"], False)
+
+    def test_unknown_publisher_unmapped_reference_conflict_and_sequence_bounds(self):
         _, l2_ref = self.add_correction_l2(endorse=True)
         n2_path = self.home / "notice-2.json"
         _, n2 = self.emit_notice(l2_ref, "Thermal limit reduced to 35 C.", n2_path)
@@ -705,6 +917,48 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(res_unmapped["status"], "rejected")
         self.assertEqual(res_unmapped["delivery"], "unmapped_reference")
+
+        # Unbounded sequence (1e9) is rejected cleanly in validation without memory exhaustion (Fix #1).
+        huge = dict(
+            n2,
+            sequence=1_000_000_000,
+            superseded_sequence=999_999_999,
+            revision="rev:" + "a" * 16,
+            superseded_revision="rev:" + "b" * 16,
+        )
+        huge["notice_id"] = exchange.compute_notice_id(huge)
+        huge_path = self.home / "huge-seq.json"
+        huge_path.write_text(json.dumps(huge), encoding="utf-8")
+        res_huge = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(huge_path),
+            code=2,
+        )
+        self.assertEqual(res_huge["status"], "invalid_notice")
+
+        # Sequence within MAX_SEQUENCE but beyond MAX_SEQUENCE_GAP from baseline is rejected cleanly.
+        far = dict(
+            n2,
+            sequence=500,
+            superseded_sequence=499,
+            revision="rev:" + "c" * 16,
+            superseded_revision="rev:" + "d" * 16,
+        )
+        far["notice_id"] = exchange.compute_notice_id(far)
+        far_path = self.home / "far-seq.json"
+        far_path.write_text(json.dumps(far), encoding="utf-8")
+        res_far = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(far_path),
+            code=1,
+        )
+        self.assertEqual(res_far["delivery"], "conflict")
 
         # Conflict: superseded_revision does not match pinned baseline_revision.
         bad_parent = dict(n2, superseded_revision="rev:" + "f" * 16)
@@ -781,7 +1035,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(res_dup_key["status"], "invalid_notice")
 
-    def test_publisher_guards_dispute_superseded_salt_and_paths(self):
+    def test_publisher_guards_dispute_fork_salt_and_explanation_filters(self):
         l2_id, l2_ref = self.add_correction_l2(endorse=True)
 
         # Active dispute blocks emission.
@@ -829,11 +1083,15 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.sync(self.origin)
 
-        # URL or internal vault path in explanation is rejected.
+        # URL, vault path, org name, actor names, or source/note titles in explanation are rejected (Fix #6).
         for bad_expl in (
             "See https://origin.example.test/callback for details",
             "Updated team/pub internal record",
             f"See public/results.md and {l2_id}",
+            "Clara and Ben at cedar-lab reviewed Calibration Audit in person/clara",
+            "Reviewed by Ben for Public Results",
+            "Issued by cedar-lab after review",
+            "See person/other for notes",
         ):
             res = self.run_cli(
                 "publish",
@@ -845,7 +1103,7 @@ class CorrectionExchangeTests(unittest.TestCase):
                 "--explanation", bad_expl,
                 code=2,
             )
-            self.assertEqual(res["status"], "invalid_input")
+            self.assertEqual(res["status"], "invalid_input", bad_expl)
 
         # Refuses writing notice inside origin root.
         inside = self.run_cli(
@@ -879,9 +1137,9 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(mismatch["status"], "confirmation_mismatch")
         self.assertFalse(mismatch_path.exists())
 
-        # Private salt file produces keyed revision IDs; world-readable salt is rejected.
+        # Private 16-byte binary salt ending in 0x0a is accepted; world-readable salt is rejected (Fix #10).
         salt_path = self.home / "pub.salt"
-        salt_path.write_text("0123456789abcdef0123456789abcdef\n", encoding="utf-8")
+        salt_path.write_bytes(b"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x10\x11\x12\x13\x14\x15\x0a")
         salt_path.chmod(0o644)
         self.run_cli(
             "describe-ref",
@@ -922,7 +1180,38 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(outsider, {"status": "unavailable"})
 
-        # Once L3 supersedes L2, L2 is already_superseded and cannot be emitted as current.
+        # Forked supersession history (two reviewed corrections both superseding L1) is rejected (Fix #5).
+        fork_id, self.origin_cs = append_obs(
+            self.origin,
+            ["--as", "person:clara"],
+            "team/pub",
+            "public/results.md",
+            {
+                "category": "supersedes",
+                "text": f"Competing thermal threshold is 30 C [[Public Results#^{self.l1_id}]]",
+                "provenance": "stated",
+                "effective_from": "2026-02-25",
+                "date": "2026-02-25",
+                "sources": [{"title": "Calibration Audit", "at": "m2"}],
+            },
+            expected_checksum=self.origin_cs,
+        )
+        self.sync(self.origin)
+        for forked_ref in (l2_ref, f"team/pub:public/results.md#^{fork_id}"):
+            forked = self.run_cli(
+                "publish",
+                "--root", str(self.origin),
+                "--as", "person:clara",
+                "--origin-id", ORIGIN_ID,
+                "--stable-ref", STABLE_REF,
+                "--line", forked_ref,
+                "--explanation", "Thermal limit lowered after review.",
+                code=1,
+            )
+            self.assertEqual(forked, {"status": "ineligible", "reason": "ambiguous_chain"})
+
+    def test_already_superseded_correction_cannot_be_emitted(self):
+        l2_id, l2_ref = self.add_correction_l2(endorse=True)
         self.add_correction_l3(l2_id)
         old_l2 = self.run_cli(
             "publish",
@@ -1008,7 +1297,10 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         r1_entry = {item["ref"]: item for item in fresh["affected_refs"]}[self.r1_ref]
         self.assertTrue(r1_entry["locally_superseded"])
-        self.assertEqual([s["ref"] for s in r1_entry["local_supersessions"]], [f"team/ops:external/cedar.md#^{r1_v2_id}"])
+        self.assertEqual(
+            [s["ref"] for s in r1_entry["local_supersessions"]],
+            [f"team/ops:external/cedar.md#^{r1_v2_id}"],
+        )
         dep_refs = {d["ref"] for d in r1_entry["dependents"]}
         self.assertIn(f"team/ops:decisions/qa.md#^{qa_id}", dep_refs)
 
@@ -1024,7 +1316,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(bad_state_loc["status"], "invalid_input")
 
-        # Corrupt or world-readable state file fails closed instead of pretending empty.
+        # Corrupt, oversized-sequence, or world-readable state file fails closed.
         self.state_path.write_text("{corrupt", encoding="utf-8")
         self.state_path.chmod(0o600)
         corrupt = self.run_cli(
@@ -1038,7 +1330,45 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(corrupt, {"status": "unavailable"})
 
-        self.state_path.write_text(json.dumps({"schema": exchange.STATE_SCHEMA, "profiles": {}}), encoding="utf-8")
+        self.state_path.write_text(
+            json.dumps(
+                {
+                    "schema": exchange.STATE_SCHEMA,
+                    "profiles": {
+                        "sha256:" + "0" * 64: {
+                            f"{ORIGIN_ID}|{STABLE_REF}": {
+                                "notices": {
+                                    "sha256:" + "1" * 64: {
+                                        "sequence": 1_000_000_000,
+                                        "revision": "rev:" + "a" * 16,
+                                        "superseded_sequence": 999_999_999,
+                                        "superseded_revision": "rev:" + "b" * 16,
+                                        "effective_date": "2026-02-20",
+                                        "mapped_refs_digest": "sha256:" + "2" * 64,
+                                    }
+                                }
+                            }
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.state_path.chmod(0o600)
+        bad_seq_state = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+            code=2,
+        )
+        self.assertEqual(bad_seq_state, {"status": "unavailable"})
+
+        self.state_path.write_text(
+            json.dumps({"schema": exchange.STATE_SCHEMA, "profiles": {}}), encoding="utf-8"
+        )
         self.state_path.chmod(0o644)
         loose = self.run_cli(
             "preview",
@@ -1050,6 +1380,29 @@ class CorrectionExchangeTests(unittest.TestCase):
             code=2,
         )
         self.assertEqual(loose, {"status": "unavailable"})
+
+    def test_full_mapping_double_snapshot_catches_mid_pass_change(self):
+        # Fix #7: if ref A changes between pass 1 and pass 2 (e.g. while ref B is inspected),
+        # inspect_mapping_refs marks ref A unavailable instead of accepting stale data.
+        ref_a = ("team/ops", "a.md", "a" * 12)
+        ref_b = ("team/ops", "b.md", "b" * 12)
+        ok_a1 = {"ref": exchange.format_ref(ref_a), "status": "ok", "dependents": []}
+        ok_a2 = {"ref": exchange.format_ref(ref_a), "status": "ok", "dependents": [{"ref": "dep"}]}
+        ok_b = {"ref": exchange.format_ref(ref_b), "status": "ok", "dependents": []}
+        with patch.object(
+            exchange,
+            "single_mapping_pass",
+            side_effect=[
+                ([ok_a1, ok_b], [[(("team/ops", "a.md"), "sha256:1")], [(("team/ops", "b.md"), "sha256:2")]]),
+                ([ok_a2, ok_b], [[(("team/ops", "a.md"), "sha256:3")], [(("team/ops", "b.md"), "sha256:2")]]),
+            ],
+        ):
+            merged = exchange.inspect_mapping_refs(Mock(), [ref_a, ref_b])
+        self.assertEqual(
+            merged[0],
+            {"ref": exchange.format_ref(ref_a), "status": "unavailable", "dependents": None},
+        )
+        self.assertEqual(merged[1], ok_b)
 
     def test_no_network_imports_and_read_only_client_blocks_writes(self):
         tree = ast.parse((HERE / "exchange.py").read_text(encoding="utf-8"))
