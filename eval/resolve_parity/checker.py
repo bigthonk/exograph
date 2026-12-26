@@ -53,7 +53,8 @@ def check_read(case, note, reply):
         compare(row, "category", "supersedes" if line.target else "rule", name)
         pointers = []
         if line.target:
-            pointers.append(dict(type="supersedes", target=line.target, line_id=line.pin,
+            # link_target in exo_vault strips whitespace before resolution.
+            pointers.append(dict(type="supersedes", target=line.target.strip(), line_id=line.pin,
                                  resolved=name in dict(case.edges)))
         sources = []
         if line.source:

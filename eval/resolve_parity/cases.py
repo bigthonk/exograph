@@ -86,6 +86,7 @@ def cases():
     wrong = Note("wrong.md", "Wrong", (
         Line("missing", "No such title", "2026-02-01", "Missing", OLD.id),
         Line("typo", "No such line", "2026-02-01", "Hours", "000000000000"),
+        Line("empty", "Only a heading", "2026-02-01", "#day", OLD.id),
     ))
     yield Case("unresolved", (BASE, wrong))
 
@@ -115,6 +116,13 @@ def cases():
     twin = Note("z.md", "Hours", (Line("copy", OLD.claim),))
     first = Note("a.md", "Hours", (OTHER,))
     yield Case("holder", (twin, BASE, first, EDIT), (("edit", "old"),))
+
+    # Both stems match. Stripping only the first directory would skip the winner.
+    nested = Note("a/b/hours.md", "Schedule", (Line("nested", OLD.claim),))
+    by_stem = Note("changes.md", "Changes", (
+        Line("stem-edit", "New schedule", "2026-03-01", "  hours  ", OLD.id),
+    ))
+    yield Case("stems", (BASE, nested, by_stem), (("stem-edit", "nested"),))
 
     # The second correction points back into the first note.
     east = Line("east", "Change west", "2026-02-01", "West", OTHER.id)
