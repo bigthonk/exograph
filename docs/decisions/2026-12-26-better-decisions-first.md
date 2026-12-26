@@ -9,8 +9,8 @@
 
 An organization learns when someone finds a better question to ask. Suppose two teams get
 the same surprising result with different models, and both relied on the same test. The
-useful question is what happens if they change the test. Neither team can see it from its
-own work. A memory they share could.
+useful question is what happens if they change the test. Neither team can tell from its own
+work that the other used the same test. A memory they share could show it.
 
 Exograph keeps the records that would show the connection. A person or an assistant still
 has to look for it.
@@ -19,37 +19,39 @@ has to look for it.
 
 | To preserve | In 0.2.0 | Planned |
 | --- | --- | --- |
-| Observations | A note line has its writer, a date and a source, a code link or a mark that says it has neither. A correction adds a line and keeps the old one | Link the result of an experiment to the question that asked for it |
-| Derived knowledge | A line says whether it was `stated`, `inferred` or a `hunch` | Work out what follows from several records, and show the steps |
+| Observations | An observation line written with `note_append` has its writer, a date and a source, a code link or a mark that says it has neither. A correction adds a line and keeps the old one | Link the result of an experiment to the question that asked for it |
+| Derived knowledge | The same line says whether it was `stated`, `inferred` or a `hunch` | Work out what follows from several records, and show the steps |
 | Choices | A decision is a line like any other. A later line can replace it by naming it | Record who was entitled to choose, under which rule, and when to look again |
 | Dependencies | `links` follows citations between the notes of one vault, and from notes to code, in both directions | Find the decisions that a new result should reopen |
 | Dissent | A `contradiction` line names the line it disputes, and both stay | Send a disagreement to someone who may settle it, and keep the losing side |
 
-`search`, `read` and `links` return what is recorded. No language model runs in the server,
+`search`, `read` and `links` return what is recorded or indexed. No language model runs in the server,
 and it doesn't detect that two lines disagree unless a line says so.
 
 ## Direction
 
-1. **Better decisions come first.** Start with disagreements that could change a decision
-   somebody is about to act on. Skip the ones that couldn't.
-2. **The five things in the table stay apart.** Adopting a choice never rewrites an
-   observation or removes a dissent.
-3. **Reasoning is a separate tool that you choose to use.** It follows recorded
-   relationships with fixed rules by default. A language model takes part only if you
-   configure your own, and what it suggests is marked as an inference.
-4. **You set who settles a disagreement.** Some decisions can go to an independent reviewer,
-   which may be an agent. Others require a person, and no agent can satisfy that rule.
-   Agents that repeat one source count once. If independence or authority can't be
-   established, the decision waits.
-5. **Asking for an experiment doesn't approve it.** Whoever runs it checks the request
-   against its own rules, and can be replaced by another runner. A finished run is evidence
-   to weigh. It doesn't change a decision by itself.
-6. **Exploration is optional and off until someone turns it on.** It may use idle resources
-   or an explicit budget. It stays off when there is neither, or when nobody can tell how
-   much is left. It gives way to committed work and never spends money as if it were spare.
-   Finding no question worth asking is a valid result.
-7. **You keep control of data and work.** You choose which notes it may read, what may go to
-   a model and which experiments it may request.
+None of this is in 0.2.0. It is what the work should lead to.
+
+1. **Better decisions should come first.** The work starts with disagreements that could
+   change a decision somebody is about to act on, and skips the ones that couldn't.
+2. **The five things in the table should stay apart.** Adopting a choice must never rewrite
+   an observation or remove a dissent.
+3. **Reasoning should be a separate tool that you choose to use.** By default it would follow
+   recorded relationships with fixed rules. A language model would take part only if you
+   configured your own, and what it suggested would be marked as an inference.
+4. **You should set who settles a disagreement.** Some decisions could go to an independent
+   reviewer, which may be an agent. Others would require a person, and no agent could satisfy
+   that rule. Agents that repeat one source would count once. If independence or authority
+   couldn't be established, the decision would wait.
+5. **Asking for an experiment should not approve it.** Whoever runs it would check the request
+   against its own rules, and another runner could take its place. A finished run would be
+   evidence to weigh. It would not change a decision by itself.
+6. **Exploration should be optional, and off until someone turns it on.** It could use idle
+   resources or an explicit budget. It would stay off when there is neither, or when nobody
+   can tell how much is left. It would give way to committed work and never treat paid usage
+   as spare. Finding no question worth asking would be a valid result.
+7. **You should keep control of data and work.** You would choose which notes it may read, what
+   may go to a model and which experiments it may request.
 8. **Graphs should compose.** Independently run graphs could cite each other's results while
    each side chooses what to share. None of the issues below covers this yet.
 

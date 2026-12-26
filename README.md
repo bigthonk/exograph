@@ -33,9 +33,9 @@ the answer. Those boundaries matter to the [design](docs/ARCHITECTURE.md).
 
 ### Search today, reasoning next
 
-When your assistant calls `search`, Exograph matches the words and returns the notes and
-code it finds. No language model runs inside it. Your assistant reads the evidence and
-works out what it means.
+When your assistant calls `search`, Exograph matches words in your notes and code and
+returns ranked results. No language model runs inside it. Your assistant can read the
+evidence and work out what it means.
 
 I’m working on a [separate tool you could ask a question](https://github.com/bigthonk/exograph/issues/913).
 By default it would follow recorded relationships with fixed rules and show each step. If
