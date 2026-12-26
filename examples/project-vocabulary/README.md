@@ -117,10 +117,10 @@ vocabulary notes, which is the project before anyone recorded a term. **assisted
 lookup, scored on `candidates` followed by `assisted`.
 
 "By term" counts the lines found in the first five only because of a term. The rest of
-R@5 is unaided. "Wrong 1st" is a first line other than the expected one. "FP" is any line
-for a question that has no answer. "Read" is the mean size of the answers from the
-server in bytes, and "Printed" that of what the finder or the lookup prints. Times are from one run of a debug
-build on Linux and will differ.
+R@5 is unaided. "Wrong 1st" is a first line other than the expected one. "FP" is any
+line for a question that has no answer. "Read" is the mean size of the answers from the
+server in bytes, and "Printed" that of what the finder or the lookup prints. Times are
+from one run of a debug build on Linux and will differ.
 
 The run stops if the lookup's `candidates` are not exactly those of the finder, if a
 recorded term holds a case id, an expected line or its line id, or if any part of an answer
@@ -171,20 +171,21 @@ It also reads about twice as much as the finder on this set, because the scan co
 vocabulary notes too, and makes one more call for each usable term in a question.
 
 How far to trust these numbers: the lookup, notes and vocabulary were committed in
-`cd0ca75b8`, the questions in `f6ffe29bd`, and the first run came after. No question or term
-has changed since. One check of the script was narrowed before that run: it had refused
-questions that consist of a term alone. Fixes from review came after the first run. The
-same questions then found and missed the same lines. Calls, bytes and times above are those of
-the present code. But one author wrote both the terms and the
-questions, in that order and knowing the terms, for an invented company. The set shows what the lookup does with
-terms that exist and with terms that do not. It does not show how often real colleagues
-will have recorded the word somebody asks with.
+`cd0ca75b8`, the questions in `f6ffe29bd`, and the first run came after. No question or
+term has changed since. One check of the script was narrowed before that run: it had
+refused questions that consist of a term alone. Fixes from review came after the first
+run. The same questions then found and missed the same lines. Calls, bytes and times
+above are those of the present code. But one author wrote both the terms and the
+questions, in that order and knowing the terms, for an invented company. The set shows
+what the lookup does with terms that exist and with terms that do not. It does not show
+how often real colleagues will have recorded the word somebody asks with.
 
 ### The questions of #874
 
 The [paraphrase set](../../eval/paraphrase/) that decision-recall was measured on has no
-recorded terms, and none were written for it, because its notes and questions are kept out
-of development. So the lookup gives the finder's answers, and reads the same bytes in the same calls:
+recorded terms, and none were written for it, because its notes and questions are kept
+out of development. So the lookup gives the finder's answers, and reads the same bytes
+in the same calls:
 
 | Class | Method | R@1 | R@5 | By term | Wrong 1st | FP | Empty | Read | Calls | Printed | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
