@@ -8,8 +8,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
-import stat
 import struct
 import subprocess
 import sys
@@ -17,6 +17,7 @@ import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.request
 
 import clients
 import release
@@ -67,6 +68,19 @@ def _make_release_archive(dest_dir, version, target, binary_bytes):
     return archive_name, digest
 
 
+def _make_nonregular_archive(dest_dir, version, target, link_type):
+    stem = f"exograph-{version}-{target}"
+    archive_name = f"{stem}.tar.gz"
+    archive_path = dest_dir / archive_name
+    with tarfile.open(archive_path, "w:gz") as tar:
+        info = tarfile.TarInfo(name=f"{stem}/exograph")
+        info.type = link_type
+        info.linkname = "/bin/sh"
+        tar.addfile(info)
+    digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    return archive_name, digest
+
+
 def _filtered_path(dest_dir, exclude):
     """Build a minimal PATH directory with symlinks to host tools except `exclude`."""
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -80,6 +94,12 @@ def _filtered_path(dest_dir, exclude):
             if not link.exists():
                 os.symlink(found, link)
     return str(dest_dir)
+
+
+def _write_script(path, body):
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    os.chmod(path, 0o755)
+    return path
 
 
 class Controls(unittest.TestCase):
@@ -122,6 +142,55 @@ class Controls(unittest.TestCase):
             release.host_target(system="Linux", machine="aarch64"),
             ("aarch64-unknown-linux-musl", False),
         )
+        # Under Rosetta on Apple Silicon, an x86_64 Python interpreter is permitted for
+        # launching the resolver wrapper, while native arm64 is still required for Exograph.
+        with tempfile.TemporaryDirectory() as tmp:
+            macho_x64 = _make_macho(Path(tmp) / "python-x64", 0x01000007)
+            release.check_binary_for_host(
+                macho_x64, target="aarch64-apple-darwin", allow_rosetta_x86_64=True
+            )
+            with self.assertRaises(release.ArchitectureError):
+                release.check_binary_for_host(
+                    macho_x64, target="aarch64-apple-darwin", allow_rosetta_x86_64=False
+                )
+
+    def test_preflight_probes_are_isolated_from_real_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            sentinel_home = base / "sentinel-home"
+            sentinel_home.mkdir()
+            record_file = base / "probe-env.json"
+            path_dir = Path(_filtered_path(base / "path", exclude={"claude"}))
+            # Fake `claude` checks that HOME, config dirs, TMPDIR and cwd are isolated
+            # from sentinel_home and writes a marker file to HOME (which must land in the
+            # disposable probe dir, never sentinel_home).
+            probe_py = base / "fake_claude.py"
+            probe_py.write_text(
+                "import json, os, pathlib, sys\n"
+                f"out = pathlib.Path({str(record_file)!r})\n"
+                "info = {k: os.environ.get(k) for k in "
+                "('HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'TMPDIR')}\n"
+                "info['cwd'] = os.getcwd()\n"
+                "out.write_text(json.dumps(info), encoding='utf-8')\n"
+                "(pathlib.Path(os.environ['HOME']) / 'probe-touched').write_text('x', encoding='utf-8')\n"
+                "print('9.9.9 (Fake Claude)')\n",
+                encoding="utf-8",
+            )
+            _write_script(
+                path_dir / "claude",
+                f"exec {shlex.quote(sys.executable)} -I {shlex.quote(str(probe_py))} \"$@\"\n",
+            )
+            with patch.dict(os.environ, {"HOME": str(sentinel_home)}):
+                probe = clients.probe_environment(self.binary, path_env=str(path_dir))
+            self.assertEqual(probe["clients"]["claude-code"]["status"], "available")
+            seen = json.loads(record_file.read_text(encoding="utf-8"))
+            self.assertTrue(seen["HOME"] and Path(seen["HOME"]).resolve() != sentinel_home)
+            self.assertEqual(seen["CLAUDE_CONFIG_DIR"], seen["HOME"])
+            self.assertEqual(seen["cwd"], seen["HOME"])
+            self.assertTrue(seen["CODEX_HOME"].startswith(seen["HOME"]))
+            self.assertTrue(seen["XDG_CONFIG_HOME"].startswith(seen["HOME"]))
+            self.assertTrue(seen["TMPDIR"].startswith(seen["HOME"]))
+            self.assertEqual(list(sentinel_home.iterdir()), [])
 
     def test_broken_registration(self):
         # Spaces + non-BMP Unicode must remain valid in JSON and TOML after the edit.
@@ -217,6 +286,7 @@ class Controls(unittest.TestCase):
             self.assertEqual(report["environment"]["exograph"]["cli_version"], self.cli_version)
             self.assertFalse(report["boundaries"]["interactive_model_decision"]["exercised"])
             self.assertTrue(report["binary_swap"]["session_outlived_swap"])
+            self.assertEqual(report["binary_swap"]["version_source"], "simulated_version_proxy")
             self.assertEqual(len(report["directions"]), 4)
             for item in report["directions"]:
                 self.assertEqual(item["status"], "pass")
@@ -271,17 +341,20 @@ class Controls(unittest.TestCase):
                 with client.session("exograph"):
                     pass
 
-        # 3. Live stdio session outliving an atomic binary swap.
+        # 3. Live stdio session outliving an atomic binary swap (simulated version proxy).
         with tempfile.TemporaryDirectory() as tmp:
             with redirect_stdout(io.StringIO()):
-                result = run.check_binary_swap(Path(tmp).resolve(), self.binary, expected_version=self.cli_version)
+                result = run.check_binary_swap(
+                    Path(tmp).resolve(), self.binary, expected_version=self.cli_version
+                )
             self.assertEqual(result["status"], "pass")
+            self.assertEqual(result["version_source"], "simulated_version_proxy")
             self.assertEqual(result["open_session_after_swap"], "0.1.0-pre-swap")
             self.assertEqual(result["cli_after_swap"], self.cli_version)
             self.assertEqual(result["fresh_session_after_swap"], self.cli_version)
             self.assertTrue(result["session_outlived_swap"])
 
-    def test_absent_client_distinguished_from_failure(self):
+    def test_absent_and_broken_clients_distinguished(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
             sentinel_home = base / "real-user-home"
@@ -309,7 +382,7 @@ class Controls(unittest.TestCase):
                 ["skipped_missing_client", "skipped_missing_client"],
             )
 
-            # Case B: both claude and codex absent -> --clients available --check-swap still runs JSON clients and passes.
+            # Case B: both claude and codex absent -> --clients available --check-swap still passes.
             no_cli_path = _filtered_path(base / "path-no-cli", exclude={"claude", "codex"})
             report_b = base / "report-available.json"
             env_b = dict(os.environ, PATH=no_cli_path, HOME=str(sentinel_home))
@@ -332,7 +405,41 @@ class Controls(unittest.TestCase):
             )
             self.assertTrue(data_b["binary_swap"]["session_outlived_swap"])
 
-            # Real user home must remain completely untouched.
+            # Case C: broken codex installation (exits 1) -> FAIL (exit 1) in both default and --clients available.
+            broken_codex_dir = Path(_filtered_path(base / "path-broken-codex", exclude={"codex"}))
+            _write_script(broken_codex_dir / "codex", "echo 'codex crashed' >&2; exit 1\n")
+            for extra in ([], ["--clients", "available"]):
+                with self.subTest(broken_codex_args=extra):
+                    rep = base / f"report-broken-{len(extra)}.json"
+                    done = subprocess.run(
+                        [sys.executable, run.__file__, "--binary", str(self.binary),
+                         *extra, "--json-report", str(rep)],
+                        encoding="utf-8",
+                        capture_output=True,
+                        env=dict(os.environ, PATH=str(broken_codex_dir), HOME=str(sentinel_home)),
+                    )
+                    self.assertEqual(done.returncode, run.EXIT_FAIL, done.stdout + done.stderr)
+                    self.assertIn("broken client installation", done.stderr)
+                    self.assertNotIn("INCOMPLETE", done.stdout)
+                    self.assertNotIn("PASS", done.stdout)
+                    self.assertEqual(json.loads(rep.read_text(encoding="utf-8"))["status"], "fail")
+
+            # Case D: broken git installation -> FAIL (exit 1), not INCOMPLETE.
+            broken_git_dir = Path(_filtered_path(base / "path-broken-git", exclude={"git"}))
+            _write_script(broken_git_dir / "git", "echo 'git broken' >&2; exit 1\n")
+            rep_git = base / "report-broken-git.json"
+            done_git = subprocess.run(
+                [sys.executable, run.__file__, "--binary", str(self.binary),
+                 "--json-report", str(rep_git)],
+                encoding="utf-8",
+                capture_output=True,
+                env=dict(os.environ, PATH=str(broken_git_dir), HOME=str(sentinel_home)),
+            )
+            self.assertEqual(done_git.returncode, run.EXIT_FAIL, done_git.stdout + done_git.stderr)
+            self.assertIn("broken git installation", done_git.stderr)
+            self.assertEqual(json.loads(rep_git.read_text(encoding="utf-8"))["status"], "fail")
+
+            # Real user home must remain completely untouched across every case.
             self.assertEqual(list(sentinel_home.iterdir()), [])
 
     def test_wrong_architecture_and_release_staging(self):
@@ -354,16 +461,16 @@ class Controls(unittest.TestCase):
             self.assertEqual(release.inspect_binary(elf_x64).describe(), "elf (Linux x86_64)")
 
             # Apple Silicon arm64 accepts Mach-O arm64 and universal, rejects Mach-O x86_64 and ELF.
-            release.check_binary_for_host(macho_arm64, target="aarch64-apple-darwin")
-            release.check_binary_for_host(macho_fat, target="aarch64-apple-darwin")
+            release.check_binary_for_host(macho_arm64, target="aarch64-apple-darwin", require_native=True)
+            release.check_binary_for_host(macho_fat, target="aarch64-apple-darwin", require_native=True)
             for bad in (macho_x64, elf_arm64, elf_x64):
                 with self.assertRaises(release.ArchitectureError):
-                    release.check_binary_for_host(bad, target="aarch64-apple-darwin")
+                    release.check_binary_for_host(bad, target="aarch64-apple-darwin", require_native=True)
 
             # Linux x86_64 rejects Mach-O arm64 and ELF arm64.
             for bad in (macho_arm64, macho_x64, elf_arm64):
                 with self.assertRaises(release.ArchitectureError):
-                    release.check_binary_for_host(bad, target="x86_64-unknown-linux-musl")
+                    release.check_binary_for_host(bad, target="x86_64-unknown-linux-musl", require_native=True)
 
             # End-to-end CLI check with a wrong-architecture binary for this host.
             wrong_bin = elf_x64 if self.host_target.endswith("apple-darwin") else macho_arm64
@@ -381,14 +488,17 @@ class Controls(unittest.TestCase):
             self.assertIn("FAIL preflight: wrong architecture:", done.stderr)
             self.assertNotIn("PASS", done.stdout)
 
-            # Offline release staging: valid host archive, tampered checksum, and wrong-target archive.
+            # Offline release staging: valid host archive, mismatched target binary, version mismatch,
+            # script masquerading as release binary, tampered checksum, corrupted gzip, symlinks/hardlinks,
+            # oversized member, and HTTPS downgrade redirect refusal.
             rel_dir = base / "release-dir"
             rel_dir.mkdir()
+            version_tag = f"v{self.cli_version}"
             host_archive, host_sha = _make_release_archive(
-                rel_dir, "v0.2.0", self.host_target, self.binary.read_bytes()
+                rel_dir, version_tag, self.host_target, self.binary.read_bytes()
             )
             wrong_archive, wrong_sha = _make_release_archive(
-                rel_dir, "v0.2.0", wrong_target, wrong_bin.read_bytes()
+                rel_dir, version_tag, wrong_target, wrong_bin.read_bytes()
             )
             sums_path = rel_dir / "SHA256SUMS"
             sums_path.write_text(
@@ -396,65 +506,224 @@ class Controls(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            # Valid host archive passes with zero Rattle/Cargo build.
+            # 1. Valid host archive passes with zero Rattle/Cargo build.
             ok_run = subprocess.run(
                 [sys.executable, run.__file__, "--release-dir", str(rel_dir),
-                 "--clients", "claude-desktop,cursor"],
+                 "--release-version", version_tag, "--clients", "claude-desktop,cursor"],
                 encoding="utf-8",
                 capture_output=True,
             )
             self.assertEqual(ok_run.returncode, run.EXIT_PASS, ok_run.stdout + ok_run.stderr)
             self.assertIn("PASS", ok_run.stdout)
 
-            # Wrong-target archive verifies SHA-256, extracts, then fails cleanly at wrong architecture.
+            # 2. Wrong-target archive verifies SHA-256, extracts, then fails cleanly at wrong architecture.
             bad_arch_run = subprocess.run(
                 [sys.executable, run.__file__, "--release-dir", str(rel_dir),
-                 "--target", wrong_target],
+                 "--release-version", version_tag, "--target", wrong_target],
                 encoding="utf-8",
                 capture_output=True,
             )
             self.assertEqual(bad_arch_run.returncode, run.EXIT_FAIL, bad_arch_run)
             self.assertIn("FAIL preflight: wrong architecture:", bad_arch_run.stderr)
 
-            # Tampered checksum fails closed before extracting.
+            # 3. Host binary packaged under a mismatched release target filename is rejected at staging.
+            mis_dir = base / "rel-mismatch-target"
+            mis_dir.mkdir()
+            mis_arch, mis_sha = _make_release_archive(
+                mis_dir, version_tag, wrong_target, self.binary.read_bytes()
+            )
+            (mis_dir / "SHA256SUMS").write_text(f"{mis_sha}  {mis_arch}\n", encoding="utf-8")
+            with self.assertRaises(release.ArchitectureError):
+                release.stage_release(
+                    base / "stage-mis", version=version_tag, target=wrong_target, release_dir=mis_dir
+                )
+
+            # 4. Release version mismatch (archive tagged v9.9.9 holding 0.2.0 binary) fails preflight.
+            ver_dir = base / "rel-version-mismatch"
+            ver_dir.mkdir()
+            ver_arch, ver_sha = _make_release_archive(
+                ver_dir, "v9.9.9", self.host_target, self.binary.read_bytes()
+            )
+            (ver_dir / "SHA256SUMS").write_text(f"{ver_sha}  {ver_arch}\n", encoding="utf-8")
+            ver_rep = base / "report-ver-mismatch.json"
+            ver_run = subprocess.run(
+                [sys.executable, run.__file__, "--release-dir", str(ver_dir),
+                 "--release-version", "v9.9.9", "--json-report", str(ver_rep)],
+                encoding="utf-8",
+                capture_output=True,
+            )
+            self.assertEqual(ver_run.returncode, run.EXIT_FAIL, ver_run)
+            self.assertIn("release version mismatch", ver_run.stderr)
+            self.assertEqual(json.loads(ver_rep.read_text(encoding="utf-8"))["status"], "fail")
+
+            # 5. Shell script masquerading as a release binary is rejected (require_native=True).
+            script_dir = base / "rel-script"
+            script_dir.mkdir()
+            script_arch, script_sha = _make_release_archive(
+                script_dir, version_tag, self.host_target, b"#!/bin/sh\necho exograph 0.2.0\n"
+            )
+            (script_dir / "SHA256SUMS").write_text(f"{script_sha}  {script_arch}\n", encoding="utf-8")
+            with self.assertRaises(release.ArchitectureError):
+                release.stage_release(
+                    base / "stage-script", version=version_tag, target=self.host_target,
+                    release_dir=script_dir,
+                )
+
+            # 6. Tampered checksum fails closed before extracting.
             sums_path.write_text(f"{'0' * 64}  {host_archive}\n", encoding="utf-8")
             bad_sum_run = subprocess.run(
                 [sys.executable, run.__file__, "--release-dir", str(rel_dir),
-                 "--clients", "claude-desktop,cursor"],
+                 "--release-version", version_tag, "--clients", "claude-desktop,cursor"],
                 encoding="utf-8",
                 capture_output=True,
             )
             self.assertEqual(bad_sum_run.returncode, run.EXIT_FAIL, bad_sum_run)
             self.assertIn("checksum mismatch", bad_sum_run.stderr)
 
-            # Non-HTTPS download URL is refused.
+            # 7. Checksum-valid corrupted gzip fails cleanly through structured preflight (no traceback).
+            corrupt_dir = base / "rel-corrupt"
+            corrupt_dir.mkdir()
+            corrupt_bytes = b"not a valid gzip archive"
+            corrupt_name = f"exograph-{version_tag}-{self.host_target}.tar.gz"
+            (corrupt_dir / corrupt_name).write_bytes(corrupt_bytes)
+            corrupt_sha = hashlib.sha256(corrupt_bytes).hexdigest()
+            (corrupt_dir / "SHA256SUMS").write_text(f"{corrupt_sha}  {corrupt_name}\n", encoding="utf-8")
+            corrupt_rep = base / "report-corrupt.json"
+            corrupt_run = subprocess.run(
+                [sys.executable, run.__file__, "--release-dir", str(corrupt_dir),
+                 "--release-version", version_tag, "--json-report", str(corrupt_rep)],
+                encoding="utf-8",
+                capture_output=True,
+            )
+            self.assertEqual(corrupt_run.returncode, run.EXIT_FAIL, corrupt_run)
+            self.assertIn("FAIL preflight:", corrupt_run.stderr)
+            self.assertNotIn("Traceback", corrupt_run.stderr)
+            self.assertEqual(json.loads(corrupt_rep.read_text(encoding="utf-8"))["status"], "fail")
+
+            # 8. Symlink and hardlink executable members are rejected.
+            for kind, label in ((tarfile.SYMTYPE, "symlink"), (tarfile.LNKTYPE, "hardlink")):
+                with self.subTest(tar_member=label):
+                    l_dir = base / f"rel-{label}"
+                    l_dir.mkdir()
+                    l_arch, l_sha = _make_nonregular_archive(l_dir, version_tag, self.host_target, kind)
+                    (l_dir / "SHA256SUMS").write_text(f"{l_sha}  {l_arch}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "is not a regular file"):
+                        release.stage_release(
+                            base / f"stage-{label}",
+                            version=version_tag,
+                            target=self.host_target,
+                            release_dir=l_dir,
+                        )
+
+            # 9. Oversized extracted member is rejected by resource bounds.
+            big_dir = base / "rel-oversize"
+            big_dir.mkdir()
+            big_arch, big_sha = _make_release_archive(
+                big_dir, version_tag, self.host_target, b"\x00" * 4096
+            )
+            (big_dir / "SHA256SUMS").write_text(f"{big_sha}  {big_arch}\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+                release.stage_release(
+                    base / "stage-big",
+                    version=version_tag,
+                    target=self.host_target,
+                    release_dir=big_dir,
+                    max_binary_bytes=1024,
+                )
+
+            # 10. Non-HTTPS URL and HTTPS -> HTTP downgrade redirect are both refused.
             with self.assertRaises(ValueError):
                 release.stage_release(
                     base / "bad-url",
-                    version="v0.2.0",
+                    version=version_tag,
                     target="aarch64-apple-darwin",
                     download_url="http://example.invalid/releases",
                 )
+            req = urllib.request.Request("https://example.invalid/releases/download/v0.2.0/SHA256SUMS")
+            with self.assertRaisesRegex(ValueError, "refusing non-HTTPS redirect"):
+                release._HttpsOnlyRedirect().redirect_request(
+                    req, None, 302, "Found", {}, "http://example.invalid/downgraded"
+                )
 
-    def test_access_boundary_canary_rejected_on_json_clients(self):
+    def test_transport_canary_and_direct_citation_controls(self):
+        # 1. Transport-level scan rejects canary and private vault name in raw MCP frames
+        #    even when search hits are empty, and rejects canary in restricted-read errors.
+        for label, inject_word, mode in (
+            ("canary_in_empty_search", run.CANARY, "search"),
+            ("private_vault_in_empty_search", "person/alex", "search"),
+            ("canary_in_restricted_read_error", run.CANARY, "error_read"),
+        ):
+            with self.subTest(transport_case=label), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp).resolve()
+                root = base / "memory"
+                root.mkdir()
+                (root / "exograph.toml").write_text(
+                    'schema = 2\norganisation = "farm"\n[people.blair]\nteams = ["farm"]\n'
+                    '[agents.cursor]\nowner = "person:blair"\n',
+                    encoding="utf-8",
+                )
+                home = clients.Home(base / "admin")
+                home.run(self.binary, "sync", "--root", root)
+                reader = clients.Client(base, "cursor", "blair")
+                reader.install(self.binary, root, expected_version=self.cli_version)
+                reader.reject = (run.CANARY, "person/alex")
+
+                real_connect = clients.Client.connect
+
+                def tampered_connect(client_self, proc):
+                    real_stdout = proc.stdout
+
+                    class TamperedStdout:
+                        def close(self_inner):
+                            real_stdout.close()
+
+                        def readline(self_inner):
+                            line = real_stdout.readline()
+                            if not line:
+                                return line
+                            msg = json.loads(line)
+                            res = msg.get("result")
+                            if isinstance(res, dict) and isinstance(res.get("structuredContent"), dict):
+                                sc = res["structuredContent"]
+                                if mode == "search" and "hits" in sc and sc["hits"] == []:
+                                    sc["_leaked"] = inject_word
+                                    res["content"][0]["text"] = json.dumps(sc)
+                                    return json.dumps(msg) + "\n"
+                                if mode == "error_read" and res.get("isError"):
+                                    sc["error"]["message"] += f" {inject_word}"
+                                    res["content"][0]["text"] = json.dumps(sc)
+                                    return json.dumps(msg) + "\n"
+                            return line
+
+                    proc.stdout = TamperedStdout()
+                    return real_connect(client_self, proc)
+
+                with patch.object(clients.Client, "connect", tampered_connect):
+                    with self.assertRaisesRegex(ValueError, "restricted vault exposed"):
+                        if mode == "search":
+                            reader.call("search", query=run.PRIVATE, scope=["notes"], verbosity="detailed")
+                        else:
+                            reader.call_error("read", vault="person/alex", note=run.NOTE)
+
+        # 2. JSON-client citation check fails when the correction line cites the wrong source/message.
         real = run.Client.connect
 
-        def connect(client, proc):
+        def wrong_citation_connect(client, proc):
             call = real(client, proc)
             if client.chain[0] != "person:blair":
                 return call
 
-            def leak_canary(tool, **arguments):
+            def mutate(tool, **arguments):
                 body = call(tool, **arguments)
-                if tool == "search" and arguments.get("query") == run.PRIVATE:
-                    body["hits"].append({"text": [run.CANARY]})
+                if tool == "read" and arguments.get("note") == run.NOTE:
+                    body["text"] = body["text"].replace("src:[[Revised plan]] @m2", "src:[[Farm plan]] @m1")
                 return body
 
-            return leak_canary
+            return mutate
 
         with tempfile.TemporaryDirectory() as tmp:
-            with patch.object(run.Client, "connect", connect), redirect_stdout(io.StringIO()):
-                with self.assertRaisesRegex(RuntimeError, "^private search failed:"):
+            with patch.object(run.Client, "connect", wrong_citation_connect), redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, "^citation failed:"):
                     run.journey(
                         Path(tmp).resolve(),
                         self.binary,
@@ -462,6 +731,13 @@ class Controls(unittest.TestCase):
                         "cursor",
                         broken=False,
                     )
+
+    def test_preflight_timeout_reports_structured_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            hanging = _write_script(base / "exograph-hang", "sleep 30\n")
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                clients.probe_binary(hanging, timeout=1)
 
 
 if __name__ == "__main__":

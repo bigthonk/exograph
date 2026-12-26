@@ -2,14 +2,18 @@
 """Can another installed client recover a corrected decision by its old wording?"""
 import argparse
 from contextlib import ExitStack, contextmanager
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import shlex
 import shutil
+import subprocess
 import sys
+import tarfile
 import tempfile
+import urllib.error
 
 from clients import (
     ALL_CLIENTS,
@@ -48,6 +52,7 @@ CANARY = "VioletPine742"
 SOURCE = "sources/revision.md"
 PASSAGE = f"m2 mira: {NEW} because the cold store opens then."
 CAPTURE = REPO / "examples/dev-memory"
+SRC_REF_RE = re.compile(r"src:\[\[([^\]]+)\]\]\s+@([A-Za-z0-9_-]+)")
 
 EXIT_PASS = 0
 EXIT_FAIL = 1
@@ -63,11 +68,13 @@ EXECUTION_BOUNDARIES = {
         "live MCP 2025-06-18 stdio launch of the exact command read back from each client config",
         "initialize serverInfo and live exograph status server.version / chain verification",
         "live search, read, and (where supported) resolve tool calls over stdio",
+        "atomic os.replace binary swap with live open-session and fresh-session stdio status probes",
     ],
     "simulated_steps": [
         "people (Alex, Mira, Blair) and conversation prompts",
         "human preview approval (examples/dev-memory check.py -> save.py)",
         "tool selection, call ordering, and human CLI correction calls (exograph call)",
+        "pre-swap version label in default single-binary swap check (simulated version proxy unless --pre-swap-binary is supplied)",
     ],
     "interactive_model_decision": {
         "exercised": False,
@@ -376,21 +383,38 @@ def cite(reader, receipt, link, quote):
 
 
 def cite_direct(reader, link, quote):
-    """Citation check for JSON-config clients where exograph-resolve is not installed."""
+    """Verify the correction's src:[[title]] @msg reference via direct MCP read (no resolver)."""
     note_doc = reader.call("read", vault=link["vault"], note=link["note"])
+    lines = note_doc["text"].splitlines()
+    line_no = link["lines"][0]
     require(
         not note_doc["truncated"]
+        and note_doc["loc"]["vault"] == link["vault"]
+        and note_doc["loc"]["note"] == link["note"]
         and note_doc["loc"]["checksum"] == link["checksum"]
-        and quote in note_doc["text"].splitlines(),
-        "correction note does not match search pointer",
+        and 1 <= line_no <= len(lines)
+        and lines[line_no - 1] == quote,
+        "correction line at search pointer does not match note read",
     )
-    source_doc = reader.call("read", vault=TEAM, note=SOURCE)
+    refs = SRC_REF_RE.findall(lines[line_no - 1])
+    require(len(refs) == 1, f"correction line lacks a single src:[[...]] @id citation: {lines[line_no - 1]}")
+    cited_title, cited_at = refs[0]
     require(
-        not source_doc["truncated"] and PASSAGE in source_doc["text"].splitlines(),
-        "cited passage does not match source note",
+        cited_title == "Revised plan" and cited_at == "m2",
+        f"unexpected citation target {cited_title!r} @{cited_at}",
     )
-    print(f"  {key(link['line_id'])} {quote}")
-    print(f"  {TEAM}/{SOURCE} @m2 - {PASSAGE}")
+    source_doc = reader.call("read", vault=link["vault"], note=cited_title)
+    loc = source_doc["loc"]
+    matched = [ln for ln in source_doc["text"].splitlines() if ln.startswith(cited_at + " ")]
+    require(
+        not source_doc["truncated"]
+        and loc["vault"] == TEAM
+        and loc["note"] == SOURCE
+        and matched == [PASSAGE],
+        "cited source location or message does not match",
+    )
+    print(f"  {key(link['line_id'])} {lines[line_no - 1]}")
+    print(f"  {loc['vault']}/{loc['note']} @{cited_at} (direct read; resolver unverified) - {PASSAGE}")
 
 
 def journey(base, binary, sender, receiver, broken=False, stale=False,
@@ -536,6 +560,7 @@ def journey(base, binary, sender, receiver, broken=False, stale=False,
         "receiver": receiver,
         "status": "pass",
         "resolver_exercised": reader.has_resolver,
+        "citation_mode": "resolver_and_read" if reader.has_resolver else "direct_read_only",
         "clients": {
             client.name: {
                 "config": str(client.config),
@@ -548,23 +573,40 @@ def journey(base, binary, sender, receiver, broken=False, stale=False,
     }
 
 
-def check_binary_swap(base, binary, expected_version=None, path_env=None):
-    """Demonstrate a live MCP stdio session outliving an atomic binary swap."""
+def check_binary_swap(base, binary, expected_version=None, pre_swap_binary=None, path_env=None):
+    """Verify a live MCP stdio session outlives an atomic binary swap.
+
+    When `pre_swap_binary` is provided, two genuine executables are used. Otherwise,
+    a simulated version proxy provides a distinct pre-swap version label while the
+    atomic replacement and open-session stdio exchange remain real.
+    """
     print("binary-swap -> claude-desktop")
     binary = Path(binary)
     if expected_version is None:
         expected_version = probe_binary(binary, path_env=path_env)["cli_version"]
-    pre_version = "0.1.0-pre-swap"
-    require(pre_version != expected_version, "pre-swap version collides with target binary")
     swap_dir = Path(base) / "Application Support" / "Exograph Swap"
     staged = swap_dir / "bin" / "exograph"
     staged.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(binary, staged)
-    os.chmod(staged, 0o755)
     home = Home(swap_dir / "admin", path_env=path_env)
     root = swap_dir / "memory"
     client = Client(swap_dir, "claude-desktop", "blair", path_env=path_env)
     with stage("binary swap setup"):
+        if pre_swap_binary is not None:
+            pre_path = Path(pre_swap_binary)
+            pre_version = probe_binary(pre_path, path_env=path_env)["cli_version"]
+            require(
+                pre_version != expected_version,
+                f"pre-swap binary version {pre_version} must differ from target {expected_version}",
+            )
+            shutil.copy2(pre_path, staged)
+            os.chmod(staged, 0o755)
+            version_source = "genuine_binary"
+        else:
+            pre_version = "0.1.0-pre-swap"
+            require(pre_version != expected_version, "pre-swap version collides with target binary")
+            shutil.copy2(binary, staged)
+            os.chmod(staged, 0o755)
+            version_source = "simulated_version_proxy"
         root.mkdir(parents=True)
         (root / "exograph.toml").write_text(
             """schema = 2
@@ -578,13 +620,15 @@ owner = "person:blair"
         )
         home.run(staged, "sync", "--root", root)
         client.install(staged, root, expected_version=expected_version)
-        # Stage a pre-swap executable at the registered path before launching the session.
-        write_version_proxy(staged, binary, pre_version)
+        if version_source == "simulated_version_proxy":
+            write_version_proxy(staged, binary, pre_version)
         require(
             parse_exograph_version(home.run(staged, "--version")) == pre_version,
             "pre-swap CLI version mismatch",
         )
     with stage("session outlives binary swap"):
+        # Identity/chain is still enforced by Client._connect_with_meta; only version match
+        # is deferred for this pre-swap probe.
         with client.session("exograph", verify_version=False) as open_call:
             before_status = open_call("status", _record=False)["server"]["version"]
             require(
@@ -606,7 +650,7 @@ owner = "person:blair"
                 cli_after == expected_version,
                 f"CLI after swap reported {cli_after}, expected {expected_version}",
             )
-            # The already-open stdio session still serves the pre-swap binary.
+            # The already-open stdio session still serves the pre-swap process.
             open_after = open_call("status", _record=False)["server"]["version"]
             require(
                 open_after == pre_version and open_after != cli_after,
@@ -622,11 +666,12 @@ owner = "person:blair"
                 f"fresh session after swap reported {fresh_status}, expected {expected_version}",
             )
     print(
-        f"  swap verified: pre={pre_version}, open_after_swap={open_after}, "
-        f"cli_after_swap={cli_after}, fresh_session={fresh_status}"
+        f"  swap verified ({version_source}): pre={pre_version}, "
+        f"open_after_swap={open_after}, cli_after_swap={cli_after}, fresh_session={fresh_status}"
     )
     return {
         "status": "pass",
+        "version_source": version_source,
         "config": str(client.config),
         "launch_command": client.command("exograph"),
         "pre_swap_version": pre_version,
@@ -644,6 +689,16 @@ def select_directions(profile, clients_arg, availability):
         if raw == ["all"]:
             chosen = list(ALL_CLIENTS)
         elif raw == ["available"]:
+            broken = [
+                f"{c} ({availability[c].get('error', 'probe error')})"
+                for c in CLI_CLIENTS
+                if availability[c]["status"] == "error"
+            ]
+            if broken:
+                raise ValueError(
+                    "broken client installation(s) cannot be omitted by --clients available: "
+                    + "; ".join(broken)
+                )
             chosen = [c for c in ALL_CLIENTS if availability[c]["available"]]
         else:
             for name in raw:
@@ -696,22 +751,41 @@ def print_environment_report(host_info, staging, probe):
     exo = probe["exograph"]
     print(f"  binary    {exo['path']} [{exo['format']}]")
     if staging:
-        print(f"  release   {staging['version']} ({staging['target']}, {staging['source']}, sha256={staging['sha256'][:16]}...)")
+        print(
+            f"  release   {staging['version']} ({staging['target']}, {staging['source']}, "
+            f"sha256={staging['sha256'][:16]}...)"
+        )
     print(f"  cli       {exo['cli_output']} (bare PATH exograph: {exo['on_path_status']})")
-    print(f"  tools     Python {probe['python']['version']}, {probe['git']['version'] or 'git absent'}")
+    git_info = probe["git"]
+    if git_info["status"] == "available":
+        git_desc = git_info["version"]
+    elif git_info["status"] == "absent":
+        git_desc = "git absent"
+    else:
+        git_desc = f"git error ({git_info.get('error', 'failed')})"
+    print(f"  tools     Python {probe['python']['version']}, {git_desc}")
     print("Client availability (isolated homes only; real user registrations untouched):")
     for name in ALL_CLIENTS:
         info = probe["clients"][name]
-        resolver = "exograph + exograph-resolve" if info["resolver_supported"] else "exograph only (resolver installer unsupported)"
+        resolver = (
+            "exograph + exograph-resolve"
+            if info["resolver_supported"]
+            else "exograph only (resolver installer unsupported)"
+        )
         if info["kind"] == "cli":
-            detail = info["version"] if info["available"] else f"{info['cli']} CLI absent on PATH"
+            if info["status"] == "available":
+                detail = info["version"]
+            elif info["status"] == "absent":
+                detail = f"{info['cli']} CLI absent on PATH"
+            else:
+                detail = f"{info['cli']} CLI error: {info.get('error', 'probe failed')}"
             print(f"  {name:<15} {info['status']:<12} {detail} [{resolver}]")
         else:
             print(f"  {name:<15} {info['status']:<12} {info['config_relpath']} [{resolver}]")
     print("Execution boundaries:")
     print("  scripted registration  real exograph init / resolve installer in isolated temp homes")
     print("  real stdio exchange    live MCP 2025-06-18 processes launched from read-back configs")
-    print("  simulated steps        people, approvals, tool choice/dispatch, human CLI calls")
+    print("  simulated steps        people, approvals, tool choice/dispatch, human CLI calls, default pre-swap version proxy")
     print("  interactive model      NOT EXERCISED (no LLM, no paid model calls, UI prompts unverified)")
     print("Unverified conditions:")
     for item in unverified_conditions(host_info):
@@ -760,6 +834,11 @@ def build_parser():
         help="verify a live MCP stdio session outliving an atomic binary swap",
     )
     parser.add_argument(
+        "--pre-swap-binary",
+        type=Path,
+        help="optional genuine pre-swap executable for --check-swap (must report a different version)",
+    )
+    parser.add_argument(
         "--break-client",
         choices=ALL_CLIENTS,
         help="negative control: break this receiver's registered executable path",
@@ -786,13 +865,11 @@ def main(argv=None):
     if args.break_client and args.stale_client:
         parser.error("use only one of --break-client or --stale-client at a time")
 
-    detected_target, rosetta = host_target()
-    host_info = {"target": detected_target, "rosetta": rosetta, "platform": sys.platform}
     report = {
-        "host": host_info,
+        "host": {"target": None, "rosetta": False, "platform": sys.platform},
         "profile": args.profile,
         "boundaries": EXECUTION_BOUNDARIES,
-        "unverified": unverified_conditions(host_info),
+        "unverified": [],
         "staging": None,
         "environment": None,
         "directions": [],
@@ -810,9 +887,14 @@ def main(argv=None):
         return code
 
     temp_prefix = "Application Support Exograph " if args.profile == "macos" else "exograph-handoff-"
-    with tempfile.TemporaryDirectory(prefix=temp_prefix) as stage_tmp:
+    with tempfile.TemporaryDirectory(prefix=temp_prefix, ignore_cleanup_errors=True) as stage_tmp:
         stage_base = Path(stage_tmp).resolve()
         try:
+            detected_target, rosetta = host_target()
+            host_info = {"target": detected_target, "rosetta": rosetta, "platform": sys.platform}
+            report["host"] = host_info
+            report["unverified"] = unverified_conditions(host_info)
+
             if args.binary is not None:
                 binary = Path(os.path.abspath(args.binary))
                 staging = None
@@ -837,20 +919,50 @@ def main(argv=None):
                 if staging
                 else None
             )
-            probe = probe_environment(binary, target=detected_target)
+            probe = probe_environment(
+                binary,
+                target=detected_target,
+                require_native=(staging is not None),
+            )
+            if staging is not None:
+                expected_ver = staging["version"].lstrip("v")
+                actual_ver = probe["exograph"]["cli_version"]
+                require(
+                    actual_ver == expected_ver,
+                    f"release version mismatch: staged {staging['version']} reported exograph {actual_ver}",
+                )
             report["environment"] = probe
             print_environment_report(host_info, staging, probe)
-        except (ArchitectureError, ChecksumError, FileNotFoundError, PermissionError, ValueError, OSError) as error:
+        except (
+            ArchitectureError,
+            ChecksumError,
+            FileNotFoundError,
+            PermissionError,
+            ValueError,
+            OSError,
+            RuntimeError,
+            tarfile.TarError,
+            subprocess.TimeoutExpired,
+            urllib.error.URLError,
+            http.client.HTTPException,
+        ) as error:
             report["status"] = "fail"
             report["error"] = str(error)
             print(f"FAIL preflight: {error}", file=sys.stderr)
             return finalize(EXIT_FAIL)
 
-        if not probe["git"]["available"]:
+        git_status = probe["git"]["status"]
+        if git_status == "absent":
             report["status"] = "incomplete"
             report["error"] = "git CLI absent on PATH"
             print("INCOMPLETE: git CLI absent on PATH (missing prerequisite, not a negative result)")
             return finalize(EXIT_INCOMPLETE)
+        if git_status != "available":
+            detail = probe["git"].get("error", "git probe failed")
+            report["status"] = "fail"
+            report["error"] = f"broken git installation: {detail}"
+            print(f"FAIL preflight: broken git installation: {detail}", file=sys.stderr)
+            return finalize(EXIT_FAIL)
 
         try:
             pairs = select_directions(args.profile, args.clients, probe["clients"])
@@ -864,13 +976,40 @@ def main(argv=None):
         if control_target:
             pairs = [pair for pair in pairs if pair[1] == control_target]
             if not pairs:
-                partner = next(c for c in ALL_CLIENTS if c != control_target and probe["clients"][c]["available"])
+                partner = next(
+                    c for c in ALL_CLIENTS if c != control_target and probe["clients"][c]["available"]
+                )
                 pairs = [(partner, control_target)]
 
         skipped = []
         cli_version = probe["exograph"]["cli_version"]
         for sender, receiver in pairs:
-            missing = [c for c in (sender, receiver) if not probe["clients"][c]["available"]]
+            errored = [
+                f"{c} ({probe['clients'][c].get('error', 'probe error')})"
+                for c in (sender, receiver)
+                if probe["clients"][c]["status"] == "error"
+            ]
+            if errored:
+                detail = "; ".join(errored)
+                report["status"] = "fail"
+                report["error"] = f"{sender} -> {receiver}: broken client installation: {detail}"
+                report["directions"].append(
+                    {
+                        "direction": f"{sender} -> {receiver}",
+                        "sender": sender,
+                        "receiver": receiver,
+                        "status": "fail",
+                        "error": f"broken client installation: {detail}",
+                    }
+                )
+                print(
+                    f"FAIL {sender} -> {receiver}: broken client installation: {detail}",
+                    file=sys.stderr,
+                )
+                return finalize(EXIT_FAIL)
+            missing = [
+                c for c in (sender, receiver) if probe["clients"][c]["status"] == "absent"
+            ]
             if missing:
                 reason = f"absent client(s): {', '.join(missing)}"
                 print(f"{sender} -> {receiver}")
@@ -913,11 +1052,19 @@ def main(argv=None):
                     return finalize(EXIT_FAIL)
             report["directions"].append(result)
 
-        if (args.check_swap or args.profile == "macos") and not control_target:
+        if (args.check_swap or args.profile == "macos" or args.pre_swap_binary) and not control_target:
             with tempfile.TemporaryDirectory(prefix=temp_prefix, ignore_cleanup_errors=True) as swap_tmp:
                 try:
+                    pre_bin = (
+                        Path(os.path.abspath(args.pre_swap_binary))
+                        if args.pre_swap_binary
+                        else None
+                    )
                     report["binary_swap"] = check_binary_swap(
-                        Path(swap_tmp).resolve(), binary, expected_version=cli_version
+                        Path(swap_tmp).resolve(),
+                        binary,
+                        expected_version=cli_version,
+                        pre_swap_binary=pre_bin,
                     )
                 except (RuntimeError, ValueError, OSError) as error:
                     report["status"] = "fail"

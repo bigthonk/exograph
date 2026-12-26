@@ -25,6 +25,11 @@ TARGETS = {
 VERSION_RE = re.compile(r"^v?[0-9]+\.[0-9]+\.[0-9]+(?:[.-][0-9A-Za-z.-]+)?$")
 HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
+MAX_MANIFEST_BYTES = 1 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
+MAX_BINARY_BYTES = 64 * 1024 * 1024
+_CHUNK_BYTES = 64 * 1024
+
 ELF_MACHINES = {
     3: "i386",
     40: "arm",
@@ -71,7 +76,8 @@ def _rosetta_translated():
         done = subprocess.run(
             ["sysctl", "-n", "sysctl.proc_translated"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
@@ -149,7 +155,7 @@ def inspect_binary(path):
     return BinaryInfo(format="unknown", os=None, arches=())
 
 
-def check_binary_for_host(path, target=None):
+def check_binary_for_host(path, target=None, require_native=False, allow_rosetta_x86_64=False):
     """Verify that `path` is executable and matches the host OS and architecture."""
     path = Path(path)
     info = inspect_binary(path)
@@ -159,7 +165,17 @@ def check_binary_for_host(path, target=None):
     if expected_target not in TARGETS:
         raise ValueError(f"unsupported target: {expected_target}")
     expected_os, expected_arch = TARGETS[expected_target]
-    if info.os is not None and (info.os != expected_os or expected_arch not in info.arches):
+    if info.os is None:
+        if require_native:
+            raise ArchitectureError(
+                f"wrong architecture: {path} is {info.describe()}, expected native "
+                f"{expected_os} {expected_arch} executable ({expected_target})"
+            )
+        return info
+    accepted_arches = {expected_arch}
+    if allow_rosetta_x86_64 and expected_target == "aarch64-apple-darwin":
+        accepted_arches.add("x86_64")
+    if info.os != expected_os or not (accepted_arches & set(info.arches)):
         raise ArchitectureError(
             f"wrong architecture: {path} is {info.describe()}, cannot run on "
             f"{expected_os} {expected_arch} (expected {expected_target})"
@@ -189,6 +205,17 @@ def parse_checksums(text, filename):
     return next(iter(found))
 
 
+def _read_bounded(stream, max_bytes, label):
+    buf = bytearray()
+    while True:
+        chunk = stream.read(_CHUNK_BYTES)
+        if not chunk:
+            return bytes(buf)
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise ValueError(f"{label} exceeds size limit of {max_bytes} bytes")
+
+
 class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         parsed = urllib.parse.urlparse(newurl)
@@ -197,18 +224,27 @@ class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _download_https(url):
+def _download_https(url, max_bytes, label):
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or not parsed.netloc:
         raise ValueError(f"refusing non-HTTPS release URL: {url}")
     opener = urllib.request.build_opener(_HttpsOnlyRedirect)
     with opener.open(url, timeout=120) as response:
-        return response.read()
+        return _read_bounded(response, max_bytes, label)
+
+
+def _read_local_bounded(path, max_bytes, label):
+    size = path.stat().st_size
+    if size > max_bytes:
+        raise ValueError(f"{label} exceeds size limit of {max_bytes} bytes")
+    with path.open("rb") as handle:
+        return _read_bounded(handle, max_bytes, label)
 
 
 def stage_release(dest, version=DEFAULT_RELEASE, target=None, release_dir=None,
-                  download_url=RELEASE_BASE_URL):
-    """Verify SHA256SUMS and extract only the `exograph` executable into `dest`."""
+                  download_url=RELEASE_BASE_URL, max_manifest_bytes=MAX_MANIFEST_BYTES,
+                  max_archive_bytes=MAX_ARCHIVE_BYTES, max_binary_bytes=MAX_BINARY_BYTES):
+    """Verify SHA256SUMS and extract only the native `exograph` executable into `dest`."""
     version = normalize_version(version)
     target = target if target is not None else host_target()[0]
     if target not in TARGETS:
@@ -223,13 +259,17 @@ def stage_release(dest, version=DEFAULT_RELEASE, target=None, release_dir=None,
             raise FileNotFoundError(f"SHA256SUMS not found in {base_dir}")
         if not archive_path.is_file():
             raise FileNotFoundError(f"{archive_name} not found in {base_dir}")
-        sums_text = sums_path.read_text(encoding="utf-8")
-        archive_bytes = archive_path.read_bytes()
+        sums_text = _read_local_bounded(sums_path, max_manifest_bytes, "SHA256SUMS").decode("utf-8")
+        archive_bytes = _read_local_bounded(archive_path, max_archive_bytes, archive_name)
         source = "release-dir"
     else:
         base_url = download_url.rstrip("/") + f"/download/{version}"
-        sums_text = _download_https(f"{base_url}/SHA256SUMS").decode("utf-8")
-        archive_bytes = _download_https(f"{base_url}/{archive_name}")
+        sums_text = _download_https(
+            f"{base_url}/SHA256SUMS", max_manifest_bytes, "SHA256SUMS"
+        ).decode("utf-8")
+        archive_bytes = _download_https(
+            f"{base_url}/{archive_name}", max_archive_bytes, archive_name
+        )
         source = "github-release"
 
     expected = parse_checksums(sums_text, archive_name)
@@ -240,6 +280,10 @@ def stage_release(dest, version=DEFAULT_RELEASE, target=None, release_dir=None,
         )
 
     member_name = f"{stem}/exograph"
+    out_dir = Path(dest) / stem
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "exograph"
+
     with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
         try:
             member = archive.getmember(member_name)
@@ -247,23 +291,36 @@ def stage_release(dest, version=DEFAULT_RELEASE, target=None, release_dir=None,
             raise ValueError(f"archive {archive_name} does not contain {member_name}") from exc
         if not member.isfile():
             raise ValueError(f"{member_name} in {archive_name} is not a regular file")
+        if member.size > max_binary_bytes:
+            raise ValueError(
+                f"{member_name} exceeds size limit of {max_binary_bytes} bytes "
+                f"(declared {member.size})"
+            )
         extracted = archive.extractfile(member)
         if extracted is None:
             raise ValueError(f"could not read {member_name} from {archive_name}")
-        binary_bytes = extracted.read()
+        with tempfile.NamedTemporaryFile(dir=out_dir, delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            try:
+                written = 0
+                while True:
+                    chunk = extracted.read(_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > max_binary_bytes:
+                        raise ValueError(
+                            f"{member_name} exceeds size limit of {max_binary_bytes} bytes"
+                        )
+                    tmp.write(chunk)
+                tmp.close()
+                os.chmod(tmp_path, 0o755)
+                os.replace(tmp_path, out_path)
+            finally:
+                tmp_path.unlink(missing_ok=True)
 
-    out_dir = Path(dest) / stem
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / "exograph"
-    with tempfile.NamedTemporaryFile(dir=out_dir, delete=False) as tmp:
-        tmp_path = Path(tmp.name)
-        try:
-            tmp.write(binary_bytes)
-            tmp.close()
-            os.chmod(tmp_path, 0o755)
-            os.replace(tmp_path, out_path)
-        finally:
-            tmp_path.unlink(missing_ok=True)
+    # Bind the extracted executable to the declared release target (native format required).
+    check_binary_for_host(out_path, target=target, require_native=True)
 
     return {
         "binary": out_path,

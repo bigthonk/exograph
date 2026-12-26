@@ -9,10 +9,11 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import tomllib
 
-from release import ArchitectureError, check_binary_for_host
+from release import ArchitectureError, check_binary_for_host, host_target
 
 REPO = Path(__file__).resolve().parents[2]
 RESOLVER = "exograph-resolve"
@@ -57,8 +58,55 @@ def client_config_path(home, name, platform=None):
     return Path(home) / client_config_relpath(name, platform=platform)
 
 
-def _probe_cli(command, path_env):
-    found = shutil.which(command, path=path_env)
+class Home:
+    def __init__(self, directory, path_env=None):
+        self.path = Path(directory)
+        (self.path / ".codex").mkdir(parents=True, exist_ok=True)
+        (self.path / ".config").mkdir(parents=True, exist_ok=True)
+        (self.path / ".tmp").mkdir(parents=True, exist_ok=True)
+        effective_path = os.environ["PATH"] if path_env is None else path_env
+        self.env = dict(
+            HOME=str(self.path),
+            CODEX_HOME=str(self.path / ".codex"),
+            CLAUDE_CONFIG_DIR=str(self.path),
+            XDG_CONFIG_HOME=str(self.path / ".config"),
+            TMPDIR=str(self.path / ".tmp"),
+            PATH=effective_path,
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_ALLOW_PROTOCOL="file",
+            GIT_COMMITTER_NAME="Test",
+            GIT_COMMITTER_EMAIL="test@example.test",
+        )
+
+    def run(self, *args, data="", timeout=60):
+        argv = [str(arg) for arg in args]
+        try:
+            done = subprocess.run(
+                argv,
+                input=data,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=timeout,
+                cwd=self.path,
+                env=self.env,
+            )
+        except OSError as exc:
+            if exc.errno == errno.ENOEXEC:
+                raise ArchitectureError(
+                    f"wrong architecture: {argv[0]} cannot execute ({exc})"
+                ) from exc
+            raise
+        require(
+            done.returncode == 0,
+            f"{Path(argv[0]).name} exited {done.returncode}: {(done.stderr or done.stdout).strip()}",
+        )
+        return done.stdout
+
+
+def _probe_cli(command, probe_home, timeout=15):
+    found = shutil.which(command, path=probe_home.env["PATH"])
     if not found:
         return {"available": False, "status": "absent", "path": None, "version": None}
     try:
@@ -66,9 +114,18 @@ def _probe_cli(command, path_env):
             [found, "--version"],
             capture_output=True,
             encoding="utf-8",
-            timeout=15,
-            env={"PATH": path_env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+            timeout=timeout,
+            cwd=probe_home.path,
+            env=probe_home.env,
         )
+    except subprocess.TimeoutExpired:
+        return {
+            "available": False,
+            "status": "error",
+            "path": found,
+            "version": None,
+            "error": f"{command} --version timed out after {timeout}s",
+        }
     except OSError as exc:
         if exc.errno == errno.ENOEXEC:
             raise ArchitectureError(f"wrong architecture: {found} cannot execute ({exc})") from exc
@@ -85,7 +142,7 @@ def _probe_cli(command, path_env):
             "status": "error",
             "path": found,
             "version": None,
-            "error": (done.stderr or done.stdout).strip(),
+            "error": (done.stderr or done.stdout).strip() or f"exited {done.returncode}",
         }
     return {
         "available": True,
@@ -95,29 +152,42 @@ def _probe_cli(command, path_env):
     }
 
 
-def probe_binary(binary, target=None, path_env=None):
-    """Validate binary architecture, run --version, and compare against PATH."""
+def probe_binary(binary, target=None, path_env=None, require_native=False, probe_home=None, timeout=15):
+    """Validate binary architecture, run --version in an isolated home, and compare against PATH."""
     binary = Path(binary)
-    info = check_binary_for_host(binary, target=target)
+    info = check_binary_for_host(binary, target=target, require_native=require_native)
     effective_path = os.environ.get("PATH", "") if path_env is None else path_env
-    try:
-        done = subprocess.run(
-            [str(binary), "--version"],
-            capture_output=True,
-            encoding="utf-8",
-            timeout=15,
-            env={"PATH": effective_path},
+
+    def _exec(home):
+        try:
+            done = subprocess.run(
+                [str(binary), "--version"],
+                capture_output=True,
+                encoding="utf-8",
+                timeout=timeout,
+                cwd=home.path,
+                env=home.env,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"exograph --version timed out after {timeout}s") from exc
+        except OSError as exc:
+            if exc.errno == errno.ENOEXEC:
+                raise ArchitectureError(
+                    f"wrong architecture: {binary} failed to execute ({exc})"
+                ) from exc
+            raise
+        require(
+            done.returncode == 0,
+            f"exograph --version exited {done.returncode}: {(done.stderr or done.stdout).strip()}",
         )
-    except OSError as exc:
-        if exc.errno == errno.ENOEXEC:
-            raise ArchitectureError(
-                f"wrong architecture: {binary} failed to execute ({exc})"
-            ) from exc
-        raise
-    require(
-        done.returncode == 0,
-        f"exograph --version exited {done.returncode}: {(done.stderr or done.stdout).strip()}",
-    )
+        return done
+
+    if probe_home is not None:
+        done = _exec(probe_home)
+    else:
+        with tempfile.TemporaryDirectory(prefix="exograph-probe-") as tmp:
+            done = _exec(Home(Path(tmp).resolve(), path_env=effective_path))
+
     cli_version = parse_exograph_version(done.stdout)
     on_path = shutil.which("exograph", path=effective_path)
     if on_path is None:
@@ -139,13 +209,23 @@ def probe_binary(binary, target=None, path_env=None):
     }
 
 
-def probe_environment(binary, target=None, path_env=None, platform=None):
-    """Inspect binary, toolchain and client CLI availability without touching real homes."""
+def probe_environment(binary, target=None, path_env=None, platform=None, require_native=False,
+                      probe_timeout=15):
+    """Inspect binary, toolchain and client CLI availability inside a disposable Home."""
     effective_path = os.environ.get("PATH", "") if path_env is None else path_env
-    exograph = probe_binary(binary, target=target, path_env=effective_path)
-    git_info = _probe_cli("git", effective_path)
-    claude_info = _probe_cli("claude", effective_path)
-    codex_info = _probe_cli("codex", effective_path)
+    with tempfile.TemporaryDirectory(prefix="exograph-probe-") as tmp:
+        probe_home = Home(Path(tmp).resolve(), path_env=effective_path)
+        exograph = probe_binary(
+            binary,
+            target=target,
+            path_env=effective_path,
+            require_native=require_native,
+            probe_home=probe_home,
+            timeout=probe_timeout,
+        )
+        git_info = _probe_cli("git", probe_home, timeout=probe_timeout)
+        claude_info = _probe_cli("claude", probe_home, timeout=probe_timeout)
+        codex_info = _probe_cli("codex", probe_home, timeout=probe_timeout)
     clients = {
         "claude-code": {
             "kind": "cli",
@@ -188,53 +268,6 @@ def probe_environment(binary, target=None, path_env=None, platform=None):
         "exograph": exograph,
         "clients": clients,
     }
-
-
-class Home:
-    def __init__(self, directory, path_env=None):
-        self.path = Path(directory)
-        (self.path / ".codex").mkdir(parents=True, exist_ok=True)
-        (self.path / ".config").mkdir(parents=True, exist_ok=True)
-        (self.path / ".tmp").mkdir(parents=True, exist_ok=True)
-        effective_path = os.environ["PATH"] if path_env is None else path_env
-        self.env = dict(
-            HOME=str(self.path),
-            CODEX_HOME=str(self.path / ".codex"),
-            CLAUDE_CONFIG_DIR=str(self.path),
-            XDG_CONFIG_HOME=str(self.path / ".config"),
-            TMPDIR=str(self.path / ".tmp"),
-            PATH=effective_path,
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
-            GIT_CONFIG_NOSYSTEM="1",
-            GIT_CONFIG_GLOBAL=os.devnull,
-            GIT_ALLOW_PROTOCOL="file",
-            GIT_COMMITTER_NAME="Test",
-            GIT_COMMITTER_EMAIL="test@example.test",
-        )
-
-    def run(self, *args, data=""):
-        argv = [str(arg) for arg in args]
-        try:
-            done = subprocess.run(
-                argv,
-                input=data,
-                encoding="utf-8",
-                capture_output=True,
-                timeout=60,
-                cwd=self.path,
-                env=self.env,
-            )
-        except OSError as exc:
-            if exc.errno == errno.ENOEXEC:
-                raise ArchitectureError(
-                    f"wrong architecture: {argv[0]} cannot execute ({exc})"
-                ) from exc
-            raise
-        require(
-            done.returncode == 0,
-            f"{Path(argv[0]).name} exited {done.returncode}: {(done.stderr or done.stdout).strip()}",
-        )
-        return done.stdout
 
 
 def _rewrite_toml_server_command(text, server, new_command):
@@ -392,9 +425,21 @@ class Client(Home):
     @contextmanager
     def session(self, server, verify_version=True):
         command = self.command(server)
+        detected_target, rosetta = host_target()
         exe = Path(command[0])
         if exe.exists():
-            check_binary_for_host(exe)
+            if server == RESOLVER:
+                # An Intel Python interpreter under Rosetta can still launch the resolver
+                # wrapper; native architecture enforcement applies to the Exograph backend.
+                check_binary_for_host(
+                    exe, target=detected_target, allow_rosetta_x86_64=rosetta
+                )
+            else:
+                check_binary_for_host(exe, target=detected_target)
+        if server == RESOLVER and "--binary" in command:
+            backend = Path(command[command.index("--binary") + 1])
+            if backend.exists():
+                check_binary_for_host(backend, target=detected_target)
         try:
             proc = subprocess.Popen(
                 command,
@@ -415,7 +460,7 @@ class Client(Home):
             timer = threading.Timer(60, proc.kill)
             timer.start()
             try:
-                call, meta = self._connect_with_meta(proc, server, command, verify_version)
+                call, _meta = self._connect_with_meta(proc, server, command, verify_version)
                 yield call
                 require(proc.poll() is None, f"{server} exited before disconnect")
                 proc.stdin.close()
@@ -466,14 +511,18 @@ class Client(Home):
             "version_matches_cli": version_matches,
         }
         self.sessions.append(record)
-        if verify_version and server == "exograph":
+        # Always verify identity/chain on exograph sessions, even when version checking is
+        # deferred (such as during a pre-swap probe).
+        if server == "exograph":
             require(
                 status_chain == self.chain,
                 f"identity mismatch for {server}: got {status_chain}, expected {self.chain}",
             )
+        if verify_version and server == "exograph":
             if self.expected_version is not None:
                 require(
-                    info is not None and info.get("version") == self.expected_version
+                    info is not None
+                    and info.get("version") == self.expected_version
                     and status_version == self.expected_version,
                     f"stale launcher: {server} reported MCP version "
                     f"{info.get('version') if info else None} (status {status_version}), "

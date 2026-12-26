@@ -9,17 +9,20 @@ out of the answer? What happens when Alex disputes Friday?
 
 On Apple Silicon macOS (`aarch64-apple-darwin`), run directly against the
 published `v0.2.0` binary with Python 3.11+ and Git. No Rattle toolchain,
-Cargo, sign-in, API keys, model or pip packages are needed. Every client
-setup runs in a disposable temporary directory with isolated `HOME`,
-`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME` and `TMPDIR`. Real user
-registrations (`~/.claude.json`, `~/.codex/config.toml`,
+Cargo, sign-in, API keys, model or pip packages are needed. Every preflight
+probe and client setup runs inside disposable temporary directories with
+isolated `HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`,
+`TMPDIR` and working directory. Real user registrations (`~/.claude.json`,
+`~/.codex/config.toml`,
 `~/Library/Application Support/Claude/claude_desktop_config.json`,
 `~/.cursor/mcp.json`) and `~/exograph` are never modified.
 
 Stage and verify the published arm64 archive automatically (checks
-`SHA256SUMS`, verifies the Mach-O arm64 header, detects Rosetta shells and
-selects native `aarch64-apple-darwin`, exercises paths with spaces, tests
-multiple client launch paths and verifies a session outliving a binary swap):
+`SHA256SUMS` over HTTPS-only redirects, enforces archive/binary size limits,
+verifies the native Mach-O arm64 header and release version, detects Rosetta
+shells and selects native `aarch64-apple-darwin`, exercises paths with spaces,
+tests multiple client launch paths and verifies a session outliving a binary
+swap):
 
 ```sh
 python3 eval/installed_handoff/run.py --release v0.2.0 --profile macos
@@ -37,9 +40,10 @@ python3 eval/installed_handoff/run.py --release-dir target/release-check --profi
 
 If only a subset of client CLIs is installed on the machine, `--profile macos`
 still runs every available client direction plus the binary-swap check and
-exits `2` (`INCOMPLETE`) to distinguish missing prerequisites from a failure.
+exits `2` (`INCOMPLETE`) to distinguish absent prerequisites from a failure.
 To run only the clients available on the host (exiting `0` when all of them
-pass while still reporting absent CLIs in the header):
+pass while still reporting absent CLIs in the header; broken CLIs on `PATH`
+still exit `1`):
 
 ```sh
 python3 eval/installed_handoff/run.py --release v0.2.0 --clients available --check-swap
@@ -72,7 +76,10 @@ python3 eval/installed_handoff/run.py --binary "$EXOGRAPH" --break-client codex
 python3 eval/installed_handoff/run.py --binary "$EXOGRAPH" --stale-client codex
 
 # Stage a wrong-architecture release archive offline (exits 1 at preflight).
+# On Linux x86-64:
 python3 eval/installed_handoff/run.py --release-dir target/release-check --target aarch64-apple-darwin
+# On Apple Silicon macOS (aarch64-apple-darwin):
+python3 eval/installed_handoff/run.py --release-dir target/release-check --target x86_64-unknown-linux-musl
 ```
 
 ## Client launch paths and limitations
@@ -87,9 +94,10 @@ python3 eval/installed_handoff/run.py --release-dir target/release-check --targe
 - The [resolver installer](../../packaging/resolve/README.md) supports
   `claude-code` and `codex` only. For `claude-desktop` and `cursor`, the
   harness exercises real `exograph init --client` registration, live `exograph`
-  stdio `initialize`, `status`, `search`, `read` and access-boundary checks,
-  and explicitly marks `resolution` skipped rather than simulating a resolver
-  installation.
+  stdio `initialize`, `status`, `search`, `read` (verifying the correction's
+  `src:[[title]] @id` line and resolving the cited title via `read`) and
+  access-boundary checks, while explicitly marking `exograph-resolve`
+  resolution skipped/unverified.
 - **Sessions outliving a binary swap and stale launchers:** checking
   `exograph --version` on the CLI does not verify what a running client
   session executes. On POSIX, an atomic replacement (such as `install.sh` or a
@@ -97,9 +105,16 @@ python3 eval/installed_handoff/run.py --release-dir target/release-check --targe
   binary until restarted, and a client config can still point at an older path.
   Every `exograph` stdio session in this harness records its exact registered
   launch command and compares both `initialize` `serverInfo.version` and live
-  `status` `server.version` against the target binary's CLI `--version` and
-  executable identity (`samefile`). `--check-swap` (included in
-  `--profile macos`) verifies this directly across an atomic `os.replace`.
+  `status` `server.version` (plus caller chain) against the target binary's
+  CLI `--version` and executable identity (`samefile`). `--check-swap`
+  (included in `--profile macos`) tests an atomic `os.replace` while an MCP
+  stdio session stays open:
+  - By default (single binary), the atomic replacement and continued stdio
+    exchange are real while the pre-swap version label (`0.1.0-pre-swap`) is a
+    **simulated version proxy** wrapping the target binary (reported as
+    `version_source: "simulated_version_proxy"`).
+  - Pass `--pre-swap-binary /path/to/older-exograph` to test two genuinely
+    different executables (reported as `version_source: "genuine_binary"`).
 
 ## Execution boundaries
 
@@ -109,18 +124,19 @@ The harness reports four distinct layers in both terminal output and
 | Layer | What runs | Real or simulated |
 | --- | --- | --- |
 | Scripted registration | `exograph init --client`, `packaging/resolve/install.py --apply` (for `claude-code`/`codex`), config read-back, `mcp get` | Real CLI and config writes, isolated in temporary homes |
-| Real stdio exchange | Spawning the exact read-back launch commands over MCP stdio (`2025-06-18`), checking `initialize`, `status`, `search`, `read`, `resolve` | Real local MCP server processes; never reads vault files directly |
-| Simulated steps | People (Alex, Mira, Blair), preview approval (`check.py` -> `save.py`), conversation phrasing, tool selection/dispatch, human `exograph call` corrections | Scripted in Python |
+| Real stdio exchange | Spawning the exact read-back launch commands over MCP stdio (`2025-06-18`), checking `initialize`, `status`, `search`, `read`, `resolve`, and atomic binary-swap session survival | Real local MCP server processes; never reads vault files directly |
+| Simulated steps | People (Alex, Mira, Blair), preview approval (`check.py` -> `save.py`), conversation phrasing, tool selection/dispatch, human `exograph call` corrections, and the default single-binary pre-swap version proxy | Scripted in Python |
 | Interactive model decision | Autonomous tool choice, interactive client UI/permission prompts, client app reload behavior, LLM synthesis | **Not exercised** (no LLM, no paid model calls) |
 
 ## Access boundaries and result classification
 
-The harness distinguishes **missing data / missing prerequisites** from a
+The harness distinguishes **missing data / absent prerequisites** from a
 **negative result (failure)**:
 
 - Exit `0` (`PASS`): every requested direction and check ran and passed.
 - Exit `1` (`FAIL`): a real failure (wrong architecture, SHA-256 checksum
-  mismatch, stale launcher, broken receiver, lost decision, privacy breach or
+  mismatch, release version mismatch, broken client or `git` installation on
+  `PATH`, stale launcher, broken receiver, lost decision, privacy breach or
   incomplete search).
 - Exit `2` (`INCOMPLETE`): no check failed, but one or more requested
   directions could not run because a required client CLI (`claude`, `codex` or
@@ -135,7 +151,8 @@ Within a run, Blair's private query (`locker key`) requires:
    and empty evidence arrays (for resolver-capable clients).
 3. Direct `read(vault="person/alex", note=...)` answered with `not_found`.
 4. Zero appearance of the private canary (`VioletPine742`) or `person/alex`
-   in any ordinary MCP reply frame.
+   in any ordinary MCP reply frame (and zero appearance of the canary even in
+   the restricted-read error reply).
 
 ## Release and checkout results
 
@@ -151,18 +168,18 @@ receiver calls (`search`, `read`, `read`, `search`, restricted `read`, `read`).
 
 | Exograph binary | `claude-code <-> codex` | `claude-desktop <-> cursor` | Binary swap |
 | --- | --- | --- | --- |
-| Portable checkout 0.2.0 | Pass | Pass | Pass |
-| Published v0.2.0 Linux x86-64 musl | Pass | Pass | Pass |
+| Portable checkout 0.2.0 | Pass | Pass | Pass (simulated pre-swap version proxy) |
+| Published v0.2.0 Linux x86-64 musl | Pass | Pass | Pass (simulated pre-swap version proxy) |
 | Published v0.2.0 macOS arm64 (`aarch64-apple-darwin`) | Unverified (no macOS arm64 runner here) | Unverified (no macOS arm64 runner here) | Unverified (no macOS arm64 runner here) |
 
 **Unverified conditions on Linux:** live execution on macOS arm64 hardware
 (`aarch64-apple-darwin`) and native macOS `Library/Application Support/Claude`
 registration via `exograph init` are unverified on Linux x86-64. On Linux, the
 published `exograph-v0.2.0-aarch64-apple-darwin.tar.gz` archive is verified for
-download, `SHA256SUMS` match, safe extraction, Mach-O arm64 header inspection
-and wrong-architecture rejection; spaces in application-style directories,
-Unicode paths, Rosetta target detection and macOS config-path resolution are
-verified through the colocated tests.
+download, `SHA256SUMS` match, safe extraction, native Mach-O arm64 header
+inspection and wrong-architecture rejection; spaces in application-style
+directories, Unicode paths, Rosetta target/interpreter detection and macOS
+config-path resolution are verified through the colocated tests.
 
 **Archive alone** stops before setup. The published release archive lacks the
 Python helpers (`packaging/resolve/install.py`, `examples/dev-memory/check.py`,
