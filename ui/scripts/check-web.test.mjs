@@ -33,23 +33,24 @@ async function list(/** @type {string[]} */ ...args) {
 }
 
 it('CI runs the checks, and every journey in exactly one of its parts', async () => {
-  expect(workflow).toContain('run: ui/scripts/check-web.sh ${{ matrix.part }}\n');
-  // Nothing but the list of parts: `include` or `exclude` would change what runs.
-  const matrix = /^ {6}matrix:\n((?: {7,}.*\n|\s*\n)+)/m.exec(workflow)?.[1] ?? '';
-  const [key, ...entries] = matrix
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith('#'));
-  expect(key).toBe('part:');
-  const parts = entries.map((entry) => entry.split(' '));
-  expect(parts.filter(([, name]) => name !== 'journeys')).toEqual([['-', 'checks']]);
+  const lines = workflow.split('\n').filter((line) => !/^\s*(#|$)/.test(line));
+  // Line for line, so that no exclusion, condition or part gets in unseen.
+  const start = lines.indexOf('      matrix:');
+  expect(lines[start + 1]).toBe('        part:');
+  const parts = lines.slice(start + 2, lines.indexOf('    env:')).map((line) => line.trim());
+  const shards = parts.filter((part) => part.startsWith('- journeys '));
+  expect(parts.filter((part) => !shards.includes(part))).toEqual(['- checks']);
+  expect(lines.slice(-2)).toEqual([
+    '      - name: Check (ui/scripts/check-web.sh)',
+    '        run: ui/scripts/check-web.sh ${{ matrix.part }}',
+  ]);
 
   // The whole list first. Side by side with an empty compile cache, Playwright's processes
   // read each other's unfinished entries and give wrong line numbers.
   const all = await list();
   expect(all.journeys.length).toBeGreaterThan(0);
   const split = await Promise.all(
-    parts.filter(([, name]) => name === 'journeys').map(([, , ...args]) => list(...args)),
+    shards.map((part) => list(...part.replace('- journeys ', '').split(' '))),
   );
   expect(split.flatMap((part) => part.journeys).sort()).toEqual(all.journeys.sort());
   for (const { setup } of split) expect(setup).toHaveLength(1);
@@ -65,7 +66,7 @@ function check(/** @type {string[]} */ ...args) {
       mkdirSync(join(root, folder), { recursive: true });
     }
     for (const name of ['node', 'npm', 'npx', 'cargo', 'rustc', 'exograph']) {
-      const answer = name === 'rustc' ? 'echo host' : `IFS='	'; echo "${name}	$*" >>'${log}'`;
+      const answer = name === 'rustc' ? 'echo host' : `IFS='	'; echo "${name}	$*" >>"$CHECK_WEB_LOG"`;
       const folder = name === 'exograph' ? join(root, 'target/portable/host/debug') : bin;
       writeFileSync(join(folder, name), `#!/bin/sh\n${answer}\n`, { mode: 0o755 });
     }
@@ -73,7 +74,7 @@ function check(/** @type {string[]} */ ...args) {
     copyFileSync(join(ui, 'scripts/check-web.sh'), script);
     const run = spawnSync('sh', [script, ...args], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:${process.env['PATH']}` },
+      env: { ...process.env, CHECK_WEB_LOG: log, PATH: `${bin}:${process.env['PATH']}` },
     });
     // The folders of site/ and scripts/ are not there, so their patterns stay as written.
     const lines = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [];
