@@ -1,28 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import type { NoteAppendArgs, ReadResult } from '../api/generated';
+import type { ReadResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { Button } from '../components/Button';
 import { ErrorState, LoadingState } from '../components/states';
-import { inspectLineHref, parseLine, rawLine } from '../provenance';
-
-function testNote(person: string) {
-  const marker = crypto.randomUUID().slice(0, 13);
-  return {
-    vault: `person/${person}`,
-    note: `connection-${marker}.md`,
-    title: `Connection ${marker}`,
-    observations: [
-      {
-        category: 'decision',
-        text: `Use ${marker} for this connection test`,
-        provenance: 'stated',
-        unsourced: 'setup chat',
-      },
-    ],
-  } satisfies NoteAppendArgs;
-}
+import { inspectLineHref, rawLine } from '../provenance';
+import { expectedWriter, savedLine, testNote } from './marker';
 
 function Receipt({
   data,
@@ -35,14 +19,7 @@ function Receipt({
   actor: string;
   agent: string;
 }) {
-  const line = data.lines?.find(
-    (item) =>
-      item.category === 'decision' &&
-      item.provenance === 'stated' &&
-      item.loc.vault === test.vault &&
-      item.loc.note === test.note &&
-      parseLine(rawLine(data, item) ?? '').body === test.observations[0]?.text,
-  );
+  const line = savedLine(data, test);
   if (!line) {
     return (
       <p>
@@ -51,12 +28,7 @@ function Receipt({
     );
   }
   const { author, loc } = line;
-  const matches =
-    author.actor === agent &&
-    author.kind === 'ai' &&
-    author.chain.length === 2 &&
-    author.chain[0] === actor &&
-    author.chain[1] === agent;
+  const matches = expectedWriter(author, actor, agent);
   return (
     <section aria-label="Saved note" className="space-y-2 rounded-md border border-line p-4">
       {!matches ? (
@@ -116,7 +88,7 @@ function Attempt({
   fresh: boolean;
   restart: () => void;
 }) {
-  const [test] = useState(() => testNote(person));
+  const [test] = useState(() => testNote(`person/${person}`));
   const actor = `person:${person}`;
   const prompt = `Use only the exograph MCP tools. Call status first. Stop unless the chain is ${actor} then ${agent} and ${test.vault} is writable. I choose the following test marker. Call note_append once with these exact arguments: ${JSON.stringify(test)}. Read that note back with read and report the agent, vault and line. Do not use the shell or edit files.`;
   const [copy, setCopy] = useState('');
