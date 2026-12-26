@@ -18,36 +18,41 @@ import { expect, it } from 'vitest';
 const ui = join(import.meta.dirname, '..');
 const workflow = readFileSync(join(ui, '../.github/workflows/web.yml'), 'utf8');
 
-/** The journeys Playwright would run with these arguments, without the setup of each mode. */
-async function journeys(/** @type {string[]} */ ...args) {
+/** The journeys Playwright would run with these arguments, and the setup of their modes. */
+async function list(/** @type {string[]} */ ...args) {
+  const cli = 'node_modules/@playwright/test/cli.js';
+  const options = ['--config=e2e/playwright.config.ts', '--list', '--reporter=list'];
   const { stdout } = await promisify(execFile)(
     process.execPath,
-    [
-      'node_modules/@playwright/test/cli.js',
-      'test',
-      '--config=e2e/playwright.config.ts',
-      '--list',
-      '--reporter=list',
-      ...args,
-    ],
+    [cli, 'test', ...options, ...args],
     { cwd: ui },
   );
-  return stdout.split('\n').filter((line) => /^ +\[(?!setup )/.test(line));
+  const lines = stdout.split('\n').filter((line) => /^ +\[/.test(line));
+  const setup = lines.filter((line) => /^ +\[setup /.test(line));
+  return { setup, journeys: lines.filter((line) => !setup.includes(line)) };
 }
 
 it('CI runs the checks, and every journey in exactly one of its parts', async () => {
-  const list = /^ +part:\n((?: +- .+\n)+)/m.exec(workflow)?.[1] ?? '';
-  const parts = [...list.matchAll(/- (.+)/g)].map(([, part]) => part?.split(' ') ?? []);
   expect(workflow).toContain('run: ui/scripts/check-web.sh ${{ matrix.part }}\n');
-  expect(workflow).not.toMatch(/^ +(include|exclude):/m);
-  expect(parts.filter(([name]) => name !== 'journeys')).toEqual([['checks']]);
+  // Nothing but the list of parts: `include` or `exclude` would change what runs.
+  const matrix = /^ {6}matrix:\n((?: {7,}.*\n|\s*\n)+)/m.exec(workflow)?.[1] ?? '';
+  const [key, ...entries] = matrix
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'));
+  expect(key).toBe('part:');
+  const parts = entries.map((entry) => entry.split(' '));
+  expect(parts.filter(([, name]) => name !== 'journeys')).toEqual([['-', 'checks']]);
 
-  const [all, ...split] = await Promise.all([
-    journeys(),
-    ...parts.filter(([name]) => name === 'journeys').map(([, ...args]) => journeys(...args)),
-  ]);
-  expect(all?.length).toBeGreaterThan(0);
-  expect(split.flat().sort()).toEqual(all?.sort());
+  // The whole list first. Side by side with an empty compile cache, Playwright's processes
+  // read each other's unfinished entries and give wrong line numbers.
+  const all = await list();
+  expect(all.journeys.length).toBeGreaterThan(0);
+  const split = await Promise.all(
+    parts.filter(([, name]) => name === 'journeys').map(([, , ...args]) => list(...args)),
+  );
+  expect(split.flatMap((part) => part.journeys).sort()).toEqual(all.journeys.sort());
+  for (const { setup } of split) expect(setup).toHaveLength(1);
 }, 120_000);
 
 /** check-web.sh with these arguments, and what it runs, in order. Every program is a stand-in. */
@@ -94,12 +99,12 @@ it('check-web.sh runs what its part says, and hands Playwright the arguments', (
 
   expect(check()).toEqual(passed([...tests, cargo, guide, playwright, report]));
   expect(check('checks')).toEqual(passed([...tests, cargo, guide]));
-  expect(check('journeys', '--project=local', '--grep', 'an empty root')).toEqual(
+  expect(check('journeys', '--project=local', '--grep', 'a --reporter option')).toEqual(
     passed([
       'npx vitest run scripts/check-web.test.mjs',
       'npm run build',
       cargo,
-      `${playwright} --project=local --grep 'an empty root'`,
+      `${playwright} --project=local --grep 'a --reporter option'`,
       report,
     ]),
   );
