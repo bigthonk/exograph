@@ -22,7 +22,8 @@ export function TransferStages({
   const evidence = receiver && followUp?.transferId === transfer.id ? followUp : undefined;
   const report = evidence?.reportedUse?.trim();
   const check = evidence?.independentCheck;
-  const strongest = check
+  const criterion = check?.criterion.trim();
+  const strongest = criterion
     ? 'Independently checked outcome'
     : report
       ? 'Reported use'
@@ -43,7 +44,7 @@ export function TransferStages({
         {identityName(source.author.actor)} → {receiver ?? 'Unknown receiver'} · {source.vault}/
         {source.note} · {source.line_id}
       </p>
-      {source.replaced !== 'none' && <p>{REPLACED[source.replaced]}</p>}
+      {source.replaced !== 'none' && <p>{REPLACED[source.replaced].trim()}</p>}
       <dl className="grid gap-x-3 gap-y-1 sm:grid-cols-[auto_1fr]">
         <dt className="font-medium">Delivery</dt> <dd>{delivery}</dd>
         <dt className="font-medium">Explicit citation</dt>{' '}
@@ -56,8 +57,8 @@ export function TransferStages({
         <dd>{report || 'Unavailable. Activity has no separate record of applying the advice.'}</dd>
         <dt className="font-medium">Independent check</dt>{' '}
         <dd>
-          {check
-            ? `${check.passed ? 'Passed' : 'Failed'} · ${check.criterion}`
+          {check && criterion
+            ? `${check.passed ? 'Passed' : 'Failed'} · ${criterion}`
             : 'Unavailable. Activity has no independent result for this record.'}
         </dd>
       </dl>

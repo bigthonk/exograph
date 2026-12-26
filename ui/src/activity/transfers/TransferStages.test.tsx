@@ -64,6 +64,7 @@ it('explains a citation without a map, delivery record or reported action', asyn
   const button = screen.getByRole('button', { name: /Explain transfer/ });
   button.focus();
   await user.keyboard('{Enter}');
+  expect(button).toHaveAccessibleName(/^Hide explanation/);
   const stages = screen.getByRole('region', { name: 'Transfer stages' });
   expect(stages).toHaveTextContent('Strongest evidence · Explicit citation');
   expect(stages).toHaveTextContent('second-assistant');
@@ -121,6 +122,7 @@ it('keeps the original day and its correction apart, even for a successful read 
   expect(stages).toHaveTextContent(IDS.thursday);
   expect(stages).not.toHaveTextContent(IDS.friday);
   expect(stages).toHaveTextContent('had already been replaced');
+  expect(screen.getByText(/had already been replaced/).textContent).toMatch(/^The line/);
   expect(stages).toHaveTextContent('Strongest evidence · Delivery');
 });
 
@@ -140,7 +142,12 @@ it('distinguishes the Juniper rehearsal report from an independently checked res
   const stages = screen.getByRole('region', { name: 'Transfer stages' });
   expect(stages).toHaveTextContent('Strongest evidence · Explicit citation');
   expect(stages).not.toHaveTextContent(report.reportedUse);
-  view.rerender(<TransferStages transfer={transfer} followUp={report} />);
+  view.rerender(
+    <TransferStages
+      transfer={transfer}
+      followUp={{ ...report, independentCheck: { criterion: '   ', passed: true } }}
+    />,
+  );
   expect(stages).toHaveTextContent('Strongest evidence · Reported use');
   expect(stages).toHaveTextContent(report.reportedUse);
   expect(stages).toHaveTextContent('Independent check Unavailable');

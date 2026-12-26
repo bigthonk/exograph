@@ -99,6 +99,8 @@ export function TransferRow({ transfer, report }: { transfer: Transfer; report: 
   const navigate = useNavigate();
   const receiver = receiverName(transfer);
   const flight = handoff(transfer, report);
+  const show = flight ? 'Show handoff' : 'Explain transfer';
+  const hide = flight ? 'Hide handoff' : 'Hide explanation';
   const read = transfer.support.find((s) => s.kind === 'read');
   return (
     <li
@@ -140,7 +142,7 @@ export function TransferRow({ transfer, report }: { transfer: Transfer; report: 
           setOpen(!open);
         }}
       >
-        {open ? 'Hide handoff' : flight ? 'Show handoff' : 'Explain transfer'}
+        {open ? hide : show}
         <span className="sr-only">
           {' '}
           for {transfer.source.note}, line {transfer.source.line_id}
