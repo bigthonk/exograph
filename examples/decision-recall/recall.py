@@ -4,7 +4,7 @@ import argparse
 from collections import defaultdict
 from contextlib import contextmanager
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import sys
 
@@ -114,12 +114,12 @@ def claim(hit):
         raise Incomplete
     if "line" in hit:
         text = re.sub(r"^-\s+\[[^]]+\]\s*", "", text)
-        text = METADATA.sub(" ", text).strip()
+        text = " ".join(METADATA.sub(" ", text).split())
     return text
 
 
 def project(loc):
-    return loc["vault"], Path(loc["note"]).parent
+    return loc["vault"], PurePosixPath(loc["note"]).parent
 
 
 def location(loc):

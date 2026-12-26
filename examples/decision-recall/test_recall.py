@@ -121,6 +121,13 @@ class Limits(unittest.TestCase):
                     'src:[[Meeting]] @m5 (2026-10-16)')
             self.assertEqual(recall.claim({"text": [text], "line": {}}), 'Alias: "a" = "b"')
             self.assertEqual(recall.claim({"text": [text]}), text)
+        text = "- [decision] Replaced [[Cobalt rules#^c0a6d3d154a3]] with Pumice"
+        self.assertEqual(recall.claim({"text": [text], "line": {}}), "Replaced with Pumice")
+
+    def test_project_names_are_case_sensitive_on_every_host(self):
+        first = recall.project({"vault": "org", "note": "Cobalt/rules.md"})
+        second = recall.project({"vault": "org", "note": "cobalt/rules.md"})
+        self.assertNotEqual(first, second)
 
     def test_query_and_path_bounds(self):
         for query in ("", "é" * 129, "term " * 17):
@@ -178,6 +185,7 @@ class Limits(unittest.TestCase):
 
         for last in [frame(vaults=[]), frame(cut=True), frame(unindexed={"notes": True}),
                      frame(match="partial", words=2),
+                     frame(partial=[{}]),  # Portable notes scan stopped without a location.
                      frame(partial=[{"vault": "org", "note": "a.md"}])]:
             server = Mock()
             server.request.side_effect = [frame(more=True, cursor="next"), last]
