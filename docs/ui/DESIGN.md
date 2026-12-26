@@ -1402,7 +1402,8 @@ M4. Live is off by default. The atlas gains a Live toggle (`l`,
 `aria-pressed`). When on, the page reads `GET /api/events` as a `fetch`
 stream with the `Authorization` header. It does not use `EventSource`,
 which cannot set that header. Each event is a tool call the server
-recorded. The page paints the event within 500ms of the call finishing.
+recorded. A streaming tab paints the event within 500ms of the call
+finishing. See "Several tabs" below for when the page polls instead.
 
 When the viewer's chain is a single identity, an event is delivered only
 when that identity equals the caller's first identity, or the viewer is
@@ -1439,7 +1440,7 @@ and misses only events pruned before it read them, which it is told about
 (`gap`). `GET /api/trace` gives the same events, cut the same way, newest
 first and paged back by cursor, for the Trace tab's history; its `newest`
 cursor is where `GET /api/events?from=` picks up with nothing missed or
-twice. The 500ms budget is measured from a stdio or HTTP call finishing
+twice. The stream's 500ms budget runs from a stdio or HTTP call finishing
 to the first paint.
 
 Event fields: `seq`, `t`, `session`, `tool`, `ok`, `ms`, `transport`
@@ -1511,9 +1512,26 @@ redraws recorded events.
 
 stdio and HTTP agents both appear, because the server records both.
 
+**Several tabs.** A hidden tab gives up its stream and resumes from its
+cursor when shown. Several windows can be visible at once. To keep a
+connection free for searches and other requests on HTTP/1.1, the tabs
+use Web Locks on the UI origin. Five visible tabs can listen continuously.
+Other tabs, or all tabs where Web Locks are unavailable, check the trace
+once a second until a stream is available. The drawer says so. This
+also applies behind HTTP/2 proxies. Each tab sends its own token and
+keeps its own cursor. Calls still available on return from a hidden tab
+appear as history in the trace drawer. As with the initial history, the
+map's Live panel leaves them out and the display does not play them.
+A resumed stream reports pruning from its last cursor, even if only
+calls filtered out for this viewer were pruned.
+Trace pages alone cannot distinguish pruning from calls filtered out for
+the viewer, so the drawer warns that older calls may be missing while
+polling. A hidden tab learns of a revoked credential on its next request,
+which can be when it is shown again.
+
 **A page left open.** An assistant in another window writes while the
 page is open, so no view goes on showing what it read before the write.
-The frame's stream is open on every view, whether Live is on or not, and
+The frame listens on every view, whether Live is on or not, and
 it tells the views to read again:
 
 - after each successful write it delivers once the stream is open,
@@ -1902,7 +1920,7 @@ notes and 4,000 lines, in a current desktop browser.
 | Local interaction (select, facet toggle, drawer) | 100ms to the next paint |
 | Search, after the response arrives | 200ms to the results painted |
 | Atlas pan and zoom, 1,000 notes | 60 frames a second; p95 frame at most 16.7ms |
-| Live event | 500ms from the tool call finishing to the atlas and the drawer showing it |
+| Live event | 500ms from the tool call finishing to the atlas and the drawer showing it on a stream. A tab without a stream checks every second (section 8.6). |
 | Scrubber step | 300ms to the redrawn atlas, after the `as_of` answers arrive |
 
 The shell lazy-loads each view. The atlas draws the fit view from vault
@@ -2268,7 +2286,7 @@ Searched:
 | Every UI write is `note_append` with human provenance, `#stated` | Sections 1 and 8.4: the page and the server both require a person chain and `#stated`. |
 | Human edit: stated observations, Correct and Supersede | Section 8.4: one replacement write, draft stripped of stamp tokens, `[[Title#^line_id]]`. |
 | `/api/*` and `/api/events` match MCP vault rules | Sections 1, 8.1, 8.6 and 14: unreadable vaults are absent; events follow the chain rule and recheck reach. |
-| Live stdio and HTTP calls under 500ms | Sections 8.6 and 12. |
+| Streamed stdio and HTTP calls under 500ms | Sections 8.6 and 12. |
 | Trace drawer and replay | Section 8.6: drawer fields match the event schema; replay redraws recorded events. |
 | Time-travel `as_of` | Section 8.1: scrubber, valid time, writes off while not Now. |
 | Agent Activity and Review Inbox | Section 8.5 and the routes in section 16. |
