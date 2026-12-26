@@ -143,6 +143,9 @@ The rest follows from that:
   one source and are not two.
 - **The same correction made twice is two corrections.** If each root replaced a line in a
   write of its own, the line is divergent, even when both wrote the same words.
+- **A row speaks of one line and the lines that point at it.** When both roots replaced a line
+  with the same correction and only one root has corrected that since, the first line is
+  `shared` and the correction is `divergent`. Follow the replacements to the last one.
 - **The same words** means equal text and category, with stamp, tag, dates and sources set
   aside. A different tag or date is named. A paraphrase is not found.
 - **Code is compared as cited**: repository, path and commit. It is not opened.

@@ -205,7 +205,7 @@ class Pair:
     def find_records(self):
         """Every record that both sides hold, as (its lines on the left, its lines on the right,
         what says that it is one). A line gets the number of its record, or None."""
-        records = []
+        records, mates = [], dict(self.mapped)  # check_map: each note is paired once
         for lines in self.lines:
             for line in lines:
                 line["record"] = None
@@ -220,7 +220,7 @@ class Pair:
             for write in sorted(one_write(left, right)):
                 add([x for x in left if x["write"] == write],
                     [x for x in right if x["write"] == write], "one_write")
-            for names in sorted(self.mapped):
+            for names in sorted((x["note"], mates[x["note"]]) for x in left if x["note"] in mates):
                 pair = [[x for x in lines if x["note"] == name and x["record"] is None]
                         for lines, name in zip((left, right), names)]
                 # With several equal lines in a note, a map does not say which is which. Where
