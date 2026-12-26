@@ -24,9 +24,23 @@ permissions:
 
 jobs:
   web:
-    name: web UI, site and browser journeys
+    name: web (${{ matrix.part }})
     runs-on: ubuntu-24.04
+    # Each part takes about 10 minutes at most. When one comes near the limit, give its
+    # journeys more shards: a run that is stopped here says nothing about the commit.
     timeout-minutes: 30
+    strategy:
+      # A failure in one part leaves the others to finish with their own result.
+      fail-fast: false
+      matrix:
+        # The arguments of ui/scripts/check-web.sh, a runner for each line. Together they
+        # must run every journey once, which ui/scripts/check-web.test.mjs checks.
+        part:
+          - checks
+          - journeys --project=local --shard=1/2
+          - journeys --project=local --shard=2/2
+          - journeys --project=hosted --shard=1/2
+          - journeys --project=hosted --shard=2/2
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -62,8 +76,9 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium-headless-shell
 
-      # Lint, types, unit tests and build of ui/, the tests of site/, then every browser
-      # journey on the portable build. On a failed journey the log names its file and line
-      # only: Playwright's own output can hold sign-in links, so it is not uploaded.
+      # `checks`: lint, types, unit tests and build of ui/, and the tests of site/. The other
+      # parts: the browser journeys on the portable build. On a failed journey the log names
+      # its file and line only: Playwright's own output can hold sign-in links, so it is not
+      # uploaded.
       - name: Check (ui/scripts/check-web.sh)
-        run: ui/scripts/check-web.sh
+        run: ui/scripts/check-web.sh ${{ matrix.part }}
