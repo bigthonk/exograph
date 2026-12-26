@@ -106,7 +106,8 @@ python3 examples/why/why.py --binary "$EXOGRAPH" --root "$work/root" \
 
 The comparison takes up to 20 source targets, 20 versions per target,
 20 copy paths, 20 code pins and 20 direct line mentions. Each source or
-code read must fit in one reply of up to 2,000 lines. Each diff or pinned
+code span must fit in one reply of up to 2,000 lines. A whole commit
+needs only its location, even if the server cuts its patch. Each diff or pinned
 excerpt shows at most 20 lines of 240 characters each, with shortening
 marked. Line numbers refer to the respective originals. A report can
 succeed with unavailable comparisons. Read the status of each one.
@@ -137,8 +138,10 @@ succeed with unavailable comparisons. Read the status of each one.
 The inspector only calls [`read` and `links`](../../docs/CONTRACT.md)
 and never opens a vault or log. It scans the note in spans of 100 lines
 to detect duplicate IDs, then follows one-hop outgoing links in pages of
-50. Comparison mode also requests incoming links for direct pointers.
-Each scan has a 20-page limit. For the original report, a missing or inaccessible observation,
+50. Comparison mode requests incoming relations separately. If that scan
+fails, the original report remains and the rationale is marked incomplete.
+Each scan has a 20-page limit. For the original report, a missing or
+inaccessible observation,
 duplicate ID, cut answer, inconsistent location, failed continuation or
 exhausted page budget produces a diagnostic on stderr and exit 1, with
 no partial report. Retry against a stable root if the note changed.

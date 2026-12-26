@@ -107,41 +107,41 @@ def observation(server, target, line_id):
     raise CannotInspect("Incomplete. Reached the read page limit.")
 
 
-def links(server, obs, compare=False):
-    """Keep historical checksums separate from current citation targets."""
+def edges(server, obs, incoming=False):
+    """Budget incoming pointers separately from the original outgoing links."""
     loc = obs["loc"]
     by = {key: obs["author"][key] for key in ("actor", "kind")}
     args = {key: loc[key] for key in ("vault", "note", "line_id")}
-    args.update(direction="both" if compare else "out", depth=1,
-                kind=["relation", "evidence"], limit=LINK_LIMIT)
-    sources = []
-    served = []
-    mentions = []
+    args.update(direction="in" if incoming else "out", depth=1,
+                kind=["relation"] if incoming else ["relation", "evidence"], limit=LINK_LIMIT)
     cursors = set()
     for _ in range(MAX_PAGES):
         body = page(server, "links", args)
         for edge in body["edges"]:
-            if (compare and edge["kind"] == "relation" and edge["depth"] == 1
-                    and edge["to"] == loc):
-                if edge["name"] == "mentions" and "line_id" in edge["from"]:
-                    mentions.append((edge["from"], True))
-                continue
-            if (edge["from"] != loc or edge.get("by") != by or edge["depth"] != 1
-                    or edge["kind"] not in args["kind"]):
+            if (edge["to" if incoming else "from"] != loc or edge["depth"] != 1
+                    or edge["kind"] not in args["kind"] or (not incoming and edge.get("by") != by)):
                 raise CannotInspect("Incomplete. Links do not match the complete observation.")
-            if edge["kind"] == "evidence":
-                served.append(edge["to"])
-            elif edge["name"] == "src":
-                sources.append(edge["to"])
-            elif compare and edge["name"] == "mentions" and "line_id" in edge["to"]:
-                mentions.append((edge["to"], False))
+            yield edge
         if not body["more"]:
-            return sources, served, mentions
+            return
         if not body.get("cursor") or body["cursor"] in cursors:
             raise CannotInspect("Incomplete. Missing or repeated links cursor.")
         cursors.add(body["cursor"])
         args["cursor"] = body["cursor"]
     raise CannotInspect("Incomplete. Reached the links page limit.")
+
+
+def links(server, obs):
+    """Keep historical checksums separate from current citation targets."""
+    sources, served, mentions = [], [], []
+    for edge in edges(server, obs):
+        if edge["kind"] == "evidence":
+            served.append(edge["to"])
+        elif edge["name"] == "src":
+            sources.append(edge["to"])
+        elif edge["name"] == "mentions" and "line_id" in edge["to"]:
+            mentions.append((edge["to"], False))
+    return sources, served, mentions
 
 
 def encode(part, symbol=False):
@@ -238,7 +238,14 @@ def sections(obs, quote, sources, served):
 def rationale(server, obs, mentions):
     """Only an incoming reason explains this line in the decision-record convention."""
     stated = False
-    incomplete = len(mentions) > MAX_ITEMS
+    incomplete = False
+    try:
+        mentions = mentions + [(edge["from"], True) for edge in edges(server, obs, incoming=True)
+                               if edge["name"] == "mentions" and "line_id" in edge["from"]]
+    except CannotInspect:
+        incomplete = True
+    if len(mentions) > MAX_ITEMS:
+        yield "Further linked lines not inspected. Rationale may be incomplete."
     if obs["category"] == "rejected":
         yield "Explicit rejection on the selected line."
     for loc, incoming in mentions[:MAX_ITEMS]:
@@ -272,19 +279,21 @@ def rationale(server, obs, mentions):
         yield "No stated reason returned via direct pointers. Check the original wording."
 
 
-def complete_read(server, **target):
+def version(server, **target):
     """A missing side is never an empty file. Never echo errors or partial text."""
-    try:
-        body = page(server, "read", dict(target, max_lines=2000))
-    except CannotInspect:
+    ok, body, _ = server.call("read", dict(target, max_lines=2000))
+    if not ok:
         return None
-    if not body["truncated"]:
-        return body
-    return None
+    # A whole commit needs only its location. Its first-parent patch can be cut.
+    if "anchor" in target and set(body["loc"]) == {"repo", "commit"}:
+        return {"loc": body["loc"]}
+    if was_cut(body) or body["truncated"] or "next" in body:
+        return None
+    return body
 
 
 def note_version(server, vault, note):
-    body = complete_read(server, vault=vault, note=note)
+    body = version(server, vault=vault, note=note)
     if body:
         checksum = "sha256:" + hashlib.sha256(body["text"].encode()).hexdigest()
         if body["loc"] == dict(vault=vault, note=note, checksum=checksum):
@@ -293,11 +302,13 @@ def note_version(server, vault, note):
 
 
 def code_version(server, anchor):
-    body = complete_read(server, anchor=anchor)
+    target, _, commit = anchor.removeprefix("code://").rpartition("@")
+    if not target or not re.fullmatch(r"[a-f0-9]{7,64}", commit):
+        return None
+    body = version(server, anchor=anchor)
     if not body:
         return None
     loc = body["loc"]
-    target, commit = anchor.removeprefix("code://").rsplit("@", 1)
     path, _, fragment = target.partition("#")
     if (not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", loc.get("commit", ""))
             or not loc["commit"].startswith(commit)):
@@ -392,7 +403,7 @@ def compare_code(server, pin):
 def comparison(server, obs, sources, served, revisions):
     yield "A src citation does not pin a revision. Served versions do not prove use."
     copies = {}
-    for note in revisions:
+    for note in revisions[:MAX_ITEMS]:
         copy = note_version(server, obs["loc"]["vault"], note)
         if copy:
             copies[copy["loc"]["checksum"]] = copy
@@ -436,7 +447,7 @@ def printable(row):
 
 def inspect(server, vault, note, line_id, markdown=False, then_and_now=False, revisions=()):
     obs, quote = observation(server, {"vault": vault, "note": note}, line_id)
-    sources, served, mentions = links(server, obs, then_and_now)
+    sources, served, mentions = links(server, obs)
     parts = list(sections(obs, quote, sources, served))
     if then_and_now:
         parts.append(("Linked reasons and rejections", rationale(server, obs, mentions)))

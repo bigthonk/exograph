@@ -20,6 +20,10 @@ def checksum(text):
     return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
 
 
+def line_id(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
 class Replies(unittest.TestCase):
     def call(self, tool, args):
         self.assertEqual(tool, "read")
@@ -100,11 +104,15 @@ class Replies(unittest.TestCase):
         self.replies[target + new]["loc"]["symbol"] = "other"
         self.assertIn("unavailable", "\n".join(why.compare_code(self, pin)))
         commit = f"code://{repo}@{old}"
-        self.replies = {commit: dict(loc=dict(repo=repo, commit=old),
-                                     text="first parent patch", truncated=False)}
-        result = "\n".join(why.compare_code(self, dict(pin, anchor=commit)))
-        self.assertIn("Tree drift none at " + new, result)
-        self.assertNotIn("first parent patch", result)
+        for flags in (dict(truncated=False), dict(truncated=True, next=[2001, 2002]),
+                      dict(truncated=False, cut=True)):
+            self.replies = {commit: dict(loc=dict(repo=repo, commit=old),
+                                         text="first parent patch", **flags)}
+            result = "\n".join(why.compare_code(self, dict(pin, anchor=commit)))
+            self.assertIn("Tree drift none at " + new, result)
+            self.assertNotIn("first parent patch", result)
+        malformed = dict(pin, anchor=target[:-1])
+        self.assertIn("unavailable", "\n".join(why.compare_code(self, malformed)))
 
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to run the live example")
@@ -191,6 +199,48 @@ class Comparison(unittest.TestCase):
                 self.assertIn("Current target unavailable", report)
                 self.assertNotIn("+ L", report)
 
+    def test_whole_file_pin(self):
+        root = self.root / "file"
+        subprocess.run([sys.executable, HERE.parent / "drift-review/sample.py", root,
+                        "--binary", self.binary], check=True)
+        anchor = ("code://example.test/juniper/webhooks/retry.py@"
+                  "d4766c6a894fea84c36f78a5288e369542cdf78d")
+        line = f"[decision] Use this script {anchor} #stated"
+        (root / "vaults/org/file.md").write_text(f"# File\n\n- {line}\n", encoding="utf-8")
+        with why.connect(self.binary, root, ["--as", "person:ines"]) as server:
+            report = why.inspect(server, "org", "file.md", line_id(line), then_and_now=True)
+        self.assertIn("Then (cited)  " + anchor, report)
+        self.assertIn("Now  code://example.test/juniper/webhooks/retry.py@f70b219", report)
+        self.assertIn("- L7     return 30", report)
+        self.assertIn("+ L14     return 30 * 2 ** (attempt - 1)", report)
+
+    def test_outgoing_pointers_and_incoming_budget(self):
+        decision, _ = demo.seed(self.binary, self.root)
+        rejected = "[rejected] A sprinkler #stated"
+        reason = "[reason] Not my reason #stated"
+        choice = (f"[decision] Water by hand [[Options#^{line_id(rejected)}]] "
+                  f"[[Options#^{line_id(reason)}]] #stated")
+        path = self.root / "vaults/org/options.md"
+        path.write_text(f"# Options\n\n- {rejected}\n- {reason}\n- {choice}\n" + "".join(
+            f"- [reason] Guess {n} [[Watering#^{decision}]] #hunch\n" for n in range(4)),
+            encoding="utf-8")
+        self.sync()
+        with why.connect(self.binary, self.root, ["--as", "person:bob"]) as server:
+            report = why.inspect(server, "org", "options.md", line_id(choice), then_and_now=True)
+            self.assertIn("Explicit rejection", report)
+            self.assertNotIn("Not my reason", report)
+            self.assertIn("No stated reason", report)
+            report = why.inspect(server, "org", "options.md", line_id(rejected), then_and_now=True)
+            self.assertIn("Explicit rejection on the selected line", report)
+            with patch.object(why, "MAX_PAGES", 1), patch.object(why, "LINK_LIMIT", 3):
+                report = why.inspect(server, "org", "watering.md", decision, then_and_now=True)
+                self.assertIn("Rationale may be incomplete", report)
+                self.assertIn("Unchanged text", report)
+            with patch.object(why, "MAX_ITEMS", 2):
+                report = why.inspect(server, "org", "watering.md", decision, then_and_now=True)
+                self.assertIn("Further linked lines", report)
+                self.assertEqual(report.count("Guess (hunch)"), 2)
+
     def test_rejection_is_not_a_reason(self):
         decision, _ = demo.seed(self.binary, self.root)
         path = self.root / "vaults/org/options.md"
@@ -207,12 +257,16 @@ class Comparison(unittest.TestCase):
         self.assertIn("Guess (hunch)", report)
         self.assertIn("No stated reason", report)
         self.assertNotIn("Not tied", report)
+        reason = f"[reason] Opening hours {pointer} #stated (2026-02-06)"
         with path.open("a", encoding="utf-8") as note:
-            note.write(f"- [reason] Opening hours {pointer} #stated\n")
+            note.write(f"- {reason}\n")
+            note.write(f"- [supersedes] Hours changed [[Options#^{line_id(reason)}]] "
+                       "#stated (2026-02-07)\n")
         self.sync()
         report = subprocess.check_output(cmd, text=True)
         self.assertIn("Stated reason", report)
         self.assertIn("Opening hours", report)
+        self.assertIn("Replaced by  org:options.md#^", report)
         self.assertNotIn("No stated reason", report)
 
 
