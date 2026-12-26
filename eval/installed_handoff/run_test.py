@@ -1,0 +1,57 @@
+"""Negative controls against live installed servers. Set EXOGRAPH to the binary."""
+from contextlib import redirect_stdout
+import io
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import run
+
+
+class Controls(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.binary = Path(os.environ["EXOGRAPH"]).resolve()
+
+    def test_broken_registration(self):
+        for receiver in run.CLIENTS:
+            with self.subTest(receiver=receiver):
+                done = subprocess.run([sys.executable, run.__file__, "--binary", self.binary,
+                                       "--break-client", receiver], text=True, capture_output=True)
+                self.assertEqual(done.returncode, 1, done)
+                self.assertIn("ok  retrieval", done.stdout)
+                self.assertIn(f"-> {receiver}: resolver launch failed:", done.stderr)
+                self.assertIn(f"/{receiver}/missing", done.stderr)
+                self.assertNotIn("PASS", done.stdout)
+
+    def test_first_failure(self):
+        # Damage one actual reply at a time, after transport checks.
+        real = run.Client.call
+
+        def damaged(client, tool, **arguments):
+            body = real(client, tool, **arguments)
+            if stage == "retrieval" and tool == "search":
+                body["hits"].clear()
+            if stage == "resolution" and tool == "resolve":
+                body["current"], body["previous"] = body["previous"], body["current"]
+            if stage == "citation" and tool == "read":
+                body["text"] = body["text"].replace("Friday", "Tuesday")
+            if stage == "privacy" and arguments.get("query") == run.PRIVATE:
+                body["reason"] = "incomplete"
+            if stage == "conflict" and body.get("state") == "disputed":
+                body["current"].pop()
+            return body
+
+        for stage in ("retrieval", "resolution", "citation", "privacy", "conflict"):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
+                with patch.object(run.Client, "call", damaged), redirect_stdout(io.StringIO()):
+                    with self.assertRaisesRegex(RuntimeError, f"^{stage} failed:"):
+                        run.journey(Path(tmp).resolve(), self.binary, *run.CLIENTS, broken=False)
+
+
+if __name__ == "__main__":
+    unittest.main()
