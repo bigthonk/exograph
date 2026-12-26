@@ -3,6 +3,10 @@
 `resolve` is a separate, local MCP server. It adds one read-only tool to clients
 that launch it. Exograph's eight default tools and v2 contract stay unchanged.
 
+[Install it for Claude Code or Codex](../../packaging/resolve/README.md)
+with a preview and removal, without a checkout. The instructions below run
+the same server from source.
+
 ## Try it offline
 
 Use Python 3.9+, Git and the portable Rust rewrite. From the repository root,
