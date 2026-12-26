@@ -4,16 +4,18 @@
     python3 examples/dev-memory/save.py <code from the preview> <<< '{"note": ...}'
 
 Run it only after the person said save to that preview. It checks the same proposal again and
-writes it over the same connection, to the memory the opt-in names. The code stands for the
-lines, the author and that very memory: if any of them is not what the preview showed, it
+writes it to the memory the opt-in names, over a second connection that is shown the cited
+sources and nothing else. The code stands for the proposal, its lines, the versions of its
+sources, the author and that very memory: if any of them is not what the preview showed, it
 refuses. The assistant's own connection to a server has no part in it."""
 from contextlib import contextmanager
 import os
+import re
 import secrets
 import sys
 import tempfile
 
-from check import check, opened, token, which
+from check import check, opened, stored, token, which
 from memory import Session, Stop, place, shown
 
 
@@ -53,13 +55,24 @@ def pinned(config):
         os.close(held)
 
 
-def write(memory, config, args, code, directory):
-    """Appends the lines, or stops when they are not the ones the preview showed."""
+def approved(memory, config, vault, proposal, code, directory):
+    """The write the preview showed and the versions of its sources, or a stop."""
+    args, lines, _, versions = check(memory, proposal, vault)
     if args is None:
-        raise Stop("There is nothing new to save.")
-    if token(config, args, directory) != code:
-        raise Stop("This is not what the preview showed: the proposal, the note, the indexed commit or the "
-                   "memory is another. Check it again and show the new preview.")
+        raise Stop("\n".join(["There is nothing new to save."] + lines))
+    if token(config, proposal, args, versions, directory) != code:
+        raise Stop("This is not what the preview showed: the proposal, a source, the note, the indexed commit or "
+                   "the memory is another. Check it again and show the new preview.")
+    return args, versions
+
+
+def write(memory, config, args, versions):
+    """Appends the lines over a connection that was shown the cited sources and nothing else, since
+    the server keeps beside a line all that its connection was shown."""
+    for path, checksum in sorted(versions.items()):
+        note = memory.note(args["vault"], path)
+        if note is None or note["checksum"] != checksum:
+            raise Stop("%s changed since the preview. Check it again and show the new preview." % path)
     try:
         ok, body = memory.call("note_append", **args)
     except Stop:
@@ -75,25 +88,45 @@ def write(memory, config, args, code, directory):
     return body
 
 
-def read_back(memory, vault, body):
+def as_approved(line, sent, agent):
+    """Whether a stored line is the one the preview showed, with the id and the day filled in."""
+    stamp = re.search(r"\(by:%s@[0-9a-f]{8} (\d{4}-\d\d-\d\d)\)" % re.escape(agent.split(":")[1]), line)
+    return stamp is not None and line == stored(sent, stamp.group(0), stamp.group(1))
+
+
+def read_back(memory, args, body, agent):
     """The lines as the memory has them now, each with its place."""
-    ids = [w["line_id"] for w in body["written"]]
+    there = [(w["line"], w["line_id"]) for w in body["written"]]      # the same words twice have one id
     try:
-        note = memory.note(vault, body["note"])
+        note = memory.note(args["vault"], body["note"])
     except Stop:
         note = None
-    lines = [line for line in note["lines"] if line["loc"]["line_id"] in ids] if note else []
-    if {line["loc"]["line_id"] for line in lines} != set(ids):
-        return "Saved to %s / %s, but it could not be read back. Look at the note." % (vault, body["note"])
-    return "\n".join(["Saved, and read back:"] + ["  %s\n    %s" % (place(l["loc"]), l["text"]) for l in lines])
+    found = {(line["loc"]["lines"][0], line["loc"]["line_id"]): line for line in note["lines"]} if note else {}
+    if not set(there) <= set(found):
+        return "Saved to %s / %s, but it could not be read back. Look at the note." % (args["vault"], body["note"])
+    lines, sent = [found[w] for w in there], args["observations"]
+    same = len(lines) == len(sent) and all(as_approved(line["text"], o, agent) for line, o in zip(lines, sent))
+    return "\n".join(["Saved, and read back:" if same else
+                      "Saved, but not word for word what the preview showed. Show the person what is there now:"]
+                     + ["  %s\n    %s" % (place(l["loc"]), l["text"]) for l in lines])
+
+
+def not_replaced(body):
+    """A word on each line that was to replace another and found it changed: both may stand now."""
+    return ["Line %d of the note replaced nothing: the older line it names changed meanwhile and may still stand. Tell the "
+            "person, and look at both." % u["line"] for u in body.get("unresolved") or []]
 
 
 def main():
     try:
         options, config, vault, proposal = opened(__doc__, "code")
-        with pinned(config) as (config, directory), Session(config, [config["person"], config["agent"]]) as memory:
-            body = write(memory, config, check(memory, proposal, vault)[0], options.code, directory)
-            print(shown(read_back(memory, vault, body)))
+        chain = [config["person"], config["agent"]]
+        with pinned(config) as (config, directory):
+            with Session(config, chain) as memory:
+                args, versions = approved(memory, config, vault, proposal, options.code, directory)
+            with Session(config, chain) as memory:
+                body = write(memory, config, args, versions)
+                print(shown("\n".join(not_replaced(body) + [read_back(memory, args, body, config["agent"])])))
     except Stop as why:
         sys.exit("Not saved. %s" % shown(str(why)))
 

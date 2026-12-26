@@ -17,6 +17,8 @@ PAGE = 50
 PAGES = 40
 ANSWER = 60     # seconds before a server that does not answer is stopped
 REVIEWS = "reviews/code-links.md"
+OWN_WORD = ("decision", "rule", "reason")
+RESULT = "result"
 WHOLE_COMMIT = re.compile("[0-9a-f]{40}|[0-9a-f]{64}")
 
 
@@ -192,13 +194,61 @@ def claim(line):
     """A line's own words, as written: no category, label, stamp, citation, anchor or pointer."""
     text = re.sub(r"^\s*- \[[^\]]+\]\s*(@effective\S*\s*)?", "", line)
     text = STAMP.split(text)[0]
-    text = re.sub(r"\s*(?:code://\S+|;? ?replaces \[\[[^\]]*\]\]|see " + RELATED + r"(?!\S)|\[\[[^\]]*#\^[0-9a-f]{12}\]\])", "", text)
+    text = re.sub(r"\s*(?:code://\S+|;? ?replaces \[\[[^\]]*#\^[0-9a-f]{12}\]\](?: as [a-z][a-z0-9_-]*(?!\S))?|see " + RELATED + r"(?!\S)|\[\[[^\]]*#\^[0-9a-f]{12}\]\])", "", text)
     return text.strip().rstrip(" .;,")
+
+
+def linked(line):
+    """The related issues, pull requests and commits a line names."""
+    return re.findall("see (" + RELATED + r")(?!\S)", line)
+
+
+def parted(text):
+    """A claim's statement, and the reason kept in the same line, or None."""
+    said, reason = re.fullmatch(r"(.*?)(?: \(reason: (.*)\))?", text, re.S).groups()
+    return said.rstrip(" .;,"), reason
+
+
+def category(line):
+    """What a line is, or None for a replacement that does not say what kind of line it is."""
+    if line["category"] != "supersedes":
+        return line["category"]
+    said = re.findall(r"replaces \[\[[^\]]*#\^[0-9a-f]{12}\]\] as ([a-z][a-z0-9_-]*)(?!\S)", line["text"])
+    return said[-1] if said else None
+
+
+def kind(sort, label):
+    """Whose word a line is. Only the label and the category say it, never who saved it."""
+    if label is None:
+        return "nobody says whose word this is"
+    if label != "stated":
+        return "an agent's inference, not a decision" + (" (a hunch)" if label == "hunch" else "")
+    if sort is None:
+        return "stated, but the line does not say as what"
+    if sort in OWN_WORD:
+        return "a person's %s" % sort
+    return "an automated result" if sort == RESULT else "what a source says"
 
 
 def standing(line):
     """Whether no later line has replaced this one."""
     return not line.get("superseded_by")
+
+
+def later(line, today):
+    """Whether a line holds only from a day still to come."""
+    return (line.get("valid") or {}).get("from", "") > today
+
+
+def over(line, today):
+    """Whether a line has stopped holding. One replaced from a later day still holds."""
+    to = (line.get("valid") or {}).get("to")
+    return to <= today if to else bool(line.get("superseded_by"))
+
+
+def spot(at):
+    """Where in a source, as a line has it after the source's name (contract 4.2)."""
+    return "" if not at else " " + at if at.startswith("p.") else " @" + at
 
 
 def place(loc):

@@ -55,28 +55,44 @@ python3 examples/dev-memory/check.py <<< '{"note": "decisions/line-ids.md", "tit
 | Field of a claim | |
 |---|---|
 | `category`, `text`, `provenance`, `date` | As `note_append` takes them. `text` is one plain sentence |
-| `sources` | `title`, `quote` and perhaps `at` (`m4`). The words quoted must be there |
+| `because` | The reason a person gave for their `decision` or `rule`, kept in the same line. With a source, it must be there word for word |
+| `sources` | `title`, `quote` and perhaps `at` (`m4`). The words quoted must be there. A source of another vault cannot be cited |
 | `code` | `target` is `path`, `path#symbol` or `path#L10-L20`. `shows` is copied exactly from one line of it. `commit` is the indexed commit unless you give another whole id |
 | `unsourced` | Where the person said it. Only for their own decision, rule or reason |
 | `supersedes` | `note` and `line_id` of the line this replaces |
 | `related` | Full URLs of GitHub issues, pull requests or commits. Kept as links, not opened |
 
+Whose word a claim is follows from its label and category, and the preview says it:
+
+| Preview says | Claim |
+|---|---|
+| a person's decision, rule or reason | `stated`, with a source or `unsourced` |
+| an automated result | `result`, `stated`: what a program printed. Save its output under `sources/` first, and cite that |
+| what a source says | Any other `stated` claim |
+| an agent's inference | `inferred` or `hunch`, whatever the category |
+
+Only a person's word replaces a person's word. A finding or a result that speaks against a
+decision is saved beside it, for the person to answer.
+
 It refuses an anchor that does not resolve or does not hold the passage, a quote the source
 does not have, a claim with no evidence, a claim labeled `stated` that rests on code alone,
 a claim made twice, a path both cited and listed as not cited, and a call outside the schema
-of `note_append`. The server still has the last word. It drops a claim the vault already has,
-and shows the nearest lines and those that cite the same code. Then it prints the preview and
+of `note_append`. The server still has the last word. It drops a claim the vault already has. The
+same words as another kind of line, or with another reason, source or day, are refused until you
+replace the older line, so that nothing is dropped unseen. It shows the nearest lines and those
+that cite the same code. Then it prints the preview and
 the command that saves it:
 
 ```sh
 python3 examples/dev-memory/save.py <code> <<< '<the same proposal>'
 ```
 
-`save.py` checks the proposal again and writes over that same connection, to the memory at the
-`root` of your opt-in. The code stands for the exact lines, the author and that one memory. If
-the proposal, the note, the indexed commit or the memory at `root` is no longer what the
-preview showed, it refuses. So a save does not land in another memory, even a copy, whatever
-your client's own connection is set to. The author is the assistant acting for you.
+`save.py` checks the proposal again and writes to the memory at the `root` of your opt-in. The
+code stands for the proposal, the exact lines, the versions of the sources, the author and that
+one memory. If any of these is no longer what the preview showed, or the note or the indexed
+commit of the code cited has changed, it refuses, and you need a new preview. So a save does not land in another
+memory, even a copy, whatever your client's own connection is set to. The author is the assistant
+acting for you. A save sent twice adds nothing the second time and says where the lines are.
 
 It also holds on to that directory. A link switched during the save changes nothing, and if
 another directory takes its place, the save stops. One gap is left: the few milliseconds in
@@ -84,12 +100,56 @@ which the server puts the note in place. Whoever can rename the memory, or a fol
 could swap it just then. `save.py` then says that it was replaced, not that it saved. For the
 length of a save the memory has an empty `.save-...` folder. If one stays behind, delete it.
 
-The server records as `evidence` what it showed the connection that writes, which here is only
-what the check looked at. What the assistant read before is in the preview and is not saved.
+**What is kept.** The preview prints each line as it will stand in the note. The passages you see
+beside it are there for you to judge, and are not kept. The server also records what it showed the
+connection that writes. `save.py` opens one for that alone, and has it shown the cited sources and
+nothing else, so what stays is the version of each. The server compares only the note with what
+the preview saw. A source edited in the milliseconds between its last look and the write does not stop
+the save, but the version kept is the one you approved, and reading back shows that it changed.
+What the search for older lines turned up is
+not in it, and neither is what the assistant read before: no record of that is made up. The
+preview lists what was read and not cited, and says what a later reader will miss.
 
 A shared vault needs `--share team/<name>` each time. The preview says `SHARED`, and compares
 only with lines of that vault. It names a file you read only if it is one of the project's.
 The words of the claims themselves are for you to judge.
+
+## Read it back
+
+A later session, or another person's assistant, needs only the memory:
+
+```sh
+python3 examples/dev-memory/recall.py decisions/overview.md --vault team/map
+```
+
+It reads as the person and agent of the opt-in, never writes, and works with capture off. For
+each line of the note it shows whose word it is, the reason, the source with its words, the code
+as it was pinned, and who saved it. What holds only from a later day comes next, and then what no
+longer holds, with all it rested on and the line that replaced it.
+
+| Row | Means |
+|---|---|
+| `source` | The source cited, and its version today. A line names no version of its own: what is known is which one the session that saved it was shown |
+| `says` | The words at the place cited, in the version that session was shown |
+| `says now` | The words there today. That session was shown another version, or none: see `missing` |
+| `shown` | The session that saved the line was shown this too. If the line does not cite it, it is no support |
+| `missing` | What is not recorded or cannot be opened, such as the reason or the version of a source |
+
+A line written by hand, or by another client, has less to show, and `missing` says so. A label
+is the word of whoever saved the line. A recorded decision approves nothing and permits no
+deployment.
+
+[handoff.md](handoff.md) is a whole run: a source that may not travel, two refused saves, the
+save, the same save again, and another person's assistant that reads the note before and after a
+correction. Run it yourself, with no model and no network:
+
+```sh
+cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+python3 examples/dev-memory/handoff.py
+```
+
+It works in a temporary memory and fails when a run differs from that file. After a wanted
+change of wording, save its output there.
 
 ## Older notes
 
@@ -121,8 +181,8 @@ you dismissed or found annoying, because those are not kept.
 
 - The server stamps the author, refuses a changed note, and keeps you out of vaults you
   may not reach. A vault you cannot reach reads the same as one that does not exist.
-- `check.py` checks that a passage is in the code. Whether it supports the claim is for you
-  to judge from the preview.
+- `check.py` checks that a passage is in the code, and a reason in its source. Whether they
+  support the claim is for you to judge from the preview.
 - That the assistant waits for your "save" rests on AGENTS.md and the client's approval
   prompt. `save.py` cannot see who said it.
 - The match is on names, not on meaning. "The map redraws" suggests nothing if no file,
@@ -136,5 +196,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-35 tests in about twenty seconds, on invented code and notes, against a real server. CI does not
+57 tests in about thirty seconds, on invented code and notes, against a real server. CI does not
 run them.
