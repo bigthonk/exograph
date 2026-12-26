@@ -31,7 +31,7 @@ class LocalRead:
         if tool != "read":
             raise ValueError("only read is supported")
         result = subprocess.run(self.command + ["read", json.dumps(args)], capture_output=True,
-                                stdin=subprocess.DEVNULL, check=True)
+                                stdin=subprocess.DEVNULL, check=True, timeout=30)
         body = json.loads(result.stdout)
         if ce.is_cut(body):
             return True, body  # read_note retries from the beginning with smaller pages.

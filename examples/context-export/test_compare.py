@@ -104,10 +104,12 @@ class Packet(unittest.TestCase):
         self.assertFalse(self.manifest.exists())
         self.assertEqual(self.copy.read_text(), "another writer")
 
-    def test_partial_read_is_no_evidence_of_removal(self):
-        approved = self.approved()
-        args = ["Tern", "--copy", str(self.copy), "--manifest", str(self.manifest),
+    def live_args(self, approved):
+        return ["Tern", "--copy", str(self.copy), "--manifest", str(self.manifest),
                 "--approved", approved, "--root", str(self.home), "--as", "person:jonas"]
+
+    def test_partial_read_is_no_evidence_of_removal(self):
+        args = self.live_args(self.approved())
         partial = {"loc": {"note": "projects/tern.md", "vault": "team/survey",
                            "checksum": "sha256:" + "0" * 64}, "text": "", "truncated": True,
                    "next": [2, 3]}
@@ -119,9 +121,7 @@ class Packet(unittest.TestCase):
             "L%d unverifiable" % n for n in (20, 17, 14, 22, 18, 15, 19)])
 
     def test_incomplete_detailed_answer_is_no_evidence_of_removal(self):
-        approved = self.approved("--decision", "aea5d5944a75")
-        args = ["Tern", "--copy", str(self.copy), "--manifest", str(self.manifest),
-                "--approved", approved, "--root", str(self.home), "--as", "person:jonas"]
+        args = self.live_args(self.approved("--decision", "aea5d5944a75"))
         # Another revision without observation metadata, or only part of its text.
         text = "## Observations\n"
         loc = {"note": "projects/tern.md", "vault": "team/survey",
@@ -132,6 +132,14 @@ class Packet(unittest.TestCase):
                 run.return_value.stdout = json.dumps(body)
                 self.assertEqual(compare.main(args), 2)
                 self.assertEqual(out.getvalue(), "L20 unverifiable\n")
+
+    def test_stalled_read_is_unverifiable(self):
+        args = self.live_args(self.approved("--decision", "aea5d5944a75"))
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("read", 30)) as run, \
+                mock.patch("sys.stdout", io.StringIO()) as out:
+            self.assertEqual(compare.main(args), 2)
+            self.assertEqual(run.call_args.kwargs.get("timeout"), 30)
+            self.assertEqual(out.getvalue(), "L20 unverifiable\n")
 
     def test_tampering_is_refused_before_any_read(self):
         approved = self.approved()

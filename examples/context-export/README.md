@@ -94,8 +94,13 @@ the lines it relied on.
 |---|---|
 | `unchanged` | The same observation words still hold under the same export kind, even if they moved. A dispute or a guess stays one. |
 | `replaced` | A stated correction in this note has taken effect. Reopen the note to review it. |
-| `withdrawn` | The line reached its own end date, or its words are absent from a complete read of a different revision of the same note. A hand edit can remove the old words too. |
+| `withdrawn` | The line reached its own end date, or a complete read of a different revision of the same note has no observation with these words. A hand edit can remove the observation too. |
 | `unverifiable` | The check cannot tell. Examples include a missing or inaccessible note, a different vault, a partial read, duplicate matches, a changed kind or an unconfirmed replacement. |
+
+An unconfirmed replacement stays unverifiable even if it was already there at
+export. A month or year in an end date means its first day. When a correction
+is in another note, the check cannot use that end date to infer when the
+correction starts. Even a freshly copied line can then be unverifiable.
 
 Exit status is 0 when all lines are unchanged, 1 for changes and 2 if anything is
 unverifiable. A damaged or mismatched pair gives `Packet unverifiable` before any
@@ -111,6 +116,7 @@ of the words. Keep it private too. Hashes let a holder test guesses. It has its 
 between the two writes can leave the manifest alone.
 
 Comparison uses only `exograph call ... read` on the note you select and its pages.
+A read that times out after 30 seconds makes the items unverifiable.
 It starts no server, sync or event log. It never opens a path or URL from either
 file. Choose the original root yourself and bring it up to date first. Another root
 can have the same vault and path, and checksums alone cannot tell which revision
@@ -183,6 +189,9 @@ A budget never changes what a line is. A decision with an objection is `Disputed
 when the objection itself did not fit.
 
 ## Confirming and cancelling
+
+With `--manifest`, the preview shows both files and `--approve` takes the digest
+of the pair. The table below describes the default Markdown export.
 
 | You run | It does |
 |---|---|
