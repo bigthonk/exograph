@@ -322,6 +322,14 @@ fn init_follows_the_install_command_whatever_the_release_is() {
         "\n### ",
     );
     assert_eq!(commands(&guide), ["exograph init"]);
+    // Nor do the words before the command name a version.
+    for (rel, section) in [("README.md", &readme), ("docs/GUIDE.md", &guide)] {
+        let (before, _) = section.split_once("exograph init\n```").unwrap();
+        let version = before
+            .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .find(|w| w.trim_matches('.').contains('.'));
+        assert_eq!(version, None, "{rel}: a version before `init`");
+    }
     let step = between(
         &page(),
         "<h3>Then connect your assistant</h3>",

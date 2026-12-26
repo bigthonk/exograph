@@ -216,6 +216,6 @@ The tests need no network, but a clone that has the commit of v0.2.0. The README
 since, so they hold the patch, and the links of the README it leads to, to that commit. They
 hold the table above to `evidence.json`, and the other pages' links to this
 repository's own files to the checkout. Other links, such as those to workflow runs and issues,
-are not checked. The tests run the README's install commands, the backup and the prerelease
+are not checked. The tests run that patched README's install commands, the backup and the prerelease
 trial with a stand-in for the download, and damage a made-up release in each way that
 `post_publish.py` should notice. CI does not run them.
