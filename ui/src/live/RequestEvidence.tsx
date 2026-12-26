@@ -81,7 +81,9 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
   }
   const targets = places.filter(comparable);
   const later = event.ok && targets.length ? laterCalls(event, trace.visible, targets) : [];
-  const emptySearch = event.tool === 'search' && event.counts?.hits === 0;
+  const omittedWrites = later.slice(MAX_LATER).filter((call) => call.write).length;
+  const recordedCounts = Object.values(event.counts ?? {});
+  const emptyResult = recordedCounts.length > 0 && recordedCounts.every((n) => n === 0);
   const subject = !event.write && event.subject && location(event.subject);
 
   return (
@@ -101,7 +103,7 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
       ) : trace.reconnected ? (
         <p>Reconnected. Calls may be missing.</p>
       ) : null}
-      {trace.gap ? <p>Gap in trace. Some steps are missing.</p> : null}
+      {trace.gap ? <p>Gap in trace. Some steps may be missing.</p> : null}
       {trace.limited ? <p>History limit reached. Older steps may be missing.</p> : null}
       {!event.ok ? (
         <p>Request failed. No result to inspect.</p>
@@ -123,7 +125,7 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
             ))}
             {!touched.length &&
             !event.write &&
-            !emptySearch &&
+            !emptyResult &&
             !(event.tool === 'read' && subject) ? (
               <p>Returned identifiers unavailable.</p>
             ) : null}
@@ -144,7 +146,8 @@ export function RequestEvidence({ event, trace }: { event: LiveEvent; trace: Liv
             ))}
             {later.length > MAX_LATER ? (
               <p>
-                Showing the first {MAX_LATER} of {later.length} calls.
+                Showing the first {MAX_LATER} of {later.length} calls. {omittedWrites}{' '}
+                {omittedWrites === 1 ? 'write' : 'writes'} omitted.
               </p>
             ) : null}
             {later.length ? (

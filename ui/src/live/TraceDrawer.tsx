@@ -270,7 +270,7 @@ export function TraceDrawer({
             ) : null}
             {trace.replaying ? <span className="text-xs text-fg-muted">Replaying</span> : null}
             {trace.gap ? (
-              <span className="text-xs text-warning">Some earlier steps were dropped</span>
+              <span className="text-xs text-warning">Some earlier steps may be missing</span>
             ) : trace.limited ? (
               <span className="text-xs text-fg-muted">History limit reached</span>
             ) : null}

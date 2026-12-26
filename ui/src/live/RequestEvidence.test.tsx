@@ -161,10 +161,26 @@ describe('request evidence in the trace drawer', () => {
     expect(screen.queryByRole('region', { name: 'Request evidence' })).toBeNull();
   });
 
+  it('distinguishes empty link and symbol results from missing identifiers', () => {
+    load(
+      call(1, { tool: 'links', counts: { edges: 0 } }),
+      call(2, { tool: 'symbol', counts: { hits: 0, edges: 0 } }),
+      call(3, { tool: 'symbol', counts: { hits: 0, edges: 1 } }),
+      call(4, { counts: {} }),
+    );
+    for (const seq of [1, 2]) {
+      expect(inspect(seq)).not.toHaveTextContent('Returned identifiers unavailable');
+    }
+    for (const seq of [3, 4]) {
+      expect(inspect(seq)).toHaveTextContent('Returned identifiers unavailable');
+    }
+  });
+
   it('bounds the visible timeline and reports omitted evidence', () => {
     load(lookup, ...Array.from({ length: 21 }, (_, i) => append(i + 3, correction)));
     const panel = inspect(2);
     expect(panel).toHaveTextContent('Showing the first 20 of 21 calls');
+    expect(panel).toHaveTextContent('1 write omitted');
     expect(panel.textContent.split(correction)).toHaveLength(21);
   });
 
@@ -176,7 +192,19 @@ describe('request evidence in the trace drawer', () => {
     expect(panel).toHaveTextContent('History limit reached');
     expect(panel).not.toHaveTextContent('Gap in trace');
     send((h) => h.onGap());
-    expect(panel).toHaveTextContent('Gap in trace');
+    expect(panel).toHaveTextContent('Gap in trace. Some steps may be missing.');
+  });
+
+  it('discards buffered calls if the file disappears during paging', async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ events: [lookup], newest: 'ab-2', older: 'ab-2' }))
+      .mockResolvedValueOnce(Response.json({ events: [] }))
+      .mockResolvedValueOnce(new Response(new ReadableStream()));
+    render(<Drawer source={createLiveSource({ fetch, getToken: () => null })} />);
+    await screen.findByText('No calls yet. Live firing starts when an agent uses this memory.');
+    expect(screen.queryByRole('log')).toBeNull();
+    expect(fetch.mock.calls[2]?.[0]).toBe('/api/events?from=oldest');
   });
 
   it('reports a refusal even with the drawer closed', () => {
