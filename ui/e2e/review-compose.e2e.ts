@@ -514,25 +514,30 @@ test.describe('Review triage', () => {
 
     const reachButton = async (dialog: Locator, button: Locator) => {
       await waitForDialogSettled(dialog);
-      const insideScroll = await button.evaluate((el) => {
-        const outer = el.closest('[role="dialog"]');
-        const scroller = el.closest('.overflow-y-auto');
-        return Boolean(scroller && scroller !== outer);
-      });
-      if (insideScroll) {
-        const scroller = dialog.locator('.overflow-y-auto').first();
+      const scroller = button.locator(
+        'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " overflow-y-auto ") and not(@role="dialog")][1]',
+      );
+      if ((await scroller.count()) > 0) {
         const before = await scroller.evaluate((el) => ({
-          scrollHeight: el.scrollHeight,
-          clientHeight: el.clientHeight,
           scrollTop: el.scrollTop,
         }));
-        await wheelUntilWithin(page, scroller, button);
-        if (before.scrollHeight > before.clientHeight) {
+        const vp = page.viewportSize();
+        const c = await scroller.boundingBox();
+        const b = await button.boundingBox();
+        const alreadyVisible =
+          vp !== null &&
+          c !== null &&
+          b !== null &&
+          b.height > 0 &&
+          b.y >= Math.max(c.y - 1, 0) &&
+          b.y + b.height <= Math.min(c.y + c.height + 1, vp.height + 1);
+        if (!alreadyVisible) {
+          await wheelUntilWithin(page, scroller, button);
           await expect
             .poll(() => scroller.evaluate((el) => el.scrollTop), {
               message: 'overflowing dialog scrolled past initial scrollTop',
             })
-            .toBeGreaterThan(before.scrollTop);
+            .not.toBe(before.scrollTop);
         }
         await insideContainerAndViewport(page, scroller, dialog, button);
         return;

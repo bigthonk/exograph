@@ -93,6 +93,8 @@ export function TriageDialog({
   const [sessionReady, setSessionReady] = useState(false);
   const finished = useRef(false);
   const sessionRef = useRef<string | undefined>(undefined);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const didFocusDraft = useRef(false);
   const saveErrorRef = useRef<HTMLDivElement>(null);
   // When the last call in the write session ended: the server counts idleness from it.
   const usedAt = useRef(0);
@@ -103,6 +105,12 @@ export function TriageDialog({
     setSaveError(error);
     setFocusSaveError((n) => n + 1);
   };
+
+  useEffect(() => {
+    if (!draft || didFocusDraft.current) return;
+    didFocusDraft.current = true;
+    textRef.current?.focus();
+  }, [draft]);
 
   useEffect(() => {
     if (focusSaveError === 0) return;
@@ -331,7 +339,8 @@ export function TriageDialog({
           onKeyDown={(event) => {
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
               event.preventDefault();
-              void submit();
+              // A key held down must not answer a refreshed draft nobody has read yet.
+              if (!event.repeat) void submit();
             }
           }}
         >
@@ -349,6 +358,7 @@ export function TriageDialog({
             >
               Text
               <textarea
+                ref={textRef}
                 id={`${id}-text`}
                 className="min-h-28 rounded-md border border-line-control bg-surface px-3 py-2 text-md font-normal text-fg"
                 value={text}
@@ -456,6 +466,10 @@ export function TriageDialog({
                 aria-disabled={!ready || saving || undefined}
                 aria-busy={saving || undefined}
                 aria-describedby={!ready ? `${id}-reason` : undefined}
+                onClick={(event) => {
+                  // The second click of a double click must not confirm a refreshed stale draft.
+                  if (event.detail > 1) event.preventDefault();
+                }}
               >
                 {saving ? 'Appending…' : 'Append'}
               </Button>

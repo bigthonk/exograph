@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -569,6 +569,7 @@ describe('the review inbox', () => {
     });
 
     const text = await within(dialog).findByLabelText('Text');
+    expect(text).toHaveFocus();
     const form = text.closest('form');
     expect(form).toHaveClass('min-h-0', 'flex-1');
     const formScroll = text.closest('.overflow-y-auto');
@@ -585,6 +586,59 @@ describe('the review inbox', () => {
     expect(document.getElementById(reasonId ?? '')).toHaveTextContent(
       'Confirm a source, a code:// anchor, or an unsourced marker.',
     );
+
+    // Escape still reaches the dialog after the delayed draft replaces the loading body.
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
+  it('ignores repeated Ctrl+Enter and double-clicks after a stale checksum', async () => {
+    let attempts = 0;
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    api.post = (route, body, options) => {
+      if (route === 'review_accept') {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.reject(
+            new ApiError(409, 'stale_checksum', 'the note changed', {
+              error: { code: 'stale_checksum', message: 'the note changed' },
+            }),
+          );
+        }
+      }
+      return inner(route, body, options);
+    };
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Endorse' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, dialog);
+
+    const text = within(dialog).getByLabelText('Text');
+    await user.click(text);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent(/Your text is kept; submit again/);
+    expect(attempts).toBe(1);
+
+    // Held Ctrl+Enter (repeat: true) and the second click of a double-click (detail: 2)
+    // must not silently confirm the refreshed draft.
+    fireEvent.keyDown(text, { key: 'Enter', ctrlKey: true, repeat: true });
+    const append = within(dialog).getByRole('button', { name: 'Append' });
+    fireEvent.click(append, { detail: 2 });
+    expect(attempts).toBe(1);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    // A distinct click submits the refreshed draft.
+    await user.click(append);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(attempts).toBe(2);
   });
 
   it('moves keyboard focus to the save error after a failed shortcut submission', async () => {
