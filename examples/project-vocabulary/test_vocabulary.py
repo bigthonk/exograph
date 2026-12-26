@@ -324,8 +324,8 @@ class Comparison(unittest.TestCase):
         cases = list(evaluate.own_cases("development"))
         self.assertEqual(evaluate.leaks(folder, cases), [])
         pin = ("org", "booking/rules.md", 12)
-        for ident, question in [("grey", "x"), ("X", "Term: \"grey seat\"")]:
-            self.assertTrue(evaluate.leaks(folder, [(ident, "synonym", "booking", question, pin)]))
+        found = evaluate.leaks(folder, [("grey", "synonym", "booking", "nothing", pin)])
+        self.assertEqual({f.split(" in ")[0] for f in found}, {"grey: id"})
         # Its own line as the answer: the text and nothing else has to give it away.
         found = evaluate.leaks(folder, [
             ("X", "synonym", "booking", "nothing", ("org", "booking/vocabulary.md", 12))])

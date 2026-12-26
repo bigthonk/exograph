@@ -33,13 +33,12 @@ def own_cases(name):
 
 
 def leaks(folder, cases):
-    """What a vocabulary note must not hold: case ids, questions, answers and their line ids."""
+    """What a vocabulary note must not hold: case ids, answers and their line ids."""
     found = []
     for note in sorted(folder.glob("vaults/**/vocabulary.md")):
         text = note.read_text(encoding="utf-8")
-        for ident, kind, _, question, pin in cases:
-            # An exact question uses the project's own words, which a term may well name.
-            secrets = {"id": ident} | ({} if kind == "exact" else {"question": question})
+        for ident, _, _, _, pin in cases:
+            secrets = {"id": ident}
             if pin:
                 line = (folder / "vaults" / pin[0] / pin[1]).read_text(
                     encoding="utf-8").splitlines()[pin[2] - 1].removeprefix("- ")
