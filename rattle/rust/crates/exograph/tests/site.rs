@@ -332,7 +332,7 @@ fn init_follows_the_install_command_whatever_the_release_is() {
     }
     let step = between(
         &page(),
-        "<h3>Then connect your assistant</h3>",
+        "<h3>Connect your assistant</h3>",
         "<pre class=\"big\"><code>exograph init</code></pre>",
     );
     assert_eq!(step.trim(), "", "nothing comes before `init`");

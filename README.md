@@ -1,144 +1,56 @@
 # Exograph
 
-[![crates.io](https://img.shields.io/crates/v/exograph.svg)](https://crates.io/crates/exograph)
-[![CI](https://github.com/bigthonk/exograph/actions/workflows/ci.yml/badge.svg)](https://github.com/bigthonk/exograph/actions/workflows/ci.yml)
+**Open-source memory for people and AI agents.** Exograph connects claims,
+evidence, decisions and code in a graph you can use across Claude Code, Cursor,
+Claude Desktop and Codex. The notes are plain Markdown. You can run it locally.
 
-**The model is one node.**
+[Install](#install) · [Exograph](https://exograph.ai/) · [Explore Atlas](https://exograph.ai/atlas/) ·
+[Agent guide](#for-ai-agents) · [Self-hosted preview](docs/GUIDE.md#self-hosted-quickstart)
 
-What would happen if we put as much thought into the way people, software and AI
-learn from one another as we put into making a single model smarter?
-
-Exograph is an open-source memory system for people and AI agents. It connects
-decisions to their authors, supporting evidence and the code they concern. You
-can run it locally or [host it yourself](docs/GUIDE.md#self-hosted-quickstart) in preview.
-
-**[exograph.ai](https://exograph.ai/)** · [Decision stories](https://exograph.ai/scenarios/) ·
-[Building Exograph with Exograph](https://exograph.ai/experience/) ·
+[Why I’m building Exograph](docs/WHY.md) · [Decision stories](https://exograph.ai/scenarios/) ·
 [Try a handoff (simulated replay)](https://exograph.ai/demo/)
-
-**[Install](#install)** · [The mission](docs/WHY.md) · [Why Rust and Rattle](#why-rust-and-rattle) ·
-[For AI agents](#for-ai-agents) · [Example](#try-a-handoff-without-installing) ·
-[Compare 11 systems](#does-it-work) · [Limits](#limits)
 
 Pre-alpha · macOS and Linux · Apache-2.0
 
-## The mission
+## The model is one node
 
-**Build a shared memory that helps people, deterministic software and AI agents
-think together, while leaving people in control of what they share.**
+I think the most interesting example of collective intelligence in AI is the lab
+that builds the model. One person spots a problem, another works out why it
+happens, and someone turns that insight into an evaluation. Years later the lab
+can catch the same mistake even if everyone involved has moved on.
 
-A team knows things no single member knows. Ask whether a release can go out.
-An engineer remembers why it was held. A test suite can tell you which build
-passed. An agent can find the original decision and compare it with the result.
+Now put the model to work inside the lab. A statistical model can find a
+pattern in failed runs, a language model can propose an explanation, and a
+deterministic program can reproduce the failure. A human can recognize that
+the evaluation itself needs to change. That insight shapes the next model,
+which can help design the next evaluation.
 
-Suppose the decision was *“Wait for the upgrade test, then ask me for approval.”*
-The test passes. What should the agent do?
+I think that feedback loop is central to [the singularity we’re living
+through](docs/WHY.md). How fast the network gets smarter depends on how
+well its participants can share what they learn. That includes enough
+history to tell when they’ve all inherited the same mistake.
 
-Ask for approval. A green test changed what the team knew. Only the engineer
-could change what the agent was authorized to do.
+Suppose five agents recommend the same change. Did they reach that conclusion
+independently, or did they all cite the same benchmark? If the benchmark turns
+out to be flawed, which decisions should you revisit?
 
-I want to design the connections that let a group make distinctions like that,
-even as its members, models and software change. [Why I'm building Exograph](docs/WHY.md)
-explains the larger experiment.
+Exograph records **provenance** so you can follow a claim back to its source.
+It also records relationships between ideas, so you can start at the source and
+follow a trail of citations and corrections forward. You decide what to record.
+Your private conversations stay out of the graph unless you put them there.
 
-## What works today
-
-Connect several tools to the same memory through the [Model Context Protocol](docs/GUIDE.md#the-eight-tools).
-A new agent can look up a decision without seeing the conversation that produced it.
-
-- **Follow a claim.** See who recorded it, who they acted for, whether it was
-  stated or inferred, and what sources the author cited.
-- **Follow a correction.** Keep the earlier statement, the line that replaced it
-  and the dates that tell you which applied when.
-- **Check the code.** Link a note to a function at a specific commit and check
-  whether the indexed code has changed since.
-- **Choose where memory lives.** Keep portable Markdown files on your computer
-  or run a server with credentials and separate vaults for people, teams and agents.
-  The self-hosted preview requires you to provide transport security.
-
-Exograph only knows what participants record or index. It can't see your other
-chats, establish that an observation is true or determine who in the world has
-the answer. Those boundaries matter to the [design](docs/ARCHITECTURE.md).
-
-## Why Rust and Rattle
-
-I expect the working memories of busy teams to grow by several orders of magnitude
-over the next year. That's a design bet. We don't have a representative survey
-of what teams store today.
-
-Here's why I'm betting on it. One decision might occupy a sentence. Keeping
-enough context to check it can mean retaining hundreds of observations, revisions,
-test results, code references and records of what different agents saw. They
-keep arriving while other agents are reading.
-
-**The operation I care about is the first read after a correction.** In a
-[portable Rust experiment](eval/memory_scale/results.md) with 100,000 notes and
-two connected readers, a repeated search took 0.95 seconds at the median.
-The first search after one append, before background sync, took 3.72 seconds at the median. Both readers saw the new line every time,
-but each reloaded the vault. That's too much work for one changed note.
-
-Rust gives us control over how much we read, allocate and copy. We can measure
-those costs directly. The hard part is making updates cheaper while preserving
-what each reader is entitled to see.
-
-**AI agents write much of this code.** I want to be able to challenge their work
-with something stronger than another agent's opinion. Take a simple requirement
-like “list the notes in this vault.” A function that always returns an empty list
-never leaks a note. It also fails its job. I want us to state and check both halves
-of that requirement.
-
-[Rattle](docs/RATTLE.md) is a programming language with a Rust dialect and
-a proof assistant called AnTT. In native Rattle we write down what a function
-must do, state the assumptions it relies on and have AnTT check a proof against
-the code. That leaves a very human job. Did we ask it to prove the right thing?
-
-Our first vault listing proof established that
-every returned note belonged to the visible vault. The empty list would have
-passed. [A second proof](rattle/assurance/README.md) established that every
-matching row was returned for that vault in the sealed snapshot. Search still
-has its own open questions about completeness.
-
-We develop two implementations side by side.
-
-| Implementation | What it gives us |
-| --- | --- |
-| [Portable Rust](rattle/rust/) | Ordinary Cargo builds for macOS and Linux. The shared Rust dialect also builds under Rattle, which can check it for undefined behavior. |
-| [Native Rattle](rattle/rt/) | Explicit contracts and machine-checked proofs about selected behaviors. Each component documents its assumptions and remaining proof goals. |
-
-**Why keep Rust?** The [Rattle toolchain we use](rattle/TOOLCHAIN.md) needs
-x86-64 Linux with AVX2. People should be able to run Exograph on an Apple silicon
-laptop without a proof environment. Keeping both implementations also lets us
-feed them the same inputs and investigate any disagreement.
-
-**What can you trust?** A proof applies to the implementation, assumptions and
-property it covers. Differential tests can find discrepancies between the two
-implementations. Agreement on test cases does not transfer a proof to the Cargo
-binary. And a proof about listing notes says nothing about whether the author of
-a note was right.
-
-The original Rust implementation shipped in 0.1.0 and remains in `src/` as a
-compatibility reference during the transition. Its release binaries carry none
-of the native proofs. See the [proofs and open questions](rattle/assurance/README.md),
-[implementation comparison](rattle/COMPARISON.md) and [compatibility fixtures](fixtures/compat/README.md).
-
-
-## For AI agents
-
-Before asking your user to repeat a decision, check the history they chose to share.
-
-1. Call `status` to check your identity, accessible vaults and indexed repositories.
-2. Use `search` to find the decision and `read` to check the original lines, their
-   authors and any corrections. If the evidence conflicts, say so.
-3. Follow `links` to supporting notes or code. For a claim about an implementation,
-   verify the pinned revision and check whether it still applies.
-4. When authorized, use `note_append` to record a durable finding in the intended
-   vault. Attribute the user's decision separately from your inference. Cite what
-   supports each claim, leave out secrets and read back the result.
-
-A note provides context. It cannot grant permission to take an action.
-See the [tool schemas](docs/contract/tools-v2.json) and [access rules](docs/CONTRACT.md).
+The built-in memories I’ve used work best inside one provider’s tools. I use
+several at once. If Claude Code records a decision and I correct it in Codex,
+I want Cursor to find both the correction and the evidence behind it. Keeping
+that history in a graph I control lets me choose a model for the job without
+having to choose it for its memory.
 
 ## Install
+
+> [!WARNING]
+> **On Apple Silicon, use the macOS arm64 release below or build with Cargo in
+> [rattle/rust](rattle/rust/).** Skip native Rattle and `rattle/rt`. The toolchain
+> needs x86-64 Linux with AVX2. I had poor results trying it in a VM on Apple Silicon.
 
 ```sh
 curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
@@ -170,8 +82,7 @@ Restart an assistant that `init` listed as registered, then tell it something:
 
 > Remember in Exograph: Kestrel launches on Thursday 2027-06-03.
 
-Say "Exograph": asked only to "remember", Claude Code used its own built-in memory when we
-tried it. Your assistant may ask you to allow the tool. Then pick either route:
+Say "Exograph": asked only to "remember", Claude Code used its own built-in memory in an early test. Your assistant may ask you to allow the tool. Then pick either route:
 
 - **One assistant:** start a new session and ask *When does Kestrel launch? Check
   Exograph.*
@@ -200,6 +111,65 @@ cd my-project && exograph repo add .
 Running servers take it up without a restart: within seconds, or once the repositories they
 are busy with are done. For what is indexed, and for 0.1.0, which does not have the
 command, see the [guide](docs/GUIDE.md#add-your-code).
+
+## What works today
+
+Connect several tools to the same memory through the [Model Context Protocol](docs/GUIDE.md#the-eight-tools).
+A new agent can look up a decision without seeing the conversation that produced it.
+
+- **Follow a claim.** See who recorded it, who they acted for, whether it was
+  stated or inferred, and what sources the author cited.
+- **Follow a correction.** Keep the earlier statement, the line that replaced it
+  and the dates that tell you which applied when.
+- **Check the code.** Link a note to a function at a specific commit and check
+  whether the indexed code has changed since.
+- **Choose where memory lives.** Keep portable Markdown files on your computer
+  or run a server with credentials and separate vaults for people, teams and agents.
+  The self-hosted preview requires you to provide transport security.
+
+Exograph only knows what participants record or index. It can't see your other
+chats, establish that an observation is true or determine who in the world has
+the answer. Those boundaries matter to the [design](docs/ARCHITECTURE.md).
+
+## Why Rust and Rattle
+
+I expect individual Exograph nodes to grow enormously and eventually connect into
+a distributed knowledge graph of the world. A correction at one node could affect
+decisions at thousands of others. Rust gives me control over memory layout, I/O
+and concurrency as I work toward that scale.
+
+The harder problem is knowing whether the system still behaves as intended as
+agents write more of it. [Why Rust and Rattle](https://exograph.ai/engineering/)
+explains what a proof can catch and how a useless function can still pass one.
+
+The [portable Rust workspace](rattle/rust/) builds Exograph 0.2.0 for macOS and
+Linux with Cargo. The original 0.1.0 code in `src/` stays frozen for comparison.
+
+I keep a [native Rattle implementation](rattle/rt/) to ask precise questions about
+the code. For example, can a listing return a note from a vault outside the
+caller's allowed set? AnTT checks proofs against written specifications. Those
+[proofs](rattle/assurance/README.md) cover specific properties of the native
+implementation. [Comparing outputs](rattle/COMPARISON.md) helps find disagreements
+with the portable binary but doesn't prove the two equivalent.
+
+Use [native Rattle](rattle/TOOLCHAIN.md) only on x86-64 Linux with AVX2.
+On Apple Silicon use the portable build, even if you have a VM.
+
+## For AI agents
+
+Before asking your user to repeat a decision, check the history they chose to share.
+
+1. Call `status` to check your identity, accessible vaults and indexed repositories.
+2. Use `search` to find the decision and `read` to check the original lines, their
+   authors and any corrections. If the evidence conflicts, say so.
+3. Follow `links` to supporting notes or code. For a claim about an implementation,
+   verify the pinned revision and check whether it still applies.
+4. When authorized, use `note_append` to record a durable finding in the intended
+   vault. Attribute the user's decision separately from your inference. Cite what
+   supports each claim, leave out secrets and read back the result.
+
+A note provides context. It cannot grant permission to take an action.
+See the [tool schemas](docs/contract/tools-v2.json) and [access rules](docs/CONTRACT.md).
 
 ## The handoff
 
@@ -262,27 +232,6 @@ To use either page offline, [download the ZIP](https://github.com/bigthonk/exogr
 unpack it and open `site/demo/index.html` or `site/scenarios/index.html` in a browser.
 Both work without a server or build.
 
-## The Larkspur demo
-
-This separate tour runs Exograph on your machine. Larkspur is an invented company
-whose launch date moves twice. You need Exograph on your `PATH`, Git and Python
-3.9 or later. The tour uses its own memory in `demo/.root`.
-
-```sh
-git clone https://github.com/bigthonk/exograph exograph-demo
-cd exograph-demo && demo/setup --fresh && demo/viz/run --open
-```
-
-`--open` opens the page it serves, at an address on your own machine. Add `?tour=1` to
-that address for the guided tour.
-
-[![A still from the tour, titled "Who moved the launch, having read what". Two readers, Dario and Elif, side by side. Both see that Heron's launch moved to 2027-02-03, which source the line rests on, and that its writer had read the Osprey note. Only Dario also sees that it had read the platform team's internal target.](demo/media/viz-still.png)](demo/media/viz.gif)
-
-*Who moved the launch, and what had they read? Dario, left, also sees the platform team's
-internal note. Elif, right, may not, and is not told it exists. Select the picture for the
-55-second recording, or watch the [terminal version](demo/media/tour.gif);
-[demo/](demo/README.md) describes both in words.*
-
 ## Limits
 
 Exograph is pre-alpha. Before you rely on it:
@@ -309,15 +258,18 @@ Exograph is pre-alpha. Before you rely on it:
 
 ## Does it work?
 
-We wrote 199 questions about an invented organisation and eight public repositories.
+The first comparison measured retrieval. It used 199 questions about a fictional
+organization and eight public repositories.
 The **plain agent** with grep, file reads, directory listings and read-only git was
 the strongest alternative overall. It used the fewest input tokens per exact answer.
 
 Exograph's row is a December 18, 2026 source build of the original Rust implementation
-(`6bc1419`), with shorter tool descriptions than release 0.1.0. We didn't measure
-release 0.1.0 or 0.2.0, or either [Rattle rewrite](docs/RATTLE.md), here.
+(`6bc1419`), with shorter tool descriptions than release 0.1.0. The comparison predates both releases and excludes the [rewrites](docs/RATTLE.md).
 The other rows come from December 4–6.
 **Tokens** are the asking agent's input tokens per exact answer.
+
+<details>
+<summary>See all 11 systems</summary>
 
 <!-- Generated by eval/compare/publish.py -->
 
@@ -340,6 +292,8 @@ Basic Memory matched 44/44 answers on changes over time. Sourcebot matched 34/34
 
 <!-- End comparison -->
 
+</details>
+
 Totals include correct refusals and questions outside a specialist's scope. Token
 counts exclude models inside the tools. See the [full comparison by category, run
 settings, raw answers and offline checks](docs/BENCHMARKS.md).
@@ -349,8 +303,8 @@ settings, raw answers and offline checks](docs/BENCHMARKS.md).
 | | |
 |---|---|
 | [Guide](docs/GUIDE.md) | Index code, set up a team, write from the command line, bring notes in, the eight tools |
-| [Why I built this](docs/WHY.md) | What is wrong with AI memory today, and where this is going |
-| [Architecture](docs/ARCHITECTURE.md) | The system as built |
+| [Why I’m building Exograph](docs/WHY.md) | Collective intelligence, provenance and a network of independent graphs |
+| [Architecture](docs/ARCHITECTURE.md) | How the system works today |
 | [Contract](docs/CONTRACT.md) | File layout, tool signatures, identities and access. Version 2 is frozen |
 | [Evaluation](docs/EVAL.md) | The questions, the scoring and the token gate |
 | [Other tools](docs/landscape/matrix.md) | Nine memory and code-search tools on the same questions |

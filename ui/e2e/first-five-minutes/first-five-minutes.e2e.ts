@@ -7,7 +7,7 @@
 // The server, its files and the browser are real. No model runs: a step marked "simulated
 // client" is a tool call this file makes in the assistant's place.
 
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Request } from '@playwright/test';
 
 import { noteLines, vaultDigest } from '../support/disk.ts';
 import {
@@ -204,6 +204,76 @@ async function watchPanel(page: Page): Promise<() => Promise<string[]>> {
     });
   });
   return () => page.evaluate(() => (window as unknown as { seenPanels: string[] }).seenPanels);
+}
+
+/** Whether the page asks for the notes of `VAULT`. */
+const listsVault = (request: Request) => {
+  const { pathname, searchParams } = new URL(request.url());
+  return pathname === '/api/graph' && searchParams.get('vault') === VAULT;
+};
+
+/** Whether the page's last reading of the map from here on is over, with the notes of `VAULT`. */
+function watchReadings(page: Page): () => boolean {
+  // Requests and their ends, in order.
+  const asked = new Map<Request, { from: number; to: number }>();
+  let step = 0;
+  let quiet = 0;
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/graph')
+      asked.set(request, { from: (step += 1), to: Infinity });
+  });
+  const end = (request: Request) => {
+    const at = asked.get(request);
+    if (!at) return;
+    at.to = step += 1;
+    quiet = Date.now() + 500;
+  };
+  page.on('requestfinished', end);
+  page.on('requestfailed', end);
+  return () => {
+    const all = [...asked];
+    if (all.some(([, { to }]) => to === Infinity)) return false;
+    // A reading starts with the counts of all vaults, and lists each vault after that.
+    const counts = all.findLast(([r]) => !new URL(r.url()).searchParams.has('vault'))?.[1];
+    const listings = all.filter(([request]) => listsVault(request)).map(([, at]) => at);
+    if (!counts) return false;
+    if (listings.some(({ from }) => from > counts.to)) return true;
+    // It leaves out a vault that is still being listed for the reading before it. One whose
+    // listing ended just then can be listed again, which the pause would show.
+    return listings.some(({ to }) => to > counts.from) && Date.now() > quiet;
+  };
+}
+
+/** Keeps the live event of a write from the page until the returned call. */
+async function holdWrites(page: Page): Promise<() => Promise<void>> {
+  await page.addInitScript(() => {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    Object.assign(window, { releaseWrites: release });
+    const ask = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const answer = await ask(...args);
+      if (!answer.body || new URL(answer.url).pathname !== '/api/events') return answer;
+      // Whole events only, however the network cuts them. A blank line ends one.
+      let rest = '';
+      const held = new TransformStream<string, string>({
+        async transform(chunk, controller) {
+          const events = (rest + chunk).split('\n\n');
+          rest = events.pop() ?? '';
+          for (const event of events) {
+            if (event.includes('note_append')) await released;
+            controller.enqueue(`${event}\n\n`);
+          }
+        },
+      });
+      const words = answer.body.pipeThrough(new TextDecoderStream()).pipeThrough(held);
+      return new Response(words.pipeThrough(new TextEncoderStream()), answer);
+    };
+  });
+  return () =>
+    page.evaluate(() => {
+      (window as unknown as { releaseWrites: () => void }).releaseWrites();
+    });
 }
 
 /** Fails if the page is loaded again after this. */
@@ -440,6 +510,108 @@ test.describe('the first steps in windows of many sizes', () => {
   });
 });
 
+test.describe('a first note that is on the map before its live event', () => {
+  test('is told of at once, then named and selected when the event comes', async ({ page }) => {
+    const root = tempRoot('first-ahead');
+    let client: StdioAgent | undefined;
+    let ui: UiServer | undefined;
+    try {
+      run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+      ui = await startUi(root, 'person:alice');
+      const seen = await watchPanel(page);
+      await watchCanvas(page);
+      const release = await holdWrites(page);
+      const listening = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/events');
+      await open(page, ui, '/');
+      await page.getByRole('button', { name: 'Open Atlas' }).click();
+      await expect(heading(page, EMPTY)).toBeVisible();
+      await listening;
+
+      client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+      await record(client);
+      // Once the page's own server has it, one check finds it.
+      const server = ui;
+      await expect
+        .poll(async () => JSON.stringify((await server.get('graph', { vault: VAULT })).body), SHOWN)
+        .toContain(NOTE);
+      // A reading of the page's own can be first, and then there is nothing left to press.
+      await expect(async () => {
+        if ((await panel(page).count()) === 0) return;
+        await panel(page).getByRole('button', { name: 'Check again' }).click({ timeout: 500 });
+      }).toPass(SHOWN);
+      await expect(panel(page)).toHaveCount(0, SHOWN);
+      const said = (words: string) => page.getByRole('status').filter({ hasText: words });
+      await expect(said(`The first note is on the map, in ${VAULT}.`)).toHaveCount(1);
+      await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
+      // That it is the note just written, only the event says. Nothing is waited for.
+      await expect(page).not.toHaveURL(/[?&]note=/);
+      expect(await seen()).toEqual(['none', 'empty', 'none']);
+
+      await release();
+      await expect(said(`The first note is on the map: ${NOTE}, in ${VAULT}.`)).toHaveCount(1);
+      await expect(page).toHaveURL(/[?&]note=kestrel\.md/);
+      await expect(page.getByRole('complementary', { name: 'Kestrel' })).toContainText(THURSDAY);
+      expect(await seen()).toEqual(['none', 'empty', 'none']);
+    } finally {
+      await client?.stop();
+      await ui?.stop();
+      removeRoot(root);
+    }
+  });
+});
+
+test('a look at the map while “Check again” lists the vaults leaves the first note its steps', async ({
+  page,
+}) => {
+  const root = tempRoot('first-overlap');
+  let client: StdioAgent | undefined;
+  let ui: UiServer | undefined;
+  try {
+    run(['init', '--root', root, '--name', 'alice', '--no-clients']);
+    ui = await startUi(root, 'person:alice');
+    const seen = await watchPanel(page);
+    await watchCanvas(page);
+    const listening = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/events');
+    await open(page, ui, '/');
+    await page.getByRole('button', { name: 'Open Atlas' }).click();
+    await expect(heading(page, EMPTY)).toBeVisible();
+    await listening;
+
+    // The listing that the check asks for is held while the page reads the map once more.
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const ofVault = (url: URL) =>
+      url.pathname === '/api/graph' && url.searchParams.get('vault') === VAULT;
+    await page.route(ofVault, async (route) => {
+      await answered;
+      await route.continue();
+    });
+    const read = watchReadings(page);
+    const held = page.waitForRequest(listsVault);
+    await panel(page).getByRole('button', { name: 'Check again' }).click();
+    await held;
+    const counts = page.waitForResponse((r) => {
+      const { pathname, searchParams } = new URL(r.url());
+      return pathname === '/api/graph' && !searchParams.has('vault');
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await (await counts).finished();
+    expect(read()).toBe(false);
+    answer();
+    await expect.poll(read, { timeout: 5000 }).toBe(true);
+
+    client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
+    await record(client);
+    await expect(panel(page)).toHaveCount(0, SHOWN);
+    await expect.poll(() => drawnTitles(page), SHOWN).toContain('Kestrel');
+    expect(await seen()).toEqual(['none', 'empty', 'first-write', 'none']);
+  } finally {
+    await client?.stop();
+    await ui?.stop();
+    removeRoot(root);
+  }
+});
+
 for (const [device, viewport] of [
   ['a desktop', { width: 1280, height: 800 }],
   ['a phone', { width: 390, height: 844 }],
@@ -503,8 +675,12 @@ for (const [device, viewport] of [
           });
           await expect(button).toBeInViewport({ ratio: 1 });
         }
+        // The check lists the vaults again after it has said that. A listing asked for before the
+        // note is saved can be answered after it, and then the note is there ahead of its event.
+        const read = watchReadings(page);
         await page.keyboard.press('Enter');
         await expect(page.getByText('Checked. Nothing new yet.')).toBeVisible();
+        await expect.poll(read, SHOWN).toBe(true);
         expect(vaultDigest(root)).toEqual({});
 
         client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
@@ -686,10 +862,7 @@ for (const [device, viewport] of [
       const files = vaultDigest(world.root);
       const seen = await watchPanel(page);
       await watchCanvas(page);
-      const listed = page.waitForResponse((response) => {
-        const { pathname, searchParams } = new URL(response.url());
-        return pathname === '/api/graph' && searchParams.get('vault') === VAULT;
-      });
+      const listed = page.waitForResponse((response) => listsVault(response.request()));
       await open(page, world.alice, '/atlas?vault=person%2Falice');
       await (await listed).finished();
       await expect.poll(() => drawnTitles(page), SHOWN).not.toEqual([]);

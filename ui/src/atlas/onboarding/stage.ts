@@ -109,17 +109,45 @@ export function destinationOf(session: Session): string | null {
   return session.vaults.write[0] ?? null;
 }
 
+/** How many notes each vault has. A listing can be ahead of the overview, as in `hasNotes`. */
+function countsOf({ overview, vaults }: AtlasSnapshot) {
+  return (overview?.vaults ?? []).map(({ id, notes }) => ({
+    id,
+    notes: Math.max(notes, vaults.get(id)?.loaded ?? 0),
+  }));
+}
+
 /** Where the first memory is once the map has notes; null when that cannot be told. */
 export function firstMemoryOf(
-  { overview, vaults: listings }: AtlasSnapshot,
+  snapshot: AtlasSnapshot,
   write: FirstWrite | null,
 ): FirstMemory | null {
-  // A listing can be ahead of the overview, as in `hasNotes`.
-  const vaults = (overview?.vaults ?? []).map(({ id, notes }) => ({
-    id,
-    notes: Math.max(notes, listings.get(id)?.loaded ?? 0),
-  }));
+  const vaults = countsOf(snapshot);
   if (write && vaults.some(({ id, notes }) => id === write.vault && notes > 0)) return write;
   const vault = onlyVault(vaults);
   return vault === null ? null : { vault };
+}
+
+/**
+ * The one note that the map has, at Now, with its vault alone while its listing is on the way.
+ * Null when there can be another, or the map is not of Now or is about to leave it.
+ */
+export function onlyNoteOf({
+  overview,
+  vaults,
+  asOf,
+  pendingAsOf,
+}: AtlasSnapshot): { vault: string; note?: string } | null {
+  if (!overview || overview.cut || asOf !== null || typeof pendingAsOf === 'string') return null;
+  // A listing can know of more notes than the overview counted, or than it holds.
+  const held = overview.vaults
+    .map(({ id, notes }) => ({ id, notes, listing: vaults.get(id) }))
+    .filter(({ notes, listing }) => notes || listing?.total || listing?.loaded || listing?.cut);
+  const [only] = held;
+  if (!only || held.length > 1 || only.notes > 1) return null;
+  const { id: vault, listing } = only;
+  if (listing && (listing.total > 1 || listing.loaded > 1 || listing.partial || listing.cut))
+    return null;
+  const note = listing?.folders.flatMap(({ notes }) => notes)[0]?.path;
+  return note === undefined ? { vault } : { vault, note };
 }

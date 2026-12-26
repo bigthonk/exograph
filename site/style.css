@@ -100,6 +100,11 @@ section.band {
 position: relative;
 }
 
+/* Old bookmarks and the footer still open the technical example on demand. */
+#file:not(:target):not(:has(:target)) {
+display: none;
+}
+
 section.band + section.band::before {
 content: "";
 position: absolute;
@@ -248,30 +253,39 @@ align-items: center;
 gap: 4%;
 }
 .launch-hero {
-padding-block: clamp(1.5rem, 4vw, 4rem);
+display: block;
 overflow-wrap: anywhere;
+padding-block: clamp(2rem, 5vw, 5rem);
+}
+.pitch, .mission, #benchmarks {
+max-width: 48rem;
+}
+.pitch {
+margin-inline: auto;
+}
+section.mission, section#benchmarks {
+max-width: calc(48rem + max(10vw, 36px));
 }
 .launch-hero h1 {
-text-wrap: balance;
+font-size: clamp(2.6rem, 6.3vw, 4.75rem);
+letter-spacing: -.05em;
 }
 .launch-hero h1 em {
 display: inline-block;
-max-width: 100%;
 }
-.launch-hero .lead {
-max-width: 45ch;
+.pitch .lead {
+text-wrap: pretty;
+font-family: Georgia, serif;
+font-size: clamp(1.35rem, 2.4vw, 1.85rem);
+line-height: 1.36;
+margin-block: 1rem;
 }
-[data-poster] {
-margin: 0;
+.pitch p, .mission p, #benchmarks p {
+max-width: 65ch;
 }
-[data-poster] img {
-display: block;
-width: 100%;
-height: auto;
-border-radius: var(--radius-large);
-}
-[data-poster] figcaption {
-margin-top: var(--space-1);
+.pitch p:not(.small, .lead), .mission p, #benchmarks > p {
+font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
+line-height: 1.5;
 }
 .eyebrow, .voices strong {
 font: 650 .75rem/1.5 ui-monospace, Menlo, monospace;
@@ -515,6 +529,7 @@ color: var(--on-thread);
 }
 
 .sun a,
+.sun summary,
 .sun .small {
 color: inherit;
 }
