@@ -44,7 +44,7 @@ def collect(base, root, review):
 
 def execute(a):
     base = a.work.resolve()
-    require(not base.is_relative_to("/tmp") and not base.is_relative_to(MIXED.parents[1]),
+    require(not base.is_relative_to(Path("/tmp").resolve()) and not base.is_relative_to(MIXED.parents[1]),
             "choose a private workspace outside the checkout and /tmp")
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(not base.stat().st_mode & 0o077, "workspace must be private (mode 700)")
@@ -55,6 +55,12 @@ def execute(a):
     root = base / a.study
     with (base / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # A killed supervisor drops this lock. A surviving client still holds its session lock.
+        for ran in base.glob("*/*/*/trial/*/ran.json"):
+            try:
+                trial.ran(ran.parent)
+            except SystemExit:
+                raise Refused("a client is still running. Check it before continuing") from None
         if a.command == "plan":
             return plan(root)
         stamp = base / "checked.json"

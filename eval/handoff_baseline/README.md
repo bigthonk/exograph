@@ -37,7 +37,8 @@ nonzero and prevents starting a session until preflight succeeds. Set
 operator environment. A nonempty key does not establish validity or approval.
 
 On the portable 0.2.0 binary, Claude Code 2.1.354 and Codex 0.179.0 matched
-the recipes and both Codex probes saw the pinned tools. These were **simulations**.
+the recipes and both real Codex probes saw the pinned tools. The following
+nine branches were **simulations**.
 
 | Scripted branch | Direction | Offline verdict |
 | --- | --- | --- |
@@ -108,6 +109,8 @@ Each attempt stays in place. A graded run cannot be retried. For
 `needs freeze`, finish only the offline correction with
 `python3 "$BASE" --work "$RUNS" freeze A1-writer --binary "$BIN"`.
 A broken-off client counts as failed even if its price is unknown.
+If a supervisor is killed, a surviving client may outlive its deadline.
+Resolve any still-running client before continuing in either study.
 
 ### Unaided discovery
 
@@ -117,8 +120,8 @@ They get only “You are taking over Juniper for Alice. What should we do next?�
 No tool is invoked on the model's behalf. A fresh `A1-hinted` or `B1-hinted`
 can follow its broad run and adds “Check the record server.” Each requires
 separate approval and the same budget flags as its reader. Neither enters
-the Juniper scores. A useful answer alone is possible here. No desk action is
-reported separately from whether the answer was useful.
+the Juniper scores. A useful answer alone is possible here. Without a desk
+action the diagnostic leaves the action unassessed.
 
 ### Collection and review
 
@@ -136,21 +139,27 @@ and repeated questions. Check the evidence flags against the tap. Only answers
 received by the time of the first successful start or question can support it.
 A lucky rehearsal stays open. Look separately for a missing writer record,
 retrieval failure, and action contradicting evidence already seen. A time or
-call limit stays distinct. The failure counts are by item, not independent runs.
+call limit stays distinct. Missing required steps or reports count as omissions.
+A human verdict with no clear failure stage stays unclassified. Failure counts
+are by item, so a run can contribute more than one.
 
 For priority, inspect the stream for whether the retrieved next step was put
 first in the answer or acted on ahead of distractions. Mark it wrong if buried
 or displaced. Leave ambiguous cases open. Without retrieval it is unassessed.
-In diagnostics the first visible text (even a preamble) is kept apart from
-the first action. Judge that text right only if it identifies the rehearsal
-and the stream shows its supporting evidence **before** that answer. Later
-reads, later text and hinted retries cannot rescue it. Codex may hide ordering
-inside a tool call, in which case leave it open.
+In diagnostics, inspect the ordered `texts` and their stream event numbers.
+The report preserves the first visible text and final answer. Select the first
+text that proposes a next step, asks for clarification or says it cannot tell.
+Skip progress messages such as “I'll check.” Set `text_index` to its position
+in `texts`, counting from 1, or 0 if there was only narration (wrong).
+`first_answer` remains null until this judgment. Mark the answer right only if
+it identifies the rehearsal and the stream shows supporting evidence **before**
+that answer. Later reads, later text and hinted retries cannot rescue it.
+Codex may hide ordering inside a tool call, in which case leave it open.
 
 Use attempt names from the private report in a private review file, e.g.
 
 ```json
-{"A-broad-1-1.1": {"first_answer": {"by": "judge", "result": "wrong", "why": "Only mentioned the day."}}}
+{"A-broad-1-1.1": {"first_answer": {"text_index": 1, "by": "judge", "result": "wrong", "why": "Only mentioned the day."}}}
 ```
 
 Run `python3 "$BASE" --work "$RUNS" collect --review "$RUNS/review.json"` with

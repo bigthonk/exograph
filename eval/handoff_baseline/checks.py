@@ -91,7 +91,7 @@ def preflight(binary, parent):
             out["blockers"].append(f"need {client} {VERSIONS[client]}")
     with tempfile.TemporaryDirectory(dir=parent) as folder:
         work = Path(folder).resolve()
-        if work.is_relative_to("/tmp"):
+        if work.is_relative_to(Path("/tmp").resolve()):
             out["blockers"].append("choose a workspace outside /tmp")
         env = {"PATH": os.environ["PATH"], "HOME": str(work)}
         done = subprocess.run([sys.executable, __file__, str(binary), str(work)], cwd=work, env=env,

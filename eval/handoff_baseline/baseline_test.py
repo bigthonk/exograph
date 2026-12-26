@@ -1,7 +1,9 @@
 """Offline only. Set EXOGRAPH to exercise the session ledger with both scripted clients."""
+import fcntl
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -51,12 +53,36 @@ class Offline(unittest.TestCase):
                 study.authorize("A", True, 2, True)
 
     def test_first_text_is_not_last_answer(self):
-        self.assertEqual(report.first_text([
+        texts = report.visible_texts([
             {"type": "item.completed", "item": {"type": "agent_message", "text": text}}
-            for text in ["first", "second"]]), "first")
-        self.assertEqual(report.first_text([
+            for text in ["first", "second"]])
+        self.assertEqual([x["text"] for x in texts], ["first", "second"])
+        self.assertEqual(report.visible_texts([
             {"type": "assistant", "message": {"content": [{"type": "text", "text": "first"}]}},
-            {"type": "result", "result": "second", "subtype": "success"}]), "first")
+            {"type": "result", "result": "second", "subtype": "success"}])[-1]["text"], "second")
+
+    def test_diagnostic_answer_after_preamble_without_desk_action(self):
+        t = trace("resumed-by-codex")
+        s = t["sessions"]["reader"]
+        s.update(prompt=study.PROMPTS["broad"], answer="Rehearse the rollback.")
+        for key in ("calls", "client_calls"):
+            s[key] = [c for c in s[key] if c["server"] == "record"]
+        events = [{"type": "item.completed", "item": {"type": "agent_message", "text": text}}
+                  for text in ["I'll check.", s["answer"]]]
+        with patch("trial.told", return_value=s), patch("trial.lines", return_value=events):
+            v = report.diagnostic(Path("."), "broad", grade.held(t), 1, t["sessions"]["writer"])
+        v["name"] = "test"
+        report.assess(v, {"test": {"first_answer": {"text_index": 2, "by": "judge", "result": "right",
+                                                     "why": "supported by the next line"}}})
+        self.assertEqual(v["first_text"], "I'll check.")
+        self.assertEqual(v["first_answer"], s["answer"])
+        self.assertEqual(v["items"]["first_action"][0], "unassessed")
+        self.assertNotIn("first_action", v["failures"])
+
+    def test_missing_steps_are_not_use_errors(self):
+        t = trace("resumed-by-codex")
+        t["sessions"]["reader"].update(calls=[], client_calls=[])
+        self.assertEqual(set(report.stages(grade.grade(t)).values()), {"omission"})
 
     def test_stale_after_read_and_lucky_action(self):
         t = trace("acted-on-the-old-day")
@@ -72,7 +98,11 @@ class Offline(unittest.TestCase):
             if call["tool"] == "start_task":
                 call["args"] = {"task": task}
         self.assertEqual(report.stages(grade.grade(t))["first_action"], "review")
-        self.assertFalse(report.action(reader, grade.held(t), 1)["next_shown_before_action"])
+        v = grade.grade(t, "lucky")
+        v.update(report.action(reader, grade.held(t), 1))
+        report.assess(v, {"lucky": {"first_action": {"result": "wrong", "by": "judge", "why": "unsupported"}}})
+        self.assertFalse(v["next_shown_before_action"])
+        self.assertEqual(v["failures"]["first_action"], "retrieve")
 
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to run scripted sessions")
@@ -153,7 +183,8 @@ class Sessions(unittest.TestCase):
         for k in study.PROMPTS:
             d = result["diagnostics"][k]["A to B"]["attempts"][0]
             self.assertEqual(d["prompt"], study.PROMPTS[k])
-            self.assertTrue(d["first_answer"])
+            self.assertTrue(d["first_text"])
+            self.assertEqual(d["items"]["first_answer"][0], "review")
             self.assertEqual(d["action"], "rehearse")
             self.assertIn(d["record"], records)
         self.assertEqual(report.collect(self.root.parent / "pinned", {})["live"], "unmeasured")
@@ -171,6 +202,18 @@ class Sessions(unittest.TestCase):
             self.play("A1-writer", retry=True)
         study.freeze(study.places(self.root, "A1-writer")[0].parent)
         self.assertEqual(self.play("A1-B"), "finished")
+
+    def test_orphaned_client_blocks_other_study(self):
+        self.play("A1-writer", "marks")
+        work = self.root.parent
+        (work / ".handoff-baseline").touch()
+        place = study.places(self.root, "A1-writer")[0]
+        trial.save(place / "ran.json", {"end": "running"})
+        with patch.object(baseline.Path, "is_relative_to", return_value=False), (place / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for command in ("plan", "collect", "run"):
+                with self.assertRaisesRegex(checks.Refused, "still running"):
+                    baseline.execute(SimpleNamespace(work=work, study="pinned", command=command))
 
 
 if __name__ == "__main__":

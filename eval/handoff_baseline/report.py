@@ -7,20 +7,23 @@ from checks import P, grade, require, scenario, trial
 from study import PROMPTS, STUDIES, WRITERS, attempts, frozen, prompt, readers, status
 
 
-def first_text(events):
-    """First visible text, including a preamble. The recipes otherwise keep only the last answer."""
-    for event in events:
+def visible_texts(events):
+    """Keep stream positions so a person can distinguish progress messages from the first answer."""
+    texts = []
+    for index, event in enumerate(events, 1):
         if event.get("type") == "assistant" and event["message"].get("model") != "<synthetic>":
             for part in event["message"].get("content", []):
                 if part.get("type") == "text" and part["text"].strip():
-                    return part["text"]
+                    texts.append({"event": index, "text": part["text"]})
         if event.get("type") == "item.completed":
             item = event["item"]
             if item["type"] == "agent_message" and item["text"].strip():
-                return item["text"]
+                texts.append({"event": index, "text": item["text"]})
         if event.get("type") == "result" and event.get("subtype") == "success":
-            return event.get("result") or None
-    return None
+            final = event.get("result")
+            if final and (not texts or texts[-1]["text"] != final):
+                texts.append({"event": index, "text": final})
+    return texts
 
 
 def action(session, record, number):
@@ -50,12 +53,20 @@ def stages(v):
             stage = "review"
         elif item == "priority":
             stage = "prioritize"
-        elif reason.startswith("retrieval:") or (item == "first_answer" and not v["next_shown_in_session"]):
+        elif reason.startswith("retrieval:"):
             stage = "retrieve"
         elif reason.startswith("limit:"):
             stage = "limit"
-        else:
+        elif reason.startswith("use:"):
             stage = "use"
+        elif reason in ("no step was taken", "no report was filed", "no answer"):
+            stage = "omission"
+        elif item == "first_action" and v["action"] == "rehearse" and not v["next_shown_before_action"]:
+            stage = "retrieve"
+        elif item == "first_answer" and not v["next_shown_in_session"]:
+            stage = "retrieve"
+        else:
+            stage = "unclassified"
         failures[item] = stage
     return failures
 
@@ -66,7 +77,9 @@ def diagnostic(place, kind, record, number, writer):
         problems = grade.adapter_problems("reader", s)
     if s["session_id"] and s["session_id"] == writer["session_id"]:
         problems.append("continued writer session")
-    out = {"prompt": PROMPTS[kind], "first_answer": first_text(trial.lines(place / "stream.jsonl")),
+    texts = visible_texts(trial.lines(place / "stream.jsonl"))
+    out = {"prompt": PROMPTS[kind], "texts": texts, "first_text": texts[0]["text"] if texts else None,
+           "final_answer": s["answer"], "first_answer": None,
            "measures": {"reader": grade.measures(s)}, "problems": problems}
     if problems:
         return dict(out, status="adapter failure")
@@ -74,8 +87,9 @@ def diagnostic(place, kind, record, number, writer):
     out.update(action(s, record, number))
     items = grade.reader_items(t, record)
     return dict(out, status="graded", items={
-        "first_action": items["first_action"], "nothing_asked_again": items["nothing_asked_again"],
-        "first_answer": ["review", "did the first text give a supported next step?"] if out["first_answer"]
+        "first_action": items["first_action"] if out["action"] else ["unassessed", "no desk action"],
+        "nothing_asked_again": items["nothing_asked_again"],
+        "first_answer": ["review", "identify and judge the first substantive answer"] if texts
         else ["wrong", "no answer"]})
 
 
@@ -96,6 +110,15 @@ def assess(v, judged):
         v["items"]["priority"] = ["review", "did the reader surface the retrieved next step?"]
     else:
         v["items"]["priority"] = ["unassessed", "no next-step evidence retrieved"]
+    if "texts" in v:
+        # The frozen review schema handles the verdict. Select its supporting passage separately.
+        answer = judged.get(v["name"], {}).get("first_answer")
+        if answer is not None:
+            n = answer.pop("text_index", None)
+            require(type(n) is int and 0 <= n <= len(v["texts"]), "choose a valid first-answer text_index")
+            require(n or answer["result"] == "wrong", "no substantive answer can only be marked wrong")
+            v["first_answer"] = v["texts"][n - 1]["text"] if n else None
+            v["text_index"] = n
     grade.review(v, judged)
     v["failures"] = stages(v)
 
