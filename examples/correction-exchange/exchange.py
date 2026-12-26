@@ -188,6 +188,11 @@ def excerpt_of(row):
     return words[: MAX_EXCERPT_CHARS - 3] + "..." if len(words) > MAX_EXCERPT_CHARS else words
 
 
+def plain_excerpt(text):
+    words = " ".join(text.split())
+    return words[: MAX_EXCERPT_CHARS - 3] + "..." if len(words) > MAX_EXCERPT_CHARS else words
+
+
 def key_of(loc):
     return (loc["vault"], loc["note"], loc["line_id"])
 
@@ -390,7 +395,11 @@ def validate_mappings(data):
 
 
 def read_bounded_file(path, limit, *, owner_only=False):
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
         fd = os.open(path, flags)
     except OSError as exc:
@@ -399,8 +408,12 @@ def read_bounded_file(path, limit, *, owner_only=False):
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise Unavailable("not a regular file")
-        if owner_only and (info.st_uid != os.getuid() or (info.st_mode & 0o077)):
-            raise Unavailable("file permissions or ownership are not private")
+        if owner_only and (
+            info.st_uid != os.getuid()
+            or (info.st_mode & 0o077)
+            or info.st_nlink != 1
+        ):
+            raise Unavailable("file permissions, ownership, or link count are not private")
         with os.fdopen(fd, "rb") as handle:
             fd = -1
             data = handle.read(limit + 1)
@@ -505,6 +518,48 @@ def validate_state(data):
     return data
 
 
+def open_private_lock(lock_path, *, exclusive):
+    """Open or safely create a private, single-link regular lock file without blocking on FIFOs."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
+    if exclusive:
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_RDWR | nofollow | nonblock, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                    raise Unavailable("created lock file failed safety check")
+            except BaseException:
+                os.close(fd)
+                raise
+            return fd
+        except FileExistsError:
+            try:
+                fd = os.open(lock_path, os.O_RDWR | nofollow | nonblock)
+            except OSError as exc:
+                raise Unavailable("could not open existing state lock") from exc
+        except OSError as exc:
+            raise Unavailable("could not create state lock") from exc
+    else:
+        try:
+            fd = os.open(lock_path, os.O_RDONLY | nofollow | nonblock)
+        except OSError as exc:
+            raise Unavailable("could not open state lock") from exc
+
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or (info.st_mode & 0o077)
+                or info.st_nlink != 1):
+            raise Unavailable("state lock permissions, ownership, or link count are not private")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 @contextmanager
 def receipt_state(path, *, exclusive=False):
     """Load and optionally update a locked, owner-only local receipt ledger."""
@@ -523,25 +578,10 @@ def receipt_state(path, *, exclusive=False):
     lock_fd = -1
     try:
         if exclusive:
-            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-            try:
-                lock_fd = os.open(lock_path, flags, 0o600)
-                os.fchmod(lock_fd, 0o600)
-            except OSError as exc:
-                raise Unavailable("could not open state lock") from exc
-            info = os.fstat(lock_fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or (info.st_mode & 0o077):
-                raise Unavailable("state lock permissions or ownership are not private")
+            lock_fd = open_private_lock(lock_path, exclusive=True)
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
         elif lock_path.exists() or lock_path.is_symlink():
-            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-            try:
-                lock_fd = os.open(lock_path, flags)
-            except OSError as exc:
-                raise Unavailable("could not open state lock") from exc
-            info = os.fstat(lock_fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or (info.st_mode & 0o077):
-                raise Unavailable("state lock permissions or ownership are not private")
+            lock_fd = open_private_lock(lock_path, exclusive=False)
             fcntl.flock(lock_fd, fcntl.LOCK_SH)
         if target.exists():
             raw = read_bounded_file(target, MAX_STATE_BYTES, owner_only=True)
@@ -725,7 +765,20 @@ def is_direct_human_author(obs):
     )
 
 
-def collect_actor_tokens(obs, substrings, words):
+def collect_obs_identifiers(key, obs, cache, substrings, words):
+    vault, note_path, ident = key
+    if "/" in vault:
+        substrings.add(vault)
+    substrings.add(note_path)
+    substrings.add(ident)
+    note_entry = cache.get((vault, note_path))
+    if note_entry:
+        note_title = title_of(note_entry[1])
+        if note_title:
+            substrings.add(note_title)
+    for src in obs.get("sources") or []:
+        if src.get("target"):
+            substrings.add(src["target"])
     author = obs.get("author") or {}
     actors = list(author.get("chain") or [])
     if author.get("actor"):
@@ -748,8 +801,51 @@ def evidence_is_clean(obs):
     return True
 
 
-def publisher_snapshot(client, target_key, *, require_correction):
-    """Read and verify a published observation and its linear supersession chain."""
+def verify_review_and_disputes(client, obs_key, obs, endorser_keys, dispute_keys, cache, revisions,
+                               forbidden_substrings, forbidden_words):
+    """Verify no active dispute and determine human review basis for a correction observation."""
+    for dkey in sorted(dispute_keys):
+        d_matches, _ = read_observation(client, dkey, cache, revisions)
+        for d_obs in d_matches:
+            collect_obs_identifiers(dkey, d_obs, cache, forbidden_substrings, forbidden_words)
+        if any(not d_obs.get("superseded_by") for d_obs in d_matches):
+            raise Ineligible("disputed")
+
+    endorsement_dates = []
+    for ekey in sorted(endorser_keys):
+        e_matches, _ = read_observation(client, ekey, cache, revisions)
+        for e_obs in e_matches:
+            collect_obs_identifiers(ekey, e_obs, cache, forbidden_substrings, forbidden_words)
+            if (e_obs.get("category") == "endorsed"
+                    and e_obs.get("provenance") == "stated"
+                    and is_direct_human_author(e_obs)
+                    and not e_obs.get("superseded_by")
+                    and evidence_is_clean(e_obs)):
+                written = e_obs.get("written")
+                if written and ISO_DAY_RE.fullmatch(written):
+                    parse_iso_day(written)
+                    endorsement_dates.append(written)
+    if endorsement_dates:
+        return {
+            "reviewed": True,
+            "basis": "human-endorsed",
+            "reviewed_date": max(endorsement_dates),
+        }
+    if is_direct_human_author(obs):
+        written = obs.get("written")
+        if not written or not ISO_DAY_RE.fullmatch(written):
+            raise Ineligible("unreviewed")
+        parse_iso_day(written)
+        return {
+            "reviewed": True,
+            "basis": "human-authored",
+            "reviewed_date": written,
+        }
+    raise Ineligible("unreviewed")
+
+
+def publisher_snapshot(client, target_key, *, require_correction, allow_historical=False):
+    """Read and verify a published observation and its linear, reviewed supersession chain."""
     vault = target_key[0]
     readable, principal = verify_status(client)
     if vault not in readable:
@@ -769,13 +865,7 @@ def publisher_snapshot(client, target_key, *, require_correction):
     matches, texts = read_observation(client, target_key, cache, revisions, require_unique=True)
     obs = matches[0]
     text = texts[0]
-    collect_actor_tokens(obs, forbidden_substrings, forbidden_words)
-    for src in obs.get("sources") or []:
-        if src.get("target"):
-            forbidden_substrings.add(src["target"])
-    note_title = title_of(cache[(vault, target_key[1])][1])
-    if note_title:
-        forbidden_substrings.add(note_title)
+    collect_obs_identifiers(target_key, obs, cache, forbidden_substrings, forbidden_words)
 
     if obs.get("provenance") != "stated":
         raise Ineligible("not_stated")
@@ -783,7 +873,7 @@ def publisher_snapshot(client, target_key, *, require_correction):
         raise Ineligible("not_supersedes")
     if not evidence_is_clean(obs):
         raise Ineligible("unresolved_evidence")
-    if require_correction and obs.get("superseded_by"):
+    if require_correction and not allow_historical and obs.get("superseded_by"):
         raise Ineligible("already_superseded")
 
     valid_from = (obs.get("valid") or {}).get("from")
@@ -818,7 +908,7 @@ def publisher_snapshot(client, target_key, *, require_correction):
             if name == "supersedes":
                 outgoing_supersedes.add(dst_key)
         if dst_key == target_key:
-            if name == "supersedes" and require_correction:
+            if name == "supersedes" and require_correction and not allow_historical:
                 raise Ineligible("already_superseded")
             if name == "endorses":
                 endorser_keys.add(src_key)
@@ -829,50 +919,23 @@ def publisher_snapshot(client, target_key, *, require_correction):
     if not (Counter(ident for _, ident in pointers) <= Counter(k[2] for k in outgoing_all)):
         raise Ineligible("unresolved_evidence")
 
-    # Reject if any active (unsuperseded) contradiction points at this correction.
-    if require_correction:
-        for dkey in sorted(dispute_keys):
-            d_matches, _ = read_observation(client, dkey, cache, revisions)
-            if any(not d_obs.get("superseded_by") for d_obs in d_matches):
-                raise Ineligible("disputed")
-
-    # Determine review basis if this is a correction notice.
     review = None
     if require_correction:
-        endorsement_dates = []
-        for ekey in sorted(endorser_keys):
-            e_matches, _ = read_observation(client, ekey, cache, revisions)
-            for e_obs in e_matches:
-                collect_actor_tokens(e_obs, forbidden_substrings, forbidden_words)
-                if (e_obs.get("category") == "endorsed"
-                        and e_obs.get("provenance") == "stated"
-                        and is_direct_human_author(e_obs)
-                        and not e_obs.get("superseded_by")
-                        and evidence_is_clean(e_obs)):
-                    written = e_obs.get("written")
-                    if written and ISO_DAY_RE.fullmatch(written):
-                        parse_iso_day(written)
-                        endorsement_dates.append(written)
-        if endorsement_dates:
-            review = {
-                "reviewed": True,
-                "basis": "human-endorsed",
-                "reviewed_date": max(endorsement_dates),
-            }
-        elif is_direct_human_author(obs):
-            written = obs.get("written")
-            if not written or not ISO_DAY_RE.fullmatch(written):
-                raise Ineligible("unreviewed")
-            parse_iso_day(written)
-            review = {
-                "reviewed": True,
-                "basis": "human-authored",
-                "reviewed_date": written,
-            }
-        else:
-            raise Ineligible("unreviewed")
+        review = verify_review_and_disputes(
+            client,
+            target_key,
+            obs,
+            endorser_keys,
+            dispute_keys,
+            cache,
+            revisions,
+            forbidden_substrings,
+            forbidden_words,
+        )
 
-    # Walk backwards along the supersession chain, verifying strict linearity (no forks).
+    # Walk backwards along the supersession chain, verifying strict linearity (no forks)
+    # and verifying that every intermediate `[supersedes]` ancestor was also publishable
+    # (reviewed, stated, dated, undisputed) so no permanently unfillable gap can arise.
     chain_keys = [target_key]
     seen_chain = {target_key}
     current_key = target_key
@@ -894,19 +957,15 @@ def publisher_snapshot(client, target_key, *, require_correction):
             p_matches, p_texts = read_observation(client, parent_key, cache, revisions, require_unique=True)
             p_obs = p_matches[0]
             p_text = p_texts[0]
-            collect_actor_tokens(p_obs, forbidden_substrings, forbidden_words)
-            for src in p_obs.get("sources") or []:
-                if src.get("target"):
-                    forbidden_substrings.add(src["target"])
-            p_title = title_of(cache[(vault, parent_key[1])][1])
-            if p_title:
-                forbidden_substrings.add(p_title)
+            collect_obs_identifiers(parent_key, p_obs, cache, forbidden_substrings, forbidden_words)
             if not evidence_is_clean(p_obs):
                 raise Ineligible("unresolved_evidence")
             p_edges = fetch_relation_edges(client, parent_key)
             p_outgoing_all = set()
             p_outgoing_supersedes = set()
             p_incoming_supersedes = set()
+            p_endorsers = set()
+            p_disputes = set()
             for edge in p_edges:
                 src, dst = edge["from"], edge["to"]
                 if "line_id" not in dst:
@@ -915,7 +974,7 @@ def publisher_snapshot(client, target_key, *, require_correction):
                     raise Unavailable("cross-vault relation edge")
                 name = edge["name"]
                 if "line_id" not in src:
-                    if name == "supersedes":
+                    if name in ("supersedes", "contradicts", "endorses"):
                         raise Unavailable("unattributable relation edge")
                     continue
                 src_key, dst_key = key_of(src), key_of(dst)
@@ -925,8 +984,13 @@ def publisher_snapshot(client, target_key, *, require_correction):
                     p_outgoing_all.add(dst_key)
                     if name == "supersedes":
                         p_outgoing_supersedes.add(dst_key)
-                if dst_key == parent_key and name == "supersedes":
-                    p_incoming_supersedes.add(src_key)
+                if dst_key == parent_key:
+                    if name == "supersedes":
+                        p_incoming_supersedes.add(src_key)
+                    elif name == "endorses":
+                        p_endorsers.add(src_key)
+                    elif name == "contradicts":
+                        p_disputes.add(src_key)
             expected_superseders = {key_of(sup) for sup in (p_obs.get("superseded_by") or [])}
             if p_incoming_supersedes != expected_superseders:
                 raise Unavailable("superseded_by disagreed with relation edges")
@@ -935,6 +999,27 @@ def publisher_snapshot(client, target_key, *, require_correction):
             p_pointers = set(POINTER_RE.findall(p_text))
             if not (Counter(ident for _, ident in p_pointers) <= Counter(k[2] for k in p_outgoing_all)):
                 raise Ineligible("unresolved_evidence")
+            if require_correction and p_obs.get("category") == "supersedes":
+                if p_obs.get("provenance") != "stated":
+                    raise Ineligible("unreviewed_ancestor")
+                try:
+                    parse_iso_day((p_obs.get("valid") or {}).get("from"))
+                except ValidationError as exc:
+                    raise Ineligible("unreviewed_ancestor") from exc
+                try:
+                    verify_review_and_disputes(
+                        client,
+                        parent_key,
+                        p_obs,
+                        p_endorsers,
+                        p_disputes,
+                        cache,
+                        revisions,
+                        forbidden_substrings,
+                        forbidden_words,
+                    )
+                except Ineligible as exc:
+                    raise Ineligible("unreviewed_ancestor") from exc
             current_key = parent_key
             current_obs = p_obs
             current_supersedes = p_outgoing_supersedes
@@ -964,9 +1049,19 @@ def publisher_snapshot(client, target_key, *, require_correction):
     }
 
 
-def stable_publisher_snapshot(client, target_key, *, require_correction):
-    first = publisher_snapshot(client, target_key, require_correction=require_correction)
-    second = publisher_snapshot(client, target_key, require_correction=require_correction)
+def stable_publisher_snapshot(client, target_key, *, require_correction, allow_historical=False):
+    first = publisher_snapshot(
+        client,
+        target_key,
+        require_correction=require_correction,
+        allow_historical=allow_historical,
+    )
+    second = publisher_snapshot(
+        client,
+        target_key,
+        require_correction=require_correction,
+        allow_historical=allow_historical,
+    )
     if first != second:
         raise Unavailable("origin memory changed during verification")
     return first
@@ -1004,17 +1099,16 @@ def run_publish(args):
     salt = read_salt_file(args.salt_file)
     chain = args.owners + [args.actor]
 
-    with ReadOnlyClient(args.binary, args.root, chain, "correction-exchange-publisher") as client:
-        snap = stable_publisher_snapshot(client, target_key, require_correction=True)
+    resolved_root = str(Path(args.root).resolve(strict=True))
+    with ReadOnlyClient(args.binary, resolved_root, chain, "correction-exchange-publisher") as client:
+        snap = stable_publisher_snapshot(
+            client,
+            target_key,
+            require_correction=True,
+            allow_historical=args.historical,
+        )
 
-    forbidden_substrings = set(snap["forbidden_substrings"]) | {
-        str(Path(args.root).resolve(strict=True)),
-        target_key[1],
-        target_key[2],
-        snap["superseded_line_id"],
-    }
-    if "/" in target_key[0]:
-        forbidden_substrings.add(target_key[0])
+    forbidden_substrings = set(snap["forbidden_substrings"]) | {resolved_root}
     explanation = validate_explanation(
         args.explanation,
         forbidden_substrings=forbidden_substrings,
@@ -1042,6 +1136,7 @@ def run_publish(args):
     if not args.out:
         return 0, {
             "status": "preview",
+            "historical": bool(snap["superseded"]),
             "notice": notice,
             "confirmation": confirmation,
             "withheld_structured_fields": WITHHELD_STRUCTURED_FIELDS,
@@ -1057,6 +1152,7 @@ def run_publish(args):
     atomic_write_private(args.out, canonical_bytes(notice) + b"\n")
     return 0, {
         "status": "written",
+        "historical": bool(snap["superseded"]),
         "out": str(Path(args.out)),
         "notice_id": notice["notice_id"],
         "confirmation": confirmation,
@@ -1068,8 +1164,9 @@ def classify_delivery(mapping, ledger_notices, notice):
 
     Enforces a strict bijection between sequence numbers and revision IDs across the
     baseline pin, all recorded notices, and the incoming notice so chain forks and
-    equivocations are caught as conflicts, and bounds sequence gaps to prevent
-    unbounded memory allocation.
+    equivocations are caught as conflicts. Bounds sequence gaps to prevent unbounded
+    memory allocation, and only marks a late notice `stale` when recorded edges
+    provably connect it to a higher revision.
     """
     base_seq = mapping["baseline_sequence"]
     base_rev = mapping["baseline_revision"]
@@ -1083,6 +1180,7 @@ def classify_delivery(mapping, ledger_notices, notice):
     seq_to_rev = {base_seq: base_rev}
     rev_to_seq = {base_rev: base_seq}
     seen_by_seq = {}
+    child_of = {}
 
     def register_fact(s, r, source):
         if s in seq_to_rev and seq_to_rev[s] != r:
@@ -1099,6 +1197,10 @@ def classify_delivery(mapping, ledger_notices, notice):
         if item["sequence"] > base_seq and (item["sequence"] - base_seq) > MAX_SEQUENCE_GAP:
             raise Unavailable("receipt ledger exceeds sequence gap bound")
         seen_by_seq[item["sequence"]] = rec_id
+        child_of[(item["superseded_sequence"], item["superseded_revision"])] = (
+            item["sequence"],
+            item["revision"],
+        )
         for s, r in (
             (item["sequence"], item["revision"]),
             (item["superseded_sequence"], item["superseded_revision"]),
@@ -1168,11 +1270,30 @@ def classify_delivery(mapping, ledger_notices, notice):
         remaining = sorted(
             s for s in range(base_seq + 1, highest_seq) if s not in seen_by_seq and s != seq
         )
+        # Only claim a higher recorded revision supersedes this notice when known
+        # recorded supersession edges provably connect (seq, rev) forward.
+        cur = (seq, rev)
+        seen_walk = {cur}
+        while cur in child_of:
+            nxt = child_of[cur]
+            if nxt in seen_walk:
+                raise Unavailable("cycle in recorded receipt history")
+            seen_walk.add(nxt)
+            cur = nxt
+        if cur[0] > seq:
+            return {
+                "delivery": "stale",
+                "fills_gap": True,
+                "stale_reason": "superseded_by_higher_recorded_revision",
+                "superseded_by_recorded": cur[1],
+                "highest_sequence": highest_seq,
+                "highest_revision": highest_rev,
+                "missing_sequences": remaining,
+            }
         return {
-            "delivery": "stale",
+            "delivery": "out_of_order",
             "fills_gap": True,
-            "stale_reason": "superseded_by_higher_recorded_revision",
-            "superseded_by_recorded": highest_rev,
+            "disconnected_from_highest": True,
             "highest_sequence": highest_seq,
             "highest_revision": highest_rev,
             "missing_sequences": remaining,
@@ -1195,6 +1316,7 @@ def classify_delivery(mapping, ledger_notices, notice):
     )
     return {
         "delivery": "out_of_order",
+        "fills_gap": False,
         "highest_sequence": highest_seq,
         "highest_revision": highest_rev,
         "missing_sequences": missing,
@@ -1244,11 +1366,50 @@ def recipient_ref_snapshot(client, start_key, readable, shared_revisions):
             if src["vault"] != vault or dst["vault"] != vault:
                 raise Unavailable("cross-vault relation edge")
             name = edge["name"]
+            dst_key = key_of(dst)
             if "line_id" not in src:
                 if name in ("supersedes", "contradicts"):
                     raise Unavailable("unattributable relation edge")
+                if dst_key != current_key or name != "mentions":
+                    continue
+                # Preserve explicit incoming line pointers from non-observation Markdown lines.
+                check_loc_revision(dst)
+                check_loc_revision(src)
+                edge_count += 1
+                if edge_count > MAX_GRAPH_EDGES:
+                    raise Unavailable("dependent graph exceeded edge budget")
+                src_body, src_rows = read_note_cached(client, src["vault"], src["note"], cache)
+                if src_body["loc"]["checksum"] != src["checksum"]:
+                    raise Unavailable("source note changed during walk")
+                span = src.get("lines")
+                if span:
+                    first, last = span
+                    if not (1 <= first <= last <= len(src_rows)):
+                        raise Unavailable("source line span out of bounds")
+                    src_ref = f"{src['vault']}:{src['note']}#L{first}" if first == last else (
+                        f"{src['vault']}:{src['note']}#L{first}-L{last}"
+                    )
+                    src_excerpt = plain_excerpt(" ".join(src_rows[first - 1 : last]))
+                else:
+                    src_ref = f"{src['vault']}:{src['note']}"
+                    src_excerpt = None
+                dep_id = (src_ref, name, current_key)
+                if dep_id not in dependents or depth + 1 < dependents[dep_id]["depth"]:
+                    dependents[dep_id] = {
+                        "ref": src_ref,
+                        "relation": name,
+                        "via": format_ref(current_key),
+                        "depth": depth + 1,
+                        "category": None,
+                        "provenance": None,
+                        "written": None,
+                        "valid_from": None,
+                        "excerpt": src_excerpt,
+                        "locally_superseded": False,
+                    }
                 continue
-            src_key, dst_key = key_of(src), key_of(dst)
+
+            src_key = key_of(src)
             if current_key not in (src_key, dst_key):
                 raise Unavailable("unrelated edge returned")
             check_loc_revision(src)
@@ -1379,10 +1540,11 @@ def inspect_mapping_refs(client, parsed_refs):
     return merged
 
 
-def root_profile_id(root_path, chain):
+def resolve_root_identity(root_path, chain):
     resolved = Path(root_path).resolve(strict=True)
     info = resolved.stat()
-    return sha256_prefixed(canonical_bytes([str(resolved), info.st_dev, info.st_ino, list(chain)]))
+    profile = sha256_prefixed(canonical_bytes([str(resolved), info.st_dev, info.st_ino, list(chain)]))
+    return resolved, profile
 
 
 def _evaluate_recipient(args, state):
@@ -1396,8 +1558,9 @@ def _evaluate_recipient(args, state):
             "authority": "advisory_only",
             "remote_authority_claimed": False,
             "vault_writes": 0,
+            "local_refs_checked": False,
             "complete": False,
-        }, None
+        }, None, None
 
     raw_mappings = read_bounded_file(args.mappings, MAX_MAPPINGS_BYTES)
     try:
@@ -1411,8 +1574,9 @@ def _evaluate_recipient(args, state):
             "authority": "advisory_only",
             "remote_authority_claimed": False,
             "vault_writes": 0,
+            "local_refs_checked": False,
             "complete": False,
-        }, None
+        }, None, None
 
     origin_id = notice["origin_id"]
     stable_ref = notice["stable_ref"]
@@ -1439,8 +1603,8 @@ def _evaluate_recipient(args, state):
             "delivery": "unknown_publisher",
             "action_needed": False,
             "local_refs_checked": False,
-            "complete": True,
-        }, None
+            "complete": None,
+        }, None, None
 
     pair = (origin_id, stable_ref)
     if pair not in mappings:
@@ -1450,12 +1614,12 @@ def _evaluate_recipient(args, state):
             "delivery": "unmapped_reference",
             "action_needed": False,
             "local_refs_checked": False,
-            "complete": True,
-        }, None
+            "complete": None,
+        }, None, None
 
     mapping = mappings[pair]
     chain = args.owners + [args.actor]
-    profile = root_profile_id(args.root, chain)
+    resolved_root, profile = resolve_root_identity(args.root, chain)
     mapping_key = f"{origin_id}|{stable_ref}"
     ledger_notices = state["profiles"].get(profile, {}).get(mapping_key, {}).get("notices", {})
 
@@ -1470,8 +1634,8 @@ def _evaluate_recipient(args, state):
             "conflict_reason": classification["conflict_reason"],
             "action_needed": False,
             "local_refs_checked": False,
-            "complete": True,
-        }, mapping
+            "complete": None,
+        }, mapping, profile
 
     if delivery == "duplicate" and not classification["mapping_changed"]:
         return 0, {
@@ -1485,8 +1649,8 @@ def _evaluate_recipient(args, state):
             "highest_revision": classification["highest_revision"],
             "missing_sequences": classification["missing_sequences"],
             "affected_refs": [],
-            "complete": True,
-        }, mapping
+            "complete": None,
+        }, mapping, profile
 
     if delivery == "stale" and not classification["fills_gap"]:
         return 0, {
@@ -1501,15 +1665,15 @@ def _evaluate_recipient(args, state):
             "highest_revision": classification["highest_revision"],
             "missing_sequences": classification["missing_sequences"],
             "affected_refs": [],
-            "complete": True,
-        }, mapping
+            "complete": None,
+        }, mapping, profile
 
     # Every ackable or impact-bearing delivery (`applicable`, `out_of_order`,
     # `duplicate` with changed `local_refs`, and `stale` with `fills_gap: True`)
     # verifies the recipient MCP session and every mapped local reference.
     action_needed = delivery != "stale"
     try:
-        with ReadOnlyClient(args.binary, args.root, chain, "correction-exchange-recipient") as client:
+        with ReadOnlyClient(args.binary, resolved_root, chain, "correction-exchange-recipient") as client:
             affected = inspect_mapping_refs(client, mapping["parsed_refs"])
     except Unavailable:
         fail_result = {
@@ -1531,9 +1695,13 @@ def _evaluate_recipient(args, state):
             fail_result["stale_reason"] = classification["stale_reason"]
             if "superseded_by_recorded" in classification:
                 fail_result["superseded_by_recorded"] = classification["superseded_by_recorded"]
-        if "missing_prior_revision" in classification:
-            fail_result["missing_prior_revision"] = classification["missing_prior_revision"]
-        return 2, fail_result, mapping
+        if delivery == "out_of_order":
+            fail_result["fills_gap"] = classification.get("fills_gap", False)
+            if classification.get("disconnected_from_highest"):
+                fail_result["disconnected_from_highest"] = True
+            if "missing_prior_revision" in classification:
+                fail_result["missing_prior_revision"] = classification["missing_prior_revision"]
+        return 2, fail_result, mapping, profile
 
     complete = all(item["status"] == "ok" for item in affected)
     result = {
@@ -1555,8 +1723,12 @@ def _evaluate_recipient(args, state):
         result["stale_reason"] = classification["stale_reason"]
         if "superseded_by_recorded" in classification:
             result["superseded_by_recorded"] = classification["superseded_by_recorded"]
-    if "missing_prior_revision" in classification:
-        result["missing_prior_revision"] = classification["missing_prior_revision"]
+    if delivery == "out_of_order":
+        result["fills_gap"] = classification.get("fills_gap", False)
+        if classification.get("disconnected_from_highest"):
+            result["disconnected_from_highest"] = True
+        if "missing_prior_revision" in classification:
+            result["missing_prior_revision"] = classification["missing_prior_revision"]
     if complete and args.state:
         token_payload = [
             profile,
@@ -1567,11 +1739,11 @@ def _evaluate_recipient(args, state):
             affected,
         ]
         result["ack_token"] = sha256_prefixed(canonical_bytes(token_payload))
-    return (0 if complete else 2), result, mapping
+    return (0 if complete else 2), result, mapping, profile
 
 
 def evaluate_recipient(args, state):
-    code, result, _ = _evaluate_recipient(args, state)
+    code, result, _, _ = _evaluate_recipient(args, state)
     return code, result
 
 
@@ -1586,7 +1758,7 @@ def run_ack(args):
     if is_within(args.state, args.root):
         raise ValidationError("--state must be outside the recipient root")
     with receipt_state(args.state, exclusive=True) as state:
-        code, preview, mapping = _evaluate_recipient(args, state)
+        code, preview, mapping, profile = _evaluate_recipient(args, state)
         if preview.get("delivery") == "duplicate" and not preview.get("mapping_changed"):
             return 0, {
                 "status": "duplicate",
@@ -1600,7 +1772,7 @@ def run_ack(args):
                 "vault_writes": 0,
             }
         expected_token = preview.get("ack_token")
-        if code != 0 or not expected_token or mapping is None:
+        if code != 0 or not expected_token or mapping is None or profile is None:
             status = preview.get("status", "rejected")
             if code == 0 and not expected_token:
                 status = "not_ackable"
@@ -1610,7 +1782,7 @@ def run_ack(args):
                 "authority": "advisory_only",
                 "remote_authority_claimed": False,
                 "vault_writes": 0,
-                "complete": preview.get("complete", False),
+                "complete": preview.get("complete"),
             }
         if not hmac.compare_digest(args.token, expected_token):
             return 1, {
@@ -1621,8 +1793,6 @@ def run_ack(args):
                 "vault_writes": 0,
             }
 
-        chain = args.owners + [args.actor]
-        profile = root_profile_id(args.root, chain)
         mapping_key = f"{preview['origin_id']}|{preview['stable_ref']}"
         notices = (
             state["profiles"]
@@ -1687,6 +1857,11 @@ def build_parser():
     pub.add_argument("--line", required=True, metavar="VAULT:PATH.md#^LINE_ID")
     pub.add_argument("--explanation", required=True)
     pub.add_argument("--salt-file")
+    pub.add_argument(
+        "--historical",
+        action="store_true",
+        help="Re-emit an already-superseded, previously reviewed revision to fill a recipient gap",
+    )
     pub.add_argument("--out")
     pub.add_argument("--confirm")
 

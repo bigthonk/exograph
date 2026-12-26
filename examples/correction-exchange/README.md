@@ -15,9 +15,10 @@ roots using only the existing read-only MCP tools (`status`, `read`, `links`).
 - **Advisory preview only:** requires an explicit local recipient mapping,
   previews affected local references and same-vault downstream dependents,
   never writes to any Exograph vault, and never claims remote authority.
-- **Safe delivery semantics:** handles out-of-order delivery, exact duplicates
-  (including re-previewing when `local_refs` changes), stale notices, unknown
-  publishers, unmapped references, and conflicting histories.
+- **Safe delivery semantics:** handles out-of-order delivery (including
+  multi-gap disconnected histories), exact duplicates (including re-previewing
+  when `local_refs` changes), stale notices, unknown publishers, unmapped
+  references, and conflicting histories.
 - **Access boundaries and completeness:** preserves per-caller vault access
   boundaries and separates missing/unavailable data (`dependents: null`,
   `complete: false`, exit `2`) from a verified negative result
@@ -142,10 +143,12 @@ EOF
    append a `stated` `[supersedes]` line pointing at the previous revision
    (`[[Note Title#^<line_id>]]`) with a full `@effective:YYYY-MM-DD` date.
    The supersession history must be linear (forked competing supersessions are
-   rejected as `ambiguous_chain`). If an AI agent drafted the correction, a
-   human must review it by appending a `stated` `[endorsed]` line pointing at
-   that `[supersedes]` line. Active (unsuperseded) `[contradiction]` lines
-   block emission until withdrawn.
+   rejected as `ambiguous_chain`), and every intermediate `[supersedes]`
+   ancestor must also be human-reviewed (`unreviewed_ancestor` is rejected so
+   unreviewed drafts cannot create permanently unfillable sequence gaps). If an
+   AI agent drafted a correction, a human must review it by appending a `stated`
+   `[endorsed]` line pointing at that `[supersedes]` line. Active (unsuperseded)
+   `[contradiction]` lines block emission until withdrawn.
 2. **Choose opaque public identifiers.** Pick an opaque `origin_id` matching
    `origin:<16..64 lowercase hex>` (not your organization name, hostname, or
    URL) and a `stable_ref` (`[a-z0-9][a-z0-9._-]{2,63}`) that stays fixed
@@ -159,13 +162,17 @@ EOF
 4. **Preview, confirm, and transfer offline.** Run `publish` without `--out`
    first. Inspect the exact `notice` JSON, `withheld_structured_fields`, and
    `operator_review_required`. Automated checks block URLs, vault prefixes,
-   and known internal identifiers (root path, organization name, note path and
-   title, raw line IDs, author/reviewer names, and cited source titles), but
-   the operator must still review the free-text `--explanation` (1..240
-   printable single-line characters) to ensure it contains only permitted
-   public text. Re-run `publish` with `--out <file>` (outside the origin root)
-   and `--confirm <digest>`, then deliver the resulting `0600` JSON file
-   through your normal authenticated offline channel.
+   and known internal identifiers collected across the target observation, all
+   inspected ancestors, and any endorsing or disputing records (root path,
+   organization name, note paths and titles, raw line IDs, author/reviewer
+   names, and cited source titles), but the operator must still review the
+   free-text `--explanation` (1..240 printable single-line characters) to ensure
+   it contains only permitted public text. Re-run `publish` with `--out <file>`
+   (outside the origin root) and `--confirm <digest>`, then deliver the
+   resulting `0600` JSON file through your normal authenticated offline channel.
+   By default `publish` refuses already-superseded revisions; pass
+   `--historical` only when intentionally re-exporting an earlier reviewed
+   revision to help a recipient fill a missing delivery gap.
 
 ### Recipient workflow (recipient root)
 
@@ -181,19 +188,23 @@ EOF
    person:<you>`), `--mappings`, `--notice`, and an optional `--state` receipt
    ledger path (outside the recipient root). Review:
    - `delivery` (see below),
-   - `local_refs_checked` and `complete` (`true` only when every mapped
-     reference was verified across two matching full-mapping passes),
-   - each entry of `affected_refs` and its same-vault `dependents` and
+   - `local_refs_checked` and `complete` (`true` only when local reference
+     verification ran and every mapped reference succeeded across two matching
+     full-mapping passes; `false` when verification failed or any mapped
+     reference was unavailable; `null` when classification did not require
+     opening the recipient vault),
+   - each entry of `affected_refs` and its same-vault `dependents` (including
+     explicit incoming line pointers from non-observation Markdown lines) and
      `local_supersessions`.
    `preview` never calls `note_append` and never modifies the vault or state
    file.
 3. **Optionally record local receipt.** When `complete` is `true` and
    `ack_token` is present, run `ack --token <ack_token> --state <state>` to
-   record receipt in your local `0600` receipt ledger. `ack` re-runs the full
-   preview under an exclusive lock using the exact same validated mapping and
-   refuses a stale token if the baseline, mapping, local graph, or access
-   changed. `ack` still writes nothing to any Exograph vault
-   (`vault_writes: 0`).
+   record receipt in your local `0600` receipt ledger. `ack` resolves the
+   recipient root identity once, re-runs the full preview under an exclusive
+   lock using the exact same validated mapping, and refuses a stale token if
+   the baseline, mapping, local graph, or access changed. `ack` still writes
+   nothing to any Exograph vault (`vault_writes: 0`).
 4. **Decide locally.** Reopen the affected local notes with `read` and record
    whatever local decision (`[supersedes]`, `[decision]`, `[contradiction]`, or
    no change) fits your project via your normal `note_append` workflow. A
@@ -211,19 +222,19 @@ EOF
 | `explanation` (operator-reviewed free text, <= 240 chars, checked against URLs and known internal identifiers) | Callback URLs, endpoints, or any recipient information |
 | `notice_id` (`sha256:...` digest of the canonical payload) | Any other notes or observations in the origin root |
 
-## Delivery states, completeness, and exit codes
+## Delivery states, verification status, and exit codes
 
-| `delivery` | Meaning | `local_refs_checked` | `action_needed` | Exit code |
-|---|---|---|---|---|
-| `applicable` | In-order next correction (`superseded_sequence == highest_sequence` and revision matches) | `true` | `true` | `0` if `complete`, `2` if `incomplete`/`unavailable` |
-| `out_of_order` | Newer correction (`sequence > highest_sequence`) with missing intermediate revision(s) listed in `missing_sequences` | `true` | `true` | `0` if `complete`, `2` if `incomplete`/`unavailable` |
-| `duplicate` (`mapping_changed: false`) | Exact `notice_id` already recorded for the same sorted `local_refs` | `false` | `false` | `0` |
-| `duplicate` (`mapping_changed: true`) | Exact `notice_id` already recorded, but `local_refs` changed since ack; re-previews all current refs and issues a fresh `ack_token` | `true` | `true` | `0` if `complete`, `2` if `incomplete`/`unavailable` |
-| `stale` (`fills_gap: false`) | At or before `baseline_sequence` | `false` | `false` | `0` |
-| `stale` (`fills_gap: true`) | Superseded by a higher recorded revision, closing an out-of-order gap; verifies recipient access/refs before issuing `ack_token` without regressing `highest_sequence` | `true` | `false` | `0` if `complete`, `2` if `incomplete`/`unavailable` |
-| `unknown_publisher` | `origin_id` is not in `mappings.json`; recipient root is never opened | `false` | `false` | `1` |
-| `unmapped_reference` | `origin_id` is known, but `(origin_id, stable_ref)` is not in `mappings.json`; recipient root is never opened | `false` | `false` | `1` |
-| `conflict` | Sequence/revision bijection, same-sequence digest, or sequence gap bound disagrees with baseline or recorded history | `false` | `false` | `1` |
+| `delivery` | Meaning | `local_refs_checked` | `complete` | `action_needed` | Exit code |
+|---|---|---|---|---|---|
+| `applicable` | In-order next correction (`superseded_sequence == highest_sequence` and revision matches) | `true` (or `false` if server unavailable) | `true` if all refs verified, else `false` | `true` | `0` if `complete`, `2` if `incomplete`/`unavailable` |
+| `out_of_order` | Newer correction (`sequence > highest_sequence`), or a lower-sequence gap notice whose forward chain to `highest_sequence` is not yet connected (`disconnected_from_highest: true`) | `true` (or `false` if server unavailable) | `true` if all refs verified, else `false` | `true` | `0` if `complete`, `2` if `incomplete`/`unavailable` |
+| `duplicate` (`mapping_changed: false`) | Exact `notice_id` already recorded for the same sorted `local_refs` | `false` | `null` (not checked) | `false` | `0` |
+| `duplicate` (`mapping_changed: true`) | Exact `notice_id` already recorded, but `local_refs` changed since ack; re-previews all current refs and issues a fresh `ack_token` | `true` (or `false` if server unavailable) | `true` if all refs verified, else `false` | `true` | `0` if `complete`, `2` if `incomplete`/`unavailable` |
+| `stale` (`fills_gap: false`) | At or before `baseline_sequence` | `false` | `null` (not checked) | `false` | `0` |
+| `stale` (`fills_gap: true`) | Provably superseded along recorded edges by a higher recorded revision (`superseded_by_recorded`); verifies recipient access/refs before issuing `ack_token` without regressing `highest_sequence` | `true` (or `false` if server unavailable) | `true` if all refs verified, else `false` | `false` | `0` if `complete`, `2` if `incomplete`/`unavailable` |
+| `unknown_publisher` | `origin_id` is not in `mappings.json`; recipient root is never opened | `false` | `null` (not checked) | `false` | `1` |
+| `unmapped_reference` | `origin_id` is known, but `(origin_id, stable_ref)` is not in `mappings.json`; recipient root is never opened | `false` | `null` (not checked) | `false` | `1` |
+| `conflict` | Sequence/revision bijection, same-sequence digest, or sequence gap bound (`> 256` from baseline) disagrees with baseline or recorded history | `false` | `null` (not checked) | `false` | `1` |
 
 ### Missing data vs. negative result
 
@@ -238,6 +249,11 @@ EOF
   mapped reference reports `{"ref": "...", "status": "unavailable",
   "dependents": null}` (never `dependents: []`). No note title, text, excerpt,
   or existence distinction is revealed for inaccessible vaults.
+- **Metadata-only classification (no vault read required):** unchanged
+  `duplicate`, at-or-before-baseline `stale`, `unknown_publisher`,
+  `unmapped_reference`, and `conflict` report `local_refs_checked: false` and
+  `complete: null` so unchecked references are never confused with a verified
+  vault inspection.
 
 ## Limitations
 
@@ -251,8 +267,9 @@ EOF
   before passing `--confirm`.
 - **Explicit mapping only:** the recipient inspects only references listed in
   `mappings.json` and their incoming same-vault line relations (`mentions`,
-  `supersedes`, `contradicts`). Informal prose mentions without Exograph line
-  pointers, whole-note links, cross-vault links, and code drift are not
+  `supersedes`, `contradicts`, including explicit `mentions` pointers from
+  non-observation Markdown lines). Informal prose mentions without Exograph
+  line pointers, whole-note links, cross-vault links, and code drift are not
   followed.
 - **Salted vs. unsalted revision IDs:** if `--salt-file` is omitted, `rev:...`
   is derived from `(origin_id, stable_ref, line_id)`. Because Exograph computes
@@ -260,12 +277,16 @@ EOF
   Markdown line (including author stamp and date) could test guesses against
   unsalted revision IDs. Pass an owner-only `--salt-file` (16..1,024 raw bytes)
   on the publisher side to prevent offline guessing.
-- **Bounded budgets:** reads fail closed (`unavailable`) when a note exceeds
-  2,000 lines or the server byte cap (`cut`), a line has more than 8 pages of
-  100 relation edges, a local dependent graph exceeds 64 lines or 128 edges, a
-  publisher supersession chain exceeds 64 revisions, a notice exceeds 16 KiB,
-  mappings/state exceed 512 KiB, sequence exceeds 10,000, or a sequence gap
-  from baseline exceeds 256.
+- **Bounded budgets:**
+  - Read/graph/file limits fail closed with `status: "unavailable"` (exit `2`):
+    notes over 2,000 lines or the server byte cap (`cut`), > 8 pages of 100
+    relation edges per line, local dependent graph over 64 lines or 128 edges,
+    publisher supersession chain over 64 revisions, notices over 16 KiB,
+    mappings/state over 512 KiB, or non-regular/symlinked/hard-linked files.
+  - Sequence validation rejects `sequence > 10,000` with
+    `status: "invalid_notice"` / `"invalid_mappings"` (exit `2`) or
+    `status: "unavailable"` (in state), and delivery classification rejects a
+    sequence jump `> 256` above baseline with `delivery: "conflict"` (exit `1`).
 - **No atomic multi-tool snapshot in MCP:** both publisher and recipient
   compare two full-mapping read-only passes and re-verify `status` before and
   after each pass. This detects edits or revocations that persist between
@@ -283,14 +304,18 @@ EXOGRAPH_BINARY=exograph python3 -m unittest discover -s examples/correction-exc
 ```
 
 The tests run two disposable schema-2 roots in isolated temporary homes
-(`HOME` and `XDG_CONFIG_HOME` patched before any fixture server starts) against
-the real `exograph` binary with no model calls. They verify reviewed vs.
-unreviewed emission, forked supersession rejection, explanation leak filters,
-binary salt files, hidden local decisions, origin root deletion plus blocked
-Python `socket` creation and (when `strace` is present on Linux) zero
-`AF_INET`/`AF_INET6` `connect()` syscalls across the recipient process tree,
-index rebuild invariance, within-root access boundaries, missing data vs.
-negative results, out-of-order/duplicate/stale delivery (including newly mapped
-decisions on duplicate replay and access checks on stale gap-fillers),
-unknown publishers, unmapped references, conflicting histories, sequence bounds,
-baseline-bound ack tokens, mid-pass snapshot mismatches, and state hardening.
+(`HOME` and `XDG_CONFIG_HOME` patched before any fixture server starts,
+compatible with Python 3.10+) against the real `exograph` binary with no model
+calls. They verify reviewed vs. unreviewed emission, unreviewed-ancestor
+rejection and `--historical` re-export, forked supersession rejection,
+per-identifier explanation leak filters (including ancestor line IDs and
+endorsement-only sources), binary salt files, hidden local decisions, origin
+root deletion plus blocked Python `socket` creation and (when `strace` is
+present on Linux) zero `AF_INET`/`AF_INET6` `connect()` syscalls across the
+recipient process tree, index rebuild invariance, within-root access
+boundaries, missing data vs. negative results, out-of-order/multi-gap
+disconnected/duplicate/stale delivery, unknown publishers, unmapped references,
+conflicting histories, sequence bounds, isolated baseline-bound ack tokens,
+single root-identity resolution across `ack`, non-observation incoming
+`mentions`, mid-pass snapshot mismatches, hard-linked lock protection, and
+non-blocking FIFO rejection.
