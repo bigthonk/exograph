@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "One job (checks, parity, suites, public, repeats, repaired, smoke, first), or all of the first five"
+        description: "One job (checks, parity, suites, public, repeats, repaired, smoke, first, diagnose), or all of the first five"
         default: all
 
 permissions:
@@ -328,3 +328,49 @@ jobs:
           npx playwright test -c e2e/playwright.config.ts first-five-minutes --project=${{ matrix.mode }} \
               -g "by keyboard alone, the first note takes the place of the steps|serves the UI" --repeat-each=20 > "$RUNNER_TEMP/log" 2>&1 || true
           node ../../packet/.github/release-checks/failures.mjs "$RUNNER_TEMP/out/results.json" --tally
+
+  # What failed in `parity` on a Mac, with the reasons that a parity report leaves out, and what the same
+  # machine takes for a page with no Exograph in it.
+  diagnose:
+    if: inputs.only == 'diagnose'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+        what: [journeys, timings]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: packet }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "8f98e09245db7552a2be5c3d8576f72434e62238", path: source }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - name: The published program, the UI and Chromium
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D serve/download/"$TAG"
+          mkdir home
+          env -i HOME="$PWD/home" PATH=/usr/bin:/bin EXOGRAPH_INSTALL_DIR="$PWD/bin" \
+              EXOGRAPH_DOWNLOAD_URL="file://$PWD/serve" sh serve/download/"$TAG"/install.sh
+          cd source/ui && npm ci && npx playwright install chromium-headless-shell && npm run build
+      - name: Three journeys, eight times
+        if: matrix.what == 'journeys'
+        run: |
+          export EXOGRAPH_BIN="$PWD/bin/exograph" E2E_STRICT=1 E2E_OUT="$RUNNER_TEMP/out"
+          cd source/ui
+          npx playwright test -c e2e/playwright.config.ts --repeat-each=8 \
+              -g "Cancel writes nothing, and a stale edit|from the first screen to Setup and back|on a phone › by keyboard alone, the first note takes the place|serves the UI" > "$RUNNER_TEMP/log" 2>&1 || true
+          node ../../packet/.github/release-checks/failures.mjs "$RUNNER_TEMP/out/results.json" --tally
+      - name: The timed journeys, five times with one worker and with two
+        if: matrix.what == 'timings'
+        run: |
+          node packet/.github/release-checks/control.mjs source/ui
+          export EXOGRAPH_BIN="$PWD/bin/exograph" E2E_STRICT=1
+          cd source/ui
+          for workers in 1 2; do
+            echo "== $workers at a time"
+            E2E_WORKERS=$workers E2E_OUT="$RUNNER_TEMP/out$workers" npx playwright test -c e2e/playwright.config.ts --repeat-each=5 \
+                -g "p95 frame|palette open|local interactions|serves the UI" > "$RUNNER_TEMP/log" 2>&1 || true
+            node ../../packet/.github/release-checks/failures.mjs "$RUNNER_TEMP/out$workers/results.json" --tally --notes
+          done
