@@ -74,6 +74,31 @@ test('going back to #markdown shows it again', async t => {
   await expect(lines(page)).toBeVisible();
 });
 
+test('the footer scrolls to the benchmark table and Back reopens it', async t => {
+  const page = await visit(t, home);
+  const caption = page.locator('#benchmarks caption');
+  await page.getByRole('link', { name: 'Benchmarks' }).click();
+  await expect(caption).toBeInViewport({ ratio: 1 });
+  await page.getByRole('link', { name: 'Install Exograph' }).click();
+  await page.locator('#benchmarks').evaluate(details => { details.open = false; });
+  await expect(caption).toBeHidden();
+  await page.goBack();
+  await expect(caption).toBeVisible();
+  await expect(caption).toBeInViewport({ ratio: 1 });
+});
+
+test('opening the comparison in a new tab leaves the original tab alone', async t => {
+  const page = await visit(t, home + '#benchmarks', { reducedMotion: 'reduce' });
+  await page.locator('#benchmarks summary').click();
+  await expect(page.locator('#benchmarks caption')).toBeHidden();
+  const [tab] = await Promise.all([
+    page.context().waitForEvent('page', { timeout: 5000 }),
+    page.getByRole('link', { name: 'Benchmarks' }).click({ modifiers: ['ControlOrMeta'] }),
+  ]);
+  await expect(tab.locator('#benchmarks caption')).toBeVisible();
+  await expect(page.locator('#benchmarks caption')).toBeHidden();
+});
+
 test('without JavaScript the link leads to the heading, which opens the lines', async t => {
   for (const fragment of ['', '#markdown']) {
     const page = await visit(t, home + fragment, { javaScriptEnabled: false });
@@ -84,9 +109,11 @@ test('without JavaScript the link leads to the heading, which opens the lines', 
   }
 });
 
-test('storage has a short answer and technical details stay off the landing page', async t => {
+test('storage explains local notes and what can reach the assistant’s provider', async t => {
   const page = await visit(t, home);
-  await expect(page.locator('#data p')).toHaveText('On your computer.');
+  await expect(page.locator('#data p')).toHaveText(
+    'By default, Exograph saves your notes as Markdown files in ~/exograph on your computer. ' +
+    'Your assistant can send text it retrieves from your notes to its provider.');
   await expect(page.locator('#file')).toBeHidden();
   await expect(page.locator('main')).not.toContainText('Five agents agree');
 });
