@@ -57,7 +57,9 @@ test('first steps offer the released offline demo before client setup', () => {
     ['homepage', install], ['quickstart', page('start/index.html')],
     ['README', read('../../README.md')], ['guide', read('../../docs/GUIDE.md')],
   ]) {
-    assert.ok(text.split(/(?:exograph|"\$exo") init/)[0].includes('exograph demo'), name);
+    const setup = text.search(/(?:exograph|"\$exo") init/);
+    assert.ok(setup >= 0, `${name}: missing setup command`);
+    assert.ok(text.slice(0, setup).includes('exograph demo'), `${name}: missing demo before setup`);
   }
   const demos = read('../../demo/README.md');
   assert.match(demos, /0\.2\.0.*`exograph demo`/);
