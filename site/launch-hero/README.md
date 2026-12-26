@@ -1,9 +1,6 @@
-# Atlas homepage
+# Homepage
 
-The [homepage](../index.html) uses `.launch-hero` in [style.css](../style.css).
-Its `[data-poster]` slot holds a small [SVG](atlas.svg) of the fictional
-Kestrel correction. Keep dimensions and alt text on the image. Any future
-video needs approval and an explicit play action before loading.
+The opening is text only. The interactive graph lives in Atlas.
 
 Follow the [local checks](../README.md#check-the-launch-locally) or run
 `node --test site/launch-hero/hero.test.mjs` after installing the UI browser

@@ -1,5 +1,5 @@
 // Can a visitor with a phone, a keyboard or a dark screen read the homepage, reach the
-// evidence from the opening screen and find each section?
+// essay from the opening screen and find each section?
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -16,7 +16,6 @@ const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 800 };
 // Where the opening screen sends a visitor for evidence, and the navigation for more.
 const evidence = 'experience/index.html';
-const stories = 'scenarios/index.html';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
@@ -73,9 +72,9 @@ for (const colorScheme of ['light', 'dark']) {
   for (const viewport of [phone, desktop]) {
     test(`the opening screen offers each next step, ${viewport.width} ${colorScheme}`, async t => {
       const page = await open(t, '', viewport, { colorScheme });
-      assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'One memory for every AI you use.');
-      assert.equal(await page.locator('#mission h2').innerText(), 'The model is one node.');
-      for (const target of ['atlas/index.html', 'early-access/index.html', '#install', 'start/index.html', evidence, '#data', '#limits', '#mission']) {
+      assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'The model is one node.');
+      assert.equal(await page.locator('#mission h2').innerText(), 'What if the smartest member of the team is a model?');
+      for (const target of ['atlas/index.html', 'mission/index.html', '#install', 'start/index.html']) {
         const link = page.locator(`.pitch a[href="${target}"]`);
         assert.equal(await link.count(), 1, target);
         assert.ok(inside(await link.boundingBox(), viewport), `${target} is off the opening screen`);
@@ -84,7 +83,7 @@ for (const colorScheme of ['light', 'dark']) {
 
     test(`axe finds nothing, ${viewport.width} ${colorScheme}`, async t => {
       const page = await open(t, '', viewport, { colorScheme });
-      for (const summary of await page.locator('summary').all()) await summary.click();
+      for (const summary of await page.locator('summary:visible').all()) await summary.click();
       const { violations } = await new AxeBuilder({ page }).analyze();
       assert.deepEqual(violations.map(v => [v.id, v.nodes.map(n => n.target.join(' '))]), []);
     });
@@ -95,7 +94,7 @@ test('the navigation keeps whole links in shared rows at every width', async t =
   const page = await open(t, '', phone);
   const links = page.locator('.top nav a');
   assert.deepEqual(await links.evaluateAll(all => all.map(a => a.getAttribute('href'))), [
-    '#mission', '#agents', stories, '#install', '#benchmarks', 'https://github.com/bigthonk/exograph',
+    '#mission', 'atlas/index.html', 'engineering/index.html', 'start/index.html', '#install', 'https://github.com/bigthonk/exograph',
   ]);
   // Every 20 px, and both sides of the style sheet's breakpoints.
   const widths = [641, 861, ...Array.from({ length: 57 }, (_, i) => 320 + 20 * i)];
@@ -133,7 +132,7 @@ test('a header with two links keeps them beside the name at 390 px', async t => 
 
 test('nothing reaches past the sides of the screen', async t => {
   // Every page shares the style sheet.
-  const pages = ['', 'scenarios/', 'demo/', 'experience/', 'mission/', 'engineering/', 'agents/', 'atlas/', 'start/', 'early-access/'];
+  const pages = ['', 'scenarios/', 'demo/', 'experience/', 'mission/', 'engineering/', 'agents/', 'atlas/', 'start/'];
   await Promise.all(pages.map(async path => {
     const page = await open(t, path, phone);
     await page.locator('details').evaluateAll(all => all.forEach(el => { el.open = true; }));
@@ -146,6 +145,7 @@ test('nothing reaches past the sides of the screen', async t => {
 
 test('the tables are readable without scrolling sideways', async t => {
   const page = await open(t, '', phone);
+  await page.locator('#benchmarks summary').click();
   const comparison = page.locator('#benchmarks .scores');
   assert.equal(await comparison.locator('tbody tr').count(), 11);
   for (const width of [320, 390, 861, 1280]) {
@@ -200,9 +200,9 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
         main: el.closest('main') !== null,
       };
     });
-    const order = ['#main', './', '#mission', '#agents', stories, '#install', '#benchmarks',
-      'https://github.com/bigthonk/exograph', 'atlas/index.html', 'early-access/index.html',
-      '#install', 'start/index.html', '#data', '#limits', '#mission', evidence];
+    const order = ['#main', './', '#mission', 'atlas/index.html', 'engineering/index.html', 'start/index.html', '#install',
+      'https://github.com/bigthonk/exograph', 'atlas/index.html', 'mission/index.html',
+      '#install', 'start/index.html'];
     for (const href of order) {
       await page.keyboard.press('Tab');
       const now = await focused();
@@ -227,14 +227,14 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
 test('without JavaScript the page still fits and every step is there', async t => {
   const page = await open(t, '', phone, { javaScriptEnabled: false });
   assert.deepEqual(await spills(page), []);
-  assert.ok(inside(await page.locator(`.pitch a[href="${evidence}"]`).boundingBox(), phone));
+  assert.ok(await page.locator(`footer a[href="${evidence}"]`).isVisible());
   await page.locator('#benchmarks summary').click();
   await page.getByText(/6bc1419/).waitFor();
 });
 
 test('the homepage leads to each page beside it', async t => {
-  for (const [folder, section] of [['experience', '.pitch'], ['mission', '#mission'], ['agents', '#agents'], ['engineering', 'main'],
-    ['atlas', '.pitch'], ['start', '.pitch'], ['early-access', '.pitch']]) {
+  for (const [folder, section] of [['mission', '.pitch'], ['agents', '#agents'], ['engineering', '#benchmarks'],
+    ['atlas', '.pitch'], ['start', '.pitch']]) {
     for (const from of [section, 'footer']) {
       const page = await open(t, '', phone);
       await page.locator(`${from} a[href="${folder}/index.html"]`).click();
@@ -244,8 +244,8 @@ test('the homepage leads to each page beside it', async t => {
   }
 });
 
-test('Explore the demo opens Atlas and the standalone replay stays unlisted', async t => {
+test('Explore Atlas opens Atlas and the standalone replay stays unlisted', async t => {
   const page = await open(t, '', phone);
-  assert.equal(await page.getByRole('link', { name: 'Explore the demo' }).getAttribute('href'), 'atlas/index.html');
+  assert.equal(await page.getByRole('link', { name: 'Explore Atlas' }).getAttribute('href'), 'atlas/index.html');
   assert.equal(await page.locator('a[href*="demo"]').count(), 0);
 });
