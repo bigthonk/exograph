@@ -432,6 +432,10 @@ the link is broken or points to something other than a note.
 If the vault did not exist, run `git init` in it: the server does that only for a vault
 it creates.
 
+If the notes are already in another Exograph root, first
+[compare the two roots](../scripts/compare-roots/README.md): it shows which decisions and
+sources both hold, and changes neither.
+
 ## The eight tools
 
 | Tool | What it does |

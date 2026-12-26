@@ -1,0 +1,207 @@
+{
+ "format": "exograph-root-snapshot/1",
+ "reader": [
+  "person:jonas"
+ ],
+ "root": "van",
+ "skipped": 0,
+ "under": [],
+ "vaults": [
+  {
+   "notes": [
+    {
+     "checksum": "sha256:0da6cca904d7ff7bf2a551485cd7a1a9022b6e1dce43268528bf871db42d8b35",
+     "lines": [
+      {
+       "category": "decision",
+       "code": [],
+       "digest": "sha256:785338297b389500fd3e06da533c173aaf7720ef064814302e7f9bfcb43cc8b9",
+       "disputed_by": [],
+       "documents": [
+        {
+         "checksum": "sha256:c09409191d2aee0c7d0f98d6571a705555a3fd5cd195d07e9fe64ed4950763ca",
+         "note": "sources/kickoff.md",
+         "vault": "team/depot"
+        }
+       ],
+       "effective": [],
+       "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
+       "line": 8,
+       "lost": 0,
+       "provenance": "stated",
+       "replaced_by": [
+        {
+         "line": 10,
+         "note": "projects/cold-store.md"
+        }
+       ],
+       "said": "2026-10-05",
+       "unopened": 0,
+       "words": "sha256:136ab060a1b1a725b4af2aa70c285fe24a135f05529a7659f3dc19d882106ec7",
+       "write": "a1a1a1a1a1a1.1"
+      },
+      {
+       "category": "rule",
+       "code": [],
+       "digest": "sha256:c23575fa3a3acd577691d4ba9036ea4c31af94e83750152149b0ed25fef1b3ab",
+       "disputed_by": [],
+       "documents": [
+        {
+         "checksum": "sha256:c09409191d2aee0c7d0f98d6571a705555a3fd5cd195d07e9fe64ed4950763ca",
+         "note": "sources/kickoff.md",
+         "vault": "team/depot"
+        }
+       ],
+       "effective": [],
+       "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
+       "line": 9,
+       "lost": 0,
+       "provenance": "stated",
+       "replaced_by": [],
+       "said": "2026-10-05",
+       "unopened": 0,
+       "words": "sha256:5ebba1d539a17c985c932f528435740c5e87bf404846b012383c9edb3f6c7c6f",
+       "write": "a1a1a1a1a1a1.1"
+      },
+      {
+       "category": "supersedes",
+       "code": [],
+       "digest": "sha256:c2c234ba3bde77a41bdf163b99e5aae4887452cdde4836afc6625b6ade39eaf9",
+       "disputed_by": [],
+       "documents": [
+        {
+         "checksum": "sha256:c09409191d2aee0c7d0f98d6571a705555a3fd5cd195d07e9fe64ed4950763ca",
+         "note": "sources/kickoff.md",
+         "vault": "team/depot"
+        }
+       ],
+       "effective": [],
+       "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
+       "line": 10,
+       "lost": 0,
+       "provenance": "stated",
+       "replaced_by": [],
+       "said": "2026-11-04",
+       "unopened": 0,
+       "words": "sha256:121f9ae33f547b3ed327c7172232454b35af9e35551f11efe304302824218a15",
+       "write": "7a47a47a47a4.1"
+      },
+      {
+       "category": "rule",
+       "code": [],
+       "digest": "sha256:581da25e1650988f9a6e0468c12a84a5ae693b49185746e5b6a95ed2ebf6b8bb",
+       "disputed_by": [],
+       "documents": [
+        {
+         "checksum": "sha256:c09409191d2aee0c7d0f98d6571a705555a3fd5cd195d07e9fe64ed4950763ca",
+         "note": "sources/kickoff.md",
+         "vault": "team/depot"
+        }
+       ],
+       "effective": [],
+       "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
+       "line": 11,
+       "lost": 0,
+       "provenance": "stated",
+       "replaced_by": [],
+       "said": "2026-11-04",
+       "unopened": 0,
+       "words": "sha256:a01fd46ff2f3f990a08233b9076ad480a85010be92d4b5a3f9dcc5e24fbe0bf1",
+       "write": "7a47a47a47a4.1"
+      }
+     ],
+     "note": "projects/cold-store.md"
+    },
+    {
+     "checksum": "sha256:4942d6f7cb0cebfdc4c003943d50d53299a67c0ce80fd6aeff7b9a7fb6fc321d",
+     "lines": [
+      {
+       "category": "decision",
+       "code": [],
+       "digest": "sha256:5bbfc3d3702504b3923c0d6a6affcf02bf8ecbcebf40c36c646881f846868ad6",
+       "disputed_by": [],
+       "documents": [],
+       "effective": [],
+       "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
+       "line": 8,
+       "lost": 0,
+       "provenance": "stated",
+       "replaced_by": [],
+       "said": "2026-11-05",
+       "unopened": 0,
+       "words": "sha256:9b19b11ef7e86e41c4a69051e77be43128ce4d25159afa6c7b6b23e881d3cdd9",
+       "write": "7a47a47a47a4.2"
+      }
+     ],
+     "note": "projects/radio.md"
+    },
+    {
+     "checksum": "sha256:1e2b8b9926312a4f71cd2c2b4986a6f7d8362999ebf0da229f62656ecf12a459",
+     "lines": [
+      {
+       "category": "decision",
+       "code": [],
+       "digest": "sha256:cd7621f35402434859006b0f0647c420740c0c545b18c22da5ffdb67a6710eb0",
+       "disputed_by": [],
+       "documents": [
+        {
+         "checksum": "sha256:76224eb535c9adee511b01173f86c663911a94e90d89ea09312e4a9164ac4f0b",
+         "note": "sources/survey.md",
+         "vault": "team/depot"
+        }
+       ],
+       "effective": [],
+       "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
+       "line": 8,
+       "lost": 0,
+       "provenance": "stated",
+       "replaced_by": [],
+       "said": "2026-10-06",
+       "unopened": 0,
+       "words": "sha256:094aaecd8b7618037a6b1dcda29ce2a826b478204498908405d1cf8a15df04fd",
+       "write": null
+      }
+     ],
+     "note": "projects/winter-routes.md"
+    }
+   ],
+   "open": true,
+   "vault": "team/depot"
+  },
+  {
+   "notes": [],
+   "open": false,
+   "vault": "team/night"
+  }
+ ]
+}
