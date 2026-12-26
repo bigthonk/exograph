@@ -109,6 +109,9 @@ function headlineFor(evaluation: CurrentStateEvaluation): string {
     case 'disputed':
       return `Disputed decision ${scope}: an active contradiction challenges this line. Compare both sides without assuming a winner.`;
     case 'unverifiable':
+      if (evaluation.accessDenied) {
+        return 'Access to this decision is unavailable under your current permissions.';
+      }
       if (evaluation.notYetEffective) {
         return `Not in effect ${scope}: verify the effective date before relying on this line.`;
       }
@@ -403,7 +406,7 @@ export function CurrentStateBanner({
 
       <h3 className="text-md font-medium break-words text-fg">{headlineFor(evaluation)}</h3>
 
-      {hiddenByDate && archivedBody ? (
+      {!evaluation.accessDenied && hiddenByDate && archivedBody ? (
         <div className="rounded-md border border-line bg-surface p-3">
           <p className="mb-1 text-sm text-fg-muted">Bookmarked line (retained for context):</p>
           <p className="min-w-0">
@@ -483,21 +486,30 @@ export function CurrentStateBanner({
 
       <UpcomingList items={evaluation.upcoming} />
 
-      <p className="text-sm text-fg-muted">{citationHint(evaluation.citations)}</p>
+      {evaluation.accessDenied ? null : (
+        <p className="text-sm text-fg-muted">{citationHint(evaluation.citations)}</p>
+      )}
 
-      <div className="flex flex-wrap items-center gap-2">
-        {singleCleanSuccessor ? (
-          <RouterLink to={inspectLineHref(singleCleanSuccessor.loc, asOf)} className={PRIMARY_LINK}>
-            Follow applicable successor
-          </RouterLink>
-        ) : null}
-        <Button variant="secondary" onClick={onInspectCitation}>
-          Inspect historical citation
-        </Button>
-        {evaluation.retryable ? (
-          <RetryVerificationButton error={evaluation.retryError} onRetry={retry} />
-        ) : null}
-      </div>
+      {evaluation.accessDenied && !evaluation.retryable ? null : (
+        <div className="flex flex-wrap items-center gap-2">
+          {!evaluation.accessDenied && singleCleanSuccessor ? (
+            <RouterLink
+              to={inspectLineHref(singleCleanSuccessor.loc, asOf)}
+              className={PRIMARY_LINK}
+            >
+              Follow applicable successor
+            </RouterLink>
+          ) : null}
+          {!evaluation.accessDenied ? (
+            <Button variant="secondary" onClick={onInspectCitation}>
+              Inspect historical citation
+            </Button>
+          ) : null}
+          {evaluation.retryable ? (
+            <RetryVerificationButton error={evaluation.retryError} onRetry={retry} />
+          ) : null}
+        </div>
+      )}
     </section>
   );
 }

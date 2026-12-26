@@ -4,17 +4,24 @@
 // until asked for. Everything here is a field of the line's record or an answer of `links`
 // and `read`: it gives no reasons, because the record holds none.
 
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import type { NoteLoc, ObsLine } from '../api/generated';
+import { LoadingState } from '../components/states';
 import {
+  AuthorSection,
   CategoryTag,
+  CitedBySection,
+  EvidenceSection,
   LINK,
   LineText,
   LineagePanel,
   ProvenanceChip,
+  ReplacementSection,
+  ServedSection,
   Technical,
+  TimeSection,
   Fact,
   Facts,
   Mono,
@@ -24,9 +31,12 @@ import {
   parseLine,
   standing,
   today,
+  usePagedLinks,
+  useReadCache,
   type Standing,
 } from '../provenance';
-import type { CurrentStateQuery } from './useCurrentState';
+import { lineLocKey } from './current-state';
+import type { CurrentStateQuery, KnownLineMap } from './useCurrentState';
 
 const STANDING_STYLE: Record<Standing['state'], string> = {
   current: 'border-line bg-surface-2',
@@ -60,6 +70,50 @@ function StandingNote({
 
   if (currentState?.status === 'ready') {
     const { evaluation } = currentState;
+    if (evaluation.state === 'replaced') {
+      const by = line.superseded_by ?? [];
+      const singleVerifiedClean =
+        !evaluation.ambiguous &&
+        evaluation.withheldSuccessors === 0 &&
+        evaluation.successors.length === 1 &&
+        evaluation.successors[0]?.state === 'current'
+          ? evaluation.successors[0]
+          : undefined;
+      // Preserve existing standing() copy when line.superseded_by already holds the single
+      // verified current replacement; otherwise render verified replacement status so
+      // link-only, branched, or withheld replacements never claim "Current since ...".
+      if (!(state === 'replaced' && by.length === 1 && singleVerifiedClean)) {
+        const when = evaluation.endedOn ? ` on ${evaluation.endedOn}` : '';
+        return (
+          <p
+            data-standing="replaced"
+            className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-md text-fg"
+          >
+            {prefix}Replaced{when}.
+            {evaluation.withheldSuccessors > 0 ? (
+              ' A replacement cannot be viewed with your current access.'
+            ) : evaluation.ambiguous ? (
+              ' Multiple or unverified replacement branches exist.'
+            ) : singleVerifiedClean ? (
+              <>
+                {' '}
+                <RouterLink
+                  to={inspectLineHref(singleVerifiedClean.loc, asOf)}
+                  className={LINK}
+                  onClick={(event) => {
+                    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                      onFollow();
+                    }
+                  }}
+                >
+                  Open the line that replaced it
+                </RouterLink>
+              </>
+            ) : null}
+          </p>
+        );
+      }
+    }
     if (evaluation.state === 'disputed') {
       return (
         <p
@@ -81,7 +135,7 @@ function StandingNote({
         </p>
       );
     }
-    if (evaluation.state === 'unverifiable' && state === 'current') {
+    if (evaluation.state === 'unverifiable' && !evaluation.notYetEffective && state !== 'later') {
       return (
         <p
           data-standing="unverifiable"
@@ -131,6 +185,163 @@ function StandingNote({
   );
 }
 
+function FilteredReplacementNote({
+  currentState,
+  asOf,
+}: {
+  currentState: CurrentStateQuery;
+  asOf: string | undefined;
+}) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="border-t border-line pt-4">
+      <div className="mb-3 flex items-baseline gap-2">
+        <h3 id={id} className="text-sm font-medium tracking-wide text-fg-muted uppercase">
+          Replacement
+        </h3>
+      </div>
+      {currentState.status === 'loading' ? (
+        <LoadingState label="Checking replacements" lines={1} />
+      ) : currentState.status === 'ready' ? (
+        <div className="flex flex-col gap-2 text-md text-fg-muted">
+          {currentState.evaluation.successors.length > 0 ? (
+            <>
+              <p>
+                Replaced
+                {currentState.evaluation.endedOn
+                  ? ` on ${currentState.evaluation.endedOn}`
+                  : ''}{' '}
+                via incoming links.
+              </p>
+              <ul aria-label="Verified replacements" className="flex flex-col gap-2 text-fg">
+                {currentState.evaluation.successors.map((successor, index) => (
+                  <li
+                    key={`${successor.loc.vault}/${successor.loc.note}#${successor.loc.line_id ?? String(index)}`}
+                  >
+                    <RouterLink to={inspectLineHref(successor.loc, asOf)} className={LINK}>
+                      {successor.body || 'Open replacement line'}
+                    </RouterLink>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {currentState.evaluation.withheldSuccessors > 0 ? (
+            <p>
+              A replacement cannot be viewed with your current access, so its details are withheld.
+            </p>
+          ) : currentState.evaluation.successors.length === 0 ? (
+            <p>A replacement is recorded, but its details could not be verified.</p>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * Renders the six lineage sections with `Cited by` filtered through the positive
+ * verified-readable allowlist and `Replacement` kept consistent with link-only or
+ * withheld replacements. Issues the exact same `links` calls as `LineagePanel`.
+ */
+function VerifiedLineage({
+  line,
+  raw,
+  asOf,
+  startOf,
+  viewer,
+  currentState,
+  readableVaults,
+  knownLines,
+  hasRawSupersededBy,
+}: {
+  line: ObsLine;
+  raw: string | undefined;
+  asOf: string | undefined;
+  startOf: ((loc: NoteLoc) => string | undefined) | undefined;
+  viewer: string | undefined;
+  currentState: CurrentStateQuery;
+  readableVaults: readonly string[] | undefined;
+  knownLines: KnownLineMap | undefined;
+  hasRawSupersededBy: boolean;
+}) {
+  const cache = useReadCache();
+  const lineKey = line.loc.line_id ?? `line-${String(line.loc.lines?.[0])}`;
+  const subject = line.loc.line_id
+    ? { note: line.loc.note, vault: line.loc.vault, line_id: line.loc.line_id }
+    : null;
+  const evidence = usePagedLinks(
+    subject
+      ? { ...subject, kind: ['evidence'], direction: 'out', limit: 50, verbosity: 'concise' }
+      : null,
+  );
+  const cited = usePagedLinks(
+    subject && line.sources.length > 0
+      ? { ...subject, kind: ['relation'], direction: 'out', limit: 50, verbosity: 'concise' }
+      : null,
+  );
+  const citedBy = usePagedLinks(
+    subject
+      ? { ...subject, kind: ['relation'], direction: 'in', limit: 20, verbosity: 'detailed' }
+      : null,
+  );
+
+  const safeCitedBy = useMemo(() => {
+    const readableSet = readableVaults ? new Set(readableVaults) : undefined;
+    const ready = currentState.status === 'ready' ? currentState.evaluation : undefined;
+    if (ready?.accessDenied) {
+      return { ...citedBy, edges: [] };
+    }
+    const edges = citedBy.edges.filter((edge) => {
+      if (!('note' in edge.from)) return true;
+      const from = edge.from;
+      if (readableSet && !readableSet.has(from.vault)) return false;
+      if (edge.name === 'supersedes' || edge.name === 'contradicts') {
+        if (!from.line_id) return false;
+        const key = lineLocKey(from);
+        if (ready) return ready.verifiedReadableKeys.has(key);
+        // Before verification finishes, allow only edges from lines already read in the
+        // open note so restricted external successors/contradictions never flash in Cited by.
+        return knownLines?.has(key) ?? false;
+      }
+      return true;
+    });
+    return edges.length === citedBy.edges.length ? citedBy : { ...citedBy, edges };
+  }, [citedBy, currentState, readableVaults, knownLines]);
+
+  const replaces = line.pointers.some((p) => p.type === 'supersedes');
+  const replaced = (line.superseded_by?.length ?? 0) > 0;
+  const useFilteredReplacement =
+    !replaces &&
+    !replaced &&
+    ((currentState.status === 'loading' && hasRawSupersededBy) ||
+      (currentState.status === 'ready' &&
+        (currentState.evaluation.state === 'replaced' ||
+          currentState.evaluation.withheldSuccessors > 0)));
+
+  return (
+    <div className="flex flex-col gap-6">
+      <AuthorSection key={`author-${lineKey}`} author={line.author} viewer={viewer} />
+      <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={cited} asOf={asOf} />
+      <TimeSection line={line} raw={raw} startOf={startOf} />
+      {useFilteredReplacement ? (
+        <FilteredReplacementNote currentState={currentState} asOf={asOf} />
+      ) : (
+        <ReplacementSection
+          key={`replacement-${lineKey}`}
+          line={line}
+          raw={raw}
+          asOf={asOf}
+          startOf={startOf}
+          cache={cache}
+        />
+      )}
+      <CitedBySection citedBy={safeCitedBy} asOf={asOf} />
+      <ServedSection line={line} evidence={evidence} cited={cited} asOf={asOf} />
+    </div>
+  );
+}
+
 export function WhyPanel({
   line,
   raw,
@@ -139,6 +350,9 @@ export function WhyPanel({
   startOf,
   viewer,
   currentState,
+  readableVaults,
+  knownLines,
+  hasRawSupersededBy = false,
   actions,
 }: {
   line: ObsLine;
@@ -152,8 +366,14 @@ export function WhyPanel({
   startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
   /** The signed-in identity, called "you". */
   viewer?: string | undefined;
-  /** Verified current-state query from NoteInspector, keeping StandingNote aligned. */
+  /** Verified current-state query from NoteInspector, keeping StandingNote and lineage aligned. */
   currentState?: CurrentStateQuery | undefined;
+  /** Caller-readable vaults for defense-in-depth Cited by filtering. */
+  readableVaults?: readonly string[] | undefined;
+  /** Already-read lines in the open note, for safe pre-verification Cited by filtering. */
+  knownLines?: KnownLineMap | undefined;
+  /** True when the unfiltered line had `superseded_by` entries that are being checked/filtered. */
+  hasRawSupersededBy?: boolean | undefined;
   /** What can be done about the line: Correct or Supersede, and Endorse. */
   actions?: ReactNode;
 }) {
@@ -199,7 +419,21 @@ export function WhyPanel({
         />
         {actions}
       </header>
-      <LineagePanel line={line} raw={raw} asOf={asOf} startOf={startOf} viewer={viewer} />
+      {currentState ? (
+        <VerifiedLineage
+          line={line}
+          raw={raw}
+          asOf={asOf}
+          startOf={startOf}
+          viewer={viewer}
+          currentState={currentState}
+          readableVaults={readableVaults}
+          knownLines={knownLines}
+          hasRawSupersededBy={hasRawSupersededBy}
+        />
+      ) : (
+        <LineagePanel line={line} raw={raw} asOf={asOf} startOf={startOf} viewer={viewer} />
+      )}
       <div className="border-t border-line pt-1">
         <Technical
           key={line.loc.line_id ?? `line-${String(line.loc.lines?.[0])}`}

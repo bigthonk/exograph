@@ -523,6 +523,15 @@ export function NoteInspector({
     delayMs: REST_MS,
   });
 
+  const noteAccessDenied = Boolean(note?.vault && !session.vaults.read.includes(note.vault));
+  const lineAccessDenied =
+    noteAccessDenied || (currentState.status === 'ready' && currentState.evaluation.accessDenied);
+  const visibleRows =
+    !noteAccessDenied && lineAccessDenied && inspectedRow
+      ? rows.filter((r) => r !== inspectedRow)
+      : rows;
+  const effectiveDrawerShown = drawerShown && !lineAccessDenied;
+
   // Focusing the historical citation (Evidence section) from the current-state banner.
   const asideRef = useRef<HTMLElement>(null);
   const focusCitationInDrawer = useRef(false);
@@ -764,7 +773,11 @@ export function NoteInspector({
   const whole = !query.busy && !query.paused && !query.error;
   const lineage = (
     <SessionContext.Provider value={sharedSession}>
-      {panelRow && safePanelLine ? (
+      {lineAccessDenied ? (
+        <p className="text-md text-fg-muted">
+          Your current access does not include this line, so its details are withheld.
+        </p>
+      ) : panelRow && safePanelLine ? (
         <WhyPanel
           line={safePanelLine}
           raw={panelRow.raw}
@@ -773,6 +786,9 @@ export function NoteInspector({
           startOf={startOf}
           viewer={session.caller.actor}
           currentState={currentState}
+          readableVaults={session.vaults.read}
+          knownLines={knownLines}
+          hasRawSupersededBy={(panelRow.line.superseded_by?.length ?? 0) > 0}
           actions={
             current && (gate.open || !gate.hidden) ? (
               <div className="flex flex-col gap-2">
@@ -867,185 +883,205 @@ export function NoteInspector({
 
       <div className="grid min-w-0 items-start gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(360px,440px)]">
         {/* The note */}
-        <section
-          aria-labelledby="inspector-note-title"
-          className="min-w-0 rounded-lg border border-line bg-surface shadow-sm"
-        >
-          <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line p-4">
-            <div className="min-w-0">
-              <h2 id="inspector-note-title" className="text-lg break-words text-fg">
-                {note.title}
-              </h2>
-              <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
-                {note.vault ? <span className="font-medium text-fg">{note.vault}</span> : null}
-                <span className="font-mono text-mono break-all">{note.path}</span>
-                <span className="font-mono text-mono" title={note.checksum}>
-                  {shortChecksum(note.checksum)}
-                </span>
-              </p>
-              <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-fg-muted tabular-nums">
-                {allRows.length === 0 && textShown ? (
-                  whole ? (
-                    <span>
-                      {note.text.size === 1
-                        ? '1 line of text'
-                        : `${String(note.text.size)} lines of text`}
-                    </span>
-                  ) : null
-                ) : (
-                  <span>{counts.lines === 1 ? '1 line' : `${String(counts.lines)} lines`}</span>
-                )}
-                {counts.relations > 0 ? (
-                  <span>
-                    {counts.relations === 1
-                      ? '1 relation'
-                      : `${String(counts.relations)} relations`}
-                  </span>
-                ) : null}
-                {counts.stated > 0 ? (
-                  <span className="text-prov-stated">{counts.stated} stated</span>
-                ) : null}
-                {counts.inferred > 0 ? (
-                  <span className="text-prov-inferred">{counts.inferred} inferred</span>
-                ) : null}
-                {counts.hunch > 0 ? (
-                  <span className="text-prov-hunch">{counts.hunch} hunch</span>
-                ) : null}
-                {counts.defects > 0 ? (
-                  <span className="text-warning">
-                    {counts.defects === 1 ? '1 defect' : `${String(counts.defects)} defects`}
-                  </span>
-                ) : null}
-              </p>
-            </div>
-            {!wide && current ? (
-              <Button variant="secondary" onClick={openDrawer}>
-                Why this line
-              </Button>
-            ) : null}
-            {gate.open || !gate.hidden ? (
-              <div className="flex flex-col items-end gap-2">
-                <ActionButton
-                  gate={gate}
-                  label="New observation"
-                  shortcut="n"
-                  reasonId={`${reasonId}-note`}
-                  onClick={() => {
-                    openComposer('new');
-                  }}
-                />
-                <GateReason gate={gate} id={`${reasonId}-note`} />
-              </div>
-            ) : null}
-          </header>
-
-          <Resume
-            key={JSON.stringify([note.vault, note.path, note.checksum, day, !!asOf])}
-            note={note}
-            day={day.slice(0, 10)}
-            historical={!!asOf}
-            onUse={setResumeInUse}
-            changed={changed}
-            buttonRef={resumeButton}
-            ready={
-              !query.busy &&
-              !query.error &&
-              !pending &&
-              !!note.vault &&
-              session.vaults.read.includes(note.vault) &&
-              complete(note, query.reads)
-            }
-          />
-
-          <div className="p-3">
-            {rows.length === 0 && provisional.length === 0 ? (
-              textShown && allRows.length === 0 ? null : (
-                <EmptyState icon={<InspectorIcon size={22} />} title="No lines here">
-                  {whole && !written
-                    ? 'This note is empty.'
-                    : asOf
-                      ? `No line of this note is valid on ${asOf}.`
-                      : 'None in what is read of this note so far.'}
-                </EmptyState>
-              )
-            ) : (
-              <LineList
-                onClear={clearSelection}
-                clearable={hasSelection}
-                onOpen={wide ? undefined : openDrawer}
-                listRef={listRef}
-                title={note.title}
-                rows={rows}
-                selected={selected?.number}
-                onSelect={select}
-                provisional={provisional}
-                activeProvisional={focusedProvisional}
-                supersedingFor={supersedingFor}
-                day={day}
-                startOf={startOf}
-              />
-            )}
-            {textShown ? (
-              <div className={rows.length > 0 || provisional.length > 0 ? 'mt-6' : undefined}>
-                <NoteText
-                  text={note.text}
-                  match={match}
-                  reading={query.busy}
-                  partial={query.reads.some((read) => read.cut)}
-                  pastDate={asOf !== undefined}
-                />
-              </div>
-            ) : null}
-            {pending?.timedOut ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
-                <span>
-                  The index has not listed the new line yet. It is written; it will appear once
-                  indexed.
-                </span>
-                <Button
-                  variant="secondary"
-                  aria-disabled={retryWait > 0 || undefined}
-                  aria-describedby={retryWait > 0 ? 'inspector-pending-wait' : undefined}
-                  onClick={() => {
-                    if (retryWait > 0) return;
-                    setPending((p) => (p ? { ...p, timedOut: false } : p));
-                    query.reload();
-                  }}
-                  className={
-                    retryWait > 0
-                      ? 'cursor-not-allowed border-line-control bg-surface-2 text-fg-subtle hover:bg-surface-2'
-                      : ''
-                  }
+        {noteAccessDenied ? (
+          <div className="rounded-lg border border-line bg-surface">
+            <EmptyState
+              icon={<InspectorIcon size={22} />}
+              title="Your current access does not include this note."
+              action={
+                <RouterLink
+                  to="/search"
+                  className="inline-flex h-9 items-center rounded-md border border-line-control bg-surface px-3 text-md font-medium text-fg hover:bg-surface-2"
                 >
-                  Retry
-                </Button>
-                {retryWait > 0 ? (
-                  <span id="inspector-pending-wait" className="sr-only">
-                    The server asked to wait before trying again.
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
-            {query.continuing ? (
-              <div className="mt-3 flex items-center justify-between gap-3 text-md text-fg-muted">
-                <LoadingState label="Loading more of the note" lines={1} />
-                <Button variant="ghost" onClick={query.stop}>
-                  Stop
-                </Button>
-              </div>
-            ) : null}
-            {query.paused ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
-                <span className="tabular-nums">
-                  The note goes on from line {query.paused.next[0]}.
-                </span>
-                <Button variant="secondary" onClick={query.resume}>
-                  Load the rest
-                </Button>
-              </div>
-            ) : null}
+                  Open Search
+                </RouterLink>
+              }
+            >
+              Read access for this vault is unavailable under your current session, so its contents
+              are withheld.
+            </EmptyState>
           </div>
-        </section>
+        ) : (
+          <section
+            aria-labelledby="inspector-note-title"
+            className="min-w-0 rounded-lg border border-line bg-surface shadow-sm"
+          >
+            <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line p-4">
+              <div className="min-w-0">
+                <h2 id="inspector-note-title" className="text-lg break-words text-fg">
+                  {note.title}
+                </h2>
+                <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
+                  {note.vault ? <span className="font-medium text-fg">{note.vault}</span> : null}
+                  <span className="font-mono text-mono break-all">{note.path}</span>
+                  <span className="font-mono text-mono" title={note.checksum}>
+                    {shortChecksum(note.checksum)}
+                  </span>
+                </p>
+                <p className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm text-fg-muted tabular-nums">
+                  {allRows.length === 0 && textShown ? (
+                    whole ? (
+                      <span>
+                        {note.text.size === 1
+                          ? '1 line of text'
+                          : `${String(note.text.size)} lines of text`}
+                      </span>
+                    ) : null
+                  ) : (
+                    <span>{counts.lines === 1 ? '1 line' : `${String(counts.lines)} lines`}</span>
+                  )}
+                  {counts.relations > 0 ? (
+                    <span>
+                      {counts.relations === 1
+                        ? '1 relation'
+                        : `${String(counts.relations)} relations`}
+                    </span>
+                  ) : null}
+                  {counts.stated > 0 ? (
+                    <span className="text-prov-stated">{counts.stated} stated</span>
+                  ) : null}
+                  {counts.inferred > 0 ? (
+                    <span className="text-prov-inferred">{counts.inferred} inferred</span>
+                  ) : null}
+                  {counts.hunch > 0 ? (
+                    <span className="text-prov-hunch">{counts.hunch} hunch</span>
+                  ) : null}
+                  {counts.defects > 0 ? (
+                    <span className="text-warning">
+                      {counts.defects === 1 ? '1 defect' : `${String(counts.defects)} defects`}
+                    </span>
+                  ) : null}
+                </p>
+              </div>
+              {!wide && current && !lineAccessDenied ? (
+                <Button variant="secondary" onClick={openDrawer}>
+                  Why this line
+                </Button>
+              ) : null}
+              {gate.open || !gate.hidden ? (
+                <div className="flex flex-col items-end gap-2">
+                  <ActionButton
+                    gate={gate}
+                    label="New observation"
+                    shortcut="n"
+                    reasonId={`${reasonId}-note`}
+                    onClick={() => {
+                      openComposer('new');
+                    }}
+                  />
+                  <GateReason gate={gate} id={`${reasonId}-note`} />
+                </div>
+              ) : null}
+            </header>
+
+            <Resume
+              key={JSON.stringify([note.vault, note.path, note.checksum, day, !!asOf])}
+              note={note}
+              day={day.slice(0, 10)}
+              historical={!!asOf}
+              onUse={setResumeInUse}
+              changed={changed}
+              buttonRef={resumeButton}
+              ready={
+                !query.busy &&
+                !query.error &&
+                !pending &&
+                !!note.vault &&
+                session.vaults.read.includes(note.vault) &&
+                complete(note, query.reads)
+              }
+            />
+
+            <div className="p-3">
+              {visibleRows.length === 0 && provisional.length === 0 ? (
+                textShown && allRows.length === 0 ? null : (
+                  <EmptyState icon={<InspectorIcon size={22} />} title="No lines here">
+                    {whole && !written
+                      ? 'This note is empty.'
+                      : asOf
+                        ? `No line of this note is valid on ${asOf}.`
+                        : 'None in what is read of this note so far.'}
+                  </EmptyState>
+                )
+              ) : (
+                <LineList
+                  onClear={clearSelection}
+                  clearable={hasSelection}
+                  onOpen={wide ? undefined : openDrawer}
+                  listRef={listRef}
+                  title={note.title}
+                  rows={visibleRows}
+                  selected={selected?.number}
+                  onSelect={select}
+                  provisional={provisional}
+                  activeProvisional={focusedProvisional}
+                  supersedingFor={supersedingFor}
+                  day={day}
+                  startOf={startOf}
+                />
+              )}
+              {textShown ? (
+                <div className={rows.length > 0 || provisional.length > 0 ? 'mt-6' : undefined}>
+                  <NoteText
+                    text={note.text}
+                    match={match}
+                    reading={query.busy}
+                    partial={query.reads.some((read) => read.cut)}
+                    pastDate={asOf !== undefined}
+                  />
+                </div>
+              ) : null}
+              {pending?.timedOut ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
+                  <span>
+                    The index has not listed the new line yet. It is written; it will appear once
+                    indexed.
+                  </span>
+                  <Button
+                    variant="secondary"
+                    aria-disabled={retryWait > 0 || undefined}
+                    aria-describedby={retryWait > 0 ? 'inspector-pending-wait' : undefined}
+                    onClick={() => {
+                      if (retryWait > 0) return;
+                      setPending((p) => (p ? { ...p, timedOut: false } : p));
+                      query.reload();
+                    }}
+                    className={
+                      retryWait > 0
+                        ? 'cursor-not-allowed border-line-control bg-surface-2 text-fg-subtle hover:bg-surface-2'
+                        : ''
+                    }
+                  >
+                    Retry
+                  </Button>
+                  {retryWait > 0 ? (
+                    <span id="inspector-pending-wait" className="sr-only">
+                      The server asked to wait before trying again.
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {query.continuing ? (
+                <div className="mt-3 flex items-center justify-between gap-3 text-md text-fg-muted">
+                  <LoadingState label="Loading more of the note" lines={1} />
+                  <Button variant="ghost" onClick={query.stop}>
+                    Stop
+                  </Button>
+                </div>
+              ) : null}
+              {query.paused ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-2 px-4 py-3 text-md text-fg-muted">
+                  <span className="tabular-nums">
+                    The note goes on from line {query.paused.next[0]}.
+                  </span>
+                  <Button variant="secondary" onClick={query.resume}>
+                    Load the rest
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </section>
+        )}
 
         {/* The lineage of the selected line: beside the note from 1100px. */}
         {wide ? (
@@ -1069,7 +1105,7 @@ export function NoteInspector({
 
       {bar}
 
-      {drawerShown ? (
+      {effectiveDrawerShown ? (
         <LineageDrawer onClose={closeDrawer} returnFocus={drawerOpener}>
           {lineage}
         </LineageDrawer>

@@ -40,31 +40,41 @@ note so a reader sees whether the choice still holds before copying it.
 
 ## Helpers
 
-- `current-state.ts` (`evaluateCurrentState`): pure `O(V + E)` evaluation engine over
-  `ObsLine`, selected effective day, `readableVaults`, incoming `links`, and loaded
-  forward nodes.
+- `current-state.ts` (`evaluateCurrentState`): pure bounded-graph evaluation engine
+  (capped at 40 inspected nodes and 10 incoming-link pages per line, with cycle
+  detection) over `ObsLine`, selected effective day, `readableVaults`, incoming `links`,
+  and loaded forward nodes (including both incoming and outgoing contradictions on the
+  selected line and terminal successors).
 - `useCurrentState.ts` (`useCurrentState`, `cachedLinksCall`): loads incoming relation
-  links and walks forward replacements and contradictions, sharing page 1 of incoming
-  `links` with `LineagePanel` in a cache scoped to caller identity, readable vaults, and
-  note revision, cancelling underlying requests when all consumers abort, and settling
-  behind `AtRest` / narrow selection settling during rapid keyboard navigation.
+  links and walks forward replacements and contradictions, sharing page 1 of the
+  selected line's incoming `links` with `LineagePanel` in a cache scoped to caller
+  identity (actor, chain, `identity_trust`, mode), readable vaults, and note revision,
+  fetching fresh incoming links for external nodes on each check, cancelling underlying
+  requests when all consumers abort, and settling behind `AtRest` / narrow selection
+  settling during rapid keyboard navigation.
 - `CurrentStateBanner.tsx`: renders the status banner, historical context, successor/branch
   or conflict lists, scheduled future changes, `Retry-After`-aware retry button, and
-  separate citation/successor actions on both wide and narrow layouts.
+  separate citation/successor actions on both wide and narrow layouts, suppressing
+  protected text and citations when access is denied.
 
 ## Access boundaries and limitations
 
 - **Consistent access enforcement**: every successor and contradiction is checked against
   `session.vaults.read` as well as server responses (`404 not_found` / `403 refused`) at
-  every stage (`read` and `links`). Any access denial immediately withholds the node's
-  text, vault, note path, and line id from both the banner and **Why this line** /
-  **Replacement**. Caches and evaluations reset whenever caller identity or readable
-  vaults change.
+  every stage (`read` and `links`). Only positively verified readable locations
+  (`verifiedReadableKeys`) are allowed into the banner, **Why this line**,
+  **Replacement**, and **Cited by**; any unverified, failed, or access-denied node is
+  withheld (text, vault, note path, and line id). If access to the selected line or note
+  vault is denied or revoked while mounted, protected content, citations, and lineage
+  details are suppressed. Caches and evaluations reset whenever caller identity
+  (including `identity_trust`) or readable vaults change.
 - **Missing data vs. negative result**: server errors (`503`, `429`, network failures),
-  server byte-cap truncation (`cut: true`), malformed replacement/contradiction references
-  lacking `line_id`, incoming link paging beyond 10 pages, chain walks beyond 40 nodes,
-  ambiguous titles, or missing line ids / effective dates yield **Unverifiable** (or mark
-  a replacement ambiguous) rather than **Current**.
+  server byte-cap truncation (`cut: true`, including cut records in contradiction
+  resolution), expired validity (`valid.to <= day`) without an active replacement
+  explaining it, malformed replacement/contradiction references lacking `line_id`,
+  incoming link paging beyond 10 pages, chain walks beyond 40 nodes, ambiguous titles, or
+  missing line ids / effective dates yield **Unverifiable** (or mark a replacement
+  ambiguous) rather than **Current**.
 - **Deleted vs. unauthorized**: the server intentionally returns `not_found` for both
   deleted notes and vaults the caller cannot read, so both are treated identically as
   withheld/unavailable.

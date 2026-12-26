@@ -19,6 +19,7 @@ import { SessionContext } from '../app/session-context';
 import { ADA, CHECKSUM, VAULT, noteLoc, obsLine, scriptedClient } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
+import { REST_MS } from './AtRest';
 import { setViewportWidth } from './viewport';
 
 const ADA_SESSION: Session = {
@@ -442,14 +443,24 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     expect(within(branchBanner).getByRole('link', { name: 'Follow branch 2' })).toBeInTheDocument();
   });
 
-  it('withholds direct 404 and mid-verification 403 successors across the entire document including WhyPanel', async () => {
+  it('withholds hidden successors from Banner, WhyPanel, Replacement, and Cited by (including edge.text)', async () => {
     const restrictedLoc = noteLoc(9, '999999999999', VAULT, 'decisions/restricted-direct.md');
     const noteWithDirectHidden = makeTwoHopNote();
     const directHiddenLines = noteWithDirectHidden.lines?.map((l) =>
       l.loc.line_id === LINE_A_ID ? { ...l, superseded_by: [restrictedLoc] } : l,
     );
+    const leakedEdge: Link = {
+      kind: 'relation',
+      name: 'supersedes',
+      from: restrictedLoc,
+      to: LOC_A,
+      depth: 1,
+      text: '- [supersedes] Top secret cited-by text #stated (2026-11-15)',
+    };
 
-    // Case 1: direct successor returns 404 -> withheld from banner AND WhyPanel (text + href).
+    // links(A) returns a supersedes edge carrying `edge.text` from restricted B, while
+    // read(B) returns 404: Banner, WhyPanel, Replacement, and Cited by must leak NOTHING
+    // and Replacement must NOT falsely say "Nothing replaced this line".
     renderApp(
       makeClient({
         read: (args) => {
@@ -458,6 +469,12 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
           }
           return { ...noteWithDirectHidden, lines: directHiddenLines };
         },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_A_ID) {
+            return { more: false, edges: [leakedEdge] };
+          }
+          return { more: false, edges: [] };
+        },
       }),
       policyHref(LINE_A_ID),
     );
@@ -465,13 +482,91 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
+    expect(document.body.innerHTML).not.toContain('Top secret cited-by text');
     expect(document.body.innerHTML).not.toContain('restricted-direct');
     expect(document.body.innerHTML).not.toContain('999999999999');
+    expect(document.body.innerHTML).not.toContain('Nothing replaced this line');
     expect(
       Array.from(document.querySelectorAll('a')).every(
         (a) => !a.getAttribute('href')?.includes('restricted-direct'),
       ),
     ).toBe(true);
+  });
+
+  it('suppresses archived text, citations, WhyPanel, and unverified external links when root links returns 403', async () => {
+    const externalLoc = noteLoc(9, '999999999999', VAULT, 'decisions/unverified-external.md');
+    const base = makeTwoHopNote();
+    const lines = base.lines?.map((l) =>
+      l.loc.line_id === LINE_A_ID ? { ...l, superseded_by: [externalLoc] } : l,
+    );
+
+    renderApp(
+      makeClient({
+        read: () => ({ ...base, lines }),
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_A_ID) {
+            return new ApiError(403, 'refused', 'Forbidden');
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_A_ID, '2026-11-20'),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
+    });
+    expect(banner).toHaveTextContent(
+      'Your current access does not include this line, so status cannot be verified.',
+    );
+    expect(
+      within(banner).queryByRole('button', { name: 'Inspect historical citation' }),
+    ).toBeNull();
+    expect(document.body.innerHTML).not.toContain('Keep audit logs for 30 days');
+    expect(document.body.innerHTML).not.toContain('unverified-external');
+    expect(document.body.innerHTML).not.toContain('999999999999');
+    expect(document.body.innerHTML).not.toContain('Compliance review');
+  });
+
+  it('aligns WhyPanel standing and Replacement section when a replacement is discovered only via incoming links', async () => {
+    const base = makeTwoHopNote();
+    const lines = base.lines?.map((l) =>
+      l.loc.line_id === LINE_DISPUTED_ID ? { ...l, superseded_by: [] } : l,
+    );
+    const linkOnlyEdge: Link = {
+      kind: 'relation',
+      name: 'supersedes',
+      from: LOC_C,
+      to: LOC_DISPUTED,
+      depth: 1,
+      text: '- [supersedes] Keep audit logs for 365 days #stated (2026-12-01)',
+    };
+
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === POLICY_V3_NOTE) return makeV3Note();
+          return { ...base, lines };
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID) {
+            return { more: false, edges: [linkOnlyEdge] };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_DISPUTED_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(panel).toHaveTextContent('Replaced on 2026-12-01.');
+    expect(panel).not.toHaveTextContent('Current since');
+    expect(panel).not.toHaveTextContent('Nothing replaced this line');
   });
 
   it('withholds a successor revoked mid-verification (403 on links after read) and uses neutral label for partial branches', async () => {
@@ -527,7 +622,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     ).toBeInTheDocument();
   });
 
-  it('resets shared links cache and re-verifies when caller session changes while mounted', async () => {
+  it('suppresses protected content when vault access is revoked while mounted and re-verifies on identity_trust change', async () => {
     let linksCalls = 0;
     const client = makeClient({
       links: (args) => {
@@ -535,7 +630,7 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
         return { more: false, edges: [] };
       },
     });
-    const router = createMemoryRouter(ROUTES, { initialEntries: [policyHref(LINE_DISPUTED_ID)] });
+    const router = createMemoryRouter(ROUTES, { initialEntries: [policyHref(LINE_A_ID)] });
     const renderWithSession = (session: Session) => (
       <ThemeProvider>
         <SessionContext.Provider
@@ -554,31 +649,106 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     const { rerender } = render(renderWithSession(ADA_SESSION));
     const banner = await screen.findByRole('region', { name: 'Decision status' });
     await waitFor(() => {
-      expect(banner).toHaveAttribute('data-current-state', 'current');
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
-    const callsForAda = linksCalls;
+    expect(document.body.innerHTML).toContain('Keep audit logs for 30 days');
+    expect(document.body.innerHTML).toContain('Keep audit logs for 365 days');
+    const callsInitial = linksCalls;
 
-    // Switch caller identity while keeping the same note mounted: cache must reset!
+    // Changing only caller.identity_trust must reset cache and re-verify.
     rerender(
       renderWithSession({
         ...ADA_SESSION,
-        caller: { actor: 'person:bo', chain: ['person:bo'], identity_trust: 'credential' },
+        caller: { ...ADA_SESSION.caller, identity_trust: 'credential' },
       }),
     );
     await waitFor(() => {
-      expect(linksCalls).toBeGreaterThan(callsForAda);
+      expect(linksCalls).toBeGreaterThan(callsInitial);
     });
+
+    // Revoking VAULT while mounted must immediately suppress note content, WhyPanel, and successor links.
+    rerender(
+      renderWithSession({
+        ...ADA_SESSION,
+        vaults: { read: ['org'], write: [] },
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'unverifiable',
+      );
+    });
+    expect(document.body.innerHTML).not.toContain('Keep audit logs for 30 days');
+    expect(document.body.innerHTML).not.toContain('Keep audit logs for 90 days');
+    expect(document.body.innerHTML).not.toContain('Keep audit logs for 365 days');
+    expect(document.body.innerHTML).not.toContain(POLICY_V3_NOTE);
+    expect(screen.queryByRole('heading', { name: 'Evidence' })).toBeNull();
   });
 
-  it('avoids any transient Current badge during initial load, line switching, and out-of-order responses', async () => {
-    const pending = new Map<string, (value: { more: boolean; edges: Link[] }) => void>();
+  it('fetches fresh incoming links for external successors when returning to a line after external changes', async () => {
+    let externalDisputed = false;
+    const conflictEdge: Link = {
+      kind: 'relation',
+      name: 'contradicts',
+      from: LOC_CONFLICT,
+      to: LOC_C,
+      depth: 1,
+    };
+    const router = renderApp(
+      makeClient({
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_C_ID && externalDisputed) {
+            return { more: false, edges: [conflictEdge] };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_A_ID),
+    );
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(
+      within(banner).getByRole('link', { name: 'Follow applicable successor' }),
+    ).toBeInTheDocument();
+
+    // Navigate to another line in the same note, mutate external C's incoming links, then return.
+    await act(async () => {
+      await router.navigate(policyHref(LINE_DISPUTED_ID));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'current',
+      );
+    });
+    externalDisputed = true;
+    await act(async () => {
+      await router.navigate(policyHref(LINE_A_ID));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent('Disputed');
+    });
+    expect(
+      within(screen.getByRole('region', { name: 'Decision status' })).queryByRole('link', {
+        name: 'Follow applicable successor',
+      }),
+    ).toBeNull();
+  });
+
+  it('ignores stale out-of-order responses and never shows a transient Current badge', async () => {
+    const pending = new Map<string, Array<(value: { more: boolean; edges: Link[] }) => void>>();
     const router = renderApp(
       makeClient({
         links: (args) => {
           if (args['direction'] !== 'in') return { more: false, edges: [] };
           const id = typeof args['line_id'] === 'string' ? args['line_id'] : '';
           return new Promise<{ more: boolean; edges: Link[] }>((resolve) => {
-            pending.set(id, resolve);
+            const list = pending.get(id) ?? [];
+            list.push(resolve);
+            pending.set(id, list);
           });
         },
       }),
@@ -588,16 +758,11 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     const banner = await screen.findByRole('region', { name: 'Decision status' });
     expect(banner).toHaveAttribute('data-current-state', 'loading');
     expect(within(banner).queryByText('Current')).toBeNull();
-
-    // Resolve first line as current.
-    act(() => {
-      pending.get(LINE_DISPUTED_ID)?.({ more: false, edges: [] });
-    });
     await waitFor(() => {
-      expect(banner).toHaveAttribute('data-current-state', 'current');
+      expect((pending.get(LINE_DISPUTED_ID)?.length ?? 0) > 0).toBe(true);
     });
 
-    // Switch to another line (LINE_B_ID) while its links stay pending: must immediately show loading, never stale Current!
+    // Leave LINE_DISPUTED_ID PENDING, then navigate to LINE_B_ID.
     await act(async () => {
       await router.navigate(policyHref(LINE_B_ID));
     });
@@ -609,18 +774,18 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       within(screen.getByRole('region', { name: 'Decision status' })).queryByText('Current'),
     ).toBeNull();
 
-    // Resolve LINE_B_ID and its successor LINE_C_ID cleanly.
+    // Resolve LINE_B_ID and its successor LINE_C_ID first -> banner settles as 'replaced'.
     await waitFor(() => {
-      expect(pending.has(LINE_B_ID)).toBe(true);
+      expect((pending.get(LINE_B_ID)?.length ?? 0) > 0).toBe(true);
     });
     act(() => {
-      pending.get(LINE_B_ID)?.({ more: false, edges: [] });
+      for (const resolve of pending.get(LINE_B_ID) ?? []) resolve({ more: false, edges: [] });
     });
     await waitFor(() => {
-      expect(pending.has(LINE_C_ID)).toBe(true);
+      expect((pending.get(LINE_C_ID)?.length ?? 0) > 0).toBe(true);
     });
     act(() => {
-      pending.get(LINE_C_ID)?.({ more: false, edges: [] });
+      for (const resolve of pending.get(LINE_C_ID) ?? []) resolve({ more: false, edges: [] });
     });
     await waitFor(() => {
       expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
@@ -628,6 +793,18 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
         'replaced',
       );
     });
+
+    // Now resolve the STALE LINE_DISPUTED_ID request (which would yield 'current'):
+    // the active 'replaced' verdict for LINE_B_ID must NOT be overwritten.
+    act(() => {
+      for (const resolve of pending.get(LINE_DISPUTED_ID) ?? [])
+        resolve({ more: false, edges: [] });
+    });
+    await Promise.resolve();
+    expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      'data-current-state',
+      'replaced',
+    );
   });
 
   it('respects server Retry-After on verification retry', async () => {
@@ -675,21 +852,10 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     }
   });
 
-  it('reaches banner actions via keyboard Tab on narrow layouts and settles rapid j navigation', async () => {
+  it('reaches banner actions via keyboard Tab on narrow layouts and settles rapid j navigation without querying skipped lines', async () => {
     setViewportWidth(390);
     const user = userEvent.setup();
-    const asked: string[] = [];
-    renderApp(
-      makeClient({
-        links: (args) => {
-          if (args['direction'] === 'in' && typeof args['line_id'] === 'string') {
-            asked.push(args['line_id']);
-          }
-          return { more: false, edges: [] };
-        },
-      }),
-      policyHref(LINE_A_ID),
-    );
+    renderApp(makeClient({}), policyHref(LINE_A_ID));
 
     expect(screen.queryByRole('complementary', { name: 'Why this line' })).toBeNull();
     const banner = await screen.findByRole('region', { name: 'Decision status' });
@@ -719,5 +885,61 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(citationBtn).toHaveFocus();
+  });
+
+  it('defers narrow-viewport verification during rapid j stepping and queries only the settled line', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    const asked: string[] = [];
+    renderApp(
+      makeClient({
+        links: (args) => {
+          if (args['direction'] === 'in' && typeof args['line_id'] === 'string') {
+            asked.push(args['line_id']);
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(POLICY_NOTE)}`,
+    );
+
+    const list = await screen.findByRole('listbox');
+    const frames = new Map<number, FrameRequestCallback>();
+    let lastFrame = 0;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      lastFrame += 1;
+      frames.set(lastFrame, cb);
+      return lastFrame;
+    });
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      frames.delete(id);
+    });
+
+    try {
+      list.focus();
+      await user.keyboard('j');
+      await user.keyboard('j');
+      // Before any frame paints, no settle timer has fired and nothing has been queried.
+      await new Promise((resolve) => {
+        window.setTimeout(resolve, REST_MS + 50);
+      });
+      expect(asked).toEqual([]);
+
+      // Paint the frame so the settle delay runs for the settled line (LINE_B_ID).
+      act(() => {
+        for (const run of frames.values()) run(performance.now());
+      });
+      await waitFor(() => {
+        expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+          'data-current-state',
+          'replaced',
+        );
+      });
+      expect(asked).toContain(LINE_B_ID);
+      expect(asked).not.toContain(LINE_A_ID);
+    } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+    }
   });
 });

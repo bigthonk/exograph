@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { ApiError } from '../api/client';
+import { ApiError, type ApiClient } from '../api/client';
 import type { NoteLoc, ObsLine } from '../api/generated';
 import { ADA, VAULT, noteLoc, obsLine } from '../provenance/testing';
 import {
   evaluateCurrentState,
   lineLocKey,
+  outgoingContradictionKey,
   type IncomingLinkSummary,
   type ResolvedNode,
 } from './current-state';
+import { cachedLinksCall, type LinksCache } from './useCurrentState';
 
 const CLEAN_INCOMING: IncomingLinkSummary = {
   complete: true,
@@ -328,7 +330,10 @@ describe('evaluateCurrentState', () => {
       incoming: CLEAN_INCOMING,
       nodes: new Map([loaded(lineA, '- [decision] 30 days #stated (2026-11-01)')]),
       outgoingContradictions: new Map([
-        ['Policy\naaaaaaaaaaaa', loaded(lineA, '- [decision] 30 days #stated (2026-11-01)')[1]],
+        [
+          outgoingContradictionKey(futureContradiction.loc, 'Policy', 'aaaaaaaaaaaa'),
+          loaded(lineA, '- [decision] 30 days #stated (2026-11-01)')[1],
+        ],
       ]),
     });
     expect(futureResult.state).toBe('unverifiable');
@@ -370,10 +375,17 @@ describe('evaluateCurrentState', () => {
     expect(result.endedOn).toBe('2026-11-10');
     expect(result.withheldSuccessors).toBe(1);
     expect(result.ambiguous).toBe(true);
-    expect(JSON.stringify(result)).not.toContain('secret-plan');
-    expect(JSON.stringify(result)).not.toContain('Secret policy');
-    expect(JSON.stringify(result)).not.toContain('team/restricted');
-    expect(JSON.stringify(result)).not.toContain('999999999999');
+    // Verify BOTH serialized fields AND Set contents contain zero hidden identifiers.
+    const allFields = JSON.stringify({
+      ...result,
+      verifiedReadableKeys: [...result.verifiedReadableKeys],
+    });
+    expect(allFields).not.toContain('secret-plan');
+    expect(allFields).not.toContain('Secret policy');
+    expect(allFields).not.toContain('team/restricted');
+    expect(allFields).not.toContain('999999999999');
+    expect(result.verifiedReadableKeys.has(lineLocKey(readableB.loc))).toBe(true);
+    expect(result.verifiedReadableKeys.has(lineLocKey(secretLoc))).toBe(false);
 
     // A loaded successor whose incoming links later returned accessDenied is also withheld.
     const deniedAfterRead = evaluateCurrentState({
@@ -398,7 +410,12 @@ describe('evaluateCurrentState', () => {
     expect(deniedAfterRead.state).toBe('replaced');
     expect(deniedAfterRead.successors).toEqual([]);
     expect(deniedAfterRead.withheldSuccessors).toBe(1);
-    expect(JSON.stringify(deniedAfterRead)).not.toContain('Revoked mid-flight');
+    const deniedSerialized = JSON.stringify({
+      ...deniedAfterRead,
+      verifiedReadableKeys: [...deniedAfterRead.verifiedReadableKeys],
+    });
+    expect(deniedSerialized).not.toContain('Revoked mid-flight');
+    expect(deniedAfterRead.verifiedReadableKeys.has(lineLocKey(readableB.loc))).toBe(false);
   });
 
   it('propagates incomplete intermediate checks and never certifies undated or malformed replacements', () => {
@@ -619,6 +636,254 @@ describe('evaluateCurrentState', () => {
       nodes: new Map(),
     });
     expect(revokedRoot.state).toBe('unverifiable');
+    expect(revokedRoot.accessDenied).toBe(true);
+    expect(revokedRoot.citations.hasAny).toBe(false);
+    expect(revokedRoot.verifiedReadableKeys.size).toBe(0);
     expect(revokedRoot.successors).toEqual([]);
+  });
+
+  it('never certifies an expired decision (or expired terminal successor) current when raw is missing and only a future replacement exists', () => {
+    const lineB = makeLine(10, 'bbbbbbbbbbbb', {
+      category: 'supersedes',
+      valid: { from: '2026-06-01' },
+    });
+    const expiredA = makeLine(8, 'aaaaaaaaaaaa', {
+      valid: { from: '2026-01-01', to: '2026-03-01' },
+      superseded_by: [lineB.loc],
+    });
+    const rootRes = evaluateCurrentState({
+      line: expiredA,
+      raw: undefined,
+      day: '2026-04-01',
+      asOf: '2026-04-01',
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: new Map([loaded(lineB, '- [supersedes] Future policy #stated (2026-06-01)')]),
+    });
+    expect(rootRes.state).toBe('unverifiable');
+    expect(rootRes.reasons.some((r) => r.includes('2026-03-01'))).toBe(true);
+
+    // Same for an expired terminal successor with unavailable raw and a future replacement C.
+    const lineC = makeLine(12, 'cccccccccccc', {
+      category: 'supersedes',
+      valid: { from: '2026-06-01' },
+    });
+    const expiredTermB = makeLine(10, 'bbbbbbbbbbbb', {
+      category: 'supersedes',
+      valid: { from: '2026-02-01', to: '2026-03-15' },
+      superseded_by: [lineC.loc],
+    });
+    const lineA = makeLine(8, 'aaaaaaaaaaaa', {
+      valid: { from: '2026-01-01', to: '2026-02-01' },
+      superseded_by: [expiredTermB.loc],
+    });
+    const termRes = evaluateCurrentState({
+      line: lineA,
+      raw: '- [decision] Policy v1 #stated (2026-01-01)',
+      day: '2026-04-01',
+      asOf: '2026-04-01',
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: new Map<string, ResolvedNode>([
+        [
+          lineLocKey(expiredTermB.loc),
+          {
+            status: 'loaded',
+            loc: expiredTermB.loc,
+            line: expiredTermB,
+            raw: undefined,
+            incoming: CLEAN_INCOMING,
+          },
+        ],
+        loaded(lineC, '- [supersedes] Policy v3 #stated (2026-06-01)'),
+      ]),
+    });
+    expect(termRes.state).toBe('replaced');
+    expect(termRes.ambiguous).toBe(true);
+    expect(termRes.successors).toHaveLength(1);
+    expect(termRes.successors[0]?.state).toBe('unverifiable');
+  });
+
+  it('evaluates outgoing contradictions on terminal successors just like on the root', () => {
+    const lineD = makeLine(15, 'dddddddddddd', {
+      category: 'decision',
+      valid: { from: '2026-11-01' },
+    });
+    const lineB = makeLine(10, 'bbbbbbbbbbbb', {
+      category: 'supersedes',
+      valid: { from: '2026-11-15' },
+      pointers: [
+        {
+          type: 'contradicts',
+          target: 'decisions/policy.md',
+          line_id: 'dddddddddddd',
+          resolved: true,
+        },
+      ],
+    });
+    const lineA = makeLine(8, 'aaaaaaaaaaaa', {
+      valid: { from: '2026-11-01', to: '2026-11-15' },
+      superseded_by: [lineB.loc],
+    });
+    const res = evaluateCurrentState({
+      line: lineA,
+      raw: '- [decision] Old choice #stated (2026-11-01)',
+      day: '2026-12-01',
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: new Map([
+        loaded(lineB, '- [supersedes] Disputed successor #stated (2026-11-15)'),
+        loaded(lineD, '- [decision] Active target #stated (2026-11-01)'),
+      ]),
+      outgoingContradictions: new Map([
+        [
+          outgoingContradictionKey(lineB.loc, 'decisions/policy.md', 'dddddddddddd'),
+          loaded(lineD, '- [decision] Active target #stated (2026-11-01)')[1],
+        ],
+      ]),
+    });
+    expect(res.state).toBe('replaced');
+    expect(res.successors).toHaveLength(1);
+    expect(res.successors[0]?.state).toBe('disputed');
+    expect(res.successors[0]?.conflicts).toHaveLength(1);
+  });
+
+  it('never clears a contradiction using a cut replacement, never disputes an undated root, and propagates nested retry info', () => {
+    const lineA = makeLine(8, 'aaaaaaaaaaaa', { valid: { from: '2026-11-01' } });
+    const locD = noteLoc(15, 'dddddddddddd', VAULT, 'decisions/review.md');
+    const locE = noteLoc(16, 'eeeeeeeeeeee', VAULT, 'decisions/review.md');
+    const lineD = makeLine(
+      15,
+      'dddddddddddd',
+      {
+        category: 'contradiction',
+        valid: { from: '2026-11-10', to: '2026-11-15' },
+        superseded_by: [locE],
+      },
+      VAULT,
+      'decisions/review.md',
+    );
+    const cutE = makeLine(
+      16,
+      'eeeeeeeeeeee',
+      {
+        category: 'supersedes',
+        cut: true,
+        valid: { from: '2026-11-15' },
+      },
+      VAULT,
+      'decisions/review.md',
+    );
+
+    // S2: cut replacement E cannot clear contradiction D -> unverifiable (never current).
+    const cutRes = evaluateCurrentState({
+      line: lineA,
+      raw: '- [decision] Policy #stated (2026-11-01)',
+      day: '2026-12-01',
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: { complete: true, supersedes: [], contradicts: [locD] },
+      nodes: new Map([
+        loaded(lineD, '- [contradiction] Dispute #stated (2026-11-10)'),
+        loaded(cutE, '- [supersedes] Cut resolution #stated (2026-11-15)'),
+      ]),
+    });
+    expect(cutRes.state).toBe('unverifiable');
+
+    // S3: undated root with an active contradiction -> unverifiable (never disputed).
+    const undatedRoot = makeLine(8, 'aaaaaaaaaaaa');
+    delete undatedRoot.valid;
+    const undatedDispute = evaluateCurrentState({
+      line: undatedRoot,
+      raw: '- [decision] Undated #stated',
+      day: '2026-12-01',
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: { complete: true, supersedes: [], contradicts: [locD] },
+      nodes: new Map([
+        loaded(
+          makeLine(
+            15,
+            'dddddddddddd',
+            { category: 'contradiction', valid: { from: '2026-11-10' } },
+            VAULT,
+            'decisions/review.md',
+          ),
+          '- [contradiction] Dispute #stated (2026-11-10)',
+        ),
+      ]),
+    });
+    expect(undatedDispute.state).toBe('unverifiable');
+    expect(undatedDispute.conflicts).toEqual([]);
+
+    // S4: nested 429 on contradiction D's replacement E preserves retryable + Retry-After: 60.
+    const nestedRetry = evaluateCurrentState({
+      line: lineA,
+      raw: '- [decision] Policy #stated (2026-11-01)',
+      day: '2026-12-01',
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: { complete: true, supersedes: [], contradicts: [locD] },
+      nodes: new Map<string, ResolvedNode>([
+        loaded(
+          makeLine(
+            15,
+            'dddddddddddd',
+            { category: 'contradiction', valid: { from: '2026-11-10' } },
+            VAULT,
+            'decisions/review.md',
+          ),
+          '- [contradiction] Dispute #stated (2026-11-10)',
+          { complete: true, supersedes: [locE], contradicts: [] },
+        ),
+        [
+          lineLocKey(locE),
+          {
+            status: 'error',
+            error: new ApiError(429, 'refused', 'Slow down', undefined, undefined, 60),
+            reason: 'Slow down',
+          },
+        ],
+      ]),
+    });
+    expect(nestedRetry.state).toBe('unverifiable');
+    expect(nestedRetry.retryable).toBe(true);
+    expect(nestedRetry.retryError?.retryAfter).toBe(60);
+  });
+
+  it('does not abort a shared cachedLinksCall when a signal-bearing consumer aborts while an untracked consumer still awaits it', async () => {
+    let resolveFetch!: (val: { more: boolean; edges: never[] }) => void;
+    let underlyingAborted = false;
+    const api = {
+      call: (_tool: unknown, _args: unknown, options?: { signal?: AbortSignal }) => {
+        options?.signal?.addEventListener('abort', () => {
+          underlyingAborted = true;
+        });
+        return new Promise<{ more: boolean; edges: never[] }>((resolve) => {
+          resolveFetch = resolve;
+        });
+      },
+    } as unknown as ApiClient;
+    const cache: LinksCache = new Map();
+    const args = {
+      vault: VAULT,
+      note: 'decisions/policy.md',
+      line_id: 'aaaaaaaaaaaa',
+      kind: ['relation' as const],
+      direction: 'in' as const,
+      limit: 20,
+      verbosity: 'detailed' as const,
+    };
+
+    const pNoSignal = cachedLinksCall(api, cache, args);
+    const controller = new AbortController();
+    const pWithSignal = cachedLinksCall(api, cache, args, { signal: controller.signal });
+    controller.abort();
+    await expect(pWithSignal).rejects.toThrow(/Aborted/);
+    expect(underlyingAborted).toBe(false);
+
+    resolveFetch({ more: false, edges: [] });
+    await expect(pNoSignal).resolves.toEqual({ more: false, edges: [] });
   });
 });

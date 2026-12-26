@@ -5,7 +5,7 @@
 // cancels underlying requests when all consumers abort, and scopes caches to the caller
 // session and readable vaults.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { ApiError, type ApiClient } from '../api/client';
 import type {
@@ -29,6 +29,7 @@ import {
   evaluateCurrentState,
   isRecordCut,
   lineLocKey,
+  outgoingContradictionKey,
   type CurrentStateEvaluation,
   type IncomingLinkSummary,
   type ResolvedNode,
@@ -146,7 +147,12 @@ export function cachedLinksCall(
   }
 
   const active = entry;
-  if (!signal) return active.promise;
+  if (!signal) {
+    // Count untracked consumers so aborting another signal-bearing consumer cannot
+    // cancel a shared request still awaited without an AbortSignal.
+    active.waiters += 1;
+    return active.promise;
+  }
   active.waiters += 1;
   return new Promise<LinksResult>((resolve, reject) => {
     let released = false;
@@ -360,6 +366,7 @@ async function fetchNodeByPointer(
   vault: string,
   target: string,
   lineId: string,
+  openNoteVault: string,
   openNotePath: string,
   knownLines: KnownLineMap,
   readable: ReadonlySet<string>,
@@ -368,9 +375,9 @@ async function fetchNodeByPointer(
 ): Promise<ResolvedNode> {
   if (!readable.has(vault)) return { status: 'hidden' };
   // Only reuse the open note's already-read line when the pointer explicitly names the
-  // open note's path; title pointers always resolve via the server so duplicate titles
-  // across notes return `ambiguous` or resolve to the right note.
-  if (barePath(target) === barePath(openNotePath)) {
+  // open note's vault and path; title pointers always resolve via the server so duplicate
+  // titles across notes return `ambiguous` or resolve to the right note.
+  if (vault === openNoteVault && barePath(target) === barePath(openNotePath)) {
     const known = knownLines.get(lineLocKey({ vault, note: openNotePath, line_id: lineId }));
     if (known && !isRecordCut(known.line)) {
       return { status: 'loaded', loc: known.line.loc, line: known.line, raw: known.raw };
@@ -414,6 +421,10 @@ async function resolveCurrentStateGraph(
   signal: AbortSignal,
 ): Promise<LoadedGraph | undefined> {
   const readCache = new Map<string, Promise<ReadResult>>();
+  // Per-run links cache for non-root nodes so external notes' incoming links are always
+  // re-fetched alongside fresh reads (never kept stale across note-level navigation),
+  // while deduplicating repeated visits to the same diamond node within one run.
+  const externalLinksCache: LinksCache = new Map();
   const nodes = new Map<string, ResolvedNode>();
   const outgoingContradictions = new Map<string, ResolvedNode>();
   let walkTruncated = false;
@@ -469,7 +480,7 @@ async function resolveCurrentStateGraph(
     node: Extract<ResolvedNode, { status: 'loaded' }>,
   ): Promise<ResolvedNode | undefined> => {
     if (node.incoming) return node;
-    const cIncoming = await fetchIncomingLinks(api, linksCache, node.loc, signal);
+    const cIncoming = await fetchIncomingLinks(api, externalLinksCache, node.loc, signal);
     if (isAborted(signal)) return undefined;
     if (cIncoming.accessDenied) {
       const hidden: ResolvedNode = { status: 'hidden' };
@@ -494,42 +505,49 @@ async function resolveCurrentStateGraph(
     }
   };
 
+  const loadOutgoingContradictions = async (from: ObsLine) => {
+    for (const pointer of from.pointers.filter((p) => p.type === 'contradicts' && p.resolved)) {
+      if (isAborted(signal)) return;
+      const outKey = outgoingContradictionKey(from.loc, pointer.target, pointer.line_id);
+      if (outgoingContradictions.has(outKey)) continue;
+      if (inspected >= MAX_CHAIN_NODES) {
+        walkTruncated = true;
+        break;
+      }
+      inspected += 1;
+      const node = await fetchNodeByPointer(
+        api,
+        from.loc.vault,
+        pointer.target,
+        pointer.line_id,
+        root.loc.vault,
+        root.loc.note,
+        knownLines,
+        readable,
+        readCache,
+        signal,
+      );
+      if (isAborted(signal)) return;
+      if (node.status === 'loaded') {
+        const nodeKey = lineLocKey(node.loc);
+        const existing = nodes.get(nodeKey);
+        const baseNode = existing?.status === 'loaded' ? existing : node;
+        if (!existing) nodes.set(nodeKey, baseNode);
+        const enriched = await inspectContradictionNode(nodeKey, baseNode);
+        if (isAborted(signal)) return;
+        outgoingContradictions.set(outKey, enriched ?? { status: 'hidden' });
+      } else {
+        outgoingContradictions.set(outKey, node);
+      }
+    }
+  };
+
   // 2. Load contradictions targeting the selected line.
   await loadContradictions(incoming.contradicts);
   if (isAborted(signal)) return undefined;
 
   // 3. Load outgoing contradiction targets when the selected line itself contradicts another.
-  for (const pointer of root.pointers.filter((p) => p.type === 'contradicts' && p.resolved)) {
-    if (isAborted(signal)) return undefined;
-    const outKey = `${pointer.target}\n${pointer.line_id}`;
-    if (outgoingContradictions.has(outKey)) continue;
-    if (inspected >= MAX_CHAIN_NODES) {
-      walkTruncated = true;
-      break;
-    }
-    inspected += 1;
-    const node = await fetchNodeByPointer(
-      api,
-      root.loc.vault,
-      pointer.target,
-      pointer.line_id,
-      root.loc.note,
-      knownLines,
-      readable,
-      readCache,
-      signal,
-    );
-    if (isAborted(signal)) return undefined;
-    if (node.status === 'loaded') {
-      const nodeKey = lineLocKey(node.loc);
-      nodes.set(nodeKey, node);
-      const enriched = await inspectContradictionNode(nodeKey, node);
-      if (isAborted(signal)) return undefined;
-      outgoingContradictions.set(outKey, enriched ?? { status: 'hidden' });
-    } else {
-      outgoingContradictions.set(outKey, node);
-    }
-  }
+  await loadOutgoingContradictions(root);
   if (isAborted(signal)) return undefined;
 
   // 4. BFS forward through the replacement DAG.
@@ -548,7 +566,7 @@ async function resolveCurrentStateGraph(
       // Fetch incoming links on each loaded successor so we detect both further
       // replacements and active disputes against terminal successors. If access was
       // revoked before `links` completes, immediately reclassify the node as hidden.
-      const nodeIncoming = await fetchIncomingLinks(api, linksCache, node.loc, signal);
+      const nodeIncoming = await fetchIncomingLinks(api, externalLinksCache, node.loc, signal);
       if (isAborted(signal)) return undefined;
       if (nodeIncoming.accessDenied) {
         nodes.set(key, { status: 'hidden' });
@@ -558,6 +576,9 @@ async function resolveCurrentStateGraph(
       nodes.set(key, enriched);
 
       await loadContradictions(nodeIncoming.contradicts);
+      if (isAborted(signal)) return undefined;
+
+      await loadOutgoingContradictions(node.line);
       if (isAborted(signal)) return undefined;
 
       for (const nextLoc of directSuccessorsOf(node.line, nodeIncoming)) {
@@ -727,27 +748,34 @@ export function useNarrowSettled(
   return settled.initialized && key === settled.key;
 }
 
-/** Filters hidden/unreadable/unverified external `superseded_by` entries out of an ObsLine. */
+/**
+ * Filters `superseded_by` entries on an ObsLine using a positive allowlist of verified
+ * readable locations. Returns `undefined` when access to the line itself is denied.
+ */
 export function filterSafeObsLine(
   line: ObsLine,
   readableVaults: readonly string[],
   currentState: CurrentStateQuery,
   knownLines: KnownLineMap,
-): ObsLine {
+): ObsLine | undefined {
+  const readableSet = new Set(readableVaults);
+  if (!readableSet.has(line.loc.vault)) return undefined;
+  if (currentState.status === 'ready' && currentState.evaluation.accessDenied) {
+    return undefined;
+  }
   const by = line.superseded_by;
   if (!by || by.length === 0) return line;
-  const readableSet = new Set(readableVaults);
-  const hiddenKeys =
-    currentState.status === 'ready' ? currentState.evaluation.hiddenLocKeys : undefined;
-  const verified = currentState.status === 'ready';
+  const verifiedKeys =
+    currentState.status === 'ready' ? currentState.evaluation.verifiedReadableKeys : undefined;
   const filtered = by.filter((loc) => {
     if (!readableSet.has(loc.vault)) return false;
     const key = lineLocKey(loc);
-    if (hiddenKeys?.has(key)) return false;
+    if (verifiedKeys !== undefined) {
+      return verifiedKeys.has(key);
+    }
     // Before verification finishes, allow only successors already confirmed readable in the
-    // open note so an external 404/403 successor is never transiently linked.
-    if (!verified && !knownLines.has(key)) return false;
-    return true;
+    // open note so an external 404/403/503/ambiguous successor is never transiently linked.
+    return knownLines.has(key);
   });
   if (filtered.length === by.length) return line;
   return { ...line, superseded_by: filtered };
@@ -803,7 +831,12 @@ export function useInspectorCurrentState({
   safePanelLine: ObsLine | undefined;
 } {
   const narrowReady = useNarrowSettled(inspectedKey, noteReady, !wide, delayMs);
-  const callerKey = JSON.stringify([session.caller.actor, session.caller.chain, session.mode]);
+  const callerKey = JSON.stringify([
+    session.caller.actor,
+    session.caller.chain,
+    session.caller.identity_trust,
+    session.mode,
+  ]);
   const vaultsKey = session.vaults.read.join('\n');
   const revisionKey = JSON.stringify([
     noteVault ?? null,
@@ -822,6 +855,39 @@ export function useInspectorCurrentState({
   }
   const linksCache = linksRevision.cache;
 
+  const currentState = useCurrentState({
+    api: sessionCtx.api,
+    linksCache,
+    line: inspectedLine,
+    raw: inspectedRaw,
+    day,
+    asOf,
+    callerKey,
+    readableVaults: session.vaults.read,
+    knownLines,
+    revisionKey,
+    enabled: wide ? !hasCurrent || restedKey === currentKey : narrowReady,
+  });
+
+  const accessFilterRef = useRef<{
+    readableVaults: readonly string[];
+    verifiedKeys: ReadonlySet<string> | undefined;
+    accessDenied: boolean;
+  }>({
+    readableVaults: session.vaults.read,
+    verifiedKeys:
+      currentState.status === 'ready' ? currentState.evaluation.verifiedReadableKeys : undefined,
+    accessDenied: currentState.status === 'ready' && currentState.evaluation.accessDenied,
+  });
+  useLayoutEffect(() => {
+    accessFilterRef.current = {
+      readableVaults: session.vaults.read,
+      verifiedKeys:
+        currentState.status === 'ready' ? currentState.evaluation.verifiedReadableKeys : undefined,
+      accessDenied: currentState.status === 'ready' && currentState.evaluation.accessDenied,
+    };
+  }, [session.vaults.read, currentState]);
+
   const sharedSession = useMemo<SessionValue>(() => {
     const baseApi = sessionCtx.api;
     const api: ApiClient = {
@@ -836,25 +902,33 @@ export function useInspectorCurrentState({
             ToolResult[K]
           >;
         }
+        if (tool === 'read') {
+          return baseApi.call('read', args as ReadArgs, options).then((res) => {
+            const { readableVaults, verifiedKeys } = accessFilterRef.current;
+            const readableSet = new Set(readableVaults);
+            if (!res.lines || res.lines.length === 0) return res as ToolResult[K];
+            const sanitizedLines = res.lines.map((obs) => {
+              const by = obs.superseded_by;
+              if (!by || by.length === 0) return obs;
+              const obsKey = lineLocKey(obs.loc);
+              const restrictToVerified = verifiedKeys !== undefined && verifiedKeys.has(obsKey);
+              const nextBy = by.filter((loc) => {
+                if (!readableSet.has(loc.vault)) return false;
+                if (restrictToVerified) return verifiedKeys.has(lineLocKey(loc));
+                return true;
+              });
+              if (nextBy.length === by.length) return obs;
+              return { ...obs, superseded_by: nextBy };
+            });
+            const changed = sanitizedLines.some((l, i) => l !== res.lines?.[i]);
+            return (changed ? { ...res, lines: sanitizedLines } : res) as ToolResult[K];
+          });
+        }
         return baseApi.call(tool, args, options);
       },
     };
     return { ...sessionCtx, api };
   }, [sessionCtx, linksCache]);
-
-  const currentState = useCurrentState({
-    api: sessionCtx.api,
-    linksCache,
-    line: inspectedLine,
-    raw: inspectedRaw,
-    day,
-    asOf,
-    callerKey,
-    readableVaults: session.vaults.read,
-    knownLines,
-    revisionKey,
-    enabled: wide ? !hasCurrent || restedKey === currentKey : narrowReady,
-  });
 
   const safePanelLine = useMemo(
     () =>

@@ -27,6 +27,15 @@ export function lineLocKey(loc: Pick<NoteLoc, 'vault' | 'note' | 'line_id'>): st
   return `${loc.vault}\n${loc.note}\n${loc.line_id ?? ''}`;
 }
 
+/** Canonical key for one outgoing contradiction target from a specific line. */
+export function outgoingContradictionKey(
+  fromLoc: Pick<NoteLoc, 'vault' | 'note' | 'line_id'>,
+  target: string,
+  lineId: string,
+): string {
+  return `${lineLocKey(fromLoc)}\n${target}\n${lineId}`;
+}
+
 /** Whether a line record or its location/validity was truncated by the server byte cap. */
 export function isRecordCut(line: Pick<ObsLine, 'cut' | 'loc' | 'valid'>): boolean {
   return Boolean(line.cut || line.loc.cut || line.valid?.cut);
@@ -133,7 +142,10 @@ export interface CurrentStateInput {
   incoming: IncomingLinkSummary;
   /** All loaded/checked successor and contradiction nodes, keyed by `lineLocKey`. */
   nodes: ReadonlyMap<string, ResolvedNode>;
-  /** Targets of outgoing `contradicts` pointers from `line`, keyed by `${target}\n${line_id}`. */
+  /**
+   * Targets of outgoing `contradicts` pointers from the root or any loaded successor,
+   * keyed by `outgoingContradictionKey(fromLoc, pointer.target, pointer.line_id)`.
+   */
   outgoingContradictions?: ReadonlyMap<string, ResolvedNode> | undefined;
   /** True when the graph walk stopped at `MAX_CHAIN_NODES`. */
   walkTruncated?: boolean | undefined;
@@ -142,6 +154,8 @@ export interface CurrentStateInput {
 /** Complete, UI-ready evaluation for the selected line on `day`. */
 export interface CurrentStateEvaluation {
   state: CurrentState;
+  /** True when the caller lacks access to the selected line (vault revoked or root 403/404). */
+  accessDenied: boolean;
   /** True when `line` starts after `day` (`valid.from > day`), so it is not yet in effect. */
   notYetEffective: boolean;
   /** The effective day evaluated (`YYYY-MM-DD`). */
@@ -176,15 +190,33 @@ export interface CurrentStateEvaluation {
   retryable: boolean;
   /** Transient API error with the longest server-requested Retry-After delay, if any. */
   retryError?: ApiError | undefined;
-  /** Keys of successor/contradiction nodes classified hidden, for consistent filtering. */
-  hiddenLocKeys: ReadonlySet<string>;
-  /** Summary of historical citations on the selected line. */
+  /**
+   * Positive allowlist of `lineLocKey`s verified readable (both vault access and `read`/`links`
+   * succeeded without access denial or read failure). Contains zero hidden identifiers.
+   */
+  verifiedReadableKeys: ReadonlySet<string>;
+  /** Summary of historical citations on the selected line (empty when accessDenied). */
   citations: CitationSummary;
 }
+
+const EMPTY_CITATIONS: CitationSummary = {
+  sourceCount: 0,
+  resolvedSourceCount: 0,
+  unresolvedSourceCount: 0,
+  anchorCount: 0,
+  driftedAnchorCount: 0,
+  unsourced: undefined,
+  hasAny: false,
+};
 
 /** Normalized `YYYY-MM-DD` start day of a line, when recorded. */
 export function startDayOf(line: Pick<ObsLine, 'valid'>): string | undefined {
   return line.valid?.from ? dayOf(line.valid.from) : undefined;
+}
+
+/** Normalized `YYYY-MM-DD` recorded validity end day of a line, when present. */
+export function recordedEndDayOf(line: Pick<ObsLine, 'valid'>): string | undefined {
+  return line.valid?.to ? dayOf(line.valid.to) : undefined;
 }
 
 /** Normalized explicit `@effective` end day written on the line itself, when known. */
@@ -295,9 +327,15 @@ function isIncomingIncomplete(incoming: IncomingLinkSummary | undefined): boolea
   );
 }
 
+type LineActivity =
+  | { status: 'active' }
+  | { status: 'stopped' }
+  | { status: 'unknown'; retryable: boolean; retryError: ApiError | undefined };
+
 /**
  * Checks whether a single loaded line (such as a contradiction or contradiction target)
- * has already ended or been replaced on or before `day`.
+ * has already ended or been replaced on or before `day`, propagating transient retry
+ * metadata from nested replacement reads and refusing to let cut records clear a dispute.
  */
 function lineStoppedByDay(
   line: ObsLine,
@@ -307,23 +345,31 @@ function lineStoppedByDay(
   nodes: ReadonlyMap<string, ResolvedNode>,
   incoming?: IncomingLinkSummary,
   visited = new Set<string>(),
-): 'active' | 'stopped' | 'unknown' {
+): LineActivity {
   const from = startDayOf(line);
-  if (from === undefined) return 'unknown';
-  if (from > day) return 'stopped';
-  if (WITHDRAWN_CATEGORIES.has(line.category)) return 'stopped';
+  if (from === undefined) return { status: 'unknown', retryable: false, retryError: undefined };
+  if (from > day) return { status: 'stopped' };
+  if (WITHDRAWN_CATEGORIES.has(line.category)) return { status: 'stopped' };
   const ownEnd = explicitEndDay(line, raw, incoming?.supersedes.length ?? 0);
-  if (ownEnd !== undefined && ownEnd <= day) return 'stopped';
+  if (ownEnd !== undefined && ownEnd <= day) return { status: 'stopped' };
 
   const { valid: successors, malformed } = partitionDirectSuccessors(line, incoming);
   const incomingBad = incoming !== undefined && isIncomingIncomplete(incoming);
+  let retryable = Boolean(incoming?.error);
+  let retryError = incoming?.error;
+
   if (successors.length === 0) {
-    if (isRecordCut(line) || malformed > 0 || incomingBad) return 'unknown';
-    return 'active';
+    if (isRecordCut(line) || malformed > 0 || incomingBad) {
+      return { status: 'unknown', retryable, retryError };
+    }
+    return { status: 'active' };
   }
+
   let hasUnknown = malformed > 0 || incomingBad;
   const serverStart = firstReplacementStart(line, raw);
   const serverStartDay = serverStart ? dayOf(serverStart) : undefined;
+  const lineCut = isRecordCut(line);
+
   for (const loc of successors) {
     const key = lineLocKey(loc);
     if (visited.has(key)) {
@@ -331,22 +377,52 @@ function lineStoppedByDay(
       continue;
     }
     if (!readable.has(loc.vault)) {
-      if (serverStartDay !== undefined && serverStartDay <= day) return 'stopped';
+      if (raw !== undefined && !lineCut && serverStartDay !== undefined && serverStartDay <= day) {
+        return { status: 'stopped' };
+      }
       hasUnknown = true;
       continue;
     }
     const node = nodes.get(key);
-    if (!node || node.status !== 'loaded') {
-      if (serverStartDay !== undefined && serverStartDay <= day) return 'stopped';
+    if (
+      !node ||
+      node.status === 'hidden' ||
+      (node.status === 'loaded' && node.incoming?.accessDenied)
+    ) {
+      if (raw !== undefined && !lineCut && serverStartDay !== undefined && serverStartDay <= day) {
+        return { status: 'stopped' };
+      }
+      hasUnknown = true;
+      continue;
+    }
+    if (node.status === 'error') {
+      hasUnknown = true;
+      retryable = true;
+      retryError = pickRetryError(retryError, node.error);
+      continue;
+    }
+    if (node.status === 'ambiguous') {
+      hasUnknown = true;
+      continue;
+    }
+    // Never accept a cut replacement record as proof that a contradiction stopped.
+    if (isRecordCut(node.line)) {
       hasUnknown = true;
       continue;
     }
     const timing = effectiveTiming(node.line, day);
-    if (timing.status === 'active') return 'stopped';
+    if (timing.status === 'active') return { status: 'stopped' };
     if (timing.status === 'unknown') hasUnknown = true;
   }
-  if (serverStartDay !== undefined && serverStartDay <= day) return 'stopped';
-  return hasUnknown || isRecordCut(line) ? 'unknown' : 'active';
+
+  const validEnd = recordedEndDayOf(line);
+  if (validEnd !== undefined && validEnd <= day) {
+    hasUnknown = true;
+  }
+  if (hasUnknown || lineCut) {
+    return { status: 'unknown', retryable, retryError };
+  }
+  return { status: 'active' };
 }
 
 interface ConflictAnalysis {
@@ -364,7 +440,6 @@ function analyzeIncomingContradictions(
   day: string,
   readable: ReadonlySet<string>,
   nodes: ReadonlyMap<string, ResolvedNode>,
-  hiddenLocKeys: Set<string>,
 ): ConflictAnalysis {
   const active: ReadableLineRef[] = [];
   const upcoming: UpcomingChange[] = [];
@@ -386,13 +461,11 @@ function analyzeIncomingContradictions(
     seen.add(key);
     if (!readable.has(loc.vault)) {
       withheld += 1;
-      hiddenLocKeys.add(key);
       continue;
     }
     const node = nodes.get(key);
     if (!node || node.status === 'hidden') {
       withheld += 1;
-      hiddenLocKeys.add(key);
       continue;
     }
     if (node.status === 'ambiguous') {
@@ -409,7 +482,6 @@ function analyzeIncomingContradictions(
     }
     if (node.incoming?.accessDenied) {
       withheld += 1;
-      hiddenLocKeys.add(key);
       continue;
     }
     const timing = effectiveTiming(node.line, day);
@@ -428,7 +500,7 @@ function analyzeIncomingContradictions(
       );
       continue;
     }
-    const status = lineStoppedByDay(
+    const activity = lineStoppedByDay(
       node.line,
       node.raw,
       day,
@@ -437,12 +509,12 @@ function analyzeIncomingContradictions(
       node.incoming,
       new Set([key]),
     );
-    if (status === 'stopped') continue;
-    if (status === 'unknown') {
+    if (activity.status === 'stopped') continue;
+    if (activity.status === 'unknown') {
       unverified += 1;
-      if (node.incoming?.error) {
+      if (activity.retryable) {
         retryable = true;
-        retryError = pickRetryError(retryError, node.incoming.error);
+        retryError = pickRetryError(retryError, activity.retryError);
       }
       reasons.push('Could not verify whether a contradicting line is still active.');
       continue;
@@ -453,6 +525,122 @@ function analyzeIncomingContradictions(
   return { active, upcoming, withheld, unverified, reasons, retryable, retryError };
 }
 
+function analyzeOutgoingContradictions(
+  fromLine: ObsLine,
+  day: string,
+  readable: ReadonlySet<string>,
+  nodes: ReadonlyMap<string, ResolvedNode>,
+  outgoingContradictions: ReadonlyMap<string, ResolvedNode> | undefined,
+): ConflictAnalysis {
+  const active: ReadableLineRef[] = [];
+  const upcoming: UpcomingChange[] = [];
+  const seen = new Set<string>();
+  let withheld = 0;
+  let unverified = 0;
+  const reasons: string[] = [];
+  let retryable = false;
+  let retryError: ApiError | undefined;
+
+  for (const pointer of fromLine.pointers.filter((p) => p.type === 'contradicts')) {
+    if (!pointer.resolved) {
+      unverified += 1;
+      reasons.push('The line this contradiction points to is unresolved.');
+      continue;
+    }
+    const outKey = outgoingContradictionKey(fromLine.loc, pointer.target, pointer.line_id);
+    const node = outgoingContradictions?.get(outKey);
+    if (!node || node.status === 'hidden') {
+      withheld += 1;
+      continue;
+    }
+    if (node.status === 'ambiguous') {
+      unverified += 1;
+      reasons.push('The line this contradiction points to is ambiguous.');
+      continue;
+    }
+    if (node.status === 'error') {
+      unverified += 1;
+      retryable = true;
+      retryError = pickRetryError(retryError, node.error);
+      reasons.push(node.reason ?? 'The contradicted line could not be read.');
+      continue;
+    }
+    if (!readable.has(node.loc.vault) || node.incoming?.accessDenied) {
+      withheld += 1;
+      continue;
+    }
+    const timing = effectiveTiming(node.line, day);
+    if (timing.status === 'future') {
+      upcoming.push({
+        kind: 'contradiction',
+        effectiveFrom: timing.from,
+        target: toReadableRef(node.loc, node.line, node.raw),
+      });
+      continue;
+    }
+    if (timing.status === 'unknown') {
+      unverified += 1;
+      reasons.push(
+        'The contradicted line has no effective date, so its standing cannot be verified.',
+      );
+      continue;
+    }
+    const targetKey = lineLocKey(node.loc);
+    const activity = lineStoppedByDay(
+      node.line,
+      node.raw,
+      day,
+      readable,
+      nodes,
+      node.incoming,
+      new Set([targetKey]),
+    );
+    if (activity.status === 'stopped') continue;
+    if (activity.status === 'unknown') {
+      unverified += 1;
+      if (activity.retryable) {
+        retryable = true;
+        retryError = pickRetryError(retryError, activity.retryError);
+      }
+      reasons.push('Could not verify whether the contradicted line is still active.');
+      continue;
+    }
+    if (!seen.has(targetKey)) {
+      seen.add(targetKey);
+      active.push(toReadableRef(node.loc, node.line, node.raw));
+    }
+  }
+
+  return { active, upcoming, withheld, unverified, reasons, retryable, retryError };
+}
+
+function mergeConflictAnalyses(
+  a: ConflictAnalysis | undefined,
+  b: ConflictAnalysis | undefined,
+): ConflictAnalysis {
+  const active: ReadableLineRef[] = [];
+  const seen = new Set<string>();
+  for (const item of [...(a?.active ?? []), ...(b?.active ?? [])]) {
+    const k = lineLocKey(item.loc);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    active.push(item);
+  }
+  const upcoming = [...(a?.upcoming ?? []), ...(b?.upcoming ?? [])];
+  let retryError = pickRetryError(a?.retryError, b?.retryError);
+  const retryable = Boolean(a?.retryable || b?.retryable);
+  if (!retryable) retryError = undefined;
+  return {
+    active,
+    upcoming,
+    withheld: (a?.withheld ?? 0) + (b?.withheld ?? 0),
+    unverified: (a?.unverified ?? 0) + (b?.unverified ?? 0),
+    reasons: [...(a?.reasons ?? []), ...(b?.reasons ?? [])],
+    retryable,
+    retryError,
+  };
+}
+
 function dedupeStrings(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
@@ -460,28 +648,22 @@ function dedupeStrings(values: readonly string[]): string[] {
 /**
  * Evaluates the current state of `input.line` as of `input.day` using only the
  * caller-visible data in `input`. Never picks a winner on branches, cycles, or
- * conflicts, never leaks hidden successors, bounds graph evaluation to O(V + E),
+ * conflicts, never leaks hidden successors, bounds graph traversal with cycle detection,
  * and distinguishes missing/incomplete data from verified negative results.
  */
 export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEvaluation {
   const { line, raw, day, asOf, incoming, nodes, outgoingContradictions, walkTruncated } = input;
   const historical = asOf !== undefined;
   const readable = new Set(input.readableVaults);
-  const citations = summarizeCitations(line);
   const rootKey = lineLocKey(line.loc);
-  const hiddenLocKeys = new Set<string>();
-
-  for (const [key, node] of nodes) {
-    if (node.status === 'hidden' || (node.status === 'loaded' && node.incoming?.accessDenied)) {
-      hiddenLocKeys.add(key);
-    }
-  }
 
   // Defense in depth: if the caller no longer has read access to the selected line's vault
-  // or reading incoming links on the root was access-denied (403/404), withhold all details.
+  // or reading incoming links on the root was access-denied (403/404), withhold all details
+  // (including citations and any external successor allowlist).
   if (!readable.has(line.loc.vault) || incoming.accessDenied) {
     return {
       state: 'unverifiable',
+      accessDenied: true,
       notYetEffective: false,
       day,
       historical,
@@ -496,9 +678,24 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       cycleDetected: false,
       reasons: ['Your current access does not include this line, so status cannot be verified.'],
       retryable: false,
-      hiddenLocKeys,
-      citations,
+      verifiedReadableKeys: new Set(),
+      citations: EMPTY_CITATIONS,
     };
+  }
+
+  const citations = summarizeCitations(line);
+  // Positive allowlist of locations confirmed readable (vault allowed, read succeeded,
+  // and incoming links did not deny access). Never stores hidden or failed locations.
+  const verifiedReadableKeys = new Set<string>([rootKey]);
+  for (const [key, node] of nodes) {
+    if (
+      node.status === 'loaded' &&
+      readable.has(node.loc.vault) &&
+      node.incoming !== undefined &&
+      !node.incoming.accessDenied
+    ) {
+      verifiedReadableKeys.add(key);
+    }
   }
 
   const reasons: string[] = [];
@@ -562,13 +759,11 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     }
     if (!readable.has(loc.vault)) {
       rootDirectHidden += 1;
-      hiddenLocKeys.add(key);
       continue;
     }
     const node = nodes.get(key);
     if (!node || node.status === 'hidden') {
       rootDirectHidden += 1;
-      hiddenLocKeys.add(key);
       continue;
     }
     if (node.status === 'ambiguous') {
@@ -585,7 +780,6 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     }
     if (node.incoming?.accessDenied) {
       rootDirectHidden += 1;
-      hiddenLocKeys.add(key);
       continue;
     }
     const timing = effectiveTiming(node.line, day);
@@ -614,9 +808,9 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     rootDirectHidden > 0 && rootServerStartDay !== undefined && rootServerStartDay <= day;
   const isReplaced = rootActiveDirect.length > 0 || hiddenConfirmedReplaced;
 
-  // ---- 2. Bounded O(V + E) graph evaluation for multi-hop replacements ----
+  // ---- 2. Bounded graph evaluation for multi-hop replacements ----
   if (isReplaced) {
-    // 2a. Precompute active outgoing adjacency & shortest hop distance via BFS (O(V + E)).
+    // 2a. Precompute active outgoing adjacency & shortest hop distance via BFS.
     const activeChildren = new Map<string, string[]>();
     const minHops = new Map<string, number>();
     const nodeInfo = new Map<
@@ -704,13 +898,11 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
         }
         if (!readable.has(loc.vault)) {
           localHidden += 1;
-          hiddenLocKeys.add(key);
           continue;
         }
         const nextNode = nodes.get(key);
         if (!nextNode || nextNode.status === 'hidden') {
           localHidden += 1;
-          hiddenLocKeys.add(key);
           continue;
         }
         if (nextNode.status === 'ambiguous') {
@@ -727,7 +919,6 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
         }
         if (nextNode.incoming?.accessDenied) {
           localHidden += 1;
-          hiddenLocKeys.add(key);
           continue;
         }
         const timing = effectiveTiming(nextNode.line, day);
@@ -832,20 +1023,28 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
         (termOwnEnd !== undefined && termOwnEnd <= day);
 
       const termIncoming = currentNode.incoming;
-      const termConflicts = termIncoming
-        ? analyzeIncomingContradictions(termIncoming, day, readable, nodes, hiddenLocKeys)
+      const termIncomingConflicts = termIncoming
+        ? analyzeIncomingContradictions(termIncoming, day, readable, nodes)
         : undefined;
-      if (termConflicts) {
-        withheldContradictions += termConflicts.withheld;
-        unverifiedBranches += termConflicts.unverified;
-        if (termConflicts.retryable) {
-          retryable = true;
-          retryError = pickRetryError(retryError, termConflicts.retryError);
-        }
-        reasons.push(...termConflicts.reasons);
+      const termOutgoingConflicts = analyzeOutgoingContradictions(
+        currentNode.line,
+        day,
+        readable,
+        nodes,
+        outgoingContradictions,
+      );
+      const termConflicts = mergeConflictAnalyses(termIncomingConflicts, termOutgoingConflicts);
+      withheldContradictions += termConflicts.withheld;
+      unverifiedBranches += termConflicts.unverified;
+      if (termConflicts.retryable) {
+        retryable = true;
+        retryError = pickRetryError(retryError, termConflicts.retryError);
       }
+      reasons.push(...termConflicts.reasons);
 
       const termHasStart = startDayOf(currentNode.line) !== undefined;
+      const termValidEnd = recordedEndDayOf(currentNode.line);
+      const termExpiredUnexplained = termValidEnd !== undefined && termValidEnd <= day;
       let termState: ApplicableSuccessor['state'];
       let unverifiableReason: string | undefined;
 
@@ -856,37 +1055,40 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
           'This replacement is part of a cycle, so no single current successor can be chosen.';
       } else if (termWithdrawn) {
         termState = 'withdrawn';
-      } else if (termConflicts && termConflicts.active.length > 0) {
+      } else if (termConflicts.active.length > 0) {
         termState = 'disputed';
       } else if (
         !termHasStart ||
+        termExpiredUnexplained ||
         info.localHidden > 0 ||
         info.localUnverified > 0 ||
         info.nodeCut ||
         info.nodeIncomingIncomplete ||
-        (termConflicts?.withheld ?? 0) > 0 ||
-        (termConflicts?.unverified ?? 0) > 0
+        termConflicts.withheld > 0 ||
+        termConflicts.unverified > 0
       ) {
         termState = 'unverifiable';
         anyUnverifiedNode = true;
         unverifiableReason = !termHasStart
           ? 'No effective date is recorded on this successor.'
-          : info.localHidden > 0 || (termConflicts?.withheld ?? 0) > 0
-            ? 'A further update is outside your current access.'
-            : 'Could not verify whether this successor is still current.';
+          : termExpiredUnexplained
+            ? `Recorded validity ended on ${termValidEnd}, without an active replacement explaining it on ${day}.`
+            : info.localHidden > 0 || termConflicts.withheld > 0
+              ? 'A further update is outside your current access.'
+              : 'Could not verify whether this successor is still current.';
       } else {
         termState = 'current';
       }
 
-      const combinedUpcoming = [...info.localUpcoming, ...(termConflicts?.upcoming ?? [])].sort(
-        (a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom),
+      const combinedUpcoming = [...info.localUpcoming, ...termConflicts.upcoming].sort((a, b) =>
+        a.effectiveFrom.localeCompare(b.effectiveFrom),
       );
 
       terminalMap.set(key, {
         ...toReadableRef(currentNode.loc, currentNode.line, currentNode.raw),
         hops,
         state: termState,
-        conflicts: termConflicts?.active ?? [],
+        conflicts: termConflicts.active,
         upcoming: combinedUpcoming,
         ...(unverifiableReason ? { unverifiableReason } : {}),
       });
@@ -934,6 +1136,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
 
     return {
       state: 'replaced',
+      accessDenied: false,
       notYetEffective: false,
       day,
       historical,
@@ -949,7 +1152,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       reasons: dedupeStrings(reasons),
       retryable,
       ...(retryError ? { retryError } : {}),
-      hiddenLocKeys,
+      verifiedReadableKeys,
       citations,
     };
   }
@@ -971,6 +1174,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       Boolean(walkTruncated);
     return {
       state: 'withdrawn',
+      accessDenied: false,
       notYetEffective: false,
       day,
       historical,
@@ -986,17 +1190,44 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       reasons: dedupeStrings(reasons),
       retryable,
       ...(retryError ? { retryError } : {}),
-      hiddenLocKeys,
+      verifiedReadableKeys,
       citations,
     };
   }
 
-  // ---- 4. Apply effective start BEFORE declaring an active dispute ----
+  // ---- 4. Apply effective start (undated OR future) BEFORE declaring an active dispute ----
   const rootStart = startDayOf(line);
-  if (rootStart !== undefined && rootStart > day) {
+  if (rootStart === undefined) {
+    reasons.push(
+      'No effective date is recorded on this line, so its current status cannot be verified.',
+    );
+    return {
+      state: 'unverifiable',
+      accessDenied: false,
+      notYetEffective: false,
+      day,
+      historical,
+      endedOn: undefined,
+      successors: [],
+      ambiguous: false,
+      conflicts: [],
+      upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
+      withheldSuccessors,
+      withheldContradictions,
+      unverifiedBranches,
+      cycleDetected,
+      reasons: dedupeStrings(reasons),
+      retryable,
+      ...(retryError ? { retryError } : {}),
+      verifiedReadableKeys,
+      citations,
+    };
+  }
+  if (rootStart > day) {
     reasons.push(`This line does not take effect until ${rootStart}.`);
     return {
       state: 'unverifiable',
+      accessDenied: false,
       notYetEffective: true,
       day,
       historical,
@@ -1012,100 +1243,44 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       reasons: dedupeStrings(reasons),
       retryable,
       ...(retryError ? { retryError } : {}),
-      hiddenLocKeys,
+      verifiedReadableKeys,
       citations,
     };
   }
 
   // ---- 5. Check active contradictions (incoming + outgoing) ----
-  const incomingConflicts = analyzeIncomingContradictions(
-    incoming,
+  const incomingConflicts = analyzeIncomingContradictions(incoming, day, readable, nodes);
+  const outgoingConflicts = analyzeOutgoingContradictions(
+    line,
     day,
     readable,
     nodes,
-    hiddenLocKeys,
+    outgoingContradictions,
   );
-  withheldContradictions += incomingConflicts.withheld;
-  unverifiedBranches += incomingConflicts.unverified;
-  if (incomingConflicts.retryable) {
+  const rootConflicts = mergeConflictAnalyses(incomingConflicts, outgoingConflicts);
+  withheldContradictions += rootConflicts.withheld;
+  unverifiedBranches += rootConflicts.unverified;
+  if (rootConflicts.retryable) {
     retryable = true;
-    retryError = pickRetryError(retryError, incomingConflicts.retryError);
+    retryError = pickRetryError(retryError, rootConflicts.retryError);
   }
-  reasons.push(...incomingConflicts.reasons);
-  upcoming.push(...incomingConflicts.upcoming);
+  reasons.push(...rootConflicts.reasons);
+  upcoming.push(...rootConflicts.upcoming);
 
-  const activeConflicts = [...incomingConflicts.active];
-  const conflictSeen = new Set(activeConflicts.map((c) => lineLocKey(c.loc)));
-
-  // If this line itself is a contradiction pointing at an active line, it is part of an open dispute.
-  for (const pointer of line.pointers.filter((p) => p.type === 'contradicts')) {
-    if (!pointer.resolved) {
-      unverifiedBranches += 1;
-      reasons.push('The line this contradiction points to is unresolved.');
-      continue;
-    }
-    const outKey = `${pointer.target}\n${pointer.line_id}`;
-    const node = outgoingContradictions?.get(outKey);
-    if (!node || node.status === 'hidden') {
-      withheldContradictions += 1;
-      continue;
-    }
-    if (node.status === 'ambiguous') {
-      unverifiedBranches += 1;
-      reasons.push('The line this contradiction points to is ambiguous.');
-      continue;
-    }
-    if (node.status === 'error') {
-      unverifiedBranches += 1;
-      retryable = true;
-      retryError = pickRetryError(retryError, node.error);
-      reasons.push(node.reason ?? 'The contradicted line could not be read.');
-      continue;
-    }
-    if (!readable.has(node.loc.vault) || node.incoming?.accessDenied) {
-      withheldContradictions += 1;
-      hiddenLocKeys.add(lineLocKey(node.loc));
-      continue;
-    }
-    const targetStatus = lineStoppedByDay(
-      node.line,
-      node.raw,
-      day,
-      readable,
-      nodes,
-      node.incoming,
-      new Set([lineLocKey(node.loc)]),
-    );
-    if (targetStatus === 'stopped') continue;
-    if (targetStatus === 'unknown') {
-      unverifiedBranches += 1;
-      if (node.incoming?.error) {
-        retryable = true;
-        retryError = pickRetryError(retryError, node.incoming.error);
-      }
-      reasons.push('Could not verify whether the contradicted line is still active.');
-      continue;
-    }
-    const k = lineLocKey(node.loc);
-    if (!conflictSeen.has(k)) {
-      conflictSeen.add(k);
-      activeConflicts.push(toReadableRef(node.loc, node.line, node.raw));
-    }
-  }
-
-  if (activeConflicts.length > 0) {
+  if (rootConflicts.active.length > 0) {
     if (withheldContradictions > 0) {
       reasons.push('Another conflicting line cannot be viewed with your current access.');
     }
     return {
       state: 'disputed',
+      accessDenied: false,
       notYetEffective: false,
       day,
       historical,
       endedOn: undefined,
       successors: [],
       ambiguous: true,
-      conflicts: activeConflicts,
+      conflicts: rootConflicts.active,
       upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
       withheldSuccessors,
       withheldContradictions,
@@ -1114,15 +1289,17 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       reasons: dedupeStrings(reasons),
       retryable,
       ...(retryError ? { retryError } : {}),
-      hiddenLocKeys,
+      verifiedReadableKeys,
       citations,
     };
   }
 
-  // ---- 6. Distinguish missing/incomplete data from a verified negative result ----
-  if (rootStart === undefined) {
+  // ---- 6. Distinguish missing/incomplete/expired data from a verified negative result ----
+  const rootValidEnd = recordedEndDayOf(line);
+  const rootExpiredUnexplained = rootValidEnd !== undefined && rootValidEnd <= day;
+  if (rootExpiredUnexplained) {
     reasons.push(
-      'No effective date is recorded on this line, so its current status cannot be verified.',
+      `This line's recorded validity ended on ${rootValidEnd}, without an active replacement explaining it on ${day}.`,
     );
   }
   if (withheldSuccessors > 0) {
@@ -1136,7 +1313,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     !line.loc.line_id ||
     incomingIncomplete ||
     isRecordCut(line) ||
-    rootStart === undefined ||
+    rootExpiredUnexplained ||
     withheldSuccessors > 0 ||
     withheldContradictions > 0 ||
     unverifiedBranches > 0 ||
@@ -1146,6 +1323,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
   if (unverifiable) {
     return {
       state: 'unverifiable',
+      accessDenied: false,
       notYetEffective: false,
       day,
       historical,
@@ -1161,13 +1339,14 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       reasons: dedupeStrings(reasons),
       retryable,
       ...(retryError ? { retryError } : {}),
-      hiddenLocKeys,
+      verifiedReadableKeys,
       citations,
     };
   }
 
   return {
     state: 'current',
+    accessDenied: false,
     notYetEffective: false,
     day,
     historical,
@@ -1182,7 +1361,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     cycleDetected: false,
     reasons: [],
     retryable: false,
-    hiddenLocKeys,
+    verifiedReadableKeys,
     citations,
   };
 }
