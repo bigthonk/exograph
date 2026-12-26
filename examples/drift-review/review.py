@@ -157,7 +157,7 @@ def show_moves(row):
                                f'{new["path"]}@{new["commit"]} ({location(new)})'))
         print("    " + candidate["reason"])
         for line in candidate["diff"]:
-            print("    " + display(line))
+            print("    " + (line if line == moves.NO_NEWLINE else display(line)))
         if candidate["shortened"]:
             print("    … diff shortened")
 

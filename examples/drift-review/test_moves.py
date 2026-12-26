@@ -107,6 +107,7 @@ class MoveTest(unittest.TestCase):
         row, = [r for r in self.rows("--find-moves", "--path", "delivery.md")
                 if r["pin"]["drift"] == "changed"]
         self.assertEqual(row["pinned"]["loc"]["lines"], [6, 7])
+        self.assertEqual(row["moves"]["status"], "candidate")
         candidate, = row["moves"]["candidates"]
         self.assertEqual(candidate["loc"]["lines"], [12, 13])
         self.assertEqual(candidate["diff"], [])
@@ -161,6 +162,45 @@ class MoveTest(unittest.TestCase):
         self.assertTrue(shortened)
         self.assertEqual(len(diff), moves.MAX_DIFF_LINES)
         self.assertEqual(max(map(len, diff)), moves.MAX_WIDTH)
+
+    def test_ineligible_pins_and_file_limit(self):
+        self.change(*(f"copy{i}.py" for i in range(moves.MAX_FILES + 1)))
+        row, = self.rows("--path", "retries.md")
+        args = argparse.Namespace(binary=BINARY, root=self.root.path, identity="person:ines")
+        find = moves.finder(lambda tool, **params: review.call(args, tool, **params))
+        old = row["pinned"]
+        commit = {key: old["loc"][key] for key in ("repo", "commit")}
+        for pin, reason in [(old, "changed file limit exceeded"),
+                            (dict(old, loc=commit), "whole commit"),
+                            (dict(old, text=" \t\n"), "empty or whitespace-only pin")]:
+            with self.subTest(reason=reason):
+                result = find(dict(row, pinned=pin))
+                self.assertEqual(result, moves.unavailable(reason))
+
+    def test_only_symbols_need_the_outline(self):
+        self.change("client.py")
+        args = argparse.Namespace(binary=BINARY, root=self.root.path, identity="person:ines")
+
+        def capped(tool, **params):
+            result = review.call(args, tool, **params)
+            if tool == "read" and params.get("verbosity") == "detailed":
+                result["cut"] = True
+            return result
+
+        find = moves.finder(capped)
+        for row in self.rows():
+            if row["pin"]["drift"] == "gone":
+                expected = "unavailable" if "symbol" in row["pinned"]["loc"] else "candidate"
+                self.assertEqual(find(row)["status"], expected)
+
+    def test_missing_newline(self):
+        before = "x" * (moves.MAX_WIDTH - 1)
+        diff, shortened = moves.difference(before, "y")
+        marker = r"\ No newline at end of file"
+        self.assertEqual(diff[-4:], ["-" + before, marker, "+y", marker])
+        self.assertFalse(shortened)
+        with patch.object(moves, "MAX_DIFF_LINES", len(diff) - 1):
+            self.assertEqual(moves.difference(before, "y"), (diff[:-1], True))
 
     def test_incomplete_history_and_reads(self):
         self.change("client.py")

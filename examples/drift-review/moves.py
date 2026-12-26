@@ -9,6 +9,7 @@ MAX_LINES = 2000
 MAX_CANDIDATES = 5
 MAX_DIFF_LINES = 20
 MAX_WIDTH = 200
+NO_NEWLINE = r"\ No newline at end of file"
 
 
 def lines(text):
@@ -17,17 +18,20 @@ def lines(text):
     return [part + "\n" for part in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
 
 
+def diff_lines(before, after):
+    for line in unified_diff(lines(before), lines(after), "pinned", "candidate", n=2):
+        yield line.removesuffix("\n")
+        if not line.endswith("\n"):
+            yield NO_NEWLINE
+
+
 def difference(before, after):
-    patch = unified_diff(lines(before), lines(after), "pinned", "candidate", n=2)
     result = []
     shortened = False
-    for line in patch:
+    for line in diff_lines(before, after):
         if len(result) == MAX_DIFF_LINES:
             shortened = True
             break
-        if not line.endswith("\n"):
-            line += r" \ No newline"
-        line = line.removesuffix("\n")
         shortened |= len(line) > MAX_WIDTH
         result.append(line[:MAX_WIDTH])
     return result, shortened
@@ -86,9 +90,9 @@ def finder(call):
         return changed_paths(log, repo, pinned, head)
 
     @lru_cache(maxsize=MAX_FILES)
-    def read(repo, path, head):
+    def read(repo, path, head, verbosity):
         return call("read", repo=repo, path=path, as_of=head,
-                    verbosity="detailed", max_lines=MAX_LINES)
+                    verbosity=verbosity, max_lines=MAX_LINES)
 
     def find(row):
         pin, old = row["pin"], row["pinned"]
@@ -113,9 +117,10 @@ def finder(call):
             return unavailable("incomplete first-parent history")
         if len(files) > MAX_FILES:
             return unavailable("changed file limit exceeded")
+        verbosity = "detailed" if "symbol" in loc else "concise"
         candidates = []
         for path in files:
-            file = read(repo, path, head)
+            file = read(repo, path, head, verbosity)
             if ("error" in file or file.get("cut") or file["truncated"]
                     or ("symbol" in loc and "outline" not in file)
                     or file["loc"] != {"repo": repo, "path": path, "commit": head}):
