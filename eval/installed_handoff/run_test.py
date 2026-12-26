@@ -19,9 +19,11 @@ class Controls(unittest.TestCase):
 
     def test_broken_registration(self):
         for receiver in run.CLIENTS:
-            with self.subTest(receiver=receiver):
+            # A non-BMP path must remain valid in both JSON and TOML after the edit.
+            with self.subTest(receiver=receiver), tempfile.TemporaryDirectory(prefix="farm-\U0001f350-") as tmp:
                 done = subprocess.run([sys.executable, run.__file__, "--binary", self.binary,
-                                       "--break-client", receiver], text=True, capture_output=True)
+                                       "--break-client", receiver], encoding="utf-8", capture_output=True,
+                                      env=dict(os.environ, TMPDIR=tmp))
                 self.assertEqual(done.returncode, 1, done)
                 self.assertIn("ok  retrieval", done.stdout)
                 self.assertIn(f"-> {receiver}: resolver launch failed:", done.stderr)

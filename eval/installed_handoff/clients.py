@@ -30,7 +30,7 @@ class Home:
                         GIT_COMMITTER_EMAIL="test@example.test")
 
     def run(self, *args, data=""):
-        done = subprocess.run(args, input=data, text=True, capture_output=True,
+        done = subprocess.run(args, input=data, encoding="utf-8", capture_output=True,
                               timeout=60, cwd=self.path, env=self.env)
         require(done.returncode == 0,
                 f"{Path(args[0]).name} exited {done.returncode}: {(done.stderr or done.stdout).strip()}")
@@ -80,7 +80,8 @@ class Client(Home):
         missing = str(self.path / "missing")
         encoded = json.dumps(command, ensure_ascii=self.name != "codex")
         require(text.count(encoded) == 1, "cannot isolate resolver command")
-        self.config.write_text(text.replace(encoded, json.dumps(missing)), encoding="utf-8")
+        self.config.write_text(text.replace(encoded, json.dumps(missing, ensure_ascii=False)),
+                               encoding="utf-8")
         require(self.command(RESOLVER)[0] == missing, "control did not break launch")
 
     def call(self, tool, **arguments):
@@ -92,7 +93,7 @@ class Client(Home):
     def session(self, server):
         with subprocess.Popen(self.command(server), cwd=self.path, env=self.env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, text=True) as proc:
+                              stderr=subprocess.DEVNULL, encoding="utf-8") as proc:
             timer = threading.Timer(60, proc.kill)
             timer.start()
             try:
@@ -115,7 +116,8 @@ class Client(Home):
             proc.stdin.write(json.dumps(frame) + "\n")
             proc.stdin.flush()
             reply = json.loads(proc.stdout.readline())
-            require(not any(word in json.dumps(reply) for word in self.reject),
+            folded = json.dumps(reply).casefold()
+            require(not any(word.casefold() in folded for word in self.reject),
                     "restricted vault exposed")
             require(reply["jsonrpc"] == "2.0" and reply["id"] == ident and "error" not in reply,
                     f"bad MCP reply to {method}")

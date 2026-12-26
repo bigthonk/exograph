@@ -159,8 +159,8 @@ def cite(reader, receipt, link, quote):
     require(loc["vault"] == TEAM and loc["note"] == SOURCE and not read["truncated"]
             and all(read["loc"][k] == loc[k] for k in ("vault", "note", "checksum"))
             and PASSAGE in read["text"].splitlines(), "cited passage or version does not match")
-    print(f"  {receipt['id']} — {receipt['quote']}")
-    print(f"  {loc['vault']}/{loc['note']} @{source['at']} — {PASSAGE}")
+    print(f"  {receipt['id']} {receipt['quote']}")
+    print(f"  {loc['vault']}/{loc['note']} @{source['at']} - {PASSAGE}")
 
 
 def journey(base, binary, sender, receiver, broken):
@@ -178,8 +178,9 @@ def journey(base, binary, sender, receiver, broken):
             old = capture(writer, root, binary, shared=True)
             private = capture(writer, root, binary, shared=False)
             initial = call("resolve", query=QUERY)
-            require(initial["state"] == "current" and initial["current"][0]["id"] == key(old)
-                    and OLD in initial["current"][0]["quote"], "initial decision missing")
+            original, = initial["current"]
+            require(initial["state"] == "current" and original["id"] == key(old)
+                    and OLD in original["quote"], "initial decision missing")
             control = call("resolve", query=PRIVATE)
             secret, = control["current"]
             require(control["state"] == "current" and secret["vault"] == "person/alex"
