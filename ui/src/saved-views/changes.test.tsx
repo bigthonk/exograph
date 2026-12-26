@@ -155,6 +155,52 @@ it('says how an entry changed: replaced, and its code', async () => {
   expect(panel()).toHaveTextContent('This code has changed since the version cited.');
 });
 
+it('does not call an entry changed when its code can no longer be compared', async () => {
+  const code = (drift: 'none' | 'changed' | 'unresolved') => {
+    memory.note(A.vault, A.path).lines = [
+      { ...D30, anchors: [{ anchor: 'code://x', line: 1, basis: 'lines', drift }] },
+    ];
+  };
+  code('none');
+  await saveView(memory.session, 'Launch', { pins: [A] });
+  await checkpoint();
+  code('unresolved');
+  await checked();
+  expect(panel()).toHaveTextContent(/: 1 with code that cannot be compared now\./);
+  expect(names('Code not compared')).toEqual([D30.text]);
+  expect(panel()).toHaveTextContent('That does not mean it changed.');
+  expect(panel()).not.toHaveTextContent(/Nothing changed|\d changed/);
+
+  await press('Move checkpoint here');
+  code('none');
+  await checked();
+  expect(names('Changed')).toEqual([D30.text]);
+  expect(panel()).toHaveTextContent('Its code now matches the version cited.');
+});
+
+it('names each edited note, also two with one title, and opens it', async () => {
+  const other = { vault: 'eng', path: 'old/refunds.md' };
+  const notes = memory.vaults['eng'] ?? {};
+  notes[other.path] = { title: 'Refund window', lines: [{ ...D45 }] };
+  const errors = vi.spyOn(console, 'error');
+  await saveView(memory.session, 'Launch', { pins: [A, B, other] });
+  await checkpoint();
+  memory.note(A.vault, A.path).lines = [];
+  memory.note(other.vault, other.path).lines = [];
+  await checked();
+  const links = within(within(panel()).getByRole('list', { name: 'Not shown' })).getAllByRole(
+    'button',
+    { name: 'Refund window' },
+  );
+  expect(links).toHaveLength(2);
+  for (const link of links) await user.click(link);
+  expect(selected.mock.calls).toEqual([
+    [{ ...A, line: null, asOf: null }],
+    [{ ...other, line: null, asOf: null }],
+  ]);
+  expect(errors).not.toHaveBeenCalled();
+});
+
 it('tells an edited entry and a removed note apart from the rest', async () => {
   memory.note(A.vault, A.path).lines = [D30, POLICY];
   await saveView(memory.session, 'Launch', { pins: [A, B] });
@@ -387,6 +433,22 @@ it('resets on request, and with the bookmark', async () => {
   await user.click(screen.getByRole('button', { name: 'Remove Launch' }));
   expect(checkpoints()).toEqual([]);
   expect(screen.queryByRole('region', { name: 'Changes in Launch' })).toBeNull();
+});
+
+it('resets while the server cannot answer', async () => {
+  await saveView(memory.session, 'Launch', { pins: [A] });
+  await checkpoint();
+  memory.before = ({ tool }) => {
+    if (tool === 'read') throw new ApiError(409, 'not_indexed', 'Index is rebuilding');
+  };
+  await check();
+  await within(panel()).findByRole('alert');
+  await press('Remove checkpoint');
+  expect(checkpoints()).toEqual([]);
+  expect(panel()).toHaveTextContent('Checkpoint removed.');
+  expect(within(panel()).queryByRole('button', { name: 'Remove checkpoint' })).toBeNull();
+  expect(panel()).toHaveFocus();
+  expect(within(panel()).getByRole('alert')).toHaveTextContent('not_indexed');
 });
 
 it('leaves the checkpoint of another tab in place', async () => {

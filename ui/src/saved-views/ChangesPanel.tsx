@@ -2,7 +2,7 @@
 // and when "Check again" is pressed, and never by itself. Reading, opening an entry and
 // closing leave the checkpoint alone: only its two buttons write it.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { ApiError } from '../api/client';
@@ -61,9 +61,9 @@ function standingText({ line, raw }: Entry, day: string): string {
 
 function changedText({ entry, standing, code }: Changed, day: string): string {
   const drift = worstDrift(entry.line.anchors);
-  return [standing ? standingText(entry, day) : '', code && drift ? driftText(drift) : '']
-    .filter(Boolean)
-    .join(' ');
+  const compared =
+    drift === 'none' ? 'Its code now matches the version cited.' : drift ? driftText(drift) : '';
+  return [standing ? standingText(entry, day) : '', code ? compared : ''].filter(Boolean).join(' ');
 }
 
 interface Row {
@@ -197,6 +197,9 @@ function Summary({
     changes.fresh.length ? `${changes.fresh.length.toLocaleString()} new` : '',
     changes.opened.length ? `${changes.opened.length.toLocaleString()} visible since then` : '',
     changes.changed.length ? `${changes.changed.length.toLocaleString()} changed` : '',
+    changes.codeless.length
+      ? `${changes.codeless.length.toLocaleString()} with code that cannot be compared now`
+      : '',
     notVisible(changes) ? `${notVisible(changes).toLocaleString()} no longer visible` : '',
     changes.unchecked ? `${changes.unchecked.toLocaleString()} not checked` : '',
   ].filter(Boolean);
@@ -216,14 +219,33 @@ function Summary({
 }
 
 /** What is not visible any more and cannot be shown, and what was not read, with the reason. */
-function Reasons({ reading, changes }: { reading: Reading; changes: Changes | null }) {
+function Reasons({
+  reading,
+  changes,
+  onSelect,
+}: {
+  reading: Reading;
+  changes: Changes | null;
+  onSelect: (place: Place) => void;
+}) {
   const { absent, shut, chosen, gaps } = reading;
-  const reasons: string[] = [];
+  const reasons: ReactNode[] = [];
   if (changes) {
     // Without a match the summary leaves open what became of them.
     for (const { note, lines } of changes.known ? changes.edited : [])
       reasons.push(
-        `${note.title}: ${some(lines, 'entry was', 'entries were')} edited or removed. An edited entry is listed again with its new words.`,
+        <>
+          <button
+            type="button"
+            className="text-left break-words text-accent hover:underline"
+            onClick={() => {
+              onSelect({ vault: note.vault, path: note.path, line: null, asOf: reading.asOf });
+            }}
+          >
+            {note.title}
+          </button>
+          {`: ${some(lines, 'entry was', 'entries were')} edited or removed. An edited entry is listed again with its new words.`}
+        </>,
       );
     if (changes.known && changes.gone.lines)
       reasons.push(
@@ -255,8 +277,8 @@ function Reasons({ reading, changes }: { reading: Reading; changes: Changes | nu
   if (reasons.length === 0) return null;
   return (
     <ul aria-label="Not shown" className="flex list-disc flex-col gap-1 pl-4 text-fg-muted">
-      {reasons.map((reason) => (
-        <li key={reason}>{reason}</li>
+      {reasons.map((reason, i) => (
+        <li key={i}>{reason}</li>
       ))}
     </ul>
   );
@@ -267,6 +289,16 @@ interface Result {
   reading?: Reading;
   stored?: Stored;
   error?: Error;
+  /** After an error: a checkpoint is stored, and can be removed without a reading. */
+  held?: boolean;
+}
+
+function hasStored(id: string): boolean {
+  try {
+    return storedText(id) !== null;
+  } catch {
+    return false;
+  }
 }
 
 export function ChangesPanel({
@@ -316,6 +348,7 @@ export function ChangesPanel({
       if (signal.aborted) return;
       setResult({
         turn,
+        held: hasStored(id),
         error:
           failure instanceof ApiError
             ? failure
@@ -328,7 +361,7 @@ export function ChangesPanel({
   }, [api, session, retry, fragment, id, turn]);
 
   const current = result?.turn === turn ? result : null;
-  const { reading, stored, error } = current ?? {};
+  const { reading, stored, error, held } = current ?? {};
   const changes = reading && stored?.checkpoint ? compare(stored.checkpoint, reading) : null;
   const checkAgain = () => {
     setSaid(null);
@@ -354,12 +387,17 @@ export function ChangesPanel({
     }
   }
   function reset() {
-    if (!reading) return;
+    if (!current) return;
     try {
       removeCheckpoint(id);
-      setResult({ turn, reading, stored: { text: null, checkpoint: null, unusable: false } });
+      setResult({
+        ...current,
+        held: false,
+        ...(reading ? { stored: { text: null, checkpoint: null, unusable: false } } : {}),
+      });
       setSaid({ text: 'Checkpoint removed.' });
-      again.current?.focus();
+      if (again.current) again.current.focus();
+      else panel.current?.focus({ focusVisible: false });
     } catch {
       setSaid({ text: 'The browser did not remove the checkpoint.', failed: true });
     }
@@ -418,6 +456,11 @@ export function ChangesPanel({
             changes.changed.map((one) => ({ entry: one.entry, says: changedText(one, day) })),
           )}
           {list(
+            'Code not compared',
+            changes.codeless.map((entry) => ({ entry })),
+            'The code they cite is not available here now. That does not mean it changed.',
+          )}
+          {list(
             'No longer in this view',
             changes.left.map((entry) => ({
               entry,
@@ -429,7 +472,7 @@ export function ChangesPanel({
           )}
         </>
       ) : null}
-      {reading ? <Reasons reading={reading} changes={changes} /> : null}
+      {reading ? <Reasons reading={reading} changes={changes} onSelect={onSelect} /> : null}
       {reading && stored ? (
         isWhole(reading) && reading.vaults.size > 0 ? (
           <Button onClick={setCheckpoint}>
@@ -443,7 +486,9 @@ export function ChangesPanel({
           </p>
         )
       ) : null}
-      {stored && stored.text !== null ? <Button onClick={reset}>Remove checkpoint</Button> : null}
+      {held || (stored && stored.text !== null) ? (
+        <Button onClick={reset}>Remove checkpoint</Button>
+      ) : null}
       {error ? null : (
         <Button
           ref={again}

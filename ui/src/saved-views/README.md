@@ -13,7 +13,7 @@ This page is about what changed in one since you last checked it (issue 888).
 3. When you return, press **Changes** again. It lists what is new, what changed and what is
    no longer visible since the checkpoint. The words of an entry open its line on the map,
    **Evidence** opens it in the Inspector with its sources and author, and **Newer line**
-   opens the line that replaces it.
+   opens the line that replaces it. A note whose entry was edited or removed opens by its title.
 4. When you are done, press **Move checkpoint here**. Until then every check compares with
    the same checkpoint.
 
@@ -22,7 +22,8 @@ checking, following a link, live activity and a reload do not. A check runs when
 it, so an open panel shows the moment it was read; **Check again** reads anew. The checkpoint
 is of what the panel shows, so an entry written after that check is new at the next one.
 
-**Remove checkpoint** starts over. Removing the bookmark removes its checkpoint too.
+**Remove checkpoint** starts over, also while the server cannot answer. Removing the bookmark
+removes its checkpoint too.
 
 ## What counts as an entry
 
@@ -39,6 +40,7 @@ An entry is one observation line.
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | New in this view           | The checkpoint does not have the line. It may be a correction with an old date, or an older line that the filters let through now |
 | Changed                    | The same line is now replaced, started or ceased to hold, or the code it cites compares differently                               |
+| Code not compared          | The code the line cites is not available here now. Whether it changed is not known                                                |
 | No longer in this view     | The line is still in its note, but not on the view's day or not within its filters                                                |
 | Edited or removed          | Its note was read whole and does not hold the line as it was. An edited line has a new id, so its new words are listed as new     |
 | No longer listed           | A complete listing does not name the note: it was removed, renamed or moved                                                       |

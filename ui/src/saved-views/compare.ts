@@ -1,6 +1,7 @@
 // What changed between a checkpoint and a reading. Only what the reading shows is called
 // new or changed, and only what it can rule out is called gone.
 
+import { worstDrift } from '../provenance';
 import type { Checkpoint } from './checkpoint';
 import type { Entry, ListedNote, Reading } from './reading';
 
@@ -22,6 +23,8 @@ export interface Changes {
   /** Entries in a vault that was not open to the reader then, so they may be older. */
   opened: Entry[];
   changed: Changed[];
+  /** Nothing else differs, but the code they cite is not available now, so it was not compared. */
+  codeless: Entry[];
   /** Still in their note, but outside the view's date or filters. */
   left: Entry[];
   /** Lines that their note, read whole, no longer holds as they were. */
@@ -40,6 +43,7 @@ export function compare(checkpoint: Checkpoint, reading: Reading): Changes {
     fresh: [],
     opened: [],
     changed: [],
+    codeless: [],
     left: [],
     edited: [],
     gone: { notes: 0, lines: 0 },
@@ -63,6 +67,8 @@ export function compare(checkpoint: Checkpoint, reading: Reading): Changes {
     const standing = then[0] !== marks[0];
     const code = then[1] !== marks[1];
     if (out) changes.left.push(entry);
+    else if (code && !standing && worstDrift(entry.line.anchors) === 'unresolved')
+      changes.codeless.push(entry);
     else if (standing || code) changes.changed.push({ entry, standing, code });
   }
 
@@ -91,6 +97,7 @@ export function compare(checkpoint: Checkpoint, reading: Reading): Changes {
     fresh: reading.entries.filter((entry) => !entry.out),
     opened: [],
     changed: [],
+    codeless: [],
     left: [],
   };
 }
