@@ -79,14 +79,14 @@
   <p>That’s the part of the singularity I think we’re already living through.</p>
 </section>
 
-<section class="band" id="benchmarks" aria-labelledby="benchmarks-h">
+<section class="band why" aria-labelledby="benchmarks-h">
   <h2 id="benchmarks-h">Why I’m building Exograph</h2>
   <p>The labs already ship memory. The trouble is that I work with several of them at once. When one model proposes a fix, another writes it and a test runner checks it, I want to be able to trace the reasoning across all three.</p>
   <p>The built-in memories I’ve tried leave that history split across tools. That’s a powerful form of vendor lock-in. The more an assistant learns about my work, the more it costs me to choose a different one.</p>
   <p>I’m building Exograph so that what I learn with one tool makes the next one more useful. It’s an open-source graph that connects a decision to who made it, the evidence behind it and what changed later.</p>
   <p>It’s early. One of the biggest pieces of work ahead is connecting independently run graphs. Imagine being able to trace an engineering decision in one organization back to a finding in another, with each side choosing what to share.</p>
   <p><a href="mission/index.html">Read the full essay</a> · <a href="engineering/index.html">Why Rust and Rattle</a></p>
-  <details>
+  <details id="benchmarks">
   <summary>Compare 11 systems on retrieval</summary>
   <p>The December 2026 comparison used an early source build (<code>6bc1419</code>) on questions that informed development. The results include correct refusals. Tokens count the asking agent’s input per exact answer. <a href="https://github.com/bigthonk/exograph/blob/main/docs/BENCHMARKS.md">Method and raw answers</a></p>
   <div class="scores" role="region" aria-label="Benchmark results" tabindex="0">
@@ -199,6 +199,7 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
     </details>
   </div>
 
+  <div id="agents">
   <h3>Connect your assistant</h3>
   <pre class="big"><code>exograph init</code></pre>
   <p class="lead">This makes your memory in <code>~/exograph</code> and adds Exograph to the
@@ -225,21 +226,23 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
     memory of its own.</p>
   <p>One assistant is enough: a new chat in the same client reads the same memory. For any other
     MCP client, <code>exograph init --no-clients</code> prints the command it should run.</p>
+  </div>
  </div>
 </section>
 
 <section class="band" id="data" aria-labelledby="data-h">
   <h2 id="data-h">Where your notes live</h2>
-  <p class="lead">On your computer.</p>
+  <p class="lead">By default, Exograph saves your notes as Markdown files in <code>~/exograph</code>
+    on your computer. Your assistant can send text it retrieves from your notes to its provider.</p>
 </section>
 
 <section class="band" id="limits" aria-labelledby="limits-h">
   <h2 id="limits-h">Before you share a note</h2>
-  <p>Exograph is pre-alpha. Local files are readable by programs running as you. Your assistant can send retrieved text to its provider. Keep secrets out of your notes.</p>
+  <p>Exograph is pre-alpha. Local files are readable by programs running as you. Keep secrets out of your notes.</p>
   <p><a href="https://github.com/bigthonk/exograph/blob/main/README.md#limits">Read the limits</a></p>
 </section>
 
-<section class="band" id="agents" aria-labelledby="agent-title">
+<section class="band" aria-labelledby="agent-title">
   <h2 id="agent-title">Working with agents</h2>
   <p><a href="agents/index.html">Agent guide</a> · <a href="engineering/index.html">Engineering</a> · <a href="https://github.com/bigthonk/exograph/blob/main/docs/GUIDE.md">Documentation</a></p>
 </section>

@@ -5,17 +5,18 @@ if (location.protocol === "file:") {
   }
 }
 
-// A link to the Markdown opens it, from this page or from elsewhere. Without this script
-// the link leads to its heading, which opens it.
-const markdown = document.getElementById("markdown");
-function openMarkdown() {
-  if (location.hash === "#markdown") markdown.open = true;
-}
-openMarkdown();
-addEventListener("hashchange", openMarkdown);
-// Followed again after closing the lines, the link changes no address.
-for (const link of document.querySelectorAll('a[href="#markdown"]')) {
-  link.addEventListener("click", openMarkdown);
+// Without this script the link leads to the summary, which opens the details.
+for (const details of document.querySelectorAll("details[id]")) {
+  const hash = "#" + details.id;
+  function openLinked() {
+    if (location.hash === hash) details.open = true;
+  }
+  openLinked();
+  addEventListener("hashchange", openLinked);
+  // Following the same link after closing the details fires no hashchange.
+  for (const link of document.querySelectorAll(`a[href="${hash}"]`)) {
+    link.addEventListener("click", openLinked);
+  }
 }
 
 // Adds a Copy button to each command. Without this script the commands are still there to

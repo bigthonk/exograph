@@ -84,9 +84,11 @@ test('without JavaScript the link leads to the heading, which opens the lines', 
   }
 });
 
-test('storage has a short answer and technical details stay off the landing page', async t => {
+test('storage explains local notes and what can reach the assistant’s provider', async t => {
   const page = await visit(t, home);
-  await expect(page.locator('#data p')).toHaveText('On your computer.');
+  await expect(page.locator('#data p')).toHaveText(
+    'By default, Exograph saves your notes as Markdown files in ~/exograph on your computer. ' +
+    'Your assistant can send text it retrieves from your notes to its provider.');
   await expect(page.locator('#file')).toBeHidden();
   await expect(page.locator('main')).not.toContainText('Five agents agree');
 });
