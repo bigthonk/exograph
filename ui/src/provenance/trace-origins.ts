@@ -9,8 +9,8 @@
 
 import { ApiError, type ApiClient } from '../api/client';
 import type { CodeLoc, CommitLoc, Drift, Link, LinkEnd, NoteLoc, ObsLine } from '../api/generated';
-import { barePath, linkTarget, noteName, textParts } from './model';
-import { isSource, rawLine } from './note';
+import { linkTarget, textParts } from './model';
+import { isSource, noteTitle, rawLine, textByLine } from './note';
 
 /** The most steps a path follows from the line. */
 export const MAX_DEPTH = 8;
@@ -23,6 +23,8 @@ export const MAX_PAGES = 4;
 export const PAGE_LIMIT = 50;
 /** The most lines read of a cited note that is not a source. */
 export const MAX_LINES = 2000;
+/** The lines read of a note to learn its title. */
+const TITLE_LINES = 50;
 
 /** Why a path stops before an origin, or may have missed one. */
 export type GapReason =
@@ -62,6 +64,8 @@ export type Via = 'src' | 'endorses' | 'anchor';
 /** One citation of a line, and where the server says it leads. */
 interface Cite {
   via: Via;
+  /** Whether the line cites it, endorses it or both. */
+  relations: Set<'src' | 'endorses'>;
   to: NoteLoc | CodeLoc | CommitLoc;
   drift?: Drift | undefined;
   /** Where in the source it points, as written (`m4`), when it is certain which source. */
@@ -75,7 +79,16 @@ interface LineNode {
   cites: Cite[];
   problems: GapReason[];
 }
-/** The note a cited name means, or why that is not certain. */
+/** One citation or endorsement as the line has it. */
+interface Naming {
+  via: 'src' | 'endorses';
+  name: string;
+  /** Undefined when it names a whole note, null when the record does not say. */
+  lineId: string | undefined | null;
+  at?: string | undefined;
+}
+
+/** The note a name means, or why that is not certain. */
 type Named = { note: string } | { gap: 'ambiguous' | 'lookup' };
 type Node = LineNode | { kind: 'source' } | { kind: 'gap'; reason: GapReason };
 
@@ -295,7 +308,7 @@ export function canTrace(line: ObsLine): boolean {
  * and at most `MAX_CALLS` calls. The links of each line met are listed once and each
  * source is read once, however many paths go through it. The line itself is the one
  * shown even when its note has gained others since, as its id is the checksum of its
- * text. It is read again only when its links say that its citations lead elsewhere now.
+ * text. It is read again for what its citations lead to by now.
  *
  * A place that cannot be followed is a gap of the answer. It rejects when the server
  * could not be reached or asks to wait, when the line's own links cannot be read, on
@@ -312,7 +325,7 @@ export async function traceOrigins(
   const versions = new Map<string, string>();
   const places = new Map<string, Node>();
   const lines = new Map<string, LineNode>();
-  /** The note each cited name was read as, or why it means none for certain. */
+  /** What was asked about each name already. */
   const names = new Map<string, Named>();
   /** The sources a name led to: they were read by it, so not again by path. */
   const confirmed = new Set<string>();
@@ -394,118 +407,159 @@ export async function traceOrigins(
     const known = lines.get(placeKey(line.loc));
     if (known) return known;
     const [edges, problem] = await linksOf(line.loc, depth === 0);
+    const problems = new Set<GapReason>(problem ? [problem] : []);
     let of = { line, raw };
-    let { cites, problems } = citations(line, raw, edges, problem);
     const from = edges[0]?.from;
-    if (depth === 0 && from && (problems.has('unresolved') || problems.has('mismatch'))) {
+    if (depth === 0 && from && isNote(from)) {
       // Its text is as shown, but what a citation leads to can have changed since then.
       try {
-        of = await readLine(from as NoteLoc);
-        ({ cites, problems } = citations(of.line, of.raw, edges, problem));
+        of = await readLine(from);
       } catch (error) {
         problems.add(gapOf(error));
       }
     }
+    if (wasCut(of.line)) problems.add('cut');
+    const { cites, named } = citations(of.line, of.raw, edges, problems);
+    // Links that are short leave the answer incomplete, whatever the names mean, and
+    // past the last step nothing is asked.
+    if (!problem && depth < MAX_DEPTH) await checkNames(cites, named, problems);
+    else if (!problem && named.length > 0 && cites.length === 0) problems.add('mismatch');
+    if (cites.length === 0 && problems.size === 0) {
+      problems.add(of.line.unsourced === undefined ? 'bare' : 'own');
+    }
     const kept = cites.filter((cite) => !isNote(cite.to) || sameVersion(cite.to));
     if (kept.length < cites.length) problems.add('changed');
-    if (wasCut(of.line)) problems.add('cut');
-    // Links that are short or do not add up leave the answer incomplete, whatever the
-    // names mean. Past the last step nothing is asked.
-    if (!problem && !problems.has('mismatch') && depth < MAX_DEPTH) {
-      for (const reason of await checkNames(of.line, cites)) problems.add(reason);
-    }
     const node: LineNode = { kind: 'line', ...of, cites: kept, problems: [...problems] };
     lines.set(placeKey(line.loc), node);
     return node;
   }
 
   /**
-   * Each name a line cites leads to one note, and no link says which name it is of. So
-   * each name takes the note it means from those linked: by its path, else as looked up.
-   * One that finds none was linked to another note than the one it reads as.
+   * No link says which name it is of. So each name is looked up, and what the names mean
+   * has to be just what is linked: else a link is missing, or leads to another note than
+   * a reader of the name would open. Only then is it sure which place in a source is
+   * meant for which path.
    */
-  async function checkNames(line: ObsLine, cites: readonly Cite[]): Promise<Set<GapReason>> {
-    const wrong = new Set<GapReason>();
-    const linked = new Set(
-      cites.flatMap((cite) => (cite.via === 'src' && isNote(cite.to) ? [cite.to.note] : [])),
-    );
-    const left = new Set(linked);
-    const cited = line.sources.filter((s) => s.resolved).map((s) => s.target);
-    for (const name of new Set(cited)) {
-      const byPath = [...left].find((note) => barePath(note) === barePath(name));
-      if (byPath !== undefined) {
-        left.delete(byPath);
+  async function checkNames(
+    cites: readonly Cite[],
+    named: readonly Naming[],
+    problems: Set<GapReason>,
+  ): Promise<void> {
+    const ends = cites.flatMap((cite) => (isNote(cite.to) ? [{ cite, to: cite.to }] : []));
+    const met = new Set<string>();
+    const locate: Array<() => void> = [];
+    let missing = false;
+    let unsure = false;
+    for (const { via, name, lineId, at } of named) {
+      const linked = ends.filter(({ cite }) => cite.relations.has(via));
+      const means = await meaning(name, via, new Set(linked.map(({ to }) => to.note)));
+      if ('gap' in means) {
+        problems.add(means.gap);
+        unsure = true;
         continue;
       }
-      const means = names.get(name) ?? (await checkName(line.loc.vault, name, linked));
-      names.set(name, means);
-      if ('gap' in means) wrong.add(means.gap);
-      else if (!left.delete(means.note)) wrong.add('ambiguous');
+      const end = linked.find(
+        ({ to }) => to.note === means.note && (lineId === null || to.line_id === lineId),
+      );
+      if (!end) {
+        missing = true;
+        continue;
+      }
+      met.add(`${via}\n${endKey(end.to)}`);
+      if (at !== undefined) locate.push(() => end.cite.at.push(at));
     }
-    return wrong;
+    if (unsure) return;
+    const unnamed = ends.some(({ cite, to }) =>
+      [...cite.relations].some((via) => !met.has(`${via}\n${endKey(to)}`)),
+    );
+    if (unnamed) problems.add('ambiguous');
+    else if (missing) problems.add('mismatch');
+    else for (const add of locate) add();
   }
 
   /**
-   * Which note a cited name means. `links` follows a name that several notes have to one
-   * of them, without a word, so it is looked up here as the server does it: by path or
-   * title, then without what follows a `#`, then by the file name of a note in `linked`.
+   * The note a name means, found as the server finds it for a link: by path, by title,
+   * by file name, and then the same without what follows a `#`. `linked` are the notes
+   * that links of the line lead to: a name that is the path of one needs no call.
    */
-  async function checkName(
-    vault: string,
+  async function meaning(
     name: string,
+    via: Naming['via'],
     linked: ReadonlySet<string>,
   ): Promise<Named> {
     const whole = name.trim().replace(/^(?:\.\/)?\/?/, '');
     const before = whole.split('#', 1)[0]?.trim() ?? '';
+    const key = `${via}\n${whole}`;
+    const known = names.get(key);
+    if (known) return known;
+    let means: Named = { gap: 'lookup' };
     try {
       for (const title of new Set([whole, before || whole])) {
-        const read = await readName(vault, title);
-        // `read` takes a title in another case before a file name, which `links` does not.
-        const byFile = [...linked].some((note) => noteName({ note }) === title);
-        if (byFile && !read?.certain) return await findFile(vault, title);
-        if (read) return read.means;
+        const path = [...linked].find((note) => note === title || note === `${title}.md`);
+        if (path !== undefined) return { note: path };
+        const read = await readName(title);
+        const files = [...linked].filter((note) => isFileOf(note, title));
+        // `read` takes a title in another case, which a link does not. And a citation
+        // takes the file name of a source before the title of another note.
+        const passed =
+          read?.by === 'title' &&
+          via === 'src' &&
+          files.some(isSource) &&
+          !read.notes.some(isSource);
+        if (read && (files.length === 0 || (read.by !== 'case' && !passed))) {
+          means = oneOf(read.notes, via);
+        } else if (files.length > 0) means = await findFile(title, via);
+        else continue;
+        break;
       }
     } catch (error) {
       // Thrown again when the whole trace has failed.
       gapOf(error);
     }
-    return { gap: 'lookup' };
+    names.set(key, means);
+    return means;
   }
 
   /** A citation prefers a source, so one source among several notes is what it means. */
-  function meant(notes: string[]): Named {
-    const sources = notes.filter(isSource);
+  function oneOf(notes: string[], via: Naming['via']): Named {
+    const sources = via === 'src' ? notes.filter(isSource) : [];
     const [only, ...others] = sources.length > 0 ? sources : notes;
     return only !== undefined && others.length === 0 ? { note: only } : { gap: 'ambiguous' };
   }
 
-  /** By path or title, and whether by just as it is written; undefined when it is neither. */
+  /** The notes `read` finds, and by what: `case` is a title in another case. */
   async function readName(
-    vault: string,
-    title: string,
-  ): Promise<{ means: Named; certain: boolean } | undefined> {
-    try {
-      const { loc, text } = await ask(() =>
-        api.call('read', { vault, note: title, max_lines: 1 }, { signal }),
+    name: string,
+  ): Promise<{ notes: string[]; by: 'path' | 'title' | 'case' } | undefined> {
+    const { vault } = line.loc;
+    const titleOf = async (note: string) => {
+      const read = await ask(() =>
+        api.call('read', { vault, note, max_lines: TITLE_LINES }, { signal }),
       );
-      if (!isNote(loc) || loc.vault !== vault || !sameVersion(loc)) {
-        return { means: { gap: 'lookup' }, certain: true };
-      }
+      const { loc } = read;
+      if (!isNote(loc) || loc.vault !== vault || !sameVersion(loc)) throw new Stop('changed');
       if (isSource(loc.note)) confirmed.add(noteKey(loc));
-      const heading = /^# (.*)/.exec(text)?.[1]?.trim();
-      const certain = heading === title || barePath(loc.note) === barePath(title);
-      return { means: { note: loc.note }, certain };
+      return { note: loc.note, title: noteTitle(textByLine(read), loc.note) };
+    };
+    try {
+      const { note, title } = await titleOf(name);
+      const byPath = note === name || note === `${name}.md`;
+      return { notes: [note], by: byPath ? 'path' : title === name ? 'title' : 'case' };
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       if (error.code === 'not_found') return undefined;
       if (error.code !== 'ambiguous') throw error;
-      const notes = (error.body?.error.candidates ?? []).filter(isNote);
-      return { means: meant(notes.map((loc) => loc.note)), certain: true };
+      const notes = (error.body?.error.candidates ?? []).filter(isNote).map((loc) => loc.note);
+      const [first] = notes;
+      // Either all of them have the title as written, or none has.
+      const exact = first !== undefined && (await titleOf(first)).title === name;
+      return { notes, by: exact ? 'title' : 'case' };
     }
   }
 
   /** `read` knows no file names. A search grouped by path lists the notes that have one. */
-  async function findFile(vault: string, name: string): Promise<Named> {
+  async function findFile(name: string, via: Naming['via']): Promise<Named> {
+    const { vault } = line.loc;
     const found = await ask(() =>
       api.call(
         'search',
@@ -522,13 +576,13 @@ export async function traceOrigins(
         { signal },
       ),
     );
-    const short = found.more || found.partial || found.unindexed || wasCut(found);
     const notes = (found.groups ?? [])
       .filter(({ key }) => key.startsWith(`${vault}:`))
       .map(({ key }) => key.slice(vault.length + 1))
-      .filter((note) => noteName({ note }) === name);
+      .filter((note) => isFileOf(note, name));
+    const short = found.more || found.partial || found.unindexed || wasCut(found);
     if (short || notes.length === 0) return { gap: notes.length > 1 ? 'ambiguous' : 'lookup' };
-    return meant(notes);
+    return oneOf(notes, via);
   }
 
   async function follow(to: NoteLoc, via: Via, depth: number): Promise<Node> {
@@ -617,18 +671,22 @@ export async function traceOrigins(
   return countOrigins({ root, places });
 }
 
+/** Whether the file of `note` has this name, in any folder. */
+function isFileOf(note: string, name: string): boolean {
+  return `/${note}`.endsWith(`/${name}.md`);
+}
+
 /**
- * What a line cites, by its edges, held against what its own record says it cites: a
- * citation without its edge is a problem, never dropped. Two names for one note leave
- * fewer edges than names, and cannot be told from a missing one.
+ * What a line cites by its edges, and as its own record names it. What is wrong with
+ * either goes to `problems`: a citation that leads nowhere is never dropped.
  */
 function citations(
   line: ObsLine,
   raw: string | undefined,
   edges: readonly Link[],
-  problem: GapReason | undefined,
-): { cites: Cite[]; problems: Set<GapReason> } {
-  const problems = new Set<GapReason>(problem ? [problem] : []);
+  problems: Set<GapReason>,
+): { cites: Cite[]; named: Naming[] } {
+  const short = problems.size > 0;
   const endorsed = line.pointers.filter((p) => p.type === 'endorses');
   if (line.sources.some((s) => !s.resolved) || endorsed.some((p) => !p.resolved)) {
     problems.add('unresolved');
@@ -636,7 +694,6 @@ function citations(
 
   // By where they lead: a line both cited and endorsed is one step on, not two.
   const cites = new Map<string, Cite>();
-  const relations = new Map<string, { via: Via; lineId: string }>();
   const anchors = new Set(line.anchors.map((a) => a.anchor));
   const anchored = new Set<string>();
   for (const { kind, name, to, drift } of edges) {
@@ -645,80 +702,49 @@ function citations(
       // An anchor the line does not have is no citation of it: a mismatch, below.
       if (drift && !anchors.has(drift.anchor)) continue;
       if (!drift || drift.drift === 'unresolved' || !('commit' in to)) problems.add('code');
-      else cites.set(endKey(to), { via: 'anchor', to, drift, at: [] });
+      else cites.set(endKey(to), { via: 'anchor', relations: new Set(), to, drift, at: [] });
     } else if (kind === 'relation' && (name === 'src' || name === 'endorses')) {
       // Relations stay within a vault (contract 7.8 row 39). Name nothing of another.
       if (!isNote(to) || to.vault !== line.loc.vault) problems.add('changed');
       else {
-        relations.set(`${name}\n${endKey(to)}`, { via: name, lineId: to.line_id ?? '' });
-        if (name === 'src' || !cites.has(endKey(to)))
-          cites.set(endKey(to), { via: name, to, at: [] });
+        const relations = cites.get(endKey(to))?.relations ?? new Set();
+        relations.add(name);
+        const via = relations.has('src') ? 'src' : name;
+        cites.set(endKey(to), { via, relations, to, at: [] });
       }
     }
   }
-
-  // The sources that resolve, by name and by the line each names, if any.
-  const resolved = new Set(line.sources.filter((s) => s.resolved).map((s) => s.target));
-  const all = raw === undefined ? [] : citedNames(raw);
-  const written = all.filter((s) => resolved.has(s.title));
-  const sources = written.length > 0 ? written : [...resolved].map((title) => ({ title }));
-  const named = new Map(
-    sources.map(({ title, lineId = '' }: { title: string; lineId?: string }) => [
-      `${title}\n${lineId}`,
-      lineId,
-    ]),
-  );
-  const lineIds = (via: Via) =>
-    [...relations.values()].flatMap((r) => (r.via === via ? [r.lineId] : []));
-  const expected = {
-    src: [...named.values()],
-    endorses: [
-      ...new Map(
-        endorsed.filter((p) => p.resolved).map((p) => [`${p.target}\n${p.line_id}`, p.line_id]),
-      ).values(),
-    ],
-  };
   // An answer known to be short explains what it lacks.
-  if (problem === undefined) {
-    // Compared as JSON: one source without a line id is not the same as none.
-    const same = (a: string[], b: string[]) =>
-      JSON.stringify(a.sort()) === JSON.stringify(b.sort());
-    if (
-      !same([...anchors], [...anchored]) ||
-      !same(expected.src, lineIds('src')) ||
-      !same(expected.endorses, lineIds('endorses'))
-    ) {
-      problems.add('mismatch');
-    }
+  if (!short && (anchors.size !== anchored.size || [...anchors].some((a) => !anchored.has(a)))) {
+    problems.add('mismatch');
   }
 
-  // Where in a source the citation points, when it is certain which source it means, and
-  // which line of it: the record has the citations as they are written, without line ids.
-  const inOrder =
-    all.length === line.sources.length && all.every((s, i) => s.title === line.sources[i]?.target);
-  const notes = new Set(
-    [...cites.values()].flatMap((c) => (c.via === 'src' && isNote(c.to) ? [c.to.note] : [])),
-  );
-  for (const cite of cites.values()) {
-    if (cite.via !== 'src' || !isNote(cite.to)) continue;
-    const { note, line_id: lineId } = cite.to;
-    cite.at = line.sources.flatMap((s, i) =>
-      s.resolved &&
-      s.at !== undefined &&
-      (inOrder ? all[i]?.lineId : undefined) === lineId &&
-      (barePath(s.target) === barePath(note) || (resolved.size === 1 && notes.size === 1))
-        ? [s.at]
+  // The record has the citations in the order they are written, without line ids.
+  const written = raw === undefined ? [] : citedNames(raw);
+  const idsKnown =
+    written.length === line.sources.length &&
+    written.every((s, i) => s.title === line.sources[i]?.target);
+  const named: Naming[] = [
+    ...line.sources.flatMap((s, i): Naming[] =>
+      s.resolved
+        ? [
+            {
+              via: 'src',
+              name: s.target,
+              lineId: idsKnown ? written[i]?.lineId : null,
+              at: s.at,
+            },
+          ]
         : [],
-    );
-  }
-
-  if (cites.size === 0 && problems.size === 0) {
-    problems.add(line.unsourced === undefined ? 'bare' : 'own');
-  }
+    ),
+    ...endorsed.flatMap((p): Naming[] =>
+      p.resolved ? [{ via: 'endorses', name: p.target, lineId: p.line_id }] : [],
+    ),
+  ];
   const order = (cite: Cite) => `${cite.via}\n${endKey(cite.to)}`;
   return {
     cites: [...cites.values()].sort((a, b) => (order(a) < order(b) ? -1 : 1)),
-    problems,
+    named,
   };
 }
 

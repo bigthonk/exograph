@@ -119,9 +119,7 @@ test.describe('the origins behind a line', () => {
     if (root) removeRoot(root);
   });
 
-  test('five citations are two origins, asked for once and in twelve requests', async ({
-    page,
-  }) => {
+  test('five citations are two origins, asked for only when a person does', async ({ page }) => {
     const asked: Array<{ path: string; body: string }> = [];
     page.on('request', (request) => {
       const { pathname } = new URL(request.url());
@@ -146,7 +144,7 @@ test.describe('the origins behind a line', () => {
       /visit\s*org\/sources\/visit\.md\s*· 1 path$/,
     ]);
     const calls = asked.filter(({ path }) => path === '/api/read' || path === '/api/links');
-    expect(calls).toHaveLength(12);
+    expect(calls).toHaveLength(13);
     expect(walk()).toHaveLength(4);
 
     // A path leads to the line it goes through, and to the source it ends at.

@@ -19,7 +19,7 @@ import type {
 } from '../api/generated';
 import { SessionContext } from '../app/session-context';
 import { SESSION } from '../test/fixtures';
-import { rawLine } from './note';
+import { noteTitle, rawLine, textByLine } from './note';
 
 export const VAULT = 'team/platform';
 export const NOTE = 'decisions/refund-window.md';
@@ -246,7 +246,7 @@ export function citedClient(
 /** The note a title means, else `ambiguous`, as `read` says it: it knows no file names. */
 function named(vault: CitedVault, name: string): ReadResult | undefined {
   const all = [...vault.reads.values()];
-  const titled = (r: ReadResult) => /^# (.*)\n/.exec(r.text)?.[1] ?? '';
+  const titled = (r: ReadResult) => noteTitle(textByLine(r), 'note' in r.loc ? r.loc.note : '');
   const exact = all.filter((r) => titled(r) === name);
   const found =
     exact.length > 0 ? exact : all.filter((r) => titled(r).toLowerCase() === name.toLowerCase());

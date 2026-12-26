@@ -62,7 +62,7 @@ describe('the origins behind a line', () => {
     expect(client.asked.some(({ tool }) => tool === 'read')).toBe(false);
     await user.click(screen.getByRole('button', { name: TRACE }));
     await origins();
-    expect(client.asked.length - before).toBe(13);
+    expect(client.asked.length - before).toBe(14);
   });
 
   it('shows five paths as two origins, and each path with a link for every step', async () => {
