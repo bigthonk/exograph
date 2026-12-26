@@ -16,7 +16,6 @@ from score import FULL, NO_SOUTH, score
 
 
 HERE = Path(__file__).resolve().parent
-BINARY = Path(shutil.which(os.environ.get("EXOGRAPH", "exograph")) or "exograph").resolve()
 
 
 class Scoring(unittest.TestCase):
@@ -50,6 +49,20 @@ class Scoring(unittest.TestCase):
 
 
 class ReleasedSearch(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        binary = os.environ.get("EXOGRAPH", "exograph")
+        path = shutil.which(binary)
+        if not path:
+            raise FileNotFoundError(f"cannot find Exograph executable: {binary}")
+        cls.binary = Path(path).resolve()
+
+    def run_gate(self, *args):
+        return subprocess.run(
+            [sys.executable, HERE / "run.py", "--binary", self.binary, *args],
+            text=True, capture_output=True, timeout=30,
+        )
+
     def test_controls(self):
         for args, status, totals in [
             ([], 1, [1, 4, 0, 4]),
@@ -57,29 +70,34 @@ class ReleasedSearch(unittest.TestCase):
             (["--candidate", sys.executable, HERE / "control.py", "wrong"], 1, [1, 7, 3, 7]),
         ]:
             with self.subTest(args=args):
-                result = subprocess.run(
-                    [sys.executable, HERE / "run.py", "--binary", BINARY, *args],
-                    text=True, capture_output=True, timeout=30,
-                )
+                result = self.run_gate(*args)
                 self.assertEqual(result.returncode, status, result.stderr + result.stdout)
                 self.assertEqual(result.stdout.splitlines()[-4:], [
                     f"answer {totals[0]}/4", f"evidence {totals[1]}/7",
                     f"abstention {totals[2]}/3", f"missing_authority {totals[3]}/7",
                 ])
 
+    def test_invalid_reply_and_command_error_exit_two(self):
+        invalid = self.run_gate("--candidate", sys.executable, "-c", 'print("{}")')
+        self.assertEqual(invalid.returncode, 2)
+        failed = self.run_gate("--candidate", sys.executable, "-c",
+                               'import sys; sys.exit("candidate diagnostic")')
+        self.assertEqual(failed.returncode, 2)
+        self.assertIn("candidate diagnostic", failed.stderr.splitlines())
+
     def test_restricted_record_is_real_but_invisible(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             public = seed(root, **SNAPSHOTS["restricted"])
-            reader = search(BINARY, root, public)
-            pilot = invoke([BINARY, "call", "--root", root, "--as", "person:pilot",
+            reader = search(self.binary, root, public)
+            pilot = invoke([self.binary, "call", "--root", root, "--as", "person:pilot",
                             "search", json.dumps(dict(scope=["notes"], query="otter"))], root)
             self.assertEqual(pilot["hits"][0]["loc"]["vault"], "team/pilots")
-        self.assertEqual(json.dumps(reader), json.dumps(retrieve(BINARY, "absent")))
+        self.assertEqual(json.dumps(reader), json.dumps(retrieve(self.binary, "absent")))
         self.assertNotIn("otter", json.dumps(reader))
 
     def test_only_question_and_visible_hits_reach_command(self):
-        request = retrieve(BINARY, "first")
+        request = retrieve(self.binary, "first")
         self.assertEqual(set(request), {"question", "hits"})
         self.assertEqual(set(request["hits"]), FULL)
         probe = """import json, os, sys
@@ -99,7 +117,7 @@ json.dump(json.load(sys.stdin), sys.stdout)
             sync = dict(ok=True, vault=dict(defects=0))
             with patch("run.invoke", side_effect=[sync, {**page, **change}]):
                 with self.assertRaises(RuntimeError):
-                    search(BINARY, HERE, {"org/one.md:7": "one"})
+                    search(self.binary, HERE, {"org/one.md:7": "one"})
 
 
 if __name__ == "__main__":

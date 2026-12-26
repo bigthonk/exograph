@@ -21,10 +21,11 @@ def unique_fields(pairs):
 
 
 def invoke(argv, home, payload=None):
+    home = home.resolve()
     result = subprocess.run(
         argv, cwd=home, env={"HOME": str(home), "PATH": os.environ["PATH"]},
         input=json.dumps(payload) if payload is not None else "",
-        capture_output=True, check=True, timeout=30, encoding="utf-8",
+        stdout=subprocess.PIPE, check=True, timeout=30, encoding="utf-8",
     )
     return json.loads(result.stdout, object_pairs_hook=unique_fields)
 
@@ -56,7 +57,7 @@ def search(binary, root, public):
 
 def retrieve(binary, name):
     with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
+        root = Path(directory).resolve()
         public = seed(root, **SNAPSHOTS[name])
         request = search(binary, root, public)
         shutil.rmtree(root / "index")
