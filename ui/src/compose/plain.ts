@@ -3,7 +3,7 @@
 // and a mistake said plainly. Pure, no React. The rules a draft must meet stay in
 // draft.ts; this only words them.
 
-import { parseLine, pointerText } from '../provenance';
+import { parseLine, pointerText, withReplacement } from '../provenance';
 import type { Draft, DraftProblem, Target } from './draft';
 
 /** The kinds quick capture offers, as categories; the composer takes any. */
@@ -44,8 +44,7 @@ export function plainText(raw: string): string {
 export function draftText(words: string, target: Target | undefined): string {
   const line = oneLine(words);
   if (!target || line === '') return line;
-  const pointer = pointerText(target.title, target.lineId);
-  return /[.!?…]$/.test(line) ? `${line} Replaces ${pointer}` : `${line}, replacing ${pointer}`;
+  return withReplacement(line, pointerText(target.title, target.lineId));
 }
 
 /** Who can read a vault, from its id (contract 7.3): what "where" means to a person. */

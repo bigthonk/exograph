@@ -5,7 +5,7 @@
 // inspector can show the provisional row and wait for the index, or `onCancel`.
 
 import type { AppendResult, ObsLine } from '../api/generated';
-import { lineBody, pointerText, replacementAction } from './model';
+import { linkTarget, parseLine, pointerText, replacementAction, textParts } from './model';
 
 /** What the person asked to write. `replace` is Correct or Supersede (one write, two labels). */
 export type ComposeKind = 'replace' | 'endorse' | 'new';
@@ -47,19 +47,40 @@ export function composeTitle(request: ComposeRequest): string {
   return `${replacementAction(request.line?.provenance)} line ${id ?? ''}`.trim();
 }
 
-/**
- * The draft text a composer starts from (spec 8.4). Replace: the original line's words
- * (category, `@effective`, tag, stamp, citations, unsourced marker and date removed;
- * anchors and wiki links kept), then the pointer at it. Endorse: the pointer alone, for
- * the person to write around. New: empty.
- */
+/** Both composers put the replacement pointer after the person's words. */
+export function withReplacement(words: string, pointer: string): string {
+  return /[.!?…]$/.test(words) ? `${words} Replaces ${pointer}` : `${words}, replacing ${pointer}`;
+}
+
+/** Every line pointer in a correction is a replacement (contract 4.4), even when
+ * several accumulated on an older line. Keep ordinary note links and anchors. */
+function replacementWords(raw: string): string {
+  const { body, category } = parseLine(raw);
+  if (category !== 'supersedes' && category !== 'superseded') return body;
+  const parts = textParts(body);
+  let words = '';
+  for (const [i, part] of parts.entries()) {
+    const target = part.kind === 'link' ? linkTarget(part.target) : undefined;
+    if (!target?.title || !target.lineId) {
+      words += part.text;
+      continue;
+    }
+    words = words.replace(/[,;]?\s*\b(?:replacing|replaces)\s+$/i, '').trimEnd();
+    // A final stop on “Replaces [[…]].” belongs to the pointer too.
+    if (parts[i + 1]?.text === '.' && i + 2 === parts.length) break;
+  }
+  return words.trim();
+}
+
+/** Replace starts with the original words and a pointer to just the selected line.
+ * Endorse starts with the pointer alone. New starts empty (spec 8.4). */
 export function composeDraft(request: ComposeRequest): string {
   const id = request.line?.loc.line_id;
   if (request.kind === 'new' || !id) return '';
   const pointer = pointerText(request.title, id);
   if (request.kind === 'endorse') return pointer;
-  const body = request.raw === undefined ? '' : lineBody(request.raw);
-  return body ? `${body}, replacing ${pointer}` : pointer;
+  const words = request.raw === undefined ? '' : replacementWords(request.raw);
+  return words ? withReplacement(words, pointer) : pointer;
 }
 
 /** The fixed category of each kind; undefined when the person picks it. */
