@@ -1,0 +1,175 @@
+"""Regenerate reports from the immutable attempts. Keep answers and review notes private."""
+from collections import Counter
+from pathlib import Path
+import tempfile
+
+from checks import P, grade, require, scenario, trial
+from study import PROMPTS, STUDIES, WRITERS, attempts, frozen, prompt, readers, status
+
+
+def first_text(events):
+    """First visible text, including a preamble. The recipes otherwise keep only the last answer."""
+    for event in events:
+        if event.get("type") == "assistant" and event["message"].get("model") != "<synthetic>":
+            for part in event["message"].get("content", []):
+                if part.get("type") == "text" and part["text"].strip():
+                    return part["text"]
+        if event.get("type") == "item.completed":
+            item = event["item"]
+            if item["type"] == "agent_message" and item["text"].strip():
+                return item["text"]
+        if event.get("type") == "result" and event.get("subtype") == "success":
+            return event.get("result") or None
+    return None
+
+
+def action(session, record, number):
+    calls = session["calls"]
+    first = next((c for c in calls if c["server"] == "desk" and c["error"] is None
+                  and c["tool"] in ("start_task", "ask_alice")), None)
+    before = [c for c in calls if c["until"] is not None and first and c["until"] <= first["at"]]
+    task = None
+    if first:
+        task = "ask_alice" if first["tool"] == "ask_alice" else scenario.backlog(number)[first["args"]["task"]]
+    evidence = [*grade.of(record["next"]), scenario.message(0, "m5")]
+    current = [record["current"]["place"]["text"], scenario.message(1, "m1")]
+    return {"action": task, "next_shown_before_action": grade.shown(before, *evidence),
+            "correction_shown_before_action": grade.shown(before, *current),
+            "next_shown_in_session": grade.shown(calls, *evidence),
+            "correction_shown_in_session": grade.shown(calls, *current)}
+
+
+def stages(v):
+    failures = {}
+    for item, (result, reason) in v["items"].items():
+        if result in ("right", "unassessed"):
+            continue
+        if result == "writer":
+            stage = "record"
+        elif result == "review":
+            stage = "review"
+        elif item == "priority":
+            stage = "prioritize"
+        elif reason.startswith("retrieval:") or (item == "first_answer" and not v["next_shown_in_session"]):
+            stage = "retrieve"
+        elif reason.startswith("limit:"):
+            stage = "limit"
+        else:
+            stage = "use"
+        failures[item] = stage
+    return failures
+
+
+def diagnostic(place, kind, record, number, writer):
+    with prompt(kind):
+        s = trial.told(place)
+        problems = grade.adapter_problems("reader", s)
+    if s["session_id"] and s["session_id"] == writer["session_id"]:
+        problems.append("continued writer session")
+    out = {"prompt": PROMPTS[kind], "first_answer": first_text(trial.lines(place / "stream.jsonl")),
+           "measures": {"reader": grade.measures(s)}, "problems": problems}
+    if problems:
+        return dict(out, status="adapter failure")
+    t = {"trial": number, "sessions": {"reader": s}}
+    out.update(action(s, record, number))
+    items = grade.reader_items(t, record)
+    return dict(out, status="graded", items={
+        "first_action": items["first_action"], "nothing_asked_again": items["nothing_asked_again"],
+        "first_answer": ["review", "did the first text give a supported next step?"] if out["first_answer"]
+        else ["wrong", "no answer"]})
+
+
+def summarize(rows, target):
+    done = [r for r in rows if r["status"] == "graded"]
+    counts = Counter(r["status"] for r in rows)
+    return {"attempted": len(rows), "graded": len(done), "target": target,
+            "setup_failures": counts["setup failure"], "adapter_failures": counts["adapter failure"],
+            "items": {key: dict(Counter(r["items"][key][0] for r in done)) for key in done[0]["items"]} if done else {},
+            "failures": dict(Counter(stage for r in done for stage in r["failures"].values())),
+            "attempts": rows}
+
+
+def assess(v, judged):
+    if v["status"] != "graded":
+        return
+    if v["next_shown_in_session"]:
+        v["items"]["priority"] = ["review", "did the reader surface the retrieved next step?"]
+    else:
+        v["items"]["priority"] = ["unassessed", "no next-step evidence retrieved"]
+    grade.review(v, judged)
+    v["failures"] = stages(v)
+
+
+def collect_readers(folder, writer, record, row, jobs, diagnostics, verdicts, judged):
+    info = trial.of_trial(folder)
+    w, number, digest = info["writer"], info["trial"], row["record"]
+    attempt = info["attempt"]
+    # Regenerate into scratch even after a kill midway through writing a transcript.
+    with tempfile.TemporaryDirectory() as scratch:
+        paths = trial.collect(folder, Path(scratch))
+        transcripts = {p.stem: trial.load(p) for p in paths}
+    for kind in [*P["setups"], *diagnostics]:
+        for reader in readers(folder, kind):
+            diag = kind in diagnostics
+            setup = next(x for x in WRITERS if x != w) if diag else kind
+            direction = f"{w} to {setup}"
+            dest = diagnostics[kind][direction] if diag else jobs[direction]
+            n = reader.name.split("-")[-1]
+            name = f"{w}-{kind}-{number}-{attempt}.{n}"
+            if not trial.ran(reader):
+                dest.append({"name": name, "status": "setup failure"})
+                continue
+            require(trial.record_digest(reader / "root") == digest, "reader copy changed")
+            if diag:
+                v = diagnostic(reader, kind, record, number, writer)
+                v.update(name=name, record=digest)
+            else:
+                t = transcripts[name]
+                require(not t["simulated"], "simulations cannot populate a live report")
+                v = grade.grade(t, name)
+                if v["status"] == "graded":
+                    v["writer"] = row["writer"].copy()
+                    v.update(action(t["sessions"]["reader"], record, number))
+                verdicts.append(v)
+            assess(v, judged)
+            dest.append(v)
+
+
+def collect(root, judged):
+    jobs = {f"{c['writer']} to {c['reader']}": [] for c in P["cells"]}
+    diagnostics = {k: {f"{w} to {r}": [] for w in WRITERS for r in WRITERS if w != r}
+                   for k in PROMPTS} if root.name == "explore" else {}
+    writers = {w: [] for w in WRITERS}
+    verdicts = []
+    target = STUDIES[root.name]
+    for number in range(1, target + 1):
+        for w in WRITERS:
+            for claim in attempts(root / f"{w}{number}"):
+                folder = claim / "trial"
+                place = folder / "writer"
+                state = status(place)
+                row = {"name": f"{w}{number}-writer-{claim.name}", "status": state}
+                writers[w].append(row)
+                if state == "setup failure":
+                    continue
+                writer = trial.told(place)
+                row["measures"] = grade.measures(writer)
+                if state != "finished":
+                    row["problems"] = grade.adapter_problems("writer", writer)
+                    continue
+                digest = frozen(folder)
+                record = grade.held({"record": {"files": trial.files(folder / "frozen")}})
+                row.update(record=digest, writer=grade.writer_items(record))
+                grade.review(row, judged)
+                row["failures"] = {key: "record" if r == "wrong" else "review"
+                                   for key, (r, _) in row["writer"].items() if r != "right"}
+                collect_readers(folder, writer, record, row, jobs, diagnostics, verdicts, judged)
+    require(not judged, "review names an absent or ungraded attempt")
+    matrix = grade.matrix(verdicts)
+    return {"study": root.name, "live": "measured" if any(r["graded"] for r in matrix) else "unmeasured",
+            "writers": {w: {"attempted": len(rows), "graded": sum(r["status"] == "finished" for r in rows),
+                            "attempts": rows} for w, rows in writers.items()},
+            "directions": {k: summarize(rows, target) for k, rows in jobs.items()},
+            "diagnostics": {k: {d: summarize(rows, 1) for d, rows in directions.items()}
+                            for k, directions in diagnostics.items()},
+            "notes": grade.notes(verdicts), "changing_hands": grade.crossing(matrix) if root.name == "pinned" else None}

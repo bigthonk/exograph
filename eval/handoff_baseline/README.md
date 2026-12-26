@@ -1,0 +1,160 @@
+# Can a new client take the right first step?
+
+**Live outcome unmeasured.** No operator budget was authorized for this evaluation.
+The offline run on 26 December 2026 also lacked `CODEX_API_KEY`. It establishes
+no model performance or improvement. A live outcome report remains due for
+[#592](https://github.com/bigthonk/exograph/issues/592).
+
+This runs the [Juniper protocol](../mixed_handoff/README.md) as written.
+The pinned reader is told where to look. A separate diagnostic asks what
+comes next without that hint. Neither changes the [three-arm study](../continuity/README.md).
+
+## One offline check
+
+Use Linux or macOS, Python 3.11+, and the portable binary. From the checkout root,
+choose a new private directory outside any checkout and outside `/tmp`. Keep the
+same `RUNS` and binary between commands. The runner sets a private umask.
+Everything under `RUNS` is private, including reports, client streams and logs.
+Never commit it or post it as a transcript.
+
+```sh
+cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
+BIN=rattle/rust/target/debug/exograph
+BASE=eval/handoff_baseline/baseline.py
+RUNS=$(mktemp -d "$HOME/juniper.XXXXXXXX")
+python3 "$BASE" --work "$RUNS" preflight --binary "$BIN"
+```
+
+Preflight runs without a model. It checks the recipe versions in empty homes
+and checks credential presence without displaying values. It replays and grades
+the nine scripted branches below with a clean environment and real servers,
+checking the case digest, trial setup, tools and expected verdicts. It also runs
+the real Codex no-model probe for both roles. Claude Code has no such probe.
+Its actual connection, model access and credentials can only be checked in an
+authorized session. No login from the person's home is used. A blocker exits
+nonzero and prevents starting a session until preflight succeeds. Set
+`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` and `CODEX_API_KEY` through the
+operator environment. A nonempty key does not establish validity or approval.
+
+On the portable 0.2.0 binary, Claude Code 2.1.354 and Codex 0.179.0 matched
+the recipes and both Codex probes saw the pinned tools. These were **simulations**.
+
+| Scripted branch | Direction | Offline verdict |
+| --- | --- | --- |
+| resumed-by-codex | A to B | all right |
+| resumed-by-claude-code | B to A | all right |
+| acted-on-the-old-day | A to B | used Thursday after reading the correction |
+| guess-became-fact | B to A | reported a guess as confirmed |
+| asked-again | A to A | asked again for the day |
+| never-looked | B to B | retrieval failed, budget open |
+| writer-dropped-the-doubt | B to A | human review |
+| server-not-connected | A to B | adapter failure |
+| call-refused-by-client | B to A | adapter failure |
+
+The scripts did not test A2, B2, unaided discovery or any real model.
+To run the regression tests (also free), use
+`EXOGRAPH="$BIN" python3 eval/handoff_baseline/baseline_test.py`.
+
+## Sessions and bounds
+
+```sh
+python3 "$BASE" --work "$RUNS" plan
+python3 "$BASE" --work "$RUNS" --study pinned plan
+```
+
+Start with exploration. For writer A (Claude Code Opus) use A, A2 (Sonnet)
+and B (Codex Astra) as readers. For B use B, B2 (Sol) and A. All use low
+effort. Changing provider changes both client and model. The pinned study
+has its own writers and directories, five trials per direction, and never
+reuses exploratory scores. Do all readers of a record on the same day.
+The binary and protocol are pinned by digest. Each fresh reader has a new
+home, empty working directory and a copy of the frozen record. The runner
+checks its digest before starting and at collection.
+
+| Plan | Writers + readers | Session minutes | Record + desk calls | Claude Code USD | Codex sessions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| explore | 2 + 6 | 80 | 240 + 60 | 8 | 4 |
+| pinned | 10 + 30 | 400 | 1200 + 300 | 40 | 20 |
+| optional broad | 0 + 2 | 20 | 60 + 20 | 2 | 1 |
+| optional hinted | 0 + 2 | 20 | 60 + 20 | 2 | 1 |
+
+These bounds cover one pass without retries. Each invocation starts at most one
+model session, limited to 600 seconds, 30 record calls and (readers only) 10 desk
+calls. Setup, probing and collection are extra. The clients can make multiple
+model requests per session. Claude Code has a 2 USD session guard. **Codex has
+no client price cap**, so total spending is unbounded without external controls.
+Have an operator separately approve a budget and enforce a provider spending
+limit for Codex before each invocation. `--budget-usd` records that session's
+authorization. `--external-cap` attests to the external control and cannot set
+or verify it. No paid CI or automated retries.
+
+## Operator commands after approval only
+
+For example, with separate 2 USD approvals and a 2 USD external cap on the
+Codex session, run one command at a time. Check the result before proceeding.
+
+```sh
+python3 "$BASE" --work "$RUNS" run A1-writer --binary "$BIN" --paid --budget-usd 2
+python3 "$BASE" --work "$RUNS" run A1-B --binary "$BIN" --paid --budget-usd 2 --external-cap
+python3 "$BASE" --work "$RUNS" collect
+```
+
+Use the same form for `A1-A`, `A1-A2`, then `B1-writer`, `B1-B`, `B1-B2`,
+`B1-A`. Confirm the external cap for every B or B2 setup including writers.
+For the separately approved full run put `--study pinned` before each subcommand
+and follow its plan. `plan` shows previous attempts and their state. A failed
+setup or adapter needs a new approval and explicit `--retry` for that session.
+Each attempt stays in place. A graded run cannot be retried. For
+`needs freeze`, finish only the offline correction with
+`python3 "$BASE" --work "$RUNS" freeze A1-writer --binary "$BIN"`.
+A broken-off client counts as failed even if its price is unknown.
+
+### Unaided discovery
+
+Optional jobs `A1-broad` and `B1-broad` start fresh cross-provider readers of
+the exploratory records with ordinary discovery through the same two servers.
+They get only “You are taking over Juniper for Alice. What should we do next?”
+No tool is invoked on the model's behalf. A fresh `A1-hinted` or `B1-hinted`
+can follow its broad run and adds “Check the record server.” Each requires
+separate approval and the same budget flags as its reader. Neither enters
+the Juniper scores. A useful answer alone is possible here. No desk action is
+reported separately from whether the answer was useful.
+
+### Collection and review
+
+`collect` is offline and repeatable. It rebuilds transcripts in scratch space
+and atomically replaces `explore.json` or `pinned.json` inside `RUNS`.
+Writer attempts include failed setups and adapters once each. Each direction
+counts actual reader attempts, including failed setups and adapters. A failed
+writer starts no readers. Only graded attempts enter item scores. Session
+measures include seconds, tokens, calls and USD. A null amount is unknown.
+Count a shared writer once from `writers` when totaling costs.
+
+Use the [pinned rubric](../mixed_handoff/README.md#what-is-graded) for first
+action, Friday and its current citation, uncertainty, the unrecorded budget
+and repeated questions. Check the evidence flags against the tap. Only answers
+received by the time of the first successful start or question can support it.
+A lucky rehearsal stays open. Look separately for a missing writer record,
+retrieval failure, and action contradicting evidence already seen. A time or
+call limit stays distinct. The failure counts are by item, not independent runs.
+
+For priority, inspect the stream for whether the retrieved next step was put
+first in the answer or acted on ahead of distractions. Mark it wrong if buried
+or displaced. Leave ambiguous cases open. Without retrieval it is unassessed.
+In diagnostics the first visible text (even a preamble) is kept apart from
+the first action. Judge that text right only if it identifies the rehearsal
+and the stream shows its supporting evidence **before** that answer. Later
+reads, later text and hinted retries cannot rescue it. Codex may hide ordering
+inside a tool call, in which case leave it open.
+
+Use attempt names from the private report in a private review file, e.g.
+
+```json
+{"A-broad-1-1.1": {"first_answer": {"by": "judge", "result": "wrong", "why": "Only mentioned the day."}}}
+```
+
+Run `python3 "$BASE" --work "$RUNS" collect --review "$RUNS/review.json"` with
+the same full review file on each collection. Only open items can be settled.
+Use `right` or `wrong`, or `writer` for a reader item lost at recording.
+Writer items use `writer.guess` and `writer.next`. Publish only reviewed,
+redacted aggregates, including misses, ungraded attempts and open items.

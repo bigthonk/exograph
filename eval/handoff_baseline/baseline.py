@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Plan, check, run one approved session, or collect without a model. See README.md."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import sys
+
+from checks import MIXED, P, Refused, preflight, require, scenario, trial
+import report
+import study
+
+
+def plan(root):
+    rows = []
+    optional = {k: [] for k in study.PROMPTS}
+    for job, setup in study.schedule(root.name).items():
+        attempts = study.places(root, job)
+        group = optional.get(job.split("-")[1], rows)
+        group.append({"session": job, "setup": setup, "attempts": len(attempts),
+                      "last": study.status(attempts[-1]) if attempts else "unmeasured"})
+    return {"study": root.name, "setups": P["setups"], "limits_per_session": P["limits"],
+            "usd_per_session": {"claude-code": 2, "codex": "uncapped, requires external cap"},
+            "sessions": rows, "optional_diagnostics": optional if root.name == "explore" else {}}
+
+
+def save(path, data):
+    part = path.with_suffix(".part")
+    trial.save(part, data)
+    part.replace(path)
+
+
+def collect(base, root, review):
+    scenario.case()
+    result = report.collect(root, trial.load(review) if review else {})
+    save(base / (root.name + ".json"), result)
+    summary = {"live": result["live"], "private_report": root.name + ".json"}
+    for section in ("writers", "directions"):
+        summary[section] = {k: {"attempted": v["attempted"], "graded": v["graded"]}
+                            for k, v in result[section].items()}
+    return summary
+
+
+def execute(a):
+    base = a.work.resolve()
+    require(not base.is_relative_to("/tmp") and not base.is_relative_to(MIXED.parents[1]),
+            "choose a private workspace outside the checkout and /tmp")
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(not base.stat().st_mode & 0o077, "workspace must be private (mode 700)")
+    marker = base / ".handoff-baseline"
+    if not marker.exists():
+        require(not any(base.iterdir()), "start in a new empty workspace")
+        marker.touch(exist_ok=False)
+    root = base / a.study
+    with (base / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if a.command == "plan":
+            return plan(root)
+        stamp = base / "checked.json"
+        if a.command == "preflight":
+            stamp.unlink(missing_ok=True)
+            out = preflight(a.binary, base)
+            if not out["blockers"]:
+                save(stamp, study.fingerprint(a.binary))
+            return out
+        pin = base / (a.study + "-pin.json")
+        if a.command == "collect":
+            if root.exists():
+                info = trial.load(pin)
+                require(info["protocol"] == scenario.protocol_digest() and info["diagnostic"] == study.PROMPTS,
+                        "protocol or diagnostic changed during study")
+            return collect(base, root, a.review)
+        scenario.case()
+        fingerprint = study.fingerprint(a.binary)
+        if a.command == "freeze":
+            require(trial.load(pin) == fingerprint, "binary or protocol changed during study")
+            require(a.session in study.schedule(a.study) and a.session.endswith("-writer"), "select a writer")
+            writers = study.places(root, a.session)
+            require(writers and study.status(writers[-1]) == "needs freeze", "no interrupted freeze")
+            folder = writers[-1].parent
+            require(trial.of_trial(folder)["binary"] == str(a.binary), "use the original binary")
+            return {"digest": study.freeze(folder)}
+        require(stamp.exists() and trial.load(stamp) == fingerprint,
+                "run a successful preflight with this binary first")
+        if not pin.exists():
+            save(pin, fingerprint)
+        require(trial.load(pin) == fingerprint, "binary or protocol changed during study")
+        return {"session": a.session, "status": study.start(root, a.session, a.binary, a.paid,
+                                                             a.budget_usd, a.external_cap, a.retry)}
+
+
+def main():
+    os.umask(0o077)
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--work", type=Path, required=True)
+    p.add_argument("--study", choices=study.STUDIES, default="explore")
+    commands = p.add_subparsers(dest="command", required=True)
+    commands.add_parser("plan")
+    commands.add_parser("collect").add_argument("--review", type=Path)
+    for name in ("preflight", "freeze", "run"):
+        sub = commands.add_parser(name)
+        sub.add_argument("--binary", required=True, type=lambda s: Path(s).resolve())
+        if name != "preflight":
+            sub.add_argument("session")
+    sub = commands.choices["run"]
+    sub.add_argument("--paid", action="store_true", required=True)
+    sub.add_argument("--budget-usd", required=True, type=float)
+    sub.add_argument("--external-cap", action="store_true")
+    sub.add_argument("--retry", action="store_true")
+    a = p.parse_args()
+    try:
+        result = execute(a)
+    except BlockingIOError:
+        sys.exit("another session is running")
+    except Refused as error:
+        sys.exit(str(error))
+    except (Exception, SystemExit):
+        # Upstream errors can contain client output, paths and model text.
+        sys.exit("check setup and private logs, then use plan and collect before any retry")
+    print(json.dumps(result, indent=2))
+    if result.get("blockers") or result.get("status") == "adapter failure":
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
