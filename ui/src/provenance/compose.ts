@@ -5,7 +5,14 @@
 // inspector can show the provisional row and wait for the index, or `onCancel`.
 
 import type { AppendResult, ObsLine } from '../api/generated';
-import { linkTarget, parseLine, pointerText, replacementAction, textParts } from './model';
+import {
+  linkTarget,
+  parseLine,
+  pointerText,
+  replacementAction,
+  textParts,
+  type ParsedLine,
+} from './model';
 
 /** What the person asked to write. `replace` is Correct or Supersede (one write, two labels). */
 export type ComposeKind = 'replace' | 'endorse' | 'new';
@@ -52,34 +59,48 @@ export function withReplacement(words: string, pointer: string): string {
   return /[.!?…]$/.test(words) ? `${words} Replaces ${pointer}` : `${words}, replacing ${pointer}`;
 }
 
+/** Join the words on either side of a pointer, dropping its label and punctuation. */
+function joinAroundPointer(before: string, after: string): string {
+  let left = before.replace(/\b(?:replacing|replaces) $/i, '').trimEnd();
+  let right = after;
+  if (left.endsWith('(') && right.startsWith(')')) {
+    left = left.slice(0, -1).trimEnd();
+    right = right.slice(1);
+  }
+  left = left.replace(/[,;]$/, '').trimEnd();
+  if (!left || /[.!?…]$/.test(left)) right = right.replace(/^[.,;]/, '');
+  return (left + right).trimStart();
+}
+
 /** Every line pointer in a correction is a replacement (contract 4.4), even when
  * several accumulated on an older line. Keep ordinary note links and anchors. */
-function replacementWords(raw: string): string {
-  const { body, category } = parseLine(raw);
+export function replacementWords({ body, category }: ParsedLine): string {
   if (category !== 'supersedes' && category !== 'superseded') return body;
-  const parts = textParts(body);
+  const fragments: string[] = [];
   let words = '';
-  for (const [i, part] of parts.entries()) {
+  for (const part of textParts(body)) {
     const target = part.kind === 'link' ? linkTarget(part.target) : undefined;
     if (!target?.title || !target.lineId) {
       words += part.text;
       continue;
     }
-    words = words.replace(/[,;]?\s*\b(?:replacing|replaces)\s+$/i, '').trimEnd();
-    // A final stop on “Replaces [[…]].” belongs to the pointer too.
-    if (parts[i + 1]?.text === '.' && i + 2 === parts.length) break;
+    // A list such as “Replaces [[…]], [[…]] and [[…]]” is one clause.
+    if (!fragments.length || !/^[,;]?\s*(?:and\s+)?$/i.test(words)) fragments.push(words);
+    words = '';
   }
-  return words.trim();
+  fragments.push(words);
+  return fragments.reduce(joinAroundPointer).trim();
 }
 
-/** Replace starts with the original words and a pointer to just the selected line.
+/** Replace starts with the original words (minus earlier replacement pointers
+ * when correcting a correction) and a pointer to the selected line.
  * Endorse starts with the pointer alone. New starts empty (spec 8.4). */
 export function composeDraft(request: ComposeRequest): string {
   const id = request.line?.loc.line_id;
   if (request.kind === 'new' || !id) return '';
   const pointer = pointerText(request.title, id);
   if (request.kind === 'endorse') return pointer;
-  const words = request.raw === undefined ? '' : replacementWords(request.raw);
+  const words = request.raw === undefined ? '' : replacementWords(parseLine(request.raw));
   return words ? withReplacement(words, pointer) : pointer;
 }
 

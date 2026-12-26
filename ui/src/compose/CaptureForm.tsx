@@ -26,6 +26,7 @@ import {
   ProvenanceChip,
   identityName,
   parseLine,
+  replacementWords,
   type ComposeRequest,
 } from '../provenance';
 import { Choice } from './Choice';
@@ -147,8 +148,12 @@ export function CaptureForm({
   const [noteName, setNoteName] = useState(request.title);
   const target = useMemo(() => targetOf({ ...request, title: noteName }), [request, noteName]);
   const original = request.raw === undefined ? '' : plainText(request.raw);
-  const effective = request.raw === undefined ? undefined : parseLine(request.raw).effective;
-  const [words, setWords] = useState(() => (carried.trim() === '' ? original : carried));
+  const parsed = request.raw === undefined ? undefined : parseLine(request.raw);
+  const effective = parsed?.effective;
+  const [words, setWords] = useState(() => {
+    if (carried.trim() !== '') return carried;
+    return parsed ? replacementWords(parsed) : '';
+  });
   const composer = useComposer(request, startWith(request, words));
   const { draft, setDraft, phase, note, openProblem, writeProblem, change, sent, checkNote } =
     composer;

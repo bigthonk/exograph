@@ -381,8 +381,8 @@ function blankSpans(text: string, spans: ReadonlyArray<readonly [number, number]
  * read as a token (contract 4.2). `body` is what the line says: the text with the
  * category, every `@effective`, provenance tag, stamp, `src:` citation with its
  * locator, unsourced marker and the trailing observation date removed, and `code://`
- * anchors and wiki links kept. That is also the draft a Correct or Supersede starts
- * from (spec 8.4).
+ * anchors and wiki links kept. A correction draft also drops earlier replacement
+ * pointers (spec 8.4).
  */
 export function parseLine(raw: string): ParsedLine {
   const head = observationHead(raw);
