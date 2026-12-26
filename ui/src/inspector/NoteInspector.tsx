@@ -1,7 +1,7 @@
 // One note in the inspector (design spec 8.3, 8.4, wireframe 13.4): the note on the
 // left, the lineage of the selected line on the right, the time-travel bar under both.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router';
 
 import { MAX_RETRY_AFTER } from '../api/client';
@@ -342,10 +342,12 @@ export function NoteInspector({
   // The palette's New observation: the composer, as `n`, or the reason it is off. With
   // no note shown (still loading, or not found), the palette opens the composer on its
   // own instead.
+  const composeBlockedRef = useRef(false);
   const onNewObservation = useRef<() => boolean>(() => false);
   useEffect(() => {
     onNewObservation.current = () => {
       if (!note) return false;
+      if (composeBlockedRef.current) return false;
       if (note.vault && !session.vaults.read.includes(note.vault)) return false;
       if (gate.open) {
         openComposer('new');
@@ -489,45 +491,56 @@ export function NoteInspector({
       : undefined;
   const [restedKey, setRestedKey] = useState<string | undefined>(currentKey);
 
-  const { sharedSession, currentState, safePanelLine, sessionScopeKey, deniedLineKeys } =
-    useInspectorCurrentState({
-      sessionCtx,
-      session,
-      noteVault: note?.vault,
-      notePath: note?.path,
-      noteChecksum: note?.checksum,
-      noteReady: note !== undefined,
-      refreshes: query.refreshes,
-      inspectedLine: inspectedRow?.line,
-      inspectedRaw: inspectedRow?.raw,
-      inspectedKey,
-      panelLine: panelRow?.line,
-      currentKey,
-      restedKey,
-      hasCurrent: current !== undefined,
-      wide,
-      day: day.slice(0, 10),
-      asOf,
-      knownLines,
-      delayMs: REST_MS,
-    });
+  const {
+    sharedSession,
+    currentState,
+    safePanelLine,
+    sessionScopeKey,
+    deniedLineKeys,
+    blockedKeys,
+  } = useInspectorCurrentState({
+    sessionCtx,
+    session,
+    noteVault: note?.vault,
+    notePath: note?.path,
+    noteChecksum: note?.checksum,
+    noteReady: note !== undefined,
+    refreshes: query.refreshes,
+    inspectedLine: inspectedRow?.line,
+    inspectedRaw: inspectedRow?.raw,
+    inspectedKey,
+    panelLine: panelRow?.line,
+    currentKey,
+    restedKey,
+    hasCurrent: current !== undefined,
+    wide,
+    day: day.slice(0, 10),
+    asOf,
+    knownLines,
+    delayMs: REST_MS,
+  });
 
   const noteAccessDenied = Boolean(note?.vault && !session.vaults.read.includes(note.vault));
   const lineAccessDenied =
     noteAccessDenied ||
     (inspectedRow !== undefined && deniedLineKeys.has(lineLocKey(inspectedRow.line.loc))) ||
     (currentState.status === 'ready' && currentState.evaluation.accessDenied);
+  useLayoutEffect(() => {
+    composeBlockedRef.current = noteAccessDenied || lineAccessDenied;
+  }, [noteAccessDenied, lineAccessDenied]);
   // Close the drawer state itself on access denial so global shortcuts (j/k/Escape) stay
   // enabled and navigating to another line does not unexpectedly reopen a stale drawer.
   if (drawer !== 'closed' && lineAccessDenied) setDrawer('closed');
   const effectiveDrawerShown = drawerShown && !lineAccessDenied;
   const effectiveRequest: ComposeRequest | undefined =
-    request && !noteAccessDenied && (request.kind === 'new' || !lineAccessDenied)
-      ? request
-      : undefined;
+    request && !noteAccessDenied && !lineAccessDenied ? request : undefined;
+  // Clear rejected compose URL params so navigating away from a denied line does not
+  // activate a stale compose=replace/new on the next readable selection.
+  useEffect(() => {
+    if (compose && (noteAccessDenied || lineAccessDenied)) closeComposer();
+  }, [compose, noteAccessDenied, lineAccessDenied, closeComposer]);
   const openSafeComposer = (kind: ComposeKind) => {
-    if (noteAccessDenied) return;
-    if (kind !== 'new' && lineAccessDenied) return;
+    if (noteAccessDenied || lineAccessDenied) return;
     openComposer(kind);
   };
   const visibleRows =
@@ -828,6 +841,8 @@ export function NoteInspector({
           readableVaults={session.vaults.read}
           knownLines={knownLines}
           sessionScopeKey={sessionScopeKey}
+          deniedLineKeys={deniedLineKeys}
+          blockedKeys={blockedKeys}
           hasRawSupersededBy={(panelRow.line.superseded_by?.length ?? 0) > 0}
           actions={
             current && (gate.open || !gate.hidden) ? (
@@ -913,9 +928,10 @@ export function NoteInspector({
       {inspectedRow ? (
         <CurrentStateBanner
           line={inspectedRow.line}
-          raw={inspectedRow.raw}
+          raw={lineAccessDenied ? undefined : inspectedRow.raw}
           asOf={asOf}
           hiddenByDate={hiddenByDateRow !== undefined}
+          accessDenied={lineAccessDenied}
           query={currentState}
           onInspectCitation={inspectCitation}
         />

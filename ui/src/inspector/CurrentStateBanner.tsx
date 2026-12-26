@@ -333,6 +333,7 @@ export function CurrentStateBanner({
   raw,
   asOf,
   hiddenByDate,
+  accessDenied = false,
   query,
   onInspectCitation,
 }: {
@@ -341,10 +342,40 @@ export function CurrentStateBanner({
   asOf: string | undefined;
   /** True when the bookmarked line exists in the note, but `asOf` hides it from the list. */
   hiddenByDate: boolean;
+  /** True when this line or its vault was already denied in the current session revision. */
+  accessDenied?: boolean | undefined;
   query: CurrentStateQuery;
   /** Opens/focuses the historical citation (Evidence section / drawer) while retaining `as_of`. */
   onInspectCitation: () => void;
 }) {
+  if (accessDenied) {
+    return (
+      <section
+        aria-label="Decision status"
+        data-current-state="unverifiable"
+        className={`mb-4 flex min-w-0 flex-col gap-3 rounded-lg border p-4 text-md text-fg ${CONTAINER_STYLE.unverifiable}`}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            data-status-badge="unverifiable"
+            className={`inline-flex items-center rounded-sm border px-2 py-1 text-sm font-medium ${BADGE_STYLE.unverifiable}`}
+          >
+            {STATE_LABEL.unverifiable}
+          </span>
+          {asOf ? (
+            <span className="text-sm text-fg-muted tabular-nums">As of {asOf.slice(0, 10)}</span>
+          ) : null}
+        </div>
+        <h3 className="text-md font-medium break-words text-fg">
+          Access to this decision is unavailable under your current permissions.
+        </h3>
+        <ul aria-label="Verification notes" className="flex flex-col gap-1 text-sm text-fg-muted">
+          <li>Your current access does not include this line, so status cannot be verified.</li>
+        </ul>
+      </section>
+    );
+  }
+
   if (query.status === 'idle') return null;
 
   const archivedBody = raw === undefined ? undefined : parseLine(raw).body;

@@ -1081,28 +1081,60 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     });
     expect(document.body.innerHTML).not.toContain('Keep audit logs for 30 days');
 
-    // Write shortcuts c/s/e must NOT open a composer for the denied line.
+    // Write shortcuts c/s/e/n must NOT open a composer for the denied line.
     await user.keyboard('c');
     await user.keyboard('s');
     await user.keyboard('e');
+    await user.keyboard('n');
     expect(new URLSearchParams(router.state.location.search).get('compose')).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    // Direct URL ?compose=replace must NOT mount ComposerHost for the denied line.
+    // Direct URL ?compose=replace and ?compose=new must NOT mount ComposerHost and must clear compose.
     await act(async () => {
       await router.navigate(`${policyHref(LINE_A_ID)}&compose=replace`);
     });
     expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => {
+      expect(new URLSearchParams(router.state.location.search).get('compose')).toBeNull();
+    });
+    await act(async () => {
+      await router.navigate(`${policyHref(LINE_A_ID)}&compose=new`);
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => {
+      expect(new URLSearchParams(router.state.location.search).get('compose')).toBeNull();
+    });
     expect(document.body.innerHTML).not.toContain('Keep audit logs for 30 days');
 
-    // Clearing selection with Escape or selecting sibling B must NOT restore denied A.
+    // Clearing selection with Escape and selecting sibling B (and waiting for B's Replacement
+    // chain to settle!) must NOT restore denied A via List or backward supersedes traversal (B1/B3/S5).
     await user.keyboard('{Escape}');
     expect(document.body.innerHTML).not.toContain('Keep audit logs for 30 days');
     await user.keyboard('j');
     await waitFor(() => {
       expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_B_ID);
     });
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'replaced',
+      );
+    });
+    // Wait for B's Replacement chain to finish loading and confirm A never reappears!
+    await act(async () => {
+      await new Promise((r) => window.setTimeout(r, 30));
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.body.innerHTML).not.toContain('Keep audit logs for 30 days');
+    expect(
+      Array.from(document.querySelectorAll('a')).every(
+        (a) => !a.getAttribute('href')?.includes(LINE_A_ID),
+      ),
+    ).toBe(true);
+    const panelAfterB = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(within(panelAfterB).getByRole('region', { name: 'Replacement' })).not.toHaveTextContent(
+      'Keep audit logs for 30 days',
+    );
   });
 
   it('closes an open narrow drawer on 403 denial without locking out j/k navigation or reopening on next line (S8)', async () => {
@@ -1303,5 +1335,286 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(screen.queryByRole('link', { name: 'org-brief' })).toBeNull();
     });
     expect(document.body.innerHTML).not.toContain('org-brief');
+  });
+
+  it('invalidates same-note multi-hop Replacement cache and suppresses same-note denied successors from the note (B2 & B3)', async () => {
+    const locSameC = noteLoc(10, LINE_C_ID, VAULT, POLICY_NOTE);
+    const sameNoteText = [
+      '---',
+      'title: Retention policy',
+      'type: decision',
+      '---',
+      '# Retention policy',
+      '',
+      '## Observations',
+      '- [decision] Keep audit logs for 30 days #stated (by:ada@1a2b3c4d 2026-11-01) src:[[Compliance review]] (2026-11-01)',
+      `- [supersedes] Keep audit logs for 90 days, replacing [[Retention policy#^${LINE_A_ID}]] #stated (by:ada@1a2b3c4d 2026-11-15) src:[[Compliance review]] (2026-11-15)`,
+      `- [supersedes] Same-note confidential hop C, replacing [[Retention policy#^${LINE_B_ID}]] #stated (by:ada@1a2b3c4d 2026-12-01) src:[[Compliance review]] (2026-12-01)`,
+      '',
+    ].join('\n');
+    const sameNoteRead: ReadResult = {
+      loc: { vault: VAULT, note: POLICY_NOTE, checksum: CHECKSUM },
+      text: sameNoteText,
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: LOC_A,
+          category: 'decision',
+          valid: { from: '2026-11-01', to: '2026-11-15' },
+          superseded_by: [LOC_B],
+        }),
+        obsLine({
+          loc: LOC_B,
+          category: 'supersedes',
+          valid: { from: '2026-11-15', to: '2026-12-01' },
+          pointers: [
+            { type: 'supersedes', target: 'Retention policy', line_id: LINE_A_ID, resolved: true },
+          ],
+          superseded_by: [locSameC],
+        }),
+        obsLine({
+          loc: locSameC,
+          category: 'supersedes',
+          valid: { from: '2026-12-01' },
+          pointers: [
+            { type: 'supersedes', target: 'Retention policy', line_id: LINE_B_ID, resolved: true },
+          ],
+        }),
+      ],
+    };
+
+    let releaseA!: (v: { more: boolean; edges: Link[] }) => void;
+    renderApp(
+      makeClient({
+        read: () => sameNoteRead,
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_A_ID) {
+            return new Promise<{ more: boolean; edges: Link[] }>((resolve) => {
+              releaseA = resolve;
+            });
+          }
+          if (args['direction'] === 'in' && args['line_id'] === LINE_C_ID) {
+            return new ApiError(403, 'refused', 'Access revoked');
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_A_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    // Let ReplacementSection load local B -> C while A is pending.
+    await act(async () => {
+      await new Promise((r) => window.setTimeout(r, 25));
+    });
+
+    // Finish A's verification -> links(C) returns 403 -> C must vanish from Banner, Replacement, AND LineList!
+    act(() => {
+      releaseA({ more: false, edges: [] });
+    });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    await waitFor(() => {
+      expect(document.body.innerHTML).not.toContain('Same-note confidential hop C');
+    });
+    expect(document.body.innerHTML).not.toContain(LINE_C_ID);
+  });
+
+  it('does not reuse a pending snapshot across a rapid revisit within REST_MS (B4)', async () => {
+    const pendingA: Array<(v: { more: boolean; edges: Link[] }) => void> = [];
+    const replacementEdge: Link = {
+      kind: 'relation',
+      name: 'supersedes',
+      from: LOC_C,
+      to: LOC_DISPUTED,
+      depth: 1,
+    };
+    const router = renderApp(
+      makeClient({
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID) {
+            return new Promise<{ more: boolean; edges: Link[] }>((resolve) => {
+              pendingA.push(resolve);
+            });
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_DISPUTED_ID),
+    );
+
+    await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(pendingA.length).toBe(1);
+    });
+
+    // Rapidly move to LINE_WITHDRAWN_ID and back to LINE_DISPUTED_ID within REST_MS while P1 is pending.
+    await act(async () => {
+      await router.navigate(policyHref(LINE_WITHDRAWN_ID));
+    });
+    await act(async () => {
+      await router.navigate(policyHref(LINE_DISPUTED_ID));
+    });
+    await waitFor(() => {
+      expect(pendingA.length).toBeGreaterThanOrEqual(2);
+    });
+
+    // Resolve stale P1 with empty snapshot, then resolve fresh P2 with the new external replacement.
+    act(() => {
+      pendingA[0]?.({ more: false, edges: [] });
+    });
+    await act(async () => {
+      await new Promise((r) => window.setTimeout(r, 20));
+    });
+    expect(screen.getByRole('region', { name: 'Decision status' })).not.toHaveAttribute(
+      'data-current-state',
+      'current',
+    );
+    act(() => {
+      pendingA[pendingA.length - 1]?.({ more: false, edges: [replacementEdge] });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'replaced',
+      );
+    });
+  });
+
+  it('withholds all relation types from a denied origin in Cited by, keeps archived banner denied on reselect, and respects Retry-After when opening Why this line (S3, S4, S6, S7, S8)', async () => {
+    const restrictedLoc = noteLoc(9, '999999999999', VAULT, 'decisions/restricted-multi.md');
+    const edges: Link[] = [
+      {
+        kind: 'relation',
+        name: 'supersedes',
+        from: restrictedLoc,
+        to: LOC_DISPUTED,
+        depth: 1,
+        text: '- [supersedes] Hidden supersedes text #stated (2026-11-15)',
+      },
+      {
+        kind: 'relation',
+        name: 'mentions',
+        from: restrictedLoc,
+        to: LOC_DISPUTED,
+        depth: 1,
+        text: '- [note] Hidden mentions leak #stated (2026-11-15)',
+      },
+    ];
+
+    // S4 + S7: pending state in WhyPanel distinguishes recorded validity from verified status,
+    // and once verified, BOTH supersedes AND mentions from restricted 404 origin are withheld.
+    let releaseLinks!: (v: { more: boolean; edges: Link[] }) => void;
+    const { unmount } = render(
+      <ThemeProvider>
+        <SessionProvider
+          client={makeClient({
+            read: (args) => {
+              if (args['note'] === 'decisions/restricted-multi.md') {
+                return new ApiError(404, 'not_found', 'Not found');
+              }
+              return makeTwoHopNote();
+            },
+            links: (args) => {
+              if (args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID) {
+                return new Promise<{ more: boolean; edges: Link[] }>((resolve) => {
+                  releaseLinks = resolve;
+                });
+              }
+              return { more: false, edges: [] };
+            },
+          })}
+        >
+          <RouterProvider
+            router={createMemoryRouter(ROUTES, { initialEntries: [policyHref(LINE_DISPUTED_ID)] })}
+          />
+        </SessionProvider>
+      </ThemeProvider>,
+    );
+
+    const panel = await screen.findByRole('complementary', { name: 'Why this line' });
+    expect(panel).toHaveTextContent('Checking incoming updates before confirming current status');
+    act(() => {
+      releaseLinks({ more: false, edges });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'unverifiable',
+      );
+    });
+    expect(document.body.innerHTML).not.toContain('Hidden supersedes text');
+    expect(document.body.innerHTML).not.toContain('Hidden mentions leak');
+    expect(document.body.innerHTML).not.toContain('restricted-multi');
+    unmount();
+
+    // S3: archived line denied with 403 stays suppressed on clear + reselect even if server later returns 503.
+    let attempt = 0;
+    const routerS3 = renderApp(
+      makeClient({
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_A_ID) {
+            attempt += 1;
+            return attempt === 1
+              ? new ApiError(403, 'refused', 'Forbidden')
+              : new ApiError(503, 'internal', 'Busy');
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_A_ID, '2026-11-20'),
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'unverifiable',
+      );
+    });
+    await act(async () => {
+      await routerS3.navigate(
+        `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(POLICY_NOTE)}&as_of=2026-11-20`,
+      );
+    });
+    await act(async () => {
+      await routerS3.navigate(policyHref(LINE_A_ID, '2026-11-20'));
+    });
+    expect(document.body.innerHTML).not.toContain('Keep audit logs for 30 days');
+    expect(document.body.innerHTML).not.toContain('Compliance review');
+  });
+
+  it('does not bypass Retry-After when opening Why this line on a narrow viewport (S8) and distinguishes root-503 Replacement status (S6)', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    let inCalls = 0;
+    renderApp(
+      makeClient({
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID) {
+            inCalls += 1;
+            return new ApiError(429, 'refused', 'Rate limited', undefined, undefined, 60);
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_DISPUTED_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
+    });
+    expect(inCalls).toBe(1);
+
+    // Immediately open Why this line -> usePagedLinks must hit shared Retry-After cooldown (0 extra calls)
+    // and Replacement must NOT falsely say "Nothing replaced this line".
+    await user.click(screen.getByRole('button', { name: 'Why this line' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+    await act(async () => {
+      await new Promise((r) => window.setTimeout(r, 25));
+    });
+    expect(inCalls).toBe(1);
+    expect(drawer).not.toHaveTextContent('Nothing replaced this line');
+    expect(drawer).toHaveTextContent('Incoming replacement checks could not be completed');
   });
 });

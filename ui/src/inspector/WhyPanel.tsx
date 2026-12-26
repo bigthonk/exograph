@@ -68,10 +68,25 @@ function StandingNote({
   const { state, text } = standing(line, asOf?.slice(0, 10) ?? now, { raw, startOf });
   const prefix = asOf ? `On ${asOf.slice(0, 10)}: ` : '';
 
-  // Once verified, StandingNote reconciles with all five verified states. While
-  // verification is still loading, CurrentStateBanner owns the verified status badge
-  // ("Checking status…") and StandingNote preserves the synchronous record-level
-  // sentence expected by inspector.test.tsx and open-note.test.tsx.
+  // While verification is still loading, explicitly distinguish the local note's
+  // recorded validity from verified standing so WhyPanel never presents an unverified
+  // line as confirmed current.
+  if (currentState?.status === 'loading' && state === 'current') {
+    return (
+      <div
+        data-standing="loading"
+        className="flex flex-col gap-1 rounded-md border border-line bg-surface-2 px-3 py-2 text-md text-fg-muted"
+      >
+        <p>Checking incoming updates before confirming current status…</p>
+        <p className="text-sm">
+          Recorded on this note: {prefix}
+          {text}
+        </p>
+      </div>
+    );
+  }
+
+  // Once verified, StandingNote reconciles with all five verified states.
   if (currentState?.status === 'ready') {
     const { evaluation } = currentState;
     if (evaluation.state === 'current') {
@@ -216,11 +231,17 @@ function StandingNote({
 function FilteredReplacementNote({
   currentState,
   asOf,
+  hasRawSupersededBy,
 }: {
   currentState: CurrentStateQuery;
   asOf: string | undefined;
+  hasRawSupersededBy: boolean;
 }) {
   const id = useId();
+  const upcomingReplacements =
+    currentState.status === 'ready'
+      ? currentState.evaluation.upcoming.filter((u) => u.kind === 'replacement')
+      : [];
   return (
     <section aria-labelledby={id} className="border-t border-line pt-4">
       <div className="mb-3 flex items-baseline gap-2">
@@ -254,12 +275,37 @@ function FilteredReplacementNote({
               </ul>
             </>
           ) : null}
+          {upcomingReplacements.length > 0 ? (
+            <ul aria-label="Scheduled replacements" className="flex flex-col gap-1 text-fg">
+              {upcomingReplacements.map((item, index) => (
+                <li
+                  key={`${item.effectiveFrom}-${item.target.loc.line_id ?? String(index)}`}
+                  className="flex flex-wrap items-baseline gap-2"
+                >
+                  <span className="tabular-nums">
+                    Scheduled replacement takes effect on {item.effectiveFrom}.
+                  </span>
+                  <RouterLink
+                    to={inspectLineHref(item.target.loc, item.effectiveFrom)}
+                    className={LINK}
+                  >
+                    Preview scheduled replacement
+                  </RouterLink>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {currentState.evaluation.withheldSuccessors > 0 ? (
             <p>
               A replacement cannot be viewed with your current access, so its details are withheld.
             </p>
-          ) : currentState.evaluation.successors.length === 0 ? (
-            <p>A replacement is recorded, but its details could not be verified.</p>
+          ) : currentState.evaluation.successors.length === 0 &&
+            upcomingReplacements.length === 0 ? (
+            <p>
+              {hasRawSupersededBy
+                ? 'A replacement is recorded, but its details could not be verified.'
+                : 'Incoming replacement checks could not be completed, so whether anything replaced this line is unverified.'}
+            </p>
           ) : null}
         </div>
       ) : null}
@@ -284,9 +330,10 @@ function ScopedReplacementSection({
 
 /**
  * Renders the six lineage sections with `Cited by`, `Evidence`, and `Served` filtered
- * through caller read vaults + verified-readable allowlists, `Replacement` scoped to
- * verified hops (re-keyed when external verification changes), and all lineage caches
- * reset via parent `key={sessionScopeKey}` when caller or permissions change.
+ * through caller read vaults + verified-readable allowlists + blocked/denied keys,
+ * `Replacement` scoped to verified hops (re-keyed when any local or external verification
+ * or denial changes), and all lineage caches reset via parent `key={sessionScopeKey}`
+ * when caller or permissions change.
  */
 function VerifiedLineage({
   line,
@@ -297,6 +344,8 @@ function VerifiedLineage({
   currentState,
   readableVaults,
   knownLines,
+  deniedLineKeys,
+  blockedKeys,
   hasRawSupersededBy,
 }: {
   line: ObsLine;
@@ -307,6 +356,8 @@ function VerifiedLineage({
   currentState: CurrentStateQuery;
   readableVaults: readonly string[] | undefined;
   knownLines: KnownLineMap | undefined;
+  deniedLineKeys: ReadonlySet<string> | undefined;
+  blockedKeys: ReadonlySet<string> | undefined;
   hasRawSupersededBy: boolean;
 }) {
   const lineKey = line.loc.line_id ?? `line-${String(line.loc.lines?.[0])}`;
@@ -333,23 +384,29 @@ function VerifiedLineage({
     const readableSet = readableVaults ? new Set(readableVaults) : undefined;
     const denied = currentState.status === 'ready' && currentState.evaluation.accessDenied;
     if (denied) return { ...evidence, edges: [] };
-    if (!readableSet) return evidence;
-    const edges = evidence.edges.filter((edge) =>
-      'note' in edge.to ? readableSet.has(edge.to.vault) : true,
-    );
+    if (!readableSet && !deniedLineKeys?.size) return evidence;
+    const edges = evidence.edges.filter((edge) => {
+      if (!('note' in edge.to)) return true;
+      if (readableSet && !readableSet.has(edge.to.vault)) return false;
+      if (edge.to.line_id && deniedLineKeys?.has(lineLocKey(edge.to))) return false;
+      return true;
+    });
     return edges.length === evidence.edges.length ? evidence : { ...evidence, edges };
-  }, [evidence, currentState, readableVaults]);
+  }, [evidence, currentState, readableVaults, deniedLineKeys]);
 
   const safeCited = useMemo(() => {
     const readableSet = readableVaults ? new Set(readableVaults) : undefined;
     const denied = currentState.status === 'ready' && currentState.evaluation.accessDenied;
     if (denied) return { ...cited, edges: [] };
-    if (!readableSet) return cited;
-    const edges = cited.edges.filter((edge) =>
-      'note' in edge.to ? readableSet.has(edge.to.vault) : true,
-    );
+    if (!readableSet && !deniedLineKeys?.size) return cited;
+    const edges = cited.edges.filter((edge) => {
+      if (!('note' in edge.to)) return true;
+      if (readableSet && !readableSet.has(edge.to.vault)) return false;
+      if (edge.to.line_id && deniedLineKeys?.has(lineLocKey(edge.to))) return false;
+      return true;
+    });
     return edges.length === cited.edges.length ? cited : { ...cited, edges };
-  }, [cited, currentState, readableVaults]);
+  }, [cited, currentState, readableVaults, deniedLineKeys]);
 
   const safeCitedBy = useMemo(() => {
     const readableSet = readableVaults ? new Set(readableVaults) : undefined;
@@ -357,35 +414,52 @@ function VerifiedLineage({
     if (ready?.accessDenied) {
       return { ...citedBy, edges: [] };
     }
+    // Collect any origin keys that have an unverified supersedes/contradicts edge while
+    // loading so a second relation (e.g. mentions) from that same withheld origin cannot
+    // leak its text or location before verification completes.
+    const pendingUnverifiedOrigins = new Set<string>();
+    if (!ready) {
+      for (const edge of citedBy.edges) {
+        if (
+          'note' in edge.from &&
+          edge.from.line_id &&
+          (edge.name === 'supersedes' || edge.name === 'contradicts')
+        ) {
+          const k = lineLocKey(edge.from);
+          if (!knownLines?.has(k)) pendingUnverifiedOrigins.add(k);
+        }
+      }
+    }
     const edges = citedBy.edges.filter((edge) => {
       if (!('note' in edge.from)) return true;
       const from = edge.from;
       if (readableSet && !readableSet.has(from.vault)) return false;
+      const key = from.line_id ? lineLocKey(from) : undefined;
+      if (key && (blockedKeys?.has(key) || deniedLineKeys?.has(key))) return false;
+      if (key && pendingUnverifiedOrigins.has(key)) return false;
       if (edge.name === 'supersedes' || edge.name === 'contradicts') {
-        if (!from.line_id) return false;
-        const key = lineLocKey(from);
+        if (!key) return false;
         if (ready) return ready.verifiedReadableKeys.has(key);
-        // Before verification finishes, allow only edges from lines already read in the
-        // open note so restricted external successors/contradictions never flash in Cited by.
         return knownLines?.has(key) ?? false;
       }
       return true;
     });
     return edges.length === citedBy.edges.length ? citedBy : { ...citedBy, edges };
-  }, [citedBy, currentState, readableVaults, knownLines]);
+  }, [citedBy, currentState, readableVaults, knownLines, blockedKeys, deniedLineKeys]);
 
-  // Re-key ReplacementSection whenever external verified keys change so its ReadCache
-  // invalidates and never retains a pre-verification multi-hop chain.
-  const externalVerifiedKey = useMemo(() => {
-    if (currentState.status !== 'ready') return '';
-    const external: string[] = [];
-    for (const k of currentState.evaluation.verifiedReadableKeys) {
-      if (!knownLines?.has(k)) external.push(k);
-    }
-    external.sort();
-    return external.join('\n');
-  }, [currentState, knownLines]);
+  // Re-key ReplacementSection whenever ANY verified key (local or external) or denial
+  // changes so its ReadCache invalidates and never retains a pre-verification chain.
+  const replacementCacheKey = useMemo(() => {
+    const deniedPart = deniedLineKeys ? [...deniedLineKeys].sort().join('\n') : '';
+    if (currentState.status !== 'ready') return `loading|${deniedPart}`;
+    const verifiedPart = [...currentState.evaluation.verifiedReadableKeys].sort().join('\n');
+    return `ready|${currentState.evaluation.accessDenied ? 'denied' : 'ok'}|${verifiedPart}|${deniedPart}`;
+  }, [currentState, deniedLineKeys]);
 
+  const upcomingReplacementsCount =
+    currentState.status === 'ready'
+      ? currentState.evaluation.upcoming.filter((u) => u.kind === 'replacement').length
+      : 0;
   const replaces = line.pointers.some((p) => p.type === 'supersedes');
   const replaced = (line.superseded_by?.length ?? 0) > 0;
   const useFilteredReplacement =
@@ -396,7 +470,8 @@ function VerifiedLineage({
         (hasRawSupersededBy ||
           currentState.evaluation.state === 'replaced' ||
           currentState.evaluation.withheldSuccessors > 0 ||
-          currentState.evaluation.unverifiedBranches > 0)));
+          currentState.evaluation.replacementChecksIncomplete ||
+          upcomingReplacementsCount > 0)));
 
   return (
     <div className="flex flex-col gap-6">
@@ -404,10 +479,14 @@ function VerifiedLineage({
       <EvidenceSection key={`evidence-${lineKey}`} line={line} cited={safeCited} asOf={asOf} />
       <TimeSection line={line} raw={raw} startOf={startOf} />
       {useFilteredReplacement ? (
-        <FilteredReplacementNote currentState={currentState} asOf={asOf} />
+        <FilteredReplacementNote
+          currentState={currentState}
+          asOf={asOf}
+          hasRawSupersededBy={hasRawSupersededBy}
+        />
       ) : (
         <ScopedReplacementSection
-          key={`replacement-${lineKey}-${externalVerifiedKey}`}
+          key={`replacement-${lineKey}-${replacementCacheKey}`}
           line={line}
           raw={raw}
           asOf={asOf}
@@ -431,6 +510,8 @@ export function WhyPanel({
   readableVaults,
   knownLines,
   sessionScopeKey,
+  deniedLineKeys,
+  blockedKeys,
   hasRawSupersededBy = false,
   actions,
 }: {
@@ -453,6 +534,10 @@ export function WhyPanel({
   knownLines?: KnownLineMap | undefined;
   /** Caller + readable-vault revision key so lineage caches reset on permission changes. */
   sessionScopeKey?: string | undefined;
+  /** Session-scoped denied line keys for defense-in-depth filtering and cache invalidation. */
+  deniedLineKeys?: ReadonlySet<string> | undefined;
+  /** Keys hidden or failed during verification, excluded from all Cited by relations. */
+  blockedKeys?: ReadonlySet<string> | undefined;
   /** True when the unfiltered line had `superseded_by` entries that are being checked/filtered. */
   hasRawSupersededBy?: boolean | undefined;
   /** What can be done about the line: Correct or Supersede, and Endorse. */
@@ -511,6 +596,8 @@ export function WhyPanel({
           currentState={currentState}
           readableVaults={readableVaults}
           knownLines={knownLines}
+          deniedLineKeys={deniedLineKeys}
+          blockedKeys={blockedKeys}
           hasRawSupersededBy={hasRawSupersededBy}
         />
       ) : (

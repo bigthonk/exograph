@@ -41,17 +41,18 @@ note so a reader sees whether the choice still holds before copying it.
 ## Helpers
 
 - `current-state.ts` (`evaluateCurrentState`): pure bounded-graph evaluation engine
-  (capped at 40 inspected nodes and 10 incoming-link pages per line, with cycle
-  detection) over `ObsLine`, selected effective day, `readableVaults`, incoming `links`,
-  and loaded forward nodes (including both incoming and outgoing contradictions on the
-  selected line and terminal successors).
+  (enforcing the 40-node cap and cycle detection directly) over `ObsLine`, selected
+  effective day, `readableVaults`, incoming `links`, and loaded forward nodes (including
+  both incoming and outgoing contradictions on the selected line and terminal successors).
 - `useCurrentState.ts` (`useCurrentState`, `cachedLinksCall`): loads incoming relation
-  links and walks forward replacements and contradictions, sharing page 1 of the
-  selected line's incoming `links` with `LineagePanel` in a cache scoped to caller
-  identity (actor, chain, `identity_trust`, mode), readable vaults, and note revision,
-  fetching fresh incoming links for external nodes on each check, cancelling underlying
-  requests when all consumers abort, and settling behind `AtRest` / narrow selection
-  settling during rapid keyboard navigation.
+  links (capped at 10 pages per line and 40 fetched nodes per run) and walks forward
+  replacements and contradictions, sharing page 1 of the selected line's incoming `links`
+  within a single selection visit with `LineagePanel`, honoring `Retry-After` cooldowns
+  across both the banner and lineage requests, resetting caches when caller identity
+  (actor, chain, `identity_trust`, mode), readable vaults, selection visit, or note
+  revision change, fetching fresh incoming links for external nodes on each check,
+  cancelling underlying requests when all consumers abort, and settling behind `AtRest` /
+  narrow selection settling during rapid keyboard navigation.
 - `CurrentStateBanner.tsx`: renders the status banner, historical context, successor/branch
   or conflict lists, scheduled future changes, `Retry-After`-aware retry button, and
   separate citation/successor actions on both wide and narrow layouts, suppressing

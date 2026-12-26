@@ -182,6 +182,11 @@ export interface CurrentStateEvaluation {
   withheldContradictions: number;
   /** Count of unverified (error/ambiguous/cut/malformed/truncated) branches or checks. */
   unverifiedBranches: number;
+  /**
+   * True when replacement verification itself was incomplete (distinct from contradiction
+   * failures), so UI sections like Replacement do not claim "Nothing replaced this line".
+   */
+  replacementChecksIncomplete: boolean;
   /** Whether a cycle was encountered while walking replacements. */
   cycleDetected: boolean;
   /** Plain reasons explaining why the line is unverifiable or why verification is incomplete. */
@@ -228,11 +233,12 @@ export function explicitEndDay(
 ): string | undefined {
   if (raw !== undefined) {
     const parsedEnd = parseLine(raw).effective?.to;
-    if (parsedEnd !== undefined) return dayOf(parsedEnd);
+    return parsedEnd !== undefined ? dayOf(parsedEnd) : undefined;
   }
   const hasAnyReplacement = (line.superseded_by?.length ?? 0) > 0 || incomingSupersedesCount > 0;
-  // Without raw text, only infer an explicit end from `valid.to` when the record is not
-  // cut, incoming links completed cleanly, and no replacement reference exists.
+  // Only when raw text is unavailable may `valid.to` stand in for an explicit end, and
+  // only if the record is not cut, incoming links completed cleanly, and no replacement
+  // reference exists.
   if (
     !hasAnyReplacement &&
     incomingComplete &&
@@ -432,8 +438,15 @@ function lineStoppedByDay(
       hasUnknown = true;
       continue;
     }
-    // Never accept a cut replacement record as proof that a contradiction stopped.
-    if (isRecordCut(node.line)) {
+    // Require verified incoming links on the contradiction's replacement before letting
+    // it clear the dispute; propagate transient retry metadata if that check failed.
+    if (node.incoming?.error) {
+      hasUnknown = true;
+      retryable = true;
+      retryError = pickRetryError(retryError, node.incoming.error);
+      continue;
+    }
+    if (isRecordCut(node.line) || isIncomingIncomplete(node.incoming)) {
       hasUnknown = true;
       continue;
     }
@@ -728,6 +741,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       withheldSuccessors: 0,
       withheldContradictions: 0,
       unverifiedBranches: 0,
+      replacementChecksIncomplete: true,
       cycleDetected: false,
       reasons: ['Your current access does not include this line, so status cannot be verified.'],
       retryable: false,
@@ -887,12 +901,18 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     >();
 
     const bfsQueue: Array<{ node: Extract<ResolvedNode, { status: 'loaded' }>; hops: number }> = [];
+    let evalTruncated = Boolean(walkTruncated);
     for (const { node } of rootActiveDirect) {
       const k = lineLocKey(node.loc);
-      if (!minHops.has(k)) {
-        minHops.set(k, 1);
-        bfsQueue.push({ node, hops: 1 });
+      if (minHops.has(k)) continue;
+      if (minHops.size >= MAX_CHAIN_NODES) {
+        evalTruncated = true;
+        unverifiedBranches += 1;
+        reasons.push('The replacement chain exceeded the maximum depth inspected.');
+        break;
       }
+      minHops.set(k, 1);
+      bfsQueue.push({ node, hops: 1 });
     }
 
     let anyWithheldTerminal = hiddenConfirmedReplaced && rootActiveDirect.length === 0;
@@ -1009,11 +1029,18 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
           );
           continue;
         }
-        childrenKeys.push(key);
         if (!minHops.has(key)) {
+          if (minHops.size >= MAX_CHAIN_NODES) {
+            evalTruncated = true;
+            localUnverified += 1;
+            anyUnverifiedNode = true;
+            reasons.push('The replacement chain exceeded the maximum depth inspected.');
+            continue;
+          }
           minHops.set(key, item.hops + 1);
           bfsQueue.push({ node: nextNode, hops: item.hops + 1 });
         }
+        childrenKeys.push(key);
       }
 
       withheldSuccessors += localHidden;
@@ -1037,7 +1064,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       });
     }
 
-    // 2b. Detect cycles in the reachable active replacement subgraph via 3-color DFS (O(V + E)).
+    // 2b. Detect cycles in the reachable active replacement subgraph via 3-color DFS.
     // Any node that can reach a cycle (including back-edge to root) is marked cyclic and
     // cannot be certified as a current terminal successor.
     const color = new Map<string, 0 | 1 | 2>(); // 0=unvisited, 1=visiting, 2=done
@@ -1195,7 +1222,17 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       unverifiedBranches > 0 ||
       isRecordCut(line) ||
       incomingIncomplete ||
-      Boolean(walkTruncated);
+      evalTruncated;
+
+    const replacementChecksIncomplete =
+      !line.loc.line_id ||
+      incomingIncomplete ||
+      isRecordCut(line) ||
+      rootDirectUnverified > 0 ||
+      anyUnverifiedNode ||
+      withheldSuccessors > 0 ||
+      cycleDetected ||
+      evalTruncated;
 
     if (withheldSuccessors > 0) {
       reasons.push(
@@ -1222,6 +1259,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
+      replacementChecksIncomplete,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1231,45 +1269,16 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     };
   }
 
-  // ---- 3. Check if the line is withdrawn (explicit validity end or withdrawn category) ----
-  const ownEnd = explicitEndDay(line, raw, incoming.supersedes.length, !incomingIncomplete);
-  const isWithdrawn =
-    WITHDRAWN_CATEGORIES.has(line.category) || (ownEnd !== undefined && ownEnd <= day);
-  if (isWithdrawn) {
-    if (withheldSuccessors > 0) {
-      reasons.push('A linked replacement cannot be viewed with your current access.');
-    }
-    const replacementCheckIncomplete =
-      incomingIncomplete ||
-      isRecordCut(line) ||
-      withheldSuccessors > 0 ||
-      unverifiedBranches > 0 ||
-      cycleDetected ||
-      Boolean(walkTruncated);
-    return {
-      state: 'withdrawn',
-      accessDenied: false,
-      notYetEffective: false,
-      day,
-      historical,
-      endedOn: ownEnd,
-      successors: [],
-      ambiguous: replacementCheckIncomplete,
-      conflicts: [],
-      upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
-      withheldSuccessors,
-      withheldContradictions,
-      unverifiedBranches,
-      cycleDetected,
-      reasons: dedupeStrings(reasons),
-      retryable,
-      ...(retryError ? { retryError } : {}),
-      verifiedReadableKeys,
-      citations,
-    };
-  }
+  const rootReplacementChecksIncomplete =
+    !line.loc.line_id ||
+    incomingIncomplete ||
+    isRecordCut(line) ||
+    rootDirectUnverified > 0 ||
+    withheldSuccessors > 0 ||
+    cycleDetected ||
+    Boolean(walkTruncated);
 
-  // ---- 4. Apply effective-interval guards (undated, future, or unexplained expiry) BEFORE disputes ----
+  // ---- 3a. Apply effective-start guards (undated or future) BEFORE withdrawal or disputes ----
   const rootStart = startDayOf(line);
   if (rootStart === undefined) {
     reasons.push(
@@ -1289,6 +1298,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
+      replacementChecksIncomplete: rootReplacementChecksIncomplete,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1313,6 +1323,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
+      replacementChecksIncomplete: rootReplacementChecksIncomplete,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1321,6 +1332,40 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       citations,
     };
   }
+
+  // ---- 3b. Check if the line is withdrawn (explicit validity end or withdrawn category) ----
+  const ownEnd = explicitEndDay(line, raw, incoming.supersedes.length, !incomingIncomplete);
+  const isWithdrawn =
+    WITHDRAWN_CATEGORIES.has(line.category) || (ownEnd !== undefined && ownEnd <= day);
+  if (isWithdrawn) {
+    if (withheldSuccessors > 0) {
+      reasons.push('A linked replacement cannot be viewed with your current access.');
+    }
+    return {
+      state: 'withdrawn',
+      accessDenied: false,
+      notYetEffective: false,
+      day,
+      historical,
+      endedOn: ownEnd,
+      successors: [],
+      ambiguous: rootReplacementChecksIncomplete,
+      conflicts: [],
+      upcoming: upcoming.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)),
+      withheldSuccessors,
+      withheldContradictions,
+      unverifiedBranches,
+      replacementChecksIncomplete: rootReplacementChecksIncomplete,
+      cycleDetected,
+      reasons: dedupeStrings(reasons),
+      retryable,
+      ...(retryError ? { retryError } : {}),
+      verifiedReadableKeys,
+      citations,
+    };
+  }
+
+  // ---- 4. Unexplained recorded expiry prevents both disputes and Current certification ----
   const rootValidEnd = recordedEndDayOf(line);
   if (rootValidEnd !== undefined && rootValidEnd <= day) {
     reasons.push(
@@ -1340,6 +1385,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
+      replacementChecksIncomplete: rootReplacementChecksIncomplete,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1386,6 +1432,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
+      replacementChecksIncomplete: rootReplacementChecksIncomplete,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1404,14 +1451,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
   }
 
   const unverifiable =
-    !line.loc.line_id ||
-    incomingIncomplete ||
-    isRecordCut(line) ||
-    withheldSuccessors > 0 ||
-    withheldContradictions > 0 ||
-    unverifiedBranches > 0 ||
-    cycleDetected ||
-    Boolean(walkTruncated);
+    rootReplacementChecksIncomplete || withheldContradictions > 0 || unverifiedBranches > 0;
 
   if (unverifiable) {
     return {
@@ -1428,6 +1468,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
       withheldSuccessors,
       withheldContradictions,
       unverifiedBranches,
+      replacementChecksIncomplete: rootReplacementChecksIncomplete,
       cycleDetected,
       reasons: dedupeStrings(reasons),
       retryable,
@@ -1451,6 +1492,7 @@ export function evaluateCurrentState(input: CurrentStateInput): CurrentStateEval
     withheldSuccessors: 0,
     withheldContradictions: 0,
     unverifiedBranches: 0,
+    replacementChecksIncomplete: false,
     cycleDetected: false,
     reasons: [],
     retryable: false,

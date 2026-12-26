@@ -1064,6 +1064,154 @@ describe('evaluateCurrentState', () => {
     expect(JSON.stringify(secretErr.reasons)).not.toContain('restricted-plan.md');
   });
 
+  it('requires verified incoming links on a contradiction replacement, honors raw text over valid.to, guards future withdrawn lines, tracks replacementChecksIncomplete, and enforces MAX_CHAIN_NODES directly', () => {
+    const lineA = makeLine(8, 'aaaaaaaaaaaa', { valid: { from: '2026-11-01' } });
+    const locD = noteLoc(15, 'dddddddddddd', VAULT, 'decisions/review.md');
+    const locE = noteLoc(16, 'eeeeeeeeeeee', VAULT, 'decisions/review.md');
+    const lineD = makeLine(
+      15,
+      'dddddddddddd',
+      { category: 'contradiction', valid: { from: '2026-11-10' }, superseded_by: [locE] },
+      VAULT,
+      'decisions/review.md',
+    );
+    const lineE = makeLine(
+      16,
+      'eeeeeeeeeeee',
+      { category: 'supersedes', valid: { from: '2026-11-15' } },
+      VAULT,
+      'decisions/review.md',
+    );
+
+    // B5: loaded replacement E with failed links(E) (503 Retry-After: 60) cannot clear D.
+    const failedReplLinks = evaluateCurrentState({
+      line: lineA,
+      raw: '- [decision] Policy #stated (2026-11-01)',
+      day: '2026-12-01',
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: { complete: true, supersedes: [], contradicts: [locD] },
+      nodes: new Map([
+        loaded(lineD, '- [contradiction] Dispute #stated (2026-11-10)'),
+        loaded(lineE, '- [supersedes] Unverified resolution #stated (2026-11-15)', {
+          complete: false,
+          error: new ApiError(503, 'internal', 'Busy', undefined, undefined, 60),
+          supersedes: [],
+          contradicts: [],
+        }),
+      ]),
+    });
+    expect(failedReplLinks.state).toBe('unverifiable');
+    expect(failedReplLinks.retryable).toBe(true);
+    expect(failedReplLinks.retryError?.retryAfter).toBe(60);
+    // S6: contradiction-only failure must NOT mark replacementChecksIncomplete true.
+    expect(failedReplLinks.replacementChecksIncomplete).toBe(false);
+
+    // S1: raw text WITHOUT @effective end must NOT promote valid.to <= day to Withdrawn.
+    const contraryRaw = evaluateCurrentState({
+      line: makeLine(8, 'aaaaaaaaaaaa', { valid: { from: '2026-01-01', to: '2026-03-01' } }),
+      raw: '- [decision] Keep logs #stated (2026-01-01)',
+      day: '2026-04-01',
+      asOf: '2026-04-01',
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: new Map(),
+    });
+    expect(contraryRaw.state).toBe('unverifiable');
+
+    // S2: future [withdrawn] line is notYetEffective (unverifiable), never prematurely Withdrawn.
+    const futureWithdrawn = evaluateCurrentState({
+      line: makeLine(8, 'aaaaaaaaaaaa', {
+        category: 'withdrawn',
+        valid: { from: '2026-06-01' },
+      }),
+      raw: '- [withdrawn] Retracted later #stated (2026-06-01)',
+      day: '2026-04-01',
+      asOf: '2026-04-01',
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: new Map(),
+    });
+    expect(futureWithdrawn.state).toBe('unverifiable');
+    expect(futureWithdrawn.notYetEffective).toBe(true);
+
+    // N1: pure evaluateCurrentState enforces MAX_CHAIN_NODES=40 directly even without walkTruncated.
+    const chainLen = 60;
+    const chainLines: ObsLine[] = [];
+    for (let i = 0; i < chainLen; i += 1) {
+      const id = String(i + 1).padStart(12, '0');
+      const next =
+        i + 1 < chainLen
+          ? [noteLoc(10 + i + 1, String(i + 2).padStart(12, '0'), VAULT, 'decisions/long.md')]
+          : [];
+      chainLines.push(
+        makeLine(
+          10 + i,
+          id,
+          {
+            category: i === 0 ? 'decision' : 'supersedes',
+            valid: { from: '2026-11-01' },
+            superseded_by: next,
+          },
+          VAULT,
+          'decisions/long.md',
+        ),
+      );
+    }
+    const chainNodes = new Map<string, ResolvedNode>(
+      chainLines
+        .slice(1)
+        .map((l, idx) => loaded(l, `- [supersedes] Step ${String(idx + 2)} #stated (2026-11-01)`)),
+    );
+    const firstChain = chainLines[0];
+    if (!firstChain) throw new Error('missing first chain line');
+    const capped = evaluateCurrentState({
+      line: firstChain,
+      raw: '- [decision] Step 1 #stated (2026-11-01)',
+      day: '2026-12-01',
+      asOf: undefined,
+      readableVaults: [VAULT],
+      incoming: CLEAN_INCOMING,
+      nodes: chainNodes,
+    });
+    expect(capped.state).toBe('replaced');
+    expect(capped.ambiguous).toBe(true);
+    expect(capped.replacementChecksIncomplete).toBe(true);
+    expect(capped.successors.some((s) => s.body === 'Step 60')).toBe(false);
+  });
+
+  it('enforces shared Retry-After cooldown across repeated cachedLinksCall consumers (S8)', async () => {
+    let calls = 0;
+    const api = {
+      call: () => {
+        calls += 1;
+        return Promise.reject(new ApiError(429, 'refused', 'Slow down', undefined, undefined, 60));
+      },
+    } as unknown as ApiClient;
+    const cache: LinksCache = new Map();
+    const args = {
+      vault: VAULT,
+      note: 'decisions/policy.md',
+      line_id: 'aaaaaaaaaaaa',
+      kind: ['relation' as const],
+      direction: 'in' as const,
+      limit: 20,
+      verbosity: 'detailed' as const,
+    };
+
+    await expect(cachedLinksCall(api, cache, args, { visitId: 0 })).rejects.toMatchObject({
+      status: 429,
+      retryAfter: 60,
+    });
+    expect(calls).toBe(1);
+
+    // Second consumer (even with a different visitId) must hit the shared cooldown without calling server.
+    await expect(cachedLinksCall(api, cache, args, { visitId: 1 })).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(calls).toBe(1);
+  });
+
   it('does not evict a newer cachedLinksCall when an earlier aborted request rejects', async () => {
     let callCount = 0;
     let rejectFirst!: (err: unknown) => void;
