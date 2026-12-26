@@ -7,7 +7,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+
+import history
 
 HERE = Path(__file__).resolve().parent
 AXES = HERE.parents[1] / "eval/time_axes"
@@ -148,6 +152,7 @@ class History(unittest.TestCase):
         courier = self.ask(query="courier")
         self.assertEqual(courier["current_evidence"]["state"], "current")
         self.assertEqual(courier["recorded"]["reason"], "missing_write_day")
+        self.assertEqual(set(courier["recorded"]), set(courier["current_evidence"]) | {"recorded_through"})
         self.assertEqual(self.ask(query="box supplier")["recorded"]["reason"], "undated")
         self.add(LATE.replace("(by:alice 2026-03-10)", "").replace("refund limit", "ceiling"))
         self.assertEqual(self.ask()["recorded"]["reason"], "missing_write_day")
@@ -194,7 +199,9 @@ class History(unittest.TestCase):
         self.add()
         old = self.note.read_text()
         self.note.write_text(old.replace("50 euros", "40 euros"))
-        self.assertEqual(self.ask()["recorded"]["reason"], "missing_or_edited_history")
+        answer = self.ask()
+        self.assertIn("missing_or_edited_target", answer["current_evidence"]["warnings"])
+        self.assertEqual(answer["recorded"]["reason"], "missing_or_edited_history")
         self.note.write_text(old)
         log = self.vault / ".exograph/writes/2026-02/session.jsonl"
         log.parent.mkdir(parents=True)
@@ -212,6 +219,33 @@ class History(unittest.TestCase):
         with (self.root / "exograph.toml").open("a") as f:
             print('\n[[repo]]\nid="demo"\nurl="./missing"', file=f)
         self.assertEqual(self.ask()["recorded"]["state"], "current")
+
+    def test_anchor_only_evidence_is_unchecked_offline(self):
+        anchor = "code://github.com/acme/pay/src/limit.rs#LIMIT@" + "a" * 40
+        self.note.write_text(self.note.read_text().replace("src:[[Harbor sync 2026-02-02]] @m1", anchor))
+        answer = self.ask()
+        for view in answer["current_evidence"], answer["recorded"]:
+            self.assertEqual(view["state"], "current")
+            self.assertEqual(view["warnings"], ["code_not_checked"])
+            line, = view["current"]
+            self.assertEqual(line["anchors"], [{"anchor": anchor}])
+            self.assertNotIn("has_source", line)
+
+    def test_changed_input_at_final_check_withholds_both_answers(self):
+        # Simulate a different second read without writing anything to the source.
+        args = SimpleNamespace(binary=BINARY, root=self.root, vault=CASE["vault"], note=CASE["note"],
+                               actor="person:alice", chain=[], query=QUESTION["query"],
+                               effective=DAY, recorded_through=DAY)
+        files = history.snapshot(self.root, args.vault)
+        changed = files | {args.note: files[args.note] + LATE + "\n"}
+        before = tree(self.root)
+        with patch.dict(os.environ, {"HOME": str(self.home), "PATH": os.defpath}, clear=True), \
+                patch.object(history, "snapshot", side_effect=[files, changed]):
+            answer = history.report(args)
+        self.assertEqual(tree(self.root), before)
+        for view in answer["current_evidence"], answer["recorded"]:
+            self.assertEqual(view["reason"], "incomplete")
+            self.assertFalse(view["current"])
 
     def test_symlinks_and_unreadable_text_fail_closed(self):
         private = self.root / "vaults/person/bob/secret.md"
@@ -235,6 +269,10 @@ class History(unittest.TestCase):
     def test_bad_query_and_missing_executable(self):
         self.assertIn("UTF-8", self.ask(query=b"limit\xff", code=2))
         self.assertIn("binary", self.ask(binary=self.home / "absent", code=2))
+        invalid = self.home / "invalid"
+        invalid.write_bytes(b"invalid executable")
+        invalid.chmod(0o700)
+        self.assertEqual(self.ask(binary=invalid)["recorded"]["reason"], "server_unavailable")
 
     def test_rejected_caller_cannot_start_server(self):
         result = self.ask(actor="person:undefined")

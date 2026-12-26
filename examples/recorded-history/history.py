@@ -16,6 +16,8 @@ import current_answer as resolver  # noqa: E402
 from snapshot import (Incomplete, ServerUnavailable, Unavailable, config, offline,  # noqa: E402
                       serving, snapshot)
 
+GROUPS = ("current", "previous", "unconfirmed", "upcoming", "undated")
+
 
 def day(text):
     if date.fromisoformat(text).isoformat() != text:
@@ -31,7 +33,7 @@ def stamp(obs):
 
 
 def unknown(reason):
-    return {"state": "unknown", "reason": reason, "current": []}
+    return {"state": "unknown", "reason": reason, "warnings": [], **{key: [] for key in GROUPS}}
 
 
 def log_gap(files):
@@ -91,7 +93,7 @@ def project(client, args, files):
     return projected, unstamped, undated_targets, gap
 
 
-def resolve(client, args):
+def resolve(client, args, *, historical=False):
     # The same resolver as current-answer, for an exact path in a static, private copy.
     reader = resolver.Reader(client)
     loc = {"vault": args.vault, "note": args.note}
@@ -111,25 +113,30 @@ def resolve(client, args):
         warnings.append("same_day_order_unknown")
     if any(broken(obs) for obs in lines):
         warnings.append("missing_or_edited_target")
-    if any(not obs.get("provenance") or not obs["sources"]
+    if any(obs["anchors"] for obs in lines):
+        warnings.append("code_not_checked")
+    if any(not obs.get("provenance") or not (obs["sources"] or obs["anchors"])
            or any(not s["resolved"] for s in obs["sources"]) for obs in lines):
         warnings.append("incomplete_evidence")
     result["warnings"] = warnings
+    trim_citations(result, historical)
     return result, answer
 
 
-def historical_citations(result):
-    # The checksum belongs to a synthetic note. Only cite the surviving rows,
-    # and leave the source references as written, without today's file metadata.
-    for group in ("current", "previous", "unconfirmed", "upcoming", "undated"):
+def trim_citations(result, historical):
+    for group in GROUPS:
         for line in result[group]:
-            line.pop("checksum")
+            # Neither offline server can verify anchors or compute has_source.
             line.pop("has_source")
+            for anchor in line["anchors"]:
+                anchor.pop("drift")
+            if not historical:
+                continue
+            # Omit the synthetic checksum and today's source file metadata.
+            line.pop("checksum")
             for source in line["sources"]:
                 source.pop("file")
                 source.pop("resolved")
-            for anchor in line["anchors"]:
-                anchor.pop("drift")
 
 
 def compare(args, scratch):
@@ -148,7 +155,7 @@ def compare(args, scratch):
         projected, unstamped, targets, gap = project(client, args, files)
 
     with serving(args, scratch / "then", settings, projected) as client:
-        recorded, past = resolve(client, args)
+        recorded, past = resolve(client, args, historical=True)
         for line in past.reader.lines.values():
             written = stamp(line.obs)
             if written is None or written > args.recorded_through:
@@ -158,7 +165,6 @@ def compare(args, scratch):
             # Conversely the match can point at a target blanked for lack of a stamp.
             missing |= any(not p["resolved"] and p["line_id"] in unstamped
                            for p in line.obs["pointers"])
-        historical_citations(recorded)
     if missing:
         recorded = unknown("missing_write_day")
     elif gap or log_gap(files) or "missing_or_edited_target" in recorded["warnings"]:

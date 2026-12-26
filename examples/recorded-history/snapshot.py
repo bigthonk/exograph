@@ -62,7 +62,10 @@ def offline(binary, scratch, settings):
     path.write_text(settings, encoding="utf-8")
 
     def repo(*args):
-        run = subprocess.run([binary, "repo", *args, "--root", scratch], capture_output=True)
+        try:
+            run = subprocess.run([binary, "repo", *args, "--root", scratch], capture_output=True)
+        except OSError as error:
+            raise ServerUnavailable from error
         if run.returncode:
             raise Incomplete
         return json.loads(run.stdout)
@@ -139,7 +142,10 @@ def serving(args, root: Path, settings, files):
     caller = ["--as", args.actor]
     for identity in args.chain:
         caller.extend(["--for", identity])
-    server = mcp.Server(args.binary, root, caller)
+    try:
+        server = mcp.Server(args.binary, root, caller)
+    except OSError as error:
+        raise ServerUnavailable from error
     try:
         try:
             server.handshake()
@@ -157,3 +163,4 @@ def serving(args, root: Path, settings, files):
         yield client
     finally:
         server.close()
+        server.proc.stdout.close()

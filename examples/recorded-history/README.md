@@ -60,13 +60,18 @@ instants](../../docs/decisions/2026-12-23-knowledge-at-time.md).
   target lacks a full write day. No observation, source or file date fills it in.
 - `same_day_order_unknown` flags multiple related observations stamped on
   the same day. There is no within-day cutoff or last-writer tie break.
+- `missing_or_edited_target` flags a review whose target cannot be resolved
+  in today's evidence.
 - `missing_or_edited_history` withholds the historical result if a review
   lacks its target or logged text has disappeared. Either can signal an edit.
   This check is conservative across the selected vault. An unrelated broken
   review or an abandoned write can also block an answer. Unlogged edits,
   moves and deletions can go undetected. No deleted text is recovered.
-- `incomplete_evidence` warns about missing provenance or absent or unresolved
-  sources. Even a stated decision can lack supporting evidence.
+- `incomplete_evidence` warns about missing provenance, an unresolved
+  source or a line with neither source nor code anchor.
+- `code_not_checked` means the command found a code anchor. Both views
+  preserve the citation and omit `drift` and `has_source` because the
+  offline copies contain no repositories.
 - An inaccessible or absent note gives `not_found`. Incomplete reads,
   damaged files or failed checks give `unknown`. None establishes absence
   of a decision. For `server_unavailable`, check the binary, configuration
@@ -94,7 +99,9 @@ Use small, quiescent roots. The command checks inputs again before returning,
 without locking writers. Concurrent changes that revert between reads can
 escape detection. It refuses symbolic links in the walk, invalid UTF-8, files
 over 8 MiB, more than 64 subdirectories in a path, and snapshots over 1,000
-files or 32 MiB. Private scratch directories under `/tmp` are removed on
+files or 32 MiB. Each derived note must fit in 20 reads of up to 400 lines
+each, even when unrelated to the question. A resolution can read at most
+200 observations. Private scratch directories under `/tmp` are removed on
 normal exit. The tests compare source bytes, entries and change times around
 each invocation, even with the temporary directory environment set to the
 source root.
