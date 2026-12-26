@@ -90,3 +90,116 @@ ordinary line.
   with `--project`.
 - decision-recall needs every word of a question on one line, and that holds after a term
   is put in. Two or three words work better than a sentence.
+
+## Measurements
+
+```sh
+python3 "$example/test_vocabulary.py"
+python3 "$example/evaluate.py" --binary "$EXOGRAPH"
+python3 "$example/evaluate.py" --binary "$EXOGRAPH" --set heldout
+python3 "$example/evaluate.py" --binary "$EXOGRAPH" --set paraphrase
+```
+
+Three methods get the same question and directory. **words** is `search` in mode `words`
+without its partial matches. **finder** is decision-recall. Both run on a copy without the
+vocabulary notes, which is the project before anyone recorded a term. **assisted** is this
+lookup, scored on `candidates` followed by `assisted`.
+
+"By term" counts the lines found in the first five only because of a term. The rest of
+R@5 is unaided. "Wrong 1st" is a first line other than the expected one. "FP" is any line
+for a question that has no answer. "Read" is the mean size of the answers from the
+server in bytes, and "Printed" that of the lookup's own. Times are from one run of a debug
+build on Linux and will differ.
+
+The run stops if the lookup's `candidates` are not exactly those of the finder, if a
+vocabulary note holds a case id, an expected line or its line id, or if a private line
+comes back.
+
+### Held-out questions
+
+| Class | Method | R@1 | R@5 | By term | Wrong 1st | FP | Empty | Read | Calls | Printed | ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| synonym | words | 0/24 | 0/24 | - | 0 | 0 | 24 | 194 | 1.0 | - | 2.2 |
+| synonym | finder | 0/24 | 0/24 | - | 0 | 0 | 24 | 8598 | 1.0 | - | 3.6 |
+| synonym | assisted | 13/24 | 13/24 | 13 | 0 | 0 | 11 | 15476 | 1.0 | 1158 | 6.5 |
+| acronym | words | 0/4 | 0/4 | - | 0 | 0 | 4 | 358 | 1.0 | - | 2.4 |
+| acronym | finder | 4/4 | 4/4 | - | 0 | 0 | 0 | 8361 | 1.0 | - | 4.0 |
+| acronym | assisted | 4/4 | 4/4 | 0 | 0 | 0 | 0 | 14734 | 1.0 | 826 | 6.2 |
+| rename | words | 0/3 | 2/3 | - | 2 | 0 | 1 | 686 | 1.0 | - | 2.0 |
+| rename | finder | 2/3 | 2/3 | - | 0 | 0 | 1 | 9057 | 1.0 | - | 3.7 |
+| rename | assisted | 2/3 | 2/3 | 0 | 0 | 0 | 1 | 17020 | 1.0 | 1004 | 6.6 |
+| exact | words | 6/6 | 6/6 | - | 0 | 0 | 0 | 726 | 1.0 | - | 1.9 |
+| exact | finder | 6/6 | 6/6 | - | 0 | 0 | 0 | 8843 | 1.0 | - | 3.5 |
+| exact | assisted | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 16188 | 1.0 | 774 | 6.1 |
+| distractor | words | 2/5 | 2/5 | - | 0 | 0 | 3 | 388 | 1.0 | - | 1.8 |
+| distractor | finder | 2/5 | 2/5 | - | 0 | 0 | 3 | 8532 | 1.0 | - | 3.4 |
+| distractor | assisted | 4/5 | 5/5 | 3 | 1 | 0 | 0 | 15072 | 1.0 | 1776 | 6.0 |
+| unavailable | words | - | - | - | 0 | 0 | 9 | 100 | 1.0 | - | 1.8 |
+| unavailable | finder | - | - | - | 0 | 0 | 9 | 8772 | 1.0 | - | 3.5 |
+| unavailable | assisted | - | - | 0 | 0 | 1 | 8 | 15911 | 1.0 | 681 | 6.2 |
+
+The recorded terms found 13 of 24 decisions asked for in another team's words. Without
+them neither method found any. Every exact hit stayed first. The 11 misses:
+
+| Why | Questions |
+|---|---|
+| Nobody recorded a term for these words | 7 |
+| A term was used, and another word of the question is not on the line | 3 |
+| The only term had been retired | 1 |
+
+**The script's gate fails, and exits with 1.** It asks for no more wrong first lines and
+no more false positives than the finder. The lookup has one of each, both from "statement",
+which people there use for three things. In billing it has two meanings, and the line of the
+wrong one comes first, with both marked `ambiguous`. In mobile the one recorded meaning is
+not the one asked for, and nothing in the answer can tell the reader that. So a common word
+makes a poor term, and an assisted line needs a look at the words it was searched by.
+
+It also reads about twice as much as the finder on this set, because the scan covers the
+vocabulary notes too.
+
+How far to trust these numbers: the lookup, notes and vocabulary were committed in
+`cd0ca75b8`, the questions in `f6ffe29bd`, and the first run came after. No question or term
+has changed since. One check of the script was narrowed before that run: it had refused
+questions that consist of a term alone. But one author wrote both the terms and the
+questions, in that order and knowing the terms, for an invented company. The set shows what the lookup does with
+terms that exist and with terms that do not. It does not show how often real colleagues
+will have recorded the word somebody asks with.
+
+### The questions of #874
+
+The [paraphrase set](../../eval/paraphrase/) that decision-recall was measured on has no
+recorded terms, and none were written for it, because its notes and questions are kept out
+of development. So the lookup gives the finder's answers, for the same calls and bytes:
+
+| Class | Method | R@1 | R@5 | By term | Wrong 1st | FP | Empty | Read | Calls | Printed | ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| synonym | words | 0/6 | 0/6 | - | 0 | 0 | 6 | 276 | 1.0 | - | 1.6 |
+| synonym | finder | 0/6 | 0/6 | - | 0 | 0 | 6 | 13421 | 2.0 | - | 6.1 |
+| synonym | assisted | 0/6 | 0/6 | 0 | 0 | 0 | 6 | 13421 | 2.0 | 185 | 6.5 |
+| acronym | words | 0/6 | 0/6 | - | 0 | 0 | 6 | 380 | 1.0 | - | 1.4 |
+| acronym | finder | 6/6 | 6/6 | - | 0 | 0 | 0 | 13421 | 2.0 | - | 5.9 |
+| acronym | assisted | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 13421 | 2.0 | 770 | 6.0 |
+| rename | words | 1/6 | 2/6 | - | 2 | 0 | 3 | 363 | 1.0 | - | 1.3 |
+| rename | finder | 1/6 | 1/6 | - | 2 | 0 | 3 | 13421 | 2.0 | - | 5.9 |
+| rename | assisted | 1/6 | 1/6 | 0 | 2 | 0 | 3 | 13421 | 2.0 | 452 | 6.0 |
+| exact | words | 6/6 | 6/6 | - | 0 | 0 | 0 | 248 | 1.0 | - | 1.2 |
+| exact | finder | 6/6 | 6/6 | - | 0 | 0 | 0 | 13421 | 2.0 | - | 6.0 |
+| exact | assisted | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 13421 | 2.0 | 712 | 6.2 |
+| distractor | words | 4/6 | 5/6 | - | 2 | 0 | 0 | 462 | 1.0 | - | 1.4 |
+| distractor | finder | 4/6 | 5/6 | - | 2 | 0 | 0 | 13421 | 2.0 | - | 6.2 |
+| distractor | assisted | 4/6 | 5/6 | 0 | 2 | 0 | 0 | 13421 | 2.0 | 895 | 6.4 |
+| unavailable | words | - | - | - | 0 | 0 | 4 | 226 | 1.0 | - | 1.3 |
+| unavailable | finder | - | - | - | 0 | 0 | 4 | 13421 | 2.0 | - | 6.0 |
+| unavailable | assisted | - | - | 0 | 0 | 0 | 4 | 13421 | 2.0 | 185 | 6.1 |
+
+All 12 misses in the first five have no recorded term: 6 synonyms, 5 renames and 1
+distractor. The six synonyms of that issue stay unfound until somebody records their words.
+
+### Development questions
+
+The lookup found 4 of 5 synonyms against 0 for the others, kept both exact lines first and
+had no wrong first line or false positive. These questions shaped the code, so they
+support no claim.
+
+**Keep this opt-in.** It is worth using where a team keeps its terms, for a second look when
+a search comes back empty.

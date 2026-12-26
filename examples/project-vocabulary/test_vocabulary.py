@@ -240,6 +240,26 @@ class Rules(unittest.TestCase):
                          [(1, "wide pane"), (3, "wide window")])
         self.assertEqual([t["said"] for t in answer["assisted"][0]["terms"]], ["broad", "window"])
 
+    def test_overlapping_terms_are_tried_one_at_a_time(self):
+        lines = [hit(1, "Wide pane opens"), term(2, "front window", "pane"),
+                 term(3, "window", "slot"), hit(4, "Front slot shuts")]
+        answer = ask(lines, "front window")
+        self.assertEqual([(c["loc"]["lines"][0], c["searched"], [t["said"] for t in c["terms"]])
+                          for c in answer["assisted"]],
+                         [(1, "pane", ["front window"]), (4, "front slot", ["window"])])
+
+    def test_a_line_is_listed_once_and_two_lines_are_ambiguous(self):
+        lines = [hit(1, "Wide window pane slot"), term(2, "window", "pane"),
+                 term(3, "window", "slot", valid={"from": "2027"})]
+        answer = ask(lines, "window")
+        self.assertEqual((spots(answer["candidates"]), answer["assisted"]), ([("p/a.md", 1)], []))
+        self.assertFalse(answer["ambiguous"])
+        answer = ask([hit(1, "Wide pane slot"), term(2, "wide", "pane"), term(3, "slot", "pane")],
+                     "wide slot pane")
+        self.assertEqual((len(answer["candidates"]), len(answer["assisted"])), (1, 0))
+        lines = [hit(1, "Pane one"), hit(2, "Pane two"), term(3, "window", "pane")]
+        self.assertTrue(ask(lines, "window")["ambiguous"])
+
     def test_a_replacement_in_another_directory_is_followed(self):
         old = hit(1, "Wide pane opens")
         new = hit(1, "Wide pane is shut", note="q/b.md")
