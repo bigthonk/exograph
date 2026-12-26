@@ -26,10 +26,11 @@ class Alternative(unittest.TestCase):
         self.root = Path(home.name, "memory")
         self.scenario = run.load("scenario.json")
 
-    def lookup(self, words, project="decisions", vault=VAULT, code=0, caller=("person:alice", "agent:codex")):
+    def lookup(self, words, project="decisions", vault=VAULT, code=0, caller=("person:alice", "agent:codex"),
+               binary=BINARY):
         result = subprocess.run([
             sys.executable, os.path.join(run.HERE, "decision_record.py"), "alternative",
-            "--binary", BINARY, "--root", self.root, "--for", caller[0], "--as", caller[1],
+            "--binary", binary, "--root", self.root, "--for", caller[0], "--as", caller[1],
             "--vault", vault, "--project", project, words,
         ], capture_output=True, text=True)
         self.assertEqual(result.returncode, code, result.stderr + result.stdout)
@@ -128,13 +129,44 @@ class Alternative(unittest.TestCase):
         self.assertEqual(hidden["status"], "unavailable")
         for project in ("*", "../decisions", "sources"):
             self.assertEqual(self.lookup("overnight", project=project, code=2), hidden)
+        self.assertEqual(self.lookup("overnight", binary=self.root / "absent", code=2), hidden)
+
+    def test_matching_correction_of_an_unrelated_fact_does_not_hide_a_proposal(self):
+        run.seed(BINARY, self.root, self.scenario)
+        fact = "- [fact] Staged rollout needs three people #stated (2026-12-01)"
+        self.note("decisions/facts.md", "Facts", fact)
+        self.note("decisions/options.md", "Options",
+                  "- [rejected] Staged rollout #stated (2026-12-01)",
+                  "- [supersedes] Staged rollout needs six people [[Facts#^%s]] #stated (2026-12-02)"
+                  % record.line_id(fact))
+        run.sync(BINARY, self.root)
+        match, = self.lookup("staged rollout")["matches"]
+        self.assertEqual(match["recorded_as"], "rejected")
+        self.assertEqual(self.lookup("six people", code=1)["status"], "no_match")
+
+    def test_direct_pointers_without_a_decision(self):
+        run.seed(BINARY, self.root, self.scenario)
+        question = "- [question] Which rollout? #stated (2026-12-01)"
+        option = "- [alternative] Staged rollout [[Plan#^%s]] #stated (2026-12-01)" % record.line_id(question)
+        link = "[[Plan#^%s]]" % record.line_id(option)
+        self.note("decisions/plan.md", "Plan", question, option,
+                  "- [rejected] No region by region " + link + " #stated (2026-12-02)",
+                  "- [next] Reconsider with extra staff " + link + " #stated (2026-12-03)")
+        run.sync(BINARY, self.root)
+        match, = self.lookup("staged rollout")["matches"]
+        self.assertEqual(match["decisions"], [])
+        self.assertEqual(match["questions"][0]["text"], "Which rollout?")
+        self.assertEqual(match["next"][0]["text"], "Reconsider with extra staff")
+        rejection, = match["related_options"]
+        self.assertEqual(rejection["recorded_as"], "rejected")
+        self.assertEqual(rejection["option"][0]["text"], "No region by region")
 
     def test_hidden_source_guess_and_wrong_quote_are_not_reasons(self):
         run.seed(BINARY, self.root, self.scenario)
         self.note("sources/private.md", "Private", "m1 Private staffing limit", vault="person/bob")
         self.note("decisions/options.md", "Hidden", "- [rejected] Weekend secret #stated (2026-12-01)",
                   vault="person/bob")
-        option = "- [rejected] Weekend #stated (2026-12-01)"
+        option = "- [rejected] Weekend #stated src:[[Private]] @m1 (2026-12-01)"
         link = "[[Options#^%s]]" % record.line_id(option)
         self.note("decisions/options.md", "Options", option,
                   "- [reason] Private staffing limit " + link + " #stated src:[[Private]] @m1 (2026-12-01)",
@@ -143,19 +175,44 @@ class Alternative(unittest.TestCase):
         run.sync(BINARY, self.root)
         answer = self.lookup("weekend")
         option, = answer["matches"][0]["option"]
+        self.assertTrue(option["missing_source"])
+        self.assertEqual(option["sources"], [])
         self.assertEqual([r["status"] for r in option["reasons"]], ["unverified", "unverified", "guess"])
         for text in ("Private", "Wrong quote", "fatigue"):
             self.assertNotIn(text, json.dumps(answer))
         self.assertEqual(self.lookup("Weekend", vault="person/bob", code=2), {"status": "unavailable"})
 
-    def test_unresolved_rename_and_large_answer_are_incomplete(self):
+    def test_unresolved_rename_is_incomplete(self):
         run.seed(BINARY, self.root, self.scenario)
         self.note("decisions/options.md", "Options",
-                  "- [supersedes] Overnight [[Missing#^0123456789ab]] #stated (2026-12-01)",
-                  "- [alternative] Huge " + "a" * 65535 + " #stated (2026-12-01)")
+                  "- [supersedes] Overnight [[Missing#^0123456789ab]] #stated (2026-12-01)")
         run.sync(BINARY, self.root)
-        for words in ("overnight", "huge"):
-            self.assertEqual(self.lookup(words, code=2), {"status": "unavailable"})
+        self.assertEqual(self.lookup("overnight", code=2), {"status": "unavailable"})
+
+    def test_ambiguous_and_out_of_project_corrections_are_incomplete(self):
+        run.seed(BINARY, self.root, self.scenario)
+        old = "- [alternative] Overnight #stated (2026-12-01)"
+        other = "- [rejected] Midnight #stated (2026-12-01)"
+        self.note("decisions/options.md", "Options", old, other,
+                  "- [supersedes] Evening [[Options#^%s]] [[Options#^%s]] #stated (2026-12-02)"
+                  % (record.line_id(old), record.line_id(other)))
+        self.note("plans/plan.md", "Plan", old)
+        self.note("outside/update.md", "Update",
+                  "- [supersedes] Secret [[Plan#^%s]] #stated (2026-12-02)" % record.line_id(old))
+        run.sync(BINARY, self.root)
+        for project in ("decisions", "plans"):
+            self.assertEqual(self.lookup("overnight", project=project, code=2), {"status": "unavailable"})
+
+    def test_large_answers_are_incomplete(self):
+        run.seed(BINARY, self.root, self.scenario)
+        self.note("large/option.md", "Large", "- [alternative] Huge " + "a" * 65200 + " #stated (2026-12-01)")
+        option = "- [alternative] Huge #stated (2026-12-01)"
+        self.note("many/option.md", "Many", option, *[
+            "- [reason] Reason %d [[Many#^%s]] #hunch (2026-12-01)" % (n, record.line_id(option))
+            for n in range(100)])
+        run.sync(BINARY, self.root)
+        for project in ("large", "many"):
+            self.assertEqual(self.lookup("huge", project=project, code=2), {"status": "unavailable"})
 
     def test_review_condition_and_corrected_reason_follow_their_own_pointers(self):
         run.seed(BINARY, self.root, self.scenario)

@@ -131,8 +131,9 @@ the scenario in a temporary root and runs the lookup as a new process. `run.py -
 alone creates only the sources and configuration.
 
 - A project here is one directory tree in one vault. Keep separate projects in separate
-  directories, for example `decisions/juniper` and `decisions/spruce`. Give the path without
-  a trailing slash or glob. The vault controls access. The directory narrows the results
+  directories, for example `decisions/juniper` and `decisions/spruce`. Use letters, digits,
+  underscores, hyphens and internal dots in directory names. Omit spaces, globs and
+  the trailing slash. The vault controls access. The directory narrows the results
   within it. The command calls only `search`, `read` and `links` as the named caller.
   The server still indexes and logs those reads.
 - All the words must occur together in one version of an option, in any order, ignoring
@@ -144,14 +145,20 @@ alone creates only the sources and configuration.
   affected line, or a condition for reconsidering it as a `[next]` pointing at the
   decision. `latest` means nothing replaced that line. Check `valid` for when it holds.
   The reader shows the words and dates without deciding whether the tradeoff still applies.
-- Only pointers connect the option to a decision. Each version keeps its own reasons.
+- Only pointers connect the option to a decision. Questions and next steps can also
+  point directly to the option. Check `related_options` for a directly linked option,
+  such as a later rejection of a proposal that was originally just discussed. The
+  lookup follows these links one hop and keeps each option's classification separate.
+- Each version keeps its own reasons.
   `cited` requires the stated words at every cited message. `direct` gives the owner's
   unsourced statement and where it was given. `guess` and `unverified` withhold the
   explanation, including when a source cannot be read. For other lines, `sources` lists
   readable message references without checking the wording, and `missing_source` flags
-  any that could not be checked. Empty lists mean no visible linked item. Older inline
+  any that could not be checked. Empty lists mean no such visible link **within this
+  project**. Other directories may hold related records. A replacement outside the
+  project leaves the history incomplete and the lookup unavailable. Older inline
   explanations stay in the option text.
-- JSON `found` (exit 0) returns up to five options, stated rejections first, then in
+- JSON `found` (exit 0) returns up to five matches, stated rejections first, then in
   path and line order. `more` means narrow the words. `no_match` (exit 1) means none in
   the visible records matched. `unavailable` (exit 2) covers missing or inaccessible
   records, incomplete searches, ambiguous corrections and exceeded limits. Check the
@@ -346,7 +353,7 @@ reason needs another home: the user's words filed under `sources/`, and cited.
   rest.
 - **What a reader is shown as session context is what the server serves that reader**
   (contract 7.5): a note of a vault the reader does not reach is not listed.
-- **CI does not run this.** Run the two commands above.
+- **CI does not run this.** Run the commands under [Run it](#run-it).
 
 ## Files
 

@@ -36,6 +36,7 @@ class Project(record.Memory):
 
     def __init__(self, client, vault, project):
         super().__init__(client)
+        self.vault, self.prefix = vault, project + "/"
         self.lines = {}
         self.remaining = 100
         for path, checksum in sorted(project_notes(client, vault, project).items()):
@@ -59,7 +60,11 @@ class Project(record.Memory):
                     raise record.Stop("ambiguous correction")
 
     def line(self, key):
-        return self.lines.get(key)
+        # A correction may be about a fact in a note with no decision
+        # categories. Allow start() to identify that original in this project.
+        if key[0] == self.vault and key[1].startswith(self.prefix):
+            return super().line(key)
+        return None
 
     def linked(self, versions, category):
         """A pointer in either direction, to or from any version of this part."""
@@ -103,11 +108,19 @@ class Project(record.Memory):
     def context(self, versions, category):
         return [self.describe(line) for part in self.linked(versions, category) for line in part]
 
-    def match(self, option):
+    def proposal(self, option):
         return {"recorded_as": recorded_as(option[0]), "option": self.with_reasons(option),
+                "questions": self.context(option, "question"), "next": self.context(option, "next"),
                 "decisions": [{"versions": self.with_reasons(plan),
                                "questions": self.context(plan, "question"), "next": self.context(plan, "next")}
                               for plan in self.linked(option, "decision")]}
+
+    def match(self, option):
+        # One hop only. An option pointing at another is not necessarily
+        # a rename, so keep both histories and both classifications.
+        related = self.linked(option, "rejected") + self.linked(option, "alternative")
+        return dict(self.proposal(option), related_options=[
+            self.proposal(other) for other in related if other is not option])
 
 
 def recorded_as(first):
@@ -127,6 +140,8 @@ def lookup(client, vault, project, words):
             continue
         if asked <= set(record.question_words.words_of(record.fold(line["words"]))):
             if key not in memory.owner:
+                if memory.start(line)["category"] not in record.CATEGORIES:
+                    continue
                 raise record.Stop("no original for this correction")
             found.add(memory.owner[key])
     options = [part for key, part in memory.parts.items()

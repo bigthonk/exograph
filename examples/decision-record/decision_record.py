@@ -11,6 +11,9 @@
 edit. `draft` checks FILE against the memory and prints the lines it would add, or what in
 it is not supported and what to do instead. Both only read.
 
+`alternative` reads the project for proposals and prints JSON. It exits 0 with
+matches, 1 for a completed search with none and 2 for unavailable data.
+
 A reason that no source gives is never taken from FILE. It is passed by the user, in
 their own words, with `--reason` and where they said it with `--said`.
 
@@ -164,7 +167,7 @@ def main():
         try:
             with record.Client(record.find_binary(args.binary), root, args.chain + [args.actor]) as client:
                 answer = alternative.lookup(client, args.vault, args.project, args.words)
-        except (record.Stop, RuntimeError, OSError):
+        except (record.Stop, RuntimeError, OSError, SystemExit):  # find_binary exits if there is no binary
             print(record.dump({"status": "unavailable"}))
             return 2
         print(record.dump(answer))
