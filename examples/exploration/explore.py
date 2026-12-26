@@ -82,7 +82,7 @@ def origins(records):
     return roots
 
 
-def observations(snapshot):
+def observations(snapshot, projects):
     readable = strings(snapshot["readable_refs"])
     records = {}
     require(isinstance(snapshot["records"], list))
@@ -93,17 +93,20 @@ def observations(snapshot):
             records[ref] = row
     require(records.keys() == readable)
     roots = origins(records)
+    scoped = set()
     groups = defaultdict(list)
     for ref in sorted(set(roots.values())):
         row = records[ref]
         trigger = text(row["trigger"])
         symptom = text(row["symptom"])
-        text(row["project"])
+        # A trial record, e.g. a timeout, may have no recognized measurement.
+        if text(row["project"]) in projects:
+            scoped.add(ref)
         count(row["seq"])
         test = TESTS.get(trigger)
         if test and symptom in (test.symptom, test.alternative):
             groups[trigger].append(row)
-    return roots, groups
+    return roots, scoped, groups
 
 
 def history(snapshot, roots, groups):
@@ -134,6 +137,7 @@ def history(snapshot, roots, groups):
             strings(result["limitations"])
             evidence = strings(result["result_refs"])
             require(evidence <= context)
+            require(refs.isdisjoint(roots.get(ref) for ref in evidence))
             outcome = result["outcome"]
             require(outcome in ("supported", "refuted", "failed", "inconclusive"))
             if outcome in ("supported", "refuted"):
@@ -203,17 +207,16 @@ def select(snapshot):
     limit = count(policy["limit"])
     per_topic = count(policy["per_topic"])
     minutes = count(policy["minutes"])
-    roots, groups = observations(snapshot)
+    roots, scoped, groups = observations(snapshot, projects)
     prior = history(snapshot, roots, groups)
     trial_outputs = {roots[ref] for items in prior.values() for item in items
                      for ref in item.get("result_refs", []) if ref in roots}
+    independent = scoped - trial_outputs
     ranked = []
     visible_prior = []
     for key, test in TESTS.items():
         if test.topic not in topics:
             continue
-        rows = [row for row in groups[key] if row["project"] in projects]
-        scoped = {row["ref"] for row in rows}
         # Dropping even a wholly disjoint request could repeat an exhausted test.
         for item in sorted(prior[key], key=lambda item: item["request_id"]):
             require(scoped.issuperset(item["evidence_refs"]))
@@ -221,7 +224,7 @@ def select(snapshot):
                 if ref in roots:
                     require(roots[ref] in scoped)
             visible_prior.append(item)
-        rows = [row for row in rows if row["ref"] not in trial_outputs]
+        rows = [row for row in groups[key] if row["ref"] in independent]
         breadth = len({row["project"] for row in rows if row["symptom"] == test.symptom})
         if breadth >= 2:
             ranked.append((-breadth, test.minutes, key, rows))

@@ -209,6 +209,23 @@ class Exploration(unittest.TestCase):
         self.data["records"][-2]["project"] = "Elsewhere"
         self.assertEqual(explore.propose(self.data)["coverage"], "incomplete")
 
+    def test_trial_without_measurement_does_not_hide_other_questions(self):
+        for outcome in ("failed", "inconclusive"):
+            self.data = sample()
+            self.remember(outcome)
+            self.data["readable_refs"].append("trial")
+            self.data["records"].append(dict(self.data["records"][0], ref="trial",
+                                             seq=9, symptom="timeout"))
+            self.assertEqual(tests(self.data), ["rename"])
+            self.assertEqual(explore.propose(self.data)["prior"][0]["outcome"], outcome)
+
+    def test_a_trial_output_cannot_be_its_own_input(self):
+        self.remember("refuted")
+        self.data["readable_context_refs"].append("a1")
+        self.data["history"][0]["result"]["result_refs"].append("a1")
+        # The request cites a copy of a1.
+        self.assertEqual(explore.propose(self.data)["coverage"], "incomplete")
+
     def test_a_later_success_alone_does_not_reopen_a_failure_pattern(self):
         self.remember("supported")
         self.data["readable_refs"].append("s1")

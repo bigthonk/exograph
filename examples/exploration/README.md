@@ -42,9 +42,11 @@ hypothesis in that test only. A single save cannot prove a display bug.
    on a missing source, a partial search or an incomplete history.
 3. Review the ranked hypotheses. Only if someone elects to schedule one,
    check scope, test registration, budget and approval again and pass
-   just its `request` to an executor. The retry case uses the
-   [Factory investigation](https://github.com/bigthonk/factory/issues/110)
-   test ID and observation names. Rename and restart are local proposals
+   just its `request` to an executor. The retry case uses the test ID from
+   [Factory issue 110](https://github.com/bigthonk/factory/issues/110)
+   and the observation names `single_save` and `duplicate_save` proposed
+   in [Factory PR 118](https://github.com/bigthonk/factory/pull/118).
+   Rename and restart are local proposals
    with no assumed executor. The program reads stdin and prints JSON.
    It never runs a test, opens an issue or writes to memory.
 4. Retain the full request in `history` when scheduled. After separately
@@ -84,6 +86,9 @@ hypothesis in that test only. A single save cannot prove a display bug.
   reopens the question. A later success alone does not, even after a
   supported result. Keep trial outputs in `result_refs` with their original
   identities. The selector excludes them and their copies from discovery.
+  A result that lists its own request's inputs as outputs makes the
+  snapshot incomplete. A trial record can describe a timeout even when
+  neither expected outcome was observed.
   Keep the verified `limitations` as a list of strings suitable for this
   audience. The report includes them with the request and attempt IDs.
   Even `failed` and `inconclusive` attempts exhaust this budget. Neither
