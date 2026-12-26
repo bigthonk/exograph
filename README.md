@@ -144,15 +144,11 @@ See the [tool schemas](docs/contract/tools-v2.json) and [access rules](docs/CONT
 curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh
 ```
 
-Then make your memory, if the program that is installed now is 0.2.0:
+Once it says `Installed exograph` and a version, make your memory:
 
 ```sh
-~/.local/bin/exograph --version | grep -Fx 'exograph 0.2.0' && ~/.local/bin/exograph init
+~/.local/bin/exograph init
 ```
-
-If it doesn't print `exograph 0.2.0`, the download failed or gave you another release. Don't
-run `init` on its own then, though the installer suggests it: 0.1.0 replaces a server named
-`exograph` that Codex already has ([what to do](docs/GUIDE.md#set-up-for-one-person)).
 
 You need macOS or Linux on a 64-bit Intel, AMD or Arm machine, `curl` and `git`. `init`
 makes your memory, in `~/exograph` by default, connects it to whichever of Claude Code,
@@ -160,7 +156,8 @@ Claude Desktop, Cursor and Codex you have, and prints the result for each. One t
 already has a server named `exograph` is left as it is, and `init` says how to replace it
 ([more](docs/GUIDE.md#check-the-clients)). If the installer says `~/.local/bin` is not on
 your `PATH`, add it as shown there. Homebrew is covered in the [guide](docs/GUIDE.md#install).
-`cargo install exograph` still builds 0.1.0.
+`cargo install exograph` still builds 0.1.0, whose `init` replaces a server named `exograph`
+that Codex already has ([what to do](docs/GUIDE.md#check-the-clients)).
 
 **Coming from 0.1.0?** Quit the assistants that use Exograph and copy your memory as the
 [release notes](https://github.com/bigthonk/exograph/releases/tag/v0.2.0) show. Run the `curl`
@@ -189,7 +186,7 @@ tried it. Your assistant may ask you to allow the tool. Then pick either route:
 This opens a map of your notes in the browser, with search, recent activity, a review queue
 and a briefing on what changed while you were away. In a new memory it shows how to save
 your first note. It listens on your own machine only, needs 0.2.0 and is a
-[preview](docs/GUIDE.md#browse-your-memory-source-build).
+[preview](docs/GUIDE.md#browse-your-memory).
 
 ### Add your code
 
