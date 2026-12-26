@@ -1,5 +1,6 @@
 """Offline checks with the public eval/current fixture and a local portable binary."""
 
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -23,20 +24,26 @@ class Citations(unittest.TestCase):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.env = {"HOME": home.name, "PATH": os.environ["PATH"]}
+        if "TZ" in os.environ:
+            self.env["TZ"] = os.environ["TZ"]
         self.root = shutil.copytree(FIXTURE, Path(home.name) / "root")
         self.org = self.root / "vaults/org"
         self.caller = ["--root", self.root, "--as", "agent:reader", "--for", "person:alex"]
 
-    def loc(self, number, note="operations.md", vault="org"):
+    def line(self, number, note="operations.md", vault="org"):
         args = dict(vault=vault, note=note, lines=[number, number], verbosity="detailed")
         output = subprocess.check_output(
             [BINARY, "call", *self.caller, "read", json.dumps(args)], env=self.env
         )
-        return json.loads(output)["lines"][0]["loc"]
+        return json.loads(output)["lines"][0]
+
+    def loc(self, number, note="operations.md", vault="org"):
+        return self.line(number, note, vault)["loc"]
 
     def run_cli(self, raw, code, day="2026-03-01"):
+        date_args = [] if day is None else ["--on", day]
         job = subprocess.run(
-            [sys.executable, HERE / "verify.py", "--binary", BINARY, *self.caller, "--on", day],
+            [sys.executable, HERE / "verify.py", "--binary", BINARY, *self.caller, *date_args],
             input=raw, capture_output=True, env=self.env, timeout=15,
         )
         self.assertEqual(job.returncode, code, job)
@@ -44,7 +51,15 @@ class Citations(unittest.TestCase):
         body = json.loads(job.stdout)
         self.assertIs(body["ok"], code == 0)
         self.assertEqual(body["check"], "structure")
+        if code != 2:
+            self.assertEqual(body.keys(), {"ok", "check", "on", "results"})
+            if day is not None:
+                self.assertEqual(body["on"], day)
         return body
+
+    def check_one(self, loc, day, code, **result):
+        body = self.run_cli(json.dumps([loc]).encode(), code, day)
+        self.assertEqual(body["results"], [result])
 
     def check(self, locations, *expected, day="2026-03-01"):
         code = int(any(status != "verified" for status in expected))
@@ -92,10 +107,14 @@ class Citations(unittest.TestCase):
 
         for _ in range(2):
             before = snapshot()
-            self.check([old], "verified", day="2026-12-31")
-            future, = self.check([new], "invalid", day="2026-12-31")
-            self.assertEqual(future["effective"], [])
+            self.assertEqual(self.line(12)["superseded_by"], [new])
+            self.check_one(old, "2026-12-31", 0, status="verified")
+            self.check_one(new, "2026-12-31", 1, status="invalid",
+                           reason="not_effective", effective=[])
             self.check([old, new], "invalid", "verified", day="2027-01-01")
+            self.check_one(old, "2027-01-01", 1, status="invalid",
+                           reason="not_effective", effective=[new])
+            self.check_one(new, "2027-01-01", 0, status="verified")
             self.assertEqual(before, snapshot())
             if not (self.root / "index").exists():
                 subprocess.run([BINARY, "sync", "--no-fetch", "--root", self.root],
@@ -222,10 +241,56 @@ class Citations(unittest.TestCase):
         previous = self.loc(16)["line_id"]
         with (self.org / "operations.md").open("a") as f:
             f.write(f"- [supersedes] Update [[Operations#^{previous}]] #stated (2026-06)\n")
-        first = self.loc(16)
-        self.check([first], "verified", day="2026-05-31")
-        self.check([first], "incomplete", day="2026-06-01")
-        self.check([first], "invalid", day="2027-01-01")
+        first, replacement = self.loc(16), self.loc(17)
+        self.check_one(first, "2026-05-31", 0, status="verified")
+        self.check_one(first, "2026-06-01", 1, status="incomplete")
+        self.check_one(replacement, "2026-06-01", 0, status="verified")
+        self.check_one(first, "2027-01-01", 1, status="invalid",
+                       reason="not_effective", effective=[replacement])
+
+    def test_review_without_pointer(self):
+        categories = ("supersedes", "endorsed", "contradiction")
+        with (self.org / "operations.md").open("a") as f:
+            for category in categories:
+                f.write(f"- [{category}] Missing pointer #stated (2026-01-01)\n")
+        for number, category in enumerate(categories, 16):
+            with self.subTest(category=category):
+                review = self.line(number)
+                self.assertEqual(review["category"], category)
+                self.assertEqual(review["pointers"], [])
+                self.check_one(review["loc"], "2026-06-01", 1, status="incomplete")
+
+    def test_unresolved_endorsement(self):
+        target = self.loc(14)["line_id"]
+        with (self.org / "revisions.md").open("a") as f:
+            f.write(f"- [endorsed] Checked [[Operations#^{target}]] #stated (2026-06-01)\n")
+        endorsement = self.loc(11, "revisions.md")
+        self.check_one(endorsement, "2026-05-31", 1, status="invalid",
+                       reason="not_effective", effective=[])
+        self.check_one(endorsement, "2026-06-01", 0, status="verified")
+        # Change only the target line's ID, leaving the endorsement untouched.
+        note = self.org / "operations.md"
+        note.write_text(note.read_text().replace("at noon", "at one"))
+        review = self.line(11, "revisions.md")
+        self.assertEqual(review["loc"], endorsement)
+        self.assertEqual(review["pointers"], [
+            dict(type="endorses", target="Operations", line_id=target, resolved=False)
+        ])
+        self.check_one(endorsement, "2026-06-01", 1, status="incomplete")
+
+    def test_default_day_is_utc(self):
+        with (self.org / "operations.md").open("a") as f:
+            f.write("- [rule] Open daily #stated (2000-01-01)\n")
+        raw = json.dumps([self.loc(16)]).encode()
+        # Opposite local dates expose a local-time default at any hour.
+        for zone in ("UTC-14", "UTC+12"):
+            with self.subTest(zone=zone):
+                self.env["TZ"] = zone
+                before = datetime.now(timezone.utc).date().isoformat()
+                body = self.run_cli(raw, 0, day=None)
+                after = datetime.now(timezone.utc).date().isoformat()
+                self.assertIn(body["on"], (before, after))
+                self.assertEqual(body["results"], [{"status": "verified"}])
 
     def test_incomplete_reads(self):
         loc = self.loc(10)
