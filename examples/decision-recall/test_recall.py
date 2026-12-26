@@ -501,6 +501,7 @@ class Limits(unittest.TestCase):
         loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "line_id": "111111111111", "checksum": "a"}
         for cat, prov in (("proposal", "stated"), ("decision", "hunch"), ("rejected", "stated")):
             search = Mock()
+            search.project = None
             search.hits.return_value = [{
                 "loc": loc, "text": [f"- [{cat}] Kiln door stays open #{prov}"],
                 "line": {"category": cat, "provenance": prov, "unsourced": "s",
@@ -511,6 +512,44 @@ class Limits(unittest.TestCase):
             self.assertEqual(ans["first_choice"]["reason"], "non_current_status")
             self.assertIsNone(ans["first"])
             self.assertEqual([c["loc"] for c in ans["competing"]], [loc])
+
+    def test_shared_directory_not_specific_and_legacy_path_demotes_without_hiding_alone(self):
+        loc_a = {"vault": "org", "note": "engineering/alpha.md", "lines": [1, 1],
+                 "line_id": "111111111111", "checksum": "a"}
+        loc_b = {"vault": "org", "note": "engineering/beta.md", "lines": [1, 1],
+                 "line_id": "222222222222", "checksum": "b"}
+        toks = recall.specific_path_tokens([{"loc": loc_a}, {"loc": loc_b}], None)
+        self.assertEqual(toks[("org", "engineering/alpha.md")], {"alpha"})
+        self.assertEqual(toks[("org", "engineering/beta.md")], {"beta"})
+
+        # A lone active decision in a legacy-named directory is not hidden,
+        # but is demoted below a competing active decision in a standard path.
+        legacy = {
+            "loc": {"vault": "org", "note": "legacy/rules.md", "lines": [1, 1],
+                    "line_id": "333333333333", "checksum": "c"},
+            "text": ["- [decision] Kiln seal is copper #stated"],
+            "line": {"category": "decision", "provenance": "stated", "unsourced": "s",
+                     "valid": {"from": "2020"}, "pointers": [], "sources": [], "anchors": []},
+        }
+        active = {
+            "loc": {"vault": "org", "note": "zeta/rules.md", "lines": [1, 1],
+                    "line_id": "444444444444", "checksum": "d"},
+            "text": ["- [decision] Kiln seal is steel #stated"],
+            "line": {"category": "decision", "provenance": "stated", "unsourced": "s",
+                     "valid": {"from": "2020"}, "pointers": [], "sources": [], "anchors": []},
+        }
+        search = Mock()
+        search.project = None
+        search.hits.return_value = [legacy]
+        alone = recall.find(search, "kiln seal")
+        self.assertEqual(alone["decision"], "select")
+        self.assertEqual(alone["first"]["loc"], legacy["loc"])
+
+        search.hits.return_value = [legacy, active]
+        competing = recall.find(search, "kiln seal")
+        self.assertEqual(competing["decision"], "select")
+        self.assertEqual(competing["first"]["loc"], active["loc"])
+        self.assertEqual([c["loc"] for c in competing["competing"]], [legacy["loc"]])
 
     def test_gate_requires_vocabulary_gain_and_no_regressions(self):
         hit = (True, True, False, False)

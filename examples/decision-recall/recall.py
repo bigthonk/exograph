@@ -336,7 +336,7 @@ def follow(hit, lines):
     return hit, chain
 
 
-def specific_path_tokens(raw_hits):
+def specific_path_tokens(raw_hits, explicit_project=None):
     """Tokens from visible non-source note paths that uniquely identify a project or note."""
     notes = {(hit["loc"]["vault"], hit["loc"]["note"])
              for hit in raw_hits if not hit["loc"]["note"].startswith("sources/")}
@@ -345,11 +345,9 @@ def specific_path_tokens(raw_hits):
     stem_owners = defaultdict(set)
     note_dir_tokens = {}
     note_stem_tokens = {}
-    distinct_dirs = set()
     for vault, note in notes:
         path = PurePosixPath(note)
         parts = [p for p in path.parent.parts if p not in ("", ".")]
-        distinct_dirs.add((vault, tuple(parts)))
         d_toks = set()
         for idx, part in enumerate(parts):
             prefix = (vault, tuple(parts[:idx + 1]))
@@ -366,11 +364,11 @@ def specific_path_tokens(raw_hits):
         note_stem_tokens[(vault, note)] = s_toks
 
     out = {}
-    multi_dir = len(distinct_dirs) > 1
     for key in notes:
         specific_dirs = {
             tok for tok in note_dir_tokens[key]
-            if len(dir_owners[tok]) == 1 and (not multi_dir or len(dir_note_counts[tok]) < len(notes))
+            if len(dir_owners[tok]) == 1
+            and (explicit_project is not None or len(dir_note_counts[tok]) < len(notes))
         }
         specific_stems = {
             tok for tok in note_stem_tokens[key]
@@ -511,12 +509,13 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
     fm_status = fm.get("status", "").casefold()
     fm_type = fm.get("type", "").casefold()
     note_superseded = bool(rel_info.get("superseded_by_note"))
-    note_non_current = (
-        (not is_source_layer and is_non_current_path(loc["note"]))
-        or fm_status in NON_CURRENT_FRONTMATTER
+    explicit_non_current_note = (
+        fm_status in NON_CURRENT_FRONTMATTER
         or fm_type in ("archive", "draft")
         or note_superseded
     )
+    heuristic_non_current_path = not is_source_layer and is_non_current_path(loc["note"])
+    note_non_current = explicit_non_current_note or heuristic_non_current_path
     cited_by_candidate = is_source_layer and note_key in cited_source_notes
 
     if line is not None:
@@ -576,12 +575,12 @@ def evaluate_candidate(entry, query_set, note_tokens, endorsements, contradictio
 
     if line is not None and cat_tier == 4:
         authority_bucket = 4
-    elif (disputed or note_non_current or cited_by_candidate
+    elif (disputed or explicit_non_current_note or cited_by_candidate
           or (line is not None and (cat_tier == 3 or prov_tier >= 3))):
         authority_bucket = 3
     elif is_source_layer:
         authority_bucket = 2
-    elif line is not None and (cat_tier == 2 or prov_tier in (1, 2)):
+    elif heuristic_non_current_path or (line is not None and (cat_tier == 2 or prov_tier in (1, 2))):
         authority_bucket = 1
     else:
         authority_bucket = 0
@@ -858,7 +857,8 @@ def find(search, question):
     today = date.today().isoformat()
     future_locs = {location(hit["loc"]) for hit in raw_hits
                    if "lines" in hit["loc"] and start(hit) > today}
-    note_tokens = specific_path_tokens(raw_hits)
+    explicit_project = search.project if isinstance(getattr(search, "project", None), str) else None
+    note_tokens = specific_path_tokens(raw_hits, explicit_project)
     scheduled = {}
     lines = {}
     inactive_locs = set()
