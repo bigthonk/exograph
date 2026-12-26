@@ -4,6 +4,7 @@ const CALLER_IDENTITY = /^(person|agent):([a-z0-9][a-zA-Z0-9-]*)$/;
 const OWNER_IDENTITY = /^(person|team):([a-z0-9][a-zA-Z0-9-]*)$/;
 const AGENT_IDENTITY = /^agent:([a-z0-9][a-zA-Z0-9-]*)$/;
 const SAFE_LABEL = /^[a-zA-Z0-9._-]{1,64}$/;
+const MAX_JSON_DEPTH = 64;
 
 // Reject pasted bearer tokens or credential snippets anywhere in text, without echoing them.
 const CREDENTIAL_PATTERN =
@@ -88,7 +89,6 @@ export type ObservedWriterOption = {
   identityKey: string;
   label: string;
   payload: string;
-  author: Author;
   vault: string;
 };
 
@@ -140,11 +140,19 @@ function sameOwners(a: Record<string, string>, b: Record<string, string>): boole
   );
 }
 
-// Walks syntactically valid JSON text to detect duplicate property names in any object,
-// which JSON.parse() would otherwise silently overwrite.
-function hasDuplicateJsonKeys(text: string): boolean {
+type JsonScanResult = 'ok' | 'duplicate_key' | 'too_deep';
+
+// Iteratively scans syntactically valid JSON text to detect duplicate property names
+// in any object and enforce a nesting cap without risking JS call-stack overflow.
+function scanJsonStructure(text: string): JsonScanResult {
+  type Frame =
+    | { kind: 'object'; state: 'key_or_end' | 'key' | 'after_value'; keys: Set<string> }
+    | { kind: 'array'; state: 'value_or_end' | 'after_value' };
+
   let pos = 0;
   const len = text.length;
+  const stack: Frame[] = [];
+  let expectValue = true;
 
   function skipWs() {
     while (pos < len) {
@@ -171,83 +179,101 @@ function hasDuplicateJsonKeys(text: string): boolean {
     return '';
   }
 
-  function scanValue(): boolean {
+  while (pos < len) {
     skipWs();
-    if (pos >= len) return false;
-    const ch = text[pos];
-    if (ch === '"') {
-      readString();
-      return false;
-    }
-    if (ch === '{') {
-      pos += 1;
-      const keys = new Set<string>();
-      skipWs();
-      if (text[pos] === '}') {
+    if (pos >= len) break;
+
+    if (expectValue) {
+      const ch = text[pos];
+      if (ch === '{') {
+        if (stack.length >= MAX_JSON_DEPTH) return 'too_deep';
         pos += 1;
-        return false;
+        stack.push({ kind: 'object', state: 'key_or_end', keys: new Set<string>() });
+        expectValue = false;
+      } else if (ch === '[') {
+        if (stack.length >= MAX_JSON_DEPTH) return 'too_deep';
+        pos += 1;
+        stack.push({ kind: 'array', state: 'value_or_end' });
+        expectValue = false;
+      } else if (ch === '"') {
+        readString();
+        expectValue = false;
+      } else {
+        while (pos < len) {
+          const c = text[pos];
+          if (
+            c === ',' ||
+            c === '}' ||
+            c === ']' ||
+            c === ' ' ||
+            c === '\t' ||
+            c === '\n' ||
+            c === '\r'
+          ) {
+            break;
+          }
+          pos += 1;
+        }
+        expectValue = false;
       }
-      while (pos < len) {
-        skipWs();
-        if (text[pos] !== '"') return false;
+      continue;
+    }
+
+    const top = stack[stack.length - 1];
+    if (!top) break;
+
+    if (top.kind === 'object') {
+      if (top.state === 'key_or_end' && text[pos] === '}') {
+        pos += 1;
+        stack.pop();
+        continue;
+      }
+      if (top.state === 'key_or_end' || top.state === 'key') {
+        if (text[pos] !== '"') return 'ok';
         const key = readString();
-        if (keys.has(key)) return true;
-        keys.add(key);
+        if (top.keys.has(key)) return 'duplicate_key';
+        top.keys.add(key);
         skipWs();
         if (text[pos] === ':') pos += 1;
-        if (scanValue()) return true;
-        skipWs();
-        if (text[pos] === ',') {
-          pos += 1;
-        } else if (text[pos] === '}') {
-          pos += 1;
-          return false;
-        } else {
-          return false;
-        }
+        top.state = 'after_value';
+        expectValue = true;
+        continue;
       }
-      return false;
-    }
-    if (ch === '[') {
-      pos += 1;
-      skipWs();
-      if (text[pos] === ']') {
+      // after_value
+      if (text[pos] === ',') {
         pos += 1;
-        return false;
+        top.state = 'key';
+      } else if (text[pos] === '}') {
+        pos += 1;
+        stack.pop();
+      } else {
+        return 'ok';
       }
-      while (pos < len) {
-        if (scanValue()) return true;
-        skipWs();
-        if (text[pos] === ',') {
+    } else {
+      if (top.state === 'value_or_end') {
+        if (text[pos] === ']') {
           pos += 1;
-        } else if (text[pos] === ']') {
-          pos += 1;
-          return false;
+          stack.pop();
         } else {
-          return false;
+          top.state = 'after_value';
+          expectValue = true;
         }
+        continue;
       }
-      return false;
-    }
-    while (pos < len) {
-      const c = text[pos];
-      if (
-        c === ',' ||
-        c === '}' ||
-        c === ']' ||
-        c === ' ' ||
-        c === '\t' ||
-        c === '\n' ||
-        c === '\r'
-      ) {
-        break;
+      // after_value
+      if (text[pos] === ',') {
+        pos += 1;
+        expectValue = true;
+      } else if (text[pos] === ']') {
+        pos += 1;
+        stack.pop();
+      } else {
+        return 'ok';
       }
-      pos += 1;
     }
-    return false;
   }
 
-  return scanValue();
+  return 'ok';
 }
 
 function validateChain(
@@ -394,7 +420,16 @@ export function parseCallerObservation(
       conflicts: ['JSON value is not an object.'],
     };
   }
-  if (hasDuplicateJsonKeys(trimmed)) {
+  const scan = scanJsonStructure(trimmed);
+  if (scan === 'too_deep') {
+    return {
+      status: 'unverified',
+      reason: 'invalid_format',
+      message: 'The caller report JSON is nested too deeply to inspect safely.',
+      conflicts: ['JSON nesting depth exceeds the supported limit.'],
+    };
+  }
+  if (scan === 'duplicate_key') {
     return {
       status: 'unverified',
       reason: 'conflict',
@@ -586,13 +621,16 @@ export function parseCallerObservation(
   const hasOwners = topOwners.present || authorOwners.present;
   const owners = authorOwners.present ? authorOwners.owners : topOwners.owners;
 
-  // Require a complete validated write-author record (not an empty {} or partial fields)
-  // before making write-attribution claims.
+  // Every agent in the chain must have a recorded owner for a complete write-author record.
+  const allAgentsOwned = Boolean(
+    chain?.every((id) => !id.startsWith('agent:') || Boolean(owners[id])),
+  );
   const completeNestedAuthor = Boolean(
     author &&
     author.actor !== undefined &&
     author.chain !== undefined &&
     authorOwners.present &&
+    allAgentsOwned &&
     author.identity_trust !== undefined &&
     author.kind !== undefined &&
     author.origin === 'record',
@@ -603,6 +641,7 @@ export function parseCallerObservation(
     parsed.actor !== undefined &&
     parsed.chain !== undefined &&
     topOwners.present &&
+    allAgentsOwned &&
     parsed.identity_trust !== undefined &&
     parsed.kind !== undefined &&
     parsed.origin === 'record';
@@ -735,29 +774,25 @@ export function distinctObservedWriters(writes: readonly ActivityWrite[]): Obser
       continue;
     }
     const payload = serializeAuthorObservation(author);
-    if (looksLikeCredential(payload)) {
+    const label = `${formatChain(author.chain)} · ${author.identity_trust} (${write.vault})`;
+    if (looksLikeCredential(payload) || looksLikeCredential(label)) {
       skippedInvalid += 1;
       continue;
     }
     const ownerEntries = Object.entries(author.owners).sort(([a], [b]) => a.localeCompare(b));
-    const identityKey = JSON.stringify([
-      author.actor,
-      author.chain,
-      ownerEntries,
-      author.identity_trust,
-      author.origin,
-    ]);
-    // Include vault in option key so refresh reconciliation never misattributes vaults.
-    const key = JSON.stringify([write.vault, identityKey]);
+    // Identity key excludes vault and trust so one writer across vaults or trust modes
+    // is counted once and cannot masquerade as two live client configurations.
+    const identityKey = JSON.stringify([author.actor, author.chain, ownerEntries, author.origin]);
+    // Option key includes vault and trust so refresh reconciliation preserves accurate source metadata.
+    const key = JSON.stringify([write.vault, author.identity_trust, identityKey]);
     if (seen.has(key)) continue;
     seen.add(key);
     distinctIdentityKeys.add(identityKey);
     options.push({
       key,
       identityKey,
-      label: `${formatChain(author.chain)} · ${author.identity_trust} (${write.vault})`,
+      label,
       payload,
-      author,
       vault: write.vault,
     });
   }
@@ -778,21 +813,24 @@ function actorOwner(record: IdentityRecord): string | undefined {
 }
 
 function explainTrust(first: ParsedObservation, second: ParsedObservation): string {
-  const trusts = new Set<IdentityTrust>();
-  for (const obs of [first, second]) {
-    if (obs.status === 'ok') trusts.add(obs.record.identity_trust);
-    else if (obs.status === 'missing' && obs.partialTrust) trusts.add(obs.partialTrust);
+  // Never attribute server authentication to incomplete or unverified observations.
+  if (first.status !== 'ok' || second.status !== 'ok') {
+    return 'Local trust (local) comes from stdio launch settings (--as/--for) and proves nothing about which app ran. Credential-backed trust (credential) indicates a hosted server authenticated a caller’s chain from a bearer credential checked on every request; pasted replies remain self-reported and status does not identify a credential ID.';
   }
-  if (trusts.size === 1 && trusts.has('credential')) {
-    return 'Credential-backed trust (credential): on a hosted server, the server authenticated each reported chain from a bearer credential checked on every request. These observations show the authenticated chain and trust mode, not which credential ID was used, which app holds it, or whether two clients share one token or hold separate credentials for the same chain.';
+  const t1 = first.record.identity_trust;
+  const t2 = second.record.identity_trust;
+  const bothObserved = first.record.source === 'observed' && second.record.source === 'observed';
+
+  if (t1 === 'credential' && t2 === 'credential') {
+    if (bothObserved) {
+      return 'Credential-backed trust (credential): both historical writes were recorded on this server with credential-backed trust, meaning the hosted server authenticated each write’s chain from a bearer credential checked on every request. Recorded authors do not identify which credential ID was used or which app holds the token.';
+    }
+    return 'Reported credential-backed trust (credential): on a hosted server, credential trust means the server authenticated a caller’s chain from a bearer credential checked on every request. Because pasted replies are self-reported, this page cannot independently verify server authentication, which credential ID was used, or whether two clients share one token or hold separate credentials for the same chain.';
   }
-  if (trusts.size === 1 && trusts.has('local')) {
+  if (t1 === 'local' && t2 === 'local') {
     return 'Local trust (local): over local stdio, the server applies --as and --for from launch settings. It enforces vault reach for answers, but does not authenticate the caller or prove which application ran.';
   }
-  if (trusts.has('credential') && trusts.has('local')) {
-    return 'Mixed trust (credential and local): one side reports a chain authenticated by a hosted server from a bearer credential, while the other reports local stdio launch settings. Trust in the comparison is bounded by the local side, which is not authenticated.';
-  }
-  return 'Local trust (local) comes from stdio launch settings (--as/--for) and proves nothing about which app ran. Credential-backed trust (credential) means a hosted server authenticated the reported chain from a bearer credential checked on every request (status does not identify which credential ID was used).';
+  return 'Mixed trust (credential and local): credential trust denotes a hosted server authenticating a caller’s chain from a bearer credential checked on every request (self-reported if pasted), while local trust comes from local stdio launch settings (--as/--for). Trust in the comparison is bounded by the local side, which is not authenticated.';
 }
 
 function explainEvidence(first: ParsedObservation, second: ParsedObservation): string {
@@ -924,9 +962,12 @@ export function compareIdentities(
 
   const a = first.record;
   const b = second.record;
+  const bothHaveAuthor = a.hasAuthor && b.hasAuthor;
+  const partialAuthorNote =
+    'A complete write-author record (status.author with owners for every agent in the chain) was not present on at least one report (which also occurs when a caller cannot write or when concise status was run), so this establishes reported caller identity only—not write permission or write attribution.';
 
   // Selecting the exact same historical write entry or two historical writes by the exact same
-  // recorded writer identity (across vaults) cannot establish two separate live configurations.
+  // recorded writer identity (across vaults or trust modes) cannot establish two live configurations.
   if (a.source === 'observed' && b.source === 'observed') {
     if (a.observationId && a.observationId === b.observationId) {
       return {
@@ -949,10 +990,13 @@ export function compareIdentities(
       return {
         verdict: 'missing',
         headline: 'Missing identity evidence',
-        summary: `Both selected historical entries record the same writer identity (${formatChain(a.chain)}) in different vaults. Multiple historical writes by one identity cannot establish whether two live client configurations exist; missing second-client evidence is not a negative result.`,
+        summary: `Both selected historical entries record the same writer identity (${formatChain(a.chain)}). Multiple historical writes by one identity—even across vaults or trust modes—cannot establish whether two live client configurations exist; missing second-client evidence is not a negative result.`,
         guidance:
           'To test whether two live client configurations share this identity, paste a read-only status reply from at least one live assistant.',
-        notes: [`First selection: ${a.sourceDetail}.`, `Second selection: ${b.sourceDetail}.`],
+        notes: [
+          `First selection: ${a.sourceDetail} (${a.identity_trust}).`,
+          `Second selection: ${b.sourceDetail} (${b.identity_trust}).`,
+        ],
         trustExplanation,
         evidenceExplanation:
           'Both selections come from historical write records of the same recorded writer identity, which cannot establish whether two separate client configurations produced them.',
@@ -1005,7 +1049,6 @@ export function compareIdentities(
   // 1. Same actor
   if (a.actor === b.actor) {
     const identical = sameChain(a.chain, b.chain);
-    const bothHaveAuthor = a.hasAuthor && b.hasAuthor;
     const notes: string[] = [];
     if (!a.hasOwners || !b.hasOwners) {
       notes.push(
@@ -1015,17 +1058,21 @@ export function compareIdentities(
       );
     }
     if (!bothHaveAuthor) {
-      notes.push(
-        'A complete write-author record (status.author) was not present on at least one report (which also occurs when a caller cannot write or when concise status was run), so this establishes reported caller identity only—not write permission or write attribution.',
-      );
+      notes.push(partialAuthorNote);
     }
     const attributionClause = bothHaveAuthor
       ? 'Intentional shared setups are allowed, though writes from both clients will share the same actor attribution.'
       : 'Intentional shared setups are allowed; if either caller is later granted write access under this identity, its writes will record this actor.';
-    const remediation =
-      a.identity_trust === 'credential' || b.identity_trust === 'credential'
-        ? `If you did not intend to share one identity, issue a credential bound to a distinct agent identity for the second client (issuing another credential for the same chain keeps the same actor identity). ${attributionClause}`
-        : `If you did not intend to share one identity, configure the second client with its own agent identity (or, on a hosted server, a credential bound to a distinct agent identity). ${attributionClause}`;
+    let remediation: string;
+    if (a.identity_trust === 'credential' && b.identity_trust === 'credential') {
+      remediation = `If you did not intend to share one identity, issue a credential bound to a distinct agent identity for one of the clients (issuing another credential for the same chain keeps the same actor identity). ${attributionClause}`;
+    } else if (a.identity_trust === 'local' && b.identity_trust === 'local') {
+      remediation = `If you did not intend to share one identity, configure one of the clients with its own --as agent identity in its local MCP registration. ${attributionClause}`;
+    } else {
+      const localSide = a.identity_trust === 'local' ? 'first' : 'second';
+      const credSide = a.identity_trust === 'credential' ? 'first' : 'second';
+      remediation = `If you did not intend to share one identity, either update the ${localSide} assistant’s local MCP launch settings (--as agent:<name>) or issue a credential bound to a distinct agent identity for the ${credSide} assistant (issuing another credential for the same chain keeps the same actor identity). ${attributionClause}`;
+    }
     return {
       verdict: 'same_actor',
       headline: 'Same actor',
@@ -1068,6 +1115,7 @@ export function compareIdentities(
         `Both callers share recorded owner ${sharedRecordedOwner} while acting for different callers (${a.principal} and ${b.principal}).`,
       );
     }
+    if (!bothHaveAuthor) notes.push(partialAuthorNote);
     const visibilityAdvice = hasSharedCheck
       ? 'Use Check two assistants if you also need to verify that both clients read the same shared note on this root.'
       : sessionMode === 'hosted'
@@ -1078,7 +1126,9 @@ export function compareIdentities(
         verdict: 'shared_owner_distinct_agents',
         headline: 'Shared owner with distinct agents',
         summary: `Distinct agents (${a.actor} and ${b.actor}) share the same recorded owner (${sharedRecordedOwner}).`,
-        guidance: `Each client keeps its own actor attribution while sharing the recorded owner (${sharedRecordedOwner}). ${visibilityAdvice}`,
+        guidance: bothHaveAuthor
+          ? `Each client keeps its own actor attribution while sharing the recorded owner (${sharedRecordedOwner}). ${visibilityAdvice}`
+          : `Both reports show distinct agent identities under the recorded owner (${sharedRecordedOwner}); write permission was not established by both reports. ${visibilityAdvice}`,
         notes,
         trustExplanation,
         evidenceExplanation,
@@ -1093,7 +1143,9 @@ export function compareIdentities(
       verdict: 'shared_owner_distinct_agents',
       headline: 'Shared owner (person and owned agent)',
       summary: `One observation is ${personActor} acting directly and the other is ${agentActor}, which is owned by ${sharedRecordedOwner}.`,
-      guidance: `Direct human calls and agent calls keep distinct actor attribution under ${sharedRecordedOwner}. ${visibilityAdvice}`,
+      guidance: bothHaveAuthor
+        ? `Direct human calls and agent calls keep distinct actor attribution under ${sharedRecordedOwner}. ${visibilityAdvice}`
+        : `Direct human and agent identities are distinct under ${sharedRecordedOwner}; write permission was not established by both reports. ${visibilityAdvice}`,
       notes,
       trustExplanation,
       evidenceExplanation,
@@ -1106,17 +1158,24 @@ export function compareIdentities(
   // If both recorded owners are known and differ:
   if (bothOwnersKnown && ownerA && ownerB && ownerA !== ownerB) {
     if (sameDelegatedPrincipal) {
+      const notes = [
+        `Delegated principal: ${a.principal}.`,
+        ...(bothAgents
+          ? [`Recorded owners: ${a.actor} → ${ownerA}, ${b.actor} → ${ownerB}.`]
+          : [
+              `Direct caller: ${a.actor.startsWith('person:') ? a.actor : b.actor}; agent owner: ${a.actor.startsWith('agent:') ? a.actor : b.actor} → ${a.actor.startsWith('agent:') ? ownerA : ownerB}.`,
+            ]),
+        ...(!bothHaveAuthor ? [partialAuthorNote] : []),
+      ];
       if (bothAgents) {
         return {
           verdict: 'shared_principal_distinct_owners',
           headline: 'Shared principal with distinct agents and different owners',
           summary: `Both observations act for the same delegated principal (${a.principal}), but use distinct agents with different recorded owners (${a.actor} owned by ${ownerA}; ${b.actor} owned by ${ownerB}).`,
-          guidance:
-            'These agents do not share a recorded owner or identical team ownership, even though both act for the same principal. Their writes keep separate actor attribution and follow each agent’s own ceiling and team grants.',
-          notes: [
-            `Delegated principal: ${a.principal}.`,
-            `Recorded owners: ${a.actor} → ${ownerA}, ${b.actor} → ${ownerB}.`,
-          ],
+          guidance: bothHaveAuthor
+            ? 'These agents do not share a recorded owner or identical team ownership, even though both act for the same principal. Their writes keep separate actor attribution and follow each agent’s own ceiling and team grants.'
+            : 'These agents act for the same principal with different recorded owners; write permission was not established by both reports.',
+          notes,
           trustExplanation,
           evidenceExplanation,
           limitations,
@@ -1131,12 +1190,10 @@ export function compareIdentities(
         verdict: 'shared_principal_distinct_owners',
         headline: 'Shared principal (person direct and team-owned agent)',
         summary: `Both observations act for ${a.principal}, combining a direct caller (${personActor}) with ${agentActor}, which is owned by ${agentOwner}.`,
-        guidance:
-          'These callers do not share a single personal agent owner; the agent follows its team owner’s rules and its own ceiling while keeping distinct actor attribution.',
-        notes: [
-          `Delegated principal: ${a.principal}.`,
-          `Direct caller: ${personActor}; agent owner: ${agentActor} → ${agentOwner}.`,
-        ],
+        guidance: bothHaveAuthor
+          ? 'These callers do not share a single personal agent owner; the agent follows its team owner’s rules and its own ceiling while keeping distinct actor attribution.'
+          : 'These callers combine a direct person identity with a team-owned agent; write permission was not established by both reports.',
+        notes,
         trustExplanation,
         evidenceExplanation,
         limitations,
@@ -1148,9 +1205,10 @@ export function compareIdentities(
       verdict: 'independent_principals',
       headline: 'Independent principals',
       summary: `The two observations belong to independent principals (${a.principal} via ${a.actor}, owned by ${ownerA}; and ${b.principal} via ${b.actor}, owned by ${ownerB}) with distinct actors and distinct recorded owners.`,
-      guidance:
-        'Independent principals keep separate private vaults and separate attribution. Shared visibility still requires a shared vault (org or team) on the same root.',
-      notes: [],
+      guidance: bothHaveAuthor
+        ? 'Independent principals keep separate private vaults and separate attribution. Shared visibility still requires a shared vault (org or team) on the same root.'
+        : 'Independent principals keep separate private vaults and distinct reported identities; write permission was not established by both reports. Shared visibility still requires a shared vault (org or team) on the same root.',
+      notes: !bothHaveAuthor ? [partialAuthorNote] : [],
       trustExplanation,
       evidenceExplanation,
       limitations,

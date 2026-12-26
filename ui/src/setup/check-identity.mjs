@@ -168,6 +168,39 @@ try {
     const aliceCodex = issue(hostedRoot, 'agent:codex', 'person:alice');
     const bobCursor = issue(hostedRoot, 'agent:cursor', 'person:bob');
 
+    // Write one shared org note as Alice's codex and one private person/bob note as Bob's cursor
+    // so we can verify Load observed writers respects read access boundaries end-to-end.
+    const writerAlice = new HttpAgent(hosted.origin, aliceCodex);
+    await writerAlice.initialize();
+    await writerAlice.call('note_append', {
+      vault: 'org',
+      note: 'identity-check-org.md',
+      title: 'Identity check org',
+      observations: [
+        {
+          category: 'decision',
+          text: 'Record one synthetic shared observation',
+          provenance: 'stated',
+          unsourced: 'synthetic check',
+        },
+      ],
+    });
+    const writerBob = new HttpAgent(hosted.origin, bobCursor);
+    await writerBob.initialize();
+    await writerBob.call('note_append', {
+      vault: 'person/bob',
+      note: 'identity-check-private.md',
+      title: 'Identity check private',
+      observations: [
+        {
+          category: 'decision',
+          text: 'Record one synthetic private observation',
+          provenance: 'stated',
+          unsourced: 'synthetic check',
+        },
+      ],
+    });
+
     const statusAlice = await httpStatus(hosted.origin, aliceCodex);
     const statusBob = await httpStatus(hosted.origin, bobCursor);
 
@@ -176,12 +209,27 @@ try {
     await expect(page.getByText(/shared server/)).toBeVisible();
     await page.getByRole('button', { name: 'Compare two assistant identities' }).click();
 
+    // Verify Load observed writers surfaces Alice's org write and excludes Bob's private person/bob write
+    await expect(async () => {
+      await page.getByRole('button', { name: 'Load observed writers' }).click();
+      await expect(page.getByLabel('Use observed writer for first assistant')).toBeVisible({
+        timeout: 1500,
+      });
+    }).toPass({ timeout: 30000 });
+    const observedOptions = await page
+      .getByLabel('Use observed writer for first assistant')
+      .locator('option')
+      .allTextContents();
+    assert.ok(observedOptions.some((text) => text.includes('person:alice → agent:codex')));
+    assert.ok(!observedOptions.some((text) => text.includes('person:bob')));
+    assert.ok(!observedOptions.some((text) => text.includes('agent:cursor')));
+
     await page.getByLabel('First assistant’s identity report').fill(statusAlice);
     await page.getByLabel('Second assistant’s identity report').fill(statusBob);
     await page.getByRole('button', { name: 'Compare identities' }).click();
     const hostedResult = page.getByRole('region', { name: 'Identity comparison result' });
     await expect(hostedResult).toContainText('Independent principals');
-    await expect(hostedResult).toContainText('Credential-backed trust (credential)');
+    await expect(hostedResult).toContainText('Reported credential-backed trust (credential)');
 
     // Conflicting server.principal preserved by the prompt format
     const otherOrg = JSON.parse(statusAlice);

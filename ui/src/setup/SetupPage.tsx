@@ -111,7 +111,17 @@ function Undo({ client }: { client: Client }) {
   );
 }
 
-function Registration({ client, os, person }: { client: Client; os: string; person: string }) {
+function Registration({
+  client,
+  os,
+  person,
+  hasSharedVault,
+}: {
+  client: Client;
+  os: string;
+  person: string;
+  hasSharedVault: boolean;
+}) {
   const [entry, setEntry] = useState('');
   const level = support(client, os);
   const agent = `agent:${client.id}`;
@@ -204,7 +214,7 @@ function Registration({ client, os, person }: { client: Client; os: string; pers
           />
         </>
       ) : null}
-      <IdentityCheck hasSharedCheck={ready} />
+      <IdentityCheck hasSharedCheck={ready && hasSharedVault} />
     </>
   );
 }
@@ -216,6 +226,9 @@ export default function SetupPage() {
   const os = platforms.find((platform) => platform === params.get('os')) ?? '';
   const client = clients.find((item) => item.id === params.get('client'));
   const person = /^person:([a-z0-9][a-zA-Z0-9-]*)$/.exec(caller.actor)?.[1];
+  const hasSharedVault = vaults.read.some(
+    (v) => (v === 'org' || /^team\/[a-z0-9][a-zA-Z0-9-]*$/.test(v)) && vaults.write.includes(v),
+  );
   return (
     <Page title="Setup" description="Connect one assistant and check what it saved.">
       <div className="max-w-3xl space-y-5 rounded-lg border border-line bg-surface p-5 text-md wrap-anywhere shadow-sm">
@@ -297,6 +310,7 @@ export default function SetupPage() {
                 client={client}
                 os={os}
                 person={person}
+                hasSharedVault={hasSharedVault}
               />
             ) : (
               <IdentityCheck />

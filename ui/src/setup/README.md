@@ -78,8 +78,10 @@ identities** to compare caller observations without writing any note.
    - **Missing identity evidence**: blank inputs, `UNKNOWN`/`NO_ACCESS`,
      truncated (`cut`) responses, missing `chain` or `identity_trust`, agent
      comparisons missing `author.owners` (where shared ownership cannot be ruled
-     out), or selecting the exact same server-observed writer entry for both
-     sides. Missing data is never treated as a negative result.
+     out), selecting the exact same server-observed writer entry for both sides,
+     or selecting two separate historical entries that record the same writer
+     identity (across vaults or trust modes). Missing data is never treated as a
+     negative result.
 4. **Cancel comparison** closes the panel and aborts any pending read of
    observed writers without affecting the personal test or shared-note check.
 

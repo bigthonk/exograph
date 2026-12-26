@@ -31,7 +31,10 @@ const hostedSession: Session = {
   ...SESSION,
   mode: 'hosted',
   caller: { actor: 'person:alice', chain: ['person:alice'], identity_trust: 'credential' },
-  vaults: { read: ['person/alice', 'org'], write: ['person/alice', 'org'] },
+  vaults: {
+    read: ['person/alice', 'org', 'team/blue'],
+    write: ['person/alice', 'org', 'team/blue'],
+  },
 };
 
 // Matches the exact projected JSON shape requested by IDENTITY_PROMPT.
@@ -139,7 +142,7 @@ describe('identity helper', () => {
     expect(localCmp.verdict).toBe('same_actor');
     expect(localCmp.summary).toContain('copied configuration');
     expect(localCmp.guidance).toContain('Intentional shared setups are allowed');
-    expect(localCmp.guidance).toContain('distinct agent identity');
+    expect(localCmp.guidance).toContain('--as agent identity');
     expect(localCmp.trustExplanation).toContain('Local trust (local)');
 
     const credA = parseCallerObservation(
@@ -156,15 +159,26 @@ describe('identity helper', () => {
         owners: { 'agent:codex': 'person:alice' },
       }),
     );
-    const credCmp = compareIdentities(credA, credB, { hasSharedCheck: false });
+    const credCmp = compareIdentities(credA, credB, {
+      hasSharedCheck: false,
+      sessionMode: 'hosted',
+    });
     expect(credCmp.verdict).toBe('same_actor');
-    expect(credCmp.trustExplanation).toContain('Credential-backed trust (credential)');
+    expect(credCmp.trustExplanation).toContain('Reported credential-backed trust (credential)');
     expect(credCmp.guidance).toContain('credential bound to a distinct agent identity');
     expect(credCmp.limitations).not.toContain('Check two assistants');
 
-    const mixedCmp = compareIdentities(localA, credB);
-    expect(mixedCmp.verdict).toBe('same_actor');
-    expect(mixedCmp.trustExplanation).toContain('Mixed trust (credential and local)');
+    // Mixed-trust remediation targets each side accurately in both orderings
+    const mixedLocalFirst = compareIdentities(localA, credB);
+    expect(mixedLocalFirst.verdict).toBe('same_actor');
+    expect(mixedLocalFirst.trustExplanation).toContain('Mixed trust (credential and local)');
+    expect(mixedLocalFirst.guidance).toContain('first assistant’s local MCP launch settings');
+    expect(mixedLocalFirst.guidance).toContain('for the second assistant');
+
+    const mixedCredFirst = compareIdentities(credA, localB);
+    expect(mixedCredFirst.verdict).toBe('same_actor');
+    expect(mixedCredFirst.guidance).toContain('second assistant’s local MCP launch settings');
+    expect(mixedCredFirst.guidance).toContain('for the first assistant');
   });
 
   it('distinguishes a shared team actor acting through different chains as same actor', () => {
@@ -302,7 +316,7 @@ describe('identity helper', () => {
     expect(missingOwners.verdict).toBe('missing');
     expect(missingOwners.guidance).toContain('exograph.toml');
 
-    // Empty author: {} must not defeat non-writing qualification
+    // Empty author: {} or author.owners: {} for an agent must not establish write attribution
     const emptyAuthorReport = JSON.stringify({
       server: {
         agent: 'observer',
@@ -318,6 +332,49 @@ describe('identity helper', () => {
     expect(emptyAuthorSame.verdict).toBe('same_actor');
     expect(emptyAuthorSame.guidance).not.toContain('writes from both clients will share');
     expect(emptyAuthorSame.notes.join(' ')).toContain('not write permission or write attribution');
+
+    const missingAgentOwnerAuthor = JSON.stringify({
+      server: {
+        agent: 'codex',
+        chain: ['person:alice', 'agent:codex'],
+        identity_trust: 'credential',
+      },
+      author: {
+        actor: 'agent:codex',
+        chain: ['person:alice', 'agent:codex'],
+        owners: {},
+        identity_trust: 'credential',
+        kind: 'ai',
+        origin: 'record',
+      },
+    });
+    const missingOwnerSame = compareIdentities(
+      parseCallerObservation(missingAgentOwnerAuthor),
+      parseCallerObservation(missingAgentOwnerAuthor),
+    );
+    expect(missingOwnerSame.verdict).toBe('same_actor');
+    expect(missingOwnerSame.guidance).not.toContain('writes from both clients will share');
+    expect(missingOwnerSame.notes.join(' ')).toContain('not write permission or write attribution');
+
+    // Partial author records (owners only, no kind/origin) in distinct-agent branches qualify write attribution
+    const partialOwnerA = parseCallerObservation(
+      JSON.stringify({
+        chain: ['person:alice', 'agent:codex'],
+        identity_trust: 'credential',
+        author: { owners: { 'agent:codex': 'person:alice' } },
+      }),
+    );
+    const partialOwnerB = parseCallerObservation(
+      JSON.stringify({
+        chain: ['person:alice', 'agent:cursor'],
+        identity_trust: 'credential',
+        author: { owners: { 'agent:cursor': 'person:alice' } },
+      }),
+    );
+    const partialDistinct = compareIdentities(partialOwnerA, partialOwnerB);
+    expect(partialDistinct.verdict).toBe('shared_owner_distinct_agents');
+    expect(partialDistinct.guidance).toContain('write permission was not established');
+    expect(partialDistinct.notes.join(' ')).toContain('not write permission or write attribution');
 
     // Missing ownership for person vs agent must not call them "the agents"
     const personOnly = parseCallerObservation(
@@ -508,6 +565,14 @@ describe('identity helper', () => {
       '{"chain":["person:bob"],"\\u0063hain":["person:alice"],"identity_trust":"local"}';
     expect(parseCallerObservation(dupEscapedRaw).status).toBe('unverified');
 
+    // Deeply nested valid JSON returns a controlled unverified result without stack overflow
+    const deepJson = '{"extra":' + '['.repeat(50_000) + '0' + ']'.repeat(50_000) + '}';
+    const deepResult = parseCallerObservation(deepJson);
+    expect(deepResult.status).toBe('unverified');
+    if (deepResult.status === 'unverified') {
+      expect(deepResult.message).toContain('nested too deeply');
+    }
+
     // Cross-report organisation conflict preserved by prompt shape
     const orgA = parseCallerObservation(
       makePromptReport({
@@ -590,6 +655,13 @@ describe('identity helper', () => {
     expect(partialObserved.verdict).toBe('missing');
     expect(partialObserved.evidenceExplanation).not.toContain('Both observations');
     expect(partialObserved.evidenceExplanation).toContain('Only one side');
+
+    // Incomplete observations must never assert that the server authenticated each reported chain
+    const trustOnly = parseCallerObservation('{"identity_trust":"credential"}');
+    const chainOnly = parseCallerObservation('{"chain":["person:alice"]}');
+    const incompletePair = compareIdentities(trustOnly, chainOnly);
+    expect(incompletePair.verdict).toBe('missing');
+    expect(incompletePair.trustExplanation).not.toContain('authenticated each reported chain');
   });
 
   it('filters human, truncated, and implicit writes and deduplicates assistant writers', () => {
@@ -681,10 +753,11 @@ describe('identity helper', () => {
     expect(summary.options[0]?.label).toContain('person:alice → agent:codex');
     expect(summary.options[1]?.label).toContain('person:alice → agent:cursor');
 
-    // Same writer across two vaults counts as 1 distinct identity (2 vault entries),
-    // and optional harness/model metadata is omitted from serialized payloads
+    // Same writer across two vaults and across local vs credential trust counts as 1 distinct
+    // identity, and the entire retained option omits optional harness/model metadata
     const secretToken = 'exg_0123456789ab_' + 'f'.repeat(64);
     const codexWithHarness: Author = { ...codex, harness: secretToken };
+    const codexCredential: Author = { ...codexWithHarness, identity_trust: 'credential' };
     const crossVault = distinctObservedWriters([
       {
         t: '2026-12-26T08:00:00Z',
@@ -697,7 +770,7 @@ describe('identity helper', () => {
       {
         t: '2026-12-26T08:01:00Z',
         write_id: 's1.2',
-        author: codexWithHarness,
+        author: codexCredential,
         vault: 'team/blue',
         note: 'b.md',
         lines: [],
@@ -705,7 +778,33 @@ describe('identity helper', () => {
     ]);
     expect(crossVault.options).toHaveLength(2);
     expect(crossVault.distinctIdentities).toBe(1);
-    expect(crossVault.options[0]?.payload).not.toContain(secretToken);
+    expect(JSON.stringify(crossVault.options)).not.toContain(secretToken);
+
+    // Selecting both cross-trust historical entries for the same writer identity returns missing
+    const optA = crossVault.options[0];
+    const optB = crossVault.options[1];
+    expect(optA).toBeDefined();
+    expect(optB).toBeDefined();
+    if (optA && optB) {
+      const crossTrustHistorical = compareIdentities(
+        parseCallerObservation(
+          optA.payload,
+          'observed',
+          `Server-observed write in ${optA.vault}`,
+          optA.key,
+          optA.identityKey,
+        ),
+        parseCallerObservation(
+          optB.payload,
+          'observed',
+          `Server-observed write in ${optB.vault}`,
+          optB.key,
+          optB.identityKey,
+        ),
+      );
+      expect(crossTrustHistorical.verdict).toBe('missing');
+      expect(crossTrustHistorical.summary).toContain('Multiple historical writes by one identity');
+    }
   });
 });
 
@@ -856,8 +955,8 @@ describe('IdentityCheck workflow in Setup', () => {
     await user.click(screen.getByRole('button', { name: 'Compare identities' }));
     const region = screen.getByRole('region', { name: 'Identity comparison result' });
     expect(region).toHaveTextContent('Independent principals');
-    expect(region).toHaveTextContent('Credential-backed trust (credential)');
-    expect(region).toHaveTextContent('not which credential ID was used');
+    expect(region).toHaveTextContent('Reported credential-backed trust (credential)');
+    expect(region).toHaveTextContent('which credential ID was used');
     expect(region).not.toHaveTextContent('Check two assistants');
   });
 
@@ -1153,5 +1252,36 @@ describe('IdentityCheck workflow in Setup', () => {
     expect(region).toHaveTextContent('Shared owner with distinct agents');
     expect(region).toHaveTextContent('--root');
     expect(region).not.toHaveTextContent('server URL');
+  });
+
+  it('does not recommend Check two assistants when a local caller has no eligible shared vault', async () => {
+    const privateOnlyLocal: Session = {
+      ...localSession,
+      vaults: { read: ['person/alice'], write: ['person/alice'] },
+    };
+    const { user } = await openSetup(privateOnlyLocal);
+    await user.click(screen.getByRole('button', { name: 'Compare two assistant identities' }));
+    await pasteInto(
+      user,
+      'First assistant’s identity report',
+      makePromptReport({
+        chain: ['person:alice', 'agent:codex'],
+        identity_trust: 'local',
+        owners: { 'agent:codex': 'person:alice' },
+      }),
+    );
+    await pasteInto(
+      user,
+      'Second assistant’s identity report',
+      makePromptReport({
+        chain: ['person:alice', 'agent:cursor'],
+        identity_trust: 'local',
+        owners: { 'agent:cursor': 'person:alice' },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Compare identities' }));
+    const region = screen.getByRole('region', { name: 'Identity comparison result' });
+    expect(region).toHaveTextContent('Shared owner with distinct agents');
+    expect(region).not.toHaveTextContent('Check two assistants');
   });
 });
