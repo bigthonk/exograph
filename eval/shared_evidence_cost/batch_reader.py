@@ -34,10 +34,10 @@ import threading
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 import uuid
 
-_EVAL_DIR = str(Path(__file__).resolve().parent.parent)
-if _EVAL_DIR not in sys.path:
-    sys.path.insert(0, _EVAL_DIR)
-import mcp  # noqa: E402
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from eval import mcp  # noqa: E402
 
 _ISO_DAY_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _PARTIAL_DATE_RE = re.compile(r"^[0-9]{4}(?:-[0-9]{2}){0,2}$")
@@ -261,6 +261,8 @@ class InstrumentedMcpSession:
     def __enter__(self) -> "InstrumentedMcpSession":
         if self.server is not None:
             raise RuntimeError("InstrumentedMcpSession is already open")
+        self.call_log = []
+        self.tools_list_bytes = 0
         env: Optional[Dict[str, str]] = None
         if self._explicit_home is not None:
             env = isolated_subprocess_env(self._explicit_home)
@@ -713,14 +715,24 @@ def _validate_read_body(
     body: Dict[str, Any],
     snapshot: SnapshotContext,
 ) -> Optional[str]:
-    """Validate that a successful MCP `read` response is complete and visible."""
-    if not isinstance(body, dict) or body.get("truncated") is not False or _has_cut(body):
+    """Validate that a successful MCP `read` response is complete and visible.
+
+    Checks vault/repo scope BEFORE completeness (`truncated`/`cut`) so excluded
+    notes never leak their existence via `"incomplete"` vs `"unavailable"`.
+    """
+    if not isinstance(body, dict):
         return "incomplete"
     loc = body.get("loc")
     if not isinstance(loc, dict):
         return "incomplete"
+
     if ref.kind == "note":
         vault = loc.get("vault")
+        if isinstance(vault, str) and vault not in snapshot.effective_vaults():
+            # Uniform reason so excluded truncated/cut notes match nonexistent notes.
+            return "unavailable"
+        if body.get("truncated") is not False or _has_cut(body):
+            return "incomplete"
         note = loc.get("note")
         checksum = loc.get("checksum")
         if (
@@ -730,9 +742,6 @@ def _validate_read_body(
             or not _CHECKSUM_RE.fullmatch(checksum)
         ):
             return "incomplete"
-        if vault not in snapshot.effective_vaults():
-            # Uniform reason so unqualified reads never distinguish excluded vs nonexistent.
-            return "unavailable"
         if ref.vault is not None:
             if vault != ref.vault or body.get("vaults") != [ref.vault]:
                 return "incomplete"
@@ -751,21 +760,26 @@ def _validate_read_body(
                     not isinstance(obs_loc, dict)
                     or obs_loc.get("vault") != vault
                     or obs_loc.get("note") != note
+                    or obs_loc.get("checksum") != checksum
                 ):
                     return "incomplete"
     elif ref.kind == "code":
         repo = loc.get("repo")
+        if isinstance(repo, str) and snapshot.scope.repos is not None and repo not in snapshot.scope.repos:
+            return "unavailable"
+        if body.get("truncated") is not False or _has_cut(body):
+            return "incomplete"
         path = loc.get("path")
         if repo != ref.repo or path != ref.path or "text" not in body:
             return "incomplete"
-        if snapshot.scope.repos is not None and repo not in snapshot.scope.repos:
-            return "unavailable"
     elif ref.kind == "anchor":
         repo = loc.get("repo")
+        if isinstance(repo, str) and snapshot.scope.repos is not None and repo not in snapshot.scope.repos:
+            return "unavailable"
+        if body.get("truncated") is not False or _has_cut(body):
+            return "incomplete"
         if not isinstance(repo, str) or not repo or "text" not in body:
             return "incomplete"
-        if snapshot.scope.repos is not None and repo not in snapshot.scope.repos:
-            return "unavailable"
     return None
 
 
@@ -856,7 +870,13 @@ def _intersect_scopes(caller_scope: ScopeSpec, spec_scope: Optional[ScopeSpec]) 
 
 def _client_session_token(client: Any) -> Optional[str]:
     token = getattr(client, "session_token", None)
-    return str(token) if token is not None else None
+    if token is not None:
+        return str(token)
+    proc = getattr(client, "proc", None)
+    pid = getattr(proc, "pid", None)
+    if pid is not None:
+        return f"pid:{pid}"
+    return None
 
 
 def _fetch_status(client: Any) -> Dict[str, Any]:
@@ -988,6 +1008,9 @@ class DirectEvidenceReader:
 
     def read_ref(self, ref: EvidenceRef) -> ReadOutcome:
         self._require_verified()
+        current_token = _client_session_token(self._client)
+        if current_token is None or current_token != self._snapshot.identity.session_token:
+            self._snapshot = self._probe_status()
         scope_err = _check_scope(ref, self._snapshot)
         if scope_err is not None:
             return ReadOutcome(visible=False, from_cache=False, body=None, reason="unavailable")
@@ -1159,6 +1182,9 @@ class RequestBatchReader:
     def _token_changed(self) -> bool:
         return _client_session_token(self._client) != self._snapshot.identity.session_token
 
+    def _is_tokenless(self) -> bool:
+        return _client_session_token(self._client) is None
+
     def invalidate(self, reason: str = "revision") -> None:
         """Immediately clear the request-local cache and require a fresh snapshot."""
         self._require_open()
@@ -1275,10 +1301,32 @@ class RequestBatchReader:
         )
 
     def note_append(self, **args: Any) -> Tuple[bool, Dict[str, Any]]:
-        """Perform a write through the bound session after verifying identity, then invalidate."""
+        """Perform a scope-checked write after verifying identity, then invalidate cache."""
         self._require_usable()
-        if self._dirty or self._token_changed() or self._verify_revision == "status":
+        if (
+            self._dirty
+            or self._token_changed()
+            or self._is_tokenless()
+            or self._verify_revision == "status"
+        ):
             self.refresh_snapshot()
+        if "notes" not in self._snapshot.scope.kinds:
+            raise PermissionError("note_append blocked: 'notes' excluded by caller scope")
+        target_vault = args.get("vault")
+        if target_vault is not None and target_vault not in self._snapshot.effective_vaults():
+            raise PermissionError(
+                f"note_append blocked: vault {target_vault!r} is outside caller scope"
+            )
+        if target_vault is None and self._snapshot.scope.vaults is not None:
+            default_write = (
+                self._snapshot.identity.writable_vaults[0]
+                if self._snapshot.identity.writable_vaults
+                else None
+            )
+            if default_write is None or default_write not in self._snapshot.effective_vaults():
+                raise PermissionError(
+                    "note_append blocked: default write vault is outside caller scope"
+                )
         try:
             ok, body, _ = self._client.call("note_append", args)
         except BaseException:
@@ -1289,7 +1337,40 @@ class RequestBatchReader:
         error_code = None if ok else (body.get("error") or {}).get("code")
         if ok or error_code in ("internal", "stale_checksum"):
             self.invalidate(reason="revision")
-        return ok, body
+        if ok and isinstance(body, dict) and isinstance(body.get("served"), dict):
+            clean = copy.deepcopy(body)
+            effective = self._snapshot.effective_vaults()
+            served_notes = clean["served"].get("notes")
+            if isinstance(served_notes, list):
+                clean["served"]["notes"] = [
+                    item
+                    for item in served_notes
+                    if isinstance(item, dict)
+                    and (item.get("vault") is None or item.get("vault") in effective)
+                ]
+            return ok, clean
+        return ok, copy.deepcopy(body)
+
+    def _note_drift_from_body(self, ref: EvidenceRef, body: Any) -> bool:
+        """Return True if a visible note response carries a checksum differing from cache."""
+        if ref.kind != "note" or not isinstance(body, dict):
+            return False
+        loc = body.get("loc")
+        if not isinstance(loc, dict):
+            return False
+        vault = loc.get("vault")
+        note = loc.get("note")
+        checksum = loc.get("checksum")
+        if (
+            not isinstance(vault, str)
+            or vault not in self._snapshot.effective_vaults()
+            or note != ref.note
+            or not isinstance(checksum, str)
+            or not _CHECKSUM_RE.fullmatch(checksum)
+        ):
+            return False
+        previous = self._note_checksums.get((vault, note))
+        return previous is not None and previous != checksum
 
     def read_ref(
         self,
@@ -1302,11 +1383,14 @@ class RequestBatchReader:
         In `verify_revision="status"` mode, standalone `read_ref()` calls probe
         `status` automatically before reusing cached entries; `evaluate_decision()`
         uses an internal post-check bracket with retry across the refs of one decision.
+        Tokenless clients without a stable session binding also verify `status`
+        before reuse so cross-user transport replacement cannot leak cached data.
         """
         self._require_usable()
         self.stats.requests += 1
         auto_probe = (
-            self._verify_revision == "status" and not self._in_decision_bracket
+            (self._verify_revision == "status" and not self._in_decision_bracket)
+            or self._is_tokenless()
             if probe_status is None
             else probe_status
         )
@@ -1332,32 +1416,52 @@ class RequestBatchReader:
             self.stats.uncacheable_reads += 1
             return ReadOutcome(visible=False, from_cache=False, body=None, reason="unavailable")
 
+        # Detect checksum drift even on incomplete (e.g. truncated) visible responses
+        # so demonstrably stale cache entries are never left behind.
+        drifted = self._note_drift_from_body(ref, body)
         err = _validate_read_body(ref, body, self._snapshot)
         if err is not None:
-            self.stats.uncacheable_reads += 1
-            return ReadOutcome(visible=False, from_cache=False, body=None, reason=err)
-
-        if ref.kind == "note":
-            loc = body["loc"]
-            note_id = (loc["vault"], loc["note"])
-            checksum = loc["checksum"]
-            previous = self._note_checksums.get(note_id)
-            if previous is not None and previous != checksum:
-                # Out-of-band edit changed a note's bytes during the open snapshot.
+            if drifted:
                 self._cache.clear()
                 self._note_checksums.clear()
                 self._generation += 1
+                self._dirty = True
+                self._dirty_reasons = tuple(sorted(set(self._dirty_reasons) | {"revision"}))
                 self.stats.record_invalidation(("revision",))
-                self._snapshot = self._probe_status()
-                self._dirty = False
-                self._dirty_reasons = ()
-                recheck_err = _validate_read_body(ref, body, self._snapshot)
-                if recheck_err is not None:
-                    self.stats.uncacheable_reads += 1
-                    return ReadOutcome(
-                        visible=False, from_cache=False, body=None, reason=recheck_err
-                    )
-            self._note_checksums[note_id] = checksum
+            self.stats.uncacheable_reads += 1
+            return ReadOutcome(visible=False, from_cache=False, body=None, reason=err)
+
+        if drifted:
+            # Discard the pre-refresh response, establish the refreshed snapshot,
+            # and perform a fresh read strictly under the new snapshot so stale
+            # pre-refresh bytes can never be associated with a newer revision.
+            self._cache.clear()
+            self._note_checksums.clear()
+            self._generation += 1
+            self.stats.record_invalidation(("revision",))
+            self._snapshot = self._probe_status()
+            self._dirty = False
+            self._dirty_reasons = ()
+            if _check_scope(ref, self._snapshot) is not None:
+                self.stats.out_of_scope_blocks += 1
+                return ReadOutcome(visible=False, from_cache=False, body=None, reason="unavailable")
+            self.stats.cache_misses += 1
+            args = ref.tool_args(effective_date=self._snapshot.effective_date)
+            ok, body, _ = self._client.call("read", args)
+            if not ok:
+                self.stats.uncacheable_reads += 1
+                return ReadOutcome(visible=False, from_cache=False, body=None, reason="unavailable")
+            recheck_err = _validate_read_body(ref, body, self._snapshot)
+            if recheck_err is not None:
+                self.stats.uncacheable_reads += 1
+                return ReadOutcome(
+                    visible=False, from_cache=False, body=None, reason=recheck_err
+                )
+            key = ref.cache_key(effective_date=self._snapshot.effective_date)
+
+        if ref.kind == "note":
+            loc = body["loc"]
+            self._note_checksums[(loc["vault"], loc["note"])] = loc["checksum"]
 
         sanitized = _sanitize_body_for_scope(ref, body, self._snapshot)
         self._cache[key] = copy.deepcopy(sanitized)
@@ -1482,10 +1586,22 @@ def _validate_superseding_lines(
     body: Dict[str, Any],
     loc: Dict[str, Any],
     sup_list: Sequence[Dict[str, Any]],
+    effective_day: date,
     *,
-    read_fn: Optional[Callable[[EvidenceRef], ReadOutcome]] = None,
-) -> Tuple[List[Dict[str, Any]], Optional[int], bool]:
-    """Validate visible superseding observation lines for source resolution, drift, and provenance."""
+    reader: Optional[RequestBatchReader | DirectEvidenceReader] = None,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Optional[int], bool]:
+    """Validate visible superseding observation lines at `effective_day`.
+
+    Verifies:
+      - cross-note superseder checksum matches the fetched target note (invalidating
+        the batch reader on mismatch so mixed-checksum outcomes are never returned)
+      - superseding observation has temporal validity (`valid.from`); undated
+        superseders yield `missing_data` (`missing_validity`)
+      - future-dated superseders (`effective_day < valid.from`) are excluded from
+        today's ruling so they do not pollute citations, provenance, or completeness
+      - active superseders' sources, anchor drift, and provenance are folded in
+    """
+    active_cites: List[Dict[str, Any]] = []
     unresolved: List[Dict[str, Any]] = []
     min_rank: Optional[int] = None
     any_drift = False
@@ -1494,11 +1610,14 @@ def _validate_superseding_lines(
         sup_vault = sup.get("vault")
         sup_note = sup.get("note")
         sup_line_id = sup.get("line_id")
+        sup_checksum = sup.get("checksum")
         if not (
             isinstance(sup_vault, str)
             and isinstance(sup_note, str)
             and isinstance(sup_line_id, str)
             and _LINE_ID_RE.fullmatch(sup_line_id)
+            and isinstance(sup_checksum, str)
+            and _CHECKSUM_RE.fullmatch(sup_checksum)
         ):
             unresolved.append(
                 {
@@ -1512,11 +1631,39 @@ def _validate_superseding_lines(
 
         sup_obs: Optional[Dict[str, Any]] = None
         if sup_vault == loc["vault"] and sup_note == loc["note"]:
+            if sup_checksum != loc.get("checksum"):
+                if isinstance(reader, RequestBatchReader):
+                    reader.invalidate(reason="revision")
+                unresolved.append(
+                    {
+                        "vault": sup_vault,
+                        "note": sup_note,
+                        "line_id": sup_line_id,
+                        "checksum_mismatch": True,
+                    }
+                )
+                continue
             sup_obs = _find_obs_line(body, sup_line_id)
-        elif read_fn is not None:
+        elif reader is not None:
             sup_ref = EvidenceRef(vault=sup_vault, note=sup_note, line_id=sup_line_id)
-            sup_read = read_fn(sup_ref)
+            sup_read = reader.read_ref(sup_ref)
             if sup_read.visible and sup_read.body is not None:
+                fetched_cs = sup_read.body.get("loc", {}).get("checksum")
+                if fetched_cs != sup_checksum:
+                    # Target note changed relative to the supersession pointer:
+                    # invalidate batch reader (bumping generation for retry) and
+                    # flag mismatch so mixed checksums are never returned.
+                    if isinstance(reader, RequestBatchReader):
+                        reader.invalidate(reason="revision")
+                    unresolved.append(
+                        {
+                            "vault": sup_vault,
+                            "note": sup_note,
+                            "line_id": sup_line_id,
+                            "checksum_mismatch": True,
+                        }
+                    )
+                    continue
                 sup_obs = _find_obs_line(sup_read.body, sup_line_id)
 
         if sup_obs is None:
@@ -1530,6 +1677,27 @@ def _validate_superseding_lines(
             )
             continue
 
+        sup_valid = sup_obs.get("valid")
+        if not (isinstance(sup_valid, dict) and "from" in sup_valid):
+            unresolved.append(
+                {
+                    "vault": sup_vault,
+                    "note": sup_note,
+                    "line_id": sup_line_id,
+                    "missing_validity": True,
+                }
+            )
+            continue
+        sup_start = _parse_note_date(sup_valid["from"])
+        sup_end = _parse_note_date(sup_valid["to"]) if "to" in sup_valid else None
+        if sup_end is not None and sup_end < sup_start:
+            # Withdrawn superseder does not apply.
+            continue
+        if effective_day < sup_start:
+            # Future-dated replacement does not apply on `effective_day`.
+            continue
+
+        active_cites.append(_citation_of_loc(sup_obs["loc"]))
         for src in sup_obs.get("sources", []):
             if src.get("resolved") is not True:
                 unresolved.append(
@@ -1545,7 +1713,7 @@ def _validate_superseding_lines(
         sup_rank = _PROVENANCE_RANK.get(sup_obs.get("provenance"), 0)
         min_rank = sup_rank if min_rank is None else min(min_rank, sup_rank)
 
-    return unresolved, min_rank, any_drift
+    return active_cites, unresolved, min_rank, any_drift
 
 
 def _evaluate_observation(
@@ -1555,15 +1723,16 @@ def _evaluate_observation(
     *,
     role_prefix: str,
     effective_vaults: Optional[frozenset[str]] = None,
-    read_fn: Optional[Callable[[EvidenceRef], ReadOutcome]] = None,
+    reader: Optional[RequestBatchReader | DirectEvidenceReader] = None,
 ) -> Tuple[List[str], List[Dict[str, Any]], List[Dict[str, Any]], int, bool]:
     """Evaluate one visible observation line at `effective_day`.
 
     Evaluates temporal validity, server-resolved `superseded_by` pointers
-    (filtered to `effective_vaults`, validating superseding observations for
-    provenance, sources, and drift), and same-note `[contradiction]` lines
-    targeting this note and `line_id`. Cross-note `[contradiction]` discovery
-    requires `links(kind=["relation"])` and is outside `read`-only batching.
+    (filtered to `effective_vaults`, validating active superseders for temporal
+    validity, checksum consistency, provenance, sources, and drift), and
+    same-note `[contradiction]` lines targeting this note and `line_id`.
+    Cross-note `[contradiction]` discovery requires `links(kind=["relation"])`
+    and is outside `read`-only batching.
 
     Returns:
       (negative_reasons, superseded_citations, unresolved_refs, provenance_rank, has_drift)
@@ -1574,7 +1743,8 @@ def _evaluate_observation(
 
     loc = obs["loc"]
     line_id = loc["line_id"]
-    line_no = loc["lines"][0]
+    loc_lines = loc.get("lines")
+    line_no = loc_lines[0] if isinstance(loc_lines, list) and loc_lines else None
     prov_rank = _PROVENANCE_RANK.get(obs.get("provenance"), 0)
 
     for src in obs.get("sources", []):
@@ -1593,7 +1763,7 @@ def _evaluate_observation(
     )
 
     raw_sup_list = list(obs.get("superseded_by") or [])
-    if not raw_sup_list:
+    if not raw_sup_list and line_no is not None:
         for entry in body.get("superseded", []):
             if entry.get("line") == line_no:
                 raw_sup_list.extend(entry.get("by", []))
@@ -1611,8 +1781,6 @@ def _evaluate_observation(
             if sup_list:
                 superseded_active = True
                 negative_reasons.append(f"{role_prefix}_superseded")
-                for sup in sup_list:
-                    superseded_cites.append(_citation_of_loc(sup))
             else:
                 negative_reasons.append(f"{role_prefix}_withdrawn")
         elif effective_day < start:
@@ -1621,15 +1789,11 @@ def _evaluate_observation(
             if sup_list:
                 superseded_active = True
                 negative_reasons.append(f"{role_prefix}_superseded")
-                for sup in sup_list:
-                    superseded_cites.append(_citation_of_loc(sup))
             else:
                 negative_reasons.append(f"{role_prefix}_expired")
         elif sup_list and end is None:
             superseded_active = True
             negative_reasons.append(f"{role_prefix}_superseded")
-            for sup in sup_list:
-                superseded_cites.append(_citation_of_loc(sup))
     else:
         # Undated observations lack temporal applicability and are always
         # classified as missing_data rather than an affirmative negative.
@@ -1645,13 +1809,25 @@ def _evaluate_observation(
         )
 
     if superseded_active:
-        sup_unres, sup_rank, sup_drift = _validate_superseding_lines(
-            body, loc, sup_list, read_fn=read_fn
+        active_sup_cites, sup_unres, sup_rank, sup_drift = _validate_superseding_lines(
+            body, loc, sup_list, effective_day, reader=reader
         )
+        superseded_cites.extend(active_sup_cites)
         unresolved_refs.extend(sup_unres)
         if sup_rank is not None:
             prov_rank = min(prov_rank, sup_rank)
         has_drift = has_drift or sup_drift
+        if not active_sup_cites and not sup_unres:
+            # All superseders were future-dated or withdrawn; if the line had no
+            # active superseder yet, fall back to expired when past `valid.to`.
+            negative_reasons = [r for r in negative_reasons if r != f"{role_prefix}_superseded"]
+            if isinstance(valid, dict) and "to" in valid:
+                end_day = _parse_note_date(valid["to"])
+                start_day = _parse_note_date(valid["from"])
+                if end_day < start_day:
+                    negative_reasons.append(f"{role_prefix}_withdrawn")
+                elif effective_day >= end_day:
+                    negative_reasons.append(f"{role_prefix}_expired")
 
     # Check if this observation itself is a contradiction or contradicted by an
     # active, dated, same-note contradiction observation targeting this note.
@@ -1757,7 +1933,7 @@ def _evaluate_once(
                 effective_day,
                 role_prefix="decision",
                 effective_vaults=effective_vaults,
-                read_fn=reader.read_ref,
+                reader=reader,
             )
             negative_reasons.extend(neg)
             superseded_cites.extend(sup)
@@ -1784,7 +1960,7 @@ def _evaluate_once(
                 effective_day,
                 role_prefix="evidence",
                 effective_vaults=effective_vaults,
-                read_fn=reader.read_ref,
+                reader=reader,
             )
             negative_reasons.extend(neg)
             superseded_cites.extend(sup)
@@ -1840,6 +2016,7 @@ def evaluate_decision(
     spec: DecisionCheckSpec,
     *,
     max_status_retries: int = 2,
+    _restore_context: bool = True,
 ) -> DecisionOutcome:
     """Evaluate one DecisionCheckSpec using RequestBatchReader or DirectEvidenceReader.
 
@@ -1866,7 +2043,9 @@ def evaluate_decision(
     target_revision = (
         spec.revision if spec.revision is not None else caller_revision
     )
-    restore_needed = (target_scope != caller_scope) or (target_revision != caller_revision)
+    restore_needed = _restore_context and (
+        (target_scope != caller_scope) or (target_revision != caller_revision)
+    )
 
     if isinstance(reader, RequestBatchReader):
         try:
@@ -1941,7 +2120,12 @@ def evaluate_batch(
     verify_revision: str = "snapshot",
     expected_chain: Optional[Sequence[str]] = None,
 ) -> Tuple[List[DecisionOutcome], BatchStats]:
-    """Run a batch of decision checks through a request-local RequestBatchReader."""
+    """Run a batch of decision checks through a request-local RequestBatchReader.
+
+    Preserves compatible per-spec scope/revision overrides across consecutive
+    specs in the batch (avoiding spurious cache thrashing when every spec shares
+    the same narrowed scope) and clears all request-local state on exit.
+    """
     initial_date = effective_date
     if initial_date is None and specs:
         initial_date = specs[0].effective_date
@@ -1953,7 +2137,9 @@ def evaluate_batch(
         verify_revision=verify_revision,
         expected_chain=expected_chain,
     ) as reader:
-        outcomes = [evaluate_decision(reader, spec) for spec in specs]
+        outcomes = [
+            evaluate_decision(reader, spec, _restore_context=False) for spec in specs
+        ]
         stats = copy.deepcopy(reader.stats)
     return outcomes, stats
 

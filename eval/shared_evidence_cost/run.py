@@ -131,8 +131,12 @@ def _assert_matches_oracle(
 ) -> None:
     """Verify every decision against the independent fixture oracle (not the evaluator)."""
     oracle = expected_fixture_outcomes(fx, can_read_alpha=can_read_alpha)
-    if len(outcomes) != len(oracle):
-        raise CheckFailed(f"{label}: expected {len(oracle)} outcomes, got {len(outcomes)}")
+    expected_ids = [spec.decision_id for spec in fx.specs]
+    got_ids = [out.decision_id for out in outcomes]
+    if got_ids != expected_ids:
+        raise CheckFailed(
+            f"{label}: decision ID sequence mismatch: got={got_ids[:10]} expected={expected_ids[:10]}"
+        )
     for out in outcomes:
         want = oracle[out.decision_id]
         got_cites = sorted(
