@@ -103,10 +103,19 @@ def story():
 
 # What the caller may not read, or did not ask about. Each would win the lead if it were ranked.
 ELSEWHERE = {
-    "team/board": "[goal] The guide is sold and the project ends #stated (by:ines 2026-03-15) (2026-03-15)",
-    "person/ines": "[goal] Stop the guide next week #stated (by:ines 2026-03-15) (2026-03-15)",
-    "person/omar": "[goal] Omar moves to another project #stated (by:omar 2026-03-15) (2026-03-15)",
+    "team/board": ("The guide is sold and the project ends", "ines"),
+    "person/ines": ("Stop the guide next week", "ines"),
+    "person/omar": ("Omar moves to another project", "omar"),
 }
+
+
+def decoy(says, by, title="Direction"):
+    """A newer change of a goal, with a next step that rests on the old one."""
+    n = Notes()
+    old = n.add(title, "goal", "Before that, " + says, by, "2026-02-16")
+    n.add(title, "supersedes", says + " " + old, by, "2026-03-16")
+    n.add(title, "next", "Prepare for it " + old, by, "2026-03-05")
+    return n
 
 
 def git(folder, *args, day=None):
@@ -155,8 +164,8 @@ def write_root(root, binary, notes=None, commits=0, elsewhere=True):
     (root / "exograph.toml").write_text(config, encoding="utf-8")
     write_notes(root, VAULT, story()[0] if notes is None else notes, SOURCES)
     if elsewhere:
-        for vault, line in ELSEWHERE.items():
-            write_notes(root, vault, {"Direction": [line]})
+        for vault, (says, by) in ELSEWHERE.items():
+            write_notes(root, vault, decoy(says, by))
     subprocess.run([binary, "sync", "--root", str(root)], check=True, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL)
     return root

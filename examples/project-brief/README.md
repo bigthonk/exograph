@@ -70,19 +70,21 @@ can hold paths.
 No model and no score. Only a line that counts as a person's decision can lead. Among those,
 in this order:
 
-1. **The next step.** First a change that an open `[next]`, `[todo]`, `[task]` or `[action]` line
-   links to by its line id, or that replaced what such a line links to, however far back. The
-   server resolves the links, and one to a line that was edited or moved counts for nothing. Then
-   one whose note holds such a line or is linked from one. Then the rest.
+1. **The next step.** Next steps are the open `[next]`, `[todo]`, `[task]` and `[action]` lines that
+   count as a person's word. First comes a change that such a line links to by its line id, or that
+   replaced what such a line links to, however far back. The server resolves the links, and one to
+   a line that was edited or moved counts for nothing. Then a change whose note holds a next step or
+   is linked from one. Then the rest.
 2. **What it is about.** A `[goal]`, `[mission]`, `[rule]` or `[policy]`, or a replacement of one.
    Then a `[decision]`, a question or an objection. Then a replacement of anything else.
 3. **Its shape.** A replacement, then something that ended with nothing in its place, then
-   something new.
-4. **Its day**, newest first, then its note and line number.
+   something new or in force again.
+4. **Its day**, newest first and one without a day in the period last. Then its note and line number.
 
 `why_here` says which of these applied. Commits, checks, inferences and other vaults never enter
-into the order. A person's line that replaces nothing but a next step is progress, counted under
-`steps`. Somebody's guess that a step is done is `unconfirmed`, and the step stays open.
+into the order, nor does what a line only claims to replace. A person's line that replaces nothing
+but a next step is progress, counted under `steps`. Somebody's guess that a step is done is
+`unconfirmed`, and the step stays open.
 
 ## The words on the page
 
@@ -93,35 +95,46 @@ into the order. A person's line that replaces nothing but a next step is progres
 | `check` | Its category is `check`, `test`, `ci`, `build` or `benchmark`, or an agent wrote it and every source it cites was written by a machine |
 | `unverified` | An agent says `#stated`, but no source could be opened, the message it cites is not there or was not read to its end, or it is not clear who wrote the source |
 
-A machine wrote a source when its frontmatter has `origin:` or `type:` `automation`, `ci`, `check`,
-`build`, `benchmark` or `bot`, or when the cited message begins `ci:`, `bench:` or `commit <id>`.
-If the frontmatter gives one of the two in another form than `key: word`, such as a list, it is not
-clear who wrote the source. Messages are found by their number at the start of a line,
-`m3 Ines: ...`. Without a number cited, a source counts as a machine's if every line of it begins
-that way.
+A machine wrote a source when its frontmatter has `origin:` or `type:` with one of the words
+`automation`, `automated`, `ci`, `check`, `build`, `bench`, `benchmark` or `bot`, or when the cited
+message begins with one of them and a colon (`ci: ...`) or with `commit <id>`. Messages are found by their number at the start of a line, `m3 Ines: ...`. Without a number cited,
+a source counts as a machine's if every line of it begins that way.
+
+It is not clear who wrote a source, and it then supports nobody's word, when
+
+- its `origin` or `type` is not a single word, such as `GitHub Actions` or a list,
+- its `origin` is a word other than those above and `person`, `people`, `human`, `call`, `meeting`,
+  `chat`, `conversation`, `thread`, `email`, `mail`, `letter`, `interview`, `note` or `document`,
+- only some of its lines begin as a machine's do, and no message is cited by number.
 
 **A passing check is no approval.** A check replaces nothing but another check. An inference does
-not replace what a person decided. Only a `human` line that points at a `[question]` closes it: a
-person who corrects a check has not answered what the check claimed to answer. Such claims are
-listed under `unconfirmed` with what still stands, and under the question as `not_an_answer`.
+not replace what a person decided. Only a `human` line that points at a `[question]` or a next step
+closes it: a person who corrects a check has not answered what the check claimed to answer. Such
+claims are listed under `unconfirmed` with what still stands, and under the question as
+`not_an_answer`.
 
 | `state` | Meaning |
 | --- | --- |
 | `changed` | There is a lead |
 | `waiting` | No decision changed, but something is unconfirmed, starts later or was newly asked |
-| `quiet` | None of that. The page holds counts only, whatever the number of commits and passing checks |
+| `quiet` | None of that. The page holds counts and the newest check and step, whatever the number of commits and passing checks |
 | `incomplete` | Nothing was found, and something that could hold a decision was not read |
 
 Times follow the [briefing in the UI](../../ui/src/briefing/README.md). `late` was written down in
 the period and applied before it. `effective` was written down earlier and applies since the period.
-`confirmed` was an inference until, in the period, the word of a person came to stand behind it.
 What starts after the cutoff is only under `not_yet_in_effect`, with what holds until then.
 
-`previous` is what held on the day before the period, by the lines written up to that day.
-`also_replaced` gives the ids of what else a line replaced: lines that came later, plans that never
-took effect, and claims that had not displaced what they say they replace. `disputed` means that a
-`human` objection is open or that two decisions replaced the same line. The page then picks no
-winner.
+A line whose own dates are old is news too if it stands differently at the cutoff than on the day
+before the period. `confirmed` was an inference until, in the period, the word of a person came to
+stand behind it. `lapsed` lost that word, for example because it was given until a day. `restored`
+is in force or open again, because what had replaced it no longer counts.
+
+`previous` is what held on the day before the period, by the lines written up to that day, with the
+`basis` it had then. `also_replaced` gives the ids of what else a line replaced: lines that came
+later, plans that never took effect, and claims that had not displaced what they say they replace.
+`still_stands` gives what a line, or a line it corrects, only claims to replace. `disputed` means
+that a `human` objection is open, or that two decisions that hold go back to the same line and
+neither replaces the other. The page then picks no winner.
 
 `coverage` gives the lines read, the categories that were not read with their counts, every gap,
 and what was written after the cutoff. A list keeps three entries, or 50 in an expanded item,
@@ -135,8 +148,8 @@ debug build, Linux). The eight facts are ours, and the notes were written to hol
 
 | First page | Calls by the assistant | Calls to Exograph | Bytes | Facts of 8 | Bytes until all |
 | --- | --- | --- | --- | --- | --- |
-| This brief | 1 | 15 | 3,847 | 8 | 3,847 |
-| Commits and lines, newest first, cut at as many bytes | 5 | 5 | 3,847 | 0 | 28,141 |
+| This brief | 1 | 15 | 3,853 | 8 | 3,853 |
+| Commits and lines, newest first, cut at as many bytes | 5 | 5 | 3,853 | 0 | 28,141 |
 | One `search` for decisions, questions and steps since the day | 1 | 1 | 7,519 | 6 | never |
 
 The feed is one that no tool gives: we merged it. The number of commits decides its size. The
@@ -155,6 +168,7 @@ holds, not whether an assistant acts better on it. No model was run.
   at somebody's guess about the answer.
 - An agent that writes `#stated` and cites a person's message counts as recording a decision,
   even if the message says something else. The page quotes the message so that you can tell.
+- A machine's report that says nowhere that it is one counts as a person's source.
 - If no next step links to anything, the rule falls back to goals before decisions. The lead may
   then have little to do with your task. `why_here` says so.
 - With `--folder`, replacements of its lines and objections to them count from the whole vault, but
