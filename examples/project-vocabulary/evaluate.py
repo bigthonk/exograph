@@ -46,7 +46,7 @@ def leaks(folder, cases):
             if pin:
                 line = (folder / "vaults" / pin[0] / pin[1]).read_text(
                     encoding="utf-8").splitlines()[pin[2] - 1].removeprefix("- ")
-                secrets["answer"] = re.sub(r"^\[[^]]+\] | (?:\[\[|#stated).*", "", line)
+                secrets["answer"] = claim({"text": ["- " + line], "line": {}})
                 secrets["line id"] = sha256(line.encode()).hexdigest()[:12]
             found += [f"{ident}: {what} in {note.relative_to(folder)}"
                       for what, secret in secrets.items()
@@ -103,21 +103,30 @@ def vaults(value):
     return set().union(*map(vaults, value)) if isinstance(value, list) else set()
 
 
+def contents(value):
+    """Without checksums: taking a term out of a note changes those of its other lines."""
+    if isinstance(value, dict):
+        return {key: contents(v) for key, v in value.items() if key != "checksum"}
+    return [contents(v) for v in value] if isinstance(value, list) else value
+
+
 def ask(server, method, question, project):
     start = perf_counter()
     search = Search(server, project)
-    answer = None
+    answer, printed = None, 0
     if method == "words":
         found = search.hits(question, "words")
     elif method == "finder":
         answer = find(search, question)
         found = answer["candidates"]
+        printed = len(json.dumps(answer, indent=2, ensure_ascii=False).encode()) + 1  # As recall.py
     else:
         answer = lookup(search, question)
         found = answer["candidates"] + answer["assisted"]
+        printed = size(answer)
     row = {"locs": [hit["loc"] for hit in found], "answer": answer, "read": search.size,
            "calls": search.calls, "ms": 1000 * (perf_counter() - start),
-           "printed": size(answer) if answer else 0}
+           "printed": printed}
     if not vaults([found, answer]) <= {"org"}:
         raise RuntimeError("private result")
     return row
@@ -153,7 +162,8 @@ def measure(binary, name):
                 server = assisted if method == "assisted" else plain
                 row[method] = judge(ask(server, method, question, project), pin)
             # The first candidates of the lookup are those of the finder, whole and in order.
-            if row["assisted"]["answer"]["candidates"] != row["finder"]["answer"]["candidates"]:
+            kept, found = (contents(row[m]["answer"]["candidates"]) for m in ("assisted", "finder"))
+            if kept != found:
                 raise RuntimeError(f"{ident}: the question's own candidates changed")
             rows.append(row)
     return rows

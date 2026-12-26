@@ -86,15 +86,11 @@ def ended(line, today):
 
 def read_terms(lines, today):
     """Every recorded term with its status, and the places of all vocabulary lines."""
-    terms, places, doubts, retired = [], set(), [], {}
+    terms, places, retired = [], set(), {}
     for key, hit in lines.items():
         line = hit.get("line")
         if not line:  # Plain text and sources declare nothing.
             continue
-        holds = ended(line, today) is None
-        points = [p for p in line["pointers"] if p["resolved"]]
-        if holds:
-            doubts += [(p, hit["loc"]) for p in points if p["type"] == "contradicts"]
         match = TERM.fullmatch(claim(hit))
         if not match:
             continue
@@ -102,7 +98,8 @@ def read_terms(lines, today):
         said, means = match.groups()
         if means is None:
             # A retirement that names no line would otherwise retire nothing unseen.
-            if holds and not any(p["type"] == "supersedes" for p in points):
+            if not ended(line, today) and not any(
+                    p["type"] == "supersedes" and p["resolved"] for p in line["pointers"]):
                 retired.setdefault((project(hit["loc"]), words(said)), hit["loc"])
             continue
         terms.append({
@@ -114,10 +111,9 @@ def read_terms(lines, today):
         loc = term["loc"]
         if term["status"]:
             continue
-        against = [other for p, other in doubts if disputes(p, other, loc, terms)]
-        against += filter(None, [retired.get((project(loc), words(term["said"])))])
+        against = retired.get((project(loc), words(term["said"])))
         if against:
-            term.update(status="disputed", disputed_by=against[0])
+            term.update(status="disputed", disputed_by=against)
         elif term["provenance"] != "stated":
             term["status"] = "not stated"
         elif not any(source["resolved"] for source in term["origin"]["sources"]):
@@ -127,15 +123,40 @@ def read_terms(lines, today):
     return terms, places
 
 
-def disputes(pointer, source, loc, terms):
-    """Identical lines share an id. A path says which is meant, a title does not: then all."""
-    def path(loc):
-        return pointer["target"] in (loc["note"], loc["note"].removesuffix(".md"))
+def dispute(search, terms, today):
+    """Mark the terms that a line contradicts, wherever in the vault that line is.
 
-    def same(loc):
-        return (source["vault"], pointer["line_id"]) == (loc["vault"], loc["line_id"])
-
-    return same(loc) and (path(loc) or not any(same(t["loc"]) and path(t["loc"]) for t in terms))
+    `links` says which line a pointer means, and leaves out what this reader may not see.
+    """
+    against = {}
+    for term in terms:
+        loc = term["loc"]
+        args = {"vault": loc["vault"], "note": loc["note"], "line_id": loc["line_id"],
+                "direction": "in", "kind": ["relation"], "limit": 100}
+        result = search.server.request("tools/call", {"name": "links", "arguments": args})["result"]
+        search.calls += 1
+        search.size += len(result["content"][0]["text"].encode())
+        body = result["structuredContent"]
+        if result.get("isError") or body["more"] or body.get("cut"):
+            raise Incomplete  # The note changed since the scan, or too many lines point here.
+        against[place(loc)] = [edge["from"] for edge in body["edges"]
+                               if edge.get("name") == "contradicts"]
+    ids = sorted({term["loc"]["line_id"] for term in terms if against[place(term["loc"])]})
+    if not ids:
+        return
+    # A contradiction may itself be withdrawn, or start later.
+    second = Search(search.server)
+    lines = {place(hit["loc"]): hit for hit in second.hits(rf"\^({'|'.join(ids)})", "regex")
+             if "line" in hit}
+    search.calls += second.calls
+    search.size += second.size
+    for term in terms:
+        for loc in against[place(term["loc"])]:
+            if place(loc) not in lines:
+                raise Incomplete
+            if not ended(lines[place(loc)]["line"], today):
+                term.update(status="disputed", disputed_by=loc)
+                break
 
 
 def rewrites(question, terms):
@@ -144,10 +165,11 @@ def rewrites(question, terms):
     uses = {}
     for term in terms:
         said, means = words(term["said"]), meaning(term["means"])
-        if not said or not means:
-            continue
         for i in range(len(asked) - len(said) + 1):
-            if tuple(word for word, _, _ in asked[i:i+len(said)]) == said:
+            here = asked[i:i+len(said)]
+            # Putting in what already stands there helps nothing and must take no credit.
+            if (said and means and tuple(word for word, _, _ in here) == said
+                    and meaning(question[here[0][1]:here[-1][2]]) != means):
                 uses.setdefault((i, i + len(said), means), term)
     if len(uses) > MAX_REWRITES:
         return None
@@ -160,8 +182,7 @@ def rewrites(question, terms):
             for use in reversed(chosen):
                 text = (text[:asked[use[0]][1]] + uses[use]["means"]
                         + text[asked[use[1] - 1][2]:])
-            if meaning(text) != meaning(question):
-                found.setdefault(meaning(text), (text, [uses[use] for use in chosen]))
+            found.setdefault(meaning(text), (text, [uses[use] for use in chosen]))
     return list(found.values())
 
 
@@ -179,9 +200,9 @@ def assist(view, lines, visible, question, usable):
         try:
             found = find(view.only(seen), text)["candidates"]
         except Incomplete:
-            return [], "a rewrite met an incomplete replacement chain", False
+            return [], "a rewrite met an incomplete replacement chain", more
         except ValueError:
-            return [], "a rewrite is too long to search for", False
+            return [], "a rewrite is too long to search for", more
         more = more or len(found) >= FOUND
         cited = [{key: term[key] for key in ("said", "means", "loc")} for term in terms]
         answers.append([dict(c, searched=text, terms=cited) for c in found])
@@ -200,13 +221,26 @@ def lookup(search, question, today=None):
     asked = " ".join(words(question))
     terms = [t for t in terms if words(t["said"])
              and f" {' '.join(words(t['said']))} " in f" {asked} "]
+    usable, withheld = [t for t in terms if t["status"] == "usable"], None
+    if len(usable) > MAX_TERMS:
+        withheld = f"more than {MAX_TERMS} terms, narrow the project or question"
+    else:
+        try:
+            dispute(search, usable, today)
+        except Incomplete:
+            withheld = "the terms could not be checked for contradictions"
+    if withheld:
+        for term in usable:
+            term["status"] = "not checked"
     terms.sort(key=lambda t: (t["status"] != "usable", place(t["loc"])))
     usable = [t for t in terms if t["status"] == "usable"]
     for term in usable:
         term["ambiguous"] = len({meaning(t["means"]) for t in usable
                                  if project(t["loc"]) == project(term["loc"])
                                  and words(t["said"]) == words(term["said"])}) > 1
-    found, withheld, more = assist(view, lines, visible, question, usable)
+    found, more = [], False
+    if not withheld:
+        found, withheld, more = assist(view, lines, visible, question, usable)
     known = {place(c["loc"]) for c in answer["candidates"]}
     assisted = []
     for candidate in found:

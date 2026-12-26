@@ -161,18 +161,36 @@ class Portable(unittest.TestCase):
         self.assertEqual(statuses(), both)
         self.assertEqual(lookup(Search(self.server, "booking"), "held chair", "2099-01-01")
                          ["terms"][0]["status"], "ended")
-        append("booking/a.md", [("contradiction", f"Not here [[booking/a.md#^{line_id}]]", {})],
-               expected_checksum=first["checksum"])
-        self.assertEqual(statuses(), {**both, "booking/a.md": "disputed"})
-        disputed = self.ask("held chair")["terms"][-1]
-        self.assertEqual(disputed["disputed_by"]["lines"], [14, 14])
+        # From another directory, by title, about one of two lines that share an id.
+        doubt = append("booking/c.md", [("contradiction", f"Not here [[Second#^{line_id}]]", {})],
+                       title="Doubts")
+        self.assertEqual(statuses(), {**both, "harbour/b.md": "disputed"})
+        self.assertEqual(self.ask("held chair")["terms"][-1]["disputed_by"]["note"], "booking/c.md")
+        for project, status in [("booking", "usable"), ("harbour", "disputed")]:
+            answer = self.ask("held chair", project)
+            self.assertEqual([t["status"] for t in answer["terms"]], [status])
+            self.assertEqual(len(answer["assisted"]), project == "booking")
 
-    def test_one_scan_however_many_rewrites(self):
+        # Withdrawn again, and another that starts later.
+        doubt_id = doubt["written"][0]["line_id"]
+        append("booking/c.md", [("supersedes", f"All agree [[Doubts#^{doubt_id}]]", {}),
+                                ("endorsed", f"Heard it too [[First#^{line_id}]]", {}),
+                                ("contradiction", f"Later [[First#^{line_id}]]",
+                                 {"date": "2098-01-01"})], expected_checksum=doubt["checksum"])
+        self.assertEqual(statuses(), both)
+        later = lookup(Search(self.server, "booking"), "held chair", "2098-01-01")
+        self.assertEqual([t["status"] for t in later["terms"]], ["disputed"])
+
+    def test_the_work_of_a_lookup(self):
+        """One scan however many rewrites, and one more call for each usable term."""
         plain = Search(self.server, "booking")
         find(plain, "upgrade")
-        assisted = Search(self.server, "booking")
-        lookup(assisted, "upgrade late list grey seat")
-        self.assertEqual((assisted.calls, assisted.size), (plain.calls, plain.size))
+        for question, more in [("standby queue", 0), ("ghost ticket", 0), ("grey seat", 1),
+                               ("upgrade late list grey seat", 4)]:
+            search = Search(self.server, "booking")
+            lookup(search, question)
+            self.assertEqual(search.calls, plain.calls + more)
+            self.assertEqual(search.size > plain.size, more > 0)
 
 
 def hit(n, text, note="p/a.md", vault="org", **line):
@@ -202,9 +220,19 @@ def points(kind, n):
     return [{"type": kind, "target": "A", "line_id": f"{n:012x}", "resolved": True}]
 
 
-def ask(lines, question, today="2026-12-01"):
-    search = Mock()
+def ask(lines, question, today="2026-12-01", links={"edges": [], "more": False}):
+    """`links` is the server's answer about each term, or None for an error."""
+    def request(method, params):
+        if params["name"] == "links":
+            body = links or {"error": {"code": "not_found"}}
+        else:  # The search for the contradicting lines finds none.
+            body = {"vaults": ["org"], "hits": [], "more": False}
+        return {"result": {"structuredContent": body, "isError": "error" in body,
+                           "content": [{"type": "text", "text": json.dumps(body)}]}}
+
+    search = Mock(calls=1, size=1)
     search.hits.return_value = lines
+    search.server.request.side_effect = request
     answer = lookup(search, question, today)
     search.hits.assert_called_once_with(".", "regex")
     return answer
@@ -227,33 +255,35 @@ class Rules(unittest.TestCase):
             answer = ask([line, term(2, "window", "pane", valid=valid, by=[1])], "wide window")
             self.assertEqual([t["status"] for t in answer["terms"]], [status])
 
-    def test_disputes_and_a_retirement_that_names_no_line(self):
+    def test_a_retirement_that_names_no_line(self):
         lines = [hit(1, "Wide pane opens"), term(2, "window", "pane")]
-        doubt = hit(3, "Nobody says that", pointers=points("contradicts", 2))
-        lost = hit(3, 'Term: "Window" is retired')
+        lost = 'Term: "Window" is retired'
         for extra, status in [
-                (doubt, "disputed"), (lost, "disputed"),
-                (hit(3, "Agreed", pointers=points("endorses", 2)), "usable"),
-                (hit(3, "Withdrawn", pointers=points("contradicts", 2), by=[1]), "usable"),
-                (hit(3, "Elsewhere", pointers=points("contradicts", 2), vault="team/b"), "usable"),
-                (hit(3, 'Term: "window" is retired', note="q/a.md"), "usable"),
-                (hit(3, 'Term: "window" is retired', pointers=points("supersedes", 9)), "usable")]:
-            with self.subTest(extra["text"]):
-                answer = ask([*lines, extra], "wide window")
-                self.assertEqual([t["status"] for t in answer["terms"]], [status])
-                self.assertEqual(spots(answer["assisted"]),
-                                 [("p/a.md", 1)] if status == "usable" else [])
-                if status == "disputed":
-                    self.assertEqual(answer["terms"][0]["disputed_by"], extra["loc"])
+                (hit(3, lost), "disputed"), (hit(3, lost, note="q/a.md"), "usable"),
+                (hit(3, lost, by=[1]), "usable"),
+                (hit(3, lost, pointers=points("supersedes", 9)), "usable"),
+                (hit(3, lost, pointers=[{**points("supersedes", 9)[0], "resolved": False}]),
+                 "disputed")]:
+            answer = ask([*lines, extra], "wide window")
+            self.assertEqual([t["status"] for t in answer["terms"]], [status])
+            self.assertEqual(spots(answer["assisted"]),
+                             [("p/a.md", 1)] if status == "usable" else [])
+            if status == "disputed":
+                self.assertEqual(answer["terms"][0]["disputed_by"], extra["loc"])
 
-    def test_a_dispute_by_title_covers_every_identical_line(self):
-        twin = term(2, "window", "pane", note="q/a.md")
-        for target, expected in [("A", ["disputed", "disputed"]), ("q/a", ["usable", "disputed"]),
-                                 ("p/a.md", ["disputed", "usable"])]:
-            doubt = hit(3, "No", pointers=[{**points("contradicts", 2)[0], "target": target}])
-            answer = ask([term(2, "window", "pane"), twin, doubt], "window")
-            found = {t["loc"]["note"]: t["status"] for t in answer["terms"]}
-            self.assertEqual([found["p/a.md"], found["q/a.md"]], expected)
+    def test_a_term_that_cannot_be_checked_is_not_used(self):
+        lines = [hit(1, "Wide pane opens"), hit(2, "Window tax"), term(3, "window", "pane")]
+        gone = {"kind": "relation", "name": "contradicts", "from": hit(9, "x")["loc"]}
+        for body in ({"edges": [], "more": True}, {"edges": [], "more": False, "cut": True},
+                     {"edges": [gone], "more": False}, None):
+            answer = ask(lines, "window", links=body)
+            self.assertEqual(spots(answer["candidates"]), [("p/a.md", 2)])
+            self.assertEqual((answer["assisted"], answer["terms"][0]["status"]), ([], "not checked"))
+            self.assertIn("contradictions", answer["withheld"])
+        many = [term(n, "window", "pane") for n in range(3, 16)]
+        answer = ask([*lines[:2], *many], "window", links=None)
+        self.assertIn("more than 12 terms", answer["withheld"])
+        self.assertEqual(answer["omitted"]["terms"], 1)
 
     def test_a_correction_with_a_pointer_replaces_the_meaning(self):
         new = hit(3, 'Term: "window" can mean "slot" [[A#^000000000002]]', category="supersedes",
@@ -293,6 +323,11 @@ class Rules(unittest.TestCase):
             lines = [rule, *(term(n, "roster", m) for n, m in enumerate(order, 2))]
             self.assertEqual(spots(ask(lines, "roster")["assisted"]), [("p/a.md", 1)])
         self.assertEqual(len(ask([rule, term(2, "bat", "BAT")], "bat")["assisted"]), 1)
+        # What already stands there takes no credit.
+        for question in ("BAT crew", "bat crew"):
+            hits = ask([rule, term(2, "bat", question[:3]), term(3, "crew", "staff")],
+                       question)["assisted"]
+            self.assertEqual([[t["said"] for t in h["terms"]] for h in hits], [["crew"]])
         self.assertEqual(ask([rule, term(2, "roster", "berth table"),
                               term(3, "roster", "Berth Table")], "roster")["ambiguous"], False)
 
@@ -351,6 +386,12 @@ class Rules(unittest.TestCase):
         self.assertEqual(spots(answer["candidates"]), [("p/a.md", 2)])
         self.assertEqual(answer["assisted"], [])
         self.assertIn("chain", answer["withheld"])
+        self.assertFalse(answer["more_possible"])
+        five = [hit(n, f"Slot {n}") for n in range(10, 15)]
+        answer = ask([*lines[:1], *five, term(3, "window", "slot"), term(4, "window", "wide")],
+                     "window")
+        self.assertEqual((answer["assisted"], answer["more_possible"]), ([], True))
+        self.assertIn("chain", answer["withheld"])
         with self.assertRaises(Incomplete):
             ask(lines, "pane")
 
@@ -404,6 +445,22 @@ class Rules(unittest.TestCase):
 
 
 class Comparison(unittest.TestCase):
+    def test_a_note_that_mixes_terms_and_decisions(self):
+        """Its checksum differs in the copy without terms, and nothing else may."""
+        with TemporaryDirectory() as directory:
+            shutil.copytree(HERE / "development", Path(directory, "development"))
+            with Path(directory, "development/vaults/org/booking/rules.md").open("a") as f:
+                f.write('- [fact] Term: "held chair" can mean "seat hold" #stated '
+                        "(by:noor 2026-10-05) src:[[Support calls 2026-10-02]] (2026-10-05)\n")
+            with patch.object(evaluate, "HERE", Path(directory)):
+                rows = evaluate.measure(BINARY, "development")
+        first = rows[0]
+        self.assertTrue(first["assisted"]["top"] and first["finder"]["top"])
+        a, b = (first[m]["answer"]["candidates"][0] for m in ("assisted", "finder"))
+        self.assertNotEqual(a["loc"]["checksum"], b["loc"]["checksum"])
+        self.assertEqual(evaluate.contents(a), evaluate.contents(b))
+        self.assertNotEqual(evaluate.contents(a), evaluate.contents({**b, "text": "x"}))
+
     def test_gate(self):
         def row(kind, **assisted):
             base = {"top": False, "five": False, "wrong": False, "false": False}
@@ -444,6 +501,12 @@ class Comparison(unittest.TestCase):
             found = evaluate.leaks(folder, [("X1", "exact", "", "q", ("org", "mixed.md", 4))])
             self.assertEqual({f.split(" in ")[0] for f in found}, {"X1: id", "X1: answer"})
             self.assertEqual(len(found), 4)
+            note.write_text(note.read_text(encoding="utf-8").replace(
+                "- [fact] All", "- [fact] @effective:2026-10-01 All"), encoding="utf-8")
+            self.assertEqual(len(evaluate.leaks(
+                folder, [("X1", "exact", "", "q", ("org", "mixed.md", 4))])), 4)
+            note.write_text(note.read_text(encoding="utf-8").replace(
+                "@effective:2026-10-01 ", ""), encoding="utf-8")
             evaluate.forget(folder)
             self.assertEqual(note.read_text(encoding="utf-8"),
                              "# M\n- [fact] X1 kept\n\n- [fact] All of the answer #stated\n")
