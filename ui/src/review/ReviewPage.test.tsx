@@ -641,6 +641,53 @@ describe('the review inbox', () => {
     expect(attempts).toBe(2);
   });
 
+  it('keeps keyboard focus inside the dialog when retrying from a focused save error', async () => {
+    let attempts = 0;
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    api.post = (route, body, options) => {
+      if (route === 'review_accept') {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.reject(
+            new ApiError(409, 'stale_checksum', 'the note changed', {
+              error: { code: 'stale_checksum', message: 'the note changed' },
+            }),
+          );
+        }
+        // Delay the retry indefinitely so the error unmounts while the request is in flight.
+        return new Promise(() => undefined);
+      }
+      return inner(route, body, options);
+    };
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Endorse' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, dialog);
+
+    const text = within(dialog).getByLabelText('Text');
+    await user.click(text);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.parentElement).toHaveFocus();
+
+    // Retry from the focused error wrapper; focus must move inside the dialog before unmount.
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await waitFor(() => {
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    });
+    expect(attempts).toBe(2);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(text).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
   it('moves keyboard focus to the save error after a failed shortcut submission', async () => {
     const api = inboxApi();
     const inner = api.post.bind(api);

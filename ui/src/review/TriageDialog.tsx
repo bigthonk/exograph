@@ -231,6 +231,9 @@ export function TriageDialog({
 
   const submit = async () => {
     if (!draft || !ready || saving) return;
+    if (saveErrorRef.current?.contains(document.activeElement)) {
+      textRef.current?.focus();
+    }
     setSaving(true);
     setSaveError(null);
     let current = draft;

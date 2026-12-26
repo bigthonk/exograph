@@ -180,6 +180,7 @@ test.describe('Review triage', () => {
     inner: { x: number; y: number; width: number; height: number },
     label: string,
   ) => {
+    expect(inner.width, `${label} has width`).toBeGreaterThan(0);
     expect(inner.height, `${label} has height`).toBeGreaterThan(0);
     expect(inner.y, `${label} top`).toBeGreaterThanOrEqual(outer.y - 1);
     expect(inner.y + inner.height, `${label} bottom`).toBeLessThanOrEqual(
@@ -226,7 +227,7 @@ test.describe('Review triage', () => {
       const vp = page.viewportSize();
       const c = await container.boundingBox();
       const b = await target.boundingBox();
-      if (!vp || !c || !b || b.height <= 0) return;
+      if (!vp || !c || !b || b.width <= 0 || b.height <= 0) return;
       const above = b.y < Math.max(c.y - 1, 0);
       const below = b.y + b.height > Math.min(c.y + c.height + 1, vp.height + 1);
       if (!above && !below) return;
@@ -528,6 +529,7 @@ test.describe('Review triage', () => {
           vp !== null &&
           c !== null &&
           b !== null &&
+          b.width > 0 &&
           b.height > 0 &&
           b.y >= Math.max(c.y - 1, 0) &&
           b.y + b.height <= Math.min(c.y + c.height + 1, vp.height + 1);
