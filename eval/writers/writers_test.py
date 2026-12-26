@@ -117,7 +117,20 @@ class Rule(unittest.TestCase):
 # ---- the client, and what happens when the server fails it ----
 
 SERVER = """#!%s
-import json, os, sys, time
+import json, os, signal, sys, time
+
+# writer.main makes the writer the group leader. Its ID stays reserved
+# while we are in the group, even if it dies before this script starts.
+client = os.getpgrp()
+
+def kill_client():
+    if client > 1 and os.getppid() == client:
+        try:
+            os.kill(client, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    sys.exit(1)
+
 here = os.path.dirname(os.path.abspath(__file__))
 if sys.argv[1] != "serve":
     sys.exit(0)
@@ -137,8 +150,8 @@ for line in sys.stdin:
         with open(here + "/steps", "w") as f:
             json.dump(steps, f)
     if step == "kill the client":
-        os.kill(os.getppid(), 9)
-    if step in ("die", "kill the client"):
+        kill_client()
+    if step == "die":
         sys.exit(1)
     after = None
     if isinstance(step, list):
@@ -152,7 +165,7 @@ for line in sys.stdin:
     print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": result}), flush=True)
     if after == "then kill the client":
         time.sleep(0.5)
-        os.kill(os.getppid(), 9)
+        kill_client()
 """ % sys.executable
 READ = {"loc": {"checksum": "seen"}, "text": "", "truncated": False}
 STALE, INTERNAL = error("stale_checksum")[1], error("internal")[1]
@@ -261,6 +274,33 @@ class Client(unittest.TestCase):
 
     def test_a_writer_killed_while_it_waits_at_the_second_barrier(self):
         self.assertEqual(self.pair((READ, [STALE, "then kill the client"]), (READ, [STALE, "slowly"])), ["stale"])
+
+    def test_orphaned_server_sends_no_signal(self):
+        # The client starts the server in its group and exits. Only then do we
+        # send the request through the inherited pipes. Record even a kill of PID 1.
+        client = """
+import os, runpy, sys
+os.setpgrp()
+if os.fork():
+    sys.exit(0)
+os.kill = lambda pid, sig: print("signal", pid, sig, file=sys.stderr)
+sys.argv = sys.argv[1:]
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+finally:
+    print("done", file=sys.stderr)
+"""
+        for step in ("kill the client", [READ, "then kill the client"]):
+            with self.subTest(step=step):
+                self.task([step])
+                with subprocess.Popen([sys.executable, "-c", client, self.binary, "serve"],
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      text=True) as proc:
+                    self.assertEqual(proc.wait(timeout=10), 0)
+                    _, err = proc.communicate('{"id":1,"method":"tools/call"}\n', timeout=10)
+                self.assertEqual(err, "done\n")
+                with open(os.path.join(self.dir.name, "steps")) as f:
+                    self.assertEqual(json.load(f), [])
 
     def test_a_server_that_never_starts_has_a_deadline_too(self):
         open(os.path.join(self.dir.name, "slow-start"), "w").close()
