@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 from time import perf_counter
 
-from recall import HERE, Search, find, session
+from recall import HERE, Incomplete, Search, find, session
 
 READER = ["--as", "agent:quill", "--for", "person:ira"]
 METHODS = ("literal", "words", "finder")
@@ -52,23 +52,33 @@ def corpus(binary, holdout=False):
 
 
 def measure(server, question, project, method):
+    if method == "#874":
+        # The unmodified module exported from git, see README.
+        import finder874
+
     start = perf_counter()
-    search = Search(server, project)
+    search = (finder874.Search if method == "#874" else Search)(server, project)
     if method == "finder":
-        hits = find(search, question)["candidates"]
+        answer = find(search, question)
+        if answer.get("incomplete"):
+            raise Incomplete
+        hits = answer["candidates"]
+    elif method == "#874":
+        hits = finder874.find(search, question)["candidates"]
     else:
         hits = search.hits(question, method)
     elapsed = 1000 * (perf_counter() - start)
     return [hit["loc"] for hit in hits], search.size, search.calls, elapsed
 
 
-def compare(binary, holdout):
+def compare(binary, holdout, with_874=False):
     groups = defaultdict(list)
+    methods = (*METHODS, "#874") if with_874 else METHODS
     with corpus(binary, holdout) as (root, flags, cases), session(binary, root, flags) as server:
         if holdout:
             from paraphrase import run
         for kind, question, project, pin in cases:
-            for method in METHODS:
+            for method in methods:
                 locs, size, calls, ms = measure(server, question, project, method)
                 if any(loc["vault"] != "org" for loc in locs):
                     raise RuntimeError("unexpected private result")
@@ -95,6 +105,26 @@ def report(groups):
               f"{mean(sizes):.0f}", f"{mean(calls):.1f}", f"{mean(ms):.2f}", sep="\t")
 
     print("Recall gate", "PASS" if passes(groups) else "FAIL")
+    if ("rename", "#874") in groups:
+        print("Rename gate", "PASS" if rename_passes(groups) else "FAIL")
+
+
+def rename_passes(groups):
+    """A gain in another class cannot mask a lost rename or a new wrong first."""
+    def count(kind, method, column):
+        return sum(row[column] for row in groups[kind, method])
+
+    for baseline in ("words", "#874"):
+        for kind in ("exact", "acronym"):
+            pairs = zip(groups[kind, baseline], groups[kind, "finder"], strict=True)
+            if any(old[k] and not new[k] for old, new in pairs for k in (0, 1)):
+                return False
+        for kind, method in groups:
+            if method == "finder" and any(
+                    count(kind, method, k) > count(kind, baseline, k) for k in (2, 3)):
+                return False
+    found = count("rename", "finder", 1)
+    return found >= count("rename", "words", 1) and found > count("rename", "#874", 1)
 
 
 def passes(groups):
@@ -114,5 +144,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--holdout", action="store_true", help="only after freezing the finder")
+    parser.add_argument("--with-874", action="store_true", help="compare with finder874 on PYTHONPATH")
     args = parser.parse_args()
-    report(compare(args.binary, args.holdout))
+    report(compare(args.binary, args.holdout, args.with_874))

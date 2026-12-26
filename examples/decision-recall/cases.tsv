@@ -5,6 +5,12 @@ synonym	cobalt	image receipt refunds	12
 acronym	cobalt	BTA approval	13
 acronym	ochre	BTA approval	13
 rename	cobalt	Dune permits	16
+rename	slate	Lark blue badges	14
+rename	slate	Lark badges	14
+exact	ivory	Lark badges	12
+exact	slate	Oriole sells	16
+unavailable	slate	Lark copper	-
+unavailable	slate	Sable tickets	-
 unavailable	cobalt	BTA holiday approval	-
 unavailable	cobalt	ink voucher refunds	-
 unavailable	cobalt	refunds for ceramics	-
