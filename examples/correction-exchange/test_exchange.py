@@ -43,7 +43,7 @@ def append_obs(root, caller, vault, note, obs, *, title=None, expected_checksum=
         ok, body, _ = server.call("note_append", args)
         if not ok:
             raise AssertionError(f"fixture note_append failed: {body}")
-        return body["written"][0]["line_id"], body["checksum"]
+        return body["written"][0]["line_id"], body["checksum"], body["author"]["id"]
     finally:
         server.close()
         if server.proc.stdout:
@@ -135,7 +135,12 @@ class CorrectionExchangeTests(unittest.TestCase):
             "m1 Independent peer verification confirmed 35 C limit.\n",
             encoding="utf-8",
         )
-        self.l1_id, self.origin_cs = append_obs(
+        (origin_sources / "qa.md").write_text(
+            "# QA\n\n"
+            "m1 Short-title source verification.\n",
+            encoding="utf-8",
+        )
+        self.l1_id, self.origin_cs, self.clara_author_id = append_obs(
             self.origin,
             ["--as", "person:clara"],
             "team/pub",
@@ -164,7 +169,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             'teams = ["ops"]\n',
             encoding="utf-8",
         )
-        self.r1_id, self.r1_cs = append_obs(
+        self.r1_id, self.r1_cs, _ = append_obs(
             self.recipient,
             ["--as", "person:dana"],
             "team/ops",
@@ -179,7 +184,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             },
             title="Cedar Threshold",
         )
-        self.d1_id, _ = append_obs(
+        self.d1_id, _, _ = append_obs(
             self.recipient,
             ["--as", "person:dana"],
             "team/ops",
@@ -194,7 +199,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             },
             title="Kiln Ceiling",
         )
-        self.d2_id, _ = append_obs(
+        self.d2_id, _, _ = append_obs(
             self.recipient,
             ["--as", "person:eli"],
             "team/ops",
@@ -210,7 +215,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             title="Batch Schedule",
         )
         # Hidden local decision in Dana's private vault (inaccessible to Eli and unknown to Cedar Lab).
-        self.h1_id, _ = append_obs(
+        self.h1_id, _, _ = append_obs(
             self.recipient,
             ["--as", "person:dana"],
             "person/dana",
@@ -289,7 +294,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         return json.loads(proc.stdout)
 
     def add_correction_l2(self, *, endorse=True, endorse_source=None):
-        l2_id, cs = append_obs(
+        l2_id, cs, _ = append_obs(
             self.origin,
             ["--as", "agent:helper", "--for", "person:clara"],
             "team/pub",
@@ -316,7 +321,7 @@ class CorrectionExchangeTests(unittest.TestCase):
                 obs["sources"] = [endorse_source]
             else:
                 obs["unsourced"] = "peer review"
-            _, cs = append_obs(
+            _, cs, _ = append_obs(
                 self.origin,
                 ["--as", "person:ben"],
                 "team/pub",
@@ -329,7 +334,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         return l2_id, f"team/pub:public/results.md#^{l2_id}"
 
     def add_correction_l3(self, l2_id):
-        l3_id, cs = append_obs(
+        l3_id, cs, _ = append_obs(
             self.origin,
             ["--as", "person:clara"],
             "team/pub",
@@ -400,7 +405,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(unreviewed, {"status": "ineligible", "reason": "unreviewed"})
 
         # Human endorsement makes the correction eligible.
-        _, self.origin_cs = append_obs(
+        _, self.origin_cs, _ = append_obs(
             self.origin,
             ["--as", "person:ben"],
             "team/pub",
@@ -437,7 +442,8 @@ class CorrectionExchangeTests(unittest.TestCase):
         raw_notice_text = notice_path.read_text(encoding="utf-8")
         for forbidden in (
             "cedar-lab", "team/pub", "public/results.md", "clara", "ben", "helper",
-            self.l1_id, l2_id, "kestrel", "site-B", "kiln", "dana", "eli", str(self.origin),
+            self.l1_id, l2_id, self.clara_author_id,
+            "kestrel", "site-B", "kiln", "dana", "eli", str(self.origin),
         ):
             self.assertNotIn(forbidden, raw_notice_text)
 
@@ -575,7 +581,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         by_ref = {item["ref"]: item for item in eli_prev["affected_refs"]}
         self.assertEqual(by_ref[self.r1_ref]["status"], "ok")
         self.assertEqual([d["ref"] for d in by_ref[self.r1_ref]["dependents"]], [self.d1_ref, self.d2_ref])
-        # Missing/inaccessible data has dependents=None (distinct from verified negative []).
         self.assertEqual(
             by_ref[self.h1_ref],
             {"ref": self.h1_ref, "status": "unavailable", "dependents": None},
@@ -647,7 +652,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertTrue(prev3["complete"])
         self.assertEqual(len(prev3["affected_refs"]), 2)
 
-        # Ack notice-3 with original baseline-1 mapping.
         ack3 = self.run_cli(
             "ack",
             "--root", str(self.recipient),
@@ -807,37 +811,58 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(not_ackable["status"], "not_ackable")
 
-    def test_disconnected_multi_gap_history_not_falsely_stale(self):
-        # Round 2 Fix #3: baseline 1A -> receive & ack 4D (supersedes 3C) -> receive 2B (supersedes 1A).
-        # 2B is NOT proven superseded by 4D until 3C connects them.
+    def test_disconnected_and_partially_connected_multi_gap_histories(self):
+        # Round 2 Fix #3 + Round 3 Fix #3:
+        # 1) Baseline 1A -> ack 5E (supersedes 4D) -> ack 3C (supersedes 2B) -> receive 2B (supersedes 1A).
+        #    Even though 2B connects to 3C, notice 4D is still missing so 2B is NOT connected to 5E!
+        #    Must remain out_of_order, disconnected_from_highest: True, action_needed: True.
+        # 2) Receiving 4D (parent 3C) connects 4D->5E (stale, superseded_by_recorded: 5E).
+        # 3) Receiving a conflicting 4D_bad (parent 3X != 3C) is rejected as conflict.
         rev1 = self.base_ref["revision"]
         rev2b = "rev:" + "2" * 16
-        rev2x = "rev:" + "e" * 16
         rev3c = "rev:" + "3" * 16
+        rev3x = "rev:" + "e" * 16
         rev4d = "rev:" + "4" * 16
+        rev5e = "rev:" + "5" * 16
 
-        n4_path = self.home / "n4.json"
+        n5_path = self.home / "n5.json"
+        n3_path = self.home / "n3.json"
         n2_path = self.home / "n2.json"
-        n3_conflict_path = self.home / "n3-conflict.json"
-        n3_valid_path = self.home / "n3-valid.json"
-        n4_path.write_text(json.dumps(make_synthetic_notice(4, rev4d, rev3c)), encoding="utf-8")
+        n4_bad_path = self.home / "n4-bad.json"
+        n4_ok_path = self.home / "n4-ok.json"
+        n5_path.write_text(json.dumps(make_synthetic_notice(5, rev5e, rev4d)), encoding="utf-8")
+        n3_path.write_text(json.dumps(make_synthetic_notice(3, rev3c, rev2b)), encoding="utf-8")
         n2_path.write_text(json.dumps(make_synthetic_notice(2, rev2b, rev1)), encoding="utf-8")
-        n3_conflict_path.write_text(json.dumps(make_synthetic_notice(3, rev3c, rev2x)), encoding="utf-8")
-        n3_valid_path.write_text(json.dumps(make_synthetic_notice(3, rev3c, rev2b)), encoding="utf-8")
+        n4_bad_path.write_text(json.dumps(make_synthetic_notice(4, rev4d, rev3x)), encoding="utf-8")
+        n4_ok_path.write_text(json.dumps(make_synthetic_notice(4, rev4d, rev3c)), encoding="utf-8")
 
-        p4 = self.run_cli(
+        p5 = self.run_cli(
             "preview", "--root", str(self.recipient), "--as", "person:dana",
-            "--mappings", str(self.mappings_path), "--notice", str(n4_path), "--state", str(self.state_path),
+            "--mappings", str(self.mappings_path), "--notice", str(n5_path), "--state", str(self.state_path),
         )
-        self.assertEqual(p4["delivery"], "out_of_order")
-        self.assertEqual(p4["missing_sequences"], [2, 3])
+        self.assertEqual(p5["delivery"], "out_of_order")
+        self.assertEqual(p5["missing_sequences"], [2, 3, 4])
         self.run_cli(
             "ack", "--root", str(self.recipient), "--as", "person:dana",
-            "--mappings", str(self.mappings_path), "--notice", str(n4_path),
-            "--state", str(self.state_path), "--token", p4["ack_token"],
+            "--mappings", str(self.mappings_path), "--notice", str(n5_path),
+            "--state", str(self.state_path), "--token", p5["ack_token"],
         )
 
-        # 2B is disconnected from 4D across missing sequence 3 -> out_of_order, actionable!
+        # 3C is disconnected from 5E (gap at 4) -> out_of_order, actionable.
+        p3 = self.run_cli(
+            "preview", "--root", str(self.recipient), "--as", "person:dana",
+            "--mappings", str(self.mappings_path), "--notice", str(n3_path), "--state", str(self.state_path),
+        )
+        self.assertEqual(p3["delivery"], "out_of_order")
+        self.assertIs(p3["disconnected_from_highest"], True)
+        self.assertIs(p3["action_needed"], True)
+        self.run_cli(
+            "ack", "--root", str(self.recipient), "--as", "person:dana",
+            "--mappings", str(self.mappings_path), "--notice", str(n3_path),
+            "--state", str(self.state_path), "--token", p3["ack_token"],
+        )
+
+        # 2B connects to 3C, but NOT to 5E because 4 is missing -> MUST stay out_of_order & actionable!
         p2 = self.run_cli(
             "preview", "--root", str(self.recipient), "--as", "person:dana",
             "--mappings", str(self.mappings_path), "--notice", str(n2_path), "--state", str(self.state_path),
@@ -847,35 +872,33 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertIs(p2["disconnected_from_highest"], True)
         self.assertIs(p2["action_needed"], True)
         self.assertNotIn("superseded_by_recorded", p2)
-        self.assertEqual(p2["missing_sequences"], [3])
+        self.assertEqual(p2["missing_sequences"], [4])
         self.run_cli(
             "ack", "--root", str(self.recipient), "--as", "person:dana",
             "--mappings", str(self.mappings_path), "--notice", str(n2_path),
             "--state", str(self.state_path), "--token", p2["ack_token"],
         )
 
-        # A conflicting 3C claiming parent 2X != 2B is rejected as conflict!
-        p3_bad = self.run_cli(
+        # Conflicting 4D claiming parent 3X != 3C is rejected as conflict.
+        p4_bad = self.run_cli(
             "preview", "--root", str(self.recipient), "--as", "person:dana",
-            "--mappings", str(self.mappings_path), "--notice", str(n3_conflict_path),
+            "--mappings", str(self.mappings_path), "--notice", str(n4_bad_path),
             "--state", str(self.state_path), code=1,
         )
-        self.assertEqual(p3_bad["delivery"], "conflict")
+        self.assertEqual(p4_bad["delivery"], "conflict")
 
-        # Valid 3C (parent 2B, superseded by 4D) IS provably superseded by 4D -> stale gap-filler!
-        p3_ok = self.run_cli(
+        # Valid 4D connects 4D -> 5E (provably superseded by highest 5E) -> stale gap-filler!
+        p4_ok = self.run_cli(
             "preview", "--root", str(self.recipient), "--as", "person:dana",
-            "--mappings", str(self.mappings_path), "--notice", str(n3_valid_path), "--state", str(self.state_path),
+            "--mappings", str(self.mappings_path), "--notice", str(n4_ok_path), "--state", str(self.state_path),
         )
-        self.assertEqual(p3_ok["delivery"], "stale")
-        self.assertIs(p3_ok["fills_gap"], True)
-        self.assertIs(p3_ok["action_needed"], False)
-        self.assertEqual(p3_ok["superseded_by_recorded"], rev4d)
-        self.assertEqual(p3_ok["missing_sequences"], [])
+        self.assertEqual(p4_ok["delivery"], "stale")
+        self.assertIs(p4_ok["fills_gap"], True)
+        self.assertIs(p4_ok["action_needed"], False)
+        self.assertEqual(p4_ok["superseded_by_recorded"], rev5e)
+        self.assertEqual(p4_ok["missing_sequences"], [])
 
     def test_ack_token_binds_baseline_even_when_classification_is_identical(self):
-        # Round 2 Fix #10: isolate baseline binding while delivery, highest_seq, missing_sequences,
-        # and affected_refs all remain identical ("applicable", highest=2, missing=[]).
         l2_id, l2_ref = self.add_correction_l2(endorse=True)
         n2_path = self.home / "notice-2.json"
         _, n2 = self.emit_notice(l2_ref, "Thermal limit reduced to 35 C.", n2_path)
@@ -883,7 +906,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         n3_path = self.home / "notice-3.json"
         self.emit_notice(l3_ref, "Thermal limit reduced to 30 C.", n3_path)
 
-        # Start at baseline 1, ack notice 2 -> highest=2, missing=[].
         p2 = self.run_cli(
             "preview", "--root", str(self.recipient), "--as", "person:dana",
             "--mappings", str(self.mappings_path), "--notice", str(n2_path), "--state", str(self.state_path),
@@ -894,15 +916,12 @@ class CorrectionExchangeTests(unittest.TestCase):
             "--state", str(self.state_path), "--token", p2["ack_token"],
         )
 
-        # Preview notice 3 against baseline 1 -> applicable, highest=2, missing=[].
         p3_base1 = self.run_cli(
             "preview", "--root", str(self.recipient), "--as", "person:dana",
             "--mappings", str(self.mappings_path), "--notice", str(n3_path), "--state", str(self.state_path),
         )
         self.assertEqual(p3_base1["delivery"], "applicable")
 
-        # Update baseline to 2 (matching recorded notice 2): delivery, highest_seq, missing_sequences,
-        # and affected_refs are ALL identical, yet the token MUST be invalidated!
         m_v2 = self.write_mappings(
             [
                 {
@@ -937,7 +956,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         n2_path = self.home / "notice-2.json"
         self.emit_notice(l2_ref, "Thermal limit reduced to 35 C.", n2_path)
 
-        # First map only team/ops adoption (without Dana's private decision).
         self.write_mappings(
             [
                 {
@@ -967,7 +985,6 @@ class CorrectionExchangeTests(unittest.TestCase):
             "--token", first["ack_token"],
         )
 
-        # Dana now adds her hidden private decision to local_refs and replays notice 2.
         self.write_mappings(
             [
                 {
@@ -995,7 +1012,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual({item["ref"] for item in replayed["affected_refs"]}, {self.r1_ref, self.h1_ref})
         self.assertIn("ack_token", replayed)
 
-        # Ack updates mapped_refs_digest; next replay is idempotent with mapping_changed=False.
         re_acked = self.run_cli(
             "ack",
             "--root", str(self.recipient),
@@ -1023,17 +1039,18 @@ class CorrectionExchangeTests(unittest.TestCase):
         n2_path = self.home / "notice-2.json"
         _, n2 = self.emit_notice(l2_ref, "Thermal limit reduced to 35 C.", n2_path)
 
-        # Unknown publisher: rejected WITHOUT touching Exograph binary or recipient vault!
+        # Round 3 Fix #11: unknown publisher rejected BEFORE resolving --root or opening --state!
         unknown = dict(n2, origin_id=UNKNOWN_ORIGIN_ID)
         unknown["notice_id"] = exchange.compute_notice_id(unknown)
         unknown_path = self.home / "unknown.json"
         unknown_path.write_text(json.dumps(unknown), encoding="utf-8")
         res_unknown = self.run_cli(
             "preview",
-            "--root", str(self.recipient),
+            "--root", str(self.home / "nonexistent-root"),
             "--as", "person:dana",
             "--mappings", str(self.mappings_path),
             "--notice", str(unknown_path),
+            "--state", str(self.state_path),
             binary=str(self.home / "never-called"),
             code=1,
         )
@@ -1041,17 +1058,18 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(res_unknown["delivery"], "unknown_publisher")
         self.assertIsNone(res_unknown["complete"])
 
-        # Known publisher, unmapped stable_ref: rejected without touching vault!
+        # Known publisher, unmapped stable_ref: rejected without touching root or state!
         unmapped = dict(n2, stable_ref="other-unrelated-ref")
         unmapped["notice_id"] = exchange.compute_notice_id(unmapped)
         unmapped_path = self.home / "unmapped.json"
         unmapped_path.write_text(json.dumps(unmapped), encoding="utf-8")
         res_unmapped = self.run_cli(
             "preview",
-            "--root", str(self.recipient),
+            "--root", str(self.home / "nonexistent-root"),
             "--as", "person:dana",
             "--mappings", str(self.mappings_path),
             "--notice", str(unmapped_path),
+            "--state", str(self.state_path),
             binary=str(self.home / "never-called"),
             code=1,
         )
@@ -1176,14 +1194,29 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(res_dup_key["status"], "invalid_notice")
 
     def test_publisher_guards_dispute_fork_salt_and_explanation_filters(self):
-        # Endorse L2 using a unique internal source not cited by L2 itself (Round 2 Fix #5).
+        # Endorse L2 using both a unique source and a 2-char source ("QA") (Round 3 Fix #5).
         l2_id, l2_ref = self.add_correction_l2(
             endorse=True,
-            endorse_source={"title": "Internal Bench Memo", "at": "m1"},
+            endorse_source={"title": "QA", "at": "m1"},
         )
+        _, self.origin_cs, ben_author_id = append_obs(
+            self.origin,
+            ["--as", "person:ben"],
+            "team/pub",
+            "public/results.md",
+            {
+                "category": "endorsed",
+                "text": f"Second check [[Public Results#^{l2_id}]]",
+                "provenance": "stated",
+                "date": "2026-02-21",
+                "sources": [{"title": "Internal Bench Memo", "at": "m1"}],
+            },
+            expected_checksum=self.origin_cs,
+        )
+        self.sync(self.origin)
 
         # Active dispute blocks emission.
-        dispute_id, self.origin_cs = append_obs(
+        dispute_id, self.origin_cs, _ = append_obs(
             self.origin,
             ["--as", "person:clara"],
             "team/pub",
@@ -1211,7 +1244,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(disputed, {"status": "ineligible", "reason": "disputed"})
 
         # Withdrawing the dispute (superseding the contradiction) allows emission.
-        _, self.origin_cs = append_obs(
+        _, self.origin_cs, _ = append_obs(
             self.origin,
             ["--as", "person:clara"],
             "team/pub",
@@ -1227,13 +1260,17 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.sync(self.origin)
 
-        # Independently test each forbidden internal identifier (Round 2 Fix #5).
+        # Independently test every forbidden internal identifier and URI scheme (Round 3 Fix #5).
         for bad_expl in (
             "See https://origin.example.test/callback for details",
+            "See git://origin.example.test/results for details",
             "Updated team/pub internal record",
             "Updated public/results.md record",
             f"Updated {l2_id} record",
             f"Original {self.l1_id} was revised",
+            f"Reviewed under {ben_author_id}",
+            f"Authored under {self.clara_author_id}",
+            "Confirmed by QA after testing",
             "Reviewed in Internal Bench Memo after testing",
             "Reviewed in Calibration Audit after testing",
             "Updated Public Results after testing",
@@ -1253,6 +1290,20 @@ class CorrectionExchangeTests(unittest.TestCase):
                 code=2,
             )
             self.assertEqual(res["status"], "invalid_input", bad_expl)
+
+        # Round 3 Fix #5: --stable-ref equal to target raw line_id is rejected on both commands.
+        for cmd in (
+            ("describe-ref", "--line", self.l1_ref, "--stable-ref", self.l1_id),
+            ("publish", "--line", l2_ref, "--stable-ref", l2_id, "--explanation", "Thermal limit lowered."),
+        ):
+            bad_ref = self.run_cli(
+                *cmd,
+                "--root", str(self.origin),
+                "--as", "person:clara",
+                "--origin-id", ORIGIN_ID,
+                code=2,
+            )
+            self.assertEqual(bad_ref["status"], "invalid_input")
 
         # Refuses writing notice inside origin root.
         inside = self.run_cli(
@@ -1287,8 +1338,9 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertFalse(mismatch_path.exists())
 
         # Private 16-byte binary salt ending in 0x0a is accepted; world-readable salt is rejected.
+        salt_bytes = b"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x10\x11\x12\x13\x14\x15\x0a"
         salt_path = self.home / "pub.salt"
-        salt_path.write_bytes(b"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x10\x11\x12\x13\x14\x15\x0a")
+        salt_path.write_bytes(salt_bytes)
         salt_path.chmod(0o644)
         self.run_cli(
             "describe-ref",
@@ -1311,10 +1363,27 @@ class CorrectionExchangeTests(unittest.TestCase):
             "--salt-file", str(salt_path),
         )
         self.assertNotEqual(salted_ref["revision"], self.base_ref["revision"])
-        _, salted_notice = self.emit_notice(
+        salted_prev, salted_notice = self.emit_notice(
             l2_ref, "Thermal limit lowered to 35 C.", self.home / "salted.json", salt_file=salt_path
         )
         self.assertEqual(salted_notice["superseded_revision"], salted_ref["revision"])
+
+        # Round 3 Fix #6: --out equal to --salt-file is rejected and original salt stays intact!
+        overwrite_salt = self.run_cli(
+            "publish",
+            "--root", str(self.origin),
+            "--as", "person:clara",
+            "--origin-id", ORIGIN_ID,
+            "--stable-ref", STABLE_REF,
+            "--line", l2_ref,
+            "--explanation", "Thermal limit lowered to 35 C.",
+            "--salt-file", str(salt_path),
+            "--out", str(salt_path),
+            "--confirm", salted_prev["confirmation"],
+            code=2,
+        )
+        self.assertEqual(overwrite_salt["status"], "invalid_input")
+        self.assertEqual(salt_path.read_bytes(), salt_bytes)
 
         # Outsider without access to team/pub gets unavailable (no leak of origin notes).
         outsider = self.run_cli(
@@ -1330,7 +1399,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(outsider, {"status": "unavailable"})
 
         # Forked supersession history (two reviewed corrections both superseding L1) is rejected.
-        fork_id, self.origin_cs = append_obs(
+        fork_id, self.origin_cs, _ = append_obs(
             self.origin,
             ["--as", "person:clara"],
             "team/pub",
@@ -1359,8 +1428,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             )
             self.assertEqual(forked, {"status": "ineligible", "reason": "ambiguous_chain"})
 
-    def test_unreviewed_ancestor_blocked_and_historical_reexport_and_ancestor_line_id_filter(self):
-        # Round 2 Fix #8: unendorsed AI L2 followed by human L3 must NOT create an unfillable gap.
+    def test_unreviewed_ancestor_historical_reexport_and_historical_target_fork(self):
         l2_id, l2_ref = self.add_correction_l2(endorse=False)
         _, l3_ref = self.add_correction_l3(l2_id)
         blocked = self.run_cli(
@@ -1375,8 +1443,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(blocked, {"status": "ineligible", "reason": "unreviewed_ancestor"})
 
-        # Once L2 IS human-endorsed, L3 can be published; L1 raw line_id is blocked in L3 explanation (Fix #5).
-        _, self.origin_cs = append_obs(
+        _, self.origin_cs, _ = append_obs(
             self.origin,
             ["--as", "person:ben"],
             "team/pub",
@@ -1407,7 +1474,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         n3_path = self.home / "n3.json"
         _, n3 = self.emit_notice(l3_ref, "Thermal limit lowered to 30 C.", n3_path)
 
-        # Default publish refuses already-superseded L2, while --historical re-emits L2 to fill the gap.
         old_l2 = self.run_cli(
             "publish",
             "--root", str(self.origin),
@@ -1427,7 +1493,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertIs(hist_prev["historical"], True)
         self.assertEqual(n2_hist["revision"], n3["superseded_revision"])
 
-        # End-to-end: recipient receives L3 first (gap [2]), then fills the gap with historical L2!
         p3 = self.run_cli(
             "preview", "--root", str(self.recipient), "--as", "person:dana",
             "--mappings", str(self.mappings_path), "--notice", str(n3_path), "--state", str(self.state_path),
@@ -1446,6 +1511,187 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertIs(p2["fills_gap"], True)
         self.assertEqual(p2["missing_sequences"], [])
 
+        # Round 3 Fix #4: adding a competing L3b superseding L2 creates a fork at L2 ->
+        # `publish --historical` on L2 MUST be rejected as ambiguous_chain!
+        _, self.origin_cs, _ = append_obs(
+            self.origin,
+            ["--as", "person:clara"],
+            "team/pub",
+            "public/results.md",
+            {
+                "category": "supersedes",
+                "text": f"Competing thermal threshold is 28 C [[Public Results#^{l2_id}]]",
+                "provenance": "stated",
+                "effective_from": "2026-03-06",
+                "date": "2026-03-06",
+                "sources": [{"title": "Calibration Audit", "at": "m2"}],
+            },
+            expected_checksum=self.origin_cs,
+        )
+        self.sync(self.origin)
+        forked_hist = self.run_cli(
+            "publish",
+            "--root", str(self.origin),
+            "--as", "person:clara",
+            "--origin-id", ORIGIN_ID,
+            "--stable-ref", STABLE_REF,
+            "--line", l2_ref,
+            "--explanation", "Thermal limit lowered to 35 C.",
+            "--historical",
+            code=1,
+        )
+        self.assertEqual(forked_hist, {"status": "ineligible", "reason": "ambiguous_chain"})
+
+    def test_real_server_prose_dependent_and_beyond_excerpt_edit_invalidates_ack(self):
+        # Round 3 Fix #2 & Fix #8: real Exograph server prose-only Markdown note referencing R1
+        # with safety instructions beyond the 160-char excerpt boundary.
+        _, l2_ref = self.add_correction_l2(endorse=True)
+        n2_path = self.home / "notice-2.json"
+        self.emit_notice(l2_ref, "Thermal limit lowered to 35 C.", n2_path)
+
+        padding = "Maintain steady airflow and log pressure readings every ten minutes " * 3
+        runbook = self.recipient / "vaults/team/ops/runbook.md"
+        runbook.write_text(
+            f"# Runbook\n\nSee [[Cedar Threshold#^{self.r1_id}]] before starting kiln. "
+            f"{padding}Safety tail: shut down at 48 C.\n",
+            encoding="utf-8",
+        )
+        self.sync(self.recipient)
+
+        prev = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+        )
+        r1_entry = {item["ref"]: item for item in prev["affected_refs"]}[self.r1_ref]
+        prose_deps = [d for d in r1_entry["dependents"] if d["ref"] == "team/ops:runbook.md#L3"]
+        self.assertEqual(len(prose_deps), 1)
+        self.assertEqual(prose_deps[0]["relation"], "mentions")
+        self.assertNotIn("shut down at 48 C", prose_deps[0]["excerpt"])
+
+        # Edit safety-critical instruction BEYOND the 160-char excerpt boundary:
+        # excerpt and line span stay identical, but note checksum changes -> old token MUST fail!
+        runbook.write_text(
+            f"# Runbook\n\nSee [[Cedar Threshold#^{self.r1_id}]] before starting kiln. "
+            f"{padding}Safety tail: shut down at 32 C.\n",
+            encoding="utf-8",
+        )
+        self.sync(self.recipient)
+
+        prev_after = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+        )
+        self.assertEqual(prev_after["affected_refs"], prev["affected_refs"])
+        self.assertNotEqual(prev_after["ack_token"], prev["ack_token"])
+
+        stale = self.run_cli(
+            "ack",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(self.state_path),
+            "--token", prev["ack_token"],
+            code=1,
+        )
+        self.assertEqual(stale["status"], "stale_token")
+        self.assertFalse(self.state_path.exists())
+
+    def test_pinned_destination_dir_prevents_symlink_swap_into_vaults(self):
+        # Round 3 Fix #1 (Blocker): swapping a directory symlink into vaults/ mid-command
+        # MUST NOT redirect either `ack --state` or `publish --out` into a vault!
+        _, l2_ref = self.add_correction_l2(endorse=True)
+        n2_path = self.home / "notice-2.json"
+        pub_prev, _ = self.emit_notice(l2_ref, "Thermal limit lowered to 35 C.", n2_path)
+
+        # Part A: swap directory symlink during `ack --state`.
+        outside_state_dir = self.home / "outside-state"
+        outside_state_dir.mkdir(mode=0o700)
+        state_dir_link = self.home / "state-dir-link"
+        state_dir_link.symlink_to(outside_state_dir)
+        state_via_link = state_dir_link / "receipts.json"
+
+        prev = self.run_cli(
+            "preview",
+            "--root", str(self.recipient),
+            "--as", "person:dana",
+            "--mappings", str(self.mappings_path),
+            "--notice", str(n2_path),
+            "--state", str(state_via_link),
+        )
+        before_recipient = vault_snapshot(self.recipient)
+        real_eval = exchange._evaluate_mapped_recipient
+
+        def eval_then_swap_state_link(*a, **kw):
+            res = real_eval(*a, **kw)
+            state_dir_link.unlink()
+            state_dir_link.symlink_to(self.recipient / "vaults/team/ops")
+            return res
+
+        ack_args = Mock(
+            root=str(self.recipient),
+            actor="person:dana",
+            owners=[],
+            binary=str(BINARY),
+            mappings=str(self.mappings_path),
+            notice=str(n2_path),
+            state=str(state_via_link),
+            token=prev["ack_token"],
+        )
+        with patch.object(exchange, "_evaluate_mapped_recipient", side_effect=eval_then_swap_state_link):
+            code, acked = exchange.run_ack(ack_args)
+        self.assertEqual(code, 0)
+        self.assertEqual(acked["status"], "acknowledged")
+        self.assertTrue((outside_state_dir / "receipts.json").exists())
+        self.assertFalse((self.recipient / "vaults/team/ops/receipts.json").exists())
+        self.assertEqual(vault_snapshot(self.recipient), before_recipient)
+
+        # Part B: swap directory symlink during `publish --out`.
+        outside_pub_dir = self.home / "outside-pub"
+        outside_pub_dir.mkdir(mode=0o700)
+        pub_dir_link = self.home / "pub-dir-link"
+        pub_dir_link.symlink_to(outside_pub_dir)
+        out_via_link = pub_dir_link / "emitted.json"
+
+        before_origin = vault_snapshot(self.origin)
+        real_build = exchange._build_publish_payload
+
+        def build_then_swap_pub_link(*a, **kw):
+            res = real_build(*a, **kw)
+            pub_dir_link.unlink()
+            pub_dir_link.symlink_to(self.origin / "vaults/team/pub")
+            return res
+
+        pub_args = Mock(
+            root=str(self.origin),
+            actor="person:clara",
+            owners=[],
+            binary=str(BINARY),
+            origin_id=ORIGIN_ID,
+            stable_ref=STABLE_REF,
+            line=l2_ref,
+            explanation="Thermal limit lowered to 35 C.",
+            salt_file=None,
+            historical=False,
+            out=str(out_via_link),
+            confirm=pub_prev["confirmation"],
+        )
+        with patch.object(exchange, "_build_publish_payload", side_effect=build_then_swap_pub_link):
+            code, written = exchange.run_publish(pub_args)
+        self.assertEqual(code, 0)
+        self.assertEqual(written["status"], "written")
+        self.assertTrue((outside_pub_dir / "emitted.json").exists())
+        self.assertFalse((self.origin / "vaults/team/pub/emitted.json").exists())
+        self.assertEqual(vault_snapshot(self.origin), before_origin)
+
     def test_stale_ack_token_local_supersession_and_state_hardening(self):
         _, l2_ref = self.add_correction_l2(endorse=True)
         n2_path = self.home / "notice-2.json"
@@ -1460,7 +1706,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             "--state", str(self.state_path),
         )
 
-        # Round 2 Fix #1 (Blocker): hard-linked lock file pointing at a 0644 vault note MUST NOT chmod it!
+        # Hard-linked lock file pointing at a 0644 vault note MUST NOT chmod or touch it!
         vault_note = self.recipient / "vaults/team/ops/external/cedar.md"
         vault_note.chmod(0o644)
         before_vault = vault_snapshot(self.recipient)
@@ -1479,14 +1725,13 @@ class CorrectionExchangeTests(unittest.TestCase):
                 code=2,
             )
             self.assertEqual(hl_res, {"status": "unavailable"})
-            # Vault note permissions (0644) and contents MUST remain untouched!
             self.assertEqual(stat.S_IMODE(vault_note.stat().st_mode), 0o644)
             self.assertEqual(vault_snapshot(self.recipient), before_vault)
         finally:
             hardlink_lock.unlink(missing_ok=True)
             vault_note.chmod(0o600)
 
-        # Round 2 Fix #6: FIFO at --notice or state lock path fails fast without hanging!
+        # FIFO at --notice or state lock path fails fast without hanging!
         fifo_notice = self.home / "notice.fifo"
         os.mkfifo(fifo_notice)
         fifo_res = self.run_cli(
@@ -1517,7 +1762,7 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(fifo_lock_res, {"status": "unavailable"})
 
         # Locally supersede R1 and add a new dependent pointing at the local supersession.
-        r1_v2_id, self.r1_cs = append_obs(
+        r1_v2_id, self.r1_cs, _ = append_obs(
             self.recipient,
             ["--as", "person:dana"],
             "team/ops",
@@ -1532,7 +1777,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             },
             expected_checksum=self.r1_cs,
         )
-        qa_id, _ = append_obs(
+        qa_id, _, _ = append_obs(
             self.recipient,
             ["--as", "person:dana"],
             "team/ops",
@@ -1549,7 +1794,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.sync(self.recipient)
 
-        # Old ack token is now stale because affected local references changed.
         stale = self.run_cli(
             "ack",
             "--root", str(self.recipient),
@@ -1563,7 +1807,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(stale["status"], "stale_token")
         self.assertFalse(self.state_path.exists())
 
-        # Fresh preview shows local_supersessions and the new dependent via r1_v2.
         fresh = self.run_cli(
             "preview",
             "--root", str(self.recipient),
@@ -1581,7 +1824,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         dep_refs = {d["ref"] for d in r1_entry["dependents"]}
         self.assertIn(f"team/ops:decisions/qa.md#^{qa_id}", dep_refs)
 
-        # State file inside recipient root is refused.
         bad_state_loc = self.run_cli(
             "preview",
             "--root", str(self.recipient),
@@ -1593,7 +1835,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         )
         self.assertEqual(bad_state_loc["status"], "invalid_input")
 
-        # Corrupt, oversized-sequence, or world-readable state file fails closed.
         self.state_path.write_text("{corrupt", encoding="utf-8")
         self.state_path.chmod(0o600)
         corrupt = self.run_cli(
@@ -1659,8 +1900,6 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertEqual(loose, {"status": "unavailable"})
 
     def test_run_ack_resolves_root_identity_once(self):
-        # Round 2 Fix #2: verify run_ack records into the exact profile verified during evaluation
-        # even if --root symlink changes immediately after _evaluate_recipient returns.
         _, l2_ref = self.add_correction_l2(endorse=True)
         n2_path = self.home / "notice-2.json"
         self.emit_notice(l2_ref, "Thermal limit lowered to 35 C.", n2_path)
@@ -1677,10 +1916,10 @@ class CorrectionExchangeTests(unittest.TestCase):
             "preview", "--root", str(root_link), "--as", "person:dana",
             "--mappings", str(self.mappings_path), "--notice", str(n2_path), "--state", str(self.state_path),
         )
-        real_eval = exchange._evaluate_recipient
+        real_eval = exchange._evaluate_mapped_recipient
 
-        def eval_then_swap(args, state):
-            res = real_eval(args, state)
+        def eval_then_swap(*a, **kw):
+            res = real_eval(*a, **kw)
             root_link.unlink()
             root_link.symlink_to(other_root)
             return res
@@ -1695,7 +1934,7 @@ class CorrectionExchangeTests(unittest.TestCase):
             state=str(self.state_path),
             token=prev["ack_token"],
         )
-        with patch.object(exchange, "_evaluate_recipient", side_effect=eval_then_swap):
+        with patch.object(exchange, "_evaluate_mapped_recipient", side_effect=eval_then_swap):
             code, acked = exchange.run_ack(args)
         self.assertEqual(code, 0)
         self.assertEqual(acked["status"], "acknowledged")
@@ -1703,89 +1942,106 @@ class CorrectionExchangeTests(unittest.TestCase):
         self.assertIn(profile_a, saved["profiles"])
         self.assertNotIn(profile_b, saved["profiles"])
 
-    def test_non_observation_incoming_mention_is_preserved(self):
-        # Round 2 Fix #4: explicit incoming `mentions` edge whose source lacks `line_id`
-        # (e.g. a prose paragraph in a same-vault Markdown note) MUST NOT be silently dropped.
+    def test_contract_checked_prose_omitted_lines_and_line_budget(self):
+        # Round 3 Fix #7 & Fix #8: contract-valid mocked responses (checked via mcp.check)
+        # where prose-only note omits `lines`, testing both 63 non-obs dependents (passes: 64 total)
+        # and 64 non-obs dependents (exceeds MAX_GRAPH_LINES=64 -> Unavailable).
         obs_row = "- [decision] Adopt external thermal threshold 50 C #stated (2026-01-20)"
         lid = exchange.compute_line_id(obs_row)
         note_text = f"# Cedar Threshold\n\n{obs_row}\n"
         note_cs = "sha256:" + hashlib.sha256(note_text.encode("utf-8")).hexdigest()
-        prose_text = f"# Runbook\n\nSee [[Cedar Threshold#^{lid}]] before starting kiln.\n"
-        prose_cs = "sha256:" + hashlib.sha256(prose_text.encode("utf-8")).hexdigest()
-
         start_key = ("team/ops", "external/cedar.md", lid)
+        author = {
+            "id": "deadbeef",
+            "kind": "human",
+            "actor": "person:dana",
+            "chain": ["person:dana"],
+            "owners": {},
+            "identity_trust": "local",
+            "origin": "record",
+        }
 
-        def fake_must(tool, **kwargs):
-            if tool == "read" and kwargs["note"] == "external/cedar.md":
-                return {
-                    "loc": {"vault": "team/ops", "note": "external/cedar.md", "checksum": note_cs},
-                    "text": note_text,
-                    "truncated": False,
-                    "vaults": ["team/ops"],
-                    "lines": [
-                        {
-                            "loc": {
-                                "vault": "team/ops",
-                                "note": "external/cedar.md",
-                                "checksum": note_cs,
-                                "lines": [3, 3],
-                                "line_id": lid,
-                            },
-                            "category": "decision",
-                            "provenance": "stated",
-                            "written": "2026-01-20",
-                            "valid": {"from": "2026-01-20"},
-                            "sources": [],
-                            "anchors": [],
-                            "pointers": [],
-                            "superseded_by": [],
-                        }
-                    ],
-                }
-            if tool == "read" and kwargs["note"] == "runbook.md":
-                return {
-                    "loc": {"vault": "team/ops", "note": "runbook.md", "checksum": prose_cs},
-                    "text": prose_text,
-                    "truncated": False,
-                    "vaults": ["team/ops"],
-                    "lines": [],
-                }
-            if tool == "links":
-                return {
-                    "vaults": ["team/ops"],
-                    "more": False,
-                    "edges": [
-                        {
-                            "kind": "relation",
-                            "name": "mentions",
-                            "depth": 1,
-                            "from": {
-                                "vault": "team/ops",
-                                "note": "runbook.md",
-                                "checksum": prose_cs,
-                                "lines": [3, 3],
-                            },
-                            "to": {
-                                "vault": "team/ops",
-                                "note": "external/cedar.md",
-                                "checksum": note_cs,
-                                "lines": [3, 3],
-                                "line_id": lid,
-                            },
-                        }
-                    ],
-                }
-            raise AssertionError(f"unexpected call: {tool} {kwargs}")
+        def run_with_prose_count(count):
+            prose_lines = [f"Line {i} references [[Cedar Threshold#^{lid}]]." for i in range(1, count + 1)]
+            prose_text = "# Runbook\n\n" + "\n".join(prose_lines) + "\n"
+            prose_cs = "sha256:" + hashlib.sha256(prose_text.encode("utf-8")).hexdigest()
 
-        client = Mock()
-        client.must.side_effect = fake_must
-        result, _ = exchange.recipient_ref_snapshot(client, start_key, {"team/ops"}, {})
-        self.assertEqual(len(result["dependents"]), 1)
-        dep = result["dependents"][0]
-        self.assertEqual(dep["ref"], "team/ops:runbook.md#L3")
-        self.assertEqual(dep["relation"], "mentions")
-        self.assertEqual(dep["via"], exchange.format_ref(start_key))
-        self.assertIn("before starting kiln", dep["excerpt"])
+            edges = [
+                {
+                    "kind": "relation",
+                    "name": "mentions",
+                    "depth": 1,
+                    "from": {
+                        "vault": "team/ops",
+                        "note": "runbook.md",
+                        "checksum": prose_cs,
+                        "lines": [i + 2, i + 2],
+                    },
+                    "to": {
+                        "vault": "team/ops",
+                        "note": "external/cedar.md",
+                        "checksum": note_cs,
+                        "lines": [3, 3],
+                        "line_id": lid,
+                    },
+                }
+                for i in range(1, count + 1)
+            ]
+
+            def checked_must(tool, **kwargs):
+                if tool == "read" and kwargs["note"] == "external/cedar.md":
+                    reply = {
+                        "loc": {"vault": "team/ops", "note": "external/cedar.md", "checksum": note_cs},
+                        "text": note_text,
+                        "truncated": False,
+                        "vaults": ["team/ops"],
+                        "lines": [
+                            {
+                                "loc": {
+                                    "vault": "team/ops",
+                                    "note": "external/cedar.md",
+                                    "checksum": note_cs,
+                                    "lines": [3, 3],
+                                    "line_id": lid,
+                                },
+                                "category": "decision",
+                                "provenance": "stated",
+                                "author": author,
+                                "written": "2026-01-20",
+                                "valid": {"from": "2026-01-20"},
+                                "sources": [],
+                                "anchors": [],
+                                "pointers": [],
+                            }
+                        ],
+                    }
+                elif tool == "read" and kwargs["note"] == "runbook.md":
+                    # Deliberately omit `lines` to verify contract-valid prose-only reads succeed.
+                    reply = {
+                        "loc": {"vault": "team/ops", "note": "runbook.md", "checksum": prose_cs},
+                        "text": prose_text,
+                        "truncated": False,
+                        "vaults": ["team/ops"],
+                    }
+                elif tool == "links":
+                    reply = {"vaults": ["team/ops"], "more": False, "edges": edges}
+                else:
+                    raise AssertionError(f"unexpected call: {tool} {kwargs}")
+                problems = mcp.check(tool, kwargs, True, reply)
+                self.assertEqual(problems, [], f"contract violation in fixture: {problems}")
+                return reply
+
+            client = Mock()
+            client.must.side_effect = checked_must
+            return exchange.recipient_ref_snapshot(client, start_key, {"team/ops"}, {})
+
+        # 1 mapped obs + 63 prose lines = 64 == MAX_GRAPH_LINES -> succeeds!
+        ok_res, _ = run_with_prose_count(exchange.MAX_GRAPH_LINES - 1)
+        self.assertEqual(len(ok_res["dependents"]), exchange.MAX_GRAPH_LINES - 1)
+
+        # 1 mapped obs + 64 prose lines = 65 > MAX_GRAPH_LINES -> fails closed!
+        with self.assertRaises(exchange.Unavailable):
+            run_with_prose_count(exchange.MAX_GRAPH_LINES)
 
     def test_full_mapping_double_snapshot_catches_mid_pass_change(self):
         ref_a = ("team/ops", "a.md", "a" * 12)
@@ -1801,12 +2057,13 @@ class CorrectionExchangeTests(unittest.TestCase):
                 ([ok_a2, ok_b], [[(("team/ops", "a.md"), "sha256:3")], [(("team/ops", "b.md"), "sha256:2")]]),
             ],
         ):
-            merged = exchange.inspect_mapping_refs(Mock(), [ref_a, ref_b])
+            merged, revs = exchange.inspect_mapping_refs(Mock(), [ref_a, ref_b])
         self.assertEqual(
             merged[0],
             {"ref": exchange.format_ref(ref_a), "status": "unavailable", "dependents": None},
         )
         self.assertEqual(merged[1], ok_b)
+        self.assertEqual(revs, [("team/ops", "b.md", "sha256:2")])
 
     def test_no_network_imports_and_read_only_client_blocks_writes(self):
         tree = ast.parse((HERE / "exchange.py").read_text(encoding="utf-8"))
