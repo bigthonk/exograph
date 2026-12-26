@@ -28,6 +28,7 @@ TOKEN_RE = re.compile(r"exg_([0-9a-f]{12})_([0-9a-f]{64})")
 ANY_TOKEN_RE = re.compile(r"exg_[0-9a-fA-F]{12}_[0-9a-fA-F]{16,}")
 SESSION_ID_RE = re.compile(r"[\x21-\x7e]{1,256}")
 SERVING_RE = re.compile(r"over HTTP at http://127\.0\.0\.1:(\d+)(/\S*)\n")
+BEARER_CHALLENGE_RE = re.compile(r"^\s*bearer(?:\s|,|$)", re.IGNORECASE)
 RFC3339_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})[Tt](\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(?:([Zz])|([+-])(\d{2}):(\d{2}))$"
 )
@@ -36,6 +37,7 @@ START_TIMEOUT_S = 30.0
 STOP_TIMEOUT_S = 45.0
 CMD_TIMEOUT_S = 30.0
 
+COMPLETENESS_FLAGS = ("cut", "partial", "unindexed", "truncated")
 MISSING_DATA_TOOL_ERRORS = frozenset({"not_indexed", "cursor_expired", "internal"})
 KNOWN_TOOL_ERRORS = frozenset({
     "refused", "not_indexed", "cursor_expired", "internal",
@@ -43,6 +45,7 @@ KNOWN_TOOL_ERRORS = frozenset({
 })
 
 O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 
 class DrillFailure(Exception):
@@ -108,6 +111,16 @@ def dig(value, *keys):
     return value
 
 
+def has_incomplete_flag(body):
+    """Return True if any completeness indicator is present and not literally False."""
+    if not isinstance(body, dict):
+        return True
+    for flag in COMPLETENESS_FLAGS:
+        if flag in body and body[flag] is not False:
+            return True
+    return False
+
+
 def parse_rfc3339(text):
     """Strictly parse an RFC 3339 timestamp string into a UTC datetime, or None."""
     if not isinstance(text, str) or not text:
@@ -130,11 +143,11 @@ def parse_rfc3339(text):
     iso_text = "%sT%s%s%s" % (date_part, time_part, frac_norm, tz_part)
     try:
         dt = datetime.fromisoformat(iso_text)
-    except ValueError:
+        if dt.tzinfo is None:
+            return None
+        return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
         return None
-    if dt.tzinfo is None:
-        return None
-    return dt.astimezone(timezone.utc)
 
 
 def expires_in_seconds(expires_text, now=None):
@@ -192,8 +205,8 @@ class PrivateTokenFile:
         return cls(path, digest, dev, ino)
 
     def read(self):
-        """Read and return the token after checking owner, 0600 mode, inode, and SHA-256."""
-        flags = os.O_RDONLY | O_NOFOLLOW
+        """Read and return the token after non-blocking open and owner/0600/inode/SHA-256 checks."""
+        flags = os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK
         try:
             fd = os.open(self.path, flags)
         except OSError as exc:
@@ -234,15 +247,16 @@ class PrivateTokenFile:
         return text
 
     def shred_and_unlink(self):
-        """Overwrite the original single-link token file with zeroes, then unlink the path."""
+        """Non-blocking shred of the original single-link regular token file, then unlink."""
         if not os.path.lexists(self.path):
             self.removed = True
             return
         try:
-            fd = os.open(self.path, os.O_WRONLY | O_NOFOLLOW)
+            # O_NONBLOCK prevents hanging if the path was replaced by a readerless FIFO.
+            fd = os.open(self.path, os.O_WRONLY | O_NOFOLLOW | O_NONBLOCK)
             try:
                 st = os.fstat(fd)
-                # Never overwrite a substituted inode or a hard-linked file.
+                # Never overwrite a non-regular file, substituted inode, or hard-linked file.
                 if (stat.S_ISREG(st.st_mode) and st.st_dev == self.dev
                         and st.st_ino == self.ino and st.st_nlink == 1 and st.st_size > 0):
                     os.write(fd, b"\x00" * st.st_size)
@@ -302,12 +316,18 @@ class HttpResponse:
         return code if isinstance(code, str) and code in KNOWN_TOOL_ERRORS else None
 
     def is_service_refusal(self):
-        """True iff this is Exograph's 401 Bearer refusal per docs/CONTRACT.md §7.4."""
-        return (
-            self.status == 401
-            and self.header("www-authenticate").lower().startswith("bearer")
-            and self.error_code() == "refused"
-        )
+        """True iff this is a complete Exograph 401 Bearer refusal per docs/CONTRACT.md §7.4."""
+        if self.status != 401:
+            return False
+        if not BEARER_CHALLENGE_RE.match(self.header("www-authenticate")):
+            return False
+        try:
+            parsed = self.parse_json()
+        except DrillFailure:
+            return False
+        if has_incomplete_flag(parsed):
+            return False
+        return dig(parsed, "error", "code") == "refused"
 
 
 class LoopbackEndpoint:
@@ -667,6 +687,50 @@ class DisposableRoot:
         stderr = done.stderr.decode("utf-8", errors="replace")
         return done.returncode, stdout, stderr
 
+    def _verify_credential_metadata_file(self, cred_id, role):
+        """Require root/credentials/<id>.json to exist with owner-only 0600 mode and no raw token."""
+        creds_dir = os.path.join(self.root, "credentials")
+        try:
+            dir_st = os.lstat(creds_dir)
+        except OSError as exc:
+            raise DrillFailure("missing_data", "missing_data", "missing_credential_metadata_file",
+                               "root credentials directory was not present after issuance",
+                               client=role) from exc
+        if (not stat.S_ISDIR(dir_st.st_mode) or dir_st.st_uid != os.geteuid()
+                or stat.S_IMODE(dir_st.st_mode) != 0o700):
+            raise DrillFailure("negative", "permission", "insecure_credential_file",
+                               "root credentials directory did not have owner-only 0700 mode",
+                               client=role)
+
+        cred_file = os.path.join(creds_dir, cred_id + ".json")
+        try:
+            fd = os.open(cred_file, os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        except FileNotFoundError as exc:
+            raise DrillFailure("missing_data", "missing_data", "missing_credential_metadata_file",
+                               "expected root credential metadata file was absent after issuance",
+                               client=role) from exc
+        except OSError as exc:
+            raise DrillFailure("missing_data", "missing_data", "missing_credential_metadata_file",
+                               "expected root credential metadata file could not be opened",
+                               client=role) from exc
+        try:
+            st = os.fstat(fd)
+            if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid()
+                    or stat.S_IMODE(st.st_mode) != 0o600):
+                raise DrillFailure("negative", "permission", "insecure_credential_file",
+                                   "root credential metadata file did not have owner-only 0600 mode",
+                                   client=role)
+            with os.fdopen(fd, "rb") as handle:
+                fd = -1
+                content = handle.read(65536).decode("utf-8", errors="replace")
+        finally:
+            if fd >= 0:
+                os.close(fd)
+        if self.contains_secret(content):
+            raise DrillFailure("negative", "secret_leak", "credential_file_stored_token",
+                               "root credential metadata file stored raw token material",
+                               client=role)
+
     def issue_credential(self, role, as_identity, for_identities=(), expires="1h"):
         expected_chain = [*for_identities, as_identity]
         args = ["credential", "issue", "--root", self.root, "--as", as_identity]
@@ -698,10 +762,6 @@ class DisposableRoot:
             raise DrillFailure("missing_data", "wrong_answer", "invalid_cli_json",
                                "exograph credential issue did not return a JSON object", client=role)
         token = data.pop("token", None)
-        if self.contains_secret(json.dumps(data)):
-            raise DrillFailure("negative", "secret_leak", "credential_issue_leaked_secret",
-                               "exograph credential issue included a secret in non-token metadata",
-                               client=role)
         token_match = TOKEN_RE.fullmatch(token) if isinstance(token, str) else None
         if token_match is None:
             raise DrillFailure("missing_data", "wrong_answer", "missing_issued_token",
@@ -715,6 +775,13 @@ class DisposableRoot:
             raise DrillFailure("negative", "identity", "token_id_mismatch",
                                "issued token prefix did not match the reported credential id",
                                client=role)
+        # Register the newly issued token and its 64-hex suffix, then re-scan stderr and
+        # non-token metadata so suffix-only leaks during issuance are also caught.
+        self.register_secret(token)
+        if self.contains_secret(stderr) or self.contains_secret(json.dumps(data)):
+            raise DrillFailure("negative", "secret_leak", "credential_issue_leaked_secret",
+                               "exograph credential issue leaked the new token or its suffix",
+                               client=role)
         chain = data.get("chain")
         if not isinstance(chain, list) or not chain or not all(isinstance(x, str) for x in chain):
             raise DrillFailure("missing_data", "wrong_answer", "missing_chain",
@@ -723,19 +790,7 @@ class DisposableRoot:
             raise DrillFailure("negative", "identity", "wrong_identity",
                                "exograph credential issue returned a different chain than requested",
                                client=role)
-        self.register_secret(token)
-        cred_file = os.path.join(self.root, "credentials", cred_id + ".json")
-        if os.path.isfile(cred_file):
-            st = os.lstat(cred_file)
-            if st.st_mode & 0o077:
-                raise DrillFailure("negative", "permission", "insecure_credential_file",
-                                   "root credential metadata file is accessible to group or others",
-                                   client=role)
-            with open(cred_file, "r", encoding="utf-8", errors="replace") as handle:
-                if self.contains_secret(handle.read()):
-                    raise DrillFailure("negative", "secret_leak", "credential_file_stored_token",
-                                       "root credential metadata file stored raw token material",
-                                       client=role)
+        self._verify_credential_metadata_file(cred_id, role)
         token_file = PrivateTokenFile.create(self.tokens_dir, "%s-%s.token" % (role, cred_id), token)
         self.token_files.append(token_file)
         record = {
