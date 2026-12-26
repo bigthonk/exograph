@@ -1,11 +1,12 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import type { Link, LinksResult, NoteLoc, ReadResult } from '../api/generated';
 import { appendResult, fakeApi, signedIn, WRITER } from '../compose/testing';
 import { CHECKSUM, noteLoc, obsLine } from '../provenance/testing';
+import { dependents } from './impact';
 import ReviewPage from './ReviewPage';
 
 // eval/impact, with Capacity as a reviewable observation (sources/ is read-only).
@@ -45,7 +46,11 @@ const mention: Link = {
 };
 const path = '/review?vault=org&note=capacity.md&line=abcdef123456&correction=feedfacecafe';
 
-function openReview(result: LinksResult | Error, url = path, source: ReadResult | Error = read) {
+function openReview(
+  result: LinksResult | Error,
+  url = path,
+  source: ReadResult | Error | (() => ReadResult) = read,
+) {
   let saved = false;
   const api = fakeApi(
     (route) => {
@@ -80,7 +85,7 @@ function openReview(result: LinksResult | Error, url = path, source: ReadResult 
           observations: [{ category: 'supersedes', text: replacement, provenance: 'stated' }],
         });
       }
-      if (route === 'read') return source;
+      if (route === 'read') return typeof source === 'function' ? source() : source;
       if (route === 'links') return result;
       return new Error('unexpected call');
     },
@@ -166,7 +171,7 @@ it('shows the corrected capacity, direct citation and indirect mention after sav
 it('cannot bridge a hidden note, a same-path twin or a missing hop on a shared review link', async () => {
   const hidden: NoteLoc = { ...seats, vault: 'person/other' };
   openReview({
-    more: true,
+    more: false,
     edges: [
       { ...citation, from: hidden },
       { ...mention, to: hidden },
@@ -196,7 +201,7 @@ it('keeps the citation when the same line also mentions Capacity and rejects poi
   expect(panel).not.toHaveTextContent(/tickets.md|mentions/);
 });
 
-it('stops at the depth limit and labels a partial page', async () => {
+it('stops at the depth limit even when the server expanded two lines together', async () => {
   const third = noteLoc(1, 'dddddddddddd', vault, 'door.md');
   const fourth = noteLoc(1, 'eeeeeeeeeeee', vault, 'signs.md');
   openReview({
@@ -205,7 +210,7 @@ it('stops at the depth limit and labels a partial page', async () => {
       citation,
       mention,
       { ...mention, depth: 3, from: third, to: tickets },
-      { ...mention, depth: 4, from: fourth, to: third },
+      { ...mention, depth: 3, from: fourth, to: third },
     ],
   });
   await screen.findByText(/Incomplete/);
@@ -215,7 +220,7 @@ it('stops at the depth limit and labels a partial page', async () => {
 
 it('bounds a large result and avoids a cut edge even when its text is present', async () => {
   openReview({
-    more: true,
+    more: false,
     edges: [
       { ...citation, cut: true },
       ...Array.from({ length: 50 }, (_, n) => ({
@@ -254,7 +259,109 @@ it('does not query or display a correction outside the session', async () => {
   const { api } = openReview({ more: false, edges: [citation] }, path.replace('org', 'private'));
   await screen.findByText(/could not be verified/);
   expect(api.calls.every((c) => c.tool === 'review')).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   expect(screen.getByRole('region', { name: 'What needs review?' })).not.toHaveTextContent(
     /private|80 people|40 people/,
   );
+});
+
+function walk(...edges: Link[]) {
+  return dependents(old, 'feedfacecafe', { more: false, edges });
+}
+
+it('follows a pointer through another line in the corrected note, in either edge order', () => {
+  const rows = noteLoc(3, 'aaaaaaaaaaaa', vault, note);
+  const first = { ...citation, from: rows, to: old };
+  const second = { ...citation, to: rows };
+  for (const edges of [
+    [first, second],
+    [second, first],
+  ]) {
+    const answer = walk(...edges);
+    expect(answer.rows.map((row) => row.path.map((step) => step.from))).toEqual([
+      [rows],
+      [seats, rows],
+    ]);
+    expect(answer.incomplete).toBe(false);
+  }
+});
+
+it('finds a third hop within the second server level and reports the depth bound', () => {
+  const other = noteLoc(7, 'aaaaaaaaaaaa', vault, seats.note);
+  const answer = walk(citation, { ...mention, to: other }, { ...mention, from: other, to: seats });
+  expect(answer.rows[2]?.path.map((step) => step.from)).toEqual([tickets, other, seats]);
+  expect(answer.incomplete).toBe(true);
+});
+
+it('ignores complete branches about other lines and replacement pointers', () => {
+  const other = noteLoc(3, 'aaaaaaaaaaaa', vault, note);
+  expect(walk({ ...citation, to: other }, mention)).toEqual({ rows: [], incomplete: false });
+  const answer = walk(
+    citation,
+    { ...citation, name: 'supersedes', from: other, to: old },
+    {
+      ...mention,
+      name: 'supersedes',
+      from: noteLoc(8, 'bbbbbbbbbbbb', vault, seats.note),
+      to: seats,
+    },
+  );
+  expect(answer.rows.map((row) => row.path[0]?.from)).toEqual([seats]);
+  expect(answer.incomplete).toBe(false);
+});
+
+it('distinguishes a partial or malformed page from an empty one', () => {
+  expect(walk(mention).incomplete).toBe(true);
+  expect(walk({ ...citation, cut: true }).incomplete).toBe(true);
+  expect(walk({ ...citation, depth: 4 }).incomplete).toBe(true);
+  expect(walk(...Array<Link>(51).fill(citation)).incomplete).toBe(true);
+  expect(dependents(old, 'feedfacecafe', { more: true, edges: [] }).incomplete).toBe(true);
+});
+
+it('opens a non-observation relation at its line and version', async () => {
+  openReview({
+    more: false,
+    edges: [
+      { ...citation, from: { ...capacity, note: 'plan.md', lines: [7, 7] }, name: 'depends_on' },
+    ],
+  });
+  expect(await screen.findByRole('link', { name: 'plan.md' })).toHaveAttribute(
+    'href',
+    '/inspect?vault=org&note=plan.md&at=7.ab12cd34',
+  );
+});
+
+it('can recheck the source after an edit between read and links', async () => {
+  const { api, user } = openReview({
+    more: false,
+    edges: [{ ...citation, to: { ...capacity, checksum: 'different' } }],
+  });
+  await screen.findByText(/Incomplete/);
+  expect(screen.queryByText(/chairs/)).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Check again' }));
+  await screen.findByText(/Incomplete/);
+  expect(api.calls.filter((c) => c.tool === 'read')).toHaveLength(2);
+});
+
+it('waits for the replacement pointer before asking for incoming links', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let indexed = false;
+    const { api } = openReview({ more: false, edges: [citation] }, path, () =>
+      indexed ? read : { ...read, lines: [obsLine({ loc: old })] },
+    );
+    await screen.findByText(/Checking the correction/);
+    for (let i = 0; i < 4; i++)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    expect(api.calls.some((c) => c.tool === 'links')).toBe(false);
+    indexed = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(await screen.findByText(/Set out 80 chairs/)).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });

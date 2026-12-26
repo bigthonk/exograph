@@ -5,8 +5,9 @@ import type { NoteLoc } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
-import { inspectLineHref, lineBody, rawLine } from '../provenance';
+import { inspectHref, inspectLineHref, lineBody, rawLine, textPlace } from '../provenance';
 import { DEPTH, dependents, LIMIT, type Dependent } from './impact';
+import { INDEX_POLL_MS, INDEX_WAIT_MS } from './indexed';
 
 const LINK = 'font-medium text-accent underline underline-offset-2';
 
@@ -24,7 +25,10 @@ function Group({ title, rows, source }: { title: string; rows: Dependent[]; sour
             <p className="mt-1 text-sm text-fg-muted">
               {row.path.map(({ from, relation }, i) => (
                 <Fragment key={i}>
-                  <Link className={LINK} to={inspectLineHref(from)}>
+                  <Link
+                    className={LINK}
+                    to={inspectHref({ ...from, line: from.line_id, at: textPlace(from) })}
+                  >
                     {from.note}
                   </Link>{' '}
                   {relation === 'src' ? 'cites' : relation}{' '}
@@ -41,7 +45,15 @@ function Group({ title, rows, source }: { title: string; rows: Dependent[]; sour
   );
 }
 
-function Paths({ source, corrected }: { source: NoteLoc; corrected: string }) {
+function Paths({
+  source,
+  corrected,
+  recheck,
+}: {
+  source: NoteLoc;
+  corrected: string;
+  recheck: () => void;
+}) {
   const { data, loading, error, reload } = useToolQuery('links', {
     vault: source.vault,
     note: source.note,
@@ -63,8 +75,8 @@ function Paths({ source, corrected }: { source: NoteLoc; corrected: string }) {
     <>
       <div className="text-sm text-fg-muted">
         <p>
-          Links can point to the whole note. A mention alone does not show reliance. No dependent
-          records were changed.
+          Links can point to the whole note or to lines since replaced. A mention alone does not
+          show reliance. No dependent records were changed.
         </p>
         <p>
           Checked up to {DEPTH} hops and {LIMIT} incoming links in {source.vault}. Records only
@@ -73,7 +85,8 @@ function Paths({ source, corrected }: { source: NoteLoc; corrected: string }) {
       </div>
       {incomplete ? (
         <p role="status" className="text-sm text-warning">
-          Incomplete results. Some paths were unavailable or reached the search limits.
+          Incomplete results. Some paths were unavailable or reached the search limits.{' '}
+          <Button onClick={recheck}>Check again</Button>
         </p>
       ) : null}
       {rows.length ? (
@@ -105,11 +118,10 @@ export function CorrectionImpact() {
   const note = params.get('note');
   const line = params.get('line');
   const correction = params.get('correction');
+  const readable = vault && session.vaults.read.includes(vault) && note && line && correction;
   const { data, loading, reload } = useToolQuery(
     'read',
-    vault && session.vaults.read.includes(vault) && note && line && correction
-      ? { vault, note, verbosity: 'detailed', max_lines: 2000 }
-      : null,
+    readable ? { vault, note, verbosity: 'detailed', max_lines: 2000 } : null,
   );
   const sameNote = (loc: NoteLoc) => loc.vault === vault && loc.note === note && !loc.cut;
   const original = data?.lines?.find((l) => sameNote(l.loc) && l.loc.line_id === line);
@@ -121,16 +133,17 @@ export function CorrectionImpact() {
   }, []);
   // The append can arrive before the index has its superseded_by pointer.
   const [attempt, setAttempt] = useState(0);
+  const waiting = data && !verified && attempt * INDEX_POLL_MS < INDEX_WAIT_MS;
   useEffect(() => {
-    if (loading || !data || verified || attempt >= 3) return;
+    if (loading || !waiting) return;
     const id = window.setTimeout(() => {
       setAttempt((n) => n + 1);
       reload();
-    }, 1000);
+    }, INDEX_POLL_MS);
     return () => {
       window.clearTimeout(id);
     };
-  }, [attempt, data, loading, reload, verified]);
+  }, [loading, reload, waiting]);
   return (
     <section
       aria-labelledby="impact-title"
@@ -150,7 +163,7 @@ export function CorrectionImpact() {
           Close
         </Button>
       </div>
-      {loading || (data && !verified && attempt < 3) ? (
+      {loading || waiting ? (
         <p role="status">Checking the correction…</p>
       ) : data && original && changed && verified && correction ? (
         <>
@@ -176,12 +189,12 @@ export function CorrectionImpact() {
           {data.cut || data.truncated || original.cut || changed.cut ? (
             <p role="status">The source note was shortened.</p>
           ) : null}
-          <Paths source={original.loc} corrected={correction} />
+          <Paths source={original.loc} corrected={correction} recheck={reload} />
         </>
       ) : (
         <p role="status">
           The correction could not be verified. The note may be unavailable, incomplete or still
-          being indexed. <Button onClick={reload}>Try again</Button>
+          being indexed. {readable ? <Button onClick={reload}>Try again</Button> : null}
         </p>
       )}
     </section>

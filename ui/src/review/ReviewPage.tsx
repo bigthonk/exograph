@@ -40,14 +40,11 @@ import {
   reviewPages,
   useReviewCounts,
 } from './data';
-import { isIndexed, type IndexCheck } from './indexed';
+import { INDEX_POLL_MS, INDEX_WAIT_MS, isIndexed, type IndexCheck } from './indexed';
 import { TriageDialog, type TriageKind } from './TriageDialog';
 import { CorrectionImpact } from './CorrectionImpact';
 
-/** How long a written item waits for the index before it offers Retry (spec 8.4). */
-export const INDEX_WAIT_MS = 15_000;
-/** How often the queue is read again meanwhile. */
-export const INDEX_POLL_MS = 1_000;
+export { INDEX_POLL_MS, INDEX_WAIT_MS };
 
 interface Pending {
   label: string;
