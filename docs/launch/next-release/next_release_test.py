@@ -23,6 +23,7 @@ import reachable
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 STABLE, RC = "v0.2.0", "v0.2.0-rc.1"
+TAGGED = "8f98e09245db7552a2be5c3d8576f72434e62238"     # what v0.2.0 is a tag of
 NOTES = {tag: post_publish.notes_for(tag).read_text() for tag in (STABLE, RC)}
 GUIDE = (HERE / "README.md").read_text()
 PATCH = (HERE / "readme.patch").read_text()
@@ -53,7 +54,15 @@ def readmes(text):
     return pair
 
 
-ORIGINAL, PATCHED = readmes((REPO / "README.md").read_text())
+def released(file):
+    """A file as 0.2.0 was tagged with it. The README of today has moved on, and the patch is that release's."""
+    r = subprocess.run(["git", "show", TAGGED + ":" + file], cwd=REPO, capture_output=True, text=True)
+    if r.returncode:
+        raise AssertionError("This needs the history of the repository, back to v0.2.0:\n" + r.stderr)
+    return r.stdout
+
+
+ORIGINAL, PATCHED = readmes(released("README.md"))
 
 
 def anchors(text):

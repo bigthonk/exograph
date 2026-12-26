@@ -220,8 +220,9 @@ python3 docs/launch/next-release/reachable.py 8f98e0924 origin/main   # what cam
 python3 docs/launch/next-release/next_release_test.py
 ```
 
-The tests need no network, and pass both before and after the README patch is applied. They
-hold the table above to `evidence.json`, the patch to the current README, and links to this
+The tests need no network. They need the repository's history back to v0.2.0, because the README has
+changed since then and the patch is held to the one that was tagged. A new patch for the next version needs its own
+commit in `TAGGED`. The tests hold the table above to `evidence.json`, and links to this
 repository's own files to the checkout. Other links, such as those to workflow runs and issues,
 are not checked. The tests run the README's install commands, the backup and the prerelease
 trial with a stand-in for the download, and damage a made-up release in each way that
