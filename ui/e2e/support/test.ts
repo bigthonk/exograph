@@ -128,11 +128,71 @@ const KNOWN: ReadonlyArray<{
   what: string;
 }> = [];
 
+/** How long motion that ends may go on before a scan gives up. The longest takes little over a second. */
+const SETTLE_MS = 10_000;
+
 /**
- * Checks the page against WCAG 2.2 AA with axe-core. Every violation fails the test,
- * listed with the elements it was found on, except a KNOWN one (see above).
+ * What still moves on the page and will come to an end, each with the opening tag of its
+ * element. Endless animations are left out: the page never looks any other way.
+ */
+function moving(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const tag = (el: Element | null | undefined) =>
+      (el?.cloneNode(false) as Element | undefined)?.outerHTML.slice(0, 200) ?? 'no element';
+    const names: string[] = [];
+    for (const one of document.getAnimations()) {
+      // A finished one is still listed when it holds its last frame.
+      if (one.playState === 'finished') continue;
+      if (one.effect?.getComputedTiming().endTime === Infinity) continue;
+      const name =
+        one instanceof CSSAnimation
+          ? one.animationName
+          : one instanceof CSSTransition
+            ? `transition of ${one.transitionProperty}`
+            : 'animation by a script';
+      const effect = one.effect instanceof KeyframeEffect ? one.effect : null;
+      names.push(
+        `${name} (${one.playState}) on ${effect?.pseudoElement ?? ''}${tag(effect?.target)}`,
+      );
+    }
+    // The connections of a selected note fade in and out frame by frame
+    // (atlas/SelectionGraph.tsx), which the browser does not count as an animation.
+    for (const graph of document.querySelectorAll<HTMLElement>('.local-graph')) {
+      const labels = Number(graph.style.getPropertyValue('--labels'));
+      // Closing starts at full sight, and ends with the graph gone.
+      if (labels < 1 || graph.dataset['closing'] === 'true')
+        names.push(`--labels at ${String(labels)} on ${tag(graph)}`);
+    }
+    return names;
+  });
+}
+
+/**
+ * Waits until everything on the page that moves and ends has ended, so that a scan reads the
+ * colours people are left with, not those of a fade. Fails with what still moves after `timeout`.
+ */
+export async function settled(page: Page, what: string, timeout = SETTLE_MS): Promise<void> {
+  await expect
+    .poll(() => moving(page), {
+      message: `still moving after ${String(timeout)} ms, before axe on ${what}`,
+      timeout,
+      intervals: [20],
+    })
+    .toEqual([]);
+}
+
+/**
+ * Checks the page, once it is `settled`, against WCAG 2.2 AA with axe-core. Every violation
+ * fails the test, listed with the elements it was found on, except a KNOWN one (see above).
  */
 export async function expectAccessible(page: Page, what: string): Promise<void> {
+  // Soft: one run reports the violations of every view and overlay, not only the first.
+  expect.soft(await accessibilityFaults(page, what), `axe on ${what}`).toEqual([]);
+}
+
+/** The violations `expectAccessible` fails on. */
+export async function accessibilityFaults(page: Page, what: string): Promise<string[]> {
+  await settled(page, what);
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
@@ -168,8 +228,7 @@ export async function expectAccessible(page: Page, what: string): Promise<void> 
         .join('\n')}`,
     );
   }
-  // Soft: one run reports the violations of every view and overlay, not only the first.
-  expect.soft(found, `axe on ${what}`).toEqual([]);
+  return found;
 }
 
 /** Every `/api/*` answer the page receives from here on, for leak checks. */
