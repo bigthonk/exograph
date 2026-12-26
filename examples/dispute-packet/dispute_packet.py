@@ -2,8 +2,9 @@
 """Carry an unresolved Exograph disagreement into a bounded human review packet.
 
 Reads existing Exograph records through `exograph call` (read-only: `status`, `read`,
-`links`). Never calls `note_append`, never publishes automatically, and preserves
-caller access boundaries. Python 3.9+ standard library only.
+`links`). Never calls `note_append`, never writes inside an Exograph root, never
+publishes automatically, and preserves caller access boundaries. Python 3.9+ standard
+library only.
 
 Subcommands:
   build   Generate a bounded Markdown and JSON review packet (preview by default).
@@ -85,8 +86,24 @@ QUESTION_CATEGORIES = frozenset({"question"})
 AUTHORITY_CATEGORIES = frozenset({"authority", "approval", "governance", "policy", "rule"})
 ACTION_CATEGORIES = frozenset({"next", "todo", "follow-up", "action", "alternative", "option"})
 CHALLENGE_CATEGORIES = frozenset({"warning", "caveat", "defect", "flaw", "erratum", "retraction"})
+COMPETING_DECISION_CATEGORIES = frozenset({"decision"})
 PROVENANCE_RANK = {"stated": 3, "inferred": 2, "hunch": 1, None: 0}
-EVIDENCE_RANK = {"resolved": 3, "unsourced_fiat": 2, "unresolved_source": 1, "no_evidence": 0}
+EVIDENCE_RANK = {
+    "resolved": 3,
+    "unsourced_fiat": 2,
+    "unresolved_source": 1,
+    "unverifiable_source": 1,
+    "no_evidence": 0,
+}
+
+STATUS_HEADINGS = {
+    "unresolved": "Unresolved Disagreement",
+    "partially_withdrawn": "Partially Withdrawn Disagreement",
+    "resolved_by_supersession": "Superseded Disagreement",
+    "all_claims_withdrawn": "Withdrawn Disagreement",
+    "no_disagreement_found": "No Visible Disagreement Found",
+    "incomplete_cannot_determine": "Incomplete Coverage — Disagreement Status Unknown",
+}
 
 
 class PacketError(Exception):
@@ -156,6 +173,14 @@ def valid_vault(vault):
     return isinstance(vault, str) and bool(VAULT_RE.fullmatch(vault))
 
 
+def valid_sha256(value):
+    return isinstance(value, str) and bool(SHA256_RE.fullmatch(value))
+
+
+def valid_line_id(value):
+    return isinstance(value, str) and bool(LINE_ID_RE.fullmatch(value))
+
+
 def unseen_char(ch):
     if ch == " ":
         return False
@@ -182,7 +207,7 @@ def sanitize_inline(text):
 
 def md_code(text):
     """Render untrusted text inside a dynamically-sized inline backtick span."""
-    safe = sanitize_inline(text)
+    safe = sanitize_inline(str(text))
     fence = "`"
     for run in re.findall(r"`+", safe):
         if len(run) >= len(fence):
@@ -203,7 +228,6 @@ def truncate_text(text, max_chars):
 def core_statement(raw_text):
     """Strip Exograph syntax tokens to compare identical repeated statements."""
     text = STRIP_TOKENS_RE.sub("", raw_text, count=1)
-    # Remove trailing/inline Exograph metadata tokens deterministically.
     prev = None
     while prev != text:
         prev = text
@@ -228,12 +252,33 @@ def read_regular_file(path, limit):
             os.close(fd)
 
 
+def ensure_outside_root(out_path, root_dir):
+    """Refuse writing packet files inside the managed Exograph root (following symlinks)."""
+    if not root_dir or not out_path:
+        return
+    real_root = os.path.realpath(root_dir)
+    abs_out = os.path.abspath(out_path)
+    real_parent = os.path.realpath(os.path.dirname(abs_out))
+    real_target = os.path.join(real_parent, os.path.basename(abs_out))
+    real_resolved = os.path.realpath(abs_out)
+    for candidate in (real_parent, real_target, real_resolved):
+        try:
+            common = os.path.commonpath([real_root, candidate])
+        except ValueError:
+            continue
+        if common == real_root:
+            raise PacketError(
+                f"refusing to write packet file inside Exograph root ({terminal_safe(out_path)[0]}). "
+                "Choose a local path outside the root."
+            )
+
+
 def write_new_file(path, data):
     """Write a brand-new 0600 file; never overwrite an existing path."""
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        raise PacketError(f"{path} already exists; nothing was written.") from None
+        raise PacketError(f"{terminal_safe(path)[0]} already exists; nothing was written.") from None
     try:
         try:
             handle = os.fdopen(fd, "wb")
@@ -382,6 +427,7 @@ class NoteReader:
         self.sources = {}        # (vault, note) -> {"vault", "note", "checksum"}
         self.gaps = []           # explicit incomplete-coverage records
         self._links_cache = {}
+        self._failed_reads = set()
 
     def record_gap(self, code, detail):
         entry = {"code": code, "detail": detail}
@@ -404,33 +450,41 @@ class NoteReader:
             return self.sources[key]
         ok, body = self.client.call("read", {"vault": vault, "note": note, "max_lines": 1})
         if not ok:
+            code = (body.get("error") or {}).get("code", "error")
+            self.record_gap(f"source_read_failed:{code}", f"{vault}:{note}")
             return None
         loc = body.get("loc") or {}
-        if loc.get("vault") != vault or loc.get("note") != note or not SHA256_RE.fullmatch(loc.get("checksum", "")):
+        if loc.get("vault") != vault or loc.get("note") != note or not valid_sha256(loc.get("checksum")):
             self.record_gap("inconsistent_source", f"{vault}:{note}")
             return None
         meta = {"vault": vault, "note": note, "checksum": loc["checksum"]}
         self.sources[key] = meta
         return meta
 
-    def read_note(self, note_arg, vault=None):
+    def read_note(self, note_arg, vault=None, *, primary=False):
         if vault is not None and (vault, note_arg) in self.notes:
             return self.notes[(vault, note_arg)]
+        if vault is not None and (vault, note_arg) in self._failed_reads:
+            return None
         if len(self.notes) >= MAX_NOTES:
             self.record_gap("note_limit", f"reached limit of {MAX_NOTES} notes")
             return None
         page_size = READ_PAGE
         while True:
-            result = self._read_note_paged(note_arg, vault, page_size)
+            result = self._read_note_paged(note_arg, vault, page_size, primary=primary)
             if result == "CUT":
                 if page_size == 1:
                     self.record_gap("cut_response", f"{vault or ''}:{note_arg}")
+                    if vault is not None:
+                        self._failed_reads.add((vault, note_arg))
                     return None
                 page_size = max(1, page_size // 4)
                 continue
+            if result is None and vault is not None:
+                self._failed_reads.add((vault, note_arg))
             return result
 
-    def _read_note_paged(self, note_arg, vault, page_size):
+    def _read_note_paged(self, note_arg, vault, page_size, *, primary=False):
         args = {"note": note_arg, "verbosity": "detailed", "max_lines": page_size}
         if vault is not None:
             args["vault"] = vault
@@ -450,11 +504,13 @@ class NoteReader:
                         f"note {note_arg!r} is ambiguous across readable vaults: {', '.join(cands)}. "
                         "Specify --vault and exact path."
                     )
+                if not primary:
+                    self.record_gap(f"read_failed:{code}", f"{vault or ''}:{note_arg}")
                 return None
             if is_cut(body):
                 return "CUT"
             loc = body.get("loc") or {}
-            if "vault" not in loc or "note" not in loc or not SHA256_RE.fullmatch(loc.get("checksum", "")):
+            if "vault" not in loc or "note" not in loc or not valid_sha256(loc.get("checksum")):
                 self.record_gap("invalid_read_loc", f"{vault or ''}:{note_arg}")
                 return None
             if first_loc is None:
@@ -602,7 +658,6 @@ def line_state_on(rec, day, records_by_key, records_by_id, human_endorsed_ids):
         target_key = (loc.get("vault"), loc.get("note"), ln, loc.get("line_id"))
         newer = records_by_key.get(target_key)
         if newer is None:
-            # Try by (vault, note, line_id) if loaded
             cands = records_by_id.get((loc.get("vault"), loc.get("note"), loc.get("line_id")), [])
             newer = cands[0] if len(cands) == 1 else None
         if newer is not None:
@@ -618,7 +673,6 @@ def line_state_on(rec, day, records_by_key, records_by_id, human_endorsed_ids):
             else:
                 unconfirmed_by.append(newer.location_dict())
         else:
-            # Superseding line wasn't loaded/verified; treat conservatively as unverified.
             if not rec.own_end and rec.valid_to is not None and rec.valid_to > day:
                 continue
             unconfirmed_by.append({
@@ -646,17 +700,74 @@ def line_state_on(rec, day, records_by_key, records_by_id, human_endorsed_ids):
     return "active", {}
 
 
+def evaluate_all_states(all_records, records_by_id, edge_set, day):
+    """Evaluate endorsement validity BEFORE using endorsements to confirm replacements (fixed point)."""
+    endorse_edges = {}  # target_key -> list[endorser_key]
+    for fk, rel, tk in sorted(edge_set):
+        if rel == "endorses" and fk in all_records and tk in all_records:
+            endorse_edges.setdefault(tk, []).append(fk)
+
+    # Start with no confirmed human endorsements; iteratively compute active endorsements
+    # and record states until stable (eliminating withdrawn/superseded endorsements).
+    human_endorsed_ids = set()
+    states = {}
+    state_info = {}
+    for _ in range(len(all_records) + 2):
+        new_states = {}
+        new_info = {}
+        for key in sorted(all_records):
+            st, info = line_state_on(all_records[key], day, all_records, records_by_id, human_endorsed_ids)
+            new_states[key] = st
+            new_info[key] = info
+        new_human_endorsed = set()
+        for tk, ekeys in endorse_edges.items():
+            for ek in ekeys:
+                if new_states.get(ek) in ("active", "unverified_replacement"):
+                    erec = all_records[ek]
+                    if erec.provenance == "stated" and erec.author.get("kind") == "human":
+                        new_human_endorsed.add(all_records[tk].id_key)
+        states, state_info = new_states, new_info
+        if new_human_endorsed == human_endorsed_ids:
+            break
+        human_endorsed_ids = new_human_endorsed
+
+    active_endorsements = {}
+    for tk, ekeys in endorse_edges.items():
+        live_e = [
+            all_records[ek] for ek in ekeys
+            if states.get(ek) in ("active", "unverified_replacement")
+        ]
+        if live_e:
+            active_endorsements[tk] = live_e
+    return states, state_info, human_endorsed_ids, active_endorsements
+
+
+def origin_identity(origin):
+    if origin["kind"] == "note":
+        return ("note", origin["vault"], origin["note"])
+    return ("code", origin["repo"], origin.get("path") or "", "" if origin.get("path") else origin.get("commit", ""))
+
+
 def trace_origins(reader, rec):
-    """Trace visible direct and transitive origins (sources/ notes and code:// anchors)."""
-    origins = {}       # origin_key -> dict
+    """Trace visible direct and transitive verified origins and intermediate dependencies.
+
+    Unreadable or unverifiable targets are NEVER classified as verified origins;
+    every lineage failure is propagated into `reader.gaps`.
+    """
+    verified_origins = {}         # origin_key -> dict (terminal sources/ notes & verified code anchors)
+    intermediates = {}            # origin_key -> dict (derived reports traversed on the way)
+    unverified_references = []    # targets that could not be verified
     direct_sources = []
     anchors = []
     lineage_gaps = []
     visits = 0
 
+    def add_lineage_gap(code, detail):
+        lineage_gaps.append(f"{code}:{detail}" if detail else code)
+        reader.record_gap(code, detail or rec.short_ref())
+
     out_edges = reader.links(rec.vault, rec.note, rec.line_id, direction="out", kinds=("relation", "anchor"))
 
-    # Map resolved src edges to source targets
     src_edge_targets = []
     for edge in out_edges:
         if edge.get("kind") == "relation" and edge.get("name") == "src":
@@ -676,9 +787,9 @@ def trace_origins(reader, rec):
                 "commit": to.get("commit"),
             }
             anchors.append(entry)
-            if entry["drift"] != "unresolved" and entry.get("repo") and entry.get("commit"):
+            if entry["drift"] not in ("unresolved", "gone") and entry.get("repo") and entry.get("commit"):
                 okey = ("code", entry["repo"], entry.get("path") or "", "" if entry.get("path") else entry["commit"])
-                origins[okey] = {
+                verified_origins[okey] = {
                     "kind": "code",
                     "repo": entry["repo"],
                     "path": entry.get("path"),
@@ -688,7 +799,6 @@ def trace_origins(reader, rec):
                     "head": entry.get("head"),
                 }
 
-    # Preserve every declared src: citation on the line (including unresolved ones).
     resolved_src_count = 0
     for src in rec.obs.get("sources") or []:
         item = {
@@ -700,7 +810,6 @@ def trace_origins(reader, rec):
             resolved_src_count += 1
         direct_sources.append(item)
 
-    # Also capture any anchors from obs["anchors"] that lacked an edge
     seen_anchors = {a["anchor"] for a in anchors}
     for anc in rec.obs.get("anchors") or []:
         if anc["anchor"] not in seen_anchors:
@@ -711,49 +820,61 @@ def trace_origins(reader, rec):
                 "head": anc.get("head"),
             })
 
-    # Attach resolved target locations when unambiguous or walk derived reports
     def walk_source_target(target_loc, depth, seen_nodes):
         nonlocal visits
+        tv, tn = target_loc["vault"], target_loc["note"]
         if visits >= MAX_LINEAGE_VISITS:
-            lineage_gaps.append("lineage_visit_limit")
+            add_lineage_gap("lineage_visit_limit", f"{tv}:{tn}")
+            unverified_references.append({"vault": tv, "note": tn, "reason": "lineage_visit_limit"})
             return
         if depth > MAX_LINEAGE_DEPTH:
-            lineage_gaps.append("lineage_depth_limit")
+            add_lineage_gap("lineage_depth_limit", f"{tv}:{tn}")
+            unverified_references.append({"vault": tv, "note": tn, "reason": "lineage_depth_limit"})
             return
         visits += 1
-        tv, tn = target_loc["vault"], target_loc["note"]
         node_key = (tv, tn, target_loc.get("line_id"))
         if node_key in seen_nodes:
-            lineage_gaps.append("lineage_cycle")
+            add_lineage_gap("lineage_cycle", f"{tv}:{tn}")
+            unverified_references.append({"vault": tv, "note": tn, "reason": "lineage_cycle"})
             return
         seen_nodes = seen_nodes | {node_key}
         if tn.startswith("sources/"):
             meta = reader.read_source_meta(tv, tn)
-            checksum = meta["checksum"] if meta else target_loc.get("checksum")
             if meta is None:
-                lineage_gaps.append(f"source_unreadable:{tv}:{tn}")
+                add_lineage_gap("source_unreadable", f"{tv}:{tn}")
+                unverified_references.append({"vault": tv, "note": tn, "reason": "source_unreadable"})
+                return
             okey = ("note", tv, tn)
-            origins[okey] = {
+            verified_origins[okey] = {
                 "kind": "note",
                 "vault": tv,
                 "note": tn,
-                "checksum": checksum,
+                "checksum": meta["checksum"],
             }
             return
-        # Derived intermediate note (e.g. a digest/report citing an underlying source).
+
+        # Derived intermediate note (e.g., digest/report citing an underlying source).
         loaded = reader.read_note(tn, tv)
         if loaded is None:
-            lineage_gaps.append(f"intermediate_unreadable:{tv}:{tn}")
-            okey = ("note", tv, tn)
-            origins[okey] = {"kind": "note", "vault": tv, "note": tn, "checksum": target_loc.get("checksum")}
+            add_lineage_gap("intermediate_unreadable", f"{tv}:{tn}")
+            unverified_references.append({"vault": tv, "note": tn, "reason": "intermediate_unreadable"})
             return
+
+        # Preserve this intermediate report as a tracked dependency so challenges attached
+        # directly to it (e.g., transcription warnings) are always inspected!
+        ikey = ("note", tv, tn)
+        intermediates[ikey] = {
+            "kind": "note",
+            "vault": tv,
+            "note": tn,
+            "checksum": loaded.checksum,
+        }
+
         target_lid = target_loc.get("line_id")
         candidates = loaded.by_id.get(target_lid, []) if target_lid else loaded.lines
         if len(candidates) != 1:
-            # Ambiguous or multi-observation derived note; stop cleanly without guessing.
-            lineage_gaps.append(f"intermediate_ambiguous:{tv}:{tn}")
-            okey = ("note", tv, tn)
-            origins[okey] = {"kind": "note", "vault": tv, "note": tn, "checksum": loaded.checksum}
+            add_lineage_gap("intermediate_ambiguous", f"{tv}:{tn}")
+            unverified_references.append({"vault": tv, "note": tn, "reason": "intermediate_ambiguous"})
             return
         child_rec = candidates[0]
         child_edges = reader.links(tv, tn, child_rec.line_id, direction="out", kinds=("relation", "anchor"))
@@ -765,9 +886,9 @@ def trace_origins(reader, rec):
             elif ce.get("kind") == "anchor":
                 drift = ce.get("drift") or {}
                 to = ce.get("to") or {}
-                if drift.get("drift") != "unresolved" and to.get("repo") and to.get("commit"):
+                if drift.get("drift") not in ("unresolved", "gone") and to.get("repo") and to.get("commit"):
                     okey = ("code", to["repo"], to.get("path") or "", "" if to.get("path") else to["commit"])
-                    origins[okey] = {
+                    verified_origins[okey] = {
                         "kind": "code",
                         "repo": to["repo"],
                         "path": to.get("path"),
@@ -778,44 +899,50 @@ def trace_origins(reader, rec):
                     }
                     followed = True
         if not followed:
-            # Intermediate report had no resolved further source.
             if any(not s.get("resolved") for s in child_rec.obs.get("sources") or []):
-                lineage_gaps.append(f"intermediate_missing_source:{tv}:{tn}")
-            okey = ("note", tv, tn)
-            origins[okey] = {"kind": "note", "vault": tv, "note": tn, "checksum": loaded.checksum}
+                add_lineage_gap("intermediate_missing_source", f"{tv}:{tn}")
+                unverified_references.append({"vault": tv, "note": tn, "reason": "intermediate_missing_source"})
+            elif child_rec.obs.get("unsourced"):
+                # Derived report itself is an owner-fiat terminal note
+                verified_origins[ikey] = intermediates[ikey]
+            else:
+                add_lineage_gap("intermediate_no_origin", f"{tv}:{tn}")
+                unverified_references.append({"vault": tv, "note": tn, "reason": "intermediate_no_origin"})
 
     for tgt in src_edge_targets:
         walk_source_target(tgt, 1, {(rec.vault, rec.note, rec.line_id)})
 
     if resolved_src_count and not src_edge_targets:
-        lineage_gaps.append("resolved_source_edge_missing")
+        add_lineage_gap("resolved_source_edge_missing", rec.short_ref())
 
-    # Classify evidence quality honestly.
-    has_resolved_origin = bool(origins)
+    has_verified_origin = bool(verified_origins)
+    has_unverified_ref = bool(unverified_references)
     has_unresolved_src = any(not s["resolved"] for s in direct_sources)
     has_unresolved_anchor = any(a["drift"] in ("unresolved", "gone") for a in anchors)
     unsourced = rec.obs.get("unsourced")
-    if has_resolved_origin:
+    if has_verified_origin:
         evidence_status = "resolved"
     elif unsourced:
         evidence_status = "unsourced_fiat"
+    elif has_unverified_ref:
+        evidence_status = "unverifiable_source"
     elif has_unresolved_src or has_unresolved_anchor:
         evidence_status = "unresolved_source"
     else:
         evidence_status = "no_evidence"
 
-    # Attach resolved target list for direct sources
     resolved_targets = [
         {"vault": t["vault"], "note": t["note"], "checksum": t.get("checksum")}
         for t in sorted(src_edge_targets, key=lambda x: (x["vault"], x["note"]))
     ]
-    origin_list = [origins[k] for k in sorted(origins)]
     return {
         "direct_sources": direct_sources,
         "resolved_direct_targets": resolved_targets,
         "anchors": sorted(anchors, key=lambda a: a["anchor"]),
         "unsourced": unsourced,
-        "origins": origin_list,
+        "origins": [verified_origins[k] for k in sorted(verified_origins)],
+        "intermediates": [intermediates[k] for k in sorted(intermediates)],
+        "unverified_references": unverified_references,
         "evidence_status": evidence_status,
         "has_unresolved_source": has_unresolved_src,
         "has_unresolved_anchor": has_unresolved_anchor,
@@ -823,19 +950,13 @@ def trace_origins(reader, rec):
     }
 
 
-def origin_identity(origin):
-    if origin["kind"] == "note":
-        return ("note", origin["vault"], origin["note"])
-    return ("code", origin["repo"], origin.get("path") or "", "" if origin.get("path") else origin.get("commit", ""))
-
-
-def discover_shared_source_challenges(reader, origins_by_key, day, dispute_claim_keys):
-    """Find visible observations challenging any cited/shared source or measurement citing it."""
-    challenges = {}  # origin_key -> list[ObsRecord]
-    for okey, origin in sorted(origins_by_key.items()):
-        if origin["kind"] != "note":
+def discover_source_challenges(reader, deps_by_key, dispute_claim_keys):
+    """Find visible observations challenging any cited origin or intermediate dependency."""
+    challenges = {}  # dep_key -> list[ObsRecord]
+    for dkey, dep in sorted(deps_by_key.items()):
+        if dep["kind"] != "note":
             continue
-        vault, note = origin["vault"], origin["note"]
+        vault, note = dep["vault"], dep["note"]
         in_edges = reader.links(vault, note, None, direction="in", kinds=("relation",))
         found = {}
         for edge in in_edges:
@@ -849,14 +970,11 @@ def discover_shared_source_challenges(reader, origins_by_key, day, dispute_claim
             if loaded is None:
                 continue
             for rec in loaded.by_id.get(flid, []):
-                # Case 1: observation itself is a caveat/warning/defect/flaw/retraction/contradiction citing this source
-                # (and is not one of the competing claims themselves).
                 if rec.key not in dispute_claim_keys and (
                     rec.category in CHALLENGE_CATEGORIES
                     or (rec.category == "contradiction" and not rec.obs.get("pointers"))
                 ):
                     found[rec.key] = rec
-                # Case 2: observation cites this source (e.g. a measurement line) and another visible line contradicts it.
                 if rec.key not in dispute_claim_keys:
                     rev_edges = reader.links(fv, fn, flid, direction="in", kinds=("relation",))
                     for re_edge in rev_edges:
@@ -869,7 +987,7 @@ def discover_shared_source_challenges(reader, origins_by_key, day, dispute_claim
                                 if crec.key not in dispute_claim_keys:
                                     found[crec.key] = crec
         if found:
-            challenges[okey] = [found[k] for k in sorted(found)]
+            challenges[dkey] = [found[k] for k in sorted(found)]
     return challenges
 
 
@@ -886,7 +1004,6 @@ def claim_strength_key(claim_info):
     ) else 0
     origin_count = len(ev["origins"])
     date_str = rec.start or rec.date or rec.written or ""
-    # Return tuple suitable for sorting strongest-first (negate numeric scores; date desc via custom)
     return (prov, ev_rank, human_backed, origin_count, date_str)
 
 
@@ -906,7 +1023,7 @@ def build_packet_data(
     reader = NoteReader(client)
     status_info = reader.read_status()
 
-    primary = reader.read_note(note_arg, vault)
+    primary = reader.read_note(note_arg, vault, primary=True)
     if primary is None:
         raise PacketError(
             f"target note {note_arg!r} is unavailable to this caller "
@@ -919,18 +1036,8 @@ def build_packet_data(
             "(missing or edited)."
         )
 
-    # 1. Discover connected dispute records within the same vault via links(direction="both").
-    visited_ids = set()
-    queue = []
-    if line_id is not None:
-        for rec in primary.by_id[line_id]:
-            queue.append(rec)
-    else:
-        for rec in primary.lines:
-            queue.append(rec)
-
-    all_records = {}  # (vault, note, line, line_id) -> ObsRecord
-    records_by_id = {}  # (vault, note, line_id) -> list[ObsRecord]
+    all_records = {}   # (vault, note, line, line_id) -> ObsRecord
+    records_by_id = {} # (vault, note, line_id) -> list[ObsRecord]
 
     def register_note_records(loaded):
         for r in loaded.lines:
@@ -941,8 +1048,27 @@ def build_packet_data(
 
     register_note_records(primary)
 
-    # Walk pointer graph (contradicts, supersedes, endorses) in both directions.
-    pointer_edges = []  # (from_key, rel_type, to_key)
+    # 1. Discover connected records within the same vault via links(direction="both").
+    #    Expand identical core_text repetitions DURING traversal so cross-note objections
+    #    to any repetition are discovered even when focused with --line-id!
+    visited_ids = set()
+    queue = []
+    if line_id is not None:
+        seed_recs = list(primary.by_id[line_id])
+        seed_cores = {r.core for r in seed_recs if r.core}
+        for r in primary.lines:
+            if r in seed_recs or (r.core and r.core in seed_cores and r.category not in (
+                QUESTION_CATEGORIES | AUTHORITY_CATEGORIES | ACTION_CATEGORIES | {"endorsed"} | CHALLENGE_CATEGORIES
+            )):
+                queue.append(r)
+    else:
+        queue.extend(primary.lines)
+
+    edge_set = set()  # (from_key, rel_type, to_key)
+    seen_cores = {r.core for r in queue if r.core and r.category not in (
+        QUESTION_CATEGORIES | AUTHORITY_CATEGORIES | ACTION_CATEGORIES | {"endorsed"} | CHALLENGE_CATEGORIES
+    )}
+
     while queue:
         rec = queue.pop(0)
         if rec.id_key in visited_ids:
@@ -956,9 +1082,7 @@ def build_packet_data(
             for side_name in ("from", "to"):
                 loc = edge.get(side_name) or {}
                 ev_v, ev_n, ev_lid = loc.get("vault"), loc.get("note"), loc.get("line_id")
-                if not (ev_v and ev_n and ev_lid):
-                    continue
-                if ev_v != primary.vault:
+                if not (ev_v and ev_n and ev_lid) or ev_v != primary.vault:
                     continue
                 loaded = reader.read_note(ev_n, ev_v)
                 if loaded is None:
@@ -967,42 +1091,62 @@ def build_packet_data(
                 for linked_rec in loaded.by_id.get(ev_lid, []):
                     if linked_rec.id_key not in visited_ids:
                         queue.append(linked_rec)
+                    if linked_rec.core and linked_rec.category not in (
+                        QUESTION_CATEGORIES | AUTHORITY_CATEGORIES | ACTION_CATEGORIES | {"endorsed"} | CHALLENGE_CATEGORIES
+                    ):
+                        seen_cores.add(linked_rec.core)
             f_loc, t_loc = edge.get("from") or {}, edge.get("to") or {}
             f_recs = records_by_id.get((f_loc.get("vault"), f_loc.get("note"), f_loc.get("line_id")), [])
             t_recs = records_by_id.get((t_loc.get("vault"), t_loc.get("note"), t_loc.get("line_id")), [])
             for fr in f_recs:
                 for tr in t_recs:
-                    pointer_edges.append((fr.key, name, tr.key))
+                    edge_set.add((fr.key, name, tr.key))
+        # Pull in any identical-core repetitions across already loaded notes so their links are also walked.
+        if seen_cores:
+            for r in list(all_records.values()):
+                if (
+                    r.id_key not in visited_ids
+                    and r.core in seen_cores
+                    and r.category not in (
+                        QUESTION_CATEGORIES | AUTHORITY_CATEGORIES | ACTION_CATEGORIES | {"endorsed"} | CHALLENGE_CATEGORIES
+                    )
+                ):
+                    queue.append(r)
 
-    # Deduplicate pointer edges and also add same-note pointer matches from obs["pointers"].
-    edge_set = set(pointer_edges)
+    # Same-note-only fallback for superseded_by (exact vault+note+line_id confirmed by server)
+    # and same-note pointers when links was unavailable; NEVER match across different notes by line_id alone!
     for rec in list(all_records.values()):
+        for sb in rec.obs.get("superseded_by") or []:
+            sb_recs = records_by_id.get((sb.get("vault"), sb.get("note"), sb.get("line_id")), [])
+            for sr in sb_recs:
+                edge_set.add((sr.key, "supersedes", rec.key))
         for p in rec.obs.get("pointers") or []:
             if not p.get("resolved"):
                 continue
             ptype = p["type"]
             if ptype not in ("contradicts", "supersedes", "endorses"):
                 continue
-            # Only add if not already covered by resolved links
-            for cand_note in reader.notes.values():
-                if cand_note.vault != rec.vault:
-                    continue
-                for tr in cand_note.by_id.get(p["line_id"], []):
+            # Only reconstruct if not already resolved by links, and ONLY within the exact same note
+            # when the target exists there and matches no cross-note link already recorded.
+            already = any(fk == rec.key and rel == ptype and all_records[tk].line_id == p["line_id"]
+                          for fk, rel, tk in edge_set)
+            if not already:
+                same_note_targets = records_by_id.get((rec.vault, rec.note, p["line_id"]), [])
+                for tr in same_note_targets:
                     if ptype == "supersedes":
-                        # Verify server confirms superseded_by on target
-                        confirmed = any(
+                        if any(
                             sb.get("vault") == rec.vault
                             and sb.get("note") == rec.note
                             and sb.get("line_id") == rec.line_id
                             for sb in (tr.obs.get("superseded_by") or [])
-                        )
-                        if confirmed:
+                        ):
                             edge_set.add((rec.key, ptype, tr.key))
                     else:
                         edge_set.add((rec.key, ptype, tr.key))
 
-    # If --line-id was given, restrict scope to the connected component around it
-    # (plus contextual authority/question/action lines from the same primary note).
+    # Determine scoped_keys:
+    # - With --line-id: connected component (via pointers + identical core repetitions) around line_id.
+    # - Without --line-id: all records in loaded notes (filtering unrelated non-competing facts below).
     if line_id is not None:
         adj = {}
         for fk, rel, tk in edge_set:
@@ -1010,65 +1154,38 @@ def build_packet_data(
             adj.setdefault(tk, set()).add(fk)
         comp = {r.key for r in primary.by_id[line_id]}
         todo = list(comp)
+        comp_cores = {all_records[k].core for k in comp if all_records[k].core}
         while todo:
             cur = todo.pop()
             for nxt in adj.get(cur, ()):
                 if nxt not in comp:
                     comp.add(nxt)
                     todo.append(nxt)
-        # Also include identical core_text repetitions in loaded notes of the same vault
-        comp_cores = {all_records[k].core for k in comp if all_records[k].core}
-        for rec in all_records.values():
-            if rec.key not in comp and rec.core and rec.core in comp_cores:
-                if rec.category not in (QUESTION_CATEGORIES | AUTHORITY_CATEGORIES | ACTION_CATEGORIES | {"endorsed"}):
+                    if all_records[nxt].core:
+                        comp_cores.add(all_records[nxt].core)
+            for rec in all_records.values():
+                if (
+                    rec.key not in comp
+                    and rec.core
+                    and rec.core in comp_cores
+                    and rec.category not in (
+                        QUESTION_CATEGORIES | AUTHORITY_CATEGORIES | ACTION_CATEGORIES | {"endorsed"} | CHALLENGE_CATEGORIES
+                    )
+                ):
                     comp.add(rec.key)
-                    # Also pull in pointers from/to this repetition
-                    for fk, rel, tk in edge_set:
-                        if fk == rec.key:
-                            comp.add(tk)
-                        elif tk == rec.key:
-                            comp.add(fk)
+                    todo.append(rec.key)
         scoped_keys = comp
     else:
         scoped_keys = set(all_records.keys())
 
-    # 2. Identify human-stated endorsements in force on `day` (needed before evaluating superseded state).
-    # First pass: endorsements that are themselves not ended/upcoming and not superseded.
-    endorsements_by_target = {}  # target_key -> list[ObsRecord]
-    for fk, rel, tk in sorted(edge_set):
-        if rel == "endorses" and fk in all_records and tk in scoped_keys:
-            erec = all_records[fk]
-            if erec.start is not None and erec.start > day:
-                continue
-            if erec.own_end and erec.valid_to is not None and erec.valid_to <= day:
-                continue
-            endorsements_by_target.setdefault(tk, []).append(erec)
+    # 2. Evaluate endorsement validity and record states via fixed-point (withdrawn endorsements never confirm!).
+    states, state_info, human_endorsed_ids, active_endorsements = evaluate_all_states(
+        all_records, records_by_id, edge_set, day
+    )
 
-    human_endorsed_ids = set()
-    for tk, erecs in endorsements_by_target.items():
-        if any(e.provenance == "stated" and e.author.get("kind") == "human" for e in erecs):
-            human_endorsed_ids.add(all_records[tk].id_key)
-
-    # 3. Evaluate temporal/supersession state for every record in scope.
-    states = {}
-    state_info = {}
-    for key in sorted(all_records):
-        rec = all_records[key]
-        st, info = line_state_on(rec, day, all_records, records_by_id, human_endorsed_ids)
-        states[key] = st
-        state_info[key] = info
-
-    # Filter endorsements to only active/unverified_replacement endorsements.
-    active_endorsements = {}
-    for tk, erecs in endorsements_by_target.items():
-        live_e = [e for e in erecs if states.get(e.key) in ("active", "unverified_replacement")]
-        if live_e:
-            active_endorsements[tk] = live_e
-
-    # Build supersession graph for dispute settlement check.
-    supersedes_out = {}  # newer_key -> set[older_key]
-    supersedes_in = {}   # older_key -> set[newer_key]
-    contradicts_pairs = set()  # (from_key, to_key)
+    supersedes_out = {}
+    supersedes_in = {}
+    contradicts_pairs = set()
     for fk, rel, tk in edge_set:
         if fk not in all_records or tk not in all_records:
             continue
@@ -1079,7 +1196,6 @@ def build_packet_data(
             contradicts_pairs.add((fk, tk))
 
     def settled_successors(start_keys):
-        """Keys reachable via confirmed (stated or human-endorsed) replacements in force on `day`."""
         seen = set(start_keys)
         todo = list(start_keys)
         while todo:
@@ -1106,13 +1222,14 @@ def build_packet_data(
                     todo.append(nxt)
         return seen
 
-    # Separate contextual lines (questions, authority requirements, operational actions)
-    # from factual competing claims.
+    # 3. Classify contextual records (questions, authority requirements, operational actions)
+    #    ALWAYS preserving disputed authority rules / actions in their dedicated sections too!
     in_contradiction = {k for pair in contradicts_pairs for k in pair}
     recorded_questions = []
     authority_requirements = []
     related_actions = []
-    candidate_claim_keys = set()
+    disputed_context_keys = set()
+    raw_claim_pool = set()
     upcoming_count = 0
     unsafe_line_break_count = 0
 
@@ -1128,42 +1245,112 @@ def build_packet_data(
             continue
         if rec.has_replacement_char:
             reader.record_gap("damaged_utf8", rec.short_ref())
-        # Contextual lines in primary note or scoped component (unless directly contradicted).
-        if key not in in_contradiction:
-            if rec.category in QUESTION_CATEGORIES:
-                if st in ("active", "unverified_replacement"):
-                    recorded_questions.append(rec)
+
+        is_disputed_ctx = key in in_contradiction
+        if rec.category in QUESTION_CATEGORIES:
+            if st in ("active", "unverified_replacement"):
+                recorded_questions.append((rec, is_disputed_ctx))
+            if not is_disputed_ctx:
                 continue
-            if rec.category in AUTHORITY_CATEGORIES:
-                if st in ("active", "unverified_replacement"):
-                    authority_requirements.append(rec)
+            disputed_context_keys.add(key)
+        elif rec.category in AUTHORITY_CATEGORIES:
+            if st in ("active", "unverified_replacement"):
+                authority_requirements.append((rec, is_disputed_ctx))
+            if not is_disputed_ctx:
                 continue
-            if rec.category in ACTION_CATEGORIES:
-                if st in ("active", "unverified_replacement"):
-                    related_actions.append(rec)
+            disputed_context_keys.add(key)
+        elif rec.category in ACTION_CATEGORIES:
+            if st in ("active", "unverified_replacement"):
+                related_actions.append((rec, is_disputed_ctx))
+            if not is_disputed_ctx:
                 continue
-            if rec.category == "endorsed":
-                continue
-            if rec.category in CHALLENGE_CATEGORIES:
-                continue
-        candidate_claim_keys.add(key)
+            disputed_context_keys.add(key)
+        elif rec.category == "endorsed" and not is_disputed_ctx:
+            continue
+        elif rec.category in CHALLENGE_CATEGORIES and not is_disputed_ctx:
+            continue
+        raw_claim_pool.add(key)
 
     # When --line-id narrowed scoped_keys, still collect active questions/authority/actions from primary note.
     if line_id is not None:
+        existing_q = {r.key for r, _ in recorded_questions}
+        existing_a = {r.key for r, _ in authority_requirements}
+        existing_act = {r.key for r, _ in related_actions}
         for rec in primary.lines:
-            if rec.key in scoped_keys:
-                continue
             if states[rec.key] not in ("active", "unverified_replacement") or rec.has_line_break:
                 continue
-            if rec.category in QUESTION_CATEGORIES:
-                recorded_questions.append(rec)
-            elif rec.category in AUTHORITY_CATEGORIES:
-                authority_requirements.append(rec)
-            elif rec.category in ACTION_CATEGORIES:
-                related_actions.append(rec)
+            is_dc = rec.key in in_contradiction
+            if rec.category in QUESTION_CATEGORIES and rec.key not in existing_q:
+                recorded_questions.append((rec, is_dc))
+            elif rec.category in AUTHORITY_CATEGORIES and rec.key not in existing_a:
+                authority_requirements.append((rec, is_dc))
+            elif rec.category in ACTION_CATEGORIES and rec.key not in existing_act:
+                related_actions.append((rec, is_dc))
 
-    # Identify active vs withdrawn/superseded factual claims.
+    # 4. Identify genuine competing / conflict-participating claims without turning unrelated
+    #    compatible facts (e.g., [decision] port 9100 + [fact] metrics every 60s) into fake sides!
     live_states = ("active", "unverified_replacement")
+    live_pool = {k for k in raw_claim_pool if states[k] in live_states}
+
+    # Find supersession forks (2+ active lines superseding the same target).
+    fork_targets = {}
+    for old_k, new_ks in supersedes_in.items():
+        live_new = sorted(k for k in new_ks if k in live_pool)
+        if len(live_new) >= 2:
+            fork_targets[old_k] = live_new
+
+    if line_id is not None:
+        candidate_claim_keys = set(raw_claim_pool)
+    else:
+        conflict_seeds = set()
+        # Any contradiction edge or contradiction category line (plus its supersession chain)
+        for fk, tk in contradicts_pairs:
+            if fk in raw_claim_pool or tk in raw_claim_pool:
+                conflict_seeds.add(fk)
+                conflict_seeds.add(tk)
+        for k in raw_claim_pool:
+            rec = all_records[k]
+            if rec.category == "contradiction" or any(p["type"] == "contradicts" for p in rec.obs.get("pointers") or []):
+                conflict_seeds.add(k)
+            if states[k] == "unverified_replacement":
+                conflict_seeds.add(k)
+                for sb in rec.obs.get("superseded_by") or []:
+                    for sr in records_by_id.get((sb.get("vault"), sb.get("note"), sb.get("line_id")), []):
+                        conflict_seeds.add(sr.key)
+        for old_k, live_new in fork_targets.items():
+            conflict_seeds.add(old_k)
+            conflict_seeds.update(live_new)
+
+        # Also include multiple distinct active [decision] lines in the primary note
+        # (independent competing decisions without explicit pointer, as in eval/disagreement Alder).
+        primary_live_decisions = [
+            k for k in live_pool
+            if all_records[k].vault == primary.vault
+            and all_records[k].note == primary.note
+            and all_records[k].category in COMPETING_DECISION_CATEGORIES
+        ]
+        distinct_decision_cores = {all_records[k].core for k in primary_live_decisions if all_records[k].core}
+        if len(distinct_decision_cores) >= 2:
+            conflict_seeds.update(primary_live_decisions)
+
+        # Expand conflict_seeds through supersession chains and identical normalized core statements.
+        candidate_claim_keys = set(conflict_seeds) & raw_claim_pool
+        todo = list(candidate_claim_keys)
+        seed_cores = {all_records[k].core for k in candidate_claim_keys if all_records[k].core}
+        while todo:
+            cur = todo.pop()
+            neighbors = set(supersedes_in.get(cur, ())) | set(supersedes_out.get(cur, ()))
+            for nxt in neighbors:
+                if nxt in raw_claim_pool and nxt not in candidate_claim_keys:
+                    candidate_claim_keys.add(nxt)
+                    todo.append(nxt)
+                    if all_records[nxt].core:
+                        seed_cores.add(all_records[nxt].core)
+            for k in raw_claim_pool:
+                if k not in candidate_claim_keys and all_records[k].core and all_records[k].core in seed_cores:
+                    candidate_claim_keys.add(k)
+                    todo.append(k)
+
     active_keys = sorted(k for k in candidate_claim_keys if states[k] in live_states)
     withdrawn_keys = sorted(k for k in candidate_claim_keys if states[k] in ("superseded", "ended"))
 
@@ -1182,29 +1369,31 @@ def build_packet_data(
         t_live = any_successors({tk}) & set(active_keys)
         if f_live and t_live:
             unsettled_contradictions.append((fk, tk, sorted(f_live), sorted(t_live)))
-        elif f_live or t_live:
-            # One side ended/withdrawn without a joint supersession of both sides.
-            withdrawn_contradictions.append((fk, tk))
         else:
             withdrawn_contradictions.append((fk, tk))
 
-    # Also detect supersession forks (2+ active lines superseding the same target).
-    fork_targets = {}
-    for old_k, new_ks in supersedes_in.items():
-        live_new = sorted(k for k in new_ks if k in active_keys)
-        if len(live_new) >= 2:
-            fork_targets[old_k] = live_new
+    # Recompute fork_targets restricted to candidate_claim_keys
+    active_fork_targets = {
+        old_k: sorted(k for k in new_ks if k in active_keys)
+        for old_k, new_ks in supersedes_in.items()
+        if len([k for k in new_ks if k in active_keys]) >= 2
+    }
 
-    # Identify active claims that participate in an unresolved disagreement vs standalone.
-    # If there are multiple distinct active core statements in the dispute note, keep all active claims.
-    # Trace origins for every active claim, withdrawn claim, question, and authority requirement.
+    # 5. Trace verified origins AND intermediate dependencies for every active claim.
     claim_details = {}
     all_origins_by_key = {}
+    all_deps_by_key = {}  # both terminal origins AND intermediate reports (for shared-source & challenge discovery)
     for k in active_keys:
         rec = all_records[k]
         ev = trace_origins(reader, rec)
         for o in ev["origins"]:
-            all_origins_by_key[origin_identity(o)] = o
+            ok = origin_identity(o)
+            all_origins_by_key[ok] = o
+            all_deps_by_key[ok] = dict(o, dependency_kind="origin")
+        for im in ev["intermediates"]:
+            ik = origin_identity(im)
+            if ik not in all_deps_by_key:
+                all_deps_by_key[ik] = dict(im, dependency_kind="intermediate_report")
         endorse_list = [
             {
                 "vault": e.vault,
@@ -1226,10 +1415,7 @@ def build_packet_data(
             "endorsements": endorse_list,
         }
 
-    # Group active claims into sides:
-    # Two active claims with identical normalized `core` and NO contradiction between them
-    # belong to the same side (handling "one side repeated five times" deterministically!).
-    # Claims with different `core` stay separate sides (never guessing prose equivalence).
+    # Group active claims into sides (identical normalized core without conflict -> same side).
     direct_conflict = set()
     for fk, tk, f_live, t_live in unsettled_contradictions:
         for a in f_live:
@@ -1237,13 +1423,13 @@ def build_packet_data(
                 if a != b:
                     direct_conflict.add((a, b))
                     direct_conflict.add((b, a))
-    for live_new in fork_targets.values():
+    for live_new in active_fork_targets.values():
         for i, a in enumerate(live_new):
             for b in live_new[i + 1 :]:
                 direct_conflict.add((a, b))
                 direct_conflict.add((b, a))
 
-    side_groups = []  # list[list[key]]
+    side_groups = []
     for k in active_keys:
         rec = all_records[k]
         placed = False
@@ -1256,7 +1442,6 @@ def build_packet_data(
         if not placed:
             side_groups.append([k])
 
-    # Order claims within each side strongest-first, tie-broken by location.
     sides = []
     for idx, grp in enumerate(side_groups, 1):
         ordered = sorted(
@@ -1266,14 +1451,13 @@ def build_packet_data(
                 -claim_strength_key(claim_details[k])[1],
                 -claim_strength_key(claim_details[k])[2],
                 -claim_strength_key(claim_details[k])[3],
-                # Reverse date string for descending comparison using inverted code points
                 tuple(-ord(c) for c in claim_strength_key(claim_details[k])[4]),
                 k,
             ),
         )
         rep_key = ordered[0]
-        rep_rec = all_records[rep_key]
         side_origins = {}
+        side_deps = {}
         missing_sources = []
         no_evidence_claims = []
         unverified_replacement_claims = []
@@ -1281,7 +1465,13 @@ def build_packet_data(
         for k in ordered:
             cd = claim_details[k]
             for o in cd["evidence"]["origins"]:
-                side_origins[origin_identity(o)] = o
+                ok = origin_identity(o)
+                side_origins[ok] = o
+                side_deps[ok] = dict(o, dependency_kind="origin")
+            for im in cd["evidence"]["intermediates"]:
+                ik = origin_identity(im)
+                if ik not in side_deps:
+                    side_deps[ik] = dict(im, dependency_kind="intermediate_report")
             for s in cd["evidence"]["direct_sources"]:
                 if not s["resolved"]:
                     missing_sources.append({
@@ -1301,12 +1491,10 @@ def build_packet_data(
                         "line_id": p.get("line_id"),
                         "from": all_records[k].short_ref(),
                     })
-        # Check if this side replaces an objection without settling the dispute
         replaces_objection = any(
             any(all_records[old_k].category == "contradiction" for old_k in supersedes_out.get(k, ()))
             for k in ordered
         )
-        # Collect unique authors across this side
         authors_on_side = sorted({all_records[k].author.get("actor", "unknown") for k in ordered})
         total_endorsements = sum(len(claim_details[k]["endorsements"]) for k in ordered)
         sides.append({
@@ -1325,57 +1513,32 @@ def build_packet_data(
             "unresolved_pointers": unresolved_pointers,
             "representative": _serialize_claim(claim_details[rep_key]),
             "repetitions": [_serialize_claim(claim_details[k]) for k in ordered[1:]],
-            "_origin_keys": set(side_origins.keys()),
+            "_dep_keys": set(side_deps.keys()),
             "_keys": ordered,
         })
 
-    # Determine dispute_status cleanly without inventing consensus.
-    has_unverified = any(states[k] == "unverified_replacement" for k in active_keys)
-    has_unresolved_contradiction_pointer = any(
-        any(p["type"] == "contradicts" and not p.get("resolved") for p in all_records[k].obs.get("pointers") or [])
-        for k in active_keys
-    )
-    if (
-        len(sides) >= 2
-        or unsettled_contradictions
-        or fork_targets
-        or has_unverified
-        or has_unresolved_contradiction_pointer
-    ):
-        dispute_status = "unresolved"
-    elif settled_contradictions and len(sides) == 1:
-        dispute_status = "resolved_by_supersession"
-    elif (withdrawn_contradictions or withdrawn_keys) and len(sides) == 1:
-        dispute_status = "partially_withdrawn"
-    elif len(sides) == 0 and withdrawn_keys:
-        dispute_status = "all_claims_withdrawn"
-    else:
-        dispute_status = "no_disagreement_found"
-
-    # 4. Identify shared sources (cited directly or transitively by 2+ sides)
-    #    AND discover visible challenges/flaws against cited/shared sources!
-    side_ids_by_origin = {}
+    # 6. Identify shared sources (terminal origins AND shared intermediate reports cited by 2+ sides)
+    #    AND discover visible challenges/flaws against ALL cited origins & intermediates!
+    side_ids_by_dep = {}
     for side in sides:
-        for okey in side["_origin_keys"]:
-            side_ids_by_origin.setdefault(okey, []).append(side["side_id"])
+        for dkey in side["_dep_keys"]:
+            side_ids_by_dep.setdefault(dkey, []).append(side["side_id"])
 
-    # Also inspect origins for any visible challenges/flaws (shared sources first, plus any cited source).
     dispute_claim_keys = set(active_keys) | set(withdrawn_keys)
-    challenges_by_origin = discover_shared_source_challenges(
-        reader, all_origins_by_key, day, dispute_claim_keys
-    )
-    # Register any newly loaded challenge notes so line_state_on evaluates their supersessions accurately.
+    challenges_by_dep = discover_source_challenges(reader, all_deps_by_key, dispute_claim_keys)
     for loaded in reader.notes.values():
         register_note_records(loaded)
+    # Re-evaluate states including newly loaded challenge notes so superseded warnings are excluded cleanly.
+    ch_states, _, _, _ = evaluate_all_states(all_records, records_by_id, edge_set, day)
 
     shared_sources = []
-    for okey, sids in sorted(side_ids_by_origin.items()):
+    for dkey, sids in sorted(side_ids_by_dep.items()):
         if len(sids) < 2:
             continue
-        origin = dict(all_origins_by_key[okey])
+        dep = dict(all_deps_by_key[dkey])
         ch_recs = [
-            r for r in challenges_by_origin.get(okey, [])
-            if line_state_on(r, day, all_records, records_by_id, human_endorsed_ids)[0] in live_states
+            r for r in challenges_by_dep.get(dkey, [])
+            if ch_states.get(r.key) in live_states and not r.has_line_break
         ]
         challenges = []
         for crec in ch_recs:
@@ -1394,26 +1557,25 @@ def build_packet_data(
                 "sources": cev["direct_sources"],
                 "anchors": cev["anchors"],
             })
-        origin["cited_by_sides"] = sids
-        origin["challenges"] = challenges
-        origin["flaw_flagged"] = bool(challenges) or (origin["kind"] == "code" and origin.get("drift") not in (None, "none"))
-        shared_sources.append(origin)
+        dep["cited_by_sides"] = sids
+        dep["challenges"] = challenges
+        dep["flaw_flagged"] = bool(challenges) or (dep["kind"] == "code" and dep.get("drift") not in (None, "none"))
+        shared_sources.append(dep)
 
-    # Also capture any challenges on single-side sources so nothing visible is silently dropped.
     source_caveats = []
-    for okey, ch_recs in sorted(challenges_by_origin.items()):
-        if len(side_ids_by_origin.get(okey, [])) >= 2:
+    for dkey, ch_recs in sorted(challenges_by_dep.items()):
+        if len(side_ids_by_dep.get(dkey, [])) >= 2:
             continue
         live_ch = [
             r for r in ch_recs
-            if line_state_on(r, day, all_records, records_by_id, human_endorsed_ids)[0] in live_states
+            if ch_states.get(r.key) in live_states and not r.has_line_break
         ]
         if not live_ch:
             continue
-        origin = dict(all_origins_by_key[okey])
+        dep = dict(all_deps_by_key[dkey])
         source_caveats.append({
-            "source": origin,
-            "cited_by_sides": side_ids_by_origin.get(okey, []),
+            "source": dep,
+            "cited_by_sides": side_ids_by_dep.get(dkey, []),
             "challenges": [
                 {
                     "vault": r.vault,
@@ -1431,7 +1593,7 @@ def build_packet_data(
             ],
         })
 
-    # 5. Serialize withdrawn / superseded claims.
+    # 7. Serialize withdrawn / superseded claims.
     withdrawn = []
     for k in withdrawn_keys:
         rec = all_records[k]
@@ -1455,8 +1617,34 @@ def build_packet_data(
             "sources": ev["direct_sources"],
         })
 
-    # 6. Serialize recorded questions, authority requirements, and operational choice.
-    def serialize_context_line(rec):
+    # 8. Determine dispute_status cleanly without inventing consensus OR a fake negative result!
+    has_unverified = any(states[k] == "unverified_replacement" for k in active_keys)
+    has_unresolved_contradiction_pointer = any(
+        any(p["type"] == "contradicts" and not p.get("resolved") for p in all_records[k].obs.get("pointers") or [])
+        for k in active_keys
+    )
+    coverage = "complete" if not reader.gaps else "incomplete"
+    if (
+        len(sides) >= 2
+        or unsettled_contradictions
+        or active_fork_targets
+        or has_unverified
+        or has_unresolved_contradiction_pointer
+    ):
+        dispute_status = "unresolved"
+    elif settled_contradictions and len(sides) == 1:
+        dispute_status = "resolved_by_supersession"
+    elif (withdrawn_contradictions or withdrawn_keys) and len(sides) == 1:
+        dispute_status = "partially_withdrawn"
+    elif len(sides) == 0 and withdrawn_keys:
+        dispute_status = "all_claims_withdrawn"
+    elif coverage == "incomplete":
+        dispute_status = "incomplete_cannot_determine"
+    else:
+        dispute_status = "no_disagreement_found"
+
+    # 9. Serialize recorded questions, authority requirements, and operational choice.
+    def serialize_context_line(rec, disputed=False):
         ev = trace_origins(reader, rec)
         return {
             "vault": rec.vault,
@@ -1472,13 +1660,18 @@ def build_packet_data(
             "sources": ev["direct_sources"],
             "unsourced": ev["unsourced"],
             "evidence_status": ev["evidence_status"],
+            "disputed": disputed,
         }
 
-    rec_questions_ser = [serialize_context_line(r) for r in recorded_questions]
-    auth_reqs_ser = [serialize_context_line(r) for r in authority_requirements]
-    actions_ser = [serialize_context_line(r) for r in related_actions]
+    rec_questions_ser = [serialize_context_line(r, d) for r, d in recorded_questions]
+    auth_reqs_ser = [serialize_context_line(r, d) for r, d in authority_requirements]
+    actions_ser = [serialize_context_line(r, d) for r, d in related_actions]
 
-    # Precise open question (keep origin explicit: recorded vs caller_supplied vs derived).
+    # Recompute coverage in case tracing context/withdrawn/challenge lines recorded new gaps
+    coverage = "complete" if not reader.gaps else "incomplete"
+    if dispute_status == "no_disagreement_found" and coverage == "incomplete":
+        dispute_status = "incomplete_cannot_determine"
+
     if question:
         open_question = {
             "text": question,
@@ -1511,7 +1704,6 @@ def build_packet_data(
             "recorded_questions": [],
         }
 
-    # Operational choice kept strictly separate from factual resolution.
     if choice:
         op_choice = {
             "origin": "caller_supplied",
@@ -1540,17 +1732,22 @@ def build_packet_data(
             ),
         }
 
-    # Authority requirements (distinguish recorded vs not_recorded).
     if auth_reqs_ser:
+        any_disputed_auth = any(a["disputed"] for a in auth_reqs_ser)
         has_stated_auth = any(a["provenance"] == "stated" for a in auth_reqs_ser)
+        if any_disputed_auth:
+            auth_status = "disputed"
+            auth_notice = "A recorded authority requirement is itself disputed; resolve authority before settling."
+        elif has_stated_auth:
+            auth_status = "recorded"
+            auth_notice = "Follow recorded authority rules before settling this disagreement."
+        else:
+            auth_status = "recorded_unconfirmed"
+            auth_notice = "Only unconfirmed (#inferred/#hunch) authority notes were found; verify who is authorized."
         authority = {
-            "status": "recorded" if has_stated_auth else "recorded_unconfirmed",
+            "status": auth_status,
             "requirements": auth_reqs_ser,
-            "notice": (
-                "Follow recorded authority rules before settling this disagreement."
-                if has_stated_auth
-                else "Only unconfirmed (#inferred/#hunch) authority notes were found; verify who is authorized."
-            ),
+            "notice": auth_notice,
         }
     else:
         authority = {
@@ -1562,13 +1759,12 @@ def build_packet_data(
             ),
         }
 
-    # Collect missing data / defect summary (distinguishing missing data from negative results).
     missing_sources_all = [m for s in sides for m in s["missing_sources"]]
     no_evidence_all = [x for s in sides for x in s["no_evidence_claims"]]
     unresolved_pointers_all = [p for s in sides for p in s["unresolved_pointers"]]
     unverified_repl_all = [x for s in sides for x in s["unverified_replacement_claims"]]
 
-    # Build freshness manifest covering every read derived note, source note, active claim, and code anchor.
+    # Freshness manifest: ALL read derived notes, ALL read source notes, ALL code anchors, ALL active claims.
     freshness_notes = []
     for (nv, nn), loaded in sorted(reader.notes.items()):
         freshness_notes.append({
@@ -1604,21 +1800,12 @@ def build_packet_data(
                 "note": c["note"],
                 "line": c["line"],
                 "line_id": c["line_id"],
-                "checksum": c["checksum"],
-                "side_id": side["side_id"],
-                "valid_to": c["valid"]["to"],
                 "state": c["state"],
-                "resolved_source_count": sum(1 for s in c["sources"] if s["resolved"]),
-                "unresolved_source_count": sum(1 for s in c["sources"] if not s["resolved"]),
+                "valid_to": c["valid"]["to"],
             })
 
-    # Clean internal keys from sides before returning.
-    clean_sides = []
-    for s in sides:
-        cs = {k: v for k, v in s.items() if not k.startswith("_")}
-        clean_sides.append(cs)
+    clean_sides = [{k: v for k, v in s.items() if not k.startswith("_")} for s in sides]
 
-    coverage = "complete" if not reader.gaps else "incomplete"
     packet = {
         "version": PACKET_VERSION,
         "publication": {
@@ -1632,6 +1819,11 @@ def build_packet_data(
             "checksum": primary.checksum,
             "line_id": line_id,
             "as_of": day,
+        },
+        "inputs": {
+            "question": question,
+            "choice": choice,
+            "options": options,
         },
         "access": {
             "caller": status_info["chain"],
@@ -1677,10 +1869,6 @@ def build_packet_data(
             "generated_on": day,
             "notes": freshness_notes,
             "active_claims": tracked_claims,
-            "shared_source_notes": [
-                {"vault": ss["vault"], "note": ss["note"], "checksum": ss.get("checksum")}
-                for ss in shared_sources if ss["kind"] == "note"
-            ],
             "code_anchors": [tracked_anchors[k] for k in sorted(tracked_anchors)],
             "markdown_digest": None,
         },
@@ -1709,6 +1897,7 @@ def _serialize_claim(claim_info):
         "sources": ev["direct_sources"],
         "resolved_direct_targets": ev["resolved_direct_targets"],
         "origins": ev["origins"],
+        "unverified_references": ev["unverified_references"],
         "anchors": ev["anchors"],
         "unsourced": ev["unsourced"],
         "evidence_status": ev["evidence_status"],
@@ -1724,9 +1913,9 @@ def _claim_md_line(claim, max_quote=None, include_sources=True):
     kind = claim["author"].get("kind", "unknown")
     ev = claim["evidence_status"]
     parts = [
-        f"`{claim['short_ref']}`",
-        f"{prov}",
-        f"{kind} `{sanitize_inline(who)}`",
+        md_code(claim["short_ref"]),
+        prov,
+        f"{kind} {md_code(who)}",
         f"evidence:{ev}",
     ]
     if claim.get("date") or claim.get("written"):
@@ -1749,16 +1938,21 @@ def _claim_md_line(claim, max_quote=None, include_sources=True):
     return f"- {header}\n  {md_code(quote)}"
 
 
+def _obs_md_ref(item):
+    return md_code(f"{item['vault']}:{item['note']}:{item['line']} #^{item['line_id']}")
+
+
 def render_markdown_stage(packet, stage, quote_cap=None):
     """Render Markdown at progressive compaction stages 0..5.
 
     Every stage preserves:
-      - non-publication & freshness notice
-      - operational choice SEPARATE from factual resolution
-      - precise open question
-      - authority requirement status
+      - status-accurate heading, non-publication & freshness notice
+      - operational choice SEPARATE from factual resolution (complete if caller-supplied!)
+      - precise open question (complete if caller-supplied!)
+      - authority requirement status and references (including disputed authority!)
       - EVERY competing side's strongest inspectable claim reference
-      - shared sources & flaw/challenge warnings
+      - shared sources, intermediate warnings, AND single-side source caveats
+      - dynamic backtick escaping on EVERY externally supplied path/text/reference
       - omission/truncation counts (never inventing consensus)
     """
     fr = packet["factual_resolution"]
@@ -1768,6 +1962,7 @@ def render_markdown_stage(packet, stage, quote_cap=None):
     cov = packet["coverage"]
     sides = fr["sides"]
     shared = fr["shared_sources"]
+    caveats = fr["source_caveats"]
     withdrawn = fr["withdrawn"]
 
     compact = stage >= 3
@@ -1784,46 +1979,60 @@ def render_markdown_stage(packet, stage, quote_cap=None):
     quotes_trimmed = 0
     lines = []
 
+    heading_title = STATUS_HEADINGS.get(fr["status"], fr["status"])
+    target_ref = md_code(f"{tgt['vault']}:{tgt['note']}")
+    caller_ref = md_code(" > ".join(packet["access"]["caller"]))
+
     if minimal:
-        lines.append(f"# Dispute Packet ({tgt['as_of']}) — {fr['status']}")
+        lines.append(f"# Dispute Packet ({tgt['as_of']}) — {heading_title}")
         lines.append(
-            f"Target: `{tgt['vault']}:{tgt['note']}` `{tgt['checksum'][:19]}` | "
+            f"Target: {target_ref} {md_code(tgt['checksum'][:19])} | "
             f"Local only (unpublished); run `check` before reuse | "
             f"Coverage: `{cov['status']}`"
         )
     else:
-        lines.append(f"# Human Review Packet: Unresolved Disagreement ({tgt['as_of']})")
+        lines.append(f"# Human Review Packet: {heading_title} ({tgt['as_of']})")
         lines.append("")
         lines.append(
-            f"> **Local review packet only (not published).** Target: `{tgt['vault']}:{tgt['note']}` "
-            f"(revision `{tgt['checksum']}`). Caller: `{ ' > '.join(packet['access']['caller']) }`. "
+            f"> **Local review packet only (not published).** Target: {target_ref} "
+            f"(revision {md_code(tgt['checksum'])}). Caller: {caller_ref}. "
             f"Coverage: `{cov['status']}`. Hidden vaults are omitted without count and never imply "
             f"consensus. Run `dispute_packet.py check` before reuse."
         )
         lines.append("")
 
-    # 1. Operational choice (explicitly separate from factual resolution)
+    # 1. Operational choice (explicitly separate from factual resolution; never truncate caller-supplied choice!)
     lines.append("## Operational Choice (Separate from Factual)" if minimal else "## Requested Operational Choice (Separate from Factual Resolution)")
     if op["requested"]:
         req_text = op["requested"]
-        if minimal:
-            req_text, cut = truncate_text(req_text, 72)
-            quotes_trimmed += int(cut)
-        elif qcap and qcap > 0:
-            req_text, cut = truncate_text(req_text, max(qcap, 60))
-            quotes_trimmed += int(cut)
-        lines.append(f"- Choice (`{op['origin']}`): {md_code(req_text)}")
+        if op["origin"] == "recorded_action":
+            if minimal:
+                req_text, cut = truncate_text(req_text, 72)
+                quotes_trimmed += int(cut)
+            elif qcap and qcap > 0:
+                req_text, cut = truncate_text(req_text, max(qcap, 60))
+                quotes_trimmed += int(cut)
+            act0 = op["related_actions"][0]
+            lines.append(f"- Choice (`{op['origin']}` {_obs_md_ref(act0)}): {md_code(req_text)}")
+        else:
+            # Caller-supplied choice has no backing note line: preserve verbatim!
+            lines.append(f"- Choice (`{op['origin']}`): {md_code(req_text)}")
     else:
         lines.append(f"- Choice (`{op['origin']}`): none specified")
-    if op["options"] and not minimal:
+    if op["options"]:
         lines.append("- Options: " + "; ".join(md_code(o) for o in op["options"]))
-    if not compact and op["related_actions"]:
-        for act in op["related_actions"][:4]:
-            atxt = act["text"]
-            if qcap and qcap > 0:
-                atxt, cut = truncate_text(atxt, qcap)
-                quotes_trimmed += int(cut)
-            lines.append(f"- Recorded action `{act['vault']}:{act['note']}:{act['line']} #^{act['line_id']}`: {md_code(atxt)}")
+    if op["related_actions"]:
+        if not compact:
+            for act in op["related_actions"][:4]:
+                atxt = act["text"]
+                if qcap and qcap > 0:
+                    atxt, cut = truncate_text(atxt, qcap)
+                    quotes_trimmed += int(cut)
+                dtag = " [disputed]" if act.get("disputed") else ""
+                lines.append(f"- Recorded action {_obs_md_ref(act)}{dtag}: {md_code(atxt)}")
+        elif op["origin"] != "recorded_action":
+            refs = ", ".join(_obs_md_ref(a) for a in op["related_actions"][:4])
+            lines.append(f"- Recorded action(s): {refs}")
     if not minimal:
         lines.append("- Note: Operational choice does not settle the factual disagreement.")
     lines.append("")
@@ -1833,37 +2042,43 @@ def render_markdown_stage(packet, stage, quote_cap=None):
     lines.append(f"- Status: `{auth['status']}`")
     if auth["requirements"]:
         for req in auth["requirements"]:
-            ref = f"`{req['vault']}:{req['note']}:{req['line']} #^{req['line_id']}`"
+            ref = _obs_md_ref(req)
+            dtag = " [disputed]" if req.get("disputed") else ""
             if minimal:
-                lines.append(f"- {ref} ({req['provenance'] or 'no-provenance'})")
+                lines.append(f"- {ref} ({req['provenance'] or 'no-provenance'}){dtag}")
+                quotes_trimmed += 1
             else:
                 rtxt = req["text"]
                 if qcap and qcap > 0:
                     rtxt, cut = truncate_text(rtxt, max(qcap, 80))
                     quotes_trimmed += int(cut)
-                lines.append(f"- {ref} ({req['provenance'] or 'no-provenance'}): {md_code(rtxt)}")
+                lines.append(f"- {ref} ({req['provenance'] or 'no-provenance'}){dtag}: {md_code(rtxt)}")
     else:
         lines.append("- Not recorded in visible notes; do not assume authority to settle.")
     lines.append("")
 
-    # 3. Factual resolution & precise open question
+    # 3. Factual resolution & precise open question (never truncate caller-supplied question!)
     lines.append("## Factual Resolution (Separate)" if minimal else "## Factual Resolution (Separate from Operational Choice)")
     lines.append(f"- Status: `{fr['status']}`" if minimal else f"- Dispute status: `{fr['status']}`")
     oq = fr["open_question"]
     oq_text = oq["text"]
-    if minimal:
-        oq_text, cut = truncate_text(oq_text, 72)
-        quotes_trimmed += int(cut)
-    elif qcap and qcap > 0:
-        oq_text, cut = truncate_text(oq_text, max(qcap, 80))
-        quotes_trimmed += int(cut)
-    lines.append(f"- Question (`{oq['origin']}`): {md_code(oq_text)}" if minimal else f"- Open question (`{oq['origin']}`): {md_code(oq_text)}")
+    if oq["origin"] != "caller_supplied":
+        if minimal:
+            oq_text, cut = truncate_text(oq_text, 72)
+            quotes_trimmed += int(cut)
+        elif qcap and qcap > 0:
+            oq_text, cut = truncate_text(oq_text, max(qcap, 80))
+            quotes_trimmed += int(cut)
+    q_ref = ""
+    if oq.get("source_line"):
+        q_ref = " " + _obs_md_ref(oq["source_line"])
+    lines.append(
+        (f"- Question (`{oq['origin']}`{q_ref}): {md_code(oq_text)}")
+        if minimal else (f"- Open question (`{oq['origin']}`{q_ref}): {md_code(oq_text)}")
+    )
     if not compact and oq.get("recorded_questions"):
         for rq in oq["recorded_questions"]:
-            lines.append(
-                f"  - Recorded `{rq['vault']}:{rq['note']}:{rq['line']} #^{rq['line_id']}` "
-                f"({rq['provenance'] or 'no-provenance'})"
-            )
+            lines.append(f"  - Recorded {_obs_md_ref(rq)} ({rq['provenance'] or 'no-provenance'})")
     lines.append("")
 
     # 4. Competing sides (fair across sides; never drop a side for repetitions of another)
@@ -1876,10 +2091,11 @@ def render_markdown_stage(packet, stage, quote_cap=None):
         extra_note = " | replaces-objection" if side.get("replaces_objection") else ""
         endorse_note = f", {side['endorsement_count']} endorsement(s)" if side["endorsement_count"] else ""
         if minimal:
+            actor_md = md_code(rep["author"].get("actor", "unknown"))
             lines.append(
                 f"- **{side['label']}** ({side['claim_count']}c/{side['distinct_visible_origins']}orig): "
-                f"`{rep['short_ref']}` {rep['provenance'] or 'none'} "
-                f"{rep['author'].get('kind', 'unknown')} `{sanitize_inline(rep['author'].get('actor', 'unknown'))}` "
+                f"{md_code(rep['short_ref'])} {rep['provenance'] or 'none'} "
+                f"{rep['author'].get('kind', 'unknown')} {actor_md} "
                 f"ev:{rep['evidence_status']}"
                 + (f" (+{len(reps)} reps omitted)" if reps else "")
             )
@@ -1897,13 +2113,16 @@ def render_markdown_stage(packet, stage, quote_cap=None):
         if qcap == 0 or (qcap is not None and len(rep["text"]) > qcap):
             quotes_trimmed += 1
         lines.append(_claim_md_line(rep, max_quote=qcap, include_sources=True))
+        if rep.get("endorsements"):
+            erefs = ", ".join(f"{_obs_md_ref(e)} ({e['provenance'] or 'none'})" for e in rep["endorsements"])
+            lines.append(f"- Endorsed by: {erefs}")
         if reps:
             if stage == 0:
                 lines.append(f"- Repeated occurrences ({len(reps)} additional):")
                 for r in reps:
                     lines.append("  " + _claim_md_line(r, max_quote=qcap, include_sources=True))
             elif stage in (1, 2):
-                refs = ", ".join(f"`{r['short_ref']}`" for r in reps)
+                refs = ", ".join(md_code(r["short_ref"]) for r in reps)
                 lines.append(f"- +{len(reps)} repeated claim(s) collapsed: {refs}")
                 omitted_reps += len(reps)
             else:
@@ -1913,21 +2132,22 @@ def render_markdown_stage(packet, stage, quote_cap=None):
             orig_strs = []
             for o in side["origins"]:
                 if o["kind"] == "note":
-                    orig_strs.append(f"`{o['vault']}:{o['note']}`")
+                    orig_strs.append(md_code(f"{o['vault']}:{o['note']}"))
                 else:
-                    orig_strs.append(f"`{o.get('anchor') or o['repo']}` (drift:{o.get('drift')})")
+                    orig_strs.append(f"{md_code(o.get('anchor') or o['repo'])} (drift:{o.get('drift')})")
             lines.append("- Origins: " + ", ".join(orig_strs))
     lines.append("")
 
-    # 5. Shared sources & flaws
-    if shared or fr["source_caveats"]:
-        lines.append("## Shared Sources" if minimal else "## Shared Sources and Source Caveats")
+    # 5. Shared sources AND single-side source caveats (preserved even in minimal tier!)
+    if shared or caveats:
+        lines.append("## Shared Sources & Caveats" if minimal else "## Shared Sources and Source Caveats")
         for ss in shared:
-            label = f"`{ss['vault']}:{ss['note']}`" if ss["kind"] == "note" else f"`{ss.get('anchor') or ss['repo']}`"
+            label = md_code(f"{ss['vault']}:{ss['note']}") if ss["kind"] == "note" else md_code(ss.get("anchor") or ss["repo"])
+            dep_tag = " [intermediate]" if ss.get("dependency_kind") == "intermediate_report" else ""
             flag = " **CHALLENGED/FLAWED**" if ss["flaw_flagged"] else ""
-            lines.append(f"- Shared by {', '.join(ss['cited_by_sides'])}: {label}{flag}")
+            lines.append(f"- Shared by {', '.join(ss['cited_by_sides'])}: {label}{dep_tag}{flag}")
             for ch in ss["challenges"]:
-                cref = f"`{ch['vault']}:{ch['note']}:{ch['line']} #^{ch['line_id']}`"
+                cref = _obs_md_ref(ch)
                 if minimal:
                     lines.append(f"  - Flaw {cref} ({ch['category']})")
                     quotes_trimmed += 1
@@ -1937,30 +2157,34 @@ def render_markdown_stage(packet, stage, quote_cap=None):
                         ctxt, cut = truncate_text(ctxt, max(qcap, 72))
                         quotes_trimmed += int(cut)
                     lines.append(f"  - Challenge {cref} ({ch['category']}, {ch['provenance'] or 'no-provenance'}): {md_code(ctxt)}")
-        if not minimal:
-            for sc in fr["source_caveats"]:
-                src = sc["source"]
-                slabel = f"`{src['vault']}:{src['note']}`" if src["kind"] == "note" else f"`{src.get('anchor') or src['repo']}`"
-                for ch in sc["challenges"]:
-                    cref = f"`{ch['vault']}:{ch['note']}:{ch['line']} #^{ch['line_id']}`"
+        for sc in caveats:
+            src = sc["source"]
+            slabel = md_code(f"{src['vault']}:{src['note']}") if src["kind"] == "note" else md_code(src.get("anchor") or src["repo"])
+            for ch in sc["challenges"]:
+                cref = _obs_md_ref(ch)
+                if minimal:
+                    lines.append(f"- Caveat on {slabel} at {cref} ({ch['category']})")
+                    quotes_trimmed += 1
+                else:
                     ctxt = ch["text"]
                     if qcap and qcap > 0:
                         ctxt, cut = truncate_text(ctxt, max(qcap, 72))
                         quotes_trimmed += int(cut)
-                    lines.append(f"- Caveat on {slabel} at {cref}: {md_code(ctxt)}")
+                    lines.append(f"- Caveat on {slabel} at {cref} ({ch['category']}): {md_code(ctxt)}")
         lines.append("")
 
     # 6. Withdrawn / superseded claims
     if withdrawn:
         lines.append("## Withdrawn" if minimal else "## Withdrawn or Superseded Claims")
         for w in withdrawn:
-            wref = f"`{w['vault']}:{w['note']}:{w['line']} #^{w['line_id']}`"
+            wref = _obs_md_ref(w)
             extra = f"ended {w['ended_on']}" if w.get("ended_on") else (
-                "superseded by " + ", ".join(f"`#^{b['line_id']}`" for b in w.get("superseded_by") or [])
+                "superseded by " + ", ".join(md_code(f"#^{b['line_id']}") for b in w.get("superseded_by") or [])
                 if w.get("superseded_by") else w["reason"]
             )
             if compact:
                 lines.append(f"- {wref} ({extra})")
+                quotes_trimmed += 1
             else:
                 wtxt = w["text"]
                 if qcap and qcap > 0:
@@ -1972,18 +2196,18 @@ def render_markdown_stage(packet, stage, quote_cap=None):
     # 7. Coverage, missing data, inspection & freshness footer
     lines.append("## Freshness & Omissions" if minimal else "## Coverage, Inspection, and Freshness")
     if cov["gaps"]:
-        lines.append("- Gaps: " + ", ".join(f"`{g['code']}`" for g in cov["gaps"]))
+        lines.append("- Gaps: " + ", ".join(md_code(g["code"]) for g in cov["gaps"]))
     if cov["missing_or_inaccessible_sources"]:
         if minimal:
             lines.append(f"- Missing/inaccessible sources: {len(cov['missing_or_inaccessible_sources'])}")
         else:
             ms = ", ".join(
-                f"{md_code(m['target'])} (cited by `{m['cited_by']}`)"
+                f"{md_code(m['target'])} (cited by {md_code(m['cited_by'])})"
                 for m in cov["missing_or_inaccessible_sources"]
             )
             lines.append(f"- Missing/inaccessible sources (distinct from negative result): {ms}")
     if cov["no_evidence_claims"]:
-        lines.append("- Claims with no recorded evidence: " + ", ".join(f"`{c}`" for c in cov["no_evidence_claims"]))
+        lines.append("- Claims with no recorded evidence: " + ", ".join(md_code(c) for c in cov["no_evidence_claims"]))
     if cov["unresolved_pointers"]:
         lines.append(f"- Unresolved pointers: {len(cov['unresolved_pointers'])}")
     lines.append(
@@ -2001,7 +2225,7 @@ def render_markdown_stage(packet, stage, quote_cap=None):
         )
         lines.append("- Tracked note revisions:")
         for n in packet["freshness"]["notes"]:
-            lines.append(f"  - `{n['vault']}:{n['note']}` ({n['kind']}) `{n['checksum']}`")
+            lines.append(f"  - {md_code(n['vault'] + ':' + n['note'])} ({n['kind']}) {md_code(n['checksum'])}")
     else:
         lines.append(f"- Tracked notes: {len(packet['freshness']['notes'])} (run `check` before reuse)")
 
@@ -2056,14 +2280,12 @@ def _compact_claim_for_json(claim, level):
             c["text"], trimmed = truncate_text(c["text"], max_len)
             if trimmed:
                 c["text_truncated"] = True
-        # Compact sources to essential fields
         c["sources"] = [
             {"target": s["target"], "resolved": s["resolved"], **({"at": s["at"]} if s.get("at") else {})}
             for s in c.get("sources") or []
         ]
         c["author"] = {"actor": c["author"]["actor"], "kind": c["author"]["kind"]}
     if level >= 4:
-        # Minimal inspectable reference (note checksum lives in freshness.notes)
         ref = {
             "vault": claim["vault"],
             "note": claim["note"],
@@ -2076,12 +2298,21 @@ def _compact_claim_for_json(claim, level):
         }
         if level == 4:
             ref["checksum"] = claim["checksum"]
+        if claim.get("endorsements"):
+            ref["endorsements"] = [
+                {"vault": e["vault"], "note": e["note"], "line": e["line"], "line_id": e["line_id"], "provenance": e["provenance"]}
+                for e in claim["endorsements"]
+            ]
         return ref
     return c
 
 
-def fit_json(packet, md_digest, md_bytes, md_meta, json_budget):
-    """Serialize JSON strictly within `json_budget` UTF-8 bytes or raise BudgetError."""
+def fit_json(packet, md_digest, md_bytes, md_budget, md_meta, json_budget):
+    """Serialize JSON strictly within `json_budget` UTF-8 bytes or raise BudgetError.
+
+    NEVER drops caller-supplied questions/choices, single-side source caveats,
+    freshness note checksums, freshness active_claims, or code_anchors!
+    """
     if not MIN_BUDGET <= json_budget <= MAX_BUDGET:
         raise PacketError(f"JSON budget must be between {MIN_BUDGET} and {MAX_BUDGET} bytes")
 
@@ -2089,7 +2320,7 @@ def fit_json(packet, md_digest, md_bytes, md_meta, json_budget):
         p = copy.deepcopy(packet)
         p["freshness"]["markdown_digest"] = md_digest
         p["budget"] = {
-            "markdown_limit_bytes": None,
+            "markdown_limit_bytes": md_budget,
             "markdown_used_bytes": md_bytes,
             "json_limit_bytes": json_budget,
         }
@@ -2098,7 +2329,6 @@ def fit_json(packet, md_digest, md_bytes, md_meta, json_budget):
         details_trimmed = level > 0
 
         if level >= 1:
-            # Collapse repetitions beyond each side's strongest representative into compact refs
             for side in p["factual_resolution"]["sides"]:
                 if side["repetitions"]:
                     if level == 1:
@@ -2127,7 +2357,6 @@ def fit_json(packet, md_digest, md_bytes, md_meta, json_budget):
                     side.pop("unresolved_pointers", None)
                     side.pop("unverified_replacement_claims", None)
 
-            # Compact shared sources, withdrawn, questions, authority, actions
             for ss in p["factual_resolution"]["shared_sources"]:
                 if level >= 2:
                     for ch in ss["challenges"]:
@@ -2136,12 +2365,35 @@ def fit_json(packet, md_digest, md_bytes, md_meta, json_budget):
                             ch.pop("sources", None)
                             ch.pop("anchors", None)
                             ch["text_omitted_for_budget"] = True
+                            quotes_trimmed += 1
                         else:
                             ch["text"], cut = truncate_text(ch["text"], 96 if level == 2 else 48)
                             quotes_trimmed += int(cut)
                             ch["author"] = {"actor": ch["author"]["actor"], "kind": ch["author"]["kind"]}
+
+            # Compact single-side source_caveats without ever dropping them!
+            if level >= 2 and p["factual_resolution"]["source_caveats"]:
+                compacted_caveats = []
+                for sc in p["factual_resolution"]["source_caveats"]:
+                    compacted_caveats.append({
+                        "source": {k: v for k, v in sc["source"].items() if k in ("kind", "vault", "note", "repo", "path", "anchor")},
+                        "cited_by_sides": sc["cited_by_sides"],
+                        "challenges": [
+                            {
+                                "vault": ch["vault"],
+                                "note": ch["note"],
+                                "line": ch["line"],
+                                "line_id": ch["line_id"],
+                                "category": ch["category"],
+                                "provenance": ch["provenance"],
+                                **({} if level >= 4 else {"text": truncate_text(ch["text"], 96 if level == 2 else 48)[0]}),
+                            }
+                            for ch in sc["challenges"]
+                        ],
+                    })
+                p["factual_resolution"]["source_caveats"] = compacted_caveats
+
             if level >= 2:
-                p["factual_resolution"]["source_caveats"] = []
                 p["factual_resolution"]["withdrawn"] = [
                     {
                         "vault": w["vault"],
@@ -2156,7 +2408,13 @@ def fit_json(packet, md_digest, md_bytes, md_meta, json_budget):
                 ]
                 p["factual_resolution"]["open_question"].pop("recorded_questions", None)
                 p["operational_choice"]["related_actions"] = [
-                    {"vault": a["vault"], "note": a["note"], "line": a["line"], "line_id": a["line_id"]}
+                    {
+                        "vault": a["vault"],
+                        "note": a["note"],
+                        "line": a["line"],
+                        "line_id": a["line_id"],
+                        **({"disputed": True} if a.get("disputed") else {}),
+                    }
                     for a in p["operational_choice"]["related_actions"]
                 ]
                 p["authority"]["requirements"] = [
@@ -2166,6 +2424,7 @@ def fit_json(packet, md_digest, md_bytes, md_meta, json_budget):
                         "line": a["line"],
                         "line_id": a["line_id"],
                         "provenance": a["provenance"],
+                        **({"disputed": True} if a.get("disputed") else {}),
                         **({} if level >= 4 else {"text": truncate_text(a["text"], 96 if level == 2 else 48)[0]}),
                     }
                     for a in p["authority"]["requirements"]
@@ -2176,44 +2435,23 @@ def fit_json(packet, md_digest, md_bytes, md_meta, json_budget):
                 p["factual_resolution"].pop("notice", None)
                 p["operational_choice"].pop("separation_notice", None)
                 p["authority"].pop("notice", None)
-                # Keep freshness.active_claims compact while retaining every needed verification field
-                for ac in p["freshness"]["active_claims"]:
-                    ac.pop("checksum", None)
-                    ac.pop("side_id", None)
             if level >= 4:
-                # Minimal open_question/choice text if very long
+                # Only trim recorded/derived question/choice text; NEVER truncate caller-supplied text!
                 oq = p["factual_resolution"]["open_question"]
-                oq["text"], cut = truncate_text(oq["text"], 80)
-                quotes_trimmed += int(cut)
-                if p["operational_choice"].get("requested"):
+                if oq["origin"] != "caller_supplied":
+                    oq["text"], cut = truncate_text(oq["text"], 80)
+                    quotes_trimmed += int(cut)
+                if p["operational_choice"].get("requested") and p["operational_choice"]["origin"] != "caller_supplied":
                     p["operational_choice"]["requested"], cut = truncate_text(
                         p["operational_choice"]["requested"], 80
                     )
                     quotes_trimmed += int(cut)
-                # Keep only representative active_claims in freshness if repetitions were omitted
-                if omitted_reps:
-                    rep_ids = {
-                        (s["representative"]["vault"], s["representative"]["note"], s["representative"]["line_id"])
-                        for s in p["factual_resolution"]["sides"]
-                    }
-                    p["freshness"]["active_claims"] = [
-                        ac for ac in p["freshness"]["active_claims"]
-                        if (ac["vault"], ac["note"], ac["line_id"]) in rep_ids
-                    ]
             if level >= 5:
-                # Ultra-compact JSON tier: drop empty optional keys while preserving
-                # every required invariant and full freshness verification metadata.
                 for side in p["factual_resolution"]["sides"]:
                     for drop_k in ("label", "endorsement_count", "replaces_objection", "repetitions"):
                         side.pop(drop_k, None)
                     if not side.get("missing_sources"):
                         side.pop("missing_sources", None)
-                for ac in p["freshness"]["active_claims"]:
-                    ac.pop("valid_to", None)
-                    ac.pop("state", None)
-                    if ac.get("unresolved_source_count", 0) == 0:
-                        ac.pop("resolved_source_count", None)
-                        ac.pop("unresolved_source_count", None)
                 for k in ("gaps", "missing_or_inaccessible_sources", "no_evidence_claims",
                           "unresolved_pointers", "unverified_replacements"):
                     if not p["coverage"].get(k):
@@ -2228,11 +2466,6 @@ def fit_json(packet, md_digest, md_bytes, md_meta, json_budget):
                     p["operational_choice"].pop("related_actions", None)
                 if not p["freshness"].get("code_anchors"):
                     p["freshness"].pop("code_anchors", None)
-                if not p["freshness"].get("shared_source_notes"):
-                    p["freshness"].pop("shared_source_notes", None)
-                p["target"].pop("checksum", None)
-                if p["target"].get("line_id") is None:
-                    p["target"].pop("line_id", None)
                 p["access"].pop("identity_trust", None)
 
         p["omitted"] = {
@@ -2296,18 +2529,9 @@ def build_bounded_packet(
     )
     md_text, md_bytes, md_meta = fit_markdown(raw_packet, md_budget)
     md_digest = sha256_digest(md_text.encode("utf-8"))
-    json_obj, json_text, json_bytes = fit_json(raw_packet, md_digest, md_bytes, md_meta, json_budget)
-    # Re-stamp markdown_limit_bytes cleanly if space allows (already reserved as None -> int)
-    if json_obj.get("budget") is not None:
-        trial = copy.deepcopy(json_obj)
-        trial["budget"]["markdown_limit_bytes"] = md_budget
-        compact = not json_text.startswith("{\n")
-        trial_text = (
-            json.dumps(trial, sort_keys=True, separators=(",", ":")) + "\n"
-            if compact else json.dumps(trial, sort_keys=True, indent=2) + "\n"
-        )
-        if len(trial_text.encode("utf-8")) <= json_budget:
-            json_obj, json_text, json_bytes = trial, trial_text, len(trial_text.encode("utf-8"))
+    json_obj, json_text, json_bytes = fit_json(
+        raw_packet, md_digest, md_bytes, md_budget, md_meta, json_budget
+    )
     pair_digest = sha256_digest(json_text.encode("utf-8"))
     return {
         "markdown": md_text,
@@ -2320,24 +2544,72 @@ def build_bounded_packet(
     }
 
 
-def validate_saved_packet(packet_path, markdown_path=None):
-    """Strictly validate a saved JSON packet (and optional Markdown companion)."""
+def validate_saved_packet(packet_path, markdown_path=None, approved_digest=None):
+    """Strictly validate every consumed field and mandatory section of a saved packet."""
     try:
         raw = read_regular_file(packet_path, MAX_PACKET_FILE_BYTES)
+    except (OSError, ValueError):
+        return None, "packet_invalid_or_unreadable"
+
+    if approved_digest is not None:
+        if not valid_sha256(approved_digest) or sha256_digest(raw) != approved_digest:
+            return None, "approved_digest_mismatch"
+
+    try:
         data = json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError):
         return None, "packet_invalid_or_unreadable"
 
     if not isinstance(data, dict) or data.get("version") != PACKET_VERSION:
         return None, "unsupported_packet_version"
-    fresh = data.get("freshness")
-    if not isinstance(fresh, dict):
-        return None, "missing_freshness_manifest"
+
+    # Mandatory top-level sections
+    required_dicts = ("publication", "target", "inputs", "access", "coverage",
+                      "factual_resolution", "operational_choice", "authority", "freshness", "budget")
+    for sec in required_dicts:
+        if not isinstance(data.get(sec), dict):
+            return None, f"missing_or_invalid_{sec}"
+    if not isinstance(data.get("dispute_status"), str):
+        return None, "invalid_dispute_status"
+
+    tgt = data["target"]
+    if (
+        not valid_vault(tgt.get("vault"))
+        or not valid_note_path(tgt.get("note"))
+        or not valid_sha256(tgt.get("checksum"))
+        or (tgt.get("line_id") is not None and not valid_line_id(tgt.get("line_id")))
+        or not (isinstance(tgt.get("as_of"), str) and DAY_RE.fullmatch(tgt["as_of"]))
+    ):
+        return None, "invalid_target"
+
+    inp = data["inputs"]
+    if (
+        (inp.get("question") is not None and not isinstance(inp["question"], str))
+        or (inp.get("choice") is not None and not isinstance(inp["choice"], str))
+        or not isinstance(inp.get("options"), list)
+        or any(not isinstance(o, str) for o in inp["options"])
+    ):
+        return None, "invalid_inputs"
+
+    bgt = data["budget"]
+    if (
+        type(bgt.get("markdown_limit_bytes")) is not int
+        or type(bgt.get("json_limit_bytes")) is not int
+        or not (MIN_BUDGET <= bgt["markdown_limit_bytes"] <= MAX_BUDGET)
+        or not (MIN_BUDGET <= bgt["json_limit_bytes"] <= MAX_BUDGET)
+    ):
+        return None, "invalid_budget"
+
+    fr = data["factual_resolution"]
+    if not isinstance(fr.get("sides"), list) or not isinstance(fr.get("shared_sources"), list):
+        return None, "invalid_factual_resolution"
+
+    fresh = data["freshness"]
     gen_on = fresh.get("generated_on")
     if not isinstance(gen_on, str) or not DAY_RE.fullmatch(gen_on):
         return None, "invalid_generated_on"
     md_digest = fresh.get("markdown_digest")
-    if md_digest is not None and not SHA256_RE.fullmatch(md_digest):
+    if md_digest is not None and not valid_sha256(md_digest):
         return None, "invalid_markdown_digest"
     notes = fresh.get("notes")
     if not isinstance(notes, list) or not notes:
@@ -2348,7 +2620,7 @@ def validate_saved_packet(packet_path, markdown_path=None):
             or not valid_vault(n.get("vault"))
             or not valid_note_path(n.get("note"))
             or n.get("kind") not in ("derived", "source")
-            or not SHA256_RE.fullmatch(n.get("checksum", ""))
+            or not valid_sha256(n.get("checksum"))
         ):
             return None, "invalid_note_entry"
     active_claims = fresh.get("active_claims")
@@ -2361,9 +2633,21 @@ def validate_saved_packet(packet_path, markdown_path=None):
             or not valid_note_path(ac.get("note"))
             or type(ac.get("line")) is not int
             or ac["line"] <= 0
-            or not LINE_ID_RE.fullmatch(ac.get("line_id", ""))
+            or not valid_line_id(ac.get("line_id"))
         ):
             return None, "invalid_active_claim_entry"
+    code_anchors = fresh.get("code_anchors")
+    if code_anchors is not None:
+        if not isinstance(code_anchors, list):
+            return None, "invalid_code_anchors"
+        for ca in code_anchors:
+            if (
+                not isinstance(ca, dict)
+                or not isinstance(ca.get("anchor"), str)
+                or not ca["anchor"]
+                or not isinstance(ca.get("drift"), str)
+            ):
+                return None, "invalid_code_anchor_entry"
 
     if markdown_path is not None:
         if md_digest is None:
@@ -2378,15 +2662,94 @@ def validate_saved_packet(packet_path, markdown_path=None):
     return data, None
 
 
-def check_freshness(client, packet_path, markdown_path=None, check_day=None):
+def _substantive_view(packet_obj):
+    """Canonical substantive view excluding caller-specific access metadata and caller-bearing md_digest."""
+    view = copy.deepcopy(packet_obj)
+    view.pop("access", None)
+    if isinstance(view.get("freshness"), dict):
+        view["freshness"].pop("markdown_digest", None)
+    if isinstance(view.get("budget"), dict):
+        view["budget"].pop("markdown_used_bytes", None)
+    return view
+
+
+def _diff_packets(saved, rebuilt):
+    """Produce structured, human-readable change records comparing saved vs rebuilt packets."""
+    changes = []
+    s_notes = {(n["vault"], n["note"]): n for n in saved["freshness"]["notes"]}
+    r_notes = {(n["vault"], n["note"]): n for n in rebuilt["freshness"]["notes"]}
+    for key in sorted(set(s_notes) | set(r_notes)):
+        sn = s_notes.get(key)
+        rn = r_notes.get(key)
+        if sn is None:
+            changes.append({"kind": "new_linked_note", "vault": key[0], "note": key[1], "checksum": rn["checksum"]})
+        elif rn is None:
+            changes.append({"kind": "note_no_longer_linked", "vault": key[0], "note": key[1]})
+        elif sn["checksum"] != rn["checksum"]:
+            changes.append({
+                "kind": "source_changed" if sn["kind"] == "source" else "note_checksum_changed",
+                "vault": key[0], "note": key[1], "before": sn["checksum"], "after": rn["checksum"],
+            })
+
+    s_anchors = {a["anchor"]: a for a in saved["freshness"].get("code_anchors") or []}
+    r_anchors = {a["anchor"]: a for a in rebuilt["freshness"].get("code_anchors") or []}
+    for anc in sorted(set(s_anchors) | set(r_anchors)):
+        sa, ra = s_anchors.get(anc), r_anchors.get(anc)
+        if sa != ra:
+            changes.append({
+                "kind": "anchor_drifted",
+                "anchor": anc,
+                "before": sa.get("drift") if sa else None,
+                "after": ra.get("drift") if ra else None,
+            })
+
+    s_claims = {(c["vault"], c["note"], c["line_id"]): c for c in saved["freshness"]["active_claims"]}
+    r_claims = {(c["vault"], c["note"], c["line_id"]): c for c in rebuilt["freshness"]["active_claims"]}
+    r_withdrawn = {
+        (w["vault"], w["note"], w["line_id"]): w
+        for w in rebuilt["factual_resolution"].get("withdrawn") or []
+    }
+    for ck in sorted(set(s_claims) | set(r_claims)):
+        sc, rc = s_claims.get(ck), r_claims.get(ck)
+        if sc is not None and rc is None:
+            w = r_withdrawn.get(ck)
+            if w and w.get("reason") == "ended":
+                changes.append({"kind": "claim_ended", "vault": ck[0], "note": ck[1], "line_id": ck[2], "ended_on": w.get("ended_on")})
+            elif w and w.get("reason") == "superseded":
+                changes.append({"kind": "claim_superseded", "vault": ck[0], "note": ck[1], "line_id": ck[2]})
+            else:
+                changes.append({"kind": "claim_removed", "vault": ck[0], "note": ck[1], "line_id": ck[2]})
+        elif sc is None and rc is not None:
+            changes.append({"kind": "claim_added", "vault": ck[0], "note": ck[1], "line_id": ck[2]})
+        elif sc.get("state") != rc.get("state"):
+            changes.append({"kind": "claim_state_changed", "vault": ck[0], "note": ck[1], "line_id": ck[2],
+                            "before": sc.get("state"), "after": rc.get("state")})
+
+    if saved["dispute_status"] != rebuilt["dispute_status"]:
+        changes.append({"kind": "dispute_status_changed", "before": saved["dispute_status"], "after": rebuilt["dispute_status"]})
+    if saved["authority"] != rebuilt["authority"]:
+        changes.append({"kind": "authority_changed"})
+    if saved["factual_resolution"].get("shared_sources") != rebuilt["factual_resolution"].get("shared_sources"):
+        changes.append({"kind": "shared_sources_changed"})
+    if saved["factual_resolution"].get("source_caveats", []) != rebuilt["factual_resolution"].get("source_caveats", []):
+        changes.append({"kind": "source_caveats_changed"})
+    if saved["operational_choice"] != rebuilt["operational_choice"]:
+        changes.append({"kind": "operational_choice_changed"})
+    if saved["coverage"] != rebuilt["coverage"]:
+        changes.append({"kind": "coverage_changed"})
+    return changes
+
+
+def check_freshness(client, packet_path, markdown_path=None, check_day=None, approved_digest=None):
     """Verify whether a saved review packet is still fresh before reuse.
 
-    Returns a dict with `status` in {'fresh', 'stale', 'unverifiable'}.
-    Access boundaries are preserved: a missing note and an inaccessible vault both
-    yield `unverifiable` with identical wording.
+    Uses the exact same build engine (`build_bounded_packet`) so build-time and
+    reuse-time rules (confirmations, withdrawals, authority/warning expiry,
+    single-side caveats, anchors, compact tiers) cannot diverge, and detects
+    tampered JSON contents as `unverifiable`.
     """
     check_day = check_day or datetime.date.today().isoformat()
-    data, err = validate_saved_packet(packet_path, markdown_path)
+    data, err = validate_saved_packet(packet_path, markdown_path, approved_digest=approved_digest)
     if err is not None:
         return {
             "status": "unverifiable",
@@ -2397,11 +2760,10 @@ def check_freshness(client, packet_path, markdown_path=None, check_day=None):
 
     reader = NoteReader(client)
     fresh = data["freshness"]
-    changes = []
+    note_changes = []
     unverifiable_reasons = []
 
-    # 1. Verify every tracked note (derived + source) via caller's own Exograph view.
-    loaded_derived = {}
+    # 1. Verify every tracked note is still readable by this caller (preserving access boundaries!).
     for entry in fresh["notes"]:
         vault, note, kind, expected_cs = entry["vault"], entry["note"], entry["kind"], entry["checksum"]
         if kind == "source":
@@ -2410,240 +2772,133 @@ def check_freshness(client, packet_path, markdown_path=None, check_day=None):
                 unverifiable_reasons.append(f"note_unavailable_or_inaccessible:{vault}:{note}")
                 continue
             if meta["checksum"] != expected_cs:
-                changes.append({
-                    "kind": "source_changed",
-                    "vault": vault,
-                    "note": note,
-                    "before": expected_cs,
-                    "after": meta["checksum"],
+                note_changes.append({
+                    "kind": "source_changed", "vault": vault, "note": note,
+                    "before": expected_cs, "after": meta["checksum"],
                 })
         else:
             loaded = reader.read_note(note, vault)
             if loaded is None:
                 unverifiable_reasons.append(f"note_unavailable_or_inaccessible:{vault}:{note}")
                 continue
-            loaded_derived[(vault, note)] = loaded
             if loaded.checksum != expected_cs:
-                changes.append({
-                    "kind": "note_checksum_changed",
-                    "vault": vault,
-                    "note": note,
-                    "before": expected_cs,
-                    "after": loaded.checksum,
+                note_changes.append({
+                    "kind": "note_checksum_changed", "vault": vault, "note": note,
+                    "before": expected_cs, "after": loaded.checksum,
                 })
 
-    if reader.gaps:
-        for g in reader.gaps:
-            unverifiable_reasons.append(f"incomplete_read:{g['code']}")
-
-    if unverifiable_reasons:
-        return {
-            "status": "unverifiable",
-            "checked_on": check_day,
-            "reason": "unable_to_verify_all_records",
-            "details": sorted(set(unverifiable_reasons)),
-            "changes": changes,
-        }
-
-    # Build quick lookup maps from freshly loaded derived notes.
-    all_records = {}
-    records_by_id = {}
-    for loaded in loaded_derived.values():
-        for rec in loaded.lines:
-            all_records[rec.key] = rec
-            records_by_id.setdefault(rec.id_key, []).append(rec)
-
-    # 2. Check each tracked active claim for withdrawal, supersession, expiry, removal,
-    #    cross-note replacements/contradictions, source resolution changes, or anchor drift.
-    tracked_anchors = {a["anchor"]: a for a in fresh.get("code_anchors") or []}
-    for ac in fresh["active_claims"]:
-        vault, note, line_id = ac["vault"], ac["note"], ac["line_id"]
-        loaded = loaded_derived.get((vault, note))
-        if loaded is None:
-            unverifiable_reasons.append(f"note_unavailable_or_inaccessible:{vault}:{note}")
-            continue
-        matches = loaded.by_id.get(line_id, [])
-        if not matches:
-            changes.append({
-                "kind": "claim_removed",
-                "vault": vault,
-                "note": note,
-                "line_id": line_id,
-            })
-            continue
-        rec = matches[0]
-
-        # Check time-based window on check_day (both ended and not-yet-active)
-        if rec.start is not None and rec.start > check_day:
-            changes.append({
-                "kind": "claim_not_yet_active",
-                "vault": vault,
-                "note": note,
-                "line_id": line_id,
-                "starts_on": rec.start,
-            })
-        if rec.own_end and rec.valid_to is not None and rec.valid_to <= check_day:
-            changes.append({
-                "kind": "claim_ended",
-                "vault": vault,
-                "note": note,
-                "line_id": line_id,
-                "ended_on": rec.valid_to,
-            })
-
-        # Check supersession (both same-note and cross-note via obs["superseded_by"] + incoming links!)
-        sup_by = rec.obs.get("superseded_by") or []
-        if sup_by:
-            # Load any cross-note superseding note to verify if a confirmed replacement is in force on check_day.
-            active_sup = []
-            for sb in sup_by:
-                sb_v, sb_n, sb_lid = sb.get("vault"), sb.get("note"), sb.get("line_id")
-                sb_loaded = loaded_derived.get((sb_v, sb_n)) or reader.read_note(sb_n, sb_v)
-                if sb_loaded is None:
-                    active_sup.append(sb_lid)
-                    continue
-                for srec in sb_loaded.by_id.get(sb_lid, []):
-                    is_confirmed = srec.provenance == "stated"
-                    if ac.get("state") == "unverified_replacement" and not is_confirmed:
-                        continue
-                    if srec.start is None or srec.start <= check_day:
-                        active_sup.append(sb_lid)
-            if active_sup:
-                changes.append({
-                    "kind": "claim_superseded",
-                    "vault": vault,
-                    "note": note,
-                    "line_id": line_id,
-                    "superseded_by": sorted(set(active_sup)),
-                })
-
-        # Check incoming links for new cross-note supersedes/contradicts on this claim.
-        in_edges = reader.links(vault, note, line_id, direction="in", kinds=("relation",))
-        if reader.gaps:
-            unverifiable_reasons.extend(f"incomplete_links:{g['code']}" for g in reader.gaps)
-        for edge in in_edges:
-            if edge.get("name") in ("supersedes", "contradicts"):
-                frm = edge.get("from") or {}
-                if (frm.get("vault"), frm.get("note")) not in loaded_derived:
-                    changes.append({
-                        "kind": f"new_cross_note_{edge['name']}",
-                        "vault": vault,
-                        "note": note,
-                        "line_id": line_id,
-                        "from": f"{frm.get('vault')}:{frm.get('note')}#^{frm.get('line_id')}",
-                    })
-
-    # 2b. Also check note-level incoming links on tracked derived notes (covers any claims omitted for budget).
-    for (dv, dn) in sorted(loaded_derived):
-        note_in_edges = reader.links(dv, dn, None, direction="in", kinds=("relation",))
-        for edge in note_in_edges:
-            if edge.get("name") in ("supersedes", "contradicts"):
-                frm = edge.get("from") or {}
-                if (frm.get("vault"), frm.get("note")) not in loaded_derived:
-                    changes.append({
-                        "kind": f"new_cross_note_{edge['name']}",
-                        "vault": dv,
-                        "note": dn,
-                        "line_id": (edge.get("to") or {}).get("line_id"),
-                        "from": f"{frm.get('vault')}:{frm.get('note')}#^{frm.get('line_id')}",
-                    })
-
-        # Check source resolution count change (e.g. previously missing source appeared or vanished).
-        res_now = sum(1 for s in rec.obs.get("sources") or [] if s.get("resolved"))
-        unres_now = sum(1 for s in rec.obs.get("sources") or [] if not s.get("resolved"))
-        if (
-            "resolved_source_count" in ac
-            and (res_now != ac["resolved_source_count"] or unres_now != ac.get("unresolved_source_count", 0))
-        ):
-            changes.append({
-                "kind": "source_resolution_changed",
-                "vault": vault,
-                "note": note,
-                "line_id": line_id,
-            })
-
-        # Check code anchor drift changes
-        for anc in rec.obs.get("anchors") or []:
-            prev_anc = tracked_anchors.get(anc["anchor"])
-            if prev_anc is not None and (
-                anc.get("drift") != prev_anc.get("drift") or anc.get("head") != prev_anc.get("head")
-            ):
-                changes.append({
-                    "kind": "anchor_drifted",
-                    "anchor": anc["anchor"],
-                    "before": prev_anc.get("drift"),
-                    "after": anc.get("drift"),
-                })
-
-    # 3. Check if any previously upcoming claim in loaded derived notes became active on check_day.
-    gen_on = fresh["generated_on"]
-    if check_day > gen_on:
-        for loaded in loaded_derived.values():
-            for rec in loaded.lines:
-                if rec.start is not None and gen_on < rec.start <= check_day:
-                    changes.append({
-                        "kind": "upcoming_became_active",
-                        "vault": rec.vault,
-                        "note": rec.note,
-                        "line_id": rec.line_id,
-                        "starts_on": rec.start,
-                    })
-
-    # 4. Check shared sources for newly added incoming caveat/warning/contradiction notes.
-    for ss in fresh.get("shared_source_notes") or []:
-        sv, sn = ss["vault"], ss["note"]
-        in_edges = reader.links(sv, sn, None, direction="in", kinds=("relation",))
-        for edge in in_edges:
-            if edge.get("name") != "src":
-                continue
-            frm = edge.get("from") or {}
-            fv, fn = frm.get("vault"), frm.get("note")
-            if fv and fn and (fv, fn) not in loaded_derived:
-                floaded = reader.read_note(fn, fv)
-                if floaded is None:
-                    continue
-                for frec in floaded.by_id.get(frm.get("line_id"), []):
-                    if frec.category in CHALLENGE_CATEGORIES or frec.category == "contradiction":
-                        changes.append({
-                            "kind": "new_source_challenge",
-                            "source": f"{sv}:{sn}",
-                            "by": frec.short_ref(),
-                        })
-
-    if unverifiable_reasons or reader.gaps:
+    if reader.gaps or unverifiable_reasons:
         return {
             "status": "unverifiable",
             "checked_on": check_day,
             "reason": "unable_to_verify_all_records",
             "details": sorted(set(unverifiable_reasons + [f"gap:{g['code']}" for g in reader.gaps])),
-            "changes": changes,
+            "changes": note_changes,
         }
 
-    # Deduplicate changes deterministically.
-    unique_changes = []
-    seen_c = set()
-    for c in changes:
-        ck = json.dumps(c, sort_keys=True)
-        if ck not in seen_c:
-            seen_c.add(ck)
-            unique_changes.append(c)
+    # 2. Rebuild with the exact same engine, target, inputs, and budgets.
+    tgt = data["target"]
+    inp = data["inputs"]
+    bgt = data["budget"]
+    gen_on = fresh["generated_on"]
 
-    if unique_changes:
+    def rebuild_for(day_str):
+        return build_bounded_packet(
+            client,
+            tgt["note"],
+            vault=tgt["vault"],
+            line_id=tgt.get("line_id"),
+            day=day_str,
+            question=inp.get("question"),
+            choice=inp.get("choice"),
+            options=inp.get("options") or [],
+            md_budget=bgt["markdown_limit_bytes"],
+            json_budget=bgt["json_limit_bytes"],
+        )
+
+    try:
+        rebuilt_now = rebuild_for(check_day)
+    except BudgetError:
+        # Packet grew past original budget because new claims/caveats were added -> stale!
         return {
             "status": "stale",
             "checked_on": check_day,
             "generated_on": gen_on,
-            "changes": unique_changes,
-            "notice": "Underlying records changed; regenerate the review packet before acting.",
+            "changes": note_changes + [{"kind": "packet_grew_past_original_budget"}],
+            "notice": "Underlying records changed and no longer fit original budget; regenerate packet.",
         }
+    except PacketError as exc:
+        return {
+            "status": "unverifiable",
+            "checked_on": check_day,
+            "reason": "unable_to_rebuild_target",
+            "details": [str(exc)],
+            "changes": note_changes,
+        }
+
+    now_obj = rebuilt_now["json_obj"]
+    if now_obj["coverage"]["status"] != "complete":
+        return {
+            "status": "unverifiable",
+            "checked_on": check_day,
+            "reason": "incomplete_verification",
+            "details": [f"gap:{g['code']}" for g in now_obj["coverage"].get("gaps") or []],
+            "changes": note_changes,
+        }
+
+    # 3. Integrity check: if no tracked notes changed and we rebuild at generated_on,
+    #    any discrepancy with the saved JSON (when the underlying Exograph state at generated_on
+    #    is identical) indicates tampered/corrupted JSON -> unverifiable!
+    if not note_changes:
+        try:
+            orig_obj = now_obj if check_day == gen_on else rebuild_for(gen_on)["json_obj"]
+        except (PacketError, BudgetError):
+            orig_obj = None
+        if orig_obj is not None and orig_obj["coverage"]["status"] == "complete":
+            same_exo_state = (
+                orig_obj["freshness"]["notes"] == data["freshness"]["notes"]
+                and (orig_obj["freshness"].get("code_anchors") or []) == (data["freshness"].get("code_anchors") or [])
+                and orig_obj["freshness"]["active_claims"] == data["freshness"]["active_claims"]
+            )
+            if same_exo_state and _substantive_view(orig_obj) != _substantive_view(data):
+                return {
+                    "status": "unverifiable",
+                    "checked_on": check_day,
+                    "reason": "packet_content_mismatch",
+                    "details": ["saved JSON contents do not match Exograph records for the recorded snapshot"],
+                    "changes": [],
+                }
+
+    # 4. Compare saved packet against rebuilt packet on check_day.
+    if _substantive_view(now_obj) == _substantive_view(data) and not note_changes:
+        return {
+            "status": "fresh",
+            "checked_on": check_day,
+            "generated_on": gen_on,
+            "notes_verified": len(fresh["notes"]),
+            "claims_verified": len(fresh["active_claims"]),
+            "changes": [],
+            "notice": "Tracked records match within this caller's visible scope.",
+        }
+
+    # Deduplicate structured diff
+    all_changes = note_changes + _diff_packets(data, now_obj)
+    unique_changes = []
+    seen_c = set()
+    for c in all_changes:
+        ck = json.dumps(c, sort_keys=True)
+        if ck not in seen_c:
+            seen_c.add(ck)
+            unique_changes.append(c)
+    if not unique_changes:
+        unique_changes.append({"kind": "packet_content_changed"})
+
     return {
-        "status": "fresh",
+        "status": "stale",
         "checked_on": check_day,
         "generated_on": gen_on,
-        "notes_verified": len(fresh["notes"]),
-        "claims_verified": len(fresh["active_claims"]),
-        "changes": [],
-        "notice": "Tracked records match within this caller's visible scope.",
+        "changes": unique_changes,
+        "notice": "Underlying records changed; regenerate the review packet before acting.",
     }
 
 
@@ -2693,10 +2948,20 @@ def cmd_build(args, stdin=None, stdout=None, stderr=None):
         print("dispute_packet: --approve requires --out-md and/or --out-json", file=stderr)
         return 2
 
+    if args.out_md and args.out_json and os.path.realpath(os.path.abspath(args.out_md)) == os.path.realpath(os.path.abspath(args.out_json)):
+        print("dispute_packet: --out-md and --out-json must be different files.", file=stderr)
+        return 2
+
     for path in (args.out_md, args.out_json):
-        if path and os.path.lexists(path):
-            print(f"dispute_packet: {path} already exists; nothing was written.", file=stderr)
-            return 2
+        if path:
+            try:
+                ensure_outside_root(path, args.root)
+            except PacketError as exc:
+                print(f"dispute_packet: {terminal_safe(str(exc))[0]}", file=stderr)
+                return 2
+            if os.path.lexists(path):
+                print(f"dispute_packet: {terminal_safe(path)[0]} already exists; nothing was written.", file=stderr)
+                return 2
 
     try:
         client = make_client(args)
@@ -2713,10 +2978,10 @@ def cmd_build(args, stdin=None, stdout=None, stderr=None):
             json_budget=json_budget,
         )
     except BudgetError as exc:
-        print(f"dispute_packet: {exc}", file=stderr)
+        print(f"dispute_packet: {terminal_safe(str(exc))[0]}", file=stderr)
         return 1
     except PacketError as exc:
-        print(f"dispute_packet: {exc}", file=stderr)
+        print(f"dispute_packet: {terminal_safe(str(exc))[0]}", file=stderr)
         return 2
 
     if not args.out_md and not args.out_json:
@@ -2736,7 +3001,7 @@ def cmd_build(args, stdin=None, stdout=None, stderr=None):
     if args.approve and args.approve != built["pair_digest"]:
         print(
             "Not written. Current packet digest does not match --approve:\n"
-            f"  approved: {args.approve}\n"
+            f"  approved: {terminal_safe(args.approve)[0]}\n"
             f"  current:  {built['pair_digest']}",
             file=stdout,
         )
@@ -2772,10 +3037,11 @@ def cmd_build(args, stdin=None, stdout=None, stderr=None):
                 os.unlink(p)
             except OSError:
                 pass
-        print(f"dispute_packet: write failed: {exc}", file=stderr)
+        print(f"dispute_packet: write failed: {terminal_safe(str(exc))[0]}", file=stderr)
         return 2
 
-    print("Wrote local review packet: " + ", ".join(written_paths), file=stdout)
+    safe_written = ", ".join(terminal_safe(p)[0] for p in written_paths)
+    print("Wrote local review packet: " + safe_written, file=stdout)
     return 0
 
 
@@ -2784,9 +3050,11 @@ def cmd_check(args, stdout=None, stderr=None):
     stderr = stderr or sys.stderr
     try:
         client = make_client(args)
-        report = check_freshness(client, args.packet, args.markdown, args.on)
+        report = check_freshness(
+            client, args.packet, args.markdown, args.on, approved_digest=args.approved
+        )
     except PacketError as exc:
-        print(f"dispute_packet: {exc}", file=stderr)
+        print(f"dispute_packet: {terminal_safe(str(exc))[0]}", file=stderr)
         return 2
 
     if args.json:
@@ -2794,13 +3062,13 @@ def cmd_check(args, stdout=None, stderr=None):
     else:
         print(f"Freshness: {report['status'].upper()} (checked on {report['checked_on']})", file=stdout)
         if report.get("reason"):
-            print(f"Reason: {report['reason']}", file=stdout)
+            print(f"Reason: {terminal_safe(str(report['reason']))[0]}", file=stdout)
         for detail in report.get("details") or []:
-            print(f"  - {detail}", file=stdout)
+            print(f"  - {terminal_safe(str(detail))[0]}", file=stdout)
         for ch in report.get("changes") or []:
-            print("  - " + json.dumps(ch, sort_keys=True), file=stdout)
+            print("  - " + terminal_safe(json.dumps(ch, sort_keys=True))[0], file=stdout)
         if report.get("notice"):
-            print(report["notice"], file=stdout)
+            print(terminal_safe(str(report["notice"]))[0], file=stdout)
 
     return {"fresh": 0, "stale": 1, "unverifiable": 2}[report["status"]]
 
@@ -2819,7 +3087,7 @@ def parse_args(argv=None):
 
     b = sub.add_parser("build", help="build a bounded Markdown and JSON dispute review packet")
     add_source_args(b)
-    b.add_argument("--vault", help="vault id (e.g. team/harbor, org)")
+    b.add_argument("--vault", help="vault id (e.g. team/platform, org)")
     b.add_argument("--note", required=True, help="note path or title holding the disagreement")
     b.add_argument("--line-id", help="optional 12-hex observation line ID to focus one dispute thread")
     b.add_argument("--on", type=valid_day, default=datetime.date.today().isoformat(),
@@ -2842,6 +3110,7 @@ def parse_args(argv=None):
     add_source_args(c)
     c.add_argument("--packet", required=True, metavar="FILE", help="saved JSON review packet")
     c.add_argument("--markdown", metavar="FILE", help="optional saved Markdown packet to verify against digest")
+    c.add_argument("--approved", metavar="SHA256", help="optional approved pair digest kept from the preview")
     c.add_argument("--on", type=valid_day, default=datetime.date.today().isoformat(),
                    help="check date YYYY-MM-DD (default: today)")
     c.add_argument("--json", action="store_true", help="emit JSON freshness report")
@@ -2854,7 +3123,7 @@ def parse_args(argv=None):
     if args.command == "build":
         if args.vault is not None and not valid_vault(args.vault):
             parser.error(f"invalid --vault {args.vault!r}")
-        if args.line_id is not None and not LINE_ID_RE.fullmatch(args.line_id):
+        if args.line_id is not None and not valid_line_id(args.line_id):
             parser.error("--line-id must be 12 lowercase hex digits")
     return args
 

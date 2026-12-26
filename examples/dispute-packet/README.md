@@ -6,8 +6,9 @@ recorded authority rules, and what operational choice is requested—without inh
 the prior conversation or letting repeated claims drown out the other side.
 
 `dispute_packet.py` consumes Exograph's existing read-only tools (`status`, `read`,
-`links`) via `exograph call`. It adds no schema, calls no `note_append`, makes no model
-or network calls, and never publishes automatically. Python 3.9+ standard library only.
+`links`) via `exograph call`. It adds no schema, calls no `note_append`, refuses to write
+files inside the Exograph root, makes no model or network calls, and never publishes
+automatically. Python 3.9+ standard library only.
 
 ## Try it on synthetic fixtures
 
@@ -20,7 +21,7 @@ export EXOGRAPH=rattle/rust/target/debug/exograph
 # 1. Run all offline and live tests in isolated temporary homes
 python3 -B -m unittest discover -s examples/dispute-packet -v
 
-# 2. Seed a disposable synthetic root and preview a packet (writes nothing)
+# 2. Seed a disposable synthetic root (must be new or empty) and preview a packet
 work=$(mktemp -d)
 python3 examples/dispute-packet/fixtures.py "$work/root" --binary "$EXOGRAPH"
 python3 examples/dispute-packet/dispute_packet.py build \
@@ -47,20 +48,22 @@ python3 examples/dispute-packet/dispute_packet.py build \
      [--option "Option A"] [--option "Option B"]
    ```
 
-   Use `--format markdown` or `--format json` to print one view to stdout without writing.
+   Use `--format markdown` or `--format json` to print raw bytes to stdout without writing
+   (`--format preview` escapes control and invisible characters for terminal display).
    Pass `--budget N` (or `--md-budget` / `--json-budget`) to bound output size in UTF-8 bytes.
 
-3. **Save local files only after confirmation** (no automatic publication):
+3. **Save local files outside the Exograph root only after confirmation** (no automatic publication):
 
    ```sh
    python3 examples/dispute-packet/dispute_packet.py build \
      --root <root> --as person:<you> \
      --vault <vault> --note <path-or-title> \
-     --out-md review.md --out-json review.json
+     --out-md /path/outside/root/review.md --out-json /path/outside/root/review.json
    ```
 
    The command prints the preview and pair digest, then prompts on stdin. Only typing
-   `write` saves `0600` local files (never overwriting existing files). For scripts, pass
+   `write` saves `0600` local files (never overwriting existing files, and refusing any
+   destination inside the Exograph root or via symlinks into it). For scripts, pass
    `--approve sha256:<pair-digest>` copied from the preview; any change to the underlying
    notes changes the digest and refuses to write.
 
@@ -69,25 +72,34 @@ python3 examples/dispute-packet/dispute_packet.py build \
    ```sh
    python3 examples/dispute-packet/dispute_packet.py check \
      --root <root> --as person:<reviewer> \
-     --packet review.json --markdown review.md [--on YYYY-MM-DD] [--json]
+     --packet review.json --markdown review.md [--approved sha256:<pair-digest>] \
+     [--on YYYY-MM-DD] [--json]
    ```
 
+   `check` validates the saved packet structure, checks optional `--approved` and
+   `--markdown` SHA-256 digests, verifies every tracked note under the reviewer's own
+   access boundary, and rebuilds the packet with the same build engine so confirmation
+   rules, withdrawals, effective-date expiries (including collapsed repetitions, authority
+   rules, and warnings), single-side caveats, and code anchors cannot diverge.
+
    Exit codes:
-   - `0` (`fresh`): All tracked derived notes and source notes match their recorded
-     checksums, no tracked claim was withdrawn/superseded/ended or gained a new cross-note
-     dispute, no tracked code anchor drifted, and the Markdown digest matches.
+   - `0` (`fresh`): All tracked notes match, the saved packet's substantive content matches
+     a fresh rebuild for `check`'s date within the caller's visible scope, and optional
+     Markdown/approval digests match.
    - `1` (`stale`): Underlying records changed (e.g., a later same-note or cross-note
-     `[supersedes]` withdrawal, an `@effective` end date passing, a source update, a new
-     shared-source challenge, or code anchor drift). Regenerate before acting.
-   - `2` (`unverifiable`): Packet is damaged or mismatched, a tracked note is missing or
-     outside the caller's reach, or a read/links call was cut or failed. Never treat
-     `unverifiable` as `fresh` or `stale`.
+     `[supersedes]` withdrawal, a newly confirmed or revoked human endorsement, an
+     `@effective` window starting or ending, a source update, a newly resolved source, a
+     new shared-source or single-side caveat, or code anchor drift). Regenerate before acting.
+   - `2` (`unverifiable`): Packet is damaged, malformed, or tampered with
+     (`packet_content_mismatch` / `markdown_digest_mismatch` / `approved_digest_mismatch`),
+     a tracked note is missing or outside the caller's reach, or a read/links call was cut
+     or failed. Never treat `unverifiable` as `fresh` or `stale`.
 
 5. **Inspect any visible claim directly** without inheriting the prior conversation:
 
-   Every visible claim in both Markdown and JSON carries its exact `vault`, `note`, `line`,
-   and `line_id` (verified against SHA-256 per contract §4.4), with note revisions in the
-   freshness manifest. A reviewer can inspect any claim with:
+   Every visible observation in both Markdown and JSON carries its exact `vault`, `note`,
+   `line`, and `line_id` (verified against SHA-256 per contract §4.4), with note revisions
+   in the freshness manifest. A reviewer can inspect any observation with:
 
    ```sh
    exograph call --root <root> --as person:<reviewer> read \
@@ -111,56 +123,69 @@ python3 examples/dispute-packet/dispute_packet.py build \
   sections and JSON keys (`operational_choice` vs. `factual_resolution`). Choosing an
   interim operational action does not settle the underlying factual disagreement.
 - **Repetitions vs. distinct origins**: Identical normalized claims without contradictions
-  between them are grouped under one side. The packet ranks the strongest representative
-  first (`#stated` > `#inferred` > `#hunch`, resolved evidence > unsourced > missing, human
-  backing > AI, then deterministic location) and reports both `claim_count` and
-  `distinct_visible_origins` by tracing `src:` links through intermediate derived reports.
-  Under tight byte budgets, repetitions collapse first so one repeated side cannot starve
-  another competing side.
-- **Shared sources and flawed measurements**: Sources cited directly or transitively by
-  two or more sides appear under `shared_sources`. Incoming `links` on those sources are
-  inspected for visible warnings, caveats, defects, retractions, or contradictions (even
-  in separate review notes of the same vault), surfacing them as `challenges` with
-  `flaw_flagged: true`.
+  between them are grouped under one side. Within each side, the packet selects the
+  strongest representative in this deterministic order:
+  1. Provenance (`#stated` > `#inferred` > `#hunch` > untagged),
+  2. Evidence quality (verified origin > owner-fiat unsourced > missing/unverifiable source > no evidence),
+  3. Human backing (human author or active human `#stated` endorsement),
+  4. Distinct verified underlying origin count (descending),
+  5. Latest effective/observation/written date (descending),
+  6. Location tie-break `(vault, note, line, line_id)` (ascending).
+
+  The packet reports both `claim_count` and `distinct_visible_origins` by tracing `src:`
+  links through intermediate derived reports. Under tight byte budgets, repetitions
+  collapse first so one repeated side cannot starve another competing side.
+- **Shared sources, intermediate reports, and caveats**: Sources and intermediate derived
+  reports cited by two or more sides appear under `shared_sources`. Incoming `links` on all
+  cited origins and intermediate reports are inspected for visible warnings, caveats,
+  defects, retractions, or contradictions (including separate review notes in the same
+  vault), surfacing them as `challenges` on shared dependencies or under `source_caveats`
+  for single-side sources—retained even in compact tiers.
 - **Authority requirements**: Active `[authority]`, `[approval]`, `[governance]`,
-  `[policy]`, and `[rule]` observations in the dispute scope are preserved with their
-  provenance. When none exist, `authority.status` is explicitly `"not_recorded"` rather
-  than implying anyone is authorized to settle.
-- **Later withdrawals**: Ended `@effective` windows and confirmed `#stated` (or
-  human-endorsed) `[supersedes]` replacements move earlier claims into `withdrawn`.
-  Replacing only one side—or an unconfirmed `#inferred`/`#hunch` replacement—never invents
-  consensus.
+  `[policy]`, and `[rule]` observations in scope are preserved with their provenance and
+  inspection references. If an authority requirement is itself contradicted, `authority.status`
+  is `"disputed"` while keeping the rule and its objection visible. When none exist,
+  `authority.status` is explicitly `"not_recorded"` rather than implying anyone is
+  authorized to settle.
+- **Later withdrawals and endorsement validity**: Endorsement validity is evaluated before
+  endorsements can confirm `#inferred`/`#hunch` replacements, so a withdrawn human
+  endorsement cannot settle a dispute. Replacing only one side—or an unconfirmed
+  replacement—never invents consensus.
 - **Missing data vs. negative results**:
   - `unavailable` / `unverifiable` (exit 2): Missing or inaccessible target note, cut
     response, or tool error.
-  - `coverage.status: "incomplete"`: A link walk or read hit a gap/limit; never treated as
-    proof that no contradiction or shared source exists.
+  - `coverage.status: "incomplete"` and `dispute_status: "incomplete_cannot_determine"`: A
+    failed read, unreadable source, or cut/limited link walk prevents a negative result;
+    unreadable sources are never classified as `resolved`.
   - `coverage.missing_or_inaccessible_sources` and `coverage.no_evidence_claims`: Flag
     unresolved citations and unsourced defects explicitly.
   - `dispute_status: "no_disagreement_found"` with `coverage.status: "complete"`: A
-    negative result within the caller's visible scope only.
+    negative result within the caller's visible scope only (compatible non-conflicting
+    facts beside a single decision do not manufacture a fake dispute).
 - **Access boundaries**: Uses the caller's `--as` / `--for` identity via `exograph call`.
   Vaults outside the caller's reach are never read, counted, or named. Both `build` and
   `check` report identical `unavailable` / `unverifiable` status for a nonexistent note and
   a note in an inaccessible vault.
 - **Bounded Markdown and JSON**: Both outputs strictly obey UTF-8 byte caps. JSON is always
-  valid parseable JSON linked to the Markdown SHA-256 digest. If a budget is too small to
-  hold even the minimal safe packet (all competing sides' inspectable references,
-  operational/factual separation, authority status, shared-source flags, and freshness
-  metadata), `build` fails closed with exit 1 and reports the minimum required bytes.
+  valid parseable JSON linked to the Markdown SHA-256 digest. Caller-supplied questions and
+  operational choices, single-side caveats, competing sides' inspectable references, and
+  freshness metadata are never silently discarded; if a budget is too small to hold the
+  minimal safe packet, `build` fails closed with exit 1 and reports the minimum required
+  bytes.
 
 ## Limitations
 
 - **No language model or prose understanding**: Side grouping matches normalized claim text
-  and explicit Exograph pointers (`contradicts`, `supersedes`, `endorses`). Two competing
-  notes with different wording and no pointer in a different note will not be linked
-  automatically; two rephrasings of the same side without identical normalized text stay
-  separate sides rather than being merged by guess.
+  and explicit Exograph pointers (`contradicts`, `supersedes`, `endorses`) plus distinct
+  active `[decision]` lines in the primary note. Two competing notes with different wording
+  and no pointer in a different note will not be linked automatically; two rephrasings of
+  the same side without identical normalized text stay separate sides rather than being
+  merged by guess.
 - **Within-vault pointers**: Per contract §4.4, Exograph line pointers do not cross vaults,
   so cross-vault disagreements are not linked automatically.
 - **No snapshot across separate `exograph call` invocations**: `read` verifies full-note
-  checksum continuity across pages, and `check` re-verifies notes and incoming links, but
-  concurrent writes across different notes during a run can yield an inconsistent view;
+  checksum continuity across pages, and `check` re-verifies notes and rebuilds the packet,
+  but concurrent writes across different notes during a run can yield an inconsistent view;
   re-run `check` before acting.
 - **Local `--as` trust model**: As with `exograph serve`, local CLI invocations trust the
   supplied `--as` / `--for` identity. Share saved packet files only with recipients
@@ -168,10 +193,10 @@ python3 examples/dispute-packet/dispute_packet.py build \
 - **Source contents are not semantically audited**: `check` verifies source document
   checksums and incoming review links, not whether a source passage supports a claim's
   prose.
-- **Minimum safe byte budget**: Because the packet refuses to drop competing sides, safety
-  notices, or freshness checksums, very tiny budgets below the minimal safe size (typically
-  ~1.0 KiB Markdown / ~3.0 KiB JSON for a 2-sided dispute with 4 tracked notes) fail closed
-  rather than emitting a partial or one-sided packet.
+- **Minimum safe byte budget**: Because the packet refuses to drop competing sides,
+  caller-supplied questions/choices, source caveats, safety notices, or freshness
+  checksums, budgets below the minimal safe size fail closed rather than emitting a partial
+  or one-sided packet.
 - **CI**: Like other standalone examples under `examples/`, CI does not run this test suite
   automatically; run `python3 -B -m unittest discover -s examples/dispute-packet -v` locally.
 

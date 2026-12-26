@@ -92,12 +92,19 @@ def _isolated_env(home_dir):
 
 
 def seed_root(root_dir, binary=None, home_dir=None):
-    """Create the synthetic schema-2 root and optionally sync it with `binary`.
+    """Create the synthetic schema-2 root in a new or empty directory and optionally sync it.
 
+    Refuses non-empty destinations so an existing Exograph installation is never overwritten.
     Returns a dict of key line IDs and note paths for deterministic verification.
     """
     root = Path(root_dir)
-    root.mkdir(parents=True, exist_ok=True)
+    if root.exists():
+        if not root.is_dir():
+            raise FileExistsError(f"{root} exists and is not a directory")
+        if any(root.iterdir()):
+            raise FileExistsError(f"{root} is not empty; refusing to overwrite existing files")
+    else:
+        root.mkdir(parents=True, exist_ok=False)
     _write(root, "exograph.toml", EXOGRAPH_TOML)
 
     # ------------------------------------------------------------------
