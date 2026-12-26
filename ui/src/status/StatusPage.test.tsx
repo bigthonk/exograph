@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
-import type { ApiClient } from '../api/client';
-import type { RepoStatus, StatusResult } from '../api/generated';
+import { ApiError, type ApiClient } from '../api/client';
+import type { RepoStatus, Session, StatusResult } from '../api/generated';
 import { ROUTES } from '../app/router';
 import '../test/views';
 import { SessionProvider } from '../app/session';
@@ -327,5 +327,211 @@ describe('the Status page of a memory without a repository', () => {
       'Whoever runs this server can add one there with exograph repo add and a clone URL.',
     );
     expect(hint).not.toHaveTextContent('inside it');
+  });
+});
+
+describe('the Readiness summary on the Status page', () => {
+  const TEAM_SESSION: Session = {
+    ...SESSION,
+    mode: 'hosted',
+    caller: { actor: 'person:alice', chain: ['person:alice'], identity_trust: 'credential' },
+    vaults: {
+      read: ['person/alice', 'team/platform', 'org'],
+      write: ['person/alice', 'team/platform', 'org'],
+    },
+  };
+
+  const HEALTHY_TEAM_STATUS: StatusResult = {
+    ...STATUS,
+    server: {
+      ...STATUS.server,
+      schema: 2,
+      role: 'indexer',
+      chain: ['person:alice'],
+      identity_trust: 'credential',
+      vaults: ['person/alice', 'team/platform', 'org'],
+      write_vaults: ['person/alice', 'team/platform', 'org'],
+    },
+    totals: { repos: 1, behind: 0, max_lag_seconds: 0 },
+    repos: [{ repo: 'acme/api', ref: 'main', indexed: 'a'.repeat(40), lag_seconds: 0 }],
+    vault: {
+      notes: 8,
+      lines: 90,
+      defects: 0,
+      drifted: 0,
+      rejected_authors: 0,
+      skipped: { oversize: 0, unreadable: 0 },
+    },
+  };
+
+  async function readinessCard(): Promise<HTMLElement> {
+    const heading = await screen.findByRole('heading', {
+      level: 2,
+      name: 'Readiness for this connection',
+    });
+    const card = heading.closest('section');
+    if (!card) throw new Error('no Readiness card');
+    return card;
+  }
+
+  function taskPanel(card: HTMLElement, name: string): HTMLElement {
+    return within(card).getByRole('article', { name });
+  }
+
+  it('scopes all three tasks to this connection with no global healthy badge', async () => {
+    show(fakeClient({ status: HEALTHY_TEAM_STATUS }, TEAM_SESSION));
+    const card = await readinessCard();
+    expect(card).toHaveTextContent('Observed on this connection as person:alice');
+    expect(card).toHaveTextContent('Another assistant can use a different credential');
+    expect(within(card).queryByText(/all healthy|server healthy/i)).not.toBeInTheDocument();
+
+    for (const name of ['Reading notes', 'Checking code pins', 'Saving a shared decision']) {
+      expect(taskPanel(card, name)).toHaveTextContent('Ready on this connection');
+    }
+    expect(within(card).getByRole('link', { name: 'Open Setup' })).toHaveAttribute(
+      'href',
+      '/setup',
+    );
+  });
+
+  it('exercises no repos: blocks code pins while keeping notes and shared writes ready', async () => {
+    const noRepos: StatusResult = {
+      ...HEALTHY_TEAM_STATUS,
+      totals: { repos: 0, behind: 0, max_lag_seconds: 0 },
+      repos: [],
+    };
+    show(fakeClient({ status: noRepos }, TEAM_SESSION));
+    const card = await readinessCard();
+    expect(taskPanel(card, 'Reading notes')).toHaveTextContent('Ready on this connection');
+    expect(taskPanel(card, 'Saving a shared decision')).toHaveTextContent(
+      'Ready on this connection',
+    );
+    const pins = taskPanel(card, 'Checking code pins');
+    expect(pins).toHaveTextContent('Blocked on this connection');
+    expect(pins).toHaveTextContent('totals.repos');
+    const link = within(pins).getByRole('link', { name: 'Repositories' });
+    expect(link).toHaveAttribute('href', '#status-repositories');
+    expect(document.getElementById('status-repositories')).toBeInTheDocument();
+  });
+
+  it('exercises fresh notes with lagging code separately', async () => {
+    const lagging: StatusResult = {
+      ...HEALTHY_TEAM_STATUS,
+      totals: { repos: 1, behind: 1, max_lag_seconds: 1500 },
+      repos: [{ repo: 'acme/api', ref: 'main', indexed: 'a'.repeat(40), lag_seconds: 1500 }],
+    };
+    show(fakeClient({ status: lagging }, TEAM_SESSION));
+    const card = await readinessCard();
+    expect(taskPanel(card, 'Reading notes')).toHaveTextContent('Ready on this connection');
+    const pins = taskPanel(card, 'Checking code pins');
+    expect(pins).toHaveTextContent('Ready with caveats');
+    expect(pins).toHaveTextContent('Stale data');
+    expect(pins).toHaveTextContent('totals.behind, totals.max_lag_seconds');
+    expect(pins).toHaveTextContent('25 min');
+    expect(taskPanel(card, 'Saving a shared decision')).toHaveTextContent(
+      'Ready on this connection',
+    );
+  });
+
+  it('exercises unreadable records and preserves the phrase diagnostic from #927', async () => {
+    const unreadable: StatusResult = {
+      ...HEALTHY_TEAM_STATUS,
+      vault: { ...HEALTHY_TEAM_STATUS.vault, skipped: { oversize: 0, unreadable: 2 } },
+    };
+    show(fakeClient({ status: unreadable }, TEAM_SESSION));
+    const card = await readinessCard();
+    const notes = taskPanel(card, 'Reading notes');
+    expect(notes).toHaveTextContent('Ready with caveats');
+    expect(notes).toHaveTextContent('Missing observation');
+    expect(notes).toHaveTextContent('vault.skipped.unreadable');
+    expect(within(notes).getByRole('link', { name: 'Notes' })).toHaveAttribute(
+      'href',
+      '#status-notes',
+    );
+    expect(within(notes).getByRole('link', { name: 'Phrase check' })).toHaveAttribute(
+      'href',
+      '#status-phrase-check',
+    );
+    expect(document.getElementById('status-phrase-check')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check phrase' })).toBeInTheDocument();
+  });
+
+  it('exercises no writable team vault for personal-only and org-only write reach', async () => {
+    const personalSession: Session = {
+      ...TEAM_SESSION,
+      vaults: { read: ['person/alice', 'team/platform'], write: ['person/alice'] },
+    };
+    const personalStatus: StatusResult = {
+      ...HEALTHY_TEAM_STATUS,
+      server: {
+        ...HEALTHY_TEAM_STATUS.server,
+        vaults: ['person/alice', 'team/platform'],
+        write_vaults: ['person/alice'],
+      },
+    };
+    show(fakeClient({ status: personalStatus }, personalSession));
+    const card = await readinessCard();
+    const save = taskPanel(card, 'Saving a shared decision');
+    expect(save).toHaveTextContent('Blocked on this connection');
+    expect(save).toHaveTextContent('Write reach');
+    expect(save).toHaveTextContent('server.write_vaults');
+    expect(save).toHaveTextContent('Actual write reach: person/alice');
+    expect(within(save).getByRole('link', { name: 'Vaults you write to' })).toHaveAttribute(
+      'href',
+      '#status-write-vaults',
+    );
+  });
+
+  it('exercises org-only shared write reach (no writable team vault)', async () => {
+    const orgOnlySession: Session = {
+      ...TEAM_SESSION,
+      vaults: { read: ['person/alice', 'org'], write: ['person/alice', 'org'] },
+    };
+    const orgOnlyStatus: StatusResult = {
+      ...HEALTHY_TEAM_STATUS,
+      server: {
+        ...HEALTHY_TEAM_STATUS.server,
+        vaults: ['person/alice', 'org'],
+        write_vaults: ['person/alice', 'org'],
+      },
+    };
+    show(fakeClient({ status: orgOnlyStatus }, orgOnlySession));
+    const card = await readinessCard();
+    const save = taskPanel(card, 'Saving a shared decision');
+    expect(save).toHaveTextContent('Ready with caveats');
+    expect(save).toHaveTextContent('No writable team vault');
+    expect(save).toHaveTextContent('org only (no team/* vault)');
+    expect(within(save).getByRole('link', { name: 'Setup' })).toHaveAttribute('href', '/setup');
+  });
+
+  it('exercises failed status refresh: replaces earlier ready verdicts with unconfirmed', async () => {
+    let calls = 0;
+    const client = fakeClient({}, TEAM_SESSION);
+    client.call = () => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve(HEALTHY_TEAM_STATUS as never);
+      return Promise.reject(new ApiError(0, 'network', 'server offline'));
+    };
+    show(client);
+    const card = await readinessCard();
+    await waitFor(() => {
+      expect(taskPanel(card, 'Reading notes')).toHaveTextContent('Ready on this connection');
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => {
+      for (const name of ['Reading notes', 'Checking code pins', 'Saving a shared decision']) {
+        const panel = taskPanel(card, name);
+        expect(panel).toHaveTextContent('Unconfirmed');
+        expect(panel).not.toHaveTextContent('Ready on this connection');
+        expect(panel).toHaveTextContent('Missing observation');
+        expect(panel).toHaveTextContent('status (error: network)');
+        expect(within(panel).getByRole('link', { name: 'Error banner' })).toHaveAttribute(
+          'href',
+          '#status-error',
+        );
+      }
+    });
+    expect(document.getElementById('status-error')).toBeInTheDocument();
   });
 });

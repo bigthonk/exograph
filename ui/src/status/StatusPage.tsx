@@ -9,18 +9,23 @@ import { Page } from '../components/Page';
 import { ErrorState, LoadingState } from '../components/states';
 import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { NoteSearchCheck } from './NoteSearchCheck';
+import { evaluateReadiness } from './readiness';
+import { ReadinessSummary } from './ReadinessSummary';
 
 function Card({
+  id,
   title,
   children,
   className = '',
 }: {
+  id?: string;
   title: string;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <section
+      id={id}
       className={`min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm ${className}`}
     >
       <h2 className="mb-3 text-sm font-semibold text-fg-muted">{title}</h2>
@@ -185,6 +190,12 @@ export default function StatusPage() {
   // The counts follow a write made elsewhere while the page is open.
   useMemoryRefresh(status.refresh);
   const author = status.data?.author;
+  const readiness = evaluateReadiness({
+    session,
+    status: status.data,
+    loading: status.loading,
+    error: status.error,
+  });
   return (
     <Page
       title="Status"
@@ -203,12 +214,15 @@ export default function StatusPage() {
       }
     >
       {status.error ? (
-        <div className="mb-4">
+        <div id="status-error" className="mb-4">
           <ErrorState error={status.error} onRetry={status.reload} />
         </div>
       ) : null}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Card title="You">
+        <Card title="Readiness for this connection" className="md:col-span-2">
+          <ReadinessSummary report={readiness} />
+        </Card>
+        <Card id="status-you" title="You">
           <p className="font-mono text-mono text-fg">{session.caller.actor}</p>
           {session.caller.chain.length > 1 ? (
             <p className="mt-1 text-sm text-fg-muted">
@@ -231,7 +245,7 @@ export default function StatusPage() {
             ) : null}
           </div>
         </Card>
-        <Card title="Server">
+        <Card id="status-server" title="Server">
           {status.data ? (
             <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-md">
               <dt className="text-fg-muted">Version</dt>
@@ -249,15 +263,15 @@ export default function StatusPage() {
             <LoadingState lines={3} />
           )}
         </Card>
-        <Card title="Vaults you read">
+        <Card id="status-read-vaults" title="Vaults you read">
           <VaultChips vaults={session.vaults.read} empty="None: this caller reads code only." />
         </Card>
-        <Card title="Vaults you write to">
+        <Card id="status-write-vaults" title="Vaults you write to">
           <VaultChips vaults={session.vaults.write} empty="None: this caller cannot write." />
         </Card>
         {status.data ? (
           <>
-            <Card title="Notes" className="md:col-span-2">
+            <Card id="status-notes" title="Notes" className="md:col-span-2">
               <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
                 <Stat label="Notes" value={status.data.vault.notes} />
                 <Stat label="Lines" value={status.data.vault.lines} />
@@ -276,13 +290,17 @@ export default function StatusPage() {
               </dl>
               <LeftOut skipped={status.data.vault.skipped} />
             </Card>
-            <Card title="Repositories" className="md:col-span-2">
+            <Card id="status-repositories" title="Repositories" className="md:col-span-2">
               <Repositories status={status.data} />
             </Card>
           </>
         ) : null}
         {session.vaults.read.length ? (
-          <Card title="Why is a paragraph missing from search?" className="md:col-span-2">
+          <Card
+            id="status-phrase-check"
+            title="Why is a paragraph missing from search?"
+            className="md:col-span-2"
+          >
             <NoteSearchCheck vaults={session.vaults.read} />
           </Card>
         ) : null}
