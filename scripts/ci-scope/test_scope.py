@@ -74,15 +74,37 @@ class Routing(unittest.TestCase):
 
 
 class Required(unittest.TestCase):
-    def test_aggregate_sees_all_jobs_and_exits_nonzero_on_failure(self):
+    def setUp(self):
         ci = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
         jobs = ci.read_text().split("\njobs:\n", 1)[1]
-        aggregate = jobs.split("\n  required:\n", 1)[1]
+        parts = re.split(r"^  ([\w-]+):\n", jobs, flags=re.M)
+        self.jobs = dict(zip(parts[1::2], parts[2::2]))
+
+    def test_workflow_selects_the_required_jobs(self):
+        # Workflow edits always take the full route. Pin the other routes too.
+        self.assertIn("    uses: ./.github/workflows/web.yml\n", self.jobs["web"])
+        self.assertIn("    needs: rust\n", self.jobs["demo"])
+        self.assertIn("shellcheck -s sh ui/scripts/check-web.sh", self.jobs["checks"])
+        for name in ("scope", "deny", "scripts", "comparison", "demo"):
+            self.assertNotIn("\n    if:", self.jobs[name])
+        for name, selector in {
+            "web": "!= 'editorial'",
+            "checks": "== 'editorial'",
+            "content": "!= 'full'",
+            "rust": "== 'full'",
+            "rewrite": "== 'full'",
+            "props": "== 'full'",
+        }.items():
+            self.assertIn("    needs: scope\n", self.jobs[name])
+            self.assertIn(f"    if: needs.scope.outputs.route {selector}\n", self.jobs[name])
+
+    def test_aggregate_sees_all_jobs_and_exits_nonzero_on_failure(self):
+        aggregate = self.jobs["required"]
         self.assertIn("    if: always()\n", aggregate)
         self.assertIn("NEEDS: ${{ toJSON(needs) }}", aggregate)
         self.assertIn("run: python3 scripts/ci-scope/scope.py check", aggregate)
         dependencies = re.search(r"    needs: \[(.*)\]", aggregate).group(1).split(", ")
-        self.assertEqual(set(dependencies), set(re.findall(r"^  (\w+):$", jobs, re.M)) - {"required"})
+        self.assertEqual(set(dependencies), set(self.jobs) - {"required"})
 
         needs = {job: {"result": "success"} for job in dependencies}
         needs["scope"]["outputs"] = {"route": "full"}
