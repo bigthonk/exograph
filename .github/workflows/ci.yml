@@ -21,8 +21,80 @@ permissions:
   contents: read
 
 jobs:
+  # No workflow path filter. Compare the PR merge to its base, or all of a
+  # push to main to its previous tip. See scripts/ci-scope/README.md.
+  scope:
+    name: CI scope
+    runs-on: ubuntu-24.04
+    outputs:
+      route: ${{ steps.range.outputs.route }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - run: python3 scripts/ci-scope/test_scope.py
+      - id: range
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/ci-scope/scope.py
+
+  web:
+    needs: scope
+    if: needs.scope.outputs.route != 'editorial'
+    uses: ./.github/workflows/web.yml
+
+  checks:
+    name: web (editorial checks)
+    needs: scope
+    if: needs.scope.outputs.route == 'editorial'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      E2E_WORKERS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: shellcheck -s sh ui/scripts/check-web.sh
+      - run: rustup toolchain install --no-self-update
+      - working-directory: ui
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium-headless-shell
+      # The guide compares answers with the portable binary. The quickstart
+      # journey runs commands and checks prompts from site/start/index.html.
+      - run: ui/scripts/check-web.sh checks
+      - run: ui/scripts/check-web.sh journeys --project=local --grep 'the published quickstart'
+
+  content:
+    name: site and README contracts
+    needs: scope
+    if: needs.scope.outputs.route != 'full'
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - run: cargo test --locked --test site
+      - run: cargo test --locked --manifest-path rattle/rust/Cargo.toml -p exograph -p exo_cli --test site --test first_prompt
+
   rust:
     name: fmt, clippy, build, test
+    needs: scope
+    if: needs.scope.outputs.route == 'full'
     runs-on: ubuntu-latest
     # With the audit's test files there are about 55 test binaries. Built with full debug
     # info and incremental data, they filled the runner's disk ("No space left on
@@ -66,6 +138,8 @@ jobs:
 
   rewrite:
     name: Rattle rewrite (fmt, clippy, build, test)
+    needs: scope
+    if: needs.scope.outputs.route == 'full'
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: "0"
@@ -117,6 +191,8 @@ jobs:
   # it checks. 64 cases take about 90 seconds in a release build, after the build.
   props:
     name: property tests (audit P1 harness, 64 cases)
+    needs: scope
+    if: needs.scope.outputs.route == 'full'
     runs-on: ubuntu-latest
     # The same lean build settings as the Rust job, for the same reason.
     env:
@@ -265,3 +341,17 @@ jobs:
       # and runs Chrome without its sandbox (see check.py).
       - name: Check the visualization (demo/viz/check.py)
         run: python3 demo/viz/check.py --exograph target/release/exograph --require-chrome
+
+  required:
+    name: Required checks
+    if: always()
+    needs: [scope, rust, rewrite, props, deny, scripts, comparison, demo, content, checks, web]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require success from every selected job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci-scope/scope.py check
