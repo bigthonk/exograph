@@ -20,6 +20,7 @@ import {
   lineIdOf,
   lineOf,
   recordedVault,
+  type Citing,
   type CitedCall,
   type CitedVault,
 } from './testing';
@@ -338,49 +339,139 @@ describe('what makes an answer incomplete', () => {
   });
 });
 
-describe('a name that several notes have', () => {
-  /** `a` cites `[[Notice]]`, the title of each of `paths`; the link leads to the first. */
-  const named = async (paths: string[], text = 'src:[[Notice]]', titled = paths) => {
-    const vault = citingVault({ a: [paths[0] ?? ''], n: ['sources/other'] });
-    lineOf(vault, 'a.md').line.sources = [{ target: 'Notice', resolved: true }];
-    const read = vault.reads.get('a.md') ?? fail();
-    read.text = `# a\n\n- [fact] a says so ${text}\n`;
-    for (const path of paths) {
-      const known = vault.reads.get(`${path}.md`);
-      vault.reads.set(`${path}.md`, {
+describe('a citation by name', () => {
+  type Named = [name: string, leadsTo: string, lineId?: string];
+  /** `a` cites each name, and `links` lead where given; `titles` holds what notes are called. */
+  const naming = (cited: Named[], titles: Record<string, string> = {}, citing: Citing = {}) => {
+    const vault = citingVault({ a: cited.map(([, to]) => to), ...citing });
+    const { line } = lineOf(vault, 'a.md');
+    line.sources = cited.map(([target]) => ({ target, resolved: true }));
+    const text = cited.map(([name, , id]) => ` src:[[${name}${id ? `#^${id}` : ''}]]`).join('');
+    (vault.reads.get('a.md') ?? fail()).text = `# a\n\n- [fact] a says so${text}\n`;
+    cited.forEach(([, to, id], i) => {
+      const edge = vault.edges.get(edgesKey('a.md', lineIdOf('a')))?.[i] ?? fail();
+      if (id) edge.to = lineOf(vault, `${to}.md`).line.loc;
+    });
+    for (const [name, title] of Object.entries(titles)) {
+      const note = `${name}.md`;
+      const known = vault.reads.get(note);
+      vault.reads.set(note, {
         truncated: false,
+        loc: { vault: 'org', note, checksum: `sha256:${name}` },
         ...known,
-        loc: { vault: 'org', note: `${path}.md`, checksum: `sha256:${path}` },
-        text: titled.includes(path) ? '# Notice\n' : '# Another\n',
+        text: (known?.text ?? '# x\n').replace(/^# .*/, `# ${title}`),
       });
     }
-    return brief(await count(vault));
+    return vault;
   };
+  const answer = async (...args: Parameters<typeof naming>) => brief(await count(naming(...args)));
+  const whole = { origins: { 'sources/x.md': 1 }, gaps: [] };
+  const unsure = { origins: { 'sources/x.md': 1 }, gaps: ['ambiguous a.md'] };
 
-  it('is followed as the server links it, and the answer is not called whole', async () => {
-    expect(await named(['sources/x', 'sources/y'])).toEqual({
-      origins: { 'sources/x.md': 1 },
-      gaps: ['ambiguous a.md'],
+  it('is followed as linked, and not called whole when several sources have the title', async () => {
+    const titles = { 'sources/x': 'Notice', 'sources/y': 'Notice' };
+    expect(await answer([['Notice', 'sources/x']], titles)).toEqual(unsure);
+  });
+
+  it('means the one source among several notes, which a citation prefers', async () => {
+    const titles = { 'sources/x': 'Notice', n: 'Notice' };
+    expect(await answer([['Notice', 'sources/x']], titles)).toEqual(whole);
+  });
+
+  it('is found by a heading of the note and by its file name, which `read` knows neither of', async () => {
+    const titles = { 'sources/x': 'Notice' };
+    for (const name of ['Notice#Closure', 'x', 'x#Closure', './sources/x.md']) {
+      const vault = naming([[name, 'sources/x']], titles);
+      const client = citedClient(vault);
+      expect(brief(await trace(client, vault, 'a.md')), name).toEqual(whole);
+      // Nothing was missing, so there is no doubt about the vault either.
+      expect(client.asked.map(({ tool }) => tool)).not.toContain('session');
+    }
+  });
+
+  it('is not certain by a file name that two sources have', async () => {
+    const titles = { 'sources/x': 'Monday', 'sources/b/x': 'Tuesday' };
+    expect(await answer([['x', 'sources/x']], titles)).toEqual(unsure);
+    // A file whose name only ends the same is another name.
+    expect(
+      await answer([['x', 'sources/x']], { 'sources/x': 'Monday', 'sources/b/ax': 'Tuesday' }),
+    ).toEqual(whole);
+    // Nor when the list of them was too long to be read whole.
+    const many = Array.from({ length: 50 }, (_, i): [string, string] => [
+      `n${String(i)}/x`,
+      'Other',
+    ]);
+    expect(
+      await answer([['x', 'sources/x']], { 'sources/x': 'Monday', ...Object.fromEntries(many) }),
+    ).toEqual(unsure);
+  });
+
+  it('is compared as written, whatever a glob makes of it', async () => {
+    const titles = { 'sources/x+[y]': 'Monday', 'sources/b/x-y': 'Tuesday' };
+    expect(await answer([['x+[y]', 'sources/x+[y]']], titles)).toEqual({
+      origins: { 'sources/x+[y].md': 1 },
+      gaps: [],
     });
-  });
-
-  it('means the one source among them, which a citation prefers', async () => {
-    expect(await named(['sources/x', 'n'])).toEqual({ origins: { 'sources/x.md': 1 }, gaps: [] });
-  });
-
-  it('is certain where the line is named by its id, and not where the name stands alone', async () => {
-    const twice = ['sources/x', 'sources/y'];
-    const byId = `src:[[Notice#^${lineIdOf('x')}]]`;
-    expect((await named(twice, byId)).gaps).not.toContain('ambiguous a.md');
-    expect((await named(twice, `src:[[Notice]] ${byId}`)).gaps).toContain('ambiguous a.md');
   });
 
   it('is not certain when it reads as another note than the one linked', async () => {
-    // The citation went to a source of that file name, past a note of that title.
-    expect(await named(['sources/x', 'n'], undefined, ['n'])).toEqual({
-      origins: { 'sources/x.md': 1 },
+    expect(await answer([['x', 'sources/x']], { 'sources/x': 'Monday', n: 'x' })).toEqual(unsure);
+  });
+
+  it('does not hide behind another citation that accounts for the note', async () => {
+    // [[Walk]] went to one of two sources of that title, [[Walk.md]] to the note itself.
+    const found = await answer(
+      [
+        ['Walk', 'sources/x'],
+        ['Walk.md', 'Walk'],
+      ],
+      { 'sources/x': 'Walk', 'sources/y': 'Walk' },
+      { Walk: ['sources/z'] },
+    );
+    expect(found).toEqual({
+      origins: { 'sources/x.md': 1, 'sources/z.md': 1 },
       gaps: ['ambiguous a.md'],
     });
+  });
+
+  it('is no more certain by the id of a line that both notes hold', async () => {
+    const id = lineIdOf('b');
+    const vault = naming([['Report', 'b', id]], { b: 'Report', c: 'Report' }, { b: ['sources/x'] });
+    expect(brief(await count(vault))).toEqual(unsure);
+  });
+
+  it('is not said to be unreadable when only looking it up failed', async () => {
+    const vault = naming([['Notice', 'sources/x']], { 'sources/x': 'Notice' });
+    const before = ({ tool, note }: { tool: string; note?: string | undefined }) => {
+      if (tool === 'read' && note === 'Notice') throw new ApiError(404, 'not_found', 'gone');
+    };
+    const found = await trace(citedClient(vault, { before }), vault, 'a.md');
+    expect(brief(found)).toEqual({ ...unsure, gaps: ['lookup a.md'] });
+  });
+
+  it('ends the trace when the server is lost, or the vault closed, as it is looked up', async () => {
+    const vault = naming(
+      [
+        ['sources/x', 'sources/x'],
+        ['b', 'b'],
+      ],
+      { 'sources/x': 'Notice' },
+      { b: ['sources/x'] },
+    );
+    // By now the source was read, so nothing but the lookup would notice.
+    lineOf(vault, 'b.md').line.sources = [{ target: 'Notice', resolved: true }];
+    const failing = (error: ApiError) => ({
+      before: ({ tool, note }: { tool: string; note?: string | undefined }) => {
+        if (tool !== 'session' && (tool === 'search' || note === 'Notice')) throw error;
+      },
+      vaults: [],
+    });
+    const lost = new ApiError(503, 'internal', 'busy');
+    await expect(trace(citedClient(vault, failing(lost)), vault, 'a.md')).rejects.toBe(lost);
+    const gone = new ApiError(404, 'not_found', 'gone');
+    await expect(trace(citedClient(vault, failing(gone)), vault, 'a.md')).rejects.toBeInstanceOf(
+      AccessEnded,
+    );
   });
 });
 
@@ -389,6 +480,15 @@ describe('the line the trace starts at', () => {
     const vault = citingVault({ a: ['sources/x'] });
     const { line, raw } = lineOf(vault, 'a.md');
     const shown = { ...line, loc: { ...line.loc, checksum: 'sha256:before' } };
+    const { signal } = new AbortController();
+    const found = await traceOrigins(citedClient(vault), shown, raw, signal);
+    expect(brief(found)).toEqual({ origins: { 'sources/x.md': 1 }, gaps: [] });
+  });
+
+  it('is read again when what it cites was not there yet as it was shown', async () => {
+    const vault = citingVault({ a: ['sources/x'] });
+    const { line, raw } = lineOf(vault, 'a.md');
+    const shown = { ...line, sources: [{ target: 'sources/x', resolved: false }] };
     const { signal } = new AbortController();
     const found = await traceOrigins(citedClient(vault), shown, raw, signal);
     expect(brief(found)).toEqual({ origins: { 'sources/x.md': 1 }, gaps: [] });
@@ -437,6 +537,20 @@ describe('the limits of one trace', () => {
       gaps: ['depth sources/x.md'],
     });
     expect(client.asked.some(({ note }) => note === 'sources/x.md')).toBe(false);
+  });
+
+  it('asks for nothing that is cited past the last step, not even what a name means', async () => {
+    const vault = citingVault(
+      Object.fromEntries(
+        Array.from({ length: 9 }, (_, i) => [`n${String(i)}`, [`n${String(i + 1)}`]]),
+      ),
+    );
+    lineOf(vault, 'n8.md').line.sources = [{ target: 'Far', resolved: true }];
+    const client = citedClient(vault);
+    const found = await trace(client, vault, 'n0.md');
+    expect(found.gaps.map((g) => g.reason)).toEqual(['depth']);
+    expect(client.asked.map(({ note }) => note)).not.toContain('Far');
+    expect(client.asked.map(({ note }) => note)).not.toContain('n9.md');
   });
 
   it(`makes at most ${String(MAX_CALLS)} requests, and counts what they found`, async () => {

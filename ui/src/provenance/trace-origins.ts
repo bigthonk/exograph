@@ -9,14 +9,14 @@
 
 import { ApiError, type ApiClient } from '../api/client';
 import type { CodeLoc, CommitLoc, Drift, Link, LinkEnd, NoteLoc, ObsLine } from '../api/generated';
-import { barePath, linkTarget, textParts } from './model';
+import { barePath, linkTarget, noteName, textParts } from './model';
 import { isSource, rawLine } from './note';
 
 /** The most steps a path follows from the line. */
 export const MAX_DEPTH = 8;
 /** The most places all paths of one trace visit, a place met twice counted twice. */
 export const MAX_VISITS = 128;
-/** The most `links` and `read` calls one trace makes, whatever it finds. */
+/** The most `links`, `read` and `search` calls one trace makes, whatever it finds. */
 export const MAX_CALLS = 64;
 /** The most pages of `links` read for one line, and the edges of each. */
 export const MAX_PAGES = 4;
@@ -30,6 +30,8 @@ export type GapReason =
   | 'unresolved'
   /** A cited name is that of several notes: the link leads to one of them. */
   | 'ambiguous'
+  /** Which note a cited name means could not be asked. */
+  | 'lookup'
   /** Cited code that is not available here. */
   | 'code'
   /** The line names more, or less, than its links lead to. */
@@ -73,6 +75,8 @@ interface LineNode {
   cites: Cite[];
   problems: GapReason[];
 }
+/** The note a cited name means, or why that is not certain. */
+type Named = { note: string } | { gap: 'ambiguous' | 'lookup' };
 type Node = LineNode | { kind: 'source' } | { kind: 'gap'; reason: GapReason };
 
 /** What a trace read: the line, and each cited place by `placeKey`. */
@@ -288,10 +292,10 @@ export function canTrace(line: ObsLine): boolean {
 
 /**
  * Follows what `line` cites, and what that cites, to its recorded origins, nearest first
- * and at most `MAX_CALLS` calls. Each line met is read and its links listed once, and
- * each source is read once, however many paths go through it. The line itself is not
- * read again: its id is the checksum of its text, so its citations are the ones shown,
- * even when its note has gained other lines since the page read it.
+ * and at most `MAX_CALLS` calls. The links of each line met are listed once and each
+ * source is read once, however many paths go through it. The line itself is the one
+ * shown even when its note has gained others since, as its id is the checksum of its
+ * text. It is read again only when its links say that its citations lead elsewhere now.
  *
  * A place that cannot be followed is a gap of the answer. It rejects when the server
  * could not be reached or asks to wait, when the line's own links cannot be read, on
@@ -311,7 +315,7 @@ export async function traceOrigins(
   const places = new Map<string, Node>();
   const lines = new Map<string, LineNode>();
   /** The note each cited name was read as, or why it means none for certain. */
-  const names = new Map<string, { note: string } | { gap: GapReason }>();
+  const names = new Map<string, Named>();
   /** The sources a name led to: they were read by it, so not again by path. */
   const confirmed = new Set<string>();
 
@@ -392,56 +396,144 @@ export async function traceOrigins(
     return [edges, 'pages'];
   }
 
-  async function expand(line: ObsLine, raw: string | undefined, first = false): Promise<LineNode> {
+  /** `depth` steps from the line the trace starts at, which is 0. */
+  async function expand(line: ObsLine, raw: string | undefined, depth: number): Promise<LineNode> {
     const known = lines.get(placeKey(line.loc));
     if (known) return known;
-    const [edges, problem] = await linksOf(line.loc, first);
-    const { cites, problems } = citations(line, raw, edges, problem);
-    const kept = cites.filter((cite) => !isNote(cite.to) || sameVersion(cite.to));
-    if (kept.length < cites.length) problems.add('changed');
-    if (wasCut(line)) problems.add('cut');
-    const linked = new Set(cites.flatMap((cite) => (isNote(cite.to) ? [cite.to.note] : [])));
-    // Links that are short leave the answer incomplete, whatever the names say.
-    for (const name of problem ? [] : namesToCheck(line, raw, linked)) {
-      const read = names.get(name) ?? (await checkName(line.loc.vault, name));
-      names.set(name, read);
-      if ('gap' in read) problems.add(read.gap);
-      // Read as one note and linked to another. A mismatch says as much already.
-      else if (!linked.has(read.note) && !problems.has('mismatch')) {
-        problems.add('ambiguous');
+    const [edges, problem] = await linksOf(line.loc, depth === 0);
+    let of = { line, raw };
+    let { cites, problems } = citations(line, raw, edges, problem);
+    const from = edges[0]?.from;
+    if (depth === 0 && from && (problems.has('unresolved') || problems.has('mismatch'))) {
+      // Its text is as shown, but what a citation leads to can have changed since then.
+      try {
+        of = await readLine(from as NoteLoc);
+        ({ cites, problems } = citations(of.line, of.raw, edges, problem));
+      } catch (error) {
+        problems.add(gapOf(error));
       }
     }
-    const node: LineNode = { kind: 'line', line, raw, cites: kept, problems: [...problems] };
+    const kept = cites.filter((cite) => !isNote(cite.to) || sameVersion(cite.to));
+    if (kept.length < cites.length) problems.add('changed');
+    if (wasCut(of.line)) problems.add('cut');
+    // Links that are short or do not add up leave the answer incomplete, whatever the
+    // names mean. Past the last step nothing is asked.
+    if (!problem && !problems.has('mismatch') && depth < MAX_DEPTH) {
+      for (const reason of await checkNames(of.line, cites)) problems.add(reason);
+    }
+    const node: LineNode = { kind: 'line', ...of, cites: kept, problems: [...problems] };
     lines.set(placeKey(line.loc), node);
     return node;
   }
 
   /**
-   * `links` follows a name that several notes have to one of them, without a word. `read`
-   * says so. A citation prefers a source, so one source among them is what it means.
+   * Each name a line cites leads to one note, and no link says which name it is of. So
+   * each name takes the note it means from those linked: by its path, else as looked up.
+   * One that finds none was linked to another note than the one it reads as.
+   */
+  async function checkNames(line: ObsLine, cites: readonly Cite[]): Promise<Set<GapReason>> {
+    const wrong = new Set<GapReason>();
+    const linked = new Set(
+      cites.flatMap((cite) => (cite.via === 'src' && isNote(cite.to) ? [cite.to.note] : [])),
+    );
+    const left = new Set(linked);
+    const cited = line.sources.filter((s) => s.resolved).map((s) => s.target);
+    for (const name of new Set(cited)) {
+      const byPath = [...left].find((note) => barePath(note) === barePath(name));
+      if (byPath !== undefined) {
+        left.delete(byPath);
+        continue;
+      }
+      const means = names.get(name) ?? (await checkName(line.loc.vault, name, linked));
+      names.set(name, means);
+      if ('gap' in means) wrong.add(means.gap);
+      else if (!left.delete(means.note)) wrong.add('ambiguous');
+    }
+    return wrong;
+  }
+
+  /**
+   * Which note a cited name means. `links` follows a name that several notes have to one
+   * of them, without a word, so it is looked up here as the server does it: by path or
+   * title, then without what follows a `#`, then by the file name of a note in `linked`.
    */
   async function checkName(
     vault: string,
     name: string,
-  ): Promise<{ note: string } | { gap: GapReason }> {
+    linked: ReadonlySet<string>,
+  ): Promise<Named> {
+    const whole = name.trim().replace(/^(?:\.\/)?\/?/, '');
+    const before = whole.split('#', 1)[0]?.trim() ?? '';
+    try {
+      for (const title of new Set([whole, before || whole])) {
+        const read = await readName(vault, title);
+        if (read) return read;
+        if ([...linked].some((note) => noteName({ note }) === title)) {
+          return await findFile(vault, title);
+        }
+      }
+      notFound.any = true;
+    } catch (error) {
+      // Thrown again when the whole trace has failed.
+      gapOf(error);
+    }
+    return { gap: 'lookup' };
+  }
+
+  /** A citation prefers a source, so one source among several notes is what it means. */
+  function meant(notes: string[]): Named {
+    const sources = notes.filter(isSource);
+    const [only, ...others] = sources.length > 0 ? sources : notes;
+    return only !== undefined && others.length === 0 ? { note: only } : { gap: 'ambiguous' };
+  }
+
+  /** By path or title; undefined when it is neither. */
+  async function readName(vault: string, title: string): Promise<Named | undefined> {
     try {
       const { loc } = await ask(() =>
-        api.call('read', { vault, note: name, max_lines: 1 }, { signal }),
+        api.call('read', { vault, note: title, max_lines: 1 }, { signal }),
       );
-      if (!isNote(loc) || loc.vault !== vault || !sameVersion(loc)) return { gap: 'changed' };
+      if (!isNote(loc) || loc.vault !== vault || !sameVersion(loc)) return { gap: 'lookup' };
       if (isSource(loc.note)) confirmed.add(noteKey(loc));
       return { note: loc.note };
     } catch (error) {
-      if (!(error instanceof ApiError) || error.code !== 'ambiguous') return { gap: gapOf(error) };
-      const sources = (error.body?.error.candidates ?? [])
-        .filter(isNote)
-        .filter((loc) => isSource(loc.note));
-      const [only] = sources;
-      return only && sources.length === 1 ? { note: only.note } : { gap: 'ambiguous' };
+      if (!(error instanceof ApiError)) throw error;
+      if (error.code === 'not_found') return undefined;
+      if (error.code !== 'ambiguous') throw error;
+      const notes = (error.body?.error.candidates ?? []).filter(isNote);
+      return meant(notes.map((loc) => loc.note));
     }
   }
 
-  async function follow(to: NoteLoc, via: Via): Promise<Node> {
+  /** `read` knows no file names. A search grouped by path lists the notes that have one. */
+  async function findFile(vault: string, name: string): Promise<Named> {
+    const found = await ask(() =>
+      api.call(
+        'search',
+        {
+          query: '^',
+          mode: 'regex',
+          scope: ['notes'],
+          vault: [vault],
+          // `*` for whatever a glob could read as its own; the names are compared below.
+          path: `**/${name.replace(/[^\p{L}\p{N} _-]+/gu, '*')}.md`,
+          group_by: 'path',
+          limit: PAGE_LIMIT,
+        },
+        { signal },
+      ),
+    );
+    if (found.more || found.partial || found.unindexed || wasCut(found)) {
+      return { gap: 'ambiguous' };
+    }
+    const notes = (found.groups ?? [])
+      .filter(({ key }) => key.startsWith(`${vault}:`))
+      .map(({ key }) => key.slice(vault.length + 1))
+      .filter((note) => noteName({ note }) === name);
+    return notes.length === 0 ? { gap: 'lookup' } : meant(notes);
+  }
+
+  async function follow(to: NoteLoc, via: Via, depth: number): Promise<Node> {
     if (isSource(to.note)) {
       if (via !== 'src') throw new Stop('empty');
       if (confirmed.has(noteKey(to))) return { kind: 'source' };
@@ -454,6 +546,12 @@ export async function traceOrigins(
       }
       return { kind: 'source' };
     }
+    const { line, raw } = await readLine(to);
+    return expand(line, raw, depth);
+  }
+
+  /** The line cited, or the only line of a note cited whole. */
+  async function readLine(to: NoteLoc): Promise<{ line: ObsLine; raw: string | undefined }> {
     const read = await ask(() =>
       api.call(
         'read',
@@ -479,7 +577,7 @@ export async function traceOrigins(
     if (to.line_id === undefined && read.truncated) throw new Stop('long');
     if (!line) throw new Stop(to.line_id === undefined ? 'empty' : 'changed');
     if (line.loc.line_id === undefined || !sameVersion(line.loc)) throw new Stop('changed');
-    return expand(line, rawLine(read, line));
+    return { line, raw: rawLine(read, line) };
   }
 
   /**
@@ -494,7 +592,7 @@ export async function traceOrigins(
 
   let root: LineNode;
   try {
-    root = await expand(line, raw, true);
+    root = await expand(line, raw, 0);
   } catch (error) {
     if (error instanceof ApiError && error.code === 'not_found') await checkAccess();
     throw error;
@@ -506,7 +604,7 @@ export async function traceOrigins(
     if (places.has(key)) continue;
     let node: Node;
     try {
-      node = await follow(cite.to, cite.via);
+      node = await follow(cite.to, cite.via, depth);
     } catch (error) {
       node = { kind: 'gap', reason: gapOf(error) };
     }
@@ -618,23 +716,6 @@ function citations(
     cites: [...cites.values()].sort((a, b) => (order(a) < order(b) ? -1 : 1)),
     problems,
   };
-}
-
-/** The names a line cites whole notes by, other than the path of one of the notes `linked`. */
-function namesToCheck(
-  line: ObsLine,
-  raw: string | undefined,
-  linked: ReadonlySet<string>,
-): string[] {
-  const paths = new Set([...linked].map(barePath));
-  const written = raw === undefined ? [] : citedNames(raw);
-  const names = line.sources.filter((s) => s.resolved).map((s) => s.target);
-  return [...new Set(names)].filter((name) => {
-    // Cited with the id of a line, a name leads to that very line, or has no link.
-    const cited = written.filter((s) => s.title === name);
-    const byLine = cited.length > 0 && cited.every((s) => s.lineId);
-    return !byLine && !paths.has(barePath(name));
-  });
 }
 
 /** The `src:` citations as written, with the line one names: `src:[[Title#^id]]`. */

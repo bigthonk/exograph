@@ -59,6 +59,7 @@ const STOPPED: Record<GapReason, string> = {
   unresolved: 'names a source or line that leads to nothing here.',
   ambiguous:
     'cites by a name that several notes have. One of them was followed, and it may not be the one meant.',
+  lookup: 'cites by a name that could not be looked up, so another note may be the one meant.',
   code: 'cites code that is not available here.',
   mismatch:
     'names more, or other, sources than its links lead to. Two names may mean one note, or a citation is missing.',
@@ -74,7 +75,7 @@ const STOPPED: Record<GapReason, string> = {
   own: 'cites nothing: it is marked as the owner’s own call.',
   cycle: 'was already on the path: the citations go round in a circle.',
   depth: `is more than ${String(MAX_DEPTH)} steps away, which is as far as a trace goes.`,
-  calls: `was not followed: one trace asks for at most ${String(MAX_CALLS)} notes and lists of links.`,
+  calls: `was not followed: one trace makes at most ${String(MAX_CALLS)} requests for notes and links.`,
   visits: `has paths that were not followed: one trace stops after ${String(MAX_VISITS)} steps in all.`,
 };
 

@@ -19,7 +19,6 @@ import type {
 } from '../api/generated';
 import { SessionContext } from '../app/session-context';
 import { SESSION } from '../test/fixtures';
-import { noteName } from './model';
 import { rawLine } from './note';
 
 export const VAULT = 'team/platform';
@@ -181,8 +180,8 @@ export interface CitedCall {
 }
 
 /**
- * A client over `vault`, answering as the server does: `read` by path, whole or by lines,
- * and `links` by line, in pages. `before` runs first at each call and may throw.
+ * A client over `vault`, answering as the server does: `read` by path or title, whole or
+ * by lines, and `links` by line, in pages. `before` runs first at each call and may throw.
  */
 export function citedClient(
   vault: CitedVault,
@@ -209,10 +208,24 @@ export function citedClient(
         `no note ${args.note ?? ''} in ${args.vault ?? ''}`,
       );
       if (tool === 'read') {
-        const read = vault.reads.get(args.note ?? '') ?? named(vault, args.note ?? '');
+        const name = args.note ?? '';
+        const read = vault.reads.get(name) ?? vault.reads.get(`${name}.md`) ?? named(vault, name);
         if (!read) throw gone;
         const lines = read.lines?.filter((l) => !args.lines || l.loc.lines?.[0] === args.lines[0]);
         return { ...read, ...(lines ? { lines } : {}) };
+      }
+      if (tool === 'search') {
+        // Only what `traceOrigins` asks: the notes of a file name, grouped by path.
+        const glob = (args.path ?? '').replace(/^\*\*\//, '');
+        const wanted = new RegExp(
+          `(?:^|/)${glob.replace('.', '\\.').replace(/\*/g, '[^/]*')}$`,
+          'u',
+        );
+        const groups = [...vault.reads.keys()]
+          .filter((note) => wanted.test(note))
+          .map((note) => ({ key: `org:${note}`, count: 1 }));
+        const limit = args.limit ?? 20;
+        return { more: groups.length > limit, groups: groups.slice(0, limit) };
       }
       if (tool !== 'links') throw new Error(`the trace calls no ${tool}`);
       if (args.kind?.includes('evidence') || args.direction !== 'out')
@@ -230,12 +243,13 @@ export function citedClient(
   };
 }
 
-/** The note a title or file name means, else `ambiguous`, as the server says it. */
+/** The note a title means, else `ambiguous`, as `read` says it: it knows no file names. */
 function named(vault: CitedVault, name: string): ReadResult | undefined {
   const all = [...vault.reads.values()];
-  const byTitle = all.filter((r) => r.text.startsWith(`# ${name}\n`));
+  const titled = (r: ReadResult) => /^# (.*)\n/.exec(r.text)?.[1] ?? '';
+  const exact = all.filter((r) => titled(r) === name);
   const found =
-    byTitle.length > 0 ? byTitle : all.filter((r) => 'note' in r.loc && noteName(r.loc) === name);
+    exact.length > 0 ? exact : all.filter((r) => titled(r).toLowerCase() === name.toLowerCase());
   if (found.length < 2) return found[0];
   const message = `${String(found.length)} notes have the title "${name}"`;
   throw new ApiError(409, 'ambiguous', message, {

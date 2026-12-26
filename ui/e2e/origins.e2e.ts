@@ -24,6 +24,8 @@ const REPEATED = 'The lift is closed, by three reports';
 const FIVE = 'The lift is closed, by five reports';
 const PARTIAL = 'The lift is closed, by what was heard';
 const NAMESAKE = 'The desk opens at nine';
+const HIDDEN = 'The desk closes at noon';
+const BY_NAME = 'The desk moved upstairs';
 const PINNED = 'Ten items earn the bulk price';
 
 const NOTES: Record<string, [title: string, text: string]> = {
@@ -37,7 +39,18 @@ const NOTES: Record<string, [title: string, text: string]> = {
   // Two sources of one title.
   'sources/walk-east': ['Walk', 'The desk was open at nine.'],
   'sources/walk-west': ['Walk', 'The desk was shut.'],
-  desk: ['Desk', says(NAMESAKE, 'alice', 'Walk')],
+  // Two more, beside a note of that name, which `Round.md` and not `Round` means.
+  'sources/round-one': ['Round', 'The desk was shut at noon.'],
+  'sources/round-two': ['Round', 'The desk was open at noon.'],
+  Round: ['Round', says('Doors seen.', 'scout', 'Visit')],
+  desk: [
+    'Desk',
+    [
+      says(NAMESAKE, 'alice', 'Walk'),
+      says(HIDDEN, 'alice', 'Round', 'Round.md'),
+      says(BY_NAME, 'alice', 'walk-east', 'Notice#Closure'),
+    ].join('\n'),
+  ],
   claims: [
     'Claims',
     [
@@ -181,6 +194,19 @@ test.describe('the origins behind a line', () => {
     await group.getByRole('button', { name: TRACE }).click();
     await expect(group.getByRole('status')).toContainText('Incomplete: 1 citation path leads');
     await expect(group).toContainText('This line cites by a name that several notes have.');
+
+    // Nor when the note beside the two sources is cited as well.
+    await select(page, server(), HIDDEN, 'desk.md');
+    await group.getByRole('button', { name: TRACE }).click();
+    await expect(group.getByRole('status')).toContainText('Incomplete: 2 citation paths lead');
+    await expect(group).toContainText('This line cites by a name that several notes have.');
+
+    // A file name that one source has, and a title with a heading, are certain.
+    await select(page, server(), BY_NAME, 'desk.md');
+    await group.getByRole('button', { name: TRACE }).click();
+    await expect(group.getByRole('status')).toHaveText(
+      '2 citation paths lead to 2 recorded origins.',
+    );
   });
 
   test('two pins of one file are one origin, which opens at the pinned revision', async ({
