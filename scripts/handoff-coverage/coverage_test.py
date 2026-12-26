@@ -17,11 +17,15 @@ LINE = "[decision] Use the blue queue"
 ITEM = ("team/platform", "decision.md", hashlib.sha256(LINE.encode()).hexdigest()[:12])
 SUM = "sha256:" + "0" * 64
 BY = {"actor": "person:alice", "kind": "human"}
+AUTHOR = dict(BY, id="0" * 8, chain=["person:alice"], owners={}, identity_trust="local", origin="record")
+BOTH = ["org", "team/platform"]
 
 
 def observation(sources=(), anchors=(), **more):
     loc = dict(vault=ITEM[0], note=ITEM[1], checksum=SUM, lines=[1, 1], line_id=ITEM[2])
-    return dict(loc=loc, author=BY, category="decision", sources=list(sources), anchors=list(anchors), **more)
+    anchors = [dict(anchor, line=1, basis="blob") for anchor in anchors]
+    return dict(dict(loc=loc, author=AUTHOR, category="decision", provenance="stated", pointers=[],
+                     sources=list(sources), anchors=anchors), **more)
 
 
 def cite(target, resolved=True):
@@ -29,12 +33,13 @@ def cite(target, resolved=True):
 
 
 class Fake:
-    """`notes` maps (vault or None, name) to a location, or to an error code."""
+    """`notes` maps (vault or None, name) to a location, or to an error code. For "ambiguous",
+    `twins` holds the notes. Every answer has the contract's shape unless a test breaks it."""
 
-    def __init__(self, obs, notes=(), served=(), code=()):
+    def __init__(self, obs, notes=(), served=(), code=(), twins=()):
         self.obs = [obs] if obs else []
-        self.notes, self.served, self.code = dict(notes), list(served), dict(code)
-        self.calls, self.dies_after = 0, None
+        self.notes, self.served, self.code, self.twins = dict(notes), list(served), dict(code), list(twins)
+        self.calls, self.dies_after, self.reader, self.vaults = 0, None, None, BOTH
 
     def call(self, tool, args):
         self.calls += 1
@@ -42,23 +47,49 @@ class Fake:
             raise RuntimeError("the server closed its output")
         found = self.answer(tool, args)
         if isinstance(found, str):
-            return False, {"error": {"code": found, "message": "PRIVATE"}}, 0
+            error = {"code": found, "message": "PRIVATE"}
+            return False, {"error": dict(error, candidates=self.twins) if found == "ambiguous" else error}, 0
         return True, found, 0
 
+    def reads(self):
+        return sorted([*self.vaults, self.reader.replace(":", "/")])
+
     def answer(self, tool, args):
+        if tool == "status":
+            return {"server": dict(version="0", schema=1, role="reader", principal="example", agent=self.reader.partition(":")[2],
+                                   chain=[self.reader], identity_trust="local", vaults=self.reads(),
+                                   write_vaults=self.reads()),
+                    "totals": dict(repos=0, behind=0, max_lag_seconds=0), "repos": [],
+                    "vault": dict(notes=1, lines=1, defects=0, drifted=0, rejected_authors=0,
+                                  skipped=dict(oversize=0, unreadable=0))}
         if tool == "links":
             line = {"from": self.obs[0]["loc"], "depth": 1, "by": BY}
             cited = [self.notes.get((ITEM[0], source["target"])) for source in self.obs[0]["sources"]]
             edges = [dict(line, kind="relation", name="src", to=to) for to in cited if isinstance(to, dict)]
-            return {"edges": edges + [dict(line, kind="evidence", to=to) for to in self.served], "more": False}
+            return {"edges": edges + [dict(line, kind="evidence", to=to) for to in self.served],
+                    "more": False, "vaults": self.reads()}
         if "anchor" in args:
             found = self.code.get(args["anchor"], "not_found")
-        elif args.get("note") == ITEM[1]:
+            return found if isinstance(found, str) else {"loc": found, "text": "PRIVATE", "truncated": False}
+        if args["note"] == ITEM[1]:
             checksum = self.obs[0]["loc"]["checksum"] if self.obs else SUM
-            return {"loc": at(*ITEM[:2], checksum), "text": "- " + LINE, "lines": self.obs, "truncated": False}
+            body = {"loc": at(*ITEM[:2], checksum), "text": "- " + LINE}
+            if args.get("verbosity") == "detailed":
+                body["lines"] = self.obs
         else:
             found = self.notes.get((args.get("vault"), args["note"]), "not_found")
-        return found if isinstance(found, str) else {"loc": found, "text": "PRIVATE", "truncated": False}
+            if isinstance(found, str):
+                return found
+            body = {"loc": found, "text": "PRIVATE"}
+        return dict(body, truncated=False, drift=[], vaults=[body["loc"]["vault"]] if "vault" in args else self.reads())
+
+
+def shut():
+    """A reader for whom the note does not open, in a vault they don't have."""
+    fake = Fake(None)
+    fake.answer, plain = lambda tool, args: plain(tool, args) if tool == "status" else "not_found", fake.answer
+    fake.vaults = ["org"]
+    return fake
 
 
 def at(vault, note, checksum=SUM):
@@ -74,6 +105,7 @@ def readings(successor, departing, selection=(ITEM,)):
         server = {BOB: successor, ALICE: departing}[reader]
         if server is None:
             raise RuntimeError("the server closed its output")
+        server.reader = reader
         yield server
 
     with patch.object(coverage, "session", session):
@@ -93,31 +125,38 @@ class References(unittest.TestCase):
 
     def test_every_state(self):
         obs = observation([cite("Review")])
+        twins = [at("team/platform", "sources/1.md"), at("team/platform", "sources/2.md")]
         for found, want in [(at("team/platform", "sources/review.md"), "opens"),
                             (at("team/platform", "other.md"), "derived"),
                             ("ambiguous", "several"), ("internal", "unknown"),
                             (at("person/bob", "sources/review.md"), "unknown"),
                             (at("team/platform", "sources/review.md", "PRIVATE"), "unknown"),
                             ("not_found", "unknown")]:  # `resolved` says otherwise
-            decision = self.state(obs, {(ITEM[0], "Review"): found})
+            decision = self.state(obs, {(ITEM[0], "Review"): found}, twins=twins)
             self.assertEqual(decision.references[0].state, want)
         obs = observation([cite("Review", False)])
         self.assertEqual(self.state(obs).references[0].state, "missing")
         self.assertEqual(self.state(obs, REVIEW).references[0].state, "unknown")
-        for found, want in [(at("person/bob", "sources/x.md"), "elsewhere"), ("ambiguous", "several"),
-                            ("internal", "unknown")]:
-            self.assertEqual(self.state(obs, {(None, "Review"): found}).references[0].state, want)
+        for found, twins, want in [
+                (at("person/bob", "sources/x.md"), [], "elsewhere"), ("internal", [], "unknown"),
+                (at("team/platform", "sources/x.md"), [], "unknown"),  # its own vault has just said no
+                ("ambiguous", [at("org", "a.md"), at("person/bob", "b.md")], "scattered"),
+                ("ambiguous", [at("org", "a.md"), at("team/platform", "b.md")], "unknown")]:
+            got = self.state(obs, {(None, "Review"): found}, twins=twins)
+            self.assertEqual(got.references[0].state, want)
 
     def test_links_and_read_must_lead_to_the_same_source(self):
         fake = Fake(observation([cite("Review")]), REVIEW)
         plain = fake.answer
         line = {"from": fake.obs[0]["loc"], "depth": 1, "by": BY, "kind": "relation", "name": "src"}
         extra = [dict(line, to=REVIEW[ITEM[0], "Review"]), dict(line, to=at(ITEM[0], "sources/other.md"))]
-        for resolved in (True, False):
-            fake.obs = [observation([cite("Review", resolved)])]
-            fake.notes = REVIEW if resolved else {}
-            for links in ({"edges": extra, "more": False}, {"edges": extra[1:], "more": False},
-                          {"edges": [], "more": False, "cut": True}, "internal"):
+        scattered = {(None, "Review"): "ambiguous"}
+        for resolved, notes in ((True, REVIEW), (False, {}), (False, scattered)):
+            fake.obs, fake.notes = [observation([cite("Review", resolved)])], notes
+            fake.twins = [at("org", "a.md"), at("org", "b.md")]
+            good = {"more": False, "vaults": BOTH}
+            for links in (dict(good, edges=extra), dict(good, edges=extra[1:]),
+                          dict(good, edges=[], cut=True), "internal"):
                 fake.answer = lambda tool, args: links if tool == "links" else plain(tool, args)
                 given, kept, status = reports(fake, fake)
                 self.assertIn("Not established", given)
@@ -125,13 +164,18 @@ class References(unittest.TestCase):
                 self.assertEqual(status, coverage.INCOMPLETE)
 
     def test_a_title_that_two_sources_share(self):
-        fake = Fake(observation([cite("Twin")]), {(ITEM[0], "Twin"): "ambiguous"})
-        plain, one = fake.answer, at(ITEM[0], "sources/t1.md")
-        line = {"from": fake.obs[0]["loc"], "depth": 1, "by": BY, "kind": "relation", "name": "src", "to": one}
-        fake.answer = lambda tool, args: {"edges": [line], "more": False} if tool == "links" else plain(tool, args)
-        given, _, status = reports(fake, fake)
-        self.assertIn("matches more than one note", given)
-        self.assertEqual(status, coverage.REVIEW)
+        """The server says `resolved`, links gives one of them, and read gives neither."""
+        fake = Fake(observation([cite("Twin")]), {(ITEM[0], "Twin"): "ambiguous"},
+                    twins=[at(ITEM[0], "sources/1.md"), at(ITEM[0], "sources/2.md")])
+        plain = fake.answer
+        for name, want in (("sources/1.md", coverage.REVIEW), ("sources/3.md", coverage.INCOMPLETE)):
+            edge = {"from": fake.obs[0]["loc"], "depth": 1, "by": BY, "kind": "relation", "name": "src",
+                    "to": at(ITEM[0], name)}
+            fake.answer = lambda tool, args: {"edges": [edge], "more": False, "vaults": BOTH} \
+                if tool == "links" else plain(tool, args)
+            given, _, status = reports(fake, fake)
+            self.assertEqual("matches more than one note" in given, want == coverage.REVIEW)
+            self.assertEqual(status, want)
 
     def test_only_decisions(self):
         fake = Fake(dict(observation([cite("Review")]), category="endorsed"), REVIEW)
@@ -145,12 +189,11 @@ class References(unittest.TestCase):
         class Without(Fake):  # the note opens, and does not hold the line
             def answer(self, tool, args):
                 body = super().answer(tool, args)
-                return dict(body, lines=[]) if args.get("note") == ITEM[1] else body
+                return dict(body, lines=[]) if "verbosity" in args else body
         moved = observation()
         moved["loc"]["checksum"] = "sha256:" + "1" * 64
-        made = {"read": Fake(observation([cite("Review")]), REVIEW), "closed": Fake(None), "gone": Without(observation()),
+        made = {"read": Fake(observation([cite("Review")]), REVIEW), "closed": shut(), "gone": Without(observation()),
                 "gone later": Without(moved), "other": Fake(dict(observation(), category="fact")), "unknown": None}
-        made["closed"].answer = lambda tool, args: "not_found"
         settled = {("read", "read"): coverage.OK}
         for pair in (("closed", "closed"), ("closed", "read"), ("closed", "gone"), ("closed", "gone later"),
                      ("closed", "other"), ("gone", "gone"), ("gone", "closed"), ("gone later", "gone later"),
@@ -163,10 +206,42 @@ class References(unittest.TestCase):
                     self.assertEqual(status, settled.get((ours, theirs), coverage.INCOMPLETE), kept)
                     self.assertEqual("It opens for the departing member" in kept, (ours, theirs) == ("closed", "read"))
 
+    def test_a_note_shut_in_a_vault_the_person_reads_is_no_finding_about_access(self):
+        full, missing = Fake(observation([cite("Review")]), REVIEW), shut()
+        missing.vaults = BOTH
+        for pair in ((full, missing), (missing, full)):
+            _, kept, status = reports(*pair)
+            self.assertIn("though both people can read this vault", kept)
+            self.assertEqual(status, coverage.INCOMPLETE)
+
+    def test_the_departing_reading_of_a_shut_decision_can_fail_too(self):
+        full = Fake(observation([cite("Review")]), REVIEW)
+        plain = full.answer
+        full.answer = lambda tool, args: "internal" if tool == "links" else plain(tool, args)
+        _, kept, status = reports(shut(), full)
+        self.assertIn("It opens for the departing member", kept)
+        self.assertIn("reading of its evidence failed", kept)
+        self.assertEqual(status, coverage.INCOMPLETE)
+
+    def test_a_server_that_answers_for_somebody_else(self):
+        fake = Fake(observation([cite("Review")]), REVIEW)
+        plain = fake.answer
+        def answer(tool, args):
+            body = plain(tool, args)
+            return dict(body, server=dict(body["server"], chain=["person:carl"], agent="carl")) if tool == "status" else body
+        fake.answer = answer
+        self.assertEqual(reports(fake, fake)[2], coverage.INCOMPLETE)
+
+    def test_records_of_a_vault_both_people_read_must_agree(self):
+        obs = observation([cite("Review")])
+        _, kept, status = reports(Fake(obs, REVIEW), Fake(obs, REVIEW, [at("org", "sources/x.md")]))
+        self.assertIn("differ, though both people can read them", kept)
+        self.assertEqual(status, coverage.INCOMPLETE)
+
     def test_shortened_text_still_opens(self):
         fake = Fake(observation([cite("Review")]), REVIEW)
         plain = fake.answer
-        fake.answer = lambda tool, args: dict(plain(tool, args), cut=True) if args["note"] == "Review" \
+        fake.answer = lambda tool, args: dict(plain(tool, args), cut=True) if args.get("note") == "Review" \
             else plain(tool, args)
         self.assertEqual(reports(fake, fake)[2], coverage.OK)
 
@@ -192,7 +267,9 @@ class References(unittest.TestCase):
         loc = {"repo": "h/o/r", "commit": "0" * 40}
         span = dict(loc, path="p", lines=[4, 4])
         for anchor, found, want in [("#L4-L9", span, "opens"), ("#L4", span, "opens"), ("#L5", span, "unknown"),
-                                    ("#%4C4", dict(span, symbol="L4"), "opens"), ("", span, "opens")]:
+                                    ("#%4C4", dict(span, symbol="L4"), "opens"), ("", span, "opens"),
+                                    ("#L4-L9", dict(span, lines=[4]), "unknown"),
+                                    ("#L4-L9", dict(span, lines=[4, 2]), "unknown")]:
             anchor = f"code://h/o/r/p{anchor}@0000000"
             fake = Fake(observation(anchors=[{"anchor": anchor, "drift": "none"}]), code={anchor: found})
             self.assertEqual(reports(fake, fake)[2], coverage.OK if want == "opens" else coverage.INCOMPLETE)
@@ -200,13 +277,24 @@ class References(unittest.TestCase):
                     code={"code://h/o/r@0000000": loc})
         self.assertEqual(reports(fake, fake)[2], coverage.OK)
 
-    def test_an_answer_without_text_is_no_answer(self):
+    def test_an_answer_without_the_contract_shape_is_no_answer(self):
         fake = Fake(observation([cite("Review")]), REVIEW)
         plain = fake.answer
-        for part in ({}, {"text": "x"}, {"truncated": False}):
-            fake.answer = lambda tool, args: dict(part, loc=REVIEW[ITEM[0], "Review"]) \
-                if args["note"] == "Review" else plain(tool, args)
+        whole = plain("read", {"vault": ITEM[0], "note": "Review"})
+        for change in ("text", "truncated", "loc"):
+            broken = {key: value for key, value in whole.items() if key != change}
+            fake.answer = lambda tool, args: broken if args.get("note") == "Review" else plain(tool, args)
             self.assertEqual(reports(fake, fake)[2], coverage.INCOMPLETE)
+        fake.answer = plain
+        fake.served = [{"vault": "person/alice", "checksum": SUM}]  # no note
+        self.assertEqual(reports(Fake(observation([cite("Review")]), REVIEW), fake)[2], coverage.INCOMPLETE)
+
+    def test_a_refusal_without_a_message_is_no_refusal(self):
+        fake = shut()
+        call = fake.call
+        fake.call = lambda tool, args: call(tool, args) if tool == "status" else \
+            (False, {"error": {"code": "not_found"}}, 0)
+        self.assertEqual(reports(fake, Fake(observation([cite("Review")]), REVIEW))[2], coverage.INCOMPLETE)
 
     def test_verdicts(self):
         verdicts = [([cite("Review")], {}, "all"), ([cite("Review"), cite("X", False)], {}, "some"),
@@ -222,7 +310,7 @@ class Finding(unittest.TestCase):
     def state(self, answer):
         fake = Fake(observation())
         plain = fake.answer
-        fake.answer = lambda tool, args: answer(plain(tool, args), args)
+        fake.answer = lambda tool, args: answer(plain(tool, args), args) if tool == "read" else plain(tool, args)
         ours, _ = readings(fake, None)
         self.assertTrue(ours.started)
         return ours.decisions[ITEM].state
@@ -230,22 +318,29 @@ class Finding(unittest.TestCase):
     def test_only_a_whole_scan_can_find_nothing(self):
         def pages(second):
             def answer(body, args):
+                if "verbosity" not in args:
+                    return body
                 first = args.get("lines", [1])[0]
                 return dict(body, loc=dict(body["loc"], lines=[first, first]), text="filler", lines=[],
                             truncated=first == 1, **({"next": [second, 3]} if first == 1 else {}))
             return answer
         self.assertEqual(self.state(pages(2)), "unknown")  # says it ends at 3, and stops at 2
         self.assertEqual(self.state(pages(3)), "unknown")  # skips line 2
-        self.assertEqual(self.state(lambda body, args: dict(body, lines=[])), "gone")
+        def gone(checksum):
+            return lambda body, args: dict(body, lines=[], loc=at(*ITEM[:2], checksum)) if "verbosity" in args else body
+        self.assertEqual(self.state(gone(SUM)), "gone")
+        self.assertEqual(self.state(gone("sha256:" + "1" * 64)), "unknown")  # changed before the scan
         self.assertEqual(self.state(lambda body, args: "not_found"), "closed")
         self.assertEqual(self.state(lambda body, args: body), "read")
 
     def test_what_was_not_read_whole_is_unknown(self):
+        def broken(change):
+            return lambda body, args: dict(body, **change) if "verbosity" in args else body
         for change in (dict(cut=True), dict(loc=at(ITEM[0], "other.md")), dict(loc=at("org", ITEM[1])),
                        dict(lines=[observation()] * 2), dict(lines=None),
                        dict(loc=at(*ITEM[:2], "x"), lines=[]), dict(text="- Another line"),
                        dict(loc=at(*ITEM[:2], None)), dict(loc=at(*ITEM[:2], SUM + "\nPRIVATE"))):
-            self.assertEqual(self.state(lambda body, args: dict(body, **change)), "unknown", change)
+            self.assertEqual(self.state(broken(change)), "unknown", change)
         for answer in (None, [], "internal", "refused"):
             self.assertEqual(self.state(lambda body, args: answer), "unknown", answer)
 
@@ -255,11 +350,11 @@ class Reports(unittest.TestCase):
         obs = observation([cite("PRIVATE diary", False)])
         ours = Fake(obs)
         private = {(None, "PRIVATE diary"): at("person/alice", "PRIVATE.md")}
-        departing = [None, Fake(None), Fake(obs), Fake(obs, private, [at("person/alice", "PRIVATE.md")])]
+        departing = [None, shut(), Fake(None), Fake(obs), Fake(obs, private, [at("person/alice", "PRIVATE.md")])]
         given = {reports(ours, other)[0] for other in departing}
         self.assertEqual(len(given), 1)
         self.assertNotIn("PRIVATE", given.pop())
-        _, kept, status = reports(ours, departing[3])
+        _, kept, status = reports(ours, departing[4])
         self.assertIn("opens for the departing member only", kept)
         self.assertIn("only the departing member can see on record", kept)
         self.assertNotIn("PRIVATE", kept)
@@ -270,15 +365,21 @@ class Reports(unittest.TestCase):
         mine, hers = at("person/bob", "sources/d.md"), at("person/alice", "sources/d.md")
         both = at("org", "sources/d.md")
         name = (None, "Diary")
-        for ours, theirs, want in [({name: mine}, {name: hers}, "Each reader can open a different note"),
-                                   ({name: both}, {name: both}, "both readers can open the same note"),
-                                   ({name: mine}, {}, "opens for the successor only"),
-                                   ({}, {name: "ambiguous"}, "several notes of that name"),
-                                   ({}, {}, "opens for neither reader")]:
-            given, kept, status = reports(Fake(obs, ours), Fake(obs, theirs))
-            self.assertIn(want, kept)
+        for ours, theirs, want in [
+                ([mine], [hers], "opens for the departing member that the successor can't open"),
+                ([], [hers], "opens for the departing member only"),
+                ([both], [both], "both readers can open a note of that name"),
+                ([both], [both, hers], "opens for the departing member that the successor can't open"),
+                ([both, mine], [both], "opens for the successor only"), ([mine], [], "opens for the successor only"),
+                ([], [hers, dict(hers, note="b.md")], "opens for the departing member only"),
+                ([], [], "opens for neither reader"),
+                ([], [both], None), ([both], [], None), ([both], [hers], None)]:  # both people read org
+            made = [Fake(obs, {name: found[0] if len(found) == 1 else "ambiguous"} if found else {}, twins=found)
+                    for found in (ours, theirs)]
+            given, kept, status = reports(*made)
             self.assertNotIn("Can be checked", given)
-            self.assertEqual(status, coverage.REVIEW)
+            self.assertIn(want or "got another answer", kept)
+            self.assertEqual(status, coverage.REVIEW if want else coverage.INCOMPLETE)
 
     def test_missing_data_is_no_finding(self):
         obs = observation([cite("Review")])
@@ -292,20 +393,19 @@ class Reports(unittest.TestCase):
         _, kept, status = reports(full, None)
         self.assertEqual(status, coverage.INCOMPLETE)
         self.assertIn("session did not start", kept)
-        shut = Fake(None)
-        shut.answer = lambda tool, args: "not_found"
-        _, kept, status = reports(full, shut)
+        _, kept, status = reports(full, shut())
         self.assertEqual(status, coverage.INCOMPLETE)
         self.assertIn("The departing member can't open this decision", kept)
 
     def test_a_session_that_ends_early(self):
         obs = observation([cite("Review")])
-        for calls in range(4):
+        for calls in range(5):
             dying = Fake(obs, REVIEW)
             dying.dies_after = calls
             given, kept, status = reports(dying, Fake(obs, REVIEW))
             self.assertEqual(status, coverage.INCOMPLETE)
-            self.assertNotIn("Can", given.replace("can", ""))
+            self.assertNotIn("an be checked", given)
+            self.assertNotIn("an't be checked", given)
             self.assertIn("A reading failed", given)
             self.assertIn("Not established for the successor", kept)
 
@@ -317,7 +417,7 @@ class Reports(unittest.TestCase):
         moved = dict(code, commit="0" * 39 + "1")
         cases = [([cite("X")], {review: source}, {review: "internal"}),
                  ([cite("X")], {review: source}, {review: dict(source, checksum=other)}),
-                 ([cite("X")], {review: "ambiguous"}, {review: "internal"}),
+                 ([cite("X")], {review: source}, {review: "ambiguous"}),
                  ([cite("X", False)], {}, {diary: "internal"}),
                  ([cite("X", False)], {diary: at("org", "x.md")}, {diary: at("org", "x.md", other)})]
         pairs = [(Fake(observation(c), a), Fake(observation(c), b)) for c, a, b in cases]
@@ -325,13 +425,13 @@ class Reports(unittest.TestCase):
             pairs.append([Fake(observation(anchors=anchor), code={anchor[0]["anchor"]: x}) for x in (a, b)])
         pairs += [(Fake(observation([cite("X")]), {review: source}), Fake(observation())),
                   (Fake(observation([cite("X")]), {review: source}),
-                   Fake(observation([cite("X")], superseded_by=[at("org", "n.md")]), {review: source})),
+                   Fake(observation([cite("X")], superseded_by=[at(*ITEM[:2])]), {review: source})),
                   (Fake(observation([cite("X", False)])), Fake(observation([cite("Y", False)])))]
         for number, (ours, theirs) in enumerate(pairs):
             with self.subTest(number):
                 _, kept, status = reports(ours, theirs)
                 self.assertEqual(status, coverage.INCOMPLETE, kept)
-                self.assertNotIn("different note", kept)
+                self.assertNotIn("opens for the departing member only", kept)
                 self.assertNotIn("does not hold", kept)
 
     def test_a_note_that_changed_between_the_readings(self):

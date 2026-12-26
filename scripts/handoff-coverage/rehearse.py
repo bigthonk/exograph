@@ -101,7 +101,7 @@ def check(binary, root, items, out, departing=ALICE, successor=BOB):
     with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
         status = coverage.main(argv)
     run.check("notes and config", truth(root) == before, True)
-    given, kept = ((out / name).read_text() for name in ("successor.txt", "operator.txt"))
+    given, kept = ((out / name).read_bytes().decode() for name in ("successor.txt", "operator.txt"))
     for canary in CANARIES:
         for label, text in (("successor.txt", given), ("operator.txt", kept), ("output", printed.getvalue())):
             run.check(f"{canary} in {label}", canary in text.casefold(), False)

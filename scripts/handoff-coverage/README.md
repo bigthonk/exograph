@@ -5,8 +5,8 @@ it can sit in a vault that only the departing member reads. `coverage.py` reads 
 you choose as both people, while both still have access, and says which ones the successor
 can check for themselves.
 
-It needs Python 3.9 or later and an Exograph binary. It calls only the `read` and `links`
-tools. It uses no model, and it changes no note, membership or permission.
+It needs Python 3.9 or later and an Exograph binary. It calls only the `status`,
+`read` and `links` tools. It uses no model, and it changes no note, membership or permission.
 
 ## Run it before you remove anyone
 
@@ -92,8 +92,13 @@ count of hidden notes.
   [the contract's rule](../../docs/CONTRACT.md#73-who-reaches-what), and the report keeps to it.
 - Each person is read directly, without an agent. An agent with a `ceiling` may reach less.
 - A decision in a note of more than 2,000 lines is reported as not established.
+- A session is stopped after five minutes, and what it had not read is not established. Choose
+  fewer decisions for each run if that happens.
 - The two sessions run one after the other. If a decision's note or an
   open source changes in between, the check says so and is incomplete.
+- Apart from a later line that replaces a decision, the check does not say whether it still holds.
+- An answer that does not have the shape in [the contract](../../docs/CONTRACT.md) of this
+  checkout counts as not read. Use a binary of the same version.
 - These are ordinary server sessions. They may fetch the repositories in `exograph.toml` and
   update `index/`. Hosted servers are not supported.
 
