@@ -91,11 +91,23 @@ class Citations(unittest.TestCase):
 
     def test_fabricated_and_edited(self):
         loc = self.loc(10)
-        self.check([dict(loc, lines=[99, 99]), dict(loc, lines=[1, 1]),
-                    dict(loc, line_id="0" * 12)], "invalid", "invalid", "invalid")
+        fabricated = self.check([dict(loc, lines=[99, 99]), dict(loc, lines=[1, 1]),
+                                 dict(loc, line_id="0" * 12)], "invalid", "invalid", "invalid")
+        self.assertEqual([r["reason"] for r in fabricated], ["line"] * 3)
         with (self.org / "operations.md").open("a") as f:
             f.write("\n")
-        self.check([loc, self.loc(10)], "invalid", "verified")
+        stale, _ = self.check([loc, self.loc(10)], "invalid", "verified")
+        self.assertEqual(stale["reason"], "revision")
+
+    def test_scoped_location_is_literal(self):
+        config = self.root / "exograph.toml"
+        config.write_text(config.read_text().replace("teams = []", 'teams = ["on-call"]'))
+        team = self.root / "vaults/team/on-call"
+        team.mkdir(parents=True)
+        note = "-request $(echo hello).md"
+        shutil.copyfile(self.org / "operations.md", team / note)
+        loc = self.loc(10, note, "team/on-call")
+        self.check([loc, dict(loc, vault="team/oncall")], "verified", "incomplete")
 
     def test_revocation_matches_absence_even_with_same_path_in_org(self):
         config = self.root / "exograph.toml"
@@ -143,6 +155,15 @@ class Citations(unittest.TestCase):
             with (self.org / "operations.md").open("a") as f:
                 f.write(f"- [supersedes] Update [[Operations#^{previous}]] #stated (2026-02-01)\n")
         self.check([self.loc(16), self.loc(17)], "incomplete", "invalid")
+
+    def test_future_branch_must_also_be_readable(self):
+        first = self.loc(11)
+        with (self.org / "revisions.md").open("a") as f:
+            f.write(f"- [supersedes] Later [[Operations#^{first['line_id']}]] #stated (2027-01-01)\n")
+        self.check([first], "verified", day="2026-01-31")
+        with (self.org / "revisions.md").open("a") as f:
+            f.write(f"- [supersedes] Undated [[Operations#^{first['line_id']}]] #stated\n")
+        self.check([first], "incomplete", day="2026-01-31")
 
     def test_incomplete_reads_and_cycles(self):
         first, second = self.loc(11), self.loc(9, "revisions.md")

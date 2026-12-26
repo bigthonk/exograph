@@ -1,6 +1,7 @@
 # Check citations before a job acts
 
-Run `verify.py` with Python 3.9+ and the portable Exograph binary. It checks
+Run `verify.py` with Python 3.9+, the portable Exograph binary and a local
+schema-2 root. It checks
 whether each cited observation still exists at the expected revision and is
 effective on the requested day. **A pass says nothing about whether the text
 supports the agent's claim.** Two conflicting observations can both pass.
@@ -58,7 +59,9 @@ Stdout is one JSON object with `check: "structure"`, `ok`, the day `on` and
   and `error: "invalid_input"` without per-entry results.
 
 Use 1–16 locations in at most 64 KiB of UTF-8 JSON. Exactly the five fields
-shown above are required. Give a concrete vault ID (name up to 255 characters),
+shown above are required. Give a concrete [v2 vault ID](../../docs/contract/tools-v2.json)
+(`org` or `team/`, `person/`, `agent/` followed by a name of up to 255
+lowercase ASCII letters, digits and hyphens, starting with a letter or digit),
 a relative printable `.md` path up to 1,024 characters without empty or
 dot-prefixed components, colons or backslashes, one positive line number twice,
 a 12-digit lowercase hex line ID and a full lowercase SHA-256 checksum.
