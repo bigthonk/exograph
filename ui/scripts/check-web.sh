@@ -3,27 +3,33 @@
 #
 #   check-web.sh                             everything
 #   check-web.sh checks                      everything but the browser journeys
-#   check-web.sh journeys [argument ...]     the journeys alone, with these arguments for
-#                                            Playwright, such as --project=local --shard=1/2
+#   check-web.sh journeys [argument ...]     the journeys, with these arguments for Playwright,
+#                                            such as --project=local --shard=1/2 (no --reporter:
+#                                            the results are read from the configured one)
 #
 # CI runs the parts side by side (.github/workflows/web.yml).
 set -eu
-part="${1:-all}"
-[ "$#" -eq 0 ] || shift
-case "$part" in
-    all | checks) [ "$#" -eq 0 ] || part=unknown ;;
-    journeys) ;;
-    *) part=unknown ;;
-esac
-if [ "$part" = unknown ]; then
+usage() {
     echo "usage: check-web.sh [checks | journeys [playwright argument ...]]" >&2
     exit 2
+}
+part=all
+if [ "$#" -gt 0 ]; then
+    part=$1
+    shift
+    case "$part" in
+        checks) [ "$#" -eq 0 ] || usage ;;
+        journeys) ;;
+        *) usage ;;
+    esac
 fi
 unset CDPATH
 cd "$(dirname "$0")/.."
 export CI=true
 
 if [ "$part" = journeys ]; then
+    # Here too, so that CI notices when the part that runs all the tests is gone.
+    npx vitest run scripts/check-web.test.mjs
     npm run build
 else
     node --test ../scripts/discovery/*.test.mjs

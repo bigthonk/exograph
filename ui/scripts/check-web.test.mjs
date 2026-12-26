@@ -1,5 +1,15 @@
 import { execFile, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -39,11 +49,64 @@ it('CI runs the checks, and every journey in exactly one of its parts', async ()
   expect(split.flat().sort()).toEqual(all?.sort());
 }, 120_000);
 
-it.each([['journey'], ['checks', '--project=local']])(
-  'check-web.sh refuses a part it does not know: %s %s',
+/** check-web.sh with these arguments, and what it runs, in order. Every program is a stand-in. */
+function check(/** @type {string[]} */ ...args) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'check-web-')));
+  try {
+    const bin = join(root, 'bin');
+    const log = join(root, 'log');
+    for (const folder of ['bin', 'ui/scripts', 'target/portable/host/debug']) {
+      mkdirSync(join(root, folder), { recursive: true });
+    }
+    for (const name of ['node', 'npm', 'npx', 'cargo', 'rustc', 'exograph']) {
+      const answer = name === 'rustc' ? 'echo host' : `echo "${name} $*" >>'${log}'`;
+      const folder = name === 'exograph' ? join(root, 'target/portable/host/debug') : bin;
+      writeFileSync(join(folder, name), `#!/bin/sh\n${answer}\n`, { mode: 0o755 });
+    }
+    const script = join(root, 'ui/scripts/check-web.sh');
+    copyFileSync(join(ui, 'scripts/check-web.sh'), script);
+    const run = spawnSync('sh', [script, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env['PATH']}` },
+    });
+    // The folders of site/ and scripts/ are not there, so their patterns stay as written.
+    const ran = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [];
+    return { status: run.status, stderr: run.stderr, ran };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+it('check-web.sh runs what its part says, and hands Playwright the arguments', () => {
+  const tests = [
+    'node --test ../scripts/discovery/*.test.mjs',
+    'npm run check',
+    'node --test ../site/*/*.test.mjs ../site/design/tests/*.test.mjs',
+  ];
+  const cargo = expect.stringMatching(/^cargo build .*--features ui /);
+  const guide = 'node --test ../site/agents/guide.test.mjs';
+  const playwright = 'npx playwright test -c e2e/playwright.config.ts';
+  const report = 'node scripts/report-journeys.mjs 0';
+
+  const passed = (/** @type {unknown[]} */ ran) => ({ status: 0, stderr: '', ran });
+
+  expect(check()).toEqual(passed([...tests, cargo, guide, playwright, report]));
+  expect(check('checks')).toEqual(passed([...tests, cargo, guide]));
+  expect(check('journeys', '--project=local', '--shard=1/2')).toEqual(
+    passed([
+      'npx vitest run scripts/check-web.test.mjs',
+      'npm run build',
+      cargo,
+      `${playwright} --project=local --shard=1/2`,
+      report,
+    ]),
+  );
+});
+
+it.each([['journey'], [''], ['checks', '--project=local']])(
+  'check-web.sh refuses a part it does not know: "%s"',
   (...args) => {
-    const run = spawnSync('sh', [join(ui, 'scripts/check-web.sh'), ...args], { encoding: 'utf8' });
-    expect(run.status).toBe(2);
-    expect(run.stderr).toMatch(/^usage: /);
+    const usage = expect.stringMatching(/^usage: /);
+    expect(check(...args)).toEqual({ status: 2, stderr: usage, ran: [] });
   },
 );

@@ -41,7 +41,7 @@ For the portable Rust build, run `ui/scripts/check-web.sh` from the repository r
 after installing the dependencies above. It runs the UI checks and the tests in `site/`,
 builds the portable binary for the host, then runs these journeys with
 `E2E_STRICT=1`. A skipped journey fails the check. `ui/scripts/check-web.sh journeys` leaves
-out the other checks and passes its arguments to Playwright. CI gives each mode two runners
+out the other checks and passes its arguments (not `--reporter`) to Playwright. CI gives each mode two runners
 that way, with `--shard`; when they come near the job's time limit, add a shard in
 `.github/workflows/web.yml`. See
 [CONTRIBUTING.md](../../CONTRIBUTING.md) for the full command sequence.
