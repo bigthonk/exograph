@@ -198,6 +198,11 @@ def claim(line):
     return text.strip().rstrip(" .;,")
 
 
+def linked(line):
+    """The related issues, pull requests and commits a line names."""
+    return re.findall("see (" + RELATED + r")(?!\S)", line)
+
+
 def parted(text):
     """A claim's statement, and the reason kept in the same line, or None."""
     said, reason = re.fullmatch(r"(.*?)(?: \(reason: (.*)\))?", text, re.S).groups()

@@ -106,11 +106,15 @@ def read_back(memory, args, body, agent):
         return "Saved to %s / %s, but it could not be read back. Look at the note." % (args["vault"], body["note"])
     lines, sent = [found[w] for w in there], args["observations"]
     same = len(lines) == len(sent) and all(as_approved(line["text"], o, agent) for line, o in zip(lines, sent))
-    said = ("Saved, but the line to replace changed meanwhile, so nothing was replaced and it may still stand. Tell the "
-            "person, and look at both:" if body.get("unresolved") else "Saved, and read back:" if same else
-            "Saved, but not word for word what the preview showed. Show the person what is there now:")
-    return "\n".join([said]
+    return "\n".join(["Saved, and read back:" if same else
+                      "Saved, but not word for word what the preview showed. Show the person what is there now:"]
                      + ["  %s\n    %s" % (place(l["loc"]), l["text"]) for l in lines])
+
+
+def not_replaced(body):
+    """A word on each line that was to replace another and found it changed: both may stand now."""
+    return ["Line %d of the note replaced nothing: the older line it names changed meanwhile and may still stand. Tell the "
+            "person, and look at both." % u["line"] for u in body.get("unresolved") or []]
 
 
 def main():
@@ -122,7 +126,7 @@ def main():
                 args, versions = approved(memory, config, vault, proposal, options.code, directory)
             with Session(config, chain) as memory:
                 body = write(memory, config, args, versions)
-                print(shown(read_back(memory, args, body, config["agent"])))
+                print(shown("\n".join(not_replaced(body) + [read_back(memory, args, body, config["agent"])])))
     except Stop as why:
         sys.exit("Not saved. %s" % shown(str(why)))
 

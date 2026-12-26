@@ -18,7 +18,7 @@ import sys
 import unicodedata
 
 from memory import (OWN_WORD, RELATED, REPO, RESULT, REVIEWS, Session, Stop, WHOLE_COMMIT, category, claim, holds, kind,
-                    later, load, over, parted, place, private, shown, spot, standing)
+                    linked, load, parted, place, private, shown, spot, standing)
 
 FIELDS = {"note", "title", "claims", "read_not_cited"}
 CLAIM = {"category", "provenance", "text", "date", "sources", "code", "unsourced", "supersedes", "related", "because"}
@@ -87,15 +87,15 @@ def source(memory, vault, cited, what):
     note = memory.note(vault, title)
     if note is None or not note["path"].startswith("sources/"):
         raise Stop("%s: %s has no source %r. One in another vault cannot be cited from here" % (what, vault, title))
-    text = note["text"]
-    if "at" in cited:
-        text = [line for line in text if line.startswith("%s " % cited["at"])]
+    text, at = note["text"], words(cited, "at", what + ": a source") if "at" in cited else None
+    if at:
+        text = [line for line in text if line.startswith(at + " ")]
         if len(text) != 1:
-            raise Stop("%s: %r has no one message %s" % (what, title, cited["at"]))
+            raise Stop("%s: %r has no one message %s" % (what, title, at))
     if not holds("\n".join(text), quote):
         raise Stop("%s: %r does not say %r there" % (what, title, quote))
-    return dict({"title": title}, **({"at": cited["at"]} if "at" in cited else {})), "%s%s: \u201c%s\u201d" % (
-        title, spot(cited.get("at")), quote), "\n".join(text), (note["path"], note["checksum"])
+    return dict({"title": title}, **({"at": at} if at else {})), "%s%s: \u201c%s\u201d" % (
+        title, spot(at), quote), "\n".join(text), (note["path"], note["checksum"])
 
 
 def evidence(memory, cited, head, what):
@@ -150,12 +150,13 @@ def recorded(memory, vault, note, text):
 
 def repeats(line, item, because):
     """Whether a recorded line already keeps all that a claim of the same words would, so that
-    nothing is lost when it is dropped. Code is compared apart: it moves with every commit."""
-    today = datetime.date.today().isoformat()
-    holds_then = line.get("date") == item["date"] if "date" in item else not (later(line, today) or over(line, today))
+    nothing is lost when it is dropped. The preview names code and related links that it lacks."""
+    valid = line.get("valid") or {}
+    since = valid.get("from", "")
+    holds_then = "to" not in valid and (since == item["date"] if "date" in item else since <= datetime.date.today().isoformat())
     return (holds_then and category(line) == item["category"].strip() and line["provenance"] == item["provenance"].strip()
             and parted(claim(line["text"]))[1] == because and (line.get("unsourced") or "") == item.get("unsourced", "").strip()
-            and {(s["title"].strip(), s.get("at")) for s in item.get("sources", ())} <= {(s["target"], s.get("at")) for s in line["sources"]})
+            and {(s["title"].strip(), s.get("at", "").strip() or None) for s in item.get("sources", ())} <= {(s["target"], s.get("at")) for s in line["sources"]})
 
 
 def missing(sort, label, because, sources, code):
@@ -231,6 +232,7 @@ def check(memory, proposal, vault):
             lines.append("  Already recorded at %s" % place(alike[0]["loc"]))
             lines += ["    which does not cite " + c["anchor"] for c in code
                       if c["anchor"] not in [a["anchor"] for a in alike[0]["anchors"]]]
+            lines += ["    which does not name " + r for r in related if r not in linked(alike[0]["text"])]
             continue
         if (old and old["provenance"] == "stated" and category(old) in OWN_WORD + (None,)
                 and not (label == "stated" and sort in OWN_WORD)):

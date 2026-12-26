@@ -28,8 +28,6 @@ import recall
 import save
 from memory import Session, Stop, REPO, REVIEWS
 
-for name in [n for n in os.environ if n.startswith("GIT_")]:
-    del os.environ[name]        # so that no git here works on a repository of the shell's
 HERE = Path(__file__).resolve().parent
 BINARY = os.environ.get("EXOGRAPH_BINARY") or str(REPO / "rattle/rust/target/release/exograph")
 PROJECT = "example.test/lantern/atlas"
@@ -91,6 +89,11 @@ def sync(root):
 class DevMemory(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        shell = mock.patch.dict(os.environ)
+        shell.start()
+        cls.addClassCleanup(shell.stop)
+        for name in [n for n in os.environ if n.startswith("GIT_")]:
+            del os.environ[name]        # so that no git here works on a repository of the shell's
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
         base = Path(cls.tmp.name)
@@ -257,6 +260,7 @@ class DevMemory(unittest.TestCase):
         self.refused("states nothing", self.finding(provenance="stated"))
         self.refused("no evidence", self.finding(code=[]))
         self.refused("does not say", self.finding(sources=[{"title": "Issue 7", "quote": "Hide them"}]))
+        self.refused("needs at", self.finding(sources=[{"title": "Issue 7", "at": 1, "quote": "Show"}]))
         self.refused("no one message m2", self.finding(sources=[{"title": "Issue 7", "at": "m2", "quote": "Show"}]))
         self.refused("has no source", self.finding(sources=[{"title": "Log", "quote": "We meet"}]))
         self.refused("unsourced is for", self.finding(code=[], unsourced="chat"))
@@ -598,6 +602,11 @@ class DevMemory(unittest.TestCase):
         self.refused("another reason, source or day", dict(fact, **run))
         self.refused("another reason, source or day", dict({k: v for k, v in said.items() if k != "unsourced"}, **run))
         self.refused("another reason, source or day", dict(fact, category="rule", text="We keep it"))
+        self.by_hand("over.md", "# Over", "", "- [rule] @effective[2026-01-01,2026-02-01) We met #stated "
+                     "(unsourced - owner fiat, call) (2026-01-01)")
+        sync(self.root)
+        for more in ({}, {"date": "2026-01-01"}):
+            self.refused("another reason, source or day", dict(said, text="We met", **more))
         self.refused("another reason, source or day", dict(said, unsourced="review"))
         self.refused("another reason, source or day", dict(said, date="2026-10-01"))
         self.send(self.run_check(self.proposal(dict(said, text="We stop", date="2099-01-01")))[0])
@@ -605,7 +614,10 @@ class DevMemory(unittest.TestCase):
         self.assertIn("Nothing new", self.run_check(self.proposal(dict(said, text="We stop", date="2099-01-01")))[1])
         self.send(self.run_check(self.proposal(self.finding()))[0])
         more = self.finding(code=self.finding()["code"] + [{"target": "src/palette.py", "shows": "return []"}])
+        more["related"] = more["related"] + ["https://github.com/example/atlas/issues/8"]
         shown = self.run_check(self.proposal(more, read_not_cited=[]))[1]
+        self.assertIn("which does not name https://github.com/example/atlas/issues/8", shown)
+        self.assertNotIn("issues/7", shown)
         self.assertIn("Nothing new", shown)
         self.assertIn("which does not cite code://%s/src/palette.py@" % PROJECT, shown)
         self.assertNotIn("repo_markers@", shown)
@@ -641,9 +653,12 @@ class DevMemory(unittest.TestCase):
             m.must("note_append", vault=VAULT, note="cites.md", title="Cites", observations=[
                 {"category": "fact", "text": "All of %s %s code://%s/docs/architecture.md#L1-L3@%s" % (
                     anchor, whole, PROJECT, self.first), "provenance": "inferred"}])
-        rows = [l for l in self.told("cites.md").splitlines() if " shown  " in l]
-        self.assertEqual(len(rows), 1, rows)
-        self.assertIn("src/limits.py#L1-L1 at " + self.first[:12], rows[0])
+        part, other, more = [l for l in self.told("cites.md").splitlines() if " shown  " in l]
+        self.assertIn("src/limits.py#L1-L1 at " + self.first[:12], other)
+        self.assertIn("does not cite it: no support", other)
+        for row, place in ((part, "docs/architecture.md#L2-L3"), (more, "src/overview.py#L2-L3")):
+            self.assertIn(place, row)
+            self.assertIn("The line cites this file, at the places above", row)
 
     def test_an_inference_does_not_replace_a_persons_word(self):
         self.send(self.run_check(self.proposal(self.decision(), self.finding()))[0])
@@ -711,7 +726,11 @@ class DevMemory(unittest.TestCase):
         path = self.root / "vaults/person/mara/old.md"
         with Session(self.cfg, ["person:mara"]) as m:
             loc = m.note(VAULT, "old.md")["lines"][0]["loc"]
-        mine = self.proposal(self.decision(text="It shows some", supersedes={"note": "old.md", "line_id": loc["line_id"]}))
+        self.save(self.proposal(self.decision(text="It shows two"), note="kept.md", title="Kept"))
+        with Session(self.cfg, ["person:mara"]) as m:
+            kept = m.note(VAULT, "kept.md")["lines"][0]["loc"]
+        mine = self.proposal(self.decision(text="It shows three", supersedes={"note": "kept.md", "line_id": kept["line_id"]}),
+                             self.decision(text="It shows some", supersedes={"note": "old.md", "line_id": loc["line_id"]}))
         code = re.search(r"save\.py ([0-9a-f]{16})", self.cli("check.py", stdin=json.dumps(mine)).stdout).group(1)
         call = Session.call
 
@@ -723,8 +742,12 @@ class DevMemory(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(Session, "call", edited), mock.patch.multiple(sys, **given), redirect_stdout(out):
             save.main()
-        self.assertIn("nothing was replaced and it may still stand", out.getvalue())
-        self.assertNotIn("Saved, and read back", out.getvalue())
+        with Session(self.cfg, ["person:mara"]) as m:
+            _, failed = m.note(VAULT, "decisions/overview.md")["lines"]
+            self.assertFalse(memory.standing(m.note(VAULT, "kept.md")["lines"][0]))
+        first, second = out.getvalue().splitlines()[:2]
+        self.assertTrue(first.startswith("Line %d of the note replaced nothing" % failed["loc"]["lines"][0]), first)
+        self.assertEqual(second, "Saved, and read back:")
 
     def test_the_line_read_back_is_the_one_this_save_wrote(self):
         with Session(self.cfg, ["person:mara", "agent:helper"]) as m:

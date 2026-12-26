@@ -8,10 +8,9 @@ It reads as the person and agent of the opt-in, so it shows only what they may r
 be off. What it shows is information: it approves nothing and permits no deployment."""
 import argparse
 import datetime
-import re
 import sys
 
-from memory import RELATED, RESULT, Session, Stop, category, claim, kind, later, load, over, parted, place, shown, spot
+from memory import RESULT, Session, Stop, category, claim, kind, later, linked, load, over, parted, place, shown, spot
 
 CODE_LINES = 8
 WIDE = 400      # characters of one line of a source or of code
@@ -55,20 +54,18 @@ def cited_source(memory, line, source, served):
 
 
 def cited_code(memory, anchor):
-    """The code as it was pinned, how it stands to the code indexed now, and which lines it is."""
+    """The code as it was pinned, how it stands to the code indexed now."""
     state = {"none": "unchanged since", "changed": "has changed since", "gone": "is gone since",
              "unresolved": "cannot be compared here"}[anchor["drift"]]
     out = ["code      %s (%s)" % (anchor["anchor"], state)]
     ok, body = memory.call("read", anchor=anchor["anchor"], max_lines=CODE_LINES)
     if not ok:
-        return out, ["the code at %s: that revision cannot be opened here" % anchor["anchor"]], None
+        return out, ["the code at %s: that revision cannot be opened here" % anchor["anchor"]]
     out += ["          | " + short(t) for t in body["text"].splitlines()]
-    span, rest = body["loc"].get("lines"), body.get("next")
-    return (out + ["          | ..."] * bool(body["truncated"] or body.get("cut")), [],
-            dict(body["loc"], lines=[span[0], rest[1] if rest else span[1]]) if span else body["loc"])
+    return out + ["          | ..."] * bool(body["truncated"] or body.get("cut")), []
 
 
-def linked(memory, loc):
+def edges_of(memory, loc):
     """What a line cites in code, and what the session that saved it was shown. Two lines of a note
     with the same words have one id, so only the edges of this one's place are taken."""
     edges, _ = memory.pages("links", "edges", vault=loc["vault"], note=loc["note"], line_id=loc["line_id"],
@@ -78,14 +75,6 @@ def linked(memory, loc):
         if edge["from"]["lines"] == loc["lines"]:
             ends[edge["kind"]].append(edge["to"])
     return ends["anchor"], ends["evidence"]
-
-
-def covers(cited, to):
-    """Whether a place that was shown is in one that the line cites."""
-    if any(cited.get(k) != to.get(k) for k in ("repo", "path", "commit")):
-        return False
-    mine, other = cited.get("lines"), to.get("lines")
-    return "path" not in to or not (mine or "symbol" in cited) or bool(mine and other and mine[0] <= other[0] and other[1] <= mine[1])
 
 
 def named(to):
@@ -100,7 +89,7 @@ def recalled(memory, line, today):
     """One line with all it rests on, as rows to print."""
     loc, sort, label = line["loc"], category(line), line["provenance"]
     statement, because = parted(claim(line["text"]))
-    code, shown_then = linked(memory, loc)
+    code, shown_then = edges_of(memory, loc)
     served = {}
     for to in shown_then:
         if to.get("vault") == loc["vault"]:
@@ -111,8 +100,7 @@ def recalled(memory, line, today):
         cites, gaps = cites + out, gaps + gap
         cited.add(path)
     for anchor in line["anchors"]:
-        out, gap, span = cited_code(memory, anchor)
-        code += [span] if span else []
+        out, gap = cited_code(memory, anchor)
         cites, gaps = cites + out, gaps + gap
     if label == "stated" and sort in ("decision", "rule") and not because:
         gaps.insert(0, "the reason")
@@ -126,7 +114,7 @@ def recalled(memory, line, today):
     rows = ["%s  %s" % (place(loc), "[%s]" % line["category"]), "  " + statement, "  is        " + kind(sort, label)]
     rows += ["  because   " + because] if because else []
     author = line["author"]
-    rows += ["  " + c for c in cites] + ["  related   " + r for r in re.findall("see (" + RELATED + r")(?!\S)", line["text"])]
+    rows += ["  " + c for c in cites] + ["  related   " + r for r in linked(line["text"])]
     rows.append("  saved by  %s%s" % (" > ".join(author.get("chain") or [author.get("actor", "unknown")]),
                                       ", " + line["written"] if line.get("written") else ", on a day not recorded"))
     rows += ["  replaces  ^%s in %s" % (p["line_id"], p["target"]) + ("" if p["resolved"] else ", which is not there now")
@@ -137,9 +125,15 @@ def recalled(memory, line, today):
     by = ", by " + " and ".join(place(b) for b in line.get("superseded_by") or []) if line.get("superseded_by") else ""
     if by or valid.get("to"):
         rows.append("  %s  %s%s" % ("replaced" if by else "until   ", valid.get("to", "on a day not recorded"), by))
-    others = {named(to) for to in shown_then if not (to.get("vault") == loc["vault"] and to.get("note") in cited)
-              and to not in code and not any(covers(c, to) for c in code)}
-    rows += ["  shown     %s to the session that saved this. The line does not cite it: no support" % o for o in sorted(others)]
+    file = lambda to: {k: to.get(k) for k in ("repo", "path", "commit")}
+    others = set()
+    for to in shown_then:
+        if (to.get("vault") == loc["vault"] and to.get("note") in cited) or to in code or file(to) in code:
+            continue
+        # Which lines a symbol has is not in the record, so a part of a cited file is called neither.
+        others.add((named(to), "The line cites this file, at the places above" if file(to) in map(file, code) else
+                    "The line does not cite it: no support"))
+    rows += ["  shown     %s to the session that saved this. %s" % o for o in sorted(others)]
     return rows + ["  missing   " + g for g in gaps]
 
 

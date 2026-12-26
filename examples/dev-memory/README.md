@@ -132,7 +132,7 @@ longer holds, with all it rested on and the line that replaced it.
 | `source` | The source cited, and its version today. A line names no version of its own: what is known is which one the session that saved it was shown |
 | `says` | The words at the place cited, in the version that session was shown |
 | `says now` | The words there today. That session was shown another version, or none: see `missing` |
-| `shown` | The session that saved the line was shown this too. The line does not cite it, so it is no support |
+| `shown` | The session that saved the line was shown this too. If the line does not cite it, it is no support |
 | `missing` | What is not recorded or cannot be opened, such as the reason or the version of a source |
 
 A line written by hand, or by another client, has less to show, and `missing` says so. A label
