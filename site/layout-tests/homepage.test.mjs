@@ -1,5 +1,5 @@
 // Can a visitor with a phone, a keyboard or a dark screen read the homepage, reach the
-// evidence from the opening screen and find each section?
+// essay from the opening screen and find each section?
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -16,7 +16,6 @@ const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 800 };
 // Where the opening screen sends a visitor for evidence, and the navigation for more.
 const evidence = 'experience/index.html';
-const stories = 'scenarios/index.html';
 
 let browser;
 before(async () => { browser = await chromium.launch(); });
