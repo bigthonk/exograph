@@ -189,6 +189,9 @@ main() {
     esac
 
     say ""
+    if "$dir/exograph" --help 2>/dev/null | grep -Eq '^[[:space:]]*exograph demo([[:space:]]|$)'; then
+        say "Try \`exograph demo\` offline first. It uses a temporary memory and registers no clients."
+    fi
     say "Next: run \`exograph init\`. It makes your memory in ~/exograph and connects it to"
     say "Claude Code, Claude Desktop, Cursor and Codex, whichever are installed."
 }

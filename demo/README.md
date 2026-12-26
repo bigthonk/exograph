@@ -10,10 +10,10 @@ Try the [simulated replay](https://exograph.ai/demo/) or explore the
 
 ## Try a handoff offline
 
-**Source build only.** Release 0.1.0 does not include `exograph demo`.
-If `exograph --help` lists `demo`, run either command from any directory.
-The original build needs Git on your path. The rewrite initializes the
-temporary vault itself.
+Release 0.2.0 includes `exograph demo`. [Install it](../docs/GUIDE.md#install)
+with the release installer or Homebrew and run either command from any
+directory, even before `exograph init`. Release 0.1.0, including the version
+on crates.io, lacks the command.
 
 ```sh
 exograph demo                 # Switch from Scout to Relay
@@ -30,8 +30,7 @@ Scout and Relay are simulated clients. They act for Alice and use the real
 local tools in the same temporary demo root. The command makes no
 network requests, registers no clients and removes the root before printing.
 It ignores `EXOGRAPH_ROOT` and rejects `--root`. No model, account, checkout
-or existing Exograph setup is needed. To install the rewrite from this
-checkout, use `cargo install --locked --path rattle/rust/crates/exograph`.
+or existing Exograph setup is needed.
 
 ```sh
 exograph demo --without-correction   # Leave Thursday current

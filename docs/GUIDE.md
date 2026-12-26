@@ -34,6 +34,12 @@ release's `SHA256SUMS`, puts the binary in `~/.local/bin` and changes no shell p
 [install.sh](../install.sh) lists its settings. Exograph runs `git`, so that must be
 installed. Windows is not supported yet.
 
+To try 0.2.0 before setup, run `exograph demo` (or
+`~/.local/bin/exograph demo` if you used the installer). Two simulated assistants
+share a temporary memory offline. The second finds Alice’s Friday launch date
+and shows Thursday as history. The demo needs no account, registers no clients
+and removes its temporary files. [Try the other demo options](../demo/README.md#try-a-handoff-offline).
+
 With Rust 1.100 or later and a C compiler, `cargo install exograph` builds 0.1.0 instead,
 and `cargo binstall exograph` fetches its prebuilt binary. crates.io has no other version
 yet. The `init` of 0.1.0 replaces a server named `exograph` that Codex already has, so
