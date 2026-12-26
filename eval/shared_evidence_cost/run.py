@@ -147,17 +147,14 @@ def _assert_matches_oracle(
             [(c["vault"], c["note"], c.get("line_id"), c["checksum"]) for c in out.superseded_by],
             key=lambda t: (t[0], t[1], t[2] or "", t[3]),
         )
-        got_missing = sorted(
-            [(m["vault"], m["note"], m.get("line_id")) for m in out.missing_refs],
-            key=lambda t: (t[0], t[1], t[2] or ""),
-        )
+        got_missing = list(out.missing_refs)
         if (
             out.outcome != want["outcome"]
             or out.confidence != want["confidence"]
             or out.reasons != want["reasons"]
             or got_cites != want["citation_keys"]
             or got_sup != want["superseded_keys"]
-            or got_missing != want["missing_keys"]
+            or got_missing != want["missing_refs"]
         ):
             raise CheckFailed(
                 f"{label} {out.decision_id} diverged from independent oracle: "
@@ -597,7 +594,11 @@ def run_two_distinct_readers(binary: Path, *, decision_count: int = 10) -> Dict[
         if b_by_id["D-009"].outcome != "missing_data" or b_by_id["D-009"].confidence != "none":
             raise CheckFailed(f"Bob expected missing_data/none for D-009, got {b_by_id['D-009']}")
 
-        # Access boundary: no team/alpha citation or checksum may appear in Bob's outcomes.
+        # Access boundary: no team/alpha citation or restricted checksum may appear anywhere in Bob's outcomes.
+        alpha_cs = file_checksum(root, "team/alpha", ALPHA_GATE_NOTE)
+        bob_serialized = json.dumps([o.to_dict() for o in b_bat])
+        if alpha_cs in bob_serialized:
+            raise CheckFailed("access boundary leak: team/alpha checksum appeared in Bob's outcomes")
         for outcome in b_bat:
             for cite in outcome.citations + outcome.superseded_by:
                 if cite.get("vault") == "team/alpha":

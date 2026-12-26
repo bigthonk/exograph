@@ -486,7 +486,7 @@ def expected_fixture_outcomes(
                     key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                 ),
                 "superseded_keys": [],
-                "missing_keys": [],
+                "missing_refs": [],
             }
         elif slot == 5:
             expected[spec.decision_id] = {
@@ -506,7 +506,7 @@ def expected_fixture_outcomes(
                 "superseded_keys": [
                     ("org", SHARED_SAFETY_NOTE, fx.safety_contradiction_id, cs_safety)
                 ],
-                "missing_keys": [],
+                "missing_refs": [],
             }
         elif slot == 7:
             expected[spec.decision_id] = {
@@ -524,7 +524,7 @@ def expected_fixture_outcomes(
                     key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                 ),
                 "superseded_keys": [],
-                "missing_keys": [],
+                "missing_refs": [],
             }
         elif slot == 8:
             expected[spec.decision_id] = {
@@ -541,7 +541,7 @@ def expected_fixture_outcomes(
                     key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                 ),
                 "superseded_keys": [],
-                "missing_keys": [("org", MISSING_SOURCE, None)],
+                "missing_refs": [{"vault": "org", "note": MISSING_SOURCE}],
             }
         elif slot == 9:
             if can_read_alpha:
@@ -560,7 +560,7 @@ def expected_fixture_outcomes(
                         key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                     ),
                     "superseded_keys": [],
-                    "missing_keys": [],
+                    "missing_refs": [],
                 }
             else:
                 expected[spec.decision_id] = {
@@ -577,7 +577,13 @@ def expected_fixture_outcomes(
                         key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                     ),
                     "superseded_keys": [],
-                    "missing_keys": [("team/alpha", ALPHA_GATE_NOTE, fx.alpha_gate_id)],
+                    "missing_refs": [
+                        {
+                            "vault": "team/alpha",
+                            "note": ALPHA_GATE_NOTE,
+                            "line_id": fx.alpha_gate_id,
+                        }
+                    ],
                 }
         else:
             expected[spec.decision_id] = {
@@ -595,7 +601,7 @@ def expected_fixture_outcomes(
                     key=lambda t: (t[0], t[1], t[2] or "", t[3]),
                 ),
                 "superseded_keys": [],
-                "missing_keys": [],
+                "missing_refs": [],
             }
     return expected
 

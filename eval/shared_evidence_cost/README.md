@@ -42,29 +42,41 @@ from eval.shared_evidence_cost import (
     InstrumentedMcpSession,
     RequestBatchReader,
     ScopeSpec,
-    evaluate_decision,
+    evaluate_batch,
 )
 
 with InstrumentedMcpSession("rattle/rust/target/release/exograph", root, ["--as", "person:alice"]) as session:
-    with RequestBatchReader(
+    # Option 1: evaluate a batch of DecisionCheckSpec items directly (preserves
+    # compatible per-spec scopes across consecutive decisions):
+    outcomes, stats = evaluate_batch(
         session,
+        specs,
         scope=ScopeSpec(vaults=("org", "team/alpha")),
         effective_date="2026-03-15",
         verify_revision="status",  # or "snapshot" for a single immutable request snapshot
         expected_chain=["person:alice"],
+    )
+
+    # Option 2: direct reference reads within one request-local reader:
+    with RequestBatchReader(
+        session,
+        scope=ScopeSpec(vaults=("org", "team/alpha")),
+        effective_date="2026-03-15",
+        verify_revision="snapshot",
+        expected_chain=["person:alice"],
     ) as reader:
-        # Direct reference reads deduplicate identical visible MCP reads within the snapshot.
-        # In `verify_revision="status"` mode, standalone `read_ref()` probes `status` before
-        # serving cached entries; `evaluate_decision()` brackets each decision with a single
-        # post-check probe and retries automatically if the revision or identity changed.
         first = reader.read_ref(EvidenceRef(vault="org", note="policies/shared-pool-policy.md"))
         second = reader.read_ref(EvidenceRef(vault="org", note="policies/shared-pool-policy.md"))
         assert first.visible and not first.from_cache
         assert second.visible and second.from_cache
-
-        # Or evaluate a batch of DecisionCheckSpec items:
-        outcomes = [evaluate_decision(reader, spec) for spec in specs]
 ```
+
+Note: standalone `evaluate_decision(reader, spec)` restores any temporary per-spec
+`scope`/`revision` override on exit so it cannot escape into subsequent direct `read_ref()`
+calls; use `evaluate_batch()` when many decisions share the same per-spec narrowed scope.
+`RequestBatchReader` is strictly read-only; if your workflow writes via the underlying MCP
+session (`session.call("note_append", ...)`), call `reader.invalidate(reason="revision")`
+or use `verify_revision="status"`.
 
 ### Snapshot compatibility and invalidation
 
@@ -72,10 +84,10 @@ Reuse is strictly bounded to one `SnapshotContext` on a single `RequestBatchRead
 
 | Axis | Source | What triggers invalidation |
 |---|---|---|
-| `identity` | Live MCP `status` (`server.chain`, `server.vaults`, `server.write_vaults`, `server.identity_trust`) + transport `session_token` | Caller chain, readable/writable vault reach, identity trust, or bound session token changes; `expected_chain` mismatch or failed `status` verification clears cache and blocks reads until `refresh_snapshot()` reauthenticates |
+| `identity` | Live MCP `status` (`server.chain`, `server.principal`, `server.vaults`, `server.write_vaults`, `server.identity_trust`) + transport `session_token` | Caller chain, principal, readable/writable vault reach, identity trust, or bound session token changes; `expected_chain` mismatch, cut/failed `status`, or transport swap during a call clears cache and blocks reads until `refresh_snapshot()` reauthenticates. Clients without a stable `session_token` (or process PID) bypass caching and verify `status` on every read |
 | `scope` | Caller `ScopeSpec` (`vaults`, `kinds`, `repos`) | Narrowing or widening allowed vaults, kinds, or repositories (never widens beyond `identity.readable_vaults`) |
 | `effective_date` | Caller ISO `YYYY-MM-DD` date | Changing the temporal evaluation / `as_of` date |
-| `revision` | Live MCP `status` (`vault` counts + `repos[].indexed`), optional caller `revision` token, local `note_append`, and per-note `loc.checksum` | External `note_append` (detected on `status` probe), repo head change, caller `revision` update, local write (including indeterminate write exceptions), or observed checksum drift on the same `(vault, note)` |
+| `revision` | Live MCP `status` (`vault` counts + `repos[].indexed`), optional caller `revision` token, explicit `invalidate()`, and per-note `loc.checksum` | External `note_append` (detected on `status` probe), repo head change, caller `revision` update, explicit invalidation, or observed checksum drift on the same `(vault, note)` |
 
 Calling `update_context()`, `refresh_snapshot()`, or `invalidate()` clears all cached
 entries immediately (`cached_count == 0`) whenever an axis changes. External changes are

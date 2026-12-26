@@ -526,12 +526,13 @@ class ScopeSpec:
 
 @dataclass(frozen=True)
 class IdentitySnapshot:
-    """Caller identity, vault reach, and session token verified from MCP `status`."""
+    """Caller identity, principal, vault reach, and session token from MCP `status`."""
 
     chain: Tuple[str, ...]
     readable_vaults: Tuple[str, ...]
     writable_vaults: Tuple[str, ...]
     identity_trust: str
+    principal: str = ""
     session_token: Optional[str] = None
 
     @classmethod
@@ -549,6 +550,7 @@ class IdentitySnapshot:
             readable_vaults=tuple(sorted(readable)),
             writable_vaults=tuple(sorted(writable)),
             identity_trust=str(server.get("identity_trust", "")),
+            principal=str(server.get("principal", "")),
             session_token=session_token,
         )
 
@@ -881,8 +883,14 @@ def _client_session_token(client: Any) -> Optional[str]:
 
 def _fetch_status(client: Any) -> Dict[str, Any]:
     ok, body, _ = client.call("status", {"verbosity": "detailed"})
-    if not ok:
-        raise RuntimeError(f"status failed: {body}")
+    if (
+        not ok
+        or not isinstance(body, dict)
+        or _has_cut(body)
+        or not isinstance(body.get("server"), dict)
+        or not isinstance(body.get("vault"), dict)
+    ):
+        raise RuntimeError(f"incomplete or failed status response: {body}")
     return body
 
 
@@ -919,9 +927,13 @@ class DirectEvidenceReader:
 
     def _probe_status(self) -> SnapshotContext:
         self._verified = False
+        token_before = _client_session_token(self._client)
         status_body = _fetch_status(self._client)
+        token_after = _client_session_token(self._client)
+        if token_before != token_after:
+            raise PermissionError("transport session changed during status verification")
         identity = IdentitySnapshot.from_status(
-            status_body, session_token=_client_session_token(self._client)
+            status_body, session_token=token_after
         )
         if self._expected_chain is not None and identity.chain != self._expected_chain:
             raise PermissionError(
@@ -979,18 +991,26 @@ class DirectEvidenceReader:
         if not probe_status:
             self._require_verified()
         old = self._snapshot
+        # Validate all proposed inputs before mutating reader state.
+        new_scope = self._scope
         if scope is not _UNSET:
-            self._scope = scope if scope is not None else ScopeSpec()
-            if not _temporary:
-                self._caller_scope = self._scope
+            new_scope = scope if scope is not None else ScopeSpec()
+            if not isinstance(new_scope, ScopeSpec):
+                raise TypeError(f"scope must be ScopeSpec or None, got {type(new_scope).__name__}")
+        new_effective_date = self._effective_date
         if effective_date is not _UNSET:
             if effective_date is not None:
                 _parse_iso_day(effective_date)
-            self._effective_date = effective_date
-        if revision is not _UNSET:
-            self._revision = revision
-            if not _temporary:
-                self._caller_revision = self._revision
+            new_effective_date = effective_date
+        new_revision = self._revision if revision is _UNSET else revision
+
+        self._scope = new_scope
+        self._effective_date = new_effective_date
+        self._revision = new_revision
+        if not _temporary:
+            self._caller_scope = new_scope
+            self._caller_revision = new_revision
+
         if probe_status:
             self._snapshot = self._probe_status()
         else:
@@ -1008,14 +1028,18 @@ class DirectEvidenceReader:
 
     def read_ref(self, ref: EvidenceRef) -> ReadOutcome:
         self._require_verified()
-        current_token = _client_session_token(self._client)
-        if current_token is None or current_token != self._snapshot.identity.session_token:
+        token_before = _client_session_token(self._client)
+        if token_before is None or token_before != self._snapshot.identity.session_token:
             self._snapshot = self._probe_status()
+            token_before = self._snapshot.identity.session_token
         scope_err = _check_scope(ref, self._snapshot)
         if scope_err is not None:
             return ReadOutcome(visible=False, from_cache=False, body=None, reason="unavailable")
         args = ref.tool_args(effective_date=self._snapshot.effective_date)
         ok, body, _ = self._client.call("read", args)
+        if _client_session_token(self._client) != token_before:
+            self._verified = False
+            raise PermissionError("transport session changed during read")
         if not ok:
             return ReadOutcome(visible=False, from_cache=False, body=None, reason="unavailable")
         err = _validate_read_body(ref, body, self._snapshot)
@@ -1109,15 +1133,20 @@ class RequestBatchReader:
             )
 
     def _probe_status(self) -> SnapshotContext:
-        # Fail closed before probing: any probe failure or identity mismatch
-        # clears cached entries and blocks reads until a later probe succeeds.
+        # Fail closed before probing: any probe failure, cut response, transport
+        # swap during the probe, or identity mismatch clears cached entries and
+        # blocks reads until a later probe succeeds.
         self._verified = False
         self._cache.clear()
         self._note_checksums.clear()
         self.stats.status_probes += 1
+        token_before = _client_session_token(self._client)
         status_body = _fetch_status(self._client)
+        token_after = _client_session_token(self._client)
+        if token_before != token_after:
+            raise PermissionError("transport session changed during status verification")
         identity = IdentitySnapshot.from_status(
-            status_body, session_token=_client_session_token(self._client)
+            status_body, session_token=token_after
         )
         if self._expected_chain is not None and identity.chain != self._expected_chain:
             raise PermissionError(
@@ -1204,24 +1233,32 @@ class RequestBatchReader:
         probe_status: bool = False,
         _temporary: bool = False,
     ) -> Tuple[str, ...]:
-        """Update request context; invalidates cache if any snapshot axis changed."""
+        """Update request context atomically; invalidates cache if any snapshot axis changed."""
         self._require_open()
         if not probe_status and not self._dirty:
             self._require_usable()
         old = self._snapshot
         was_dirty_reasons = self._dirty_reasons if self._dirty else ()
+
+        # Validate all proposed inputs before mutating reader state.
+        new_scope = self._scope
         if scope is not _UNSET:
-            self._scope = scope if scope is not None else ScopeSpec()
-            if not _temporary:
-                self._caller_scope = self._scope
+            new_scope = scope if scope is not None else ScopeSpec()
+            if not isinstance(new_scope, ScopeSpec):
+                raise TypeError(f"scope must be ScopeSpec or None, got {type(new_scope).__name__}")
+        new_effective_date = self._effective_date
         if effective_date is not _UNSET:
             if effective_date is not None:
                 _parse_iso_day(effective_date)
-            self._effective_date = effective_date
-        if revision is not _UNSET:
-            self._revision = revision
-            if not _temporary:
-                self._caller_revision = self._revision
+            new_effective_date = effective_date
+        new_revision = self._revision if revision is _UNSET else revision
+
+        self._scope = new_scope
+        self._effective_date = new_effective_date
+        self._revision = new_revision
+        if not _temporary:
+            self._caller_scope = new_scope
+            self._caller_revision = new_revision
 
         # Detect any session/transport token transition, including token <-> None.
         token_changed = _client_session_token(self._client) != old.identity.session_token
@@ -1242,13 +1279,15 @@ class RequestBatchReader:
             self._dirty = False
             self._dirty_reasons = ()
             reasons = old.diff_reasons(new_snapshot)
-            if reasons:
+            # Tokenless clients cannot establish session continuity, so never restore cache.
+            if reasons or new_snapshot.identity.session_token is None:
                 saved_cache.clear()
                 saved_checksums.clear()
-                self._generation += 1
-                unrecorded = tuple(r for r in reasons if r not in was_dirty_reasons)
-                if unrecorded:
-                    self.stats.record_invalidation(unrecorded)
+                if reasons:
+                    self._generation += 1
+                    unrecorded = tuple(r for r in reasons if r not in was_dirty_reasons)
+                    if unrecorded:
+                        self.stats.record_invalidation(unrecorded)
             else:
                 self._cache = saved_cache
                 self._note_checksums = saved_checksums
@@ -1264,13 +1303,14 @@ class RequestBatchReader:
                 ),
             )
             reasons = old.diff_reasons(new_snapshot)
-            if reasons:
+            if reasons or new_snapshot.identity.session_token is None:
                 self._cache.clear()
                 self._note_checksums.clear()
-                self._generation += 1
-                unrecorded = tuple(r for r in reasons if r not in was_dirty_reasons)
-                if unrecorded:
-                    self.stats.record_invalidation(unrecorded)
+                if reasons:
+                    self._generation += 1
+                    unrecorded = tuple(r for r in reasons if r not in was_dirty_reasons)
+                    if unrecorded:
+                        self.stats.record_invalidation(unrecorded)
 
         self._snapshot = new_snapshot
         return reasons
@@ -1299,57 +1339,6 @@ class RequestBatchReader:
             probe_status=should_probe,
             _temporary=_temporary,
         )
-
-    def note_append(self, **args: Any) -> Tuple[bool, Dict[str, Any]]:
-        """Perform a scope-checked write after verifying identity, then invalidate cache."""
-        self._require_usable()
-        if (
-            self._dirty
-            or self._token_changed()
-            or self._is_tokenless()
-            or self._verify_revision == "status"
-        ):
-            self.refresh_snapshot()
-        if "notes" not in self._snapshot.scope.kinds:
-            raise PermissionError("note_append blocked: 'notes' excluded by caller scope")
-        target_vault = args.get("vault")
-        if target_vault is not None and target_vault not in self._snapshot.effective_vaults():
-            raise PermissionError(
-                f"note_append blocked: vault {target_vault!r} is outside caller scope"
-            )
-        if target_vault is None and self._snapshot.scope.vaults is not None:
-            default_write = (
-                self._snapshot.identity.writable_vaults[0]
-                if self._snapshot.identity.writable_vaults
-                else None
-            )
-            if default_write is None or default_write not in self._snapshot.effective_vaults():
-                raise PermissionError(
-                    "note_append blocked: default write vault is outside caller scope"
-                )
-        try:
-            ok, body, _ = self._client.call("note_append", args)
-        except BaseException:
-            # Transport/timeout failure leaves write completion indeterminate:
-            # invalidate conservatively before propagating the exception.
-            self.invalidate(reason="revision")
-            raise
-        error_code = None if ok else (body.get("error") or {}).get("code")
-        if ok or error_code in ("internal", "stale_checksum"):
-            self.invalidate(reason="revision")
-        if ok and isinstance(body, dict) and isinstance(body.get("served"), dict):
-            clean = copy.deepcopy(body)
-            effective = self._snapshot.effective_vaults()
-            served_notes = clean["served"].get("notes")
-            if isinstance(served_notes, list):
-                clean["served"]["notes"] = [
-                    item
-                    for item in served_notes
-                    if isinstance(item, dict)
-                    and (item.get("vault") is None or item.get("vault") in effective)
-                ]
-            return ok, clean
-        return ok, copy.deepcopy(body)
 
     def _note_drift_from_body(self, ref: EvidenceRef, body: Any) -> bool:
         """Return True if a visible note response carries a checksum differing from cache."""
@@ -1383,19 +1372,21 @@ class RequestBatchReader:
         In `verify_revision="status"` mode, standalone `read_ref()` calls probe
         `status` automatically before reusing cached entries; `evaluate_decision()`
         uses an internal post-check bracket with retry across the refs of one decision.
-        Tokenless clients without a stable session binding also verify `status`
-        before reuse so cross-user transport replacement cannot leak cached data.
+        Clients without a stable `session_token` (or process PID) cannot establish
+        session continuity, so they always verify `status` and bypass caching
+        regardless of `probe_status`.
         """
         self._require_usable()
         self.stats.requests += 1
+        tokenless = self._is_tokenless()
         auto_probe = (
-            (self._verify_revision == "status" and not self._in_decision_bracket)
-            or self._is_tokenless()
+            self._verify_revision == "status" and not self._in_decision_bracket
             if probe_status is None
             else probe_status
         )
-        if auto_probe or self._dirty or self._token_changed():
+        if tokenless or auto_probe or self._dirty or self._token_changed():
             self.refresh_snapshot()
+            tokenless = self._is_tokenless()
 
         scope_err = _check_scope(ref, self._snapshot)
         if scope_err is not None:
@@ -1403,14 +1394,23 @@ class RequestBatchReader:
             return ReadOutcome(visible=False, from_cache=False, body=None, reason="unavailable")
 
         key = ref.cache_key(effective_date=self._snapshot.effective_date)
-        cached = self._cache.get(key)
-        if cached is not None:
-            self.stats.cache_hits += 1
-            return ReadOutcome(visible=True, from_cache=True, body=copy.deepcopy(cached))
+        if not tokenless:
+            cached = self._cache.get(key)
+            if cached is not None:
+                self.stats.cache_hits += 1
+                return ReadOutcome(visible=True, from_cache=True, body=copy.deepcopy(cached))
 
         self.stats.cache_misses += 1
+        token_before = _client_session_token(self._client)
         args = ref.tool_args(effective_date=self._snapshot.effective_date)
         ok, body, _ = self._client.call("read", args)
+        if _client_session_token(self._client) != token_before:
+            self._cache.clear()
+            self._note_checksums.clear()
+            self._verified = False
+            self._dirty = True
+            self._generation += 1
+            raise PermissionError("transport session changed during read")
         if not ok:
             # Never cache non-visible or failed reads (access boundaries + freshness).
             self.stats.uncacheable_reads += 1
@@ -1442,12 +1442,21 @@ class RequestBatchReader:
             self._snapshot = self._probe_status()
             self._dirty = False
             self._dirty_reasons = ()
+            tokenless = self._is_tokenless()
             if _check_scope(ref, self._snapshot) is not None:
                 self.stats.out_of_scope_blocks += 1
                 return ReadOutcome(visible=False, from_cache=False, body=None, reason="unavailable")
             self.stats.cache_misses += 1
+            token_before = _client_session_token(self._client)
             args = ref.tool_args(effective_date=self._snapshot.effective_date)
             ok, body, _ = self._client.call("read", args)
+            if _client_session_token(self._client) != token_before:
+                self._cache.clear()
+                self._note_checksums.clear()
+                self._verified = False
+                self._dirty = True
+                self._generation += 1
+                raise PermissionError("transport session changed during read")
             if not ok:
                 self.stats.uncacheable_reads += 1
                 return ReadOutcome(visible=False, from_cache=False, body=None, reason="unavailable")
@@ -1459,12 +1468,12 @@ class RequestBatchReader:
                 )
             key = ref.cache_key(effective_date=self._snapshot.effective_date)
 
-        if ref.kind == "note":
-            loc = body["loc"]
-            self._note_checksums[(loc["vault"], loc["note"])] = loc["checksum"]
-
         sanitized = _sanitize_body_for_scope(ref, body, self._snapshot)
-        self._cache[key] = copy.deepcopy(sanitized)
+        if not tokenless:
+            if ref.kind == "note":
+                loc = body["loc"]
+                self._note_checksums[(loc["vault"], loc["note"])] = loc["checksum"]
+            self._cache[key] = copy.deepcopy(sanitized)
         return ReadOutcome(visible=True, from_cache=False, body=sanitized)
 
 
@@ -1696,6 +1705,9 @@ def _validate_superseding_lines(
         if effective_day < sup_start:
             # Future-dated replacement does not apply on `effective_day`.
             continue
+        if sup_end is not None and effective_day >= sup_end:
+            # Expired replacement does not apply on `effective_day`.
+            continue
 
         active_cites.append(_citation_of_loc(sup_obs["loc"]))
         for src in sup_obs.get("sources", []):
@@ -1797,8 +1809,7 @@ def _evaluate_observation(
     else:
         # Undated observations lack temporal applicability and are always
         # classified as missing_data rather than an affirmative negative.
-        for sup in sup_list:
-            superseded_cites.append(_citation_of_loc(sup))
+        # Do not attach unvalidated superseding pointers as verified citations.
         unresolved_refs.append(
             {
                 "vault": loc["vault"],
@@ -1858,7 +1869,14 @@ def _evaluate_observation(
             if effective_vaults is None or s.get("vault") in effective_vaults
         ]
         if other_sup and other_end is None:
-            continue
+            active_other_sup, other_sup_unres, _, _ = _validate_superseding_lines(
+                body, other["loc"], other_sup, effective_day, reader=reader
+            )
+            if other_sup_unres:
+                unresolved_refs.extend(other_sup_unres)
+                continue
+            if active_other_sup:
+                continue
 
         matched_pointer = False
         for ptr in other.get("pointers", []):
@@ -2063,16 +2081,18 @@ def evaluate_decision(
                     outcome = _evaluate_once(reader, spec, effective_day)
                     if reader.verify_revision == "status":
                         after_reasons = reader.refresh_snapshot()
-                        changed = (
-                            bool(after_reasons)
-                            or reader.snapshot != before_snapshot
-                            or reader.generation != before_gen
-                        )
+                        snapshot_changed = bool(after_reasons) or reader.snapshot != before_snapshot
+                        gen_changed = reader.generation != before_gen
                     else:
-                        changed = reader.generation != before_gen
-                    if not changed:
+                        snapshot_changed = False
+                        gen_changed = reader.generation != before_gen
+                    if not snapshot_changed and not gen_changed:
                         return outcome
                     if attempt == max_status_retries:
+                        # Persistent cross-note checksum mismatch with a stable snapshot
+                        # converges to the same `missing_data` outcome as DirectEvidenceReader.
+                        if not snapshot_changed and outcome.outcome == "missing_data":
+                            return outcome
                         raise RuntimeError(
                             f"snapshot changed during decision check {spec.decision_id}"
                         )
