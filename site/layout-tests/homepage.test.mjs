@@ -83,7 +83,7 @@ for (const colorScheme of ['light', 'dark']) {
 
     test(`axe finds nothing, ${viewport.width} ${colorScheme}`, async t => {
       const page = await open(t, '', viewport, { colorScheme });
-      for (const summary of await page.locator('summary').all()) await summary.click();
+      for (const summary of await page.locator('summary:visible').all()) await summary.click();
       const { violations } = await new AxeBuilder({ page }).analyze();
       assert.deepEqual(violations.map(v => [v.id, v.nodes.map(n => n.target.join(' '))]), []);
     });

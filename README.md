@@ -7,7 +7,7 @@ Claude Desktop and Codex. The notes are plain Markdown. You can run it locally.
 [Install](#install) · [Exograph](https://exograph.ai/) · [Explore Atlas](https://exograph.ai/atlas/) ·
 [Agent guide](#for-ai-agents) · [Self-hosted preview](docs/GUIDE.md#self-hosted-quickstart)
 
-[Why I built Exograph](docs/WHY.md) · [Decision stories](https://exograph.ai/scenarios/) ·
+[Why I’m building Exograph](docs/WHY.md) · [Decision stories](https://exograph.ai/scenarios/) ·
 [Try a handoff (simulated replay)](https://exograph.ai/demo/)
 
 Pre-alpha · macOS and Linux · Apache-2.0
@@ -306,8 +306,8 @@ settings, raw answers and offline checks](docs/BENCHMARKS.md).
 | | |
 |---|---|
 | [Guide](docs/GUIDE.md) | Index code, set up a team, write from the command line, bring notes in, the eight tools |
-| [Why I built this](docs/WHY.md) | Collective intelligence, provenance and a network of independent graphs |
-| [Architecture](docs/ARCHITECTURE.md) | The system as built |
+| [Why I’m building Exograph](docs/WHY.md) | Collective intelligence, provenance and a network of independent graphs |
+| [Architecture](docs/ARCHITECTURE.md) | How the system works today |
 | [Contract](docs/CONTRACT.md) | File layout, tool signatures, identities and access. Version 2 is frozen |
 | [Evaluation](docs/EVAL.md) | The questions, the scoring and the token gate |
 | [Other tools](docs/landscape/matrix.md) | Nine memory and code-search tools on the same questions |
