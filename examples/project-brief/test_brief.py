@@ -1,0 +1,587 @@
+"""Set EXOGRAPH to the portable Rust executable. Without it only the offline tests run."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from brief import Refused, day_span, printable, project_brief, text_of
+from client import Session, ToolError
+from sample import CALLER, ELSEWHERE, ON, REPO, SINCE, VAULT, story, write_root
+
+HERE = Path(__file__).resolve().parent
+BINARY = os.environ.get("EXOGRAPH")
+
+
+def ident(pointer):
+    """The id on the page of the line that `story` points at."""
+    title, line = pointer.strip("[]").split("#^")
+    return "project/%s.md#^%s" % (title.lower(), line)
+
+
+class Offline(unittest.TestCase):
+    def test_days_a_date_covers(self):
+        self.assertEqual(day_span("2028-02"), ("2028-02-01", "2028-02-29"))
+        self.assertEqual(day_span("2026-12"), ("2026-12-01", "2026-12-31"))
+        self.assertEqual(day_span("2026"), ("2026-01-01", "2026-12-31"))
+        self.assertEqual(day_span("2026-03-09"), ("2026-03-09", "2026-03-09"))
+
+    def test_no_control_or_bidi_reaches_a_terminal(self):
+        self.assertEqual(printable("a\x1b[2J\u202eb\nc"), "a\\x1b[2J\\u202eb\\nc")
+
+    def test_days_asked_for(self):
+        for since, on in (("9 March", ON), ("2026-3-9", ON), (ON, SINCE), (SINCE, "2999-01-01")):
+            with self.assertRaises(Refused):
+                project_brief(None, VAULT, since, on)
+
+    def test_client_only_reads(self):
+        with self.assertRaises(ValueError):
+            Session.call(None, "note_append", note="a.md")
+
+
+@unittest.skipUnless(BINARY, "EXOGRAPH is not set")
+class Live(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        cls.work, cls.made = Path(work.name), 0
+        cls.at = story()[1]
+        cls.root = cls.build()
+
+    @classmethod
+    def build(cls, notes=None, **more):
+        cls.made += 1
+        return write_root(cls.work / str(cls.made), BINARY, notes, **more)
+
+    def ask(self, root=None, since=SINCE, on=ON, caller=CALLER, vault=VAULT, wrap=lambda c: c, **more):
+        with Session(BINARY, root or self.root, caller, quiet=True) as client:
+            return project_brief(wrap(client), vault, since, on, **more)
+
+    def with_lines(self, change, **more):
+        notes, at = story()
+        change(notes, at)
+        return self.build(notes, **more), at
+
+    # ---- the lead ----
+
+    def test_lead(self):
+        out = self.ask()
+        lead = out["lead"]
+        self.assertEqual((out["state"], out["evidence_cutoff"]), ("changed", ON))
+        self.assertEqual(lead["id"], ident(self.at["new aim"]))
+        self.assertEqual((lead["basis"], lead["status"], lead["kind"]), ("human", "current", "new"))
+        self.assertEqual([x["id"] for x in lead["previous"]], [ident(self.at["aim"])])
+        self.assertEqual(lead["previous"][0]["says"], "The guide leads along the shortest tour")
+        source = lead["sources"][0]
+        text = (self.root / "vaults" / VAULT / source["note"]).read_bytes()
+        self.assertEqual(source["checksum"], "sha256:" + hashlib.sha256(text).hexdigest())
+        self.assertEqual((source["at"], source["state"]), ("m3", "opened"))
+        self.assertIn("along tours without stairs", source["passage"])
+        self.assertNotIn("two languages", source["passage"])
+        self.assertEqual(lead["next_steps"], [{"id": ident(self.at["next"]), "how": "rests on what was replaced",
+                                               "says": "Record the tour of the east stairs"}])
+        self.assertEqual(lead["unresolved"]["id"], ident(self.at["may rc3"]))
+
+    def test_order_does_not_follow_the_clock(self):
+        """The aim changed first in the period, and leads all the same."""
+        out = self.ask()
+        self.assertEqual([x["id"] for x in out["also_changed"]],
+                         [ident(self.at["files"]), ident(self.at["closing"])])
+        self.assertLess(out["lead"]["written"], out["also_changed"][0]["written"])
+
+    def test_step_that_depends_on_a_change_comes_before_a_goal(self):
+        def change(notes, at):
+            notes["Plan"] = []
+            notes.add("Plan", "next", "Cut the files of the east wing " + at["files"], "omar", "2026-03-13")
+        root, at = self.with_lines(change)
+        self.assertEqual(self.ask(root)["lead"]["id"], ident(at["files"]))
+
+    def test_no_next_step_is_said(self):
+        root, at = self.with_lines(lambda notes, at: notes.pop("Plan"))
+        lead = self.ask(root)["lead"]
+        self.assertEqual(lead["id"], ident(at["new aim"]))
+        self.assertIn("no recorded next step links to it", lead["why_here"])
+
+    def test_done_steps_are_no_decisions(self):
+        def change(notes, at):
+            notes.add("Plan", "supersedes", "Done, the east stairs are recorded " + at["next"], "omar", "2026-03-15")
+        root, at = self.with_lines(change)
+        out = self.ask(root)
+        self.assertEqual((out["steps"]["new"], out["steps"]["replaced"]), (0, 1))
+        self.assertEqual(out["steps"]["newest"]["says"], "Done, the east stairs are recorded")
+        self.assertEqual(out["lead"]["id"], ident(at["new aim"]))
+        self.assertEqual(out["lead"]["next_steps"], [])
+        self.assertEqual(self.ask(root, since="2026-03-15")["state"], "quiet")
+
+    # ---- decision, inference, check ----
+
+    def test_passing_check_is_no_approval(self):
+        out = self.ask()
+        claim = next(x for x in out["unconfirmed"] if x["id"] == ident(self.at["tests pass"]))
+        self.assertEqual((claim["basis"], claim["still_stands"]), ("check", [ident(self.at["may rc3"])]))
+        self.assertEqual([x["basis"] for x in out["lead"]["unresolved"]["not_an_answer"]], ["check"])
+        self.assertEqual(out["checks"]["count"], 1)
+
+    def test_endorsed_or_human_check_is_still_a_check(self):
+        def change(notes, at):
+            notes.add("Release", "endorsed", "I saw the log " + at["tests pass"], "omar", "2026-03-14")
+        root, at = self.with_lines(change)
+        self.assertEqual(self.ask(root)["lead"]["unresolved"]["not_an_answer"][0]["basis"], "check")
+
+    def test_two_signs_of_a_machine(self):
+        """The frontmatter of the build log, and who speaks in the third message of the thread."""
+        def change(notes, at):
+            at["log"] = notes.add("Audio", "goal", "Ship rc3", "relay", "2026-03-15", ("Build log 2026-03-13", "m1"))
+            at["bot"] = notes.add("Audio", "goal", "Ship 140", "relay", "2026-03-15", ("Audio thread 2026-03-12", "m3"))
+            at["person"] = notes.add("Audio", "goal", "Ship 141", "relay", "2026-03-15", ("Audio thread 2026-03-12", "m2"))
+        root, at = self.with_lines(change)
+        for name, basis in (("log", "check"), ("bot", "check"), ("person", "human")):
+            self.assertEqual(self.ask(root, expand=ident(at[name]))["item"]["basis"], basis, name)
+
+    def test_decision_over_an_inference_over_a_decision(self):
+        def change(notes, at):
+            guess = notes.add("Audio", "supersedes", "Use the bundle " + at["files"], "relay", "2026-03-13", tag="hunch")
+            at["last"] = notes.add("Audio", "supersedes", "One file for each floor " + guess, "ines", "2026-03-14")
+        root, at = self.with_lines(change)
+        out = self.ask(root)
+        self.assertEqual(self.ask(root, expand=ident(at["files"]))["item"]["status"], "replaced")
+        self.assertIn(ident(at["last"]), [x["id"] for x in out["also_changed"]])
+        self.assertNotIn(ident(at["files"]), [x["id"] for x in out["also_changed"]])
+
+    def test_yes_of_a_person_answers(self):
+        def change(notes, at):
+            at["yes"] = notes.add("Release", "supersedes", "Yes to rc3 for the testers " + at["may rc3"],
+                                  "ines", "2026-03-15")
+        root, at = self.with_lines(change)
+        out = self.ask(root)
+        self.assertNotIn(ident(at["may rc3"]), json.dumps([out["lead"]["unresolved"], out.get("open")]))
+        self.assertIn(ident(at["yes"]), [x["id"] for x in out["also_changed"]])
+
+    def test_yes_that_replaces_a_check_is_a_decision(self):
+        def change(notes, at):
+            check = notes.add("Release", "check", "Build rc4 passes", "relay", "2026-03-14")
+            at["yes"] = notes.add("Release", "supersedes", "Yes to rc4 " + check, "ines", "2026-03-15")
+        root, at = self.with_lines(change)
+        self.assertIn(ident(at["yes"]), [x["id"] for x in self.ask(root)["also_changed"]])
+
+    def test_inference_ends_no_decision_until_a_person_endorses_it(self):
+        def change(notes, at):
+            at["guess"] = notes.add("Audio", "supersedes", "Files are too slow, use the bundle " + at["files"],
+                                    "relay", "2026-03-14", tag="inferred")
+        root, at = self.with_lines(change)
+        out = self.ask(root)
+        self.assertIn(ident(at["files"]), [x["id"] for x in out["also_changed"]])
+        claim = next(x for x in out["unconfirmed"] if x["id"] == ident(at["guess"]))
+        self.assertEqual((claim["basis"], claim["still_stands"]), ("inference", [ident(at["files"])]))
+
+        def endorse(notes, at):
+            change(notes, at)
+            notes.add("Audio", "endorsed", "Right " + at["guess"], "ines", "2026-03-15")
+        root, at = self.with_lines(endorse)
+        ids = [x["id"] for x in self.ask(root)["also_changed"]]
+        self.assertIn(ident(at["guess"]), ids)
+        self.assertNotIn(ident(at["files"]), ids)
+
+    def test_agent_cannot_endorse_itself(self):
+        def change(notes, at):
+            at["guess"] = notes.add("Audio", "decision", "Drop the player", "relay", "2026-03-14", tag="inferred")
+            notes.add("Audio", "endorsed", "Sure " + at["guess"], "relay", "2026-03-15")
+        root, at = self.with_lines(change)
+        self.assertIn(ident(at["guess"]), [x["id"] for x in self.ask(root)["unconfirmed"]])
+
+    def test_stated_without_a_source_that_opens(self):
+        def change(notes, at):
+            at["none"] = notes.add("Audio", "goal", "Win a prize", "relay", "2026-03-15")
+            at["gone"] = notes.add("Audio", "goal", "Win two", "relay", "2026-03-15", ("No such call", "m1"))
+            at["no message"] = notes.add("Audio", "goal", "Win three", "relay", "2026-03-15",
+                                         ("Audio thread 2026-03-12", "m9"))
+            at["no source"] = notes.add("Audio", "goal", "Win four", "relay", "2026-03-15", ("Release", "m1"))
+        root, at = self.with_lines(change)
+        out = self.ask(root)
+        self.assertEqual(out["lead"]["id"], ident(at["new aim"]))
+        got = {x["id"]: x["basis"] for x in out["unconfirmed"]}
+        self.assertEqual(out["unconfirmed_left_out"], 2)
+        self.assertEqual(set(got.values()), {"unverified"})
+        for name in ("none", "gone", "no message", "no source"):
+            self.assertEqual(self.ask(root, expand=ident(at[name]))["item"]["basis"], "unverified", name)
+
+    # ---- time ----
+
+    def test_future_decision_is_not_guidance(self):
+        out = self.ask()
+        [later] = out["not_yet_in_effect"]
+        self.assertEqual((later["id"], later["starts"]), (ident(self.at["two languages"]), "2026-04-01"))
+        self.assertEqual(later["until_then"], [ident(self.at["one language"])])
+        self.assertNotIn(later["id"], json.dumps([out["lead"], out["also_changed"]]))
+        started = self.ask(since="2026-03-25", on="2026-04-01")["lead"]
+        self.assertEqual((started["id"], started["kind"]), (later["id"], "effective"))
+
+    def test_late_entry_is_flagged(self):
+        late = {x["id"]: x["kind"] for x in self.ask()["also_changed"]}
+        self.assertEqual(late[ident(self.at["closing"])], "late")
+        self.assertEqual(late[ident(self.at["files"])], "new")
+
+    def test_cutoff_leaves_out_what_was_written_later(self):
+        out = self.ask(on="2026-03-11")
+        self.assertEqual(out["lead"]["id"], ident(self.at["new aim"]))
+        self.assertNotIn("also_changed", out)
+        self.assertEqual(out["coverage"]["written_after_the_cutoff"], 6)
+        # The replacement of the bundle came on the 12th, so on the 11th the bundle stands.
+        old = self.ask(on="2026-03-11", expand=ident(self.at["bundle"]))["item"]
+        self.assertEqual(old["status"], "current")
+
+    def test_ended_with_nothing_in_its_place(self):
+        def change(notes, at):
+            at["pass"] = notes.add("Hours", "rule", "Testers enter for free", "ines", "2026-02-20",
+                                   effective="2026-02-20", end="2026-03-12")
+        root, at = self.with_lines(change)
+        [found] = [x for x in self.ask(root)["also_changed"] if x["id"] == ident(at["pass"])]
+        self.assertEqual(found["kind"], "ended")
+
+    def test_plan_called_off_before_it_starts(self):
+        def change(notes, at):
+            at["off"] = notes.add("Words", "supersedes", "One language stays " + at["two languages"],
+                                  "ines", "2026-03-14")
+        root, at = self.with_lines(change)
+        out = self.ask(root)
+        self.assertNotIn("not_yet_in_effect", out)
+        item = self.ask(root, expand=ident(at["off"]))["item"]
+        self.assertEqual(item["previous"][0]["id"], ident(at["one language"]))
+        self.assertEqual((item["previous"][0]["state"], item["corrected_in_between"]),
+                         ("current", [ident(at["two languages"])]))
+        # Its first day comes and goes, and one language still holds.
+        self.assertEqual(self.ask(root, on="2026-04-02", expand=ident(at["one language"]))["item"]["status"], "current")
+
+    # ---- what the result has to survive ----
+
+    def test_session_change_and_rebuilt_index(self):
+        first = self.ask()
+        self.assertEqual(self.ask(), first)
+        other = self.ask(caller=["--as", "person:ines"])
+        self.assertEqual({**other, "scope": 0}, {**first, "scope": 0})
+        root = self.build()
+        before = self.ask(root)
+        shutil.rmtree(root / "index")
+        subprocess.run([BINARY, "sync", "--root", str(root)], check=True, capture_output=True)
+        self.assertEqual(self.ask(root), before)
+        self.assertEqual({**before, "scope": 0}, {**first, "scope": 0})
+
+    def test_flood(self):
+        def change(notes, at):
+            for n in range(200):
+                notes.add("Log", "status", "Part %d tidied up" % n, "relay", "2026-03-15")
+            for n in range(60):
+                notes.add("Log", "check", "Build %d passes" % n, "relay", "2026-03-15")
+        root, _ = self.with_lines(change, commits=300)
+        calm, flood = self.ask(), self.ask(root, repos=[REPO])
+        for part in ("lead", "also_changed", "unconfirmed", "not_yet_in_effect", "open"):
+            self.assertEqual(flood[part], calm[part], part)
+        self.assertEqual(flood["coverage"]["commits"], {"counted_never_ranked": {REPO: 300}})
+        self.assertEqual(flood["checks"]["count"], 61)
+        self.assertLess(len(json.dumps(flood)), len(json.dumps(calm)) + 300)
+        some = self.ask(root, on="2026-03-12", repos=[REPO])["coverage"]["commits"]
+        self.assertEqual(some, {"counted_never_ranked": {REPO: 172}})
+        quiet = self.ask(root, since="2026-03-15", repos=[REPO])
+        self.assertEqual(quiet["state"], "quiet")
+
+    def test_correction(self):
+        def change(notes, at):
+            at["fixed"] = notes.add("Direction", "supersedes", "Tours without stairs, lifts only with staff "
+                                    + at["new aim"], "ines", "2026-03-13")
+        root, at = self.with_lines(change)
+        lead = self.ask(root)["lead"]
+        self.assertEqual(lead["id"], ident(at["fixed"]))
+        self.assertEqual([x["id"] for x in lead["previous"]], [ident(at["aim"])])
+        self.assertEqual(lead["corrected_in_between"], [ident(at["new aim"])])
+        self.assertEqual(lead["next_steps"][0]["id"], ident(at["next"]))
+        # For somebody who was there on the 11th the first change is what held before.
+        later = self.ask(root, since="2026-03-12")["lead"]
+        self.assertEqual(later["next_steps"][0]["how"], "rests on what was replaced")
+        self.assertEqual([x["id"] for x in later["previous"]], [ident(at["new aim"])])
+
+    def test_correction_that_reaches_back(self):
+        def change(notes, at):
+            at["fixed"] = notes.add("Direction", "supersedes", "Only the ground floor " + at["new aim"],
+                                    "ines", "2026-03-13", effective="2026-03-01")
+        root, at = self.with_lines(change)
+        lead = self.ask(root)["lead"]
+        self.assertEqual((lead["id"], lead["kind"]), (ident(at["fixed"]), "late"))
+        self.assertEqual([(x["id"], x["state"]) for x in lead["previous"]], [(ident(at["aim"]), "replaced")])
+
+    def test_conflicting_source(self):
+        def change(notes, at):
+            at["no"] = notes.add("Direction", "contradiction", "Omar heard that the stairs stay " + at["new aim"],
+                                 "relay", "2026-03-14", ("Audio thread 2026-03-12", "m1"))
+        root, at = self.with_lines(change)
+        lead = self.ask(root)["lead"]
+        self.assertEqual((lead["id"], lead["status"]), (ident(at["new aim"]), "disputed"))
+        self.assertEqual((lead["unresolved"]["what"], lead["unresolved"]["id"]), ("objection", ident(at["no"])))
+
+    def test_guess_against_a_decision_is_open_and_no_dispute(self):
+        def change(notes, at):
+            at["no"] = notes.add("Direction", "contradiction", "The stairs may matter " + at["new aim"],
+                                 "relay", "2026-03-14", tag="hunch")
+        root, at = self.with_lines(change)
+        lead = self.ask(root)["lead"]
+        self.assertEqual((lead["status"], lead["unresolved"]["id"]), ("current", ident(at["no"])))
+
+    def test_two_decisions_replace_one(self):
+        def change(notes, at):
+            at["rival"] = notes.add("Direction", "supersedes", "The guide leads to the cafe " + at["aim"],
+                                    "omar", "2026-03-11")
+        root, at = self.with_lines(change)
+        lead = self.ask(root)["lead"]
+        self.assertEqual((lead["status"], lead["unresolved"]["what"]), ("disputed", "competing decision"))
+        self.assertEqual({lead["id"], lead["unresolved"]["id"]}, {ident(at["rival"]), ident(at["new aim"])})
+
+    def test_settled_objection_is_closed(self):
+        def change(notes, at):
+            notes.add("Crash", "supersedes", "The old player causes it " + at["cause"], "omar", "2026-03-15")
+        root, at = self.with_lines(change)
+        self.assertNotIn(ident(at["not the cause"]), json.dumps(self.ask(root)))
+
+    def test_quiet_stays_quiet(self):
+        out = self.ask(since="2026-03-15")
+        self.assertEqual(out["state"], "quiet")
+        for part in ("lead", "also_changed", "unconfirmed", "not_yet_in_effect", "open", "checks"):
+            self.assertNotIn(part, out)
+        self.assertEqual(out["open_before"], 2)
+        self.assertLess(len(json.dumps(out)), 1100)
+
+    def test_new_question_alone_is_waiting(self):
+        root, at = self.with_lines(lambda notes, at: notes.add(
+            "Release", "question", "Who tests the lifts?", "omar", "2026-03-15"))
+        out = self.ask(root, since="2026-03-15")
+        self.assertEqual((out["state"], "lead" in out), ("waiting", False))
+        self.assertIn("Who tests the lifts?", [x["says"] for x in out["open"]])
+
+    # ---- scope, access and coverage ----
+
+    def test_nothing_from_outside_the_project_ranks_or_shows(self):
+        alone = self.build(elsewhere=False)
+        self.assertEqual(self.ask(alone), self.ask())
+        page = json.dumps(self.ask()) + json.dumps(self.ask(expand=ident(self.at["new aim"])))
+        for vault, line in ELSEWHERE.items():
+            self.assertNotIn(vault, page)
+            self.assertNotIn(line.split("] ")[1].split(" #")[0], page)
+
+    def test_vault_out_of_reach_answers_as_one_that_is_not_there(self):
+        said = []
+        for vault in ("team/board", "person/ines", "team/no-such"):
+            with self.assertRaises(Refused) as refused:
+                self.ask(vault=vault)
+            said.append(str(refused.exception))
+        self.assertEqual(len(set(said)), 1)
+        self.assertEqual(self.ask(vault="team/board", caller=["--as", "person:ines"])["state"], "changed")
+
+    def test_folder(self):
+        def change(notes, at):
+            notes["Archive"] = list(notes["Audio"])
+        root, at = self.with_lines(change)
+        folder = root / "vaults" / VAULT / "old"
+        folder.mkdir()
+        (root / "vaults" / VAULT / "project/audio.md").rename(folder / "audio.md")
+        subprocess.run([BINARY, "sync", "--root", str(root)], check=True, capture_output=True)
+        out = self.ask(root, folder="old/")
+        self.assertEqual(out["lead"]["id"], "old/audio.md#^" + ident(at["files"])[-12:])
+        self.assertEqual([x["id"] for x in out["lead"]["previous"]],
+                         ["old/audio.md#^" + ident(at["bundle"])[-12:]])
+        missing = self.ask(root, folder="ol")
+        self.assertEqual((missing["state"], missing["coverage"]["complete"]), ("incomplete", False))
+
+    def test_unreadable_note_is_no_quiet_project(self):
+        root = self.build()
+        (root / "vaults" / VAULT / "project/link.md").symlink_to(root / "exograph.toml")
+        subprocess.run([BINARY, "sync", "--root", str(root)], check=True, capture_output=True)
+        out = self.ask(root, since="2026-03-15")
+        self.assertEqual(out["state"], "incomplete")
+        self.assertIn("unreadable", out["coverage"]["gaps"][0])
+
+    def test_line_without_a_day(self):
+        root, _ = self.with_lines(lambda notes, at: notes.add("Hours", "decision", "Tea at four", "omar", None))
+        out = self.ask(root, since="2026-03-15")
+        self.assertEqual(out["state"], "quiet")
+        self.assertIn("1 line has no usable day of writing", out["headline"])
+
+    def test_unknown_repository(self):
+        out = self.ask(repos=["example.test/no/such"])
+        self.assertEqual(out["coverage"]["gaps"], ["the commits of example.test/no/such could not be counted"])
+        self.assertEqual(self.ask(since="2026-03-15", repos=["example.test/no/such"])["state"], "quiet")
+
+    def test_cut_and_moving_searches(self):
+        class Altered:
+            def __init__(self, client, alter):
+                self.client, self.alter, self.searches = client, alter, 0
+
+            def call(self, tool, **args):
+                if tool == "search" and "group_by" not in args:
+                    self.searches += 1
+                    return self.alter(self, args)
+                return self.client.call(tool, **args)
+
+        def cut_when_large(self, args):
+            body = self.client.call("search", **args)
+            return {**body, "hits": body["hits"][:1], "cut": True} if args["limit"] > 4 else body
+
+        def always_cut(self, args):
+            return {**self.client.call("search", **args), "cut": True}
+
+        def moves_once(self, args):
+            if self.searches == 1:
+                raise ToolError("search", {"code": "cursor_expired", "message": "moved"})
+            return self.client.call("search", **args)
+
+        def torn_once(self, args):
+            body = self.client.call("search", **args)
+            if self.searches == 1:
+                hit = next(x for x in body["hits"] if x["line"]["loc"]["note"] == "project/direction.md")
+                hit["line"]["loc"]["checksum"], hit["text"] = "sha256:0", ["- [goal] An older text"]
+            return body
+
+        def moves(self, args):
+            raise ToolError("search", {"code": "cursor_expired", "message": "moved"})
+
+        plain = self.ask()
+        self.assertEqual(self.ask(wrap=lambda c: Altered(c, cut_when_large)), plain)
+        self.assertEqual(self.ask(wrap=lambda c: Altered(c, moves_once)), plain)
+        self.assertEqual(self.ask(wrap=lambda c: Altered(c, torn_once)), plain)
+        self.assertFalse(self.ask(wrap=lambda c: Altered(c, always_cut))["coverage"]["complete"])
+        self.assertEqual(self.ask(wrap=lambda c: Altered(c, always_cut), since="2026-03-15")["state"], "incomplete")
+        with self.assertRaises(Refused):
+            self.ask(wrap=lambda c: Altered(c, moves))
+
+    def test_same_line_in_two_notes(self):
+        """The id alone does not say which is replaced. The links do."""
+        def change(notes, at):
+            notes["Zoo"] = [notes["Audio"][0]]
+        root, at = self.with_lines(change)
+        item = self.ask(root, expand=ident(at["files"]))["item"]
+        self.assertEqual([x["id"] for x in item["previous"]], [ident(at["bundle"])])
+        other = self.ask(root, expand="project/zoo.md#^" + ident(at["bundle"])[-12:])["item"]
+        self.assertEqual(other["status"], "current")
+
+    def test_endorsement_of_one_of_two_same_lines(self):
+        def change(notes, at):
+            guess = notes.add("Audio", "decision", "Drop the player", "relay", "2026-03-14", tag="inferred")
+            at["one"], at["two"] = guess, guess.replace("Audio", "Zoo")
+            notes["Zoo"] = [notes["Audio"][-1]]
+            notes.add("Zoo", "endorsed", "Yes " + at["two"], "ines", "2026-03-15")
+        root, at = self.with_lines(change)
+        self.assertEqual([self.ask(root, expand=ident(at[x]))["item"]["basis"] for x in ("one", "two")],
+                         ["inference", "human"])
+
+    def test_long_text_stays_short(self):
+        def change(notes, at):
+            for n in range(30):
+                notes.add("Long", "decision", "é\u202e" * 900 + str(n), "ines", "2026-03-14")
+        root, _ = self.with_lines(change)
+        out = self.ask(root)
+        self.assertEqual((len(out["also_changed"]), out["also_changed_left_out"]), (3, 29))
+        self.assertLess(len(json.dumps(out, ensure_ascii=False).encode()), 9000)
+        self.assertNotIn("\u202e", text_of(out, "x"))
+
+    def test_every_id_expands(self):
+        out = self.ask()
+        ids = {out["lead"]["id"], *(x["id"] for part in ("also_changed", "unconfirmed", "not_yet_in_effect", "open")
+                                    for x in out[part])}
+        self.assertGreater(len(ids), 5)
+        for one in ids:
+            item = self.ask(expand=one)
+            self.assertEqual(item["item"]["id"], one)
+            self.assertNotIn(one, [x["id"] for x in item["item"]["unresolved"]])
+            self.assertIn(item["item"]["quote"].removeprefix("- ")[:20],
+                          (self.root / "vaults" / VAULT / one.split("#^")[0]).read_text(encoding="utf-8"))
+            text_of(item, "x")
+        with self.assertRaises(Refused):
+            self.ask(expand="project/release.md#^000000000000")
+
+    # ---- known limits: these say what the page does NOT notice ----
+
+    def test_limits(self):
+        def only_in_a_source(notes, at):
+            notes["Direction"] = notes["Direction"][:1]
+        root, at = self.with_lines(only_in_a_source)
+        self.assertEqual(self.ask(root)["lead"]["id"], ident(at["files"]))
+
+        def conflict_without_a_pointer(notes, at):
+            notes.add("Shop", "goal", "The guide leads along the shortest tour again", "omar", "2026-03-11")
+        root, at = self.with_lines(conflict_without_a_pointer)
+        self.assertEqual(self.ask(root)["lead"]["status"], "current")
+
+        def answer_without_a_pointer(notes, at):
+            notes.add("Release", "decision", "Yes to rc3 for the testers", "ines", "2026-03-15")
+        root, at = self.with_lines(answer_without_a_pointer)
+        self.assertEqual(self.ask(root)["lead"]["unresolved"]["id"], ident(at["may rc3"]))
+
+        def guess_that_cites_a_person(notes, at):
+            at["false"] = notes.add("Plan", "goal", "The guide needs no testers", "relay", "2026-03-15",
+                                    ("Weekly call 2026-03-10", "m5"))
+        root, at = self.with_lines(guess_that_cites_a_person)
+        self.assertEqual(self.ask(root, expand=ident(at["false"]))["item"]["basis"], "human")
+
+    # ---- the two ways in ----
+
+    def run_cli(self, *more, root=None):
+        return subprocess.run([sys.executable, HERE / "brief.py", "--binary", BINARY, "--root", root or self.root,
+                               *CALLER, "--vault", VAULT, "--since", SINCE, "--on", ON, *more],
+                              capture_output=True, encoding="utf-8", timeout=60)
+
+    def test_command(self):
+        def tree():
+            return {p: p.read_bytes() for p in (self.root / "vaults").rglob("*") if p.is_file()}
+        before = tree()
+        done = self.run_cli("--json")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(json.loads(done.stdout), self.ask())
+        text = self.run_cli().stdout
+        for words in ("LEAD\n  The guide leads along tours without stairs", "Before  The guide leads along the shortest",
+                      "Automated check. Not an approval", "NOT YET IN EFFECT", "Late entry", "--expand '<id>'"):
+            self.assertIn(words, text)
+        self.assertIn("THE LINE", self.run_cli("--expand", ident(self.at["files"])).stdout)
+        self.assertEqual(tree(), before)
+        failed = self.run_cli(root=self.work / "nowhere")
+        self.assertEqual((failed.returncode, failed.stdout), (1, ""))
+        self.assertIn("It said: ", failed.stderr)
+
+    def talk(self, *requests, launch=("--vault", VAULT), root=None):
+        frames = "".join(json.dumps({"jsonrpc": "2.0", **x}) + "\n" for x in requests)
+        done = subprocess.run([sys.executable, HERE / "server.py", "--binary", BINARY, "--root", root or self.root,
+                               *CALLER, *launch], input=frames, capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return [json.loads(x) for x in done.stdout.splitlines()]
+
+    def test_mcp(self):
+        def call(ident, **args):
+            return {"id": ident, "method": "tools/call", "params": {"name": "project_brief", "arguments": args}}
+        got = self.talk({"id": 1, "method": "initialize", "params": {}}, {"method": "notifications/initialized"},
+                        {"id": 2, "method": "tools/list"}, call(3, since=SINCE, on=ON),
+                        call(4, since=SINCE, on=ON, expand=ident(self.at["files"])), call(5), call(6, since=SINCE, x="y"),
+                        call(7, since=SINCE, vault="team/board"), {"id": 8, "method": "ping"})
+        self.assertEqual([x["id"] for x in got], [1, 2, 3, 4, 5, 6, 7, 8])
+        [tool] = got[1]["result"]["tools"]
+        self.assertEqual((tool["name"], tool["annotations"]["readOnlyHint"]), ("project_brief", True))
+        self.assertEqual(got[2]["result"]["structuredContent"], self.ask())
+        self.assertEqual(json.loads(got[2]["result"]["content"][0]["text"]), self.ask())
+        self.assertEqual(got[3]["result"]["structuredContent"], self.ask(expand=ident(self.at["files"])))
+        self.assertEqual([got[4]["error"]["code"], got[5]["error"]["code"]], [-32602, -32602])
+        self.assertEqual(got[6]["result"]["structuredContent"], {"error": "This caller can read no such vault."})
+        self.assertTrue(got[6]["result"]["isError"])
+
+    def test_mcp_tells_nothing_of_a_failure(self):
+        [got] = self.talk({"id": 1, "method": "tools/call", "params": {
+            "name": "project_brief", "arguments": {"since": SINCE}}}, root=self.work / "nowhere")
+        self.assertTrue(got["result"]["isError"])
+        self.assertNotIn("nowhere", json.dumps(got))
+        [got] = self.talk({"id": 1, "method": "tools/call", "params": {
+            "name": "project_brief", "arguments": {"since": SINCE}}}, launch=())
+        self.assertIn("Name a vault", json.dumps(got))
+
+
+if __name__ == "__main__":
+    unittest.main()
