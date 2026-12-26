@@ -350,6 +350,9 @@ def findings_of(claim, rechecked):
         else:
             kind = {"gone": "code_gone", "unresolved": "code_unavailable"}[pin["drift"]]
         more = {"basis": pin["basis"]}
+        if pin.get("cut"):
+            yield kind, pin["anchor"], {**more, "cited_cut": True}
+            continue
         if pin.get("head"):
             more["indexed_head"] = pin["head"]
             if pin["drift"] == "changed":
@@ -367,7 +370,7 @@ def rechecked_places(claim):
     out = {}
     for by in claim.endorsed_by:
         for pin in by.anchors:
-            if pin["drift"] == "none":
+            if pin["drift"] == "none" and not pin.get("cut"):
                 out.setdefault(place_of(pin["anchor"]), by.loc())
     return out
 

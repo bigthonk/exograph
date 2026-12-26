@@ -65,7 +65,11 @@ so only the findings add up across groups. Repeating a citation within one decis
 no weight. Disputes and lack of evidence have no target to repair. History and rechecked
 pins stay set aside.
 
-Counts cover the scan before `--skip` and `--limit`, which page each queue separately.
+For an unconfigured repository the server and client take the first three segments
+of the pin as its id. Check that guess before acting. It can combine different
+repositories under the same subgroup.
+
+Counts cover the scan before paging. The same `--skip` and `--limit` apply to each queue.
 Each group lists up to ten decisions and ten findings per decision, with omission counts.
 Page through the individual queue to inspect other decisions. The same identity, vault
 filter and coverage limits apply. If detailed repository status fails or is incomplete,

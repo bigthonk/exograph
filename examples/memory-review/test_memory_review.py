@@ -752,15 +752,51 @@ class PartialTest(unittest.TestCase):
         return memory_review.report(call, ON, limit=50, **options)
 
     def test_incomplete_status_is_not_evidence_of_an_absent_repository(self):
-        def incomplete(tool, params, answer):
-            if tool == "status" and params.get("verbosity") == "detailed":
-                answer.update(repos=[], cut=True)
+        def failed(answer):
+            raise memory_review.Failed("status", {"code": "internal", "message": "disk"})
 
-        out = self.changed(incomplete, grouped=True)
-        self.assertPartial(out, "repository details")
-        rows = out["repairs"]["items"]
-        self.assertEqual(rows[-1]["cause"], "unknown")
-        self.assertNotIn("repo_unavailable", [row["cause"] for row in rows])
+        for change in (failed, lambda a: a.update(cut=True), lambda a: a.update(repos=[]),
+                       lambda a: a["server"].update(config_error="line 3")):
+            def incomplete(tool, params, answer):
+                if tool == "status" and params.get("verbosity") == "detailed":
+                    change(answer)
+
+            out = self.changed(incomplete, grouped=True)
+            self.assertPartial(out, "repository details")
+            rows = out["repairs"]["items"]
+            self.assertEqual(rows[-1]["cause"], "unknown")
+            self.assertNotIn("repo_unavailable", [row["cause"] for row in rows])
+
+    def test_an_indexed_repository_with_a_headless_pin_has_an_unknown_failure(self):
+        archive = "example.test/copperplate/archive"
+
+        def configured(tool, params, answer):
+            if tool == "status" and params.get("verbosity") == "detailed":
+                answer["repos"].append({"repo": archive, "ref": "HEAD", **index})
+                answer["totals"]["repos"] += 1
+
+        for index, cause in (({}, "repo_unavailable"), ({"indexed": "a" * 40}, "unknown")):
+            rows = self.changed(configured, grouped=True)["repairs"]["items"]
+            self.assertEqual([r["cause"] for r in rows if archive in r["target"]], [cause])
+
+    def test_a_cut_pin_cannot_identify_a_place_or_a_revision(self):
+        def shortened(tool, params, answer):
+            if tool == "search":
+                for hit in answer["hits"]:
+                    for pin in hit["line"]["anchors"]:
+                        if pin["drift"] in ("unresolved", "changed"):
+                            pin.update(anchor="code://example.test/copperplate/", cut=True)
+
+        out = self.changed(shortened, grouped=True)
+        self.assertPartial(out, "too long")
+        unknown = [row for row in out["repairs"]["items"] if row["cause"] == "unknown"]
+        # Even the rechecked refund pin cannot be matched to its endorsement by a prefix.
+        self.assertEqual(len(unknown), 4)
+        self.assertIn("refunds.md", [row["decisions"][0]["decision"]["note"] for row in unknown])
+        for row in unknown:
+            self.assertTrue(row["target_cut"])
+            self.assertEqual(row["affected"], 1)
+            self.assertNotIn("at_head", row["decisions"][0]["findings"][0])
 
     def test_cut_source_titles_do_not_establish_a_common_cause(self):
         def shortened(tool, params, answer):
