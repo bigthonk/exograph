@@ -75,8 +75,9 @@ python3 scripts/client-versions/check_clients.py \
   --intended-root "$HOME/exograph"
 ```
 
-With authorized UI and HTTP probes, explicit server PIDs, release SHA-256 verification,
-and manual `status` captures from stdio clients:
+With authorized loopback UI and HTTP probes, explicit server PIDs, and release SHA-256
+verification (full exit `0` verification on Linux when kernel socket + mount/root
+correlation succeeds):
 
 ```sh
 python3 scripts/client-versions/check_clients.py \
@@ -87,14 +88,21 @@ python3 scripts/client-versions/check_clients.py \
   --ui-url http://127.0.0.1:4747 \
   --ui-token-env EXOGRAPH_UI_TOKEN \
   --pid ui=12340 \
-  --http-url https://memory.example.org/mcp \
+  --http-url http://127.0.0.1:8080/mcp \
   --http-token-env EXOGRAPH_HTTP_TOKEN \
   --pid http=12341 \
-  --pid claude-code=12345 \
-  --live-status claude-code=/tmp/claude-status.json \
   --redact-paths \
   --json
 ```
+
+For a hosted HTTPS endpoint behind a TLS reverse proxy (such as
+`--http-url https://memory.example.org/mcp`), a local PID cannot be positively correlated
+to the public hostname, so live root correlation is reported as `unobservable_live_root`
+(exit `3`). Similarly, for stdio assistant clients (`claude-code`, `claude-desktop`,
+`cursor`, `codex`), passing `--pid` and `--live-status` validates both independently and
+flags mismatches (`exit 1`), while marking their pairing `operator_asserted`
+(`uncorrelated_stdio_evidence`, exit `3`) because an external read-only tool cannot bind
+a pasted capture to a private stdio pipe.
 
 ### Exit codes
 
@@ -228,6 +236,7 @@ local notes.
      printf 'Backed up primary root to %s/memory\n' "$BACKUP_DIR"
    else
      printf 'Backup failed; nothing was verified.\n' >&2
+     false
    fi
    ```
 
@@ -401,9 +410,11 @@ the upgraded root after the backup) or if you kept a separate legacy root untouc
 
 ## Testing
 
-This operational verification tool does not change Exograph's retrieval, ranking, or memory
-engine, so there is no paid `eval/` model question; correctness is carried by the
-deterministic local and disposable-home smoke suite below:
+Issue [#920](https://github.com/bigthonk/exograph/issues/920) scopes this change to
+read-only operational upgrade verification under `scripts/client-versions/` with no
+changes to Exograph's memory/retrieval engine and explicitly specifies no paid model calls
+or `eval/` benchmark changes. Correctness is verified by the deterministic local and
+disposable-home smoke suite below:
 
 ```sh
 python3 scripts/client-versions/check_clients_test.py

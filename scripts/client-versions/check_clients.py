@@ -277,8 +277,14 @@ def format_report(report: dict[str, Any]) -> str:
             lines.append("  Configured root:  none")
 
         live_root = t.get("observed_live_root_identity")
+        live_root_obj = t.get("root") or {}
         if live_root:
-            live_suffix = " (live verified)" if t.get("root_identity_verified_live") else " (live MISMATCH)"
+            if t.get("root_identity_verified_live"):
+                live_suffix = " (live verified)"
+            elif live_root_obj.get("matches_intended") is False or "root_mismatch" in t["flags"]:
+                live_suffix = " (live MISMATCH)"
+            else:
+                live_suffix = " (live unverified)"
             lines.append(f"  Observed root:    {live_root}{live_suffix}")
         elif t.get("remote_status_fingerprint"):
             lines.append(
@@ -305,6 +311,8 @@ def format_report(report: dict[str, Any]) -> str:
         lines.append("Summary of findings:")
         for item in report["flags"]:
             lines.append(f"  - {item['target']}: {item['flag']}")
+    elif report.get("overall") == "no_active_targets":
+        lines.append("Summary: no configured or active client/server targets were observed (nothing verified).")
     else:
         lines.append("Summary: all active targets verified clean.")
 

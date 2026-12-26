@@ -57,6 +57,7 @@ UNOBSERVABLE_FLAGS = frozenset(
         "unobservable_live_root",
         "unobservable_binary_version",
         "unobservable_process_exe",
+        "uncorrelated_stdio_evidence",
     }
 )
 
@@ -185,6 +186,8 @@ def _evaluate_root_flags(root_info: dict[str, Any] | None, flags: list[str]) -> 
         "live_env_unreadable",
         "live_env_unavailable",
         "different_mount_namespace",
+        "different_fs_root",
+        "mount_or_root_unreadable",
         "mount_namespace_unreadable",
     ):
         _add_flag(flags, "unobservable_live_root")
@@ -219,6 +222,8 @@ def _pid_compatible_with_target(
     pid_info: dict[str, Any],
     *,
     client_transport: str | None = None,
+    expected_peer_ip: str | None = None,
+    expected_peer_port: int | None = None,
     expected_url_port: int | None = None,
     expected_url_is_loopback: bool = False,
     expected_chain: list[str] | None = None,
@@ -264,31 +269,47 @@ def _pid_compatible_with_target(
                     f"PID {pid_info['pid']} identity chain does not match client's configured --as/--for",
                 )
 
-    explicit_port = pid_info.get("explicit_port")
-    if expected_url_port is not None and explicit_port is not None and explicit_port != expected_url_port:
-        return (
-            "mismatch",
-            f"PID {pid_info['pid']} binds port {explicit_port}, which differs from probed URL port {expected_url_port}",
-        )
-
+    # Check whether endpoint-to-PID correlation is even possible BEFORE comparing ports!
     if target in ("http", "ui") and expected_url_port is not None:
         if not expected_url_is_loopback:
             return (
                 "uncorrelatable",
                 f"probed {target} URL is non-loopback; local PID {pid_info['pid']} cannot be positively correlated to a remote endpoint",
             )
-        if pid_info.get("listening_ports_checked"):
-            ports = pid_info.get("listening_ports") or []
-            if expected_url_port not in ports:
-                return (
-                    "mismatch",
-                    f"PID {pid_info['pid']} is not listening on probed loopback port {expected_url_port}",
-                )
-        else:
+        if pid_info.get("same_net_namespace") is not True:
             return (
                 "uncorrelatable",
-                f"cannot verify whether PID {pid_info['pid']} owns listening port {expected_url_port} on this platform",
+                f"PID {pid_info['pid']} network namespace differs or is unreadable; cannot correlate listening socket",
             )
+
+        explicit_port = pid_info.get("explicit_port")
+        if explicit_port is not None and explicit_port != expected_url_port:
+            return (
+                "mismatch",
+                f"PID {pid_info['pid']} binds port {explicit_port}, which differs from probed URL port {expected_url_port}",
+            )
+
+        if pid_info.get("listening_sockets_checked") and expected_peer_ip and expected_peer_port:
+            raw_sockets = pid_info.get("_listening_sockets_raw") or []
+            if (expected_peer_ip, expected_peer_port) in raw_sockets:
+                return "ok", None
+            # Wildcard bind on matching port could be shadowed by a more-specific loopback bind
+            if any(
+                pt == expected_peer_port and ip in ("0.0.0.0", "::")
+                for ip, pt in raw_sockets
+            ):
+                return (
+                    "uncorrelatable",
+                    f"PID {pid_info['pid']} listens on a wildcard address for port {expected_peer_port}; exact loopback address ownership cannot be proven",
+                )
+            return (
+                "mismatch",
+                f"PID {pid_info['pid']} is not listening on connected peer {expected_peer_ip}:{expected_peer_port}",
+            )
+        return (
+            "uncorrelatable",
+            f"cannot verify whether PID {pid_info['pid']} owns listening socket for port {expected_url_port} on this platform",
+        )
     return "ok", None
 
 
@@ -299,6 +320,8 @@ def _evaluate_pid_flags(
     client_transport: str | None = None,
     configured_root_id: str | None,
     intended_root_id: str | None,
+    expected_peer_ip: str | None = None,
+    expected_peer_port: int | None = None,
     expected_url_port: int | None,
     expected_url_is_loopback: bool = False,
     expected_chain: list[str] | None,
@@ -318,6 +341,8 @@ def _evaluate_pid_flags(
         target,
         pid_info,
         client_transport=client_transport,
+        expected_peer_ip=expected_peer_ip,
+        expected_peer_port=expected_peer_port,
         expected_url_port=expected_url_port,
         expected_url_is_loopback=expected_url_is_loopback,
         expected_chain=expected_chain,
@@ -610,6 +635,9 @@ def diagnose(
                         notes.append(
                             "configured local assistant command does not launch a stdio MCP server (expected `serve` without `--http`)"
                         )
+                    if entry.get("chain_error"):
+                        _add_flag(flags, "invalid_server_config")
+                        notes.append(f"configured identity flags invalid: {entry['chain_error']}")
 
             elif entry["remote_url_raw"] is not None:
                 configured_command = entry["remote_url"]
@@ -781,24 +809,21 @@ def diagnose(
                     "running client MCP server version was not directly observed; a fresh CLI `--version` check only reflects disk"
                 )
 
+        # Stdio PID + manual status capture cannot be cryptographically correlated across a private stdio pipe;
+        # always report operator-asserted pairing honestly instead of claiming verified session binding.
+        pairing_trust: str | None = None
+        if client_pids and client_captures:
+            pairing_trust = "operator_asserted"
+            _add_flag(flags, "uncorrelated_stdio_evidence")
+            notes.append(
+                "stdio `--pid` and manual `--live-status` capture cannot be independently correlated across a private client stdio pipe (pairing is operator-asserted)"
+            )
+
         live_root_id = (
             observed_live_root_info.get("opaque_id") if observed_live_root_info else None
         )
-        live_root_verified = bool(
-            live_root_id is not None
-            and observed_live_root_info is not None
-            and observed_live_root_info.get("matches_intended") is True
-            and not any(
-                f in flags
-                for f in (
-                    "pid_target_mismatch",
-                    "stale_process",
-                    "unobservable_process_exe",
-                    "root_mismatch",
-                    "conflicting_live_evidence",
-                )
-            )
-        )
+        # Never claim `root_identity_verified_live` for an assistant client whose stdio pipe cannot be correlated!
+        live_root_verified = False
         if client_active and live_root_id is None:
             _add_flag(flags, "unobservable_live_root")
             notes.append(
@@ -816,6 +841,7 @@ def diagnose(
                 "unobservable_instance",
                 "unobservable_live_root",
                 "unobservable_process_exe",
+                "uncorrelated_stdio_evidence",
                 "stale_process",
                 "version_mismatch",
                 "conflicting_live_evidence",
@@ -846,6 +872,7 @@ def diagnose(
                 endpoint_probe.get("observed_live_version") if endpoint_probe else None
             ),
             "live_observation_source": live_source,
+            "pairing_trust": pairing_trust,
             "live_status": _strip_internal_status(live_status_info),
             "process": clean_pids[0] if len(clean_pids) == 1 else (clean_pids or None),
             "endpoint_probe": _strip_internal_probe(endpoint_probe),
@@ -912,6 +939,12 @@ def diagnose(
 
     has_problem = any(item["flag"] in PROBLEM_FLAGS for item in all_flags)
     has_unobservable = any(item["flag"] in UNOBSERVABLE_FLAGS for item in all_flags)
+    any_active_target = any(
+        targets[name]["state"] == "configured"
+        or bool(pids_map.get(name))
+        or bool(captures_map.get(name))
+        for name in configs.ALL_TARGETS
+    )
 
     if has_problem:
         exit_status = EXIT_PROBLEM
@@ -919,6 +952,9 @@ def diagnose(
     elif has_unobservable:
         exit_status = EXIT_UNOBSERVABLE
         overall = "unobservable_manual_check_required"
+    elif not any_active_target:
+        exit_status = EXIT_UNOBSERVABLE
+        overall = "no_active_targets"
     else:
         exit_status = EXIT_OK
         overall = "verified"
@@ -969,6 +1005,8 @@ def _diagnose_service(
     remote_status_fingerprint: str | None = None
     expected_url_port: int | None = None
     expected_url_is_loopback = False
+    expected_peer_ip: str | None = None
+    expected_peer_port: int | None = None
     observed_principals: set[str] = set()
     observed_chains: list[list[str]] = []
 
@@ -1033,6 +1071,8 @@ def _diagnose_service(
 
         expected_url_port = probe_result.get("url_port")
         expected_url_is_loopback = bool(probe_result.get("url_host_is_loopback"))
+        expected_peer_ip = probe_result.get("connected_peer_ip")
+        expected_peer_port = probe_result.get("connected_peer_port")
         if probe_result.get("url_had_redacted_parts"):
             notes.append(
                 f"URL contained credentials, query or fragment that were redacted; pass tokens via --{target}-token-env or --{target}-token-file"
@@ -1046,6 +1086,8 @@ def _diagnose_service(
             observed_principals.add(p_status["_raw_principal"])
         if isinstance(p_status.get("_raw_chain"), list):
             observed_chains.append(p_status["_raw_chain"])
+        if isinstance(p_status.get("_session_chain"), list):
+            observed_chains.append(p_status["_session_chain"])
         if p_status.get("status_version"):
             observed_versions.append((f"{probe_kind}:status", p_status["status_version"]))
         if p_status:
@@ -1071,6 +1113,8 @@ def _diagnose_service(
             client_transport=None,
             configured_root_id=None,
             intended_root_id=intended_root_id,
+            expected_peer_ip=expected_peer_ip,
+            expected_peer_port=expected_peer_port,
             expected_url_port=expected_url_port,
             expected_url_is_loopback=expected_url_is_loopback,
             expected_chain=None,
@@ -1136,18 +1180,26 @@ def _diagnose_service(
     live_root_id = (
         observed_live_root_info.get("opaque_id") if observed_live_root_info else None
     )
+    # Require EVERY supplied PID to be positively correlated and conclusive before certifying live root
     live_root_verified = bool(
         live_root_id is not None
         and observed_live_root_info is not None
         and observed_live_root_info.get("matches_intended") is True
+        and bool(pid_list)
+        and len(valid_live_roots) == len(pid_list)
+        and (url is not None and probe_result is not None and probe_result.get("probe_state") == "ok")
         and not any(
             f in flags
             for f in (
                 "pid_target_mismatch",
+                "pid_not_running",
+                "pid_unreadable",
                 "stale_process",
                 "unobservable_process_exe",
+                "unobservable_live_root",
                 "root_mismatch",
                 "conflicting_live_evidence",
+                "identity_mismatch",
             )
         )
     )

@@ -13,6 +13,7 @@ import os
 import pathlib
 import re
 import shlex
+import stat
 import subprocess
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -53,9 +54,11 @@ TOKEN_PATTERN = re.compile(
 )
 BEARER_PATTERN = re.compile(r"(?i)\bBearer\s+\S+")
 VERSION_PATTERN = re.compile(
-    r"(?:^|\s)exograph\s+([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9._-]{1,24})?)(?=$|\s)"
+    r"(?:^|\s)exograph\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]{1,24})?(?:\+[A-Za-z0-9._-]{1,24})?)(?=$|\s)"
 )
-STRICT_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9._-]{1,24})?$")
+STRICT_VERSION_PATTERN = re.compile(
+    r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]{1,24})?(?:\+[A-Za-z0-9._-]{1,24})?$"
+)
 STRICT_IDENTITY_PATTERN = re.compile(r"^(?:person|agent|team):[a-z0-9][a-z0-9_-]{0,63}$")
 SCHEMA_LINE_PATTERN = re.compile(r"^\s*schema\s*=\s*([0-9]+)\s*(?:#.*)?$")
 TRIPLE_PATTERN = re.compile(r"^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?$")
@@ -82,7 +85,7 @@ def validate_version_field(raw: Any) -> str | None:
     norm = normalize_release(raw)
     if (
         norm
-        and len(norm) <= 32
+        and len(norm) <= 48
         and STRICT_VERSION_PATTERN.fullmatch(norm)
         and not TOKEN_PATTERN.search(norm)
     ):
@@ -121,16 +124,13 @@ def redact_secret_text(text: str) -> str:
 
 
 def sanitize_url(raw: str) -> tuple[str, bool]:
-    """Strip userinfo, query parameters, fragments and token-shaped path segments."""
+    """Strip userinfo, query parameters, fragments and token-shaped path segments (even on relative URLs)."""
     redacted = False
     try:
         parts = urlsplit(raw)
         _ = parts.port
     except ValueError:
         return ("[invalid-url]", True)
-    if not parts.netloc:
-        cleaned = redact_secret_text(raw)
-        return (cleaned, cleaned != raw)
     netloc = parts.netloc
     if "@" in netloc:
         _, hostport = netloc.rsplit("@", 1)
@@ -152,22 +152,25 @@ def sanitize_url(raw: str) -> tuple[str, bool]:
 def redact_path_text(
     path_text: str, home: pathlib.Path | None, redact_paths: bool, *, opaque_label: str | None = None
 ) -> str:
-    """Optionally abbreviate home or local paths for shareable reports."""
-    if not redact_paths or not path_text:
+    """Always strip token-shaped secrets from paths, and optionally abbreviate local paths."""
+    if not path_text:
         return path_text
+    safe_text = redact_secret_text(path_text)
+    if not redact_paths:
+        return safe_text
     if opaque_label:
         return opaque_label
     if home is not None:
-        home_str = str(home)
-        real_home = os.path.realpath(home_str)
+        home_str = redact_secret_text(str(home))
+        real_home = redact_secret_text(os.path.realpath(str(home)))
         for prefix in (home_str, real_home):
-            if path_text == prefix:
+            if safe_text == prefix:
                 return "~"
-            if path_text.startswith(prefix + os.sep):
-                return "~" + path_text[len(prefix) :]
-    if os.path.isabs(path_text):
-        return f"<path>/{pathlib.Path(path_text).name}"
-    return path_text
+            if safe_text.startswith(prefix + os.sep):
+                return "~" + safe_text[len(prefix) :]
+    if os.path.isabs(safe_text):
+        return f"<path>/{pathlib.Path(safe_text).name}"
+    return safe_text
 
 
 def sanitize_arg(
@@ -549,30 +552,40 @@ def extract_explicit_port(parsed: dict[str, Any]) -> int | None:
     return None
 
 
-def expected_chain_from_args(parsed: dict[str, Any] | None) -> list[str] | None:
-    """Derive the expected delegation chain from configured --as/--for/--agent flags."""
+def expected_chain_from_args(parsed: dict[str, Any] | None) -> tuple[list[str] | None, str | None]:
+    """Derive the expected delegation chain from configured --as/--for/--agent flags.
+
+    Returns `(chain, error)`: `(None, None)` when no identity flags are present, `(chain, None)`
+    when valid, and `(None, reason)` when identity flags are malformed or contradictory.
+    """
     if not isinstance(parsed, dict):
-        return None
+        return None, None
     agent_name = parsed.get("agent_name")
     as_id = parsed.get("as_identity")
     for_ids = parsed.get("for_identities") or []
-    if agent_name and not as_id:
+    if agent_name is not None and as_id is not None:
+        return None, "cannot pass both --as and --agent"
+    if for_ids and as_id is None:
+        return None, "--for requires --as"
+    if agent_name is not None:
         actor = f"agent:{agent_name}"
-        return [actor] if STRICT_IDENTITY_PATTERN.fullmatch(actor) else None
-    if not as_id:
-        return None
+        if not STRICT_IDENTITY_PATTERN.fullmatch(actor) or TOKEN_PATTERN.search(actor):
+            return None, "invalid --agent identity syntax"
+        return [actor], None
+    if as_id is None:
+        return None, None
     chain: list[str] = []
     for raw_for in for_ids:
         for piece in str(raw_for).split(">"):
             ident = piece.strip()
-            if not STRICT_IDENTITY_PATTERN.fullmatch(ident):
-                return None
+            if not STRICT_IDENTITY_PATTERN.fullmatch(ident) or TOKEN_PATTERN.search(ident):
+                return None, "invalid --for identity syntax"
             chain.append(ident)
     actor = str(as_id).strip()
-    if not STRICT_IDENTITY_PATTERN.fullmatch(actor):
-        return None
+    if not STRICT_IDENTITY_PATTERN.fullmatch(actor) or TOKEN_PATTERN.search(actor):
+        return None, "invalid --as identity syntax"
     chain.append(actor)
-    return chain
+    return chain, None
 
 
 def detect_binary_origin(
@@ -635,6 +648,21 @@ def file_sha256(path: str) -> str | None:
     return hasher.hexdigest()
 
 
+def _hash_fd(fd: int) -> str | None:
+    hasher = hashlib.sha256()
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+        os.lseek(fd, 0, os.SEEK_SET)
+    except OSError:
+        return None
+    return hasher.hexdigest()
+
+
 def inspect_binary(
     raw_command: str | None,
     *,
@@ -646,9 +674,13 @@ def inspect_binary(
     timeout: float = 5.0,
     redact_paths: bool = False,
 ) -> dict[str, Any]:
-    """Inspect a local executable on disk without assuming it is a running server."""
+    """Inspect a local executable on disk without assuming it is a running server.
+
+    On Linux, opens a single file descriptor for fstat, SHA-256 hashing, authorization, and
+    `/proc/self/fd/<fd>` execution so an atomic binary replacement cannot race verification.
+    """
     result: dict[str, Any] = {
-        "configured_path": redact_path_text(redact_secret_text(raw_command), home, redact_paths)
+        "configured_path": redact_path_text(raw_command, home, redact_paths)
         if raw_command
         else None,
         "resolved_path": None,
@@ -684,99 +716,139 @@ def inspect_binary(
 
     result["exists"] = True
     realpath = os.path.realpath(str(candidate))
-    result["resolved_path"] = redact_path_text(redact_secret_text(realpath), home, redact_paths)
+    result["resolved_path"] = redact_path_text(realpath, home, redact_paths)
+
+    fd: int | None = None
     stat_key: tuple[int, int] | None = None
+    full_sha: str | None = None
     try:
-        st = os.stat(realpath)
-        stat_key = (st.st_dev, st.st_ino)
-        result["stat_key"] = stat_key
-    except OSError:
-        pass
-    result["executable"] = os.access(realpath, os.X_OK)
-    full_sha = file_sha256(realpath)
-    result["binary_digest"] = full_sha[:16] if full_sha else None
-    if expected_sha256 is not None:
-        if full_sha is None:
-            result["sha256_unreadable"] = True
-            result["sha256_matches_expected"] = False
-            result["binary_origin_note"] = "could not read binary to compute requested --expected-sha256"
-        else:
-            result["sha256_matches_expected"] = full_sha.lower() == expected_sha256.strip().lower()
-            result["binary_origin_note"] = (
-                "SHA-256 matches --expected-sha256"
-                if result["sha256_matches_expected"]
-                else "SHA-256 does NOT match --expected-sha256"
-            )
-
-    if not result["executable"]:
-        result["version_state"] = "not_executable"
-        result["version_note"] = "file is not executable"
-        origin, is_src = detect_binary_origin(str(candidate), realpath, None)
-        result["binary_origin"] = origin
-        result["is_source_build"] = is_src
-        return result
-
-    is_exo_name = _is_exograph_executable_name(candidate) or _is_exograph_executable_name(
-        pathlib.Path(realpath)
-    )
-    if not is_exo_name:
-        result["version_state"] = "unexecuted"
-        result["version_note"] = "non-exograph wrapper or command; --version not executed"
-        origin, is_src = detect_binary_origin(str(candidate), realpath, None)
-        result["binary_origin"] = origin
-        result["is_source_build"] = is_src
-        return result
-
-    if expected_sha256 is not None and result["sha256_matches_expected"] is not True:
-        result["version_state"] = "unexecuted"
-        result["version_note"] = (
-            "not executed because --expected-sha256 verification failed or could not be computed"
-        )
-    elif not allow_exec:
-        result["version_state"] = "unexecuted"
-        result["version_note"] = "execution disabled (--no-exec)"
-    elif authorized_stat_keys is not None and stat_key not in authorized_stat_keys:
-        result["version_state"] = "unexecuted"
-        result["version_note"] = (
-            "different executable not run for --version without --allow-exec-configured"
-        )
-    else:
         try:
-            proc = subprocess.run(
-                [realpath, "--version"],
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
-                env={"PATH": path_env or "/usr/bin:/bin", "HOME": str(home)},
-            )
-            combined = (proc.stdout or proc.stderr or "").strip()
-            first_line = combined.splitlines()[0].strip() if combined else ""
-            if proc.returncode == 0 and first_line:
-                match = VERSION_PATTERN.search(first_line)
-                if match and validate_version_field(match.group(1)):
-                    result["version"] = match.group(1)
-                    result["version_raw"] = f"exograph {match.group(1)}"
-                    result["version_state"] = "ok"
-                else:
-                    result["version_state"] = "exec_error"
-                    result["version_note"] = "unexpected --version output format"
-            else:
-                result["version_state"] = "exec_error"
-                result["version_note"] = f"--version exited with status {proc.returncode}"
-        except subprocess.TimeoutExpired:
-            result["version_state"] = "exec_error"
-            result["version_note"] = "--version timed out"
-        except OSError as exc:
-            result["version_state"] = "exec_error"
-            result["version_note"] = (
-                f"could not execute binary: {exc.strerror or type(exc).__name__}"
-            )
+            fd = os.open(realpath, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                result["exists"] = False
+                result["version_note"] = "binary path is not a regular file"
+                return result
+            stat_key = (st.st_dev, st.st_ino)
+            full_sha = _hash_fd(fd)
+        except OSError:
+            fd = None
+            try:
+                st = os.stat(realpath)
+                stat_key = (st.st_dev, st.st_ino)
+            except OSError:
+                pass
+            full_sha = None
 
-    origin, is_src = detect_binary_origin(str(candidate), realpath, result["version"])
-    result["binary_origin"] = origin
-    result["is_source_build"] = is_src
-    return result
+        result["stat_key"] = stat_key
+        use_fd_exec = fd is not None and os.path.isdir("/proc/self/fd")
+        result["executable"] = (
+            os.access(f"/proc/self/fd/{fd}", os.X_OK)
+            if use_fd_exec
+            else os.access(realpath, os.X_OK)
+        )
+        result["binary_digest"] = full_sha[:16] if full_sha else None
+        if expected_sha256 is not None:
+            if full_sha is None:
+                result["sha256_unreadable"] = True
+                result["sha256_matches_expected"] = False
+                result["binary_origin_note"] = (
+                    "could not read binary to compute requested --expected-sha256"
+                )
+            else:
+                result["sha256_matches_expected"] = (
+                    full_sha.lower() == expected_sha256.strip().lower()
+                )
+                result["binary_origin_note"] = (
+                    "SHA-256 matches --expected-sha256"
+                    if result["sha256_matches_expected"]
+                    else "SHA-256 does NOT match --expected-sha256"
+                )
+
+        if not result["executable"]:
+            result["version_state"] = "not_executable"
+            result["version_note"] = "file is not executable"
+            origin, is_src = detect_binary_origin(str(candidate), realpath, None)
+            result["binary_origin"] = origin
+            result["is_source_build"] = is_src
+            return result
+
+        is_exo_name = _is_exograph_executable_name(candidate) or _is_exograph_executable_name(
+            pathlib.Path(realpath)
+        )
+        if not is_exo_name:
+            result["version_state"] = "unexecuted"
+            result["version_note"] = "non-exograph wrapper or command; --version not executed"
+            origin, is_src = detect_binary_origin(str(candidate), realpath, None)
+            result["binary_origin"] = origin
+            result["is_source_build"] = is_src
+            return result
+
+        if expected_sha256 is not None and result["sha256_matches_expected"] is not True:
+            result["version_state"] = "unexecuted"
+            result["version_note"] = (
+                "not executed because --expected-sha256 verification failed or could not be computed"
+            )
+        elif not allow_exec:
+            result["version_state"] = "unexecuted"
+            result["version_note"] = "execution disabled (--no-exec)"
+        elif authorized_stat_keys is not None and stat_key not in authorized_stat_keys:
+            result["version_state"] = "unexecuted"
+            result["version_note"] = (
+                "different executable not run for --version without --allow-exec-configured"
+            )
+        else:
+            if not use_fd_exec and expected_sha256 is not None:
+                result["version_state"] = "unexecuted"
+                result["version_note"] = (
+                    "fd-pinned execution unavailable on this platform; refusing raced execution with --expected-sha256"
+                )
+            else:
+                exec_target = f"/proc/self/fd/{fd}" if use_fd_exec else realpath
+                pass_fds = (fd,) if use_fd_exec and fd is not None else ()
+                try:
+                    proc = subprocess.run(
+                        [exec_target, "--version"],
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,
+                        check=False,
+                        pass_fds=pass_fds,
+                        env={"PATH": path_env or "/usr/bin:/bin", "HOME": str(home)},
+                    )
+                    combined = (proc.stdout or proc.stderr or "").strip()
+                    first_line = combined.splitlines()[0].strip() if combined else ""
+                    if proc.returncode == 0 and first_line:
+                        match = VERSION_PATTERN.search(first_line)
+                        if match and validate_version_field(match.group(1)):
+                            result["version"] = match.group(1)
+                            result["version_raw"] = f"exograph {match.group(1)}"
+                            result["version_state"] = "ok"
+                        else:
+                            result["version_state"] = "exec_error"
+                            result["version_note"] = "unexpected --version output format"
+                    else:
+                        result["version_state"] = "exec_error"
+                        result["version_note"] = f"--version exited with status {proc.returncode}"
+                except subprocess.TimeoutExpired:
+                    result["version_state"] = "exec_error"
+                    result["version_note"] = "--version timed out"
+                except OSError as exc:
+                    result["version_state"] = "exec_error"
+                    result["version_note"] = (
+                        f"could not execute binary: {exc.strerror or type(exc).__name__}"
+                    )
+
+        origin, is_src = detect_binary_origin(str(candidate), realpath, result["version"])
+        result["binary_origin"] = origin
+        result["is_source_build"] = is_src
+        return result
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def compute_opaque_root_id(canonical_path: str) -> str:
@@ -1151,27 +1223,48 @@ def _parse_toml_value(val_raw: str) -> Any:
         raise ValueError(f"unsupported TOML value syntax: {val_raw[:24]!r}") from None
 
 
-def _set_dotted_key(target: dict[str, Any], parts: list[str], value: Any) -> None:
+def _set_dotted_key(
+    target: dict[str, Any],
+    parts: list[str],
+    value: Any,
+    *,
+    prefix: tuple[str, ...] = (),
+    dotted_tables: set[tuple[str, ...]] | None = None,
+    inline_tables: set[tuple[str, ...]] | None = None,
+) -> None:
     node = target
+    path = prefix
     for part in parts[:-1]:
+        path = path + (part,)
+        if inline_tables is not None and path in inline_tables:
+            raise ValueError(f"cannot extend TOML inline table at {part!r}")
         existing = node.get(part)
         if existing is None:
             nxt: dict[str, Any] = {}
             node[part] = nxt
             node = nxt
+            if dotted_tables is not None:
+                dotted_tables.add(path)
         elif isinstance(existing, dict):
             node = existing
         else:
             raise ValueError(f"TOML key conflict at {part!r}")
+    leaf_path = path + (parts[-1],)
     if parts[-1] in node:
         raise ValueError(f"duplicate TOML key {parts[-1]!r}")
     node[parts[-1]] = value
+    if isinstance(value, dict) and inline_tables is not None:
+        inline_tables.add(leaf_path)
 
 
 def _parse_toml_minimal(text: str) -> dict[str, Any]:
     """Strict fallback TOML parser for Python 3.9/3.10 covering Codex mcp_servers tables."""
     root: dict[str, Any] = {}
     current = root
+    current_prefix: tuple[str, ...] = ()
+    explicit_tables: set[tuple[str, ...]] = set()
+    dotted_tables: set[tuple[str, ...]] = set()
+    inline_tables: set[tuple[str, ...]] = set()
     lines = text.splitlines()
     idx = 0
     while idx < len(lines):
@@ -1185,6 +1278,17 @@ def _parse_toml_minimal(text: str) -> dict[str, Any]:
                 raise ValueError("unclosed TOML table header")
             header = stripped[1:-1].strip()
             parts = _split_toml_dotted_key(header)
+            table_key = tuple(parts)
+            if (
+                table_key in explicit_tables
+                or table_key in dotted_tables
+                or table_key in inline_tables
+            ):
+                raise ValueError(f"duplicate or frozen TOML table header: {header!r}")
+            for i in range(1, len(parts)):
+                if tuple(parts[:i]) in inline_tables:
+                    raise ValueError(f"cannot define subtable under inline table: {header!r}")
+            explicit_tables.add(table_key)
             node = root
             for part in parts:
                 nxt = node.get(part)
@@ -1195,6 +1299,7 @@ def _parse_toml_minimal(text: str) -> dict[str, Any]:
                     raise ValueError(f"TOML table conflict at {part!r}")
                 node = nxt
             current = node
+            current_prefix = table_key
             continue
         if line.startswith("[["):
             raise ValueError("TOML array-of-tables not supported in minimal fallback")
@@ -1216,7 +1321,14 @@ def _parse_toml_minimal(text: str) -> dict[str, Any]:
             if not closed:
                 raise ValueError("unclosed multiline TOML array")
             val_raw = " ".join(buf)
-        _set_dotted_key(current, key_parts, _parse_toml_value(val_raw))
+        _set_dotted_key(
+            current,
+            key_parts,
+            _parse_toml_value(val_raw),
+            prefix=current_prefix,
+            dotted_tables=dotted_tables,
+            inline_tables=inline_tables,
+        )
     return root
 
 
@@ -1317,6 +1429,7 @@ def _extract_server_entry(
         effective_cmd = unwrapped["command"]
         effective_args = unwrapped["args"]
         parsed = parse_exograph_args(effective_args) if effective_cmd else None
+        exp_chain, chain_err = expected_chain_from_args(parsed)
         transport = "unknown"
         if parsed is not None:
             transport = "streamable-http" if parsed["is_http"] else "stdio"
@@ -1333,7 +1446,8 @@ def _extract_server_entry(
             "args": effective_args,
             "raw_args": args,
             "parsed_args": parsed,
-            "expected_chain": expected_chain_from_args(parsed),
+            "expected_chain": exp_chain,
+            "chain_error": chain_err,
             "env_root": unwrapped["env_root"],
             "env_path": unwrapped["env_path"],
             "env_home": unwrapped["env_home"],
@@ -1489,8 +1603,7 @@ def read_client_config(
         }
 
     section_key = "mcp_servers" if client == "codex" else "mcpServers"
-    servers = doc.get(section_key)
-    if servers is None:
+    if section_key not in doc:
         return {
             "client": client,
             "state": "not_configured",
@@ -1500,6 +1613,7 @@ def read_client_config(
             "entry": None,
             "error": None,
         }
+    servers = doc[section_key]
     if not isinstance(servers, dict):
         return {
             "client": client,

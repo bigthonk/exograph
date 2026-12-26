@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -132,6 +133,8 @@ class MockExographServer:
         custom_status_rpc_error_code: Any = None,
         custom_init_rpc_obj: dict[str, Any] | None = None,
         initialized_http_code: int | None = None,
+        session_chain_override: list[str] | None = None,
+        contradictory_text_version: str | None = None,
     ) -> None:
         self.version = version
         self.token = token
@@ -149,6 +152,8 @@ class MockExographServer:
         self.custom_status_rpc_error_code = custom_status_rpc_error_code
         self.custom_init_rpc_obj = custom_init_rpc_obj
         self.initialized_http_code = initialized_http_code
+        self.session_chain_override = session_chain_override
+        self.contradictory_text_version = contradictory_text_version
         self.deleted_sessions: list[str] = []
         self.seen_auth_headers: list[str | None] = []
         self.seen_paths: list[str] = []
@@ -193,7 +198,11 @@ class MockExographServer:
                             },
                             "caller": {
                                 "actor": "person:alex",
-                                "chain": parent.chain_override or ["person:alex"],
+                                "chain": (
+                                    parent.session_chain_override
+                                    if parent.session_chain_override is not None
+                                    else (parent.chain_override or ["person:alex"])
+                                ),
                                 "identity_trust": "local",
                             },
                             "vaults": {"read": ["person/alex"], "write": ["person/alex"]},
@@ -331,12 +340,21 @@ class MockExographServer:
                                 "totals": {"repos": 0, "behind": 0, "max_lag_seconds": 0},
                             }
                         )
+                        text_payload = dict(status_payload)
+                        if parent.contradictory_text_version is not None:
+                            text_payload = {
+                                **status_payload,
+                                "server": {
+                                    **status_payload["server"],
+                                    "version": parent.contradictory_text_version,
+                                },
+                            }
                         resp_obj = {
                             "jsonrpc": "2.0",
                             "id": msg["id"],
                             "result": {
                                 "content": [
-                                    {"type": "text", "text": json.dumps(status_payload)}
+                                    {"type": "text", "text": json.dumps(text_payload)}
                                 ],
                                 "structuredContent": status_payload,
                                 "isError": parent.status_is_error,
@@ -1504,11 +1522,21 @@ class ClientVersionsTest(unittest.TestCase):
                 text=True,
             )
 
+            # 1) Full EXIT 0 (verified!) for real loopback HTTP + UI with positive kernel socket/ns/root correlation!
+            #    (With no configured stdio client yet, so only positively kernel-correlated HTTP & UI are active.)
+            home_services = tmp_path / "home-services"
+            home_services.mkdir()
+            svc_bin_dir = home_services / ".local" / "bin"
+            svc_bin_dir.mkdir(parents=True)
+            shutil.copy2(installed_bin, svc_bin_dir / "exograph")
+            os.chmod(svc_bin_dir / "exograph", 0o755)
+            # We test against the actual installed_bin via --binary and --home home_services
             try:
                 http_q = start_line_queue(http_proc.stderr)
                 http_b_q = start_line_queue(http_proc_b.stderr)
                 ui_q = start_line_queue(ui_proc.stderr)
                 stdio_out_q = start_line_queue(stdio_a.stdout)
+                stdio_b_out_q = start_line_queue(stdio_b.stdout)
 
                 http_url = wait_queue_match(http_q, r"(http://127\.0\.0\.1:\d+/mcp)").group(1)
                 http_url_b = wait_queue_match(http_b_q, r"(http://127\.0\.0\.1:\d+/mcp)").group(1)
@@ -1517,55 +1545,61 @@ class ClientVersionsTest(unittest.TestCase):
                 ui_token = ui_match.group(2)
                 live_secrets = [http_token, http_token_b, ui_token]
 
-                assert stdio_a.stdin is not None
-                stdio_a.stdin.write(
-                    json.dumps(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": 1,
-                            "method": "initialize",
-                            "params": {
-                                "protocolVersion": "2025-11-25",
-                                "capabilities": {},
-                                "clientInfo": {"name": "smoke-test", "version": "1.0"},
-                            },
-                        }
+                def capture_stdio_status(proc: subprocess.Popen[str], out_q: queue.Queue[str | None], dest: pathlib.Path) -> None:
+                    assert proc.stdin is not None
+                    proc.stdin.write(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": 1,
+                                "method": "initialize",
+                                "params": {
+                                    "protocolVersion": "2025-11-25",
+                                    "capabilities": {},
+                                    "clientInfo": {"name": "smoke-test", "version": "1.0"},
+                                },
+                            }
+                        )
+                        + "\n"
                     )
-                    + "\n"
-                )
-                stdio_a.stdin.flush()
-                init_resp = json.loads(wait_queue_line(stdio_out_q))
-                self.assertEqual(init_resp["result"]["serverInfo"]["version"], version)
-
-                stdio_a.stdin.write(
-                    json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"
-                )
-                stdio_a.stdin.write(
-                    json.dumps(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": 2,
-                            "method": "tools/call",
-                            "params": {"name": "status", "arguments": {}},
-                        }
+                    proc.stdin.flush()
+                    init_resp = json.loads(wait_queue_line(out_q))
+                    self.assertEqual(init_resp["result"]["serverInfo"]["version"], version)
+                    proc.stdin.write(
+                        json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"
                     )
-                    + "\n"
-                )
-                stdio_a.stdin.flush()
-                live_status_file = tmp_path / "live-stdio-status.json"
-                live_status_file.write_text(wait_queue_line(stdio_out_q), encoding="utf-8")
+                    proc.stdin.write(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": 2,
+                                "method": "tools/call",
+                                "params": {"name": "status", "arguments": {}},
+                            }
+                        )
+                        + "\n"
+                    )
+                    proc.stdin.flush()
+                    dest.write_text(wait_queue_line(out_q), encoding="utf-8")
 
-                # 1) Fully verified EXIT 0 across every active target (on Linux where /proc/<pid>/exe works)!
+                live_status_a = tmp_path / "live-stdio-a-status.json"
+                live_status_b = tmp_path / "live-stdio-b-status.json"
+                capture_stdio_status(stdio_a, stdio_out_q, live_status_a)
+                capture_stdio_status(stdio_b, stdio_b_out_q, live_status_b)
+
+                # 1a) Loopback HTTP + UI with positive kernel socket/ns/root correlation -> EXIT 0 (verified)!
                 code_ok, raw_ok, rep_ok = run_cli(
                     [
                         "--intended-release",
                         version,
                         "--intended-root",
                         str(root_a),
+                        "--binary",
+                        str(installed_bin),
                         "--expected-sha256",
                         expected_sha,
                         "--home",
-                        str(home),
+                        str(home_services),
                         "--os",
                         host_os,
                         "--path",
@@ -1582,10 +1616,6 @@ class ClientVersionsTest(unittest.TestCase):
                         "REAL_UI_TOK",
                         "--pid",
                         f"ui={ui_proc.pid}",
-                        "--pid",
-                        f"claude-code={stdio_a.pid}",
-                        "--live-status",
-                        f"claude-code={live_status_file}",
                         "--json",
                     ],
                     extra_env={"REAL_HTTP_TOK": http_token, "REAL_UI_TOK": ui_token},
@@ -1601,6 +1631,38 @@ class ClientVersionsTest(unittest.TestCase):
                     )
                     self.assertEqual(rep_ok["overall"], "verified")
                     self.assertEqual(rep_ok["flags"], [])
+                    self.assertTrue(rep_ok["targets"]["http"]["root_identity_verified_live"])
+                    self.assertTrue(rep_ok["targets"]["ui"]["root_identity_verified_live"])
+
+                # 1b) B2 reverse pairing: Claude Code has PID of root A + captured status of root B ->
+                #     MUST NOT return exit 0; reports operator_asserted + uncorrelated_stdio_evidence (exit 3)!
+                code_stdio, raw_stdio, rep_stdio = run_cli(
+                    [
+                        "--intended-release",
+                        version,
+                        "--intended-root",
+                        str(root_a),
+                        "--expected-sha256",
+                        expected_sha,
+                        "--home",
+                        str(home),
+                        "--os",
+                        host_os,
+                        "--path",
+                        disposable_path,
+                        "--pid",
+                        f"claude-code={stdio_a.pid}",
+                        "--live-status",
+                        f"claude-code={live_status_b}",
+                        "--json",
+                    ]
+                )
+                assert rep_stdio is not None
+                self.assertEqual(code_stdio, diagnose.EXIT_UNOBSERVABLE)
+                cc_s = rep_stdio["targets"]["claude-code"]
+                self.assertEqual(cc_s["pairing_trust"], "operator_asserted")
+                self.assertFalse(cc_s["root_identity_verified_live"])
+                self.assertIn("uncorrelated_stdio_evidence", cc_s["flags"])
 
                 # 2) B1 regression: two real same-version `serve --http 127.0.0.1:0` servers on A vs B:
                 #    supplying B's URL + A's PID MUST be caught via kernel socket correlation (`pid_target_mismatch`)!
@@ -1621,11 +1683,11 @@ class ClientVersionsTest(unittest.TestCase):
                         "--http-token-env",
                         "REAL_HTTP_TOK_B",
                         "--pid",
-                        f"http={http_proc.pid}",  # A's PID paired with B's ephemeral port URL!
+                        f"http={http_proc.pid}",
                         "--pid",
-                        f"claude-code={stdio_b.pid}",  # real 0.2.0 binary running against legacy root B!
+                        f"claude-code={stdio_b.pid}",
                         "--live-status",
-                        f"claude-code={live_status_file}",
+                        f"claude-code={live_status_a}",
                         "--json",
                     ],
                     extra_env={"REAL_HTTP_TOK_B": http_token_b},
@@ -2216,40 +2278,13 @@ class ClientVersionsTest(unittest.TestCase):
             self.assertFalse(ok_b4)
             self.assertIn("pid_target_mismatch", fl_b4)
 
-            # B8: Test actual documented backup recipe under BOTH bash and sh (success + failure on symlink)
-            backup_script = (
-                'BACKUP_DIR="$(\n'
-                '  MEMORY_DIR="$HOME/exograph"\n'
-                '  [ -d "$MEMORY_DIR" ] || exit 1\n'
-                '  MEMORY_DIR="$(cd -P "$MEMORY_DIR" && pwd -P)" || exit 1\n'
-                '  LINKS="$(\n'
-                '    cd "$MEMORY_DIR" || exit 1\n'
-                '    [ ! -L exograph.toml ] || [ -f exograph.toml ] || echo ./exograph.toml\n'
-                '    for d in . ./credentials ./index ./mirrors ./vaults ./vaults/person ./vaults/team ./vaults/agent; do\n'
-                '      if [ "$d" = . ] || [ -L "$d" ]; then\n'
-                '        [ -d "$d" ] || echo "$d"\n'
-                '        find -H "$d" -type l ! -path ./exograph.toml ! -path ./credentials ! -path ./index ! -path ./mirrors \\\n'
-                '          ! -path ./vaults ! -path ./vaults/person ! -path ./vaults/team ! -path ./vaults/agent || exit 1\n'
-                '      fi\n'
-                '    done\n'
-                '  )" || exit 1\n'
-                '  if [ -n "$LINKS" ]; then\n'
-                '    printf "%s\\n" "Nothing was copied." "$LINKS" >&2\n'
-                '    exit 1\n'
-                '  fi\n'
-                '  out="$(mktemp -d "$HOME/exograph-backup-before-upgrade.XXXXXX")" || exit 1\n'
-                '  chmod 700 "$out" || exit 1\n'
-                '  cp -RLp "$MEMORY_DIR" "$out/memory" || exit 1\n'
-                '  test -f "$out/memory/exograph.toml" || exit 1\n'
-                '  printf "%s\\n" "$out"\n'
-                ')"\n'
-                'if [ -n "$BACKUP_DIR" ] && [ -f "$BACKUP_DIR/memory/exograph.toml" ]; then\n'
-                '  printf "Backed up primary root to %s/memory\\n" "$BACKUP_DIR"\n'
-                'else\n'
-                '  printf "Backup failed; nothing was verified.\\n" >&2\n'
-                '  exit 1\n'
-                'fi\n'
+            # B8/B7: Extract the VERBATIM backup recipe from README.md and run under BOTH sh and bash!
+            readme_text = (HERE / "README.md").read_text(encoding="utf-8")
+            backup_match = re.search(
+                r'```sh\n([ \t]*BACKUP_DIR="\$\([\s\S]*?)\n[ \t]*```', readme_text
             )
+            assert backup_match is not None, "could not locate verbatim backup recipe in README.md"
+            backup_script = textwrap.dedent(backup_match.group(1)) + "\n"
             for shell in ("sh", "bash"):
                 if shutil.which(shell) is None:
                     continue
@@ -2263,7 +2298,7 @@ class ClientVersionsTest(unittest.TestCase):
                 self.assertEqual(ok_bk.returncode, 0, msg=ok_bk.stderr)
                 self.assertIn("Backed up primary root to", ok_bk.stdout)
 
-            # Plant unexpected symlink -> backup MUST fail cleanly under both bash and sh!
+            # Plant unexpected symlink -> verbatim README backup recipe MUST return non-zero!
             (root / "stray-link").symlink_to(tmp_path)
             for shell in ("sh", "bash"):
                 if shutil.which(shell) is None:
@@ -2275,8 +2310,243 @@ class ClientVersionsTest(unittest.TestCase):
                     text=True,
                     check=False,
                 )
-                self.assertNotEqual(fail_bk.returncode, 0)
+                self.assertNotEqual(fail_bk.returncode, 0, f"README backup returned 0 on failure under {shell}")
                 self.assertNotIn("Backed up primary root", fail_bk.stdout)
+
+    def test_round4_regressions_socket_ip_relative_url_null_section_and_empty_inventory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            home = tmp_path / "home"
+            home.mkdir()
+            root = make_root(home / "exograph")
+            bin_path = make_fake_exograph(home / ".local" / "bin" / "exograph", "0.2.0")
+
+            # S10: Fresh home with binary + root and ZERO active clients/services MUST NOT return exit 0!
+            code_empty, plain_empty, rep_empty = run_cli(
+                [
+                    "--intended-release",
+                    "0.2.0",
+                    "--intended-root",
+                    str(root),
+                    "--home",
+                    str(home),
+                    "--os",
+                    "linux",
+                    "--path",
+                    str(bin_path.parent),
+                    "--json",
+                ]
+            )
+            assert rep_empty is not None
+            self.assertEqual(code_empty, diagnose.EXIT_UNOBSERVABLE)
+            self.assertEqual(rep_empty["overall"], "no_active_targets")
+
+            # B1: Socket correlation checks exact `(ip, port)` — 127.0.0.1:8080 MUST NOT match 127.0.0.2:8080!
+            status_ip, _ = diagnose._pid_compatible_with_target(
+                "http",
+                {
+                    "pid": 12345,
+                    "transport_mode": "http",
+                    "explicit_port": 8080,
+                    "same_net_namespace": True,
+                    "listening_sockets_checked": True,
+                    "_listening_sockets_raw": [("127.0.0.1", 8080)],
+                },
+                expected_peer_ip="127.0.0.2",
+                expected_peer_port=8080,
+                expected_url_port=8080,
+                expected_url_is_loopback=True,
+            )
+            self.assertEqual(status_ip, "mismatch")
+
+            # S8: Non-loopback HTTPS endpoint (port 443) + local PID on 8080 -> uncorrelatable (exit 3), NOT mismatch!
+            status_proxy, _ = diagnose._pid_compatible_with_target(
+                "http",
+                {
+                    "pid": 12345,
+                    "transport_mode": "http",
+                    "explicit_port": 8080,
+                    "same_net_namespace": True,
+                    "listening_sockets_checked": True,
+                    "_listening_sockets_raw": [("127.0.0.1", 8080)],
+                },
+                expected_peer_ip="198.51.100.10",
+                expected_peer_port=443,
+                expected_url_port=443,
+                expected_url_is_loopback=False,
+            )
+            self.assertEqual(status_proxy, "uncorrelatable")
+
+            # B5 & B6: Relative URL ordinary query secret + token-named dir on PATH redacted across full report!
+            token_dir = tmp_path / "exg_demotoken12345"
+            token_bin = make_fake_exograph(token_dir / "exograph", "0.2.0")
+            (home / ".claude.json").write_text(
+                json.dumps(
+                    {
+                        "mcpServers": {
+                            "exograph": {"url": "/mcp?token=ordinary-private-value-777"}
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            # S1: `{"mcpServers": null}` -> config_parse_error
+            cur_cfg = home / ".cursor" / "mcp.json"
+            cur_cfg.parent.mkdir(parents=True)
+            cur_cfg.write_text('{"mcpServers": null}', encoding="utf-8")
+            # S2: Malformed `--for invalid` -> invalid_server_config
+            cd_cfg = home / ".config" / "Claude" / "claude_desktop_config.json"
+            cd_cfg.parent.mkdir(parents=True)
+            cd_cfg.write_text(
+                json.dumps(
+                    {
+                        "mcpServers": {
+                            "exograph": {
+                                "command": str(bin_path),
+                                "args": ["serve", "--root", str(root), "--as", "agent:claude-desktop", "--for", "invalid"],
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            for flag in (["--json"], []):
+                _, out_red, rep_red = run_cli(
+                    [
+                        "--intended-release",
+                        "0.2.0",
+                        "--intended-root",
+                        str(root),
+                        "--home",
+                        str(home),
+                        "--os",
+                        "linux",
+                        "--path",
+                        f"{token_dir}:{bin_path.parent}",
+                    ]
+                    + flag
+                )
+                self.assertFalse("ordinary-private-value-777" in out_red, "relative URL query leaked")
+                self.assertFalse("exg_demotoken12345" in out_red, "PATH token dir leaked")
+                if rep_red is not None:
+                    self.assertIn("config_parse_error", rep_red["targets"]["cursor"]["flags"])
+                    self.assertIn("invalid_server_config", rep_red["targets"]["claude-desktop"]["flags"])
+
+            # S3: UI `/api/session` chain differs from `/api/status` chain -> identity_mismatch + conflicting_live_evidence!
+            with MockExographServer(
+                version="0.2.0",
+                token="ui-s3",
+                session_chain_override=["person:alex"],
+                chain_override=["person:blair"],
+            ) as ui_mismatch_srv, MockExographServer(
+                version="0.2.0",
+                token="mcp-s5",
+                contradictory_text_version="0.1.0",
+            ) as mcp_s5_srv:
+                code_s35, _, rep_s35 = run_cli(
+                    [
+                        "--intended-release",
+                        "0.2.0",
+                        "--intended-root",
+                        str(root),
+                        "--home",
+                        str(home),
+                        "--ui-url",
+                        f"http://127.0.0.1:{ui_mismatch_srv.port}",
+                        "--ui-token-env",
+                        "UIS3",
+                        "--http-url",
+                        f"http://127.0.0.1:{mcp_s5_srv.port}/mcp",
+                        "--http-token-env",
+                        "MCPS5",
+                        "--json",
+                    ],
+                    extra_env={"UIS3": "ui-s3", "MCPS5": "mcp-s5"},
+                )
+                assert rep_s35 is not None
+                self.assertEqual(code_s35, diagnose.EXIT_PROBLEM)
+                self.assertIn("conflicting_live_evidence", rep_s35["targets"]["ui"]["flags"])
+                self.assertIn("identity_mismatch", rep_s35["targets"]["ui"]["flags"])
+                # S5: Contradictory structuredContent vs text content -> probe_incomplete!
+                self.assertIn("probe_incomplete", rep_s35["targets"]["http"]["flags"])
+
+            # S4: Manual capture with string `error` + `result` rejected (exit 2)
+            bad_env = tmp_path / "contradictory-capture.json"
+            bad_env.write_text(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "error": "failed",
+                        "result": {
+                            "structuredContent": {
+                                "server": {"version": "0.2.0", "role": "reader", "schema": 1, "principal": "acme"}
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            c_s4, _, _ = run_cli(["--home", str(home), "--intended-root", str(root), "--live-status", f"http={bad_env}"])
+            self.assertEqual(c_s4, diagnose.EXIT_USAGE)
+
+            # S6: Duplicate, inline-reopened, and dotted-key-reopened TOML tables rejected by both fallback and tomllib
+            for bad_reopen in (
+                '[mcp_servers.exograph]\ncommand = "/opt/exograph"\n\n[mcp_servers.exograph]\nargs = ["serve"]\n',
+                '[mcp_servers]\nexograph = { command = "/opt/exograph" }\n\n[mcp_servers.exograph]\nargs = ["serve"]\n',
+                'mcp_servers.exograph.command = "/opt/exograph"\n\n[mcp_servers.exograph]\nargs = ["serve"]\n',
+            ):
+                with self.assertRaises(ValueError):
+                    configs._parse_toml_minimal(bad_reopen)
+                if tomllib is not None:
+                    with self.assertRaises(ValueError):
+                        tomllib.loads(bad_reopen)
+
+            # S7: Combined prerelease + build metadata `0.2.0-rc.1+git.1234` accepted
+            self.assertEqual(configs.validate_version_field("0.2.0-rc.1+git.1234"), "0.2.0-rc.1+git.1234")
+            rc_git_bin = make_fake_exograph(tmp_path / "exograph-rc", "0.2.0-rc.1+git.1234")
+            rc_info = configs.inspect_binary(str(rc_git_bin), home=home, allow_exec=True)
+            self.assertEqual(rc_info["version"], "0.2.0-rc.1+git.1234")
+            self.assertTrue(rc_info["is_source_build"])
+
+            # N2: Plain-text output uses `(live unverified)` when observed root matches intended ID but exe/pairing is unverified
+            fake_report = {
+                "overall": "unobservable_manual_check_required",
+                "exit_status": 3,
+                "intended_release": "0.2.0",
+                "intended_root_identity": "root:aaaaaaaaaaaaaaaa",
+                "installed": {
+                    "version": "0.2.0",
+                    "binary_origin": "heuristic_release_path",
+                    "configured_path": "~/.local/bin/exograph",
+                    "flags": [],
+                },
+                "targets": {
+                    name: {
+                        "target": name,
+                        "label": configs.CLIENT_LABELS[name],
+                        "state": "configured" if name == "claude-code" else "not_configured",
+                        "transport": "stdio" if name == "claude-code" else "none",
+                        "configured_command": None,
+                        "configured_binary_version": None,
+                        "observed_live_version": "0.2.0" if name == "claude-code" else None,
+                        "live_observation_source": None,
+                        "configured_root_identity": "root:aaaaaaaaaaaaaaaa" if name == "claude-code" else None,
+                        "configured_root": {"matches_intended": True},
+                        "observed_live_root_identity": "root:aaaaaaaaaaaaaaaa" if name == "claude-code" else None,
+                        "root": {"matches_intended": True},
+                        "root_identity_verified_live": False,
+                        "flags": ["uncorrelated_stdio_evidence"] if name == "claude-code" else [],
+                        "notes": [],
+                        "manual_fallback": None,
+                    }
+                    for name in configs.ALL_TARGETS
+                },
+                "flags": [{"target": "claude-code", "flag": "uncorrelated_stdio_evidence"}],
+            }
+            rendered = check_clients.format_report(fake_report)
+            self.assertIn("(live unverified)", rendered)
+            self.assertNotIn("(live MISMATCH)", rendered)
 
 
 def main() -> int:

@@ -180,22 +180,30 @@ def _parse_jsonrpc_for_id(
 def _extract_status_from_mcp_result(
     rpc_msg: dict[str, Any] | None,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Extract Exograph `status` payload from a JSON-RPC tools/call response, rejecting errors."""
+    """Extract Exograph `status` payload from a JSON-RPC tools/call response, rejecting errors
+    and cross-checking structuredContent against JSON content[].text when both exist."""
     if not isinstance(rpc_msg, dict):
         return None, "status response was not valid JSON-RPC"
-    if isinstance(rpc_msg.get("error"), dict):
-        code = rpc_msg["error"].get("code")
-        if type(code) is int:
-            return None, f"status RPC returned error code {code}"
-        return None, "status RPC returned non-integer error code"
+    has_error = "error" in rpc_msg and rpc_msg["error"] is not None
+    has_result = "result" in rpc_msg and rpc_msg["result"] is not None
+    if has_error and has_result:
+        return None, "contradictory JSON-RPC response containing both result and error"
+    if has_error:
+        err_val = rpc_msg["error"]
+        if isinstance(err_val, dict) and type(err_val.get("code")) is int:
+            return None, f"status RPC returned error code {err_val['code']}"
+        return None, "status RPC returned non-integer or malformed error"
     result = rpc_msg.get("result")
     if not isinstance(result, dict):
         return None, "status response missing result object"
     if result.get("isError") is True:
         return None, "status tool call returned isError=true"
+
     structured = result.get("structuredContent")
-    if isinstance(structured, dict) and isinstance(structured.get("server"), dict):
-        return structured, None
+    structured_body = (
+        structured if (isinstance(structured, dict) and isinstance(structured.get("server"), dict)) else None
+    )
+    text_body: dict[str, Any] | None = None
     content = result.get("content")
     if isinstance(content, list):
         for item in content:
@@ -203,9 +211,19 @@ def _extract_status_from_mcp_result(
                 try:
                     parsed = json.loads(item["text"])
                     if isinstance(parsed, dict) and isinstance(parsed.get("server"), dict):
-                        return parsed, None
+                        text_body = parsed
+                        break
                 except ValueError:
                     continue
+
+    if structured_body is not None and text_body is not None:
+        if structured_body != text_body:
+            return None, "contradictory structuredContent and text content in MCP status tool result"
+        return structured_body, None
+    if structured_body is not None:
+        return structured_body, None
+    if text_body is not None:
+        return text_body, None
     return None, "status tool call did not return an Exograph status server object"
 
 
@@ -302,6 +320,8 @@ def probe_http_mcp(
         "url": clean_url,
         "url_host_is_loopback": False,
         "url_port": None,
+        "connected_peer_ip": None,
+        "connected_peer_port": None,
         "url_had_redacted_parts": url_redacted,
         "probe_state": "inaccessible",
         "http_status": None,
@@ -354,6 +374,14 @@ def probe_http_mcp(
         conn = _open_connection(scheme, host, port, timeout=timeout, ca_file=ca_file)
         try:
             conn.request(method, path, body=payload if body_obj is not None else None, headers=headers)
+            if result["connected_peer_ip"] is None and conn.sock is not None:
+                try:
+                    peer = conn.sock.getpeername()
+                    if isinstance(peer, tuple) and len(peer) >= 2:
+                        result["connected_peer_ip"] = str(ipaddress.ip_address(peer[0]))
+                        result["connected_peer_port"] = int(peer[1])
+                except (OSError, ValueError):
+                    pass
             resp = conn.getresponse()
             raw = resp.read(2 * 1024 * 1024)
             resp_headers = {k.lower(): v for k, v in resp.getheaders()}
@@ -571,6 +599,8 @@ def probe_ui(
         "url": clean_url,
         "url_host_is_loopback": False,
         "url_port": None,
+        "connected_peer_ip": None,
+        "connected_peer_port": None,
         "url_had_redacted_parts": url_redacted,
         "probe_state": "inaccessible",
         "http_status": None,
@@ -610,6 +640,14 @@ def probe_ui(
         conn = _open_connection(scheme, host, port, timeout=timeout, ca_file=ca_file)
         try:
             conn.request("GET", f"{base_path}/api/session", headers=headers)
+            if conn.sock is not None:
+                try:
+                    peer = conn.sock.getpeername()
+                    if isinstance(peer, tuple) and len(peer) >= 2:
+                        result["connected_peer_ip"] = str(ipaddress.ip_address(peer[0]))
+                        result["connected_peer_port"] = int(peer[1])
+                except (OSError, ValueError):
+                    pass
             resp = conn.getresponse()
             raw = resp.read(1024 * 1024)
             status_code = resp.status
@@ -670,6 +708,13 @@ def probe_ui(
         if type(session_doc.get("api")) is int:
             result["api_version"] = session_doc["api"]
 
+        session_chain: list[str] | None = None
+        caller_doc = session_doc.get("caller")
+        if isinstance(caller_doc, dict) and "chain" in caller_doc:
+            session_chain = configs.validate_chain_field(caller_doc.get("chain"))
+            if session_chain is None:
+                result["field_warnings"].append("invalid UI caller.chain rejected")
+
         # Read-only POST /api/status — MUST succeed and return essential fields
         status_headers = dict(headers)
         status_headers["Content-Type"] = "application/json"
@@ -713,6 +758,8 @@ def probe_ui(
 
         info, field_warnings = _extract_safe_status_fields(status_body, require_essential=True)
         result["field_warnings"].extend(field_warnings)
+        if session_chain is not None:
+            info["_session_chain"] = session_chain
         result["status_info"] = info
         result["remote_status_fingerprint"] = _compute_remote_status_fingerprint(
             clean_url, status_body
@@ -774,8 +821,28 @@ def _classify_pid_mode(parsed: dict[str, Any] | None) -> str:
     return "other"
 
 
-def _read_proc_listening_ports(proc_dir: pathlib.Path) -> tuple[list[int] | None, bool]:
-    """Return TCP ports that ONLY this explicit PID is listening on (no scanning of other PIDs)."""
+def _decode_proc_ip(hex_ip: str, is_v6: bool) -> str | None:
+    try:
+        raw = bytes.fromhex(hex_ip)
+        if not is_v6 and len(raw) == 4:
+            # /proc/net/tcp stores IPv4 in host byte order (little-endian on x86/arm64)
+            addr = ipaddress.IPv4Address(raw[::-1] if sys.byteorder == "little" else raw)
+            return str(addr)
+        if is_v6 and len(raw) == 16:
+            # /proc/net/tcp6 stores four 32-bit words in host byte order
+            words = [raw[i : i + 4] for i in range(0, 16, 4)]
+            fixed = b"".join(w[::-1] if sys.byteorder == "little" else w for w in words)
+            addr6 = ipaddress.IPv6Address(fixed)
+            if addr6.ipv4_mapped is not None:
+                return str(addr6.ipv4_mapped)
+            return str(addr6)
+    except ValueError:
+        return None
+    return None
+
+
+def _read_proc_listening_sockets(proc_dir: pathlib.Path) -> tuple[list[tuple[str, int]] | None, bool]:
+    """Return `(listen_ip, listen_port)` pairs that ONLY this explicit PID listens on (no scanning)."""
     fd_dir = proc_dir / "fd"
     socket_inodes: set[str] = set()
     try:
@@ -789,9 +856,9 @@ def _read_proc_listening_ports(proc_dir: pathlib.Path) -> tuple[list[int] | None
     except OSError:
         return None, False
 
-    ports: set[int] = set()
+    sockets_found: set[tuple[str, int]] = set()
     read_any_table = False
-    for table in ("tcp", "tcp6"):
+    for table, is_v6 in (("tcp", False), ("tcp6", True)):
         net_file = proc_dir / "net" / table
         try:
             lines = net_file.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -803,19 +870,32 @@ def _read_proc_listening_ports(proc_dir: pathlib.Path) -> tuple[list[int] | None
             if len(cols) >= 10 and cols[3] == "0A" and cols[9] in socket_inodes:
                 local_addr = cols[1]
                 if ":" in local_addr:
+                    ip_hex, port_hex = local_addr.rsplit(":", 1)
+                    ip_str = _decode_proc_ip(ip_hex, is_v6)
                     try:
-                        ports.add(int(local_addr.rsplit(":", 1)[1], 16))
+                        port_num = int(port_hex, 16)
                     except ValueError:
-                        pass
+                        continue
+                    if ip_str is not None:
+                        sockets_found.add((ip_str, port_num))
     if not read_any_table:
         return None, False
-    return sorted(ports), True
+    return sorted(sockets_found), True
 
 
-def _same_mount_namespace(proc_dir: pathlib.Path) -> bool | None:
-    """Return True if `/proc/<pid>/ns/mnt` matches `/proc/self/ns/mnt`, False if different, None if unreadable."""
+def _same_namespace(proc_dir: pathlib.Path, ns_name: str) -> bool | None:
     try:
-        return os.readlink(str(proc_dir / "ns" / "mnt")) == os.readlink("/proc/self/ns/mnt")
+        return os.readlink(str(proc_dir / "ns" / ns_name)) == os.readlink(f"/proc/self/ns/{ns_name}")
+    except OSError:
+        return None
+
+
+def _same_fs_root(proc_dir: pathlib.Path) -> bool | None:
+    """Compare `/proc/<pid>/root` device+inode against `/proc/self/root` (detects chroot)."""
+    try:
+        st_pid = os.stat(str(proc_dir / "root"))
+        st_self = os.stat("/proc/self/root")
+        return (st_pid.st_dev, st_pid.st_ino) == (st_self.st_dev, st_self.st_ino)
     except OSError:
         return None
 
@@ -844,9 +924,11 @@ def inspect_pid(
         "subcommand": None,
         "transport_mode": "unknown",
         "explicit_port": None,
-        "listening_ports": None,
-        "listening_ports_checked": False,
+        "listening_sockets": None,
+        "listening_sockets_checked": False,
+        "same_net_namespace": None,
         "same_mount_namespace": None,
+        "same_fs_root": None,
         "_pid_chain": None,
         "live_root": None,
         "note": None,
@@ -885,7 +967,8 @@ def inspect_pid(
             info["subcommand"] = parsed.get("subcommand")
             info["transport_mode"] = _classify_pid_mode(parsed)
             info["explicit_port"] = configs.extract_explicit_port(parsed)
-            info["_pid_chain"] = configs.expected_chain_from_args(parsed)
+            pid_chain, _ = configs.expected_chain_from_args(parsed)
+            info["_pid_chain"] = pid_chain
 
         cwd: pathlib.Path | None = None
         try:
@@ -919,17 +1002,32 @@ def inspect_pid(
         except OSError as exc:
             info["note"] = f"could not inspect /proc/<pid>/exe: {exc.strerror or type(exc).__name__}"
 
-        ports_found, ports_ok = _read_proc_listening_ports(proc_dir)
-        info["listening_ports"] = ports_found
-        info["listening_ports_checked"] = ports_ok
-        same_mnt = _same_mount_namespace(proc_dir)
+        sockets_found, sockets_ok = _read_proc_listening_sockets(proc_dir)
+        info["listening_sockets"] = (
+            [f"{ip}:{pt}" for ip, pt in sockets_found] if sockets_found is not None else None
+        )
+        info["_listening_sockets_raw"] = sockets_found
+        info["listening_sockets_checked"] = sockets_ok
+        info["same_net_namespace"] = _same_namespace(proc_dir, "net")
+        same_mnt = _same_namespace(proc_dir, "mnt")
+        same_root = _same_fs_root(proc_dir)
         info["same_mount_namespace"] = same_mnt
+        info["same_fs_root"] = same_root
 
         if parsed is not None:
-            if same_mnt is not True:
+            if same_mnt is not True or same_root is not True:
+                basis = (
+                    "different_mount_namespace"
+                    if same_mnt is False
+                    else (
+                        "different_fs_root"
+                        if same_root is False
+                        else "mount_or_root_unreadable"
+                    )
+                )
                 info["live_root"] = {
                     "opaque_id": None,
-                    "basis": "different_mount_namespace" if same_mnt is False else "mount_namespace_unreadable",
+                    "basis": basis,
                     "relative": False,
                     "exists": None,
                     "has_config": None,
@@ -1023,7 +1121,8 @@ def inspect_pid(
         info["subcommand"] = parsed.get("subcommand")
         info["transport_mode"] = _classify_pid_mode(parsed)
         info["explicit_port"] = configs.extract_explicit_port(parsed)
-        info["_pid_chain"] = configs.expected_chain_from_args(parsed)
+        pid_chain, _ = configs.expected_chain_from_args(parsed)
+        info["_pid_chain"] = pid_chain
         origin, is_src = configs.detect_binary_origin(argv[0], argv[0], None)
         info["exe_origin"] = origin
         info["exe_is_source_build"] = is_src
@@ -1072,9 +1171,9 @@ def load_live_status_capture(path: pathlib.Path) -> dict[str, Any]:
         raise ValueError("live status capture must be a JSON object")
 
     status_body: dict[str, Any] | None = None
-    if isinstance(doc.get("server"), dict):
+    if isinstance(doc.get("server"), dict) and "result" not in doc and "error" not in doc:
         status_body = doc
-    elif isinstance(doc.get("result"), dict):
+    elif "result" in doc or "error" in doc:
         status_body, err = _extract_status_from_mcp_result(doc)
         if status_body is None:
             raise ValueError(err or "capture result is not a valid Exograph status response")
