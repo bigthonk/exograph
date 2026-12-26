@@ -781,6 +781,36 @@
       "areas": ["search", "accessibility"]
     },
     {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › five citations are two origins, asked for only when a person does",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › one origin cited three ways is one, and a trace that stopped says where",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › a title that two sources have does not pass for a whole answer",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › two pins of one file are one origin, which opens at the pinned revision",
+      "areas": ["attribution"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › is reached and read by keyboard, beside the note and on a phone, light",
+      "areas": ["accessibility", "keyboard"]
+    },
+    {
+      "file": "origins.e2e.ts",
+      "title": "the origins behind a line › is reached and read by keyboard, beside the note and on a phone, dark",
+      "areas": ["accessibility", "keyboard"]
+    },
+    {
       "file": "why-panel.e2e.ts",
       "title": "the Why panel › a person’s decision reads as theirs, and its source opens and leads back",
       "areas": ["attribution"]

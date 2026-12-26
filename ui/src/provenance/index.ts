@@ -8,6 +8,7 @@
 // | `ProvenanceGlyph`, `AuthorGlyph`, `DriftGlyph`, `CodeGlyph`, `CitationGlyph`, `SupersededGlyph` | The marks alone, for the atlas and dense lists |
 // | `LineRow`, `LineText` | One observation line as lists show it; no links inside, so it fits a listbox option |
 // | `LineagePanel` and its six sections | Author, Evidence, Time, Replacement, Cited by, Served to the session |
+// | `OriginsView` | On demand: the recorded origins a line's citations lead back to, and the paths there |
 // | `headline`, `meaning`, `standing`, ... | What a line's record says, in plain language (plain.ts) |
 // | `CodeReader` | A code span at a commit, and the lines that cite it |
 // | `inspectHref`, `inspectLineHref`, `codeReaderHref` | Where the inspector shows a line, a note or a code anchor |
@@ -33,6 +34,7 @@ export {
   SupersededGlyph,
 } from './glyphs';
 export { LineRow, LineText } from './LineRow';
+export { OriginsView } from './Origins';
 export {
   AuthorSection,
   CitedBySection,
@@ -41,12 +43,11 @@ export {
   ReplacementSection,
   Fact,
   Facts,
-  LINK,
   Mono,
   ServedSection,
-  Technical,
   TimeSection,
 } from './Lineage';
+export { LINK, Technical } from './parts';
 export {
   currentDay,
   headline,

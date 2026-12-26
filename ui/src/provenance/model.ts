@@ -247,6 +247,19 @@ export function shortChecksum(checksum: string): string {
   return `sha256:${hex.slice(0, 8)}…`;
 }
 
+/** A note as a reader knows it: its file name without the folder or `.md`. */
+export function noteName(loc: { note: string }): string {
+  return (loc.note.split('/').pop() ?? loc.note).replace(/\.md$/i, '');
+}
+
+/** A note path or citation target as the server compares them: no `./`, `/` or `.md`. */
+export function barePath(target: string): string {
+  return target
+    .trim()
+    .replace(/^\.?\//, '')
+    .replace(/\.md$/i, '');
+}
+
 // ---- the text of an observation line (contract 4.2) ----
 
 /** One observation line, split into the tokens of contract 4.2. */
