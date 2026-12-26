@@ -53,7 +53,8 @@ python3 examples/current-answer/bounded_answer.py --max-bytes 4000 \
 ```
 
 It prints JSON on one line, never longer than the budget. The fields are those of `--json`. If all
-fits, all is there. Otherwise the latest earlier lines that fit are shown, and `omitted` counts the rest:
+fits, all is there. Otherwise it shows as many earlier lines as fit, the latest first, and then
+leads. If the state is `unknown`, leads go first. `omitted` counts the rest:
 
 ```json
 "omitted":{"previous":{"count":97,"expand":"previous/0/3/7be1c0a45d92f3e8"}}
@@ -61,8 +62,9 @@ fits, all is there. Otherwise the latest earlier lines that fit are shown, and `
 
 To see them, ask the same question for the same day with `--expand previous/0/3/7be1c0a45d92f3e8`. That
 gives the next ones that fit, with a reference to what is left after them. Pages go from the latest
-first day back, and each has its lines in the order of `--json`, the earliest first. Without
-`--on` the day is today, so tomorrow the reference no longer fits.
+first day back, and each has its lines in the order of `--json`, the earliest first. Lines that are
+shown together (see below) go by the latest of them. Without `--on` the day is today, so tomorrow the
+reference no longer fits.
 
 **Always shown, and word for word**: the state, its reason and the day; every line under `current`,
 `upcoming`, `unconfirmed` and `undated` with its text, author, dates and citations; and each earlier line
@@ -96,8 +98,9 @@ What it does not do:
   ask without it.
 - The client reads 200 lines at most for an answer. A longer history is `unknown` with any budget.
 - No line is shortened, so many open disputes, unconfirmed lines or very long lines need a larger
-  budget. So does a change that is still to come and was corrected often: each version of it is `upcoming`. If several notes have one name, the lines above are shown for each: `--project` with a
-  path, and `--vault`, make it one.
+  budget. So does a change that is still to come and was corrected often: each version of it is
+  `upcoming`. If several notes have one name, the lines above are shown for each: `--project` with
+  a path, and `--vault`, make it one.
 - The budget is in bytes of UTF-8, at least 256, and not in tokens.
 - `resolve` ([resolve-mcp](../resolve-mcp/README.md)) has no budget. Its installer pins the bytes of
   `current_answer.py`, which is why this is a command of its own.

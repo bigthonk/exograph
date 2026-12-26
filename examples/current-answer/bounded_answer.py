@@ -52,7 +52,7 @@ class Ties:
 
     - a line and what it contradicts;
     - a planned change and what withdrew it before its first day;
-    - a line and what replaced it, if it holds all the same, or if nobody confirmed the replacement.
+    - a line and what replaced it, if it holds all the same, or if that is an open question.
     """
 
     def __init__(self, answer):
@@ -62,8 +62,7 @@ class Ties:
                       if x["from"] and x.get("ended", {}).get("how") != "withdrawn"}
         self.to = {}
         for x in [x for name in LISTS for x in answer[name]]:
-            after = self.after(x)
-            over = x.get("ended", {}).get("how") in ("replaced", "ended") and (any(map(confirmed, after)) or not after)
+            over = x["id"] in self.previous and x["ended"]["how"] != "withdrawn" and not self.unsettled(x)
             for at in x["contradicts"] + ([] if over else x["replaced_by"]):
                 self.to.setdefault(x["id"], set()).add(at)
                 self.to.setdefault(at, set()).add(x["id"])
@@ -93,7 +92,7 @@ class Ties:
 def essential(answer, ties):
     """The ids of the previous lines that are always shown:
 
-    - a line whose replacement nobody confirmed: one side of an open question;
+    - a line that was replaced, with nobody to confirm that: one side of an open question;
     - if nothing is known to hold, the last line of each history: what held, or was said, last;
     - and what goes with these or with a line of the other lists.
     """
