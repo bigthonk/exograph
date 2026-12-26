@@ -50,17 +50,18 @@ EFFECTIVE_VALID_RE = re.compile(
     r"|\[(\d{4}(?:-\d{2}(?:-\d{2})?)?),[ \t]*(\d{4}(?:-\d{2}(?:-\d{2})?)?)?\))"
 )
 EFFECTIVE_ANY_RE = re.compile(r"@effective(?:[\[(][^\s]*?(?:\)|(?=\s|$))|:[^\s.,;)\]]*)")
-# Discovery superset for malformed colon-form @effective tokens without matching
-# valid open-ended @effective:YYYY[-MM[-DD]] lines in high-volume vaults.
+# Exhaustive discovery superset for malformed colon-form @effective tokens without
+# matching valid open-ended @effective:YYYY[-MM[-DD]] lines in high-volume vaults.
 EFFECTIVE_MALFORMED_COLON_SEARCH_RE = (
-    r"@effective:(?:[^0-9]|$|[0-9]{1,3}(?:[^0-9]|$)|[0-9]{5}"
-    r"|[0-9]{4}-(?:[^0-9]|$)|[0-9]{4}-[0-9](?:[^0-9]|$)"
+    r"@effective:(?:[^0-9]|$|[0-9]{1,3}(?:[^0-9]|$)|[0-9]{5}|0000"
+    r"|[0-9]{4}[^0-9\s.,;)\]-]"
+    r"|[0-9]{4}-(?:[^0-9]|$)|[0-9]{4}-[0-9](?:[^0-9]|$)|[0-9]{4}-[0-9]{3}"
     r"|[0-9]{4}-(?:00|1[3-9]|[2-9][0-9])"
-    r"|[0-9]{4}-[0-9]{2}-(?:[^0-9]|$)|[0-9]{4}-[0-9]{2}-[0-9](?:[^0-9]|$)"
+    r"|[0-9]{4}-[0-9]{2}[^0-9\s.,;)\]-]"
+    r"|[0-9]{4}-[0-9]{2}-(?:[^0-9]|$)|[0-9]{4}-[0-9]{2}-[0-9](?:[^0-9]|$)|[0-9]{4}-[0-9]{2}-[0-9]{3}"
     r"|[0-9]{4}-[0-9]{2}-(?:00|3[2-9]|[4-9][0-9])"
     r"|[0-9]{4}-02-(?:29|30|31)|[0-9]{4}-(?:04|06|09|11)-31"
-    r"|[0-9]{4}-[0-9]{2}-[0-9]{2}-"
-    r"|[0-9]{4}(?:-[0-9]{2}){0,2}[^0-9\s.,;)\]-])"
+    r"|[0-9]{4}-[0-9]{2}-[0-9]{2}[^\s.,;)\]])"
 )
 REVIEW_SEARCH_RE = r"\breview(?:[-_]|[ \t]+)by\b"
 REVIEW_COLON_RE = re.compile(
@@ -516,6 +517,7 @@ class Inspector:
         all_text = []
         all_obs = []
         truncated = False
+        had_invalid_obs = False
         for _ in range(self.config["max_read_pages"]):
             ok, body = self.client.call("read", **args)
             if not ok:
@@ -555,10 +557,12 @@ class Inspector:
                 offset = line_num - first_line
                 if not (0 <= offset < len(page_lines)):
                     self.add_gap("note_line_out_of_range", ref=f"{vault}:{note_path}")
+                    had_invalid_obs = True
                     continue
                 raw_text = page_lines[offset]
                 if line_id_of(raw_text) != obs_loc.get("line_id"):
                     self.add_gap("note_line_id_mismatch", ref=f"{vault}:{note_path}")
+                    had_invalid_obs = True
                     continue
                 all_obs.append((obs, raw_text))
             all_text.extend(page_lines)
@@ -590,7 +594,7 @@ class Inspector:
             "checksum": loc["checksum"] if loc else None,
             "by_id": by_id,
             "observations": ordered_obs,
-            "complete": not truncated,
+            "complete": (not truncated) and (not had_invalid_obs),
         }
         self.notes[cache_key] = parsed
         return parsed
@@ -728,12 +732,19 @@ class Inspector:
                 raise Unavailable("notes_unindexed", "notes index is not ready")
             if body.get("partial"):
                 self.add_gap("search_partial", detail=label)
+            notes_skipped = False
             for skip in body.get("skipped") or []:
                 if skip.get("scope") == "notes":
+                    notes_skipped = True
                     self.add_gap("search_skipped_notes", detail=label)
-            for vault in body.get("vaults") or []:
-                if vault not in self.readable_vaults:
-                    raise Unavailable("vault_scope_mismatch", "search returned an unreadable vault")
+            returned_vaults = set(body.get("vaults") or [])
+            if not returned_vaults.issubset(set(self.readable_vaults)):
+                raise Unavailable("vault_scope_mismatch", "search returned an unreadable vault")
+            if not notes_skipped and not set(self.scoped_vaults).issubset(returned_vaults):
+                raise Unavailable(
+                    "search_scope_reduced",
+                    "search did not cover every requested readable vault",
+                )
 
             for hit in body.get("hits") or []:
                 loc = hit.get("loc") or {}
@@ -812,16 +823,30 @@ class Inspector:
         parsed, _ = parse_contract_date(start_str)
         return parsed
 
-    def _supersession_coverage(self, obs, deadline_date):
-        """Inspect `superseded_by` to determine if a single replacement cleanly covers `obs`.
+    def _effective_end_of(self, obs):
+        eff = obs["effective"]
+        if not eff["malformed"] and eff["to_date"] is not None:
+            return eff["to_date"]
+        end_str = obs["valid"].get("to")
+        if not end_str:
+            return None
+        parsed, _ = parse_contract_date(end_str)
+        return parsed
 
-        Returns (covered, disputed_fork, superseder_keys, issues):
-          - covered: True only when a single readable superseder takes effect on or before
-            `deadline_date` (or `as_of` when `deadline_date` is None) with no ambiguities.
-          - disputed_fork: True when multiple competing superseders cover the cutoff so the
-            active replacement is ambiguous and must be surfaced under `unknown_validity`.
-          - superseder_keys: readable superseder keys found.
-          - issues: list of coverage/ambiguity issue strings.
+    @staticmethod
+    def _intervals_overlap(a_start, a_end, b_start, b_end):
+        """True when half-open intervals [a_start, a_end) and [b_start, b_end) overlap."""
+        return (b_end is None or a_start < b_end) and (a_end is None or b_start < a_end)
+
+    def _supersession_coverage(self, obs, deadline_date):
+        """Inspect `superseded_by` to determine if replacements cleanly cover `obs` at cutoff.
+
+        Checks both start and exclusive end dates of each superseder so disjoint
+        sequential intervals (e.g., [Jan 1, Mar 1) and [Mar 1, May 1)) do not falsely
+        conflict, while overlapping or competing intervals covering the cutoff surface
+        under `unknown_validity`.
+
+        Returns (covered, disputed_fork, superseder_keys, issues).
         """
         if not obs["superseded_by"]:
             return False, False, [], []
@@ -842,28 +867,54 @@ class Inspector:
             return False, False, [], issues
 
         cutoff = deadline_date if deadline_date is not None else self.as_of
-        covering = []
-        uncovered = False
-        undated = False
+        dated = []
         for s_obs in superseders:
+            if s_obs["effective"]["malformed"]:
+                issues.append("malformed_superseder")
             s_start = self._effective_start_of(s_obs)
+            s_end = self._effective_end_of(s_obs)
             if s_start is None:
-                undated = True
-                uncovered = True
-            elif s_start <= cutoff:
-                covering.append(s_obs)
-            else:
-                uncovered = True
-        if undated:
-            issues.append("undated_superseder")
+                issues.append("undated_superseder")
+                continue
+            dated.append((s_obs, s_start, s_end))
+
+        # Check which superseders actively cover `cutoff` (s_start <= cutoff < s_end).
+        covering_cutoff = [
+            (s_obs, s_start, s_end)
+            for s_obs, s_start, s_end in dated
+            if s_start <= cutoff and (s_end is None or cutoff < s_end)
+        ]
+
+        # Check pairwise interval overlap among superseders (disjoint intervals never conflict).
+        has_overlap = False
+        for i in range(len(dated)):
+            _, a_start, a_end = dated[i]
+            for j in range(i + 1, len(dated)):
+                _, b_start, b_end = dated[j]
+                if self._intervals_overlap(a_start, a_end, b_start, b_end):
+                    has_overlap = True
+                    break
+            if has_overlap:
+                break
+
         disputed_fork = False
-        if len(superseders) > 1:
-            if len(covering) > 1:
-                issues.append("conflicting_superseders")
-                disputed_fork = True
-            elif uncovered:
-                issues.append("partial_supersession_fork")
-        covered = len(superseders) == 1 and len(covering) == 1 and not issues
+        if len(covering_cutoff) > 1 or (has_overlap and bool(covering_cutoff)):
+            issues.append("conflicting_superseders")
+            disputed_fork = True
+
+        # A single superseder that starts on/before cutoff (including one that shortens
+        # the validity window and is evaluated on its own) covers the original cleanly;
+        # multiple disjoint superseders cover the original when exactly one covers cutoff.
+        single_shortening = (
+            len(superseders) == 1
+            and len(dated) == 1
+            and dated[0][1] <= cutoff
+            and not issues
+        )
+        covered = (
+            (len(covering_cutoff) == 1 and not disputed_fork and not issues)
+            or single_shortening
+        )
         return covered, disputed_fork, [s["key"] for s in superseders], issues
 
     def classify_observation(self, obs):
@@ -1171,35 +1222,48 @@ class Inspector:
             hop["anchors"] = obs["anchors"]
         return hop
 
+    def _has_started_on_as_of(self, obs):
+        """True unless `obs` explicitly starts strictly after `as_of`."""
+        start_str = obs["valid"].get("from")
+        if start_str:
+            start_date, _ = parse_contract_date(start_str)
+            if start_date is not None and start_date > self.as_of:
+                return False
+        eff = obs["effective"]
+        if not eff["malformed"] and eff["from_date"] is not None and eff["from_date"] > self.as_of:
+            return False
+        return True
+
     def find_downstream_decisions(self, start_obs):
         """Bounded BFS from `start_obs` to unique active downstream `[decision]` lines.
 
-        Requires a genuine downstream path (`hops >= 1`) and enforces visit/read budgets
-        before resolving dependent notes.
+        Requires a genuine downstream path (`hops >= 1`) and charges every attempted
+        unvisited neighbor resolution against visit budgets before issuing reads.
+        Extensions inherit dependents of replaced lines only once effective (`from <= as_of`).
         """
         start_key = start_obs["key"]
         max_depth = self.config["max_depth"]
         max_visits = self.config["max_visits"]
         max_total = self.config["max_total_visits"]
 
+        if self.total_visits >= max_total:
+            self.add_gap("max_total_visits_reached", ref=start_obs["ref"])
+            return []
+
+        start_can_inherit = (
+            start_obs["category"] == "supersedes" and self._has_started_on_as_of(start_obs)
+        )
         start_path = [self._hop_summary(start_obs)]
-        queue = deque([(start_obs, 0, start_path, True)])
+        queue = deque([(start_obs, 0, start_path, start_can_inherit)])
         visited_depth = {start_key: 0}
         path_keys = {start_key: (start_key,)}
         multi_path_nodes = set()
-        visits_here = 0
+        inspected_here = 1
+        self.total_visits += 1
         decisions = {}            # decision_key -> decision record dict
 
         while queue:
             current, depth, path, is_start_chain = queue.popleft()
-            if visits_here >= max_visits:
-                self.add_gap("max_visits_reached", ref=start_obs["ref"])
-                break
-            if self.total_visits >= max_total:
-                self.add_gap("max_total_visits_reached", ref=start_obs["ref"])
-                break
-            visits_here += 1
-            self.total_visits += 1
 
             if (
                 depth >= 1
@@ -1225,11 +1289,17 @@ class Inspector:
 
             raw_neighbors = self._downstream_neighbor_keys(current, is_start_chain)
             if depth >= max_depth:
-                # Inspect raw link keys without reading new dependent notes to report
-                # depth truncation visibly while staying within read budgets.
+                # Record alternate acyclic paths to already-visited nodes at the boundary
+                # and detect unvisited neighbors without reading any new dependent notes.
                 has_more = False
                 for rel, nxt_key in raw_neighbors:
                     if nxt_key in visited_depth:
+                        if rel == "reason_for":
+                            cached = self.get_cached_obs(nxt_key)
+                            if cached is None or cached["category"] != "decision":
+                                continue
+                        if nxt_key not in path_keys[current["key"]]:
+                            multi_path_nodes.add(nxt_key)
                         continue
                     cached = self.get_cached_obs(nxt_key)
                     if cached is not None:
@@ -1238,7 +1308,6 @@ class Inspector:
                         if not (is_start_chain and rel == "supersedes") and not self._is_active_on_as_of(cached):
                             continue
                     has_more = True
-                    break
                 if has_more:
                     self.add_gap(
                         "max_depth_reached",
@@ -1258,13 +1327,17 @@ class Inspector:
                         multi_path_nodes.add(nxt_key)
                     continue
 
-                # Enforce visit budgets BEFORE issuing a `read` for an unvisited neighbor.
-                if visits_here + len(queue) >= max_visits:
+                # Charge every attempted unvisited neighbor resolution against visit
+                # budgets BEFORE issuing a `read`, so inactive/rejected neighbors cannot
+                # bypass the visit cap.
+                if inspected_here >= max_visits:
                     self.add_gap("max_visits_reached", ref=start_obs["ref"])
                     break
-                if self.total_visits + len(queue) >= max_total:
+                if self.total_visits >= max_total:
                     self.add_gap("max_total_visits_reached", ref=start_obs["ref"])
                     break
+                inspected_here += 1
+                self.total_visits += 1
 
                 nxt = self.get_obs(nxt_key)
                 if nxt is None:

@@ -455,11 +455,16 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
             f"[[Shipping Decisions#^{lid(d_retired)}]] #stated (by:alice 2026-02-01) "
             "(unsourced - owner fiat, ops) (2026-02-01)"
         )
+        # D_from_contradiction depends ONLY on the contradiction (must NOT be counted!).
+        d_from_contradiction = (
+            f"- [decision] Audit island route surcharge per [[Shipping Rules#^{lid(contradiction)}]] "
+            "#stated (by:alice 2026-02-05) (unsourced - owner fiat, ops) (2026-02-05)"
+        )
         self.write_note(
             "team/shipping",
             "shipping/decisions.md",
             "# Shipping Decisions\n\n## Observations\n"
-            + "\n".join([d1, d2, d3, d4, d_retired, d_unrelated_same_src, d_reason, d_retired_repl])
+            + "\n".join([d1, d2, d3, d4, d_retired, d_unrelated_same_src, d_reason, d_retired_repl, d_from_contradiction])
             + "\n",
         )
         self.sync()
@@ -521,12 +526,15 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
         d4_ref = f"team/shipping:shipping/decisions.md#^{lid(d4)}"
         d_retired_ref = f"team/shipping:shipping/decisions.md#^{lid(d_retired)}"
         d_unrelated_ref = f"team/shipping:shipping/decisions.md#^{lid(d_unrelated_same_src)}"
+        d_contradiction_ref = f"team/shipping:shipping/decisions.md#^{lid(d_from_contradiction)}"
 
         self.assertEqual(shared_entry["decision_count"], 3)
         decs_by_ref = {d["ref"]: d for d in shared_entry["decisions"]}
         self.assertEqual(set(decs_by_ref), {d1_ref, d2_ref, d3_ref})
         self.assertNotIn(d_retired_ref, decs_by_ref)
         self.assertNotIn(d_unrelated_ref, decs_by_ref)
+        self.assertNotIn(d_contradiction_ref, decs_by_ref)
+        self.assertNotIn(d_contradiction_ref, [g["decision"]["ref"] for g in report["by_decision"]])
         # D1 had a 1-hop direct path AND a 2-hop diamond path -> shortest is 1 hop!
         self.assertEqual(decs_by_ref[d1_ref]["hops"], 1)
         self.assertTrue(decs_by_ref[d1_ref]["has_alternate_paths"])
@@ -919,7 +927,7 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
         self.assertEqual(base_entry["decision_count"], 0)
         self.assertEqual(base_entry["decisions"], [])
 
-    def test_conflicting_superseders_surface_as_unknown_validity(self):
+    def test_conflicting_superseders_vs_disjoint_sequential_superseders(self):
         self.write_note("team/shipping", "sources/s.md", "# S\nm1 Rate.\nm2 Alt 1.\nm3 Alt 2.\n")
         orig = (
             "- [assumption] @effective[2026-01-01,2026-04-01) Temporary courier rate 5 EUR/kg "
@@ -938,20 +946,89 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
             "fork.md",
             "# Fork\n\n## Observations\n" + "\n".join([orig, repl_a, repl_b]) + "\n",
         )
+
+        # Disjoint sequential replacements: [Jan 1, Mar 1) and [Mar 1, May 1) do NOT overlap
+        # and only the second covers April 1 -> no false conflict!
+        seq_orig = (
+            "- [assumption] @effective[2026-01-01,2026-04-01) Phased fuel surcharge "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        seq_r1 = (
+            f"- [supersedes] @effective[2026-01-01,2026-03-01) Phase 1 cap [[Phased#^{lid(seq_orig)}]] "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m2 (2026-01-01)"
+        )
+        seq_r2 = (
+            f"- [supersedes] @effective[2026-03-01,2026-05-01) Phase 2 cap [[Phased#^{lid(seq_orig)}]] "
+            "#stated (by:alice 2026-03-01) src:[[S]] @m3 (2026-03-01)"
+        )
+        self.write_note(
+            "team/shipping",
+            "phased.md",
+            "# Phased\n\n## Observations\n" + "\n".join([seq_orig, seq_r1, seq_r2]) + "\n",
+        )
         self.sync()
 
         orig_ref = f"team/shipping:fork.md#^{lid(orig)}"
+        seq_orig_ref = f"team/shipping:phased.md#^{lid(seq_orig)}"
         report = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14")
         self.assertTrue(report["complete"])
-        self.assertEqual(report["already_expired"], [])
-        self.assertEqual(report["approaching_review"], [])
         self.assertEqual([i["ref"] for i in report["unknown_validity"]], [orig_ref])
         self.assertIn("conflicting_superseders", report["unknown_validity"][0]["unknown_reasons"])
+        self.assertNotIn(seq_orig_ref, [i["ref"] for i in report["unknown_validity"]])
+        self.assertNotIn(seq_orig_ref, [i["ref"] for i in report["approaching_review"]])
+
+    def test_future_extension_does_not_inherit_decisions_until_effective(self):
+        self.write_note("team/shipping", "sources/s.md", "# S\nm1 Base.\nm2 Extension.\n")
+        base_a = (
+            "- [assumption] @effective[2026-01-01,2026-04-01) Base carrier quota "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        future_ext = (
+            f"- [supersedes] @effective[2026-04-01,2026-04-05) Short April extension "
+            f"[[Future Ext#^{lid(base_a)}]] #stated (by:alice 2026-03-20) src:[[S]] @m2 (2026-03-20)"
+        )
+        dec = (
+            f"- [decision] Cap daily bookings per [[Future Ext#^{lid(base_a)}]] "
+            "#stated (by:alice 2026-01-02) (unsourced - owner fiat, ops) (2026-01-02)"
+        )
+        self.write_note(
+            "team/shipping",
+            "future-ext.md",
+            "# Future Ext\n\n## Observations\n" + "\n".join([base_a, future_ext, dec]) + "\n",
+        )
+        self.sync()
+
+        ext_ref = f"team/shipping:future-ext.md#^{lid(future_ext)}"
+        dec_ref = f"team/shipping:future-ext.md#^{lid(dec)}"
+
+        # On 2026-03-25 (window 14): future_ext ends 2026-04-05 (approaching) but has NOT
+        # started yet (starts 2026-04-01), so it must NOT inherit base_a's decision yet.
+        march = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14")
+        ext_march = next(i for i in march["approaching_review"] if i["ref"] == ext_ref)
+        self.assertEqual(ext_march["decision_count"], 0)
+
+        # On 2026-04-01: future_ext is now effective and DOES inherit dec via base_a.
+        april = self.run_cli("--vault", "team/shipping", "--as-of", "2026-04-01", "--window-days", "14")
+        ext_april = next(i for i in april["approaching_review"] if i["ref"] == ext_ref)
+        self.assertEqual(ext_april["decision_count"], 1)
+        self.assertEqual(ext_april["decisions"][0]["ref"], dec_ref)
 
     def test_discovery_finds_malformed_colon_effective_and_multispace_review_by(self):
         self.write_note("team/shipping", "sources/s.md", "# S\nm1 Note.\n")
-        malformed_fact = (
+        malformed_tbd = (
             "- [fact] Temporary concession @effective:TBD "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        malformed_day_digits = (
+            "- [fact] Excess day digits @effective:2026-04-011 "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        malformed_month_digits = (
+            "- [fact] Excess month digits @effective:2026-041 "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        malformed_zero_year = (
+            "- [fact] Zero year @effective:0000 "
             "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
         )
         multispace_rule = (
@@ -966,7 +1043,14 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
             "team/shipping",
             "syntax.md",
             "# Syntax\n\n## Observations\n"
-            + "\n".join([malformed_fact, multispace_rule, valid_open_fact])
+            + "\n".join([
+                malformed_tbd,
+                malformed_day_digits,
+                malformed_month_digits,
+                malformed_zero_year,
+                multispace_rule,
+                valid_open_fact,
+            ])
             + "\n",
         )
         self.sync()
@@ -978,13 +1062,19 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
             [f"team/shipping:syntax.md#^{lid(multispace_rule)}"],
         )
         self.assertEqual(
-            [i["ref"] for i in report["unknown_validity"]],
-            [f"team/shipping:syntax.md#^{lid(malformed_fact)}"],
+            {i["ref"] for i in report["unknown_validity"]},
+            {
+                f"team/shipping:syntax.md#^{lid(malformed_tbd)}",
+                f"team/shipping:syntax.md#^{lid(malformed_day_digits)}",
+                f"team/shipping:syntax.md#^{lid(malformed_month_digits)}",
+                f"team/shipping:syntax.md#^{lid(malformed_zero_year)}",
+            },
         )
-        self.assertIn("malformed_effective_token", report["unknown_validity"][0]["unknown_reasons"])
+        for item in report["unknown_validity"]:
+            self.assertIn("malformed_effective_token", item["unknown_reasons"])
         self.assertNotIn(lid(valid_open_fact), json.dumps(report))
 
-    def test_alternate_paths_converging_vs_cycle(self):
+    def test_alternate_paths_converging_cycle_and_depth_boundary(self):
         self.write_note("team/shipping", "sources/s.md", "# S\nm1 Base.\n")
         # Graph 1 (converging): A1 -> R1 -> R3 -> D1 and A1 -> R2 -> R3 -> D1
         a1 = (
@@ -1025,6 +1115,22 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
             "cycle.md",
             "# Cycle\n\n## Observations\n" + "\n".join([a2, d2, r_cyc]) + "\n",
         )
+
+        # Graph 3 (diamond at depth boundary): A3 -> D3 and A3 -> R_b -> D3, run with --max-depth 1
+        a3 = (
+            "- [assumption] @effective[2026-01-01,2026-04-03) Boundary diamond "
+            "#stated (by:alice 2026-01-01) src:[[S]] @m1 (2026-01-01)"
+        )
+        r_b = f"- [rule] Boundary branch [[Boundary#^{lid(a3)}]] #inferred (by:alice 2026-01-02) src:[[S]] @m1 (2026-01-02)"
+        d3 = (
+            f"- [decision] Boundary decision [[Boundary#^{lid(a3)}]] and [[Boundary#^{lid(r_b)}]] "
+            "#stated (by:alice 2026-01-03) (unsourced - owner fiat, ops) (2026-01-03)"
+        )
+        self.write_note(
+            "team/shipping",
+            "boundary.md",
+            "# Boundary\n\n## Observations\n" + "\n".join([a3, r_b, d3]) + "\n",
+        )
         self.sync()
 
         report = self.run_cli("--vault", "team/shipping", "--as-of", "2026-03-25", "--window-days", "14")
@@ -1035,6 +1141,15 @@ class EndToEndExpiryReviewTests(unittest.TestCase):
         self.assertTrue(by_ref[a1_ref]["decisions"][0]["has_alternate_paths"])
         self.assertEqual(by_ref[a2_ref]["decisions"][0]["hops"], 1)
         self.assertFalse(by_ref[a2_ref]["decisions"][0]["has_alternate_paths"])
+
+        # Depth-1 diamond check: R_b -> D3 at depth boundary still sets has_alternate_paths=True!
+        depth1 = self.run_cli(
+            "--vault", "team/shipping", "--path", "boundary.md",
+            "--as-of", "2026-03-25", "--window-days", "14", "--max-depth", "1",
+        )
+        self.assertTrue(depth1["complete"])
+        self.assertEqual(depth1["approaching_review"][0]["decisions"][0]["hops"], 1)
+        self.assertTrue(depth1["approaching_review"][0]["decisions"][0]["has_alternate_paths"])
 
     def test_cli_rejects_invalid_as_of_and_empty_flags(self):
         for bad_args in (
@@ -1287,6 +1402,160 @@ class IncompleteAndFailureModeUnitTests(unittest.TestCase):
                 self.assertEqual(read_notes, ["a.md"])
                 self.assertFalse(report["complete"])
                 self.assertIn(expected_gap, [g["reason"] for g in report["coverage"]["gaps"]])
+
+    def test_rejected_inactive_neighbors_still_bounded_by_visit_cap(self):
+        a_line = "- [assumption] @effective[2026-01-01,2026-04-01) Widely reused #stated (2026-01-01)"
+        a_id = lid(a_line)
+        a_loc = {"vault": "org", "note": "a.md", "checksum": "sha256:" + "a" * 64, "lines": [1, 1], "line_id": a_id}
+        exp_lines = [
+            f"- [decision] @effective[2026-01-01,2026-02-01) Expired decision {i} #stated (2026-01-01)"
+            for i in range(20)
+        ]
+        dep_edges = [
+            {
+                "kind": "relation",
+                "name": "mentions",
+                "from": {"vault": "org", "note": f"dep-{i:03d}.md",
+                         "checksum": "sha256:" + "c" * 64, "lines": [1, 1], "line_id": lid(exp_lines[i])},
+                "to": a_loc,
+                "depth": 1,
+            }
+            for i in range(20)
+        ]
+        client = Mock(chain=["person:alice"])
+        read_notes = []
+
+        def fake_call(tool, **args):
+            if tool == "status":
+                return True, {
+                    "server": {"chain": ["person:alice"], "vaults": ["org"]},
+                    "vault": {"skipped": {"unreadable": 0, "oversize": 0}},
+                }
+            if tool == "search":
+                hits = [{"loc": a_loc, "scope": "notes", "score": 1.0}] if args["query"] == r"@effective[\[(]" else []
+                return True, {"vaults": ["org"], "hits": hits, "more": False}
+            if tool == "read":
+                read_notes.append(args["note"])
+                if args["note"] == "a.md":
+                    return True, {
+                        "vaults": ["org"],
+                        "loc": {"vault": "org", "note": "a.md", "checksum": a_loc["checksum"], "lines": [1, 1]},
+                        "text": a_line + "\n", "truncated": False,
+                        "lines": [{"loc": a_loc, "category": "assumption", "provenance": "stated",
+                                   "author": {"actor": "person:alice", "kind": "human", "chain": ["person:alice"]},
+                                   "valid": {"from": "2026-01-01", "to": "2026-04-01"},
+                                   "sources": [], "pointers": [], "anchors": []}],
+                    }
+                idx = int(args["note"].removeprefix("dep-").removesuffix(".md"))
+                d_loc = dep_edges[idx]["from"]
+                return True, {
+                    "vaults": ["org"],
+                    "loc": {"vault": "org", "note": args["note"], "checksum": d_loc["checksum"], "lines": [1, 1]},
+                    "text": exp_lines[idx] + "\n", "truncated": False,
+                    "lines": [{"loc": d_loc, "category": "decision", "provenance": "stated",
+                               "author": {"actor": "person:alice", "kind": "human", "chain": ["person:alice"]},
+                               "valid": {"from": "2026-01-01", "to": "2026-02-01"},
+                               "sources": [], "pointers": [], "anchors": []}],
+                }
+            if tool == "links":
+                edges = dep_edges if args.get("line_id") == a_id and args["direction"] == "in" else []
+                return True, {"vaults": ["org"], "edges": edges, "more": False}
+            raise AssertionError(f"unexpected call {tool}")
+
+        client.call.side_effect = fake_call
+        cfg = self._config()
+        cfg.update(max_visits=2, max_total_visits=2)
+        report = expiry_review.Inspector(client, cfg).build_report()
+        # Only a.md + 1 expired dependent note read before visit cap=2 stops traversal!
+        self.assertEqual(read_notes, ["a.md", "dep-000.md"])
+        self.assertFalse(report["complete"])
+        self.assertIn("max_visits_reached", [g["reason"] for g in report["coverage"]["gaps"]])
+
+    def test_reduced_search_vaults_fails_closed(self):
+        client = Mock(chain=["person:alice"])
+
+        def fake_call(tool, **args):
+            if tool == "status":
+                return True, {
+                    "server": {"chain": ["person:alice"], "vaults": ["org", "team/shipping"]},
+                    "vault": {"skipped": {"unreadable": 0, "oversize": 0}},
+                }
+            if tool == "search":
+                # Temporary access reduction: requested team/shipping missing from search vaults.
+                return True, {"vaults": [], "hits": [], "more": False}
+            raise AssertionError(f"unexpected call {tool}")
+
+        client.call.side_effect = fake_call
+        cfg = self._config()
+        cfg["vaults"] = ["team/shipping"]
+        with self.assertRaises(expiry_review.Unavailable) as ctx:
+            expiry_review.Inspector(client, cfg).build_report()
+        self.assertEqual(ctx.exception.code, "search_scope_reduced")
+
+    def test_invalid_observation_prevents_false_whole_note_attribution(self):
+        a_line = "- [assumption] @effective[2026-01-01,2026-04-01) Assumption A #stated (2026-01-01)"
+        f_line = "- [fact] Unrelated fact F #stated (2026-01-01)"
+        d_line = "- [decision] Mentions whole [[N]] #stated (2026-01-02)"
+        a_id = lid(a_line)
+        d_id = lid(d_line)
+        a_loc = {"vault": "org", "note": "n.md", "checksum": "sha256:" + "a" * 64, "lines": [1, 1], "line_id": a_id}
+        f_bad_loc = {"vault": "org", "note": "n.md", "checksum": "sha256:" + "a" * 64, "lines": [2, 2], "line_id": "000000000000"}
+        d_loc = {"vault": "org", "note": "d.md", "checksum": "sha256:" + "b" * 64, "lines": [1, 1], "line_id": d_id}
+        client = Mock(chain=["person:alice"])
+
+        def fake_call(tool, **args):
+            if tool == "status":
+                return True, {
+                    "server": {"chain": ["person:alice"], "vaults": ["org"]},
+                    "vault": {"skipped": {"unreadable": 0, "oversize": 0}},
+                }
+            if tool == "search":
+                hits = [{"loc": a_loc, "scope": "notes", "score": 1.0}] if args["query"] == r"@effective[\[(]" else []
+                return True, {"vaults": ["org"], "hits": hits, "more": False}
+            if tool == "read":
+                if args["note"] == "n.md":
+                    return True, {
+                        "vaults": ["org"],
+                        "loc": {"vault": "org", "note": "n.md", "checksum": a_loc["checksum"], "lines": [1, 2]},
+                        "text": a_line + "\n" + f_line + "\n", "truncated": False,
+                        "lines": [
+                            {"loc": a_loc, "category": "assumption", "provenance": "stated",
+                             "author": {"actor": "person:alice", "kind": "human", "chain": ["person:alice"]},
+                             "valid": {"from": "2026-01-01", "to": "2026-04-01"},
+                             "sources": [], "pointers": [], "anchors": []},
+                            {"loc": f_bad_loc, "category": "fact", "provenance": "stated",
+                             "author": {"actor": "person:alice", "kind": "human", "chain": ["person:alice"]},
+                             "valid": {"from": "2026-01-01"},
+                             "sources": [], "pointers": [], "anchors": []},
+                        ],
+                    }
+                return True, {
+                    "vaults": ["org"],
+                    "loc": {"vault": "org", "note": "d.md", "checksum": d_loc["checksum"], "lines": [1, 1]},
+                    "text": d_line + "\n", "truncated": False,
+                    "lines": [{"loc": d_loc, "category": "decision", "provenance": "stated",
+                               "author": {"actor": "person:alice", "kind": "human", "chain": ["person:alice"]},
+                               "valid": {"from": "2026-01-02"}, "sources": [], "pointers": [], "anchors": []}],
+                }
+            if tool == "links":
+                if args["note"] == "n.md" and "line_id" not in args and args["direction"] == "in":
+                    return True, {
+                        "vaults": ["org"],
+                        "edges": [{
+                            "kind": "relation", "name": "mentions", "from": d_loc,
+                            "to": {"vault": "org", "note": "n.md", "checksum": a_loc["checksum"]},
+                            "depth": 1,
+                        }],
+                        "more": False,
+                    }
+                return True, {"vaults": ["org"], "edges": [], "more": False}
+            raise AssertionError(f"unexpected call {tool}")
+
+        client.call.side_effect = fake_call
+        report = expiry_review.Inspector(client, self._config()).build_report()
+        self.assertFalse(report["complete"])
+        self.assertIn("note_line_id_mismatch", [g["reason"] for g in report["coverage"]["gaps"]])
+        self.assertEqual(report["approaching_review"][0]["decision_count"], 0)
 
     def test_read_only_client_refuses_note_append(self):
         client = expiry_review.ReadOnlyClient.__new__(expiry_review.ReadOnlyClient)

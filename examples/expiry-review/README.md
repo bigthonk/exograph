@@ -121,27 +121,30 @@ by unique downstream decisions (`by_decision`):
   itself as a downstream dependency (`is_decision: true` marks it separately).
   Decisions and non-extension intermediates that are already ended
   (`valid.to <= as_of`) or not yet active (`valid.from > as_of`) are excluded.
-- **Conflicting superseders:** when a single readable `[supersedes]` line takes
-  effect on or before the deadline, it covers the replaced line's expiry. When
-  multiple competing `[supersedes]` lines apply at the same cutoff, the
-  original line is not suppressed; it is surfaced under `unknown_validity` with
-  `conflicting_superseders`.
+- **Conflicting superseders:** when a single readable `[supersedes]` line (or
+  one interval among disjoint sequential replacements) covers the deadline
+  (`from <= cutoff < to`, or a single shortening replacement), it covers the
+  replaced line's expiry. When multiple overlapping `[supersedes]` lines apply
+  at the same cutoff, the original line is not suppressed; it is surfaced under
+  `unknown_validity` with `conflicting_superseders`.
 - **Supported downstream edges:** incoming line-level `mentions` and `endorses`
-  edges; outgoing `supersedes` edges from an active extension back to the
-  replaced line(s); outgoing `mentions` from a reached `[reason]` line to the
-  `[decision]` it explains; and incoming note-level `mentions`/`src` edges only
-  when the target note has a single unreplaced observation. `contradicts` edges and
-  sibling observations sharing a `sources/` document are never treated as
+  edges; outgoing `supersedes` edges from an extension that has taken effect
+  (`valid.from <= as_of`) back to the replaced line(s); outgoing `mentions`
+  from a reached `[reason]` line to the `[decision]` it explains; and incoming
+  note-level `mentions`/`src` edges only when the target note has a single
+  unreplaced observation and passed full read verification. `contradicts` edges
+  and sibling observations sharing a `sources/` document are never treated as
   downstream support.
 
 ## Access boundaries and missing data vs. negative results
 
 - **Access preservation:** the script never opens vault files directly. It
   verifies `status.server.chain`, `status.server.vaults`, and skipped-file
-  counts at both the start and end of each run, failing closed if any initially
-  readable or accessed vault is revoked mid-run. Requesting a `--vault` outside
-  the caller's readable vaults returns `status: "unavailable"` (`complete: false`,
-  exit `1`) without revealing whether that vault exists.
+  counts at both the start and end of each run, verifies that every search
+  response covered the requested readable vaults, and fails closed if access
+  narrows mid-run. Requesting a `--vault` outside the caller's readable vaults
+  returns `status: "unavailable"` (`complete: false`, exit `1`) without
+  revealing whether that vault exists.
 - **Negative result vs. missing data:**
   - Exit code `0` (`status: "complete"`, `complete: true`): `status` was healthy
     with zero skipped files, all searches and reads finished without cuts or
