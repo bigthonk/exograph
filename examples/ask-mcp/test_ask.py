@@ -23,6 +23,7 @@ from tool_client import Session
 
 HERE = Path(__file__).resolve().parent
 BINARY = os.environ.get("EXOGRAPH", "exograph")
+MODEL = {"vault": "org", "use_model": True}
 ALICE, BOB = ("--as", "person:alice"), ("--as", "person:bob")
 
 SMALL = said("fact", "Shelf holds 9 kg", "ada", "2026-01-01", "[[Desk book]]")
@@ -50,6 +51,9 @@ MORE = {
                                                 "[[Bench#^%s]]" % id_of(OAK), "[[March meeting]]")),
     "org/fan.md": ("Fan", GUESS),
     "org/quiet.md": ("Quiet", said("rule", "Quiet hours start at nine", "cy", "2026-02-02", "[[Fan]]")),
+    "org/review.md": ("Review", "- [endorsed] Checked %s #stated (by:bo 2026-01-04) (2026-01-04)" % ref("Boxes", MIDDLE)),
+    "org/lamp.md": ("Lamp", said("rule", "Lamps are off at ten", "cy", "2026-02-02", "[[Review]]")),
+    "org/ramp.md": ("Ramp", said("decision", "Ramps stay out", "cy", "2026-04-02", *("[[Hoist#^%s]]" % id_of(x) for x in (studio.LIFTS_80, studio.LIFTS_50)))),
     "org/apron.md": ("Apron", said("rule", "Aprons are blue", "cy", "2027-02-02", "[[Desk book]]")),
 }
 
@@ -147,6 +151,16 @@ class Rules(Studio):
         early = self.ask("Which pallets may go up?", day="2026-03-31")   # the day before the correction
         self.assertEqual((early["status"], early["basis"][0]["standing"]), ("current", "holds"))
 
+    def test_a_line_and_its_correction_as_a_basis(self):
+        a = self.ask("Do ramps stay out?")
+        self.assertEqual(sorted(b["standing"] for b in a["basis"]), ["holds", "replaced"])
+        self.assertEqual({e["quote"]: e["role"] for e in a["evidence"][1:]}, {studio.LIFTS_80: "basis", studio.LIFTS_50: "basis"})
+
+    def test_endorsement_as_a_basis(self):
+        a = self.ask("When are lamps off?")   # by a review of the boxes, which rest on the disputed shelf
+        self.assertEqual([(len(b["path"]), b["standing"]) for b in a["basis"]], [(2, "holds"), (3, "holds"), (4, "disputed")])
+        self.assertEqual((a["status"], [g for g in a["gaps"] if g["why"] in investigate.UNREAD]), ("review", []))
+
     def test_error_two_steps_back(self):
         a = self.ask("What do crates follow?")
         self.assertEqual(a["status"], "review")
@@ -158,10 +172,15 @@ class Rules(Studio):
         self.assertEqual((a["status"], [b["standing"] for b in a["basis"]][0]), ("review", "disputed"))
         both = self.quotes(a, [a["contrary"][0]["line"], a["contrary"][0]["against"]])
         self.assertEqual(both, [studio.OPEN, studio.SHUT])   # also the replaced line, or the objection makes no sense
-        self.assertTrue(all(e["needed"] for e in a["evidence"]))
         b = self.ask("Is the yard gate open on Sundays?")
         old, = [e for e in b["evidence"] if e["quote"] == studio.SHUT]
-        self.assertEqual((b["status"], old["role"], old["needed"]), ("disputed", "previous", True))
+        self.assertEqual((b["status"], old["role"]), ("disputed", "previous"))
+        still = said("supersedes", "One can walk in %s" % ref("Gate", studio.OPEN), "bo", "2026-02-25", "[[Sunday visit]]")
+        notes = {**MORE, "org/gate.md": ("Gate", "\n".join((studio.SHUT, studio.OPEN, PADLOCK, still)))}
+        with studio.studio(BINARY, notes) as root:   # both sides were replaced, and the dispute goes on
+            c = self.ask("What do vans bring?", root=root)
+            self.assertEqual((c["status"], c["basis"][0]["standing"]), ("review", "disputed"))
+            self.assertEqual(self.quotes(c, [c["contrary"][0]["line"], c["contrary"][0]["against"]]), [studio.OPEN, studio.SHUT])
 
     def test_origin_shared_further_back(self):
         a = self.ask("Do tours skip weekends?")
@@ -254,6 +273,8 @@ class Rules(Studio):
                 hidden, absent = (self.ask(question, who=BOB, root=root) for root in (self.root, without))
                 self.assertEqual(hidden, absent)   # nothing tells Bob that there is more
                 self.assertNotIn("person/alice", plain(hidden))
+        for hidden, absent in ({"vault": "person/alice"}, {"vault": "person/nobody"}), ({"project": "Old clay"}, {"project": "Old hat"}):
+            self.assertEqual(self.ask("Where do clay orders go?", who=BOB, **hidden), self.ask("Where do clay orders go?", who=BOB, **absent))
 
 
     def test_same_words_are_no_dispute(self):
@@ -267,7 +288,13 @@ class Rules(Studio):
             a = self.ask("Where do vans stop?", root=root)
             self.assertEqual((a["status"], [b["standing"] for b in a["basis"]]), ("current", ["holds"]))
             a = self.ask("Where do carts wait?", root=root)   # it has more words than one search takes
-            self.assertEqual((a["status"], a["gaps"][0]["why"]), ("review", investigate.NO_STANDING))
+            self.assertEqual((a["status"], [b["standing"] for b in a["basis"]]), ("current", ["holds"]))
+        loud = GUESS.replace("loud", "loud indoors")
+        fan = "\n".join((GUESS, loud, "- [endorsed] Yes %s #stated (by:bo 2026-01-03) (2026-01-03)" % ref("Fan", loud)))
+        quiet = said("rule", "Quiet hours start at nine", "cy", "2026-02-02", "[[Fan#^%s]]" % id_of(GUESS))
+        with studio.studio(BINARY, {**studio.NOTES, "org/fan.md": ("Fan", fan), "org/quiet.md": ("Quiet", quiet)}) as root:
+            a = self.ask("When do quiet hours start?", root=root)   # only the other line was endorsed
+            self.assertEqual((a["status"], a["basis"][0]["standing"]), ("review", "unconfirmed"))
 
     def test_undated_objection_is_shown(self):
         doubt = "- [contradiction] Measured at 5 kg %s #stated src:[[March meeting]]" % ref("Shelf", SMALL)
@@ -277,7 +304,6 @@ class Rules(Studio):
             self.assertNotIn(alike, [e["quote"] for e in a["evidence"]])
             self.assertEqual((a["status"], a["basis"][0]["standing"]), ("review", "unsettled"))
             shown, = [e for e in a["evidence"] if e["quote"] == doubt]
-            self.assertTrue(shown["needed"])
             self.assertEqual(a["contrary"], [{"line": shown["id"], "against": "E2"}])
 
     def test_a_failed_trace_is_no_answer(self):
@@ -300,8 +326,11 @@ class Rules(Studio):
         with patch.object(investigate.Reading, "call", late), patch.object(investigate.time, "sleep"):
             a = investigate.investigate(launch, {"question": "Do evening classes run in Berlin?"}, DAY, threading.Event())
         self.assertEqual(a["status"], "not_checked")
-        with patch.object(investigate, "MAX_RECORDS", 1):
-            self.assertEqual(investigate.investigate(launch, args, DAY, threading.Event())["status"], "review")
+        for limit, most, why in (("MAX_RECORDS", 1, investigate.TOO_MANY), ("MAX_STANDINGS", 0, investigate.NO_STANDING),
+                                 ("MAX_TRACED", 0, investigate.TOO_MANY)):
+            with patch.object(investigate, limit, most):
+                a = investigate.investigate(launch, args, DAY, threading.Event())
+                self.assertEqual((a["status"], a["gaps"][0]["why"]), ("review", why))
 
 
 class Model(Studio):
@@ -330,99 +359,82 @@ class Model(Studio):
         self.assertEqual(a, b)
         with Client(self.root, *self.allow()) as client:   # consent withdrawn while the server runs
             self.policy.unlink()
-            self.assertEqual(client.ask("Where is the kiln key?", use_model=True)["assistance"]["reason"], "bad_policy")
+            self.assertEqual(client.ask("Where is the kiln key?", **MODEL)["assistance"]["reason"], "bad_policy")
         self.assertEqual(self.requests(), [])
 
     def test_answered(self):
-        a = self.ask("Which pallets may go up?", *self.allow(), use_model=True)
+        a = self.ask("Which pallets may go up?", *self.allow(), **MODEL)
         got, (sent,) = a["assistance"], self.requests()
         self.assertEqual((got["status"], got["request_sent"], got["model"], got["authorizes"]), ("answered", True, "stub", []))
         self.assertEqual(got["inferences"], [{"text": "This may follow from E1.", "cites": ["E1"], "confidence": "low", "kind": "inference"}])
         self.assertTrue(got["uncertainty"])
         self.assertEqual((got["sent"], [e["id"] for e in sent["evidence"]]), (["E1", "E2", "E3"],) * 2)
+        self.assertEqual(sent["basis"], [{"line": "E1", "path": ["E1", "E2"], "standing": "replaced"}])
         self.assertEqual(got["request_bytes"], len(self.kept.read_bytes()) - 1)
-        self.assertEqual((sent["status"], sent["complete"]), ("review", True))
-        without = self.ask("Which pallets may go up?")
+        self.assertEqual((sent["status"], sent["gaps"]), ("review", []))
+        without = self.ask("Which pallets may go up?", vault="org")
         self.assertEqual({k: v for k, v in a.items() if k != "assistance"}, {k: v for k, v in without.items() if k != "assistance"})
 
-    def test_only_allowed_evidence(self):
-        a = self.ask("Where do clay orders go?", *self.allow(), use_model=True)
-        self.assertIn(SEALED, plain(a["evidence"]))
-        self.assertEqual((a["assistance"]["status"], a["assistance"]["withheld"]), ("answered", [{"id": "E2", "why": "policy"}]))
-        sent, = self.requests()
-        self.assertEqual((sent["status"], sent["complete"]), (None, False))
+    def test_only_an_allowed_vault(self):
+        question = "Where do clay orders go?"
+        self.assertIn(SEALED, plain(self.ask(question)))   # alice may read it herself
+        for args in ({}, {"vault": "person/alice"}, {"vault": "team/none"}):
+            got = self.ask(question, *self.allow(), use_model=True, **args)["assistance"]
+            self.assertEqual((got["status"], got["reason"], got["request_sent"], got["sent"]), ("refused", "vault_not_allowed", False, []))
+        got = self.ask("Is the green glaze safe?", *self.allow(), **MODEL)["assistance"]
+        self.assertEqual((got["reason"], got["request_sent"]), ("nothing_to_send", False))
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.ask(question, *self.allow(), **MODEL)["assistance"]["status"], "answered")
         for secret in (SEALED, "person/alice", "org:", "clay.md", "checksum"):
             self.assertNotIn(secret, self.kept.read_text())
-        self.kept.unlink()
-        for question, reason in (("Who does wheel repairs?", "needed_line_withheld"), ("Is the green glaze safe?", "nothing_to_send")):
-            got = self.ask(question, *self.allow(), use_model=True)["assistance"]
-            self.assertEqual((got["status"], got["reason"], got["request_sent"], got["sent"]), ("refused", reason, False, []))
-        self.assertEqual(self.requests(), [])
 
-    def test_the_request_does_not_depend_on_what_is_withheld(self):
+    def test_the_request_does_not_depend_on_other_vaults(self):
         def old(what, who, start, *cites):
             return said("rule", "Glaze comes from " + what, who, start, *cites, effective="@effective[%s,2026-04-01) " % start)
-        public = {"org/g%s.md" % start: ("Shop " + start, old("Mill Lane", "ada", start, "[[Desk book]]")) for start in ("2026-01-10", "2026-03-10")}
-        private = [old("a", "alice", "2026-01-01"), old("b " + SEALED, "alice", "2026-02-01"), old("c", "alice", "2026-03-20", "[[Desk book]]"),
-                   old("d", "alice", "2026-02-02") + "\n" + old("e", "alice", "2026-01-02")]
-        for text in private:   # another day, text or source, and another number of lines
+        public = {"org/glaze.md": ("Shop", old("Mill Lane", "ada", "2026-01-10", "[[Desk book]]") + "\n" + old("the pier", "ada", "2026-03-10"))}
+        private = ["", old("a", "alice", "2026-02-01", "[[Desk book]]"), said("decision", "Glaze comes from " + SEALED, "alice", "2026-01-02"),
+                   "\n".join(old("shop %d" % n, "alice", "2026-01-%02d" % n) for n in range(1, 15))]
+        for text in private:   # nothing, an old line, one that holds, and more than are traced
             with studio.studio(BINARY, {**studio.NOTES, **public, "person/alice/glaze.md": ("Mine", text)}) as root:
-                got = self.ask("Where does glaze come from?", *self.allow(), root=root, about="glaze comes", use_model=True)
-                quotes = {e["id"]: e["quote"] for e in got["evidence"]}
-                self.assertIn("Mill Lane", quotes[got["assistance"]["inferences"][0]["cites"][0]])   # in the ids of the answer
-                self.assertEqual(got["assistance"]["inferences"][0]["text"], "This may follow from %s." % got["assistance"]["sent"][0])
-        sent = self.requests()
-        self.assertEqual((len(sent), sent[1:]), (4, sent[:1] * 3))
-
-    def test_the_request_does_not_depend_on_what_the_budget_leaves_out(self):
-        sent = []
-        for source in ("[[Council notice]]", "[[Sunday visit]]"):   # one origin behind both reports, or two
-            notes = {**studio.NOTES, "org/paper.md": ("Paper", said("report", "Neighbours agree", "bo", "2026-02-04", source)),
-                     "org/tours.md": ("Tours", said("rule", "Tours ran", "cy", "2026-02-07", "[[Digest]]", "[[Paper]]", effective="@effective[2026-02-07,2026-03-01) "))}
-            with studio.studio(BINARY, notes) as root:
-                a = self.ask("Which tours ran?", root=root)
-            for limit in range(1000, 4000, 20):   # the smallest that holds one line
-                data, _, chosen, _ = assist.request(a, {"vaults": ["org"], "max_bytes": limit})
-                if data:
-                    break
-            self.assertEqual(len(chosen), 1)
-            sent.append(data)
-        self.assertEqual(sent[0], sent[1])
+                self.ask("Where does glaze come from?", *self.allow(), root=root, about="glaze comes", **MODEL)
+        first, *others = self.kept.read_bytes().splitlines()   # the bytes, not what they decode to
+        self.assertEqual(others, [first] * 3)
 
     def test_budget(self):
-        question = "Where is the kiln key?"
-        full = self.ask(question, *self.allow(), use_model=True)["assistance"]["request_bytes"]
-        less = self.ask(question, *self.allow(max_bytes=full - 1), use_model=True)["assistance"]
-        self.assertEqual((less["status"], less["sent"], less["withheld"]), ("answered", ["E1"], [{"id": "E2", "why": "budget"}]))
-        self.assertLess(less["request_bytes"], full)
-        none = self.ask(question, *self.allow(max_bytes=less["request_bytes"] - 1), use_model=True)["assistance"]
-        self.assertEqual((none["status"], none["reason"], none["request_sent"]), ("refused", "over_budget", False))
+        full = self.ask("Where is the kiln key?", *self.allow(), **MODEL)["assistance"]["request_bytes"]
+        exact = self.ask("Where is the kiln key?", *self.allow(max_bytes=full), **MODEL)["assistance"]
+        self.assertEqual((exact["status"], exact["sent"]), ("answered", ["E1", "E2"]))
+        none = self.ask("Where is the kiln key?", *self.allow(max_bytes=full - 1), **MODEL)["assistance"]
+        self.assertEqual((none["status"], none["reason"], none["request_sent"], none["sent"]), ("refused", "over_budget", False, []))
         self.assertEqual(len(self.requests()), 2)
 
-    def test_a_line_that_history_matches_can_still_be_needed(self):
-        with studio.studio(BINARY) as root:
-            a = self.ask("How much?", *self.allow(), root=root, about="kg", use_model=True)
-            old, = [e for e in a["evidence"] if e["quote"] == studio.LIFTS_80]
-            self.assertEqual((old["role"], old["needed"]), ("previous", True))   # the pallets rest on it
-            tight = self.allow(max_bytes=a["assistance"]["request_bytes"] - 1)
-            got = self.ask("How much?", *tight, root=root, about="kg", use_model=True)["assistance"]
-            self.assertEqual((got["reason"], got["request_sent"]), ("over_budget", False))
+    def test_a_line_that_is_not_shown_is_not_named(self):
+        with patch.object(investigate, "MAX_STANDINGS", 0):
+            a = investigate.investigate((BINARY, self.root, list(ALICE)), {"question": "Do tours skip weekends?"}, DAY, threading.Event())
+        self.assertIn("org:digest.md#^", plain([a["basis"], a["origins"]]))
+        self.allow()
+        data, why = assist.request(a, assist.load(self.policy), "org")
+        self.assertEqual((why, b"org:" in data, b"digest.md" in data), (None, False, False))
+        self.assertIn(investigate.NO_STANDING, [g["why"] for g in json.loads(data)["gaps"]])
 
-    def test_shared_origin_is_told(self):
+    def test_what_the_rules_found_is_told(self):
         with studio.studio(BINARY) as root:
-            self.ask("Is the yard gate open on Sundays?", *self.allow(), root=root, use_model=True)
-        lines = {e["id"]: (e["rests_on"], e["origins"]) for e in self.requests()[0]["evidence"]}
-        self.assertEqual(lines, {"E1": (["E3", "E4"], []), "E2": ([], ["O1"]), "E3": ([], ["O2"]), "E4": ([], ["O2"])})
+            a = self.ask("Is the yard gate open on Sundays?", *self.allow(), root=root, **MODEL)
+        sent, = self.requests()
+        self.assertEqual([(o["id"], o["lines"], o["cited_by"], o["shared"]) for o in sent["origins"]],
+                         [("O1", ["E1"], ["E3", "E4"], True), ("O2", ["E2"], ["E2"], False)])
+        self.assertEqual([o["id"] for o in a["origins"]], ["O1", "O2"])   # the same names in both
+        self.assertEqual((sent["status"], sent["gaps"], sent["basis"][0]), ("disputed", [], {"line": "E1", "path": ["E1", "E3"], "standing": "holds"}))
 
     def test_references_in_text(self):
         given = "What does E990 say? See E98 [[Desk book]] and https://example.test/a."
         for text, fine in (("E1 says so", True), ("E99 says so", False), ("E98 says so", False), ("e990 says so", False),
                            ("the [[Desk book]] says so", True), ("the [[Desk]] says so", False), ("at https://example.test/a, yes", True),
                            ("at https://example.test/", False), ("line #^83ee61277fb9", False), ("83ee61277fb9", False),
-                           ("see _E99_", False), ("see **E1**", True), ("HTTPS://example.test/b", False), ("83EE61277FB9", False),
+                           ("see _E99_", False), ("from O1", True), ("from O2", False), ("see **E1**", True), ("HTTPS://example.test/b", False), ("83EE61277FB9", False),
                            ("in org:secret.md", False), ("ftp://example.test/b", False)):
             raw = json.dumps({"inferences": [{"text": text, "cites": ["E1"], "confidence": "low"}], "uncertainty": "Some."}).encode()
-            self.assertEqual(assist.judge(raw, {"E1"}, given)[1], None if fine else "invented_citation", text)
+            self.assertEqual(assist.judge(raw, {"E1"}, {"O1"}, given)[1], None if fine else "invented_citation", text)
 
     def test_bad_replies_are_refused_whole(self):
         for act, status, reason in (
@@ -431,7 +443,7 @@ class Model(Studio):
                 ("action", "rejected", "wrong_shape"), ("certain", "rejected", "wrong_shape"), ("junk", "rejected", "not_json"),
                 ("fail", "failed", "program_failed"), ("endless", "failed", "reply_too_long")):
             with self.subTest(act):
-                a = self.ask("Where is the kiln key?", *self.allow(act), use_model=True)
+                a = self.ask("Where is the kiln key?", *self.allow(act), **MODEL)
                 got = a["assistance"]
                 self.assertEqual((got["status"], got["reason"], got["request_sent"]), (status, reason, True))
                 self.assertEqual((got["inferences"], got["uncertainty"], a["status"]), ([], None, "current"))
@@ -441,11 +453,11 @@ class Model(Studio):
 
     def test_timeout_and_cancel(self):
         begun = time.monotonic()
-        a = self.ask("Where is the kiln key?", *self.allow("hang", timeout_seconds=1), use_model=True)
+        a = self.ask("Where is the kiln key?", *self.allow("hang", timeout_seconds=1), **MODEL)
         self.assertEqual((a["status"], a["assistance"]["status"], a["assistance"]["reason"]), ("current", "failed", "timeout"))
         self.assertLess(time.monotonic() - begun, 20)
         with Client(self.root, *self.allow("hang")) as client:
-            ident = client.start("Where is the kiln key?", use_model=True)
+            ident = client.start("Where is the kiln key?", **MODEL)
             end = time.monotonic() + 15
             while len(self.requests()) < 2:
                 self.assertLess(time.monotonic(), end, "the second request never came")
@@ -459,10 +471,10 @@ class Model(Studio):
         os.environ["ASK_TEST_KEY"] = "x"
         self.addCleanup(os.environ.pop, "ASK_TEST_KEY")
         for names in ([], ["ASK_TEST_KEY"]):
-            self.assertEqual(self.ask("kiln key", *self.allow(env=names), use_model=True)["assistance"]["status"], "answered")
+            self.assertEqual(self.ask("kiln key", *self.allow(env=names), **MODEL)["assistance"]["status"], "answered")
             seen = json.loads(Path(str(self.kept) + ".env").read_text())
             self.assertEqual(("ASK_TEST_KEY" in seen["env"], "HOME" in seen["env"], seen["files"]), (bool(names), False, []))
-        got = self.ask("kiln key", *self.allow(env=["ASK_TEST_ABSENT"]), use_model=True)["assistance"]
+        got = self.ask("kiln key", *self.allow(env=["ASK_TEST_ABSENT"]), **MODEL)["assistance"]
         self.assertEqual((got["reason"], got["request_sent"]), ("missing_environment", False))
 
     def test_policy(self):

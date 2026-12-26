@@ -29,7 +29,7 @@ FIELDS = {
     "vault": {"type": "string", "minLength": 1, "description": "One exact vault name."},
     "day": {"type": "string", "format": "date", "description": "YYYY-MM-DD, default local today."},
     "use_model": {"type": "boolean", "default": False,
-                  "description": "Also send allowed evidence to the model the user configured. Refused if there is none."},
+                  "description": "Also send the evidence to the model the user configured. Needs vault, one that the user allowed."},
 }
 
 
@@ -69,7 +69,7 @@ def ask(launch, policy, args, stop):
     day = args.get("day", datetime.date.today().isoformat())
     answer = investigate(launch, args, day, stop)
     if args.get("use_model"):
-        answer["assistance"] = assist(answer, policy, stop)
+        answer["assistance"] = assist(answer, policy, args.get("vault"), stop)
     else:
         answer["assistance"] = {"status": "off", "request_sent": False}
     answer["guidance"] = GUIDANCE

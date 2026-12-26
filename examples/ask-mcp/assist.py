@@ -1,7 +1,8 @@
 """Ask a language model that the user configured to draw inferences from an answer's evidence.
 
 Nothing here runs unless the server was started with a policy file AND the call asks for it.
-The policy names the one program to run, and the vaults whose lines it may be given. There
+The policy names the one program to run, and the vaults whose lines it may be given. A call
+has to name one of these, so that nothing else is read for it. There
 is no default program, no second try and no other program to fall back to.
 """
 
@@ -30,11 +31,11 @@ Reply with one JSON object and nothing else:
 Each inference cites one or more ids from `evidence`. Name no other id or link anywhere.
 role: current holds on the day, previous held before, upcoming is planned, unconfirmed is an inference nobody
 endorsed, undated has no day. basis is what another line rests on, basis_correction bears on a basis.
-`rests_on` and `origins` say what a line cites itself: lines, and files named O1, O2 and so on. null means not known.
-Lines that lead to one origin are not separate support. confidence is low, medium or high.
+`basis` says how the things a line rests on stand. `origins` are the files (O1, O2 ...) that the citations lead to.
+Lines that lead to one origin are not separate support. `gaps` could not be followed. confidence is low, medium or high.
 uncertainty says what is unknown or could be wrong, and is never empty. inferences may be empty."""
 # The usual ways to write a reference in text. `_E9_` is one too, so an underscore ends a word here.
-IDENT = re.compile(r"(?<![^\W_])E\d+(?![^\W_])", re.IGNORECASE)
+IDENT = re.compile(r"(?<![^\W_])[EO]\d+(?![^\W_])", re.IGNORECASE)
 REFERENCE = re.compile(r"\[\[.*?\]\]|[a-z][a-z0-9+.-]*://[^\s\[\]]*[^\s\[\].,;:!?)*_]|#\^\w+|[^\s\[\]()]+\.md(?![^\W_])"
                        r"|(?<![^\W_])[0-9a-f]{12,64}(?![^\W_])", re.IGNORECASE)
 
@@ -83,47 +84,29 @@ def load(path):
 
 def outcome(status, reason=None, **more):
     return {"status": status, "reason": reason, "request_sent": False, "model": None, "label": LABEL, "sent": [],
-            "withheld": [], "request_bytes": 0, "inferences": [], "uncertainty": None, "authorizes": [], **more}
+            "request_bytes": 0, "inferences": [], "uncertainty": None, "authorizes": [], **more}
 
 
-def request(answer, policy):
-    """The exact bytes to send, the lines in them by the ids that the request gives them, and what
-    was withheld. No bytes if a line that may hold, or one that bears on it, has to stay out: half
-    a dispute misleads. All that is sent is worked out from the lines sent, but for the status."""
-    allowed = [x for x in answer["evidence"] if x["vault"] in policy["vaults"]]
-    withheld = [{"id": x["id"], "why": "policy"} for x in answer["evidence"] if x not in allowed]
-    private = bool(withheld)
+def request(answer, policy, vault):
+    """The exact bytes to send, or None and the reason. All or nothing: an answer that was worked out
+    from one vault, which the policy lists, and only if it fits. So nothing sent hints at what was not."""
+    if vault not in policy["vaults"] or any(x["vault"] != vault for x in answer["evidence"]):
+        return None, "vault_not_allowed"
+    if not answer["evidence"]:
+        return None, "nothing_to_send"
+    ids = {x["id"] for x in answer["evidence"]}
 
-    def encode(items):
-        ids = {x["id"]: "E%d" % n for n, x in enumerate(items, 1)}   # a gap in the answer's own would tell of others
-        origins = {}
-        for item in items:
-            for origin in item["origins"] or []:
-                origins.setdefault(origin, "O%d" % (len(origins) + 1))
-
-        def here(keys, known):
-            return None if keys is None else [known[k] for k in keys if k in known]
-        body = {"instructions": INSTRUCTIONS, "question": answer["question"], "day": answer["day"],
-                # The verdict rests on all lines, so it goes only where all of them may go.
-                "status": None if private else answer["status"], "complete": len(items) == len(answer["evidence"]) and not answer["gaps"],
-                "evidence": [{"id": ids[x["id"]], "role": x["role"], "quote": x["quote"], "from": x["from"], "to": x["to"],
-                              **{name: here(x[name], ids) for name in ("replaces", "replaced_by", "contradicts", "rests_on")},
-                              "origins": here(x["origins"], origins)} for x in items]}
-        return json.dumps(body, ensure_ascii=False).encode()
-
-    chosen = [x for x in allowed if x["needed"]]
-    others = [x for x in allowed if not x["needed"]]
-    while others and len(encode(chosen + others[:1])) <= policy["max_bytes"]:   # in order: none is sent without those before it
-        chosen.append(others.pop(0))
-    withheld += [{"id": x["id"], "why": "budget"} for x in others]
-    if not chosen:
-        return None, "nothing_to_send", {}, withheld
-    if any(x["needed"] and x not in allowed for x in answer["evidence"]):
-        return None, "needed_line_withheld", {}, withheld
-    data = encode(chosen)
-    if len(data) > policy["max_bytes"]:
-        return None, "over_budget", {}, withheld
-    return data, None, {"E%d" % n: x for n, x in enumerate(chosen, 1)}, withheld
+    def here(keys):   # a line that the answer does not show is named by its note
+        return [key for key in keys if key in ids]
+    body = {"instructions": INSTRUCTIONS, "question": answer["question"], "day": answer["day"], "status": answer["status"],
+            "evidence": [{"id": x["id"], "role": x["role"], "quote": x["quote"], "from": x["from"], "to": x["to"],
+                          **{name: here(x[name]) for name in ("replaces", "replaced_by", "contradicts")}} for x in answer["evidence"]],
+            "basis": [{"line": x["line"], "path": here(x["path"]), "standing": x["standing"]} for x in answer["basis"]],
+            "origins": [{"id": x["id"], "lines": [one["line"] for one in x["lines"]], "cited_by": here(x["cited_by"]),
+                         "shared": x["shared"]} for x in answer["origins"]],
+            "gaps": [{"line": x["line"], "why": x["why"]} for x in answer["gaps"]]}
+    data = json.dumps(body, ensure_ascii=False).encode()
+    return (data, None) if len(data) <= policy["max_bytes"] else (None, "over_budget")
 
 
 def run(policy, data, stop):
@@ -178,7 +161,7 @@ def run(policy, data, stop):
         return (None, why) if why else (reply[0], None)
 
 
-def judge(raw, sent, given):
+def judge(raw, sent, origins, given):
     """The inferences, or the reason to refuse the whole reply. Nothing of a refused one is shown."""
     try:
         reply = strict(raw.decode("utf-8"))
@@ -201,13 +184,13 @@ def judge(raw, sent, given):
         if not set(one["cites"]) <= sent:
             return None, "invented_citation"
     for prose in [reply["uncertainty"]] + [one["text"] for one in reply["inferences"]]:
-        if ({i.upper() for i in IDENT.findall(prose)} - sent   # an id, even if the question has it
+        if ({i.upper() for i in IDENT.findall(prose)} - sent - origins   # an id, even if the question has it
                 or set(REFERENCE.findall(prose)) - set(REFERENCE.findall(given))):
             return None, "invented_citation"
     return reply, None
 
 
-def assist(answer, path, stop):
+def assist(answer, path, vault, stop):
     """What the configured model infers from `answer`, or why there is nothing. `answer` stays as it is."""
     if path is None:
         return outcome("refused", "no_policy")
@@ -215,29 +198,23 @@ def assist(answer, path, stop):
         policy = load(path)   # each time: to withdraw consent, remove the file
     except PolicyError:
         return outcome("refused", "bad_policy")
-    data, why, chosen, withheld = request(answer, policy)
-    told = {"model": policy["name"], "withheld": withheld}
-    if data is None:
-        return outcome("refused", why, **told)
-    if any(name not in os.environ for name in policy["env"]):
-        return outcome("refused", "missing_environment", **told)
-    if stop.is_set():
-        return outcome("refused", "cancelled", **told)
-    told.update(sent=[x["id"] for x in chosen.values()], request_bytes=len(data))
+    data, why = request(answer, policy, vault)
+    if why is None and any(name not in os.environ for name in policy["env"]):
+        why = "missing_environment"
+    if why is None and stop.is_set():
+        why = "cancelled"
+    if why:
+        return outcome("refused", why, model=policy["name"])
+    told = {"model": policy["name"], "sent": [x["id"] for x in answer["evidence"]], "request_bytes": len(data)}
     raw, why = run(policy, data, stop)
     if why == "program_not_started":
         return outcome("failed", why, **{**told, "sent": [], "request_bytes": 0})
     told["request_sent"] = True
     if why:
         return outcome("failed", why, **told)
-    given = answer["question"] + "\n" + "\n".join(x["quote"] for x in chosen.values())
-    reply, why = judge(raw, set(chosen), given)
+    given = answer["question"] + "\n" + "\n".join(x["quote"] for x in answer["evidence"])
+    reply, why = judge(raw, set(told["sent"]), {x["id"] for x in answer["origins"]}, given)
     if why:
         return outcome("rejected", why, **told)
-
-    def back(text):
-        """With the ids of the answer in place of those of the request. judge() saw that it has no others."""
-        return IDENT.sub(lambda found: chosen[found[0].upper()]["id"], text)
-    return outcome("answered", **told, uncertainty=back(reply["uncertainty"]), inferences=[
-        {"kind": "inference", "text": back(one["text"]), "cites": [chosen[i]["id"] for i in one["cites"]],
-         "confidence": one["confidence"]} for one in reply["inferences"]])
+    return outcome("answered", **told, inferences=[{**one, "kind": "inference"} for one in reply["inferences"]],
+                   uncertainty=reply["uncertainty"])

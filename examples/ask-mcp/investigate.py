@@ -9,7 +9,7 @@ import threading
 import time
 
 import setup_path  # noqa: F401
-from current_answer import MAX_QUERY, REASONS, Moved, ToolError, current_answer, cut, key_of, links_of, locations, note_of
+from current_answer import REASONS, Answer, DamagedText, Moved, Reader, ToolError, current_answer, cut, key_of, links_of, locations, note_of
 from question_words import words_of
 from tool_client import Session
 
@@ -20,7 +20,6 @@ MAX_RECORDS = 60     # recorded lines read on the way
 MAX_STANDINGS = 12   # of these, checked for corrections
 MAX_PAGES = 4        # of the links of one line
 MAX_NEAREST = 5
-MAX_WORDS = 64       # different words that the server takes in one search
 LISTS = ("current", "unconfirmed", "undated", "previous", "upcoming")
 
 # Words that a question adds and a recorded line need not hold.
@@ -262,53 +261,39 @@ class Tracer:
         return any(key in self.reach(other) for other in self.records[key].rests_on)
 
 
+class Alone(Answer):
+    """What the resolver says of one line, as if a search had found that line and no other."""
+
+    def __init__(self, client, loc, day):
+        self.reader, self.on, self.known, self.leads = Reader(client), day, {}, []
+        self.reader.vaults = [loc["vault"]]
+        self.seeds = self.reader.read_all([loc])
+        self._sort()
+
+
 def standing(client, record, day):
-    """How a line that others rest on stands on the day, by the rules of current-answer: asked for
-    in all its own words, in its own note. And the lines that decide it."""
-    words = list(dict.fromkeys(w for w in record.quote.split() if w != "-"))
-    if len(words) > MAX_WORDS or len(" ".join(words).encode()) > MAX_QUERY:   # fewer words could mean other lines
+    """How a line that others rest on stands on the day, and all lines that its links tie to it.
+    The rules are those of current-answer."""
+    try:
+        alone, asked = Alone(client, record.obs["loc"], day), -1
+        while asked != len(alone.reader.asked):   # working it out can read more, and that can change it
+            asked, found = len(alone.reader.asked), alone.result()
+    except DamagedText:
         return "unread", []
-    loc = record.obs["loc"]
-    found = current_answer(client, " ".join(words), day, loc["note"], loc["vault"], waits=(), settle=0)
     lines = {r["id"]: (name, r) for name in LISTS for r in found[name]}
+    receipts = sorted((r for _, r in lines.values()), key=lambda r: r["id"] != record.key)   # itself first
+    if alone.seeds and alone.seeds[0].obs["category"] == "endorsed" and found["reason"] != "incomplete":   # no answer by itself
+        return "holds" if alone.holds(alone.seeds[0]) else "unsettled", [alone.receipt(alone.seeds[0])] + receipts
     if record.key not in lines:
         return "unread", []
-    # Another line of the note can hold the same words by chance. Only links tie it to this one.
-    tied, todo = set(), [record.key]
-    while todo:
-        key = todo.pop()
-        if key in lines and key not in tied:
-            tied.add(key)
-            todo += [other for other, (_, r) in lines.items() if key in r["replaces"] + r["replaced_by"] + r["contradicts"]]
-            todo += [other for name in ("replaces", "replaced_by", "contradicts") for other in lines[key][1][name]]
-    others = [key for key in lines if key in tied and key != record.key]
     name, receipt = lines[record.key]
     if name == "previous":
         state = {"ended": "ended", "unconfirmed replacement": "unsettled"}.get(receipt["ended"]["how"], "replaced")
     elif name == "current":
-        # `current` is the resolver's word on all lines found. Any other word can be about lines that
-        # only share the words, so then those tied to this one decide.
-        doubt = any(lines[k][0] == "undated" or lines[k][1].get("ended", {}).get("how") == "unconfirmed replacement" for k in others)
-        state = ("holds" if found["state"] == "current" else "disputed" if any(lines[k][0] == "current" for k in others)
-                 else "unsettled" if doubt else "holds")
-    elif name == "unconfirmed":
-        objects = any(record.key in lines[k][1]["contradicts"] and lines[k][0] in ("current", "unconfirmed") for k in others)
-        state = "disputed" if objects else "unconfirmed"
+        state = {"current": "holds", "disputed": "disputed"}.get(found["state"], "unsettled")
     else:
-        state = "unsettled"
-    seeds = [record.key] + [key for key in others if lines[key][0] != "previous"]
-    return state, [lines[key][1] for key in bearing(seeds, {key: r for key, (_, r) in lines.items()})]
-
-
-def bearing(keys, receipts):
-    """These lines, what replaces them, what they object to and what replaced that, and so on."""
-    out, todo = [], list(keys)
-    while todo:
-        key = todo.pop(0)
-        if key in receipts and key not in out:
-            out.append(key)
-            todo += receipts[key]["replaced_by"] + receipts[key]["contradicts"]
-    return out
+        state = "unconfirmed" if name == "unconfirmed" else "unsettled"
+    return state, receipts
 
 
 # ---- the answer ----
@@ -321,13 +306,10 @@ class Evidence:
 
     def add(self, receipt, role):
         if receipt["id"] not in self.items:
-            self.items[receipt["id"]] = {**receipt, "key": receipt["id"], "id": "E%d" % (len(self.items) + 1),
-                                         "role": role, "needed": False}
+            self.items[receipt["id"]] = {**receipt, "key": receipt["id"], "id": "E%d" % (len(self.items) + 1), "role": role}
+        elif role == "basis" and self.items[receipt["id"]]["role"] == "basis_correction":
+            self.items[receipt["id"]]["role"] = role
         return self.id(receipt["id"])
-
-    def need(self, key):
-        if key in self.items:
-            self.items[key]["needed"] = True
 
     def id(self, key):
         """The short id, or the full one of a line that is not shown."""
@@ -404,19 +386,11 @@ def once(client, args, day):
         gaps.append({"line": evidence.id(receipt["id"]), "at": evidence.id(receipt["id"]), "why": TOO_MANY})
 
     ways = {key: tracer.reach(key) for key in starts}
-    states, about = {}, {}
+    states = {}
     for key in list(dict.fromkeys(k for key in starts for k in ways[key] if k != key))[:MAX_STANDINGS]:
-        states[key], about[key] = standing(client, tracer.records[key], day)
-        for receipt in about[key]:
+        states[key], about = standing(client, tracer.records[key], day)
+        for receipt in about:
             evidence.add(receipt, "basis" if receipt["id"] == key else "basis_correction")
-    # What may hold on the day, and all that bears on it. Without one of these the rest can mislead.
-    may_hold = [r["id"] for name in ("current", "unconfirmed", "undated") for r in found[name]]
-    for key in bearing(may_hold, {r["id"]: r for r in receipts}):
-        evidence.need(key)
-        for other in ways.get(key, ()):
-            evidence.need(other)
-            for receipt in about.get(other, ()):
-                evidence.need(receipt["id"])
     origins, basis = {}, []
     for start in starts:
         for key, way in ways[start].items():
@@ -446,10 +420,6 @@ def once(client, args, day):
         "cited_by": sorted({evidence.id(k) for start in reached for k in ways[start] if origin in tracer.records[k].origins}),
         "shared": len(reached) > 1 or any(through(k, origin) > 1 for start in reached for k in ways[start])}
         for n, (origin, reached) in enumerate(sorted(origins.items()), 1)]
-    for key, item in evidence.items.items():   # what the line cites itself; None if that was not followed
-        record = tracer.records.get(key)
-        item["rests_on"] = record and [evidence.id(k) for k in record.rests_on]
-        item["origins"] = record and [o["id"] for o in shown_origins if o["at"] in record.origins]
     step("origins", "; ".join("%s: places cited %d, origins reached %d" % (
         evidence.id(key), tracer.records[key].cited, sum(key in reached for reached in origins.values())) for key in starts) or "Nothing to trace.",
         [evidence.id(k) for k in starts])

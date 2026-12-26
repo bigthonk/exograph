@@ -67,7 +67,7 @@ The pallet decision holds, but it cites a lifting limit of 80 kg, and that was c
 - `follows` says in sentences what the rules conclude, and `cites` which lines carry it.
 - `evidence` has each line with a short id, its role, exact quote, place, checksum, author,
   dates and links. `basis` is a line that another rests on, `basis_correction` what
-  replaced, disputes or may change that. `needed` marks what may hold and all that bears on it.
+  replaced, disputes or may change that.
 - `basis` gives the path from a line to each thing it rests on, and how that stands.
 - `origins` lists the source files and code that the citations lead to. `shared` marks one
   reached in more than one way, and `cited_by` lists the lines that cite it themselves.
@@ -83,7 +83,7 @@ The dates, corrections and disputes are judged by the
 ## Let a model add inferences
 
 Two consents are needed. You start the server with `--model-policy FILE`, and a call sets
-`use_model`. Without the file, such a call gets the answer by rules and
+`use_model` and names one `vault` that the file lists. Without the file, such a call gets the answer by rules and
 `assistance.status: "refused"`. No model is built in, and no other is tried.
 
 ```json
@@ -102,19 +102,17 @@ stdin, asks the model and prints one JSON reply. The request holds the instructi
 shape of the reply. All six fields are required. The file is read at every call, so removing
 it withdraws consent. Keep it where an assistant cannot write.
 
-**What is sent.** The question, the day, and for each line of a listed vault its role, dates,
-links to other lines sent, and exact text. The text includes its author stamp and the titles
-and code it cites. Origins are numbered, which shows where two lines cite the same one. Names
-of notes and vaults, checksums and the rest are not sent, unless the text or question has
-them. The request numbers its lines anew. In the answer, `sent`, `withheld` and the
-inferences use the ids of `evidence`.
+**What is sent.** The question, the day, the status, and for each line in `evidence` its id,
+role, dates, links to the others and exact text. The text includes its author stamp and the
+titles and code it cites. So is how the lines rest on each other, which origins they share and
+why something could not be followed. Names of notes and vaults, checksums and the rest are
+not sent, unless the text or question has them.
 
-- If a line that may hold, or one that bears on it, is outside the policy or the
-  budget, nothing is sent. Half a dispute would mislead. Older and future lines can be left
-  out, the last ones first, and then the request says that it is not complete.
-- If the policy withholds any line, the status is not sent either, since it rests on all. The
-  request says that it is not complete, and nothing else about what is missing.
-- `max_bytes` covers the whole request. There is one request per call and no second try.
+- A call that names no vault, or one the policy does not list, sends nothing. With a vault,
+  only that vault is read for the question, so nothing sent depends on another.
+- All of the evidence is sent or none. If the request is larger than `max_bytes`, narrow the
+  question with `project` or `about`. A part of a dispute would mislead.
+- There is one request per call and no second try.
 - The program gets an empty working directory and only the environment variables named in
   `env`. At the time limit, or if the question is cancelled, it is ended with the programs
   it started in its process group.
@@ -122,14 +120,15 @@ inferences use the ids of `evidence`.
 **What comes back.** Each inference must cite at least one line that was sent, and the reply
 must say what is uncertain. The whole reply is refused, and none of its text shown, if it
 
-- cites an id that was not sent, or has one in its text,
+- cites an id that was not sent, or has a line's or origin's id in its text that was not,
 - has a link, a note's file name or a hash in its text that is not in the question or the lines sent, or
 - has any other field, no citation or no uncertainty.
 
 The rest of the answer never changes. Inferences are labelled and authorize nothing. This
 server has no way to write to memory.
 
-The check of the text knows the usual ways to write a reference, not every one. Go by `cites`.
+The check of the text knows the usual ways to write a reference, not every one, and it can
+refuse harmless text such as a fuel called E10. Go by `cites`.
 A valid citation does not show that the inference is right. The program itself runs with
 your rights, and it can send what it was given wherever you let it.
 
