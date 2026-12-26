@@ -383,6 +383,13 @@ describe('a trace that cannot go on', () => {
     expect(client.asked.at(-1)?.tool).toBe('session');
   });
 
+  it('says the same when the line itself is the first thing not found', async () => {
+    const before = at('links', 'a.md', gone);
+    const closed = citedClient(vault, { before, vaults: ['eng'] });
+    await expect(trace(closed, vault, 'a.md')).rejects.toBeInstanceOf(AccessEnded);
+    await expect(trace(citedClient(vault, { before }), vault, 'a.md')).rejects.toBe(gone);
+  });
+
   it('asks who may read only when something was not found', async () => {
     const lost = citedClient(vault, { before: at('read', 'b.md', gone) });
     expect(brief(await trace(lost, vault, 'a.md')).gaps).toEqual(['unread b.md']);

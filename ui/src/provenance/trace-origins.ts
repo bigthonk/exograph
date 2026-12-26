@@ -16,7 +16,7 @@ import { isSource, rawLine } from './note';
 export const MAX_DEPTH = 8;
 /** The most places all paths of one trace visit, a place met twice counted twice. */
 export const MAX_VISITS = 128;
-/** The most calls one trace makes, whatever it finds. */
+/** The most `links` and `read` calls one trace makes, whatever it finds. */
 export const MAX_CALLS = 48;
 /** The most pages of `links` read for one line, and the edges of each. */
 export const MAX_PAGES = 4;
@@ -437,7 +437,23 @@ export async function traceOrigins(
     return expand(line, rawLine(read, line));
   }
 
-  const root = await expand(line, raw, true);
+  /**
+   * A vault that closed answers like a note that is gone. Every note of a trace is in the
+   * line's vault, so then nothing of it may be shown, not even a count or an error.
+   */
+  async function checkAccess() {
+    const { vaults } = await api.session({ signal });
+    signal.throwIfAborted();
+    if (!vaults.read.includes(line.loc.vault)) throw new AccessEnded();
+  }
+
+  let root: LineNode;
+  try {
+    root = await expand(line, raw, true);
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'not_found') await checkAccess();
+    throw error;
+  }
   const queue = root.cites.map((cite) => ({ cite, depth: 1 }));
   for (const { cite, depth } of queue) {
     if (cite.via === 'anchor' || !isNote(cite.to) || depth > MAX_DEPTH) continue;
@@ -455,13 +471,7 @@ export async function traceOrigins(
     }
   }
 
-  // A vault that closed answers like a note that is gone. Every note of a trace is in the
-  // line's vault, so then nothing of it may be shown, not even a count.
-  if (notFound.any) {
-    const { vaults } = await api.session({ signal });
-    signal.throwIfAborted();
-    if (!vaults.read.includes(line.loc.vault)) throw new AccessEnded();
-  }
+  if (notFound.any) await checkAccess();
   return countOrigins({ root, places });
 }
 
