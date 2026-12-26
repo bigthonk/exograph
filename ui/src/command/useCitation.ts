@@ -54,7 +54,18 @@ export function useCitation(query: string, close: () => void): Command[] | null 
   if (typeof citation === 'string') return [status(citation)];
   if (answer?.citation !== citation) return [status('Checking citation…')];
   const { result, signal } = answer;
-  if ('message' in result) return [status(result.message)];
+  const chooseAgain: Command[] = citation.choice
+    ? [
+        {
+          id: 'citation.choose',
+          title: 'Check another note with this name',
+          group: 'Citation',
+          stayOpen: true,
+          run: () => setPick(null),
+        },
+      ]
+    : [];
+  if ('message' in result) return [status(result.message), ...chooseAgain];
   const suffix = citation.line ? '#^' + citation.line : '';
   if ('choices' in result)
     return [
@@ -88,10 +99,15 @@ export function useCitation(query: string, close: () => void): Command[] | null 
             close();
             navigate(inspectHref({ vault, note, line: citation.line }) + '&via=citation');
           } else {
-            setAnswer({ citation, signal, result: { message: unavailable } });
+            setAnswer({
+              citation,
+              signal,
+              result: 'found' in checked ? { message: unavailable } : checked,
+            });
           }
         });
       },
     },
+    ...chooseAgain,
   ];
 }

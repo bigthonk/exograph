@@ -10,7 +10,7 @@ import '../test/views';
 import { SessionProvider } from '../app/session';
 import { fakeClient, SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
-import { parseCitation } from './citation';
+import { parseCitation, resolveCitation, unavailable } from './citation';
 import { recentNotes, rememberNote, resetRecentNotes } from './recent';
 import { resetPalettePause } from './usePaletteHits';
 
@@ -110,6 +110,12 @@ describe('palette citations', () => {
     expect(router.state.location.search).toBe('?q=previous');
     await act(() => router.navigate(1));
     expect(recentNotes()).toEqual([]);
+    await user.keyboard('ga');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/atlas'));
+    await user.keyboard('gi');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/inspect'));
+    expect(new URLSearchParams(router.state.location.search).get('note')).toBe(loc.note);
+    expect(recentNotes()).toEqual([]);
   });
 
   it('keeps ordinary words and facets in search and rejects malformed or external references', () => {
@@ -118,6 +124,8 @@ describe('palette citations', () => {
       'path:old.md',
       'vault:org plan.md',
       'refund #stated',
+      'who wrote README.md',
+      'see guide.md#setup',
     ]) {
       expect(parseCitation(text, session)).toBeNull();
     }
@@ -128,7 +136,7 @@ describe('palette citations', () => {
       'Plan.md#123456789abc',
       'Plan.md#^123456789abcx',
       'Plan.md#^123456789abc#^123456789abc',
-      'team/private/read.md',
+      'team/../read.md',
       'org/../read.md',
       '//host/Plan.md',
       'https://example.test/org/Plan.md#^123456789abc',
@@ -136,7 +144,13 @@ describe('palette citations', () => {
       '[[Plan]]; New note',
       '[[Plan#^123456789abc]',
     ])
-      expect(typeof parseCitation(text, session)).toBe('string');
+      expect(parseCitation(text, session)).toMatch(/^Use a note path/);
+    expect(parseCitation('team/private/read.md', session)).toBe(unavailable);
+    expect(parseCitation(citation, { ...session, cut: true })).toBe(unavailable);
+    expect(parseCitation(citation, { ...session, vaults: { ...session.vaults, cut: true } })).toBe(
+      unavailable,
+    );
+    expect(parseCitation('[[ADR: Why?]]', session)).toMatchObject({ note: 'ADR: Why?' });
   });
 
   it('checks a Unicode path in a nested vault and escapes it as data', async () => {
@@ -158,8 +172,16 @@ describe('palette citations', () => {
   it('asks which duplicate to check and keeps the line ID when choosing by keyboard', async () => {
     const client = fakeClient({ read: answer }, session);
     const inner = client.call.bind(client);
-    const candidates = [{ ...loc, vault: 'team/quay' }, loc, { ...loc, vault: 'person/other' }];
+    const candidates = [
+      { ...loc, vault: 'team/quay' },
+      loc,
+      loc,
+      { ...loc, vault: 'person/other' },
+    ];
     client.call = (tool, args, options) => {
+      if (tool === 'read' && 'vault' in args && args.vault === 'team/quay') {
+        return Promise.resolve({ ...answer, loc: candidates[0], lines: [] } as never);
+      }
       if (tool === 'read' && !('vault' in args)) {
         return Promise.reject(
           new ApiError(409, 'ambiguous', 'several', {
@@ -175,6 +197,10 @@ describe('palette citations', () => {
     expect(dialog.queryByText(/person\/other/)).toBeNull();
     await user.keyboard('{Enter}');
     expect(router.state.location.pathname).toBe('/search');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await dialog.findByRole('option', { name: /No exact match in this note/ });
+    await user.keyboard('{ArrowDown}{Enter}');
+    await dialog.findByRole('option', { name: /Choose a vault/ });
     await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
     expect(await dialog.findByRole('option', { name: /Open exact line/ })).toHaveTextContent(
       line_id,
@@ -240,6 +266,64 @@ describe('palette citations', () => {
     expect(router.state.location.search).toBe('?q=previous');
     expect(document.activeElement).toHaveValue('previous');
     expect(recentNotes()).toEqual([]);
+  });
+
+  it('distinguishes a removed line on Enter from a failed read', async () => {
+    const { user, client, dialog } = await paste(citation);
+    await dialog.findByRole('option', { name: /Open exact line/ });
+    client.call = () => Promise.resolve({ ...answer, lines: [] } as never);
+    await user.keyboard('{Enter}');
+    await dialog.findByRole('option', { name: /No exact match/ });
+  });
+
+  it('does not infer absence from gaps, changed versions, cut lines or exhausted reads', async () => {
+    const first = {
+      ...answer,
+      lines: [],
+      loc: { ...loc, lines: [1, 1] },
+      truncated: true,
+      next: [2, 3],
+    };
+    const last = { ...answer, lines: [], loc: { ...loc, lines: [2, 3] } };
+    for (const page of [
+      { ...last, loc: { ...loc, lines: [3, 3] } },
+      { ...last, loc: { ...loc, lines: [2, 2] } },
+      { ...last, loc: { ...last.loc, checksum: 'different' } },
+      { ...last, lines: [{ ...NOTE.line, loc: { ...loc, line_id, cut: true } }] },
+      { ...last, lines: [{ ...NOTE.line, loc: { ...loc, line_id, note: 'other.md' } }] },
+    ]) {
+      const client = fakeClient();
+      let count = 0;
+      client.call = () => Promise.resolve((count++ === 0 ? first : page) as never);
+      expect(
+        await resolveCitation(
+          client,
+          session,
+          { ...loc, line: line_id },
+          new AbortController().signal,
+        ),
+      ).toEqual({ message: unavailable });
+      expect(count).toBe(2);
+    }
+    const client = fakeClient();
+    let calls = 0;
+    client.call = () => {
+      calls++;
+      return Promise.resolve({
+        ...first,
+        loc: { ...loc, lines: [calls, calls] },
+        next: [calls + 1, 30],
+      } as never);
+    };
+    expect(
+      await resolveCitation(
+        client,
+        session,
+        { ...loc, line: line_id },
+        new AbortController().signal,
+      ),
+    ).toEqual({ message: unavailable });
+    expect(calls).toBe(25);
   });
 
   it('ignores a late verification after the user moves on', async () => {

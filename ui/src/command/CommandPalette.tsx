@@ -69,11 +69,18 @@ export function CommandPalette({
 function useRememberOpenedNotes() {
   const { pathname } = useLocation();
   const [params] = useSearchParams();
+  // The view switcher carries the selection through Atlas without the Inspector's
+  // via parameter. Keep that selection out of recents until a different note opens.
+  const fromCitation = useRef<string | null>(null);
   useEffect(() => {
-    if (!pathname.startsWith('/inspect') || params.get('via') === 'citation') return;
+    if (!pathname.startsWith('/inspect')) return;
     const vault = params.get('vault');
     const note = params.get('note');
     if (!vault || !note) return;
+    const key = JSON.stringify([vault, note]);
+    if (params.get('via') === 'citation') fromCitation.current = key;
+    if (fromCitation.current === key) return;
+    fromCitation.current = null;
     rememberNote({
       vault,
       note,
@@ -403,7 +410,7 @@ function PaletteDialog({
           );
         })}
       </ul>
-      {/* Said once, when the server's wait for the query shown is over (spec 9). */}
+      {/* Announce a citation response or the end of the server's wait (spec 9). */}
       <p role="status" className="sr-only">
         {citation?.[0]?.title ?? (live.resumed ? 'You can search again now.' : '')}
       </p>

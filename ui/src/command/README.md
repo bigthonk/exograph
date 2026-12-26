@@ -13,8 +13,11 @@ returns focus without leaving the page. After opening, use browser Back to retur
 | `[[Flexible location]]`                           | An exact title                           |
 
 Use `:` or `/` after the vault. A line ID is 12 hexadecimal digits after `#^`.
+Put a path with spaces in `[[double brackets]]` when it has no vault or line ID.
+This leaves questions like “who wrote README.md” in general search.
 For a duplicate name, use the arrow keys to pick a vault and path, then Enter to
-check it. Press Enter again to open the verified result. When in doubt, copy the
+check it. Press Enter again to open the verified result or choose **Check another
+note with this name** to return to the list. When in doubt, copy the
 full vault and path. The server gives paths priority over titles and may report
 duplicates from just one vault. A vault prefix such as `team/quay/` always names
 a vault, even if there is a folder with that name.

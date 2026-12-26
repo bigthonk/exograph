@@ -15,7 +15,7 @@ type Target = Pick<NoteLoc, 'vault' | 'note'>;
 export type Resolution = { found: Target } | { choices: Target[] } | { message: string };
 
 export const unavailable = 'Could not verify this citation. Check access or try again later.';
-const missing = 'No exact match in readable notes. Check the vault, path and line ID.';
+const missing = 'No exact match in this note. Check the title and line ID.';
 
 // Reserve the contract's vault prefixes even when the session cannot read them.
 // Otherwise team/other/a.md could silently become a path in a different vault.
@@ -24,10 +24,12 @@ const prefix = /^(org|(?:team|person|agent)\/[^/:]+)[/:]/;
 export function parseCitation(query: string, session: Session): Citation | string | null {
   const text = query.trim();
   const wiki = text.startsWith('[[');
-  const malformed =
-    'Use a note path or [[Title]], optionally followed inside the reference by #^ and 12 hex digits.';
+  const malformed = 'Use a note path or [[Title]]. A line ID needs #^ and 12 hex digits.';
+  const qualified = prefix.exec(text);
   if (!wiki && !text.includes('#^')) {
     if (!/\.md(?:#|$)/.test(text)) return null;
+    // Keep "who wrote README.md" as search. Brackets make a spaced path explicit.
+    if (!qualified && /\s/.test(text)) return null;
     // In particular, path:foo.md and vault:org foo.md are ordinary search facets.
     if (parseTypedQuery(text).q !== text.split(/\s+/).join(' ')) return null;
   }
@@ -41,7 +43,9 @@ export function parseCitation(query: string, session: Session): Citation | strin
     session.vaults.read.find((v) => name.startsWith(v + '/') || name.startsWith(v + ':'));
   const note = vault ? name.slice(vault.length + 1) : name;
   if (
-    /[:\\?#[\]|\p{Cc}]/u.test(note) ||
+    /[\\#[\]|\p{Cc}]/u.test(note) ||
+    (wiki ? /:(?!\s)/.test(note) : /[:?]/.test(note)) ||
+    (vault && vault.split('/').some((part) => part === '.' || part === '..')) ||
     note.trim() !== note ||
     note.split('/').some((part) => !part || part === '.' || part === '..')
   )
@@ -88,6 +92,21 @@ export async function resolveCitation(
       const { loc, next } = read;
       if (signal.aborted || read.cut || !isNoteLoc(loc) || !inScope(loc, citation, session))
         return { message: unavailable };
+      // A whole note normally omits its range. Each requested span, including
+      // the last, must account for the lines promised by the previous response.
+      const range = loc.lines;
+      if (range && (range[0] !== (args.lines?.[0] ?? 1) || range[1] < range[0]))
+        return { message: unavailable };
+      if (read.truncated) {
+        if (
+          !range ||
+          !next ||
+          next[0] !== range[1] + 1 ||
+          next[1] < next[0] ||
+          (args.lines && next[1] !== args.lines[1])
+        )
+          return { message: unavailable };
+      } else if (args.lines && range?.[1] !== args.lines[1]) return { message: unavailable };
       first ??= loc;
       if (loc.vault !== first.vault || loc.note !== first.note || loc.checksum !== first.checksum)
         return { message: unavailable };
@@ -112,9 +131,7 @@ export async function resolveCitation(
         return { message: unavailable };
       if (read.lines?.some((row) => row.loc.line_id === line)) matched = true;
       if (matched && (!byTitle || !read.truncated)) return { found };
-      if (!read.truncated) return { message: missing };
-      if (!next || !loc.lines || next[0] !== loc.lines[1] + 1 || next[0] <= (args.lines?.[0] ?? 1))
-        return { message: unavailable };
+      if (!read.truncated || !next) return { message: missing };
       args = { ...args, ...found, lines: next };
     }
     return { message: unavailable };
@@ -122,11 +139,15 @@ export async function resolveCitation(
     if (!first && !citation.choice && error instanceof ApiError && error.code === 'ambiguous') {
       const candidates = error.body?.error.candidates;
       if (candidates && !error.body.cut && !error.body.error.cut) {
-        const choices = candidates
-          .filter(isNoteLoc)
-          .filter((loc) => inScope(loc, citation, session))
-          .map(({ vault, note }) => ({ vault, note }));
-        if (choices.length) return { choices };
+        const choices = new Map<string, Target>();
+        for (const loc of candidates) {
+          if (isNoteLoc(loc) && inScope(loc, citation, session))
+            choices.set(JSON.stringify([loc.vault, loc.note]), {
+              vault: loc.vault,
+              note: loc.note,
+            });
+        }
+        if (choices.size) return { choices: [...choices.values()] };
       }
     }
     // not_found also covers a revoked vault or a note the server could not read.
