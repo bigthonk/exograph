@@ -1,0 +1,154 @@
+"""Negative controls for the hosted upgrade drill."""
+
+import contextlib
+import io
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import run
+
+
+def invoke(old, new):
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        code = run.main(["--old", str(old), "--new", str(new)])
+    return code, output.getvalue()
+
+
+class Inputs(unittest.TestCase):
+    def test_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            missing = Path(folder) / "missing"
+            code, report = invoke(missing, missing)
+            self.assertEqual(code, 2)
+            self.assertIn("MISSING", report)
+
+    def test_downgrade(self):
+        with tempfile.TemporaryDirectory() as folder:
+            paths = []
+            for version in ("0.2.0", "0.1.0"):
+                path = Path(folder) / version
+                path.write_text(f"#!/bin/sh\necho exograph {version}\n")
+                path.chmod(0o700)
+                paths.append(path)
+            code, report = invoke(*paths)
+            self.assertEqual(code, 3)
+            self.assertIn("UNSUPPORTED", report)
+
+
+BINARY = os.getenv("EXOGRAPH")
+
+
+@unittest.skipUnless(BINARY, "set EXOGRAPH to run the live controls")
+class Live(unittest.TestCase):
+    def test_control(self):
+        original = run.serving
+        roots = []
+
+        @contextlib.contextmanager
+        def track(service, binary, root, tokens, version):
+            roots.append(root)
+            with original(service, binary, root, tokens, version) as sessions:
+                yield sessions
+            if len(roots) == 2:
+                # Going back on the upgraded root or copying it now must fail.
+                (root / "vaults" / run.TEAM / run.SOURCE).unlink()
+
+        with patch.object(run, "serving", track):
+            code, report = invoke(BINARY, BINARY)
+        self.assertEqual(code, 0, report)
+        self.assertIn("CONTROL", report)
+        self.assertIn("rollback OK", report)
+        self.assertEqual(roots[0], roots[1])
+        self.assertNotEqual(roots[1], roots[2])
+        self.assertFalse(any(root.exists() for root in roots))
+
+    def fault(self, change, expected, phase=2, caller=run.READER):
+        original = run.client.Session.call
+        starts = 0
+
+        def call(session, tool, args):
+            nonlocal starts
+            ok, body = original(session, tool, args)
+            if session.token.label == caller:
+                if tool == "status":
+                    starts += 1
+                if starts == phase:
+                    change(tool, args, body)
+            return ok, body
+
+        with patch.object(run.client.Session, "call", call):
+            code, report = invoke(BINARY, BINARY)
+        self.assertEqual(code, 1, report)
+        self.assertIn(expected, report)
+        self.assertNotIn("PASS", report)
+        self.assertNotIn(run.SECRET, report)
+        if phase == 2:
+            self.assertIn("rollback OK", report)
+
+    def test_author(self):
+        def change(tool, args, body):
+            if tool == "read" and "lines" in body:
+                body["lines"][1]["author"]["chain"].pop(0)
+        self.fault(change, "author")
+
+    def test_server_version(self):
+        def change(tool, args, body):
+            if tool == "status":
+                body["server"]["version"] = "different"
+        self.fault(change, "hosted version")
+
+    def test_broken_pointer(self):
+        def change(tool, args, body):
+            if tool == "read" and "lines" in body:
+                body["lines"][1]["pointers"][0]["resolved"] = False
+        self.fault(change, "replacement links")
+
+    def test_source_after_restore(self):
+        def change(tool, args, body):
+            if tool == "read" and body.get("loc", {}).get("note") == run.SOURCE:
+                body["text"] += "changed"
+        self.fault(change, "citation", phase=3)
+
+    def test_team_missing(self):
+        def change(tool, args, body):
+            if tool == "search" and args["query"] == run.TOPIC:
+                body["hits"] = []
+        self.fault(change, "team search")
+
+    def test_incomplete_negative(self):
+        def change(tool, args, body):
+            if tool == "search" and args["query"] == run.PROBE:
+                body["unindexed"] = {"notes": True}
+        self.fault(change, "incomplete search")
+
+    def test_missing_negative(self):
+        def change(tool, args, body):
+            if tool == "search" and args["query"] == run.PROBE:
+                body.pop("hits")
+        self.fault(change, "incomplete search")
+
+    def test_lost_canary(self):
+        def change(tool, args, body):
+            if tool == "search" and args["query"] == run.PROBE:
+                body["hits"] = []
+        self.fault(change, "private control missing", caller=run.OWNER)
+
+    def test_wrong_denial(self):
+        def change(tool, args, body):
+            if "error" in body:
+                body["error"]["code"] = "internal"
+        self.fault(change, "denial")
+
+    def test_leak(self):
+        def change(tool, args, body):
+            if tool == "status":
+                body["extra"] = run.SECRET
+        self.fault(change, "private")
+
+
+if __name__ == "__main__":
+    unittest.main()
