@@ -31,6 +31,9 @@ export interface LiveTrace {
   status: StreamStatus;
   polling: boolean;
   events: readonly LiveEvent[];
+  /** Calls eligible for the session chooser, before narrowing to one session. */
+  listed: readonly LiveEvent[];
+  viewerKey: string;
   visible: readonly LiveEvent[];
   latest: LiveEvent | undefined;
   paused: boolean;
@@ -443,10 +446,8 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     },
     [follow],
   );
-  const sessions = useMemo(
-    () => sessionsOf(registry, visibleOf(events, showOwn, null, viewer)),
-    [registry, events, showOwn, viewer],
-  );
+  const listed = useMemo(() => visibleOf(events, showOwn, null, viewer), [events, showOwn, viewer]);
+  const sessions = useMemo(() => sessionsOf(registry, listed), [registry, listed]);
 
   const stopReplay = useCallback(() => {
     if (replayTimer.current !== null) {
@@ -507,6 +508,8 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     status,
     polling,
     events,
+    listed,
+    viewerKey: JSON.stringify(viewer ?? null),
     visible,
     latest,
     paused,
