@@ -30,25 +30,37 @@ class Controls(unittest.TestCase):
 
     def test_first_failure(self):
         # Damage one actual reply at a time, after transport checks.
-        real = run.Client.call
+        real = run.Client.connect
 
-        def damaged(client, tool, **arguments):
-            body = real(client, tool, **arguments)
+        def connect(client, proc):
+            call = real(client, proc)
+            if client.chain[0] != "person:blair":
+                return call
+
+            def damaged(tool, **arguments):
+                body = call(tool, **arguments)
+                damage(body, tool, arguments)
+                return body
+
+            return damaged
+
+        def damage(body, tool, arguments):
             if stage == "retrieval" and tool == "search":
                 body["hits"].clear()
             if stage == "resolution" and tool == "resolve":
                 body["current"], body["previous"] = body["previous"], body["current"]
             if stage == "citation" and tool == "read":
                 body["text"] = body["text"].replace("Friday", "Tuesday")
-            if stage == "privacy" and arguments.get("query") == run.PRIVATE:
+            if stage == "private search" and tool == "search" and arguments.get("query") == run.PRIVATE:
+                body["hits"].append({"text": ["locker key"]})
+            if stage == "privacy" and tool == "resolve" and arguments.get("query") == run.PRIVATE:
                 body["reason"] = "incomplete"
             if stage == "conflict" and body.get("state") == "disputed":
                 body["current"].pop()
-            return body
 
-        for stage in ("retrieval", "resolution", "citation", "privacy", "conflict"):
+        for stage in ("retrieval", "resolution", "citation", "private search", "privacy", "conflict"):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
-                with patch.object(run.Client, "call", damaged), redirect_stdout(io.StringIO()):
+                with patch.object(run.Client, "connect", connect), redirect_stdout(io.StringIO()):
                     with self.assertRaisesRegex(RuntimeError, f"^{stage} failed:"):
                         run.journey(Path(tmp).resolve(), self.binary, *run.CLIENTS, broken=False)
 

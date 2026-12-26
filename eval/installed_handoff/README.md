@@ -24,8 +24,8 @@ The first command after the export must finish with `PASS`. On failure it
 exits nonzero at the first failing stage and names the direction. The tests
 break each receiving client's registered resolver executable in turn. They
 also alter live replies to check that a missed hit, reversed decision, wrong
-passage, inconclusive privacy check and missing alternative each fail at
-the right stage. To see a broken launch directly, run this command. Expect
+passage, private search hit, inconclusive privacy check and missing alternative
+each fail at the right stage. To see a broken launch directly, run this command. Expect
 exit 1 at `resolver launch` after a successful retrieval.
 
 ```sh
@@ -54,7 +54,8 @@ python3 eval/installed_handoff/run.py --binary "$EXOGRAPH" --break-client codex
    alone as current. Open the source returned by the resolver through
    the installed `read` tool and verify its checksum and message `m2`.
 5. Check the receiver's MCP replies for the canary and private vault name.
-   Require `unknown/no_evidence` for `locker key`. Alex then contradicts Mira
+   Require a complete search with zero hits and a resolution of
+   `unknown/no_evidence` for `locker key`. Alex then contradicts Mira
    with Wednesday using a human read and append. Repeat the original query
    and require `disputed` with both exact alternatives.
 6. Repeat on a new root with the clients reversed.
@@ -70,9 +71,9 @@ permission prompts or model replies.
 
 Tested on x86-64 Linux with Claude Code 2.1.354, Codex CLI 0.179.0,
 Python 3.12.3, Git 2.43.0 and resolve-mcp 1. Both rows use the checkout's
-installer and capture commands. Each direction made seven client tool calls,
-two sender resolutions and five receiver calls (`search`, `resolve`, `read`,
-`resolve`, `resolve`). Counts exclude initialization, discovery, setup,
+installer and capture commands. Each direction made eight client tool calls,
+two sender resolutions and six receiver calls (`search`, `resolve`, `read`,
+`search`, `resolve`, `resolve`). Counts exclude initialization, discovery, setup,
 capture, the four human CLI calls and the resolver's internal calls.
 
 | Exograph binary | Claude Code to Codex | Codex to Claude Code |

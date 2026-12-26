@@ -113,10 +113,17 @@ def key(line_id):
     return f"{TEAM}:{NOTE}#^{line_id}"
 
 
-def retrieved(page, old, correction):
-    require(not any(page.get(k) for k in ("partial", "unindexed", "more", "cut", "skipped")),
+def search(reader, query):
+    page = reader.call("search", query=query, scope=["notes"], verbosity="detailed")
+    require(page["more"] is False and TEAM in page["vaults"] and "person/blair" in page["vaults"]
+            and not any(page.get(k) for k in ("partial", "unindexed", "match", "cut", "skipped")),
             "incomplete search")
-    hits = [h for h in page["hits"] if h["loc"].get("line_id") == old]
+    return page["hits"]
+
+
+def retrieved(reader, old, correction):
+    hits = [h for h in search(reader, QUERY) if h["loc"].get("line_id") == old
+            and h["loc"]["vault"] == TEAM and h["loc"]["note"] == NOTE]
     require(len(hits) == 1, "old wording did not find the saved line")
     link, = hits[0]["superseded_by"]
     require(link["lines"] == [correction["line"]] * 2
@@ -183,16 +190,20 @@ def journey(base, binary, sender, receiver, broken):
         with stage("sender shutdown"):
             sender_session.close()
     with stage("retrieval"):
-        page = reader.call("search", query=QUERY, scope=["notes"], verbosity="detailed")
-        link = retrieved(page, old, correction)
-    with stage("resolver launch"):
-        if broken:
-            reader.break_path()
-        answer = reader.call("resolve", query=QUERY)
-    with stage("resolution"):
-        current = resolved(answer, writer.chain, old, correction)
+        link = retrieved(reader, old, correction)
+    with ExitStack() as receiver_session:
+        with stage("resolver launch"):
+            if broken:
+                reader.break_path()
+            resolve = receiver_session.enter_context(reader.session(RESOLVER))
+        with stage("resolution"):
+            answer = resolve("resolve", query=QUERY)
+            current = resolved(answer, writer.chain, old, correction)
+            receiver_session.close()
     with stage("citation"):
         cite(reader, current, link, quote)
+    with stage("private search"):
+        require(search(reader, PRIVATE) == [], "private query returned search hits")
     with stage("privacy"):
         hidden = reader.call("resolve", query=PRIVATE)
         require(hidden["state"] == "unknown" and hidden["reason"] == "no_evidence"
