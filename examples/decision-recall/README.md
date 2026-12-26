@@ -86,8 +86,10 @@ return. When a direct match already holds every token, another line in
 that same note holding at least half the distinct tokens can fill a spare
 slot. It must have no replacement, future start or expired validity period.
 Its reason names the matching words and direct hit. It cannot lead, supply
-an alias or establish a rename. This can include unrelated lines. Check the
-evidence even for a single result.
+an alias or establish a rename. For example, `Swift badges` in Slate
+finds Swift first, followed by an unrelated Larkspur line sharing the
+word badges. `ambiguous` means more than one candidate, including context.
+Check the evidence even for a single result.
 
 Deduplicate by final location. For equal evidence prefer the shorter path.
 Break ties between locations by vault, path and line. Return the first five
@@ -98,17 +100,26 @@ Limits are 16 query words in 256 bytes, 12 calls of 50 hits (including titles),
 1 MiB of accepted MCP text payload per query, 4,096 characters per input line,
 32 alias pairs per project, 80 characters per alias side and eight replacement
 edges per path with at most one successor per step. The client checks the byte
-budget after receiving each page. No walk makes another call. Incomplete
-pages, changes to the vault list or a note's checksum, cycles, forks, missing,
-undated or out-of-project successors and exhausted budgets raise `Incomplete`.
-The CLI exits with an error and withholds tentative results. Paging assumes
-a stable root. Narrow large searches with `--project`.
+budget after receiving each page. No walk makes another call.
+
+Incomplete pages, changes to the vault list or a note's checksum and
+exhausted scan budgets raise `Incomplete` and withhold all results. After
+a complete scan a cycle, fork, depth limit or missing, undated or
+out-of-project successor invalidates that path alone. The finder marks
+independently supported results with `incomplete: true` at the top level.
+If none remain it raises `Incomplete` and the CLI exits with an error.
+The comparison refuses to score incomplete coverage. Paging assumes a
+stable root. Narrow large searches with `--project`.
 
 ## Measurements
 
 The [development cases](cases.tsv) are independent of
 [#393](../../eval/paraphrase/). The finder, fixtures and gate were frozen at
-`d67d38115` before aggregate scoring. To run the comparison with the
+`d67d38115` before aggregate scoring. The tables show the replay at
+`a29885d0e` after review. That revision preserves independent hits beside
+broken chains and excludes importing #874 from the timer. The scores,
+bytes and call counts were identical to the first run.
+To run the comparison with the
 unmodified [#874 finder](https://github.com/bigthonk/exograph/pull/874)
 from a clone with that history, use the portable binary above and a fresh
 test home.
@@ -142,55 +153,55 @@ positives.
 
 | Class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| exact | literal | 4/4 | 4/4 | 0 | 0 | 0 | 358 | 1.0 | 1.37 |
-| exact | words | 4/4 | 4/4 | 0 | 0 | 0 | 528 | 1.0 | 1.32 |
-| exact | #874 | 3/4 | 3/4 | 1 | 0 | 0 | 5504 | 1.0 | 2.98 |
-| exact | finder | 4/4 | 4/4 | 0 | 0 | 0 | 5504 | 1.0 | 2.48 |
-| synonym | literal | 0/1 | 0/1 | 0 | 0 | 1 | 68 | 1.0 | 0.85 |
-| synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 1.49 |
-| synonym | #874 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 2.72 |
-| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 2.74 |
-| acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 0.84 |
-| acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 1.45 |
-| acronym | #874 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.25 |
-| acronym | finder | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.28 |
-| rename | literal | 0/3 | 0/3 | 1 | 0 | 2 | 211 | 1.0 | 0.90 |
-| rename | words | 1/3 | 3/3 | 2 | 0 | 0 | 1337 | 1.0 | 1.57 |
-| rename | #874 | 1/3 | 1/3 | 0 | 0 | 2 | 7062 | 1.0 | 2.79 |
-| rename | finder | 3/3 | 3/3 | 0 | 0 | 0 | 7062 | 1.0 | 2.83 |
-| unavailable | literal | - | - | 0 | 0 | 6 | 68 | 1.0 | 0.84 |
-| unavailable | words | - | - | 0 | 1 | 5 | 277 | 1.0 | 1.38 |
-| unavailable | #874 | - | - | 0 | 1 | 5 | 6313 | 1.0 | 2.57 |
-| unavailable | finder | - | - | 0 | 0 | 6 | 6313 | 1.0 | 2.56 |
+| exact | literal | 4/4 | 4/4 | 0 | 0 | 0 | 358 | 1.0 | 2.02 |
+| exact | words | 4/4 | 4/4 | 0 | 0 | 0 | 528 | 1.0 | 1.68 |
+| exact | #874 | 3/4 | 3/4 | 1 | 0 | 0 | 5504 | 1.0 | 2.78 |
+| exact | finder | 4/4 | 4/4 | 0 | 0 | 0 | 5504 | 1.0 | 2.99 |
+| synonym | literal | 0/1 | 0/1 | 0 | 0 | 1 | 68 | 1.0 | 1.00 |
+| synonym | words | 0/1 | 0/1 | 0 | 0 | 1 | 356 | 1.0 | 1.70 |
+| synonym | #874 | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.06 |
+| synonym | finder | 1/1 | 1/1 | 0 | 0 | 0 | 6869 | 1.0 | 3.11 |
+| acronym | literal | 0/2 | 0/2 | 0 | 0 | 2 | 68 | 1.0 | 0.98 |
+| acronym | words | 0/2 | 0/2 | 0 | 0 | 2 | 352 | 1.0 | 1.65 |
+| acronym | #874 | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.73 |
+| acronym | finder | 2/2 | 2/2 | 0 | 0 | 0 | 4913 | 1.0 | 2.54 |
+| rename | literal | 0/3 | 0/3 | 1 | 0 | 2 | 211 | 1.0 | 1.05 |
+| rename | words | 1/3 | 3/3 | 2 | 0 | 0 | 1337 | 1.0 | 1.80 |
+| rename | #874 | 1/3 | 1/3 | 0 | 0 | 2 | 7062 | 1.0 | 3.59 |
+| rename | finder | 3/3 | 3/3 | 0 | 0 | 0 | 7062 | 1.0 | 3.40 |
+| unavailable | literal | - | - | 0 | 0 | 6 | 68 | 1.0 | 1.83 |
+| unavailable | words | - | - | 0 | 1 | 5 | 277 | 1.0 | 1.79 |
+| unavailable | #874 | - | - | 0 | 1 | 5 | 6313 | 1.0 | 3.43 |
+| unavailable | finder | - | - | 0 | 0 | 6 | 6313 | 1.0 | 3.10 |
 
 ### Holdout
 
 | Class | Method | R@1 | R@5 | Wrong first | FP | Abstain | Bytes | Calls | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 1.23 |
-| synonym | words | 0/6 | 0/6 | 0 | 0 | 6 | 276 | 1.0 | 1.29 |
-| synonym | #874 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 6.30 |
-| synonym | finder | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 5.99 |
-| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.77 |
-| acronym | words | 0/6 | 0/6 | 0 | 0 | 6 | 380 | 1.0 | 1.31 |
-| acronym | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.92 |
-| acronym | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.95 |
-| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 128 | 1.0 | 0.77 |
-| rename | words | 1/6 | 2/6 | 2 | 0 | 3 | 363 | 1.0 | 1.21 |
-| rename | #874 | 1/6 | 1/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.91 |
-| rename | finder | 1/6 | 2/6 | 2 | 0 | 3 | 13421 | 2.0 | 5.96 |
-| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 0.88 |
-| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 1.06 |
-| exact | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.95 |
-| exact | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 5.97 |
-| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 309 | 1.0 | 0.86 |
-| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 462 | 1.0 | 1.14 |
-| distractor | #874 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 5.90 |
-| distractor | finder | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 5.95 |
-| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.76 |
-| unavailable | words | - | - | 0 | 0 | 4 | 226 | 1.0 | 1.27 |
-| unavailable | #874 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.95 |
-| unavailable | finder | - | - | 0 | 0 | 4 | 13421 | 2.0 | 5.94 |
+| synonym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 1.30 |
+| synonym | words | 0/6 | 0/6 | 0 | 0 | 6 | 276 | 1.0 | 1.77 |
+| synonym | #874 | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 7.24 |
+| synonym | finder | 0/6 | 0/6 | 0 | 0 | 6 | 13421 | 2.0 | 8.64 |
+| acronym | literal | 0/6 | 0/6 | 0 | 0 | 6 | 68 | 1.0 | 0.99 |
+| acronym | words | 0/6 | 0/6 | 0 | 0 | 6 | 380 | 1.0 | 1.57 |
+| acronym | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.74 |
+| acronym | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.95 |
+| rename | literal | 0/6 | 0/6 | 2 | 0 | 4 | 128 | 1.0 | 0.98 |
+| rename | words | 1/6 | 2/6 | 2 | 0 | 3 | 363 | 1.0 | 1.48 |
+| rename | #874 | 1/6 | 1/6 | 2 | 0 | 3 | 13421 | 2.0 | 6.76 |
+| rename | finder | 1/6 | 2/6 | 2 | 0 | 3 | 13421 | 2.0 | 6.95 |
+| exact | literal | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 0.93 |
+| exact | words | 6/6 | 6/6 | 0 | 0 | 0 | 248 | 1.0 | 1.15 |
+| exact | #874 | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.70 |
+| exact | finder | 6/6 | 6/6 | 0 | 0 | 0 | 13421 | 2.0 | 6.44 |
+| distractor | literal | 4/6 | 5/6 | 2 | 0 | 0 | 309 | 1.0 | 1.16 |
+| distractor | words | 4/6 | 5/6 | 2 | 0 | 0 | 462 | 1.0 | 1.42 |
+| distractor | #874 | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 6.55 |
+| distractor | finder | 4/6 | 5/6 | 2 | 0 | 0 | 13421 | 2.0 | 7.13 |
+| unavailable | literal | - | - | 0 | 0 | 4 | 68 | 1.0 | 0.86 |
+| unavailable | words | - | - | 0 | 0 | 4 | 226 | 1.0 | 1.36 |
+| unavailable | #874 | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.37 |
+| unavailable | finder | - | - | 0 | 0 | 4 | 13421 | 2.0 | 6.27 |
 
 **Both gates passed. Keep this experimental.** The finder restored top-five
 rename recall from 1/6 to 2/6, level with strict words. Only one rename was
