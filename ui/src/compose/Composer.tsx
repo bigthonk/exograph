@@ -32,6 +32,7 @@ import {
   parseLine,
   pointerText,
 } from '../provenance';
+import { DecisionCheck } from './DecisionCheck';
 import {
   MAX_TEXT,
   anchorsIn,
@@ -710,6 +711,7 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
             </Row>
           </div>
 
+          <DecisionCheck draft={draft} />
           <section aria-labelledby={id('preview-title')} className="flex flex-col gap-2">
             <h3 id={id('preview-title')} className="text-sm font-medium text-fg-muted">
               Preview
