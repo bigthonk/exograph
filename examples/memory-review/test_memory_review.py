@@ -85,6 +85,70 @@ class ShopTest(unittest.TestCase):
             self.assertTrue(out["coverage"]["complete"], out["coverage"])
             self.assertEqual(replay.queue_of(out), want)
 
+    def test_which_repair_helps_the_most_current_decisions(self):
+        note = self.shop.path / "vaults/org/orders.md"
+        revision = "ab" * 20
+        with note.open("a") as out:
+            for i in range(20):
+                pin = f"code://{sample.REPO}/jobs/{i}.py@{revision}"
+                out.write(f"- [decision] Job {i} {pin} {pin} #stated (by:noor 2026-09-01) (2026-09-01)\n")
+            # Two independent failures, even though the repository is the same.
+            for short in ("aaaaaaa", "bbbbbbb"):
+                out.write(f"- [decision] Job code://{sample.REPO}/jobs.py@{short} "
+                          "#stated (by:noor 2026-09-01) (2026-09-01)\n")
+        self.shop.index()
+        before = files(self.shop.path)
+        plain = report(self.shop)
+        grouped = report(self.shop, grouped=True)
+        repairs = grouped.pop("repairs")
+        self.assertEqual(grouped, plain)
+        self.assertEqual(plain["open"]["total"], 31)
+        self.assertEqual((repairs["total"], repairs["affected"], repairs["findings"]), (8, 27, 27))
+        rows = repairs["items"]
+        self.assertEqual([row["cause"] for row in rows], [
+            "revision_missing", "source_missing", "repo_unavailable", "code_gone",
+            "code_changed", "place_changed", "unknown", "unknown"])
+        first = rows[0]
+        self.assertEqual(first["target"], f"{sample.REPO}@{revision}")
+        self.assertEqual((first["affected"], first["findings"], first["decisions_omitted"]), (20, 20, 10))
+        self.assertEqual(sum(row["findings"] for row in rows), repairs["findings"])
+        for row in rows:
+            self.assertTrue(row["next_check"])
+            for member in row["decisions"]:
+                item = plain["open"]["items"][member["position"] - 1]
+                self.assertEqual(member["decision"], item["decision"])
+                for finding in member["findings"]:
+                    self.assertIn(finding, item["findings"])
+        self.assertEqual(len(rows[3]["decisions"][0]["findings"][0]["lines"]), 2)
+        self.assertEqual(rows[4]["affected"], 1)  # the other citation was rechecked
+        self.assertNotEqual(rows[-1]["target"], rows[-2]["target"])
+        page = json.loads(self.cli("--grouped", "--limit", "1", "--json").stdout)
+        self.assertEqual(page["repairs"]["items"], [first])
+        self.assertEqual(page["repairs"]["more"], 7)
+        self.assertEqual(report(self.shop, grouped=True, limit=1, skip=1)["repairs"]["items"], rows[1:2])
+        text = self.cli("--grouped", "--limit", "1").stdout
+        self.assertIn(first["next_check"], text)
+        self.assertIn(first["target"], text)
+        self.assertIn("10 more decisions", text)
+        self.assertIn(EXPORT, text)
+        self.assertEqual(files(self.shop.path), before)
+        shutil.rmtree(self.shop.path / "index")
+        self.shop.index()
+        self.assertEqual(report(self.shop, grouped=True)["repairs"], repairs)
+
+    def test_repairs_observe_the_callers_vaults_and_scope_note_titles_to_one_vault(self):
+        kit = report(self.shop, "kit", grouped=True)
+        note = self.shop.path / "vaults/team/billing/invoices.md"
+        with note.open("a") as out:
+            out.write("- [decision] Bill by mail #stated (by:noor 2026-09-01) "
+                      "src:[[Customer survey]] (2026-09-01)\n")
+        self.shop.index()
+        self.assertEqual(report(self.shop, "kit", grouped=True), kit)
+        self.assertEqual(report(self.shop, vault="org", grouped=True)["repairs"], kit["repairs"])
+        rows = report(self.shop, grouped=True)["repairs"]["items"]
+        self.assertEqual([(r["vault"], r["affected"]) for r in rows if r["target"] == "Customer survey"],
+                         [("org", 1), ("team/billing", 1)])
+
     def test_a_vault_the_caller_cannot_read_leaves_no_trace(self):
         kit = report(self.shop, "kit")
         shutil.rmtree(self.shop.path / "vaults/team")
@@ -175,6 +239,9 @@ class ShopTest(unittest.TestCase):
         self.shop.index()
         queue = [name for name, kinds in replay.queue_of(report(self.shop)) if kinds == ["code_changed"]]
         self.assertEqual([name.split(" ")[0] for name in queue], ["org/orders.md:13", "org/orders.md:17"])
+        first = report(self.shop, grouped=True)["repairs"]["items"][0]
+        self.assertEqual((first["cause"], first["affected"]), ("code_changed", 2))
+        self.assertEqual(first["target"], f"code://{sample.REPO}/orders.py#refund_limit")
 
     def test_reasons_for_the_order(self):
         items = report(self.shop)["open"]["items"]
@@ -258,6 +325,7 @@ class ShopTest(unittest.TestCase):
             tools.add(tool)
             return real(tool, **params)
         memory_review.report(noted, ON)
+        memory_review.report(noted, ON, grouped=True)
         self.cli()
         self.assertLessEqual(tools, {"search", "links", "status"})
         self.assertEqual(files(self.shop.path), before)
@@ -470,6 +538,8 @@ class RulesTest(unittest.TestCase):
         self.line("B", "contradiction", to=["nothing"])
         self.write()
         self.assertEqual(self.queue(), [(["A"], ["pointer_missing"]), (["B"], ["pointer_missing"])])
+        repair, = report(self.shop, grouped=True)["repairs"]["items"]
+        self.assertEqual((repair["cause"], repair["affected"]), ("pointer_missing", 2))
 
     def test_a_pointer_to_no_line_stays_open_until_a_replacement_names_the_decision(self):
         self.line("A", "decision")
@@ -558,6 +628,33 @@ class RulesTest(unittest.TestCase):
         out = memory_review.report(no_links, ON)
         self.assertFalse(out["coverage"]["complete"])
         self.assertEqual(len(out["open"]["items"][0]["statements"]), 3)
+
+    def test_one_decision_can_need_many_repairs_and_many_pins_can_need_one(self):
+        pins = " ".join(f"code://example.test/org/old/{i}.py@abcdef0" for i in range(12))
+        self.line("A", "decision", pins, evidence="src:[[Missing]]")
+        self.line("B", "decision", "code://example.test/org/old@aaaaaaa")
+        self.line("C", "decision", "code://example.test/org/oldish@aaaaaaa")
+        self.line("D", "decision", pins, start="2027-01-01")
+        self.write()
+        out = report(self.shop, grouped=True)
+        queue = out["repairs"]
+        self.assertEqual((queue["total"], queue["affected"], queue["findings"]), (3, 3, 15))
+        old, source, other = queue["items"]
+        self.assertEqual((old["target"], old["affected"], old["findings"]), ("example.test/org/old", 2, 13))
+        self.assertEqual(old["decisions"][0]["findings_omitted"], 2)
+        self.assertEqual(out["open"]["items"][0]["findings_omitted"], 3)
+        self.assertEqual((source["target"], other["target"]), ("Missing", "example.test/org/oldish"))
+
+    def test_long_targets_are_grouped_before_shortening(self):
+        prefix = "x" * memory_review.CITED
+        for name in ("A", "B"):
+            self.line(name, "decision", evidence=f"src:[[{prefix}{name}]]")
+        self.write()
+        first, second = report(self.shop, grouped=True)["repairs"]["items"]
+        for row in (first, second):
+            self.assertTrue(row["target_cut"])
+            self.assertEqual(row["affected"], 1)
+            self.assertTrue(row["decisions"][0]["findings"][0]["cited_cut"])
 
     def test_long_lists_and_lines_are_bounded_and_counted(self):
         self.line("A", "decision", "long " * 200)
@@ -648,11 +745,72 @@ class PartialTest(unittest.TestCase):
         self.shop = sample.Shop(BINARY, git_free(self) / "root")
         self.real = self.shop.call("noor")
 
-    def changed(self, change):
+    def changed(self, change, **options):
         def call(tool, **params):
             answer = copy.deepcopy(self.real(tool, **params))
             return change(tool, params, answer) or answer
-        return memory_review.report(call, ON, limit=50)
+        return memory_review.report(call, ON, limit=50, **options)
+
+    def test_incomplete_status_is_not_evidence_of_an_absent_repository(self):
+        def failed(answer):
+            raise memory_review.Failed("status", {"code": "internal", "message": "disk"})
+
+        for change in (failed, lambda a: a.update(cut=True), lambda a: a.update(repos=[]),
+                       lambda a: a["server"].update(config_error="line 3")):
+            def incomplete(tool, params, answer):
+                if tool == "status" and params.get("verbosity") == "detailed":
+                    change(answer)
+
+            out = self.changed(incomplete, grouped=True)
+            self.assertPartial(out, "repository details")
+            rows = out["repairs"]["items"]
+            self.assertEqual(rows[-1]["cause"], "unknown")
+            self.assertNotIn("repo_unavailable", [row["cause"] for row in rows])
+
+    def test_an_indexed_repository_with_a_headless_pin_has_an_unknown_failure(self):
+        archive = "example.test/copperplate/archive"
+
+        def configured(tool, params, answer):
+            if tool == "status" and params.get("verbosity") == "detailed":
+                answer["repos"].append({"repo": archive, "ref": "HEAD", **index})
+                answer["totals"]["repos"] += 1
+
+        for index, cause in (({}, "repo_unavailable"), ({"indexed": "a" * 40}, "unknown")):
+            rows = self.changed(configured, grouped=True)["repairs"]["items"]
+            self.assertEqual([r["cause"] for r in rows if archive in r["target"]], [cause])
+
+    def test_a_cut_pin_cannot_identify_a_place_or_a_revision(self):
+        def shortened(tool, params, answer):
+            if tool == "search":
+                for hit in answer["hits"]:
+                    for pin in hit["line"]["anchors"]:
+                        if pin["drift"] in ("unresolved", "changed"):
+                            pin.update(anchor="code://example.test/copperplate/", cut=True)
+
+        out = self.changed(shortened, grouped=True)
+        self.assertPartial(out, "too long")
+        unknown = [row for row in out["repairs"]["items"] if row["cause"] == "unknown"]
+        # Even the rechecked refund pin cannot be matched to its endorsement by a prefix.
+        self.assertEqual(len(unknown), 4)
+        self.assertIn("refunds.md", [row["decisions"][0]["decision"]["note"] for row in unknown])
+        for row in unknown:
+            self.assertTrue(row["target_cut"])
+            self.assertEqual(row["affected"], 1)
+            self.assertNotIn("at_head", row["decisions"][0]["findings"][0])
+
+    def test_cut_source_titles_do_not_establish_a_common_cause(self):
+        def shortened(tool, params, answer):
+            if tool == "search" and params["kind"] == ["decision"]:
+                for hit in answer["hits"]:
+                    hit["line"]["sources"] = [{"target": "Same prefix", "resolved": False, "cut": True}]
+
+        out = self.changed(shortened, grouped=True)
+        self.assertPartial(out, "too long")
+        rows = [row for row in out["repairs"]["items"] if row["target"] == "Same prefix"]
+        self.assertGreater(len(rows), 1)
+        for row in rows:
+            self.assertTrue(row["target_cut"])
+            self.assertEqual((row["cause"], row["affected"]), ("unknown", 1))
 
     def assertPartial(self, out, reason):
         self.assertFalse(out["coverage"]["complete"])

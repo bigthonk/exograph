@@ -35,6 +35,47 @@ for another build. The first of Noor's nine items, shortened:
 Kit is not in the billing team. Kit's queue has eight items, and nothing in it, no count either,
 tells of the ninth.
 
+## Which repair would help most?
+
+Add `--grouped` to the same command to see common repairs before the individual decisions.
+
+```sh
+python3 examples/memory-review/memory_review.py --root "$work/shop" --as person:noor --on 2026-11-10 --grouped
+```
+
+Noor gets five repairs. For example, `REPO_UNAVAILABLE` points to the archive repository,
+decision 6 and the pin in `org/exports.md`. Check the mirror first, then run the review
+again. The client makes no repairs. Each entry gives a next check, the cited evidence and
+the lines that use it. Use the decision number to find the statements in the ordinary queue
+(for decision 6, use `--skip 5 --limit 1` without `--grouped`).
+
+More current decisions come first. Ties follow this severity order, then vault and target.
+
+| Cause | What shares a check |
+| --- | --- |
+| `pointer_missing`, `source_missing` | The same missing line pointer or source title in the same vault. |
+| `repo_unavailable` | Pins with no head in a repository absent from detailed `status` or with no indexed ref. Check configuration and access before assuming it was deleted. |
+| `revision_missing` | The same repository and full revision, even across files. The server reported an indexed head but could not resolve the commit in that mirror. |
+| `code_gone`, `code_changed`, `place_changed` | The same kind of drift at the same code location as written, ignoring the pinned revision. Different symbols stay separate, even if one file move might explain both. |
+| `unknown` | Each uncertain finding stands alone, including ambiguous short revisions in an indexed repository and targets cut short by the server. |
+
+With `--json`, `repairs.total` counts groups, `repairs.affected` counts distinct decisions,
+and `repairs.findings` counts open reference findings. A decision can need several repairs,
+so only the findings add up across groups. Repeating a citation within one decision adds
+no weight. Disputes and lack of evidence have no target to repair. History and rechecked
+pins stay set aside.
+
+For an unconfigured repository the server and client take the first three segments
+of the pin as its id. Check that guess before acting. It can combine different
+repositories under the same subgroup.
+
+Counts cover the scan before paging. The same `--skip` and `--limit` apply to each queue.
+Each group lists up to ten decisions and ten findings per decision, with omission counts.
+Page through the individual queue to inspect other decisions. The same identity, vault
+filter and coverage limits apply. If detailed repository status fails or is incomplete,
+unresolved pins stay separate and coverage is partial. A partial scan with zero repairs
+leaves the question open.
+
 ## The order
 
 The first kind that a decision has sets its place, then the second, and so on. How many
@@ -46,7 +87,7 @@ and line. `Why here` names the comparison with the item before.
 | `competing` | Two or more statements about the decision hold on the day: one contradicts another, two replace the same line, or a replacement is only `#inferred` or a `#hunch` and no person has endorsed it. |
 | `pointer_missing` | A `[supersedes]` or `[contradiction]` line names a line that is not there, for example because somebody edited it. The line it meant may still read as current. This stays open when that line is replaced in turn, until what replaced it also replaces a decision or a later line of one. |
 | `source_missing` | A cited source is not in the vault. |
-| `code_unavailable` | The repository or commit of a code pin is not here (`unresolved`), so nothing was compared. |
+| `code_unavailable` | The server could not compare a code pin (`unresolved`). The grouped view checks for a common cause. |
 | `code_gone` | The pinned file or symbol is not at the indexed head. |
 | `code_changed` | The pinned symbol has other text at the indexed head. |
 | `place_changed` | The pinned lines or file have other text there. An edit elsewhere in the file can do that. |
@@ -127,6 +168,11 @@ history?* The expected queues are written out by hand in `test_memory_review.py`
 client, `drift-review` came closest. It leaves out all four disputes, lists two decisions that
 were already replaced among the open ones, and does not list the two lines that replaced one of
 them. A test keeps that comparison.
+
+*Which repair helps the most current decisions?* The test adds 20 decisions citing one
+missing revision twice each and two independent unresolved short pins. The individual
+queue has 31 items. The eight repairs cover 27 decisions, with one revision check first
+for all 20 and two separate unknowns last.
 
 ```sh
 python3 examples/memory-review/test_memory_review.py
