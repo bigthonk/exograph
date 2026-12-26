@@ -9,8 +9,8 @@ access clears the results.
 The check searches notes you can read, including read-only vaults, across
 topics. **Same wording** means the decision text matches after ignoring
 spacing and code anchors. **Possible overlap** means the lines share
-words. They may agree, disagree or concern different
-things. Compare amounts, dates and context yourself.
+words. They may agree, disagree or concern different things. Compare
+amounts, dates and context yourself.
 
 Each result cites its vault, note and line ID. **Open decision** expands
 the original line, author and provenance in place. Edit the draft and
@@ -20,14 +20,13 @@ checks still apply.
 
 ## Limits
 
-- One search takes up to four seconds and asks for 20 hits. It uses the
-  two distinct words starting with a letter, preferring longer words without
-  digits. It keeps Q3 but ignores 90days and standalone numbers so a changed
-  amount can still match.
-  Without such words it searches the wording itself. A draft made entirely
-  of code anchors uses their full text. If any line holds both search words,
-  lines with only one are left out. The check can miss paraphrases, different
-  wording and recent changes.
+- One search takes up to four seconds and asks for 20 hits. It uses up to
+  two of the longest distinct words made of letters. For example,
+  “Pay USD500” searches for “Pay” so it can also find “Pay USD750”.
+  Without letter-only words it tries words like Q3, then the wording itself.
+  Anchors alone, even with punctuation, use the full literal text. If any
+  line holds both search words, lines with only one are left out. The check
+  can miss paraphrases, different wording and recent changes.
 - Up to three matching `decision` lines are shown. Other than exact repeats,
   they must share at least two thirds of the larger set of distinct words.
   For this comparison, digits in a word can vary, as in USD500 and USD750.

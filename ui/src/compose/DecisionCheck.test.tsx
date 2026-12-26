@@ -123,14 +123,17 @@ it('finds a changed verb and amount beside a literal match and an unrelated remi
   expect(list).not.toHaveTextContent(unrelated);
 });
 
-it('keeps letters and digits together for an exact repeat', async () => {
+it.each([
+  ['Ship v2 in Q3', 'Ship in'],
+  ['v2 Q3', 'v2 Q3'],
+  ['İstanbul', 'İstanbul'],
+])('uses original spelling to find an exact repeat of %s', async (phrase, query) => {
   const { api, rival } = await open();
-  const phrase = 'Ship v2 in Q3';
   rival('org', 'notes/returns.md', raw(phrase));
   change('What should be remembered?', phrase);
   fireEvent.click(check());
   expect(await screen.findByText('Same wording')).toBeVisible();
-  expect(api.calls.find((c) => c.tool === 'search')?.args).toMatchObject({ query: 'ship v2' });
+  expect(api.calls.find((c) => c.tool === 'search')?.args).toMatchObject({ query });
 });
 
 it('compares decisions independently of code evidence and preserves cited anchors', async () => {
@@ -151,15 +154,18 @@ it('compares decisions independently of code evidence and preserves cited anchor
   expect(list).not.toHaveTextContent('Enable logging');
 });
 
-it('checks an anchor alone by its full text without using the path as shared words', async () => {
+it.each(['', '.'])('checks an anchor alone by full literal text, suffix %j', async (suffix) => {
   const { rival, api } = await open();
   const anchor = 'code://example.test/acme/payments/src/refund.rs@' + 'a'.repeat(40);
-  rival('org', 'notes/code.md', raw(anchor));
+  rival('org', 'notes/code.md', raw(anchor + suffix));
   rival('org', 'notes/code.md', raw('Enable logging ' + anchor));
-  change('What should be remembered?', anchor);
+  change('What should be remembered?', anchor + suffix);
   fireEvent.click(check());
   const list = await screen.findByRole('list', { name: 'Related decisions' });
-  expect(api.calls.find((c) => c.tool === 'search')?.args).toMatchObject({ query: anchor });
+  expect(api.calls.find((c) => c.tool === 'search')?.args).toMatchObject({
+    query: anchor + suffix,
+    mode: 'literal',
+  });
   expect(list).toHaveTextContent('Same wording');
   expect(list).not.toHaveTextContent('Enable logging');
 });
@@ -184,6 +190,18 @@ it('finds a changed currency amount alongside an exact match', async () => {
   const list = await screen.findByRole('list', { name: 'Related decisions' });
   expect(list).toHaveTextContent('Set the limit to USD500');
   expect(list).toHaveTextContent('Set the limit to USD750');
+  expect(within(list).getAllByRole('listitem')[1]).toHaveTextContent('Set the limit to USD750');
+});
+
+it('can find a different amount when there is only one other word', async () => {
+  const { rival } = await open();
+  rival('org', 'notes/pay.md', raw('Pay USD500'));
+  rival('org', 'notes/pay.md', raw('Pay USD750'));
+  change('What should be remembered?', 'Pay USD500');
+  fireEvent.click(check());
+  const list = await screen.findByRole('list', { name: 'Related decisions' });
+  expect(list).toHaveTextContent('Pay USD500');
+  expect(list).toHaveTextContent('Pay USD750');
 });
 
 it('shows dated decisions from a partial word match without reporting missing data', async () => {
@@ -232,13 +250,20 @@ it('marks a corrected decision as historical and cites its replacement in the sa
   await open(() => ({
     more: false,
     hits: [
-      { ...hit, superseded_by: [by, { ...by, vault: 'person/bob', note: 'notes/private.md' }] },
+      {
+        ...hit,
+        line: { ...hit.line, valid: { from: '2025-01-01', to: '2024-12-01' } },
+        superseded_by: [by, { ...by, vault: 'person/bob', note: 'notes/private.md' }],
+      },
+      hits[0],
     ],
   }));
   fireEvent.click(check());
   const list = await screen.findByRole('list', { name: 'Related decisions' });
   expect(list).toHaveTextContent(words);
   expect(list).toHaveTextContent('Replaced');
+  expect(list).toHaveTextContent('never: a newer line replaces it');
+  expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent(other);
   expect(list).toHaveTextContent('notes/revised.md');
   expect(list).toHaveTextContent('bbbbbbbbbbbb');
   expect(list).not.toHaveTextContent('private.md');

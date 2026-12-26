@@ -4,7 +4,7 @@ import type { SearchResult } from '../api/generated';
 import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { AuthorChip, ProvenanceChip, anchorSpans, currentDay, parseLine } from '../provenance';
-import { rangeText } from '../provenance/plain';
+import { currentText } from '../provenance/plain';
 import { hitReplaced, hitReplacements } from '../search/filters';
 import { MAX_TEXT, textLength, type Draft } from './draft';
 
@@ -19,23 +19,31 @@ function wording(text: string) {
   for (const [start, end] of anchorSpans(text).reverse()) {
     body = body.slice(0, start) + ' ' + body.slice(end);
   }
-  return body.replace(/\s+/g, ' ').trim();
+  return /[\p{L}\p{N}]/u.test(body) ? body.replace(/\s+/g, ' ').trim() : '';
 }
 
 function terms(text: string) {
-  const tokens = text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const tokens = text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
   return new Set(tokens.filter((token) => /^\p{L}/u.test(token)));
 }
 
-// A currency amount like USD500 can hide a different amount if used
-// in the query. Prefer longer words made up entirely of letters.
-function queryRank(word: string) {
-  return /\p{N}/u.test(word) ? Math.min(2, word.length) : word.length;
+// Words search requires every term when any line holds them all. Keep
+// the original spelling for the server's case folding and leave out
+// amounts such as USD500 whenever there are other words to search.
+function searchWords(draft: string) {
+  const tokens = [...terms(draft)];
+  const letters = tokens.filter((word) => !/\p{N}/u.test(word));
+  return (
+    (letters.length ? letters : tokens)
+      .sort((a, b) => b.length - a.length)
+      .slice(0, 2)
+      .join(' ') || draft
+  );
 }
 
 // Keep the unit when comparing values such as USD500 and USD750.
 function comparisonTerms(text: string) {
-  return new Set([...terms(text)].map((word) => word.replace(/\p{N}+/gu, '#')));
+  return new Set([...terms(text)].map((word) => word.toLowerCase().replace(/\p{N}+/gu, '#')));
 }
 
 function overlap(words: Set<string>, body: string) {
@@ -165,16 +173,8 @@ function Lookup({ text }: { text: string }) {
       controller.abort();
       setResult('The check timed out.');
     }, TIMEOUT_MS);
-    // Words search requires every term when any line holds them all.
-    // A short query can find a changed verb alongside an exact repeat.
     const draft = wording(request.text);
-    const query =
-      [...terms(draft)]
-        .sort((a, b) => queryRank(b) - queryRank(a))
-        .slice(0, 2)
-        .join(' ') ||
-      draft ||
-      request.text;
+    const query = searchWords(draft) || request.text;
     void request.api
       .call(
         'search',
@@ -240,7 +240,11 @@ function Lookup({ text }: { text: string }) {
               {exact && body !== text ? <p>Code anchors differ.</p> : null}
               {superseded ? <p className="font-medium">Replaced decision</p> : null}
               <p className="text-md text-fg">{body}</p>
-              {line.valid ? <p>Recorded dates · {rangeText(line.valid)}</p> : null}
+              {line.valid ? (
+                <p>
+                  Recorded dates · {currentText({ ...line, superseded_by: replacements }, { raw })}
+                </p>
+              ) : null}
               {later ? <p>Will be replaced from {later}</p> : null}
               <p>
                 {loc.vault} · {loc.note} · {loc.line_id}
