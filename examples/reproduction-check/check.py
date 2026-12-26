@@ -40,7 +40,8 @@ def valid(row, runs):
 
 def read(server, vault, note, runs):
     """Accept a whole, checksum-matched source note or none of its records."""
-    if not note.startswith("sources/"):
+    if (not note.startswith("sources/") or "\\" in note
+            or any(part in ("", ".", "..") for part in note.split("/"))):
         raise why.CannotInspect("expected a source note")
     target = dict(vault=vault, note=note)
     body = why.page(server, "read", dict(target, max_lines=2000))

@@ -126,7 +126,8 @@ class Reproduction(unittest.TestCase):
 
     def test_incomplete_or_malformed_inputs(self):
         server = Mock()
-        result = check.inspect(server, [("org", "derived.md")], [])
+        invalid = ["derived.md", "sources/../derived.md", "sources//runs.md"]
+        result = check.inspect(server, [("org", path) for path in invalid], [])
         server.call.assert_not_called()
         self.assertFalse(result["inputs_complete"])
 
@@ -146,6 +147,15 @@ class Reproduction(unittest.TestCase):
             server.call.return_value = response
             result = check.inspect(server, [("org", "sources/runs.md")], [])
             self.assertFalse(result["complete"])
+            self.assertFalse(result["claims"])
+
+        reports = (HERE / "reports.md").read_text()
+        ambiguous = reports.replace('"copy_of":', '"run":"job-17","copy_of":')
+        for text in [runs, ambiguous]:
+            server = Mock()
+            server.call.return_value = reply(text)
+            result = check.inspect(server, [], [("org", "sources/runs.md")])
+            self.assertFalse(result["inputs_complete"])
             self.assertFalse(result["claims"])
 
     def test_negative_measurement_is_complete(self):
