@@ -323,6 +323,16 @@ it.each(['source removed', 'partial read', 'nested token', 'changed words'] as c
       await user.click(screen.getByRole('button', { name: 'Preview handoff' }));
       expect(preview()).toContain('Some evidence unavailable');
       expect(preview()).not.toContain(source);
+      await user.click(screen.getByRole('checkbox', { name: /code:\/\// }));
+      expect(
+        screen.getByText('Citations kept 0 · removed 1 · Some evidence unavailable'),
+      ).toBeVisible();
+      expect(preview()).toContain(
+        'Evidence omitted · No citation included · Some evidence unavailable',
+      );
+      expect(preview()).not.toMatch(/private|code:|page 42/);
+      await user.click(omit());
+      expect(copy()).toBeDisabled();
     }
   },
 );

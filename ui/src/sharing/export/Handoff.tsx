@@ -174,7 +174,7 @@ export function Handoff({ heading, listing, readDraft, close }: Props) {
                   ? `Observation ${preview.unsupported[0]} is`
                   : `Observations ${preview.unsupported.join(', ')} are`}{' '}
                 unsupported in this copy because you removed the last citation. Copy with the
-                “Evidence omitted” label or leave out these observations.
+                “Evidence omitted” label or omit all unsupported observations.
               </p>
               <Button
                 disabled={busy}
