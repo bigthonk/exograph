@@ -13,18 +13,15 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "decision-recall"))
-from recall import Incomplete, Search, find, session  # noqa: E402
+from recall import Incomplete, Search, claim, find, session  # noqa: E402
 
 MAX_REWRITES = 8
 MAX_SWAPS = 3  # terms replaced in one rewrite
 MAX_ASSISTED = 5
 MAX_TERMS = 12  # listed in an answer
 MAX_BYTES = 32 * 1024
-# The canonical line of note_append: what follows the text is metadata.
-TERM = re.compile(
-    r'- \[[^]]+\]\s+(?:@effective\S+\s+)?Term: "([^"]{1,80})" (?:can mean "([^"]{1,80})"|is retired)'
-    r"\s*(?=$|#(?:stated|inferred|hunch)\b|\(by:|\(unsourced|src:|\(\d)")
-LINK = re.compile(r"\[\[[^]]*\]\]")
+FOUND = 5  # find() gives no more, and does not say when there were
+TERM = re.compile(r'Term: "([^"]{1,80})" (?:can mean "([^"]{1,80})"|is retired)')
 
 
 def spans(text):
@@ -33,6 +30,12 @@ def spans(text):
 
 def words(text):
     return tuple(word for word, _, _ in spans(text))
+
+
+def meaning(text):
+    """Two texts that decision-recall cannot tell apart. It reads BTA as initials, bta not."""
+    return tuple(w if re.fullmatch("[A-Z]{2,6}", w) else w.casefold()
+                 for w in re.findall(r"\w+", text))
 
 
 def place(loc):
@@ -83,7 +86,7 @@ def ended(line, today):
 
 def read_terms(lines, today):
     """Every recorded term with its status, and the places of all vocabulary lines."""
-    terms, places, disputed, retired = [], set(), set(), set()
+    terms, places, doubts, retired = [], set(), [], {}
     for key, hit in lines.items():
         line = hit.get("line")
         if not line:  # Plain text and sources declare nothing.
@@ -91,8 +94,8 @@ def read_terms(lines, today):
         holds = ended(line, today) is None
         points = [p for p in line["pointers"] if p["resolved"]]
         if holds:
-            disputed |= {(key[0], p["line_id"]) for p in points if p["type"] == "contradicts"}
-        match = TERM.match(LINK.sub(" ", hit["text"][0]).strip())
+            doubts += [(p, hit["loc"]) for p in points if p["type"] == "contradicts"]
+        match = TERM.fullmatch(claim(hit))
         if not match:
             continue
         places.add(key)
@@ -100,7 +103,7 @@ def read_terms(lines, today):
         if means is None:
             # A retirement that names no line would otherwise retire nothing unseen.
             if holds and not any(p["type"] == "supersedes" for p in points):
-                retired.add((project(hit["loc"]), words(said)))
+                retired.setdefault((project(hit["loc"]), words(said)), hit["loc"])
             continue
         terms.append({
             "said": said, "means": means, "status": ended(line, today), "loc": hit["loc"],
@@ -111,9 +114,10 @@ def read_terms(lines, today):
         loc = term["loc"]
         if term["status"]:
             continue
-        if ((loc["vault"], loc["line_id"]) in disputed
-                or (project(loc), words(term["said"])) in retired):
-            term["status"] = "disputed"
+        against = [other for p, other in doubts if disputes(p, other, loc, terms)]
+        against += filter(None, [retired.get((project(loc), words(term["said"])))])
+        if against:
+            term.update(status="disputed", disputed_by=against[0])
         elif term["provenance"] != "stated":
             term["status"] = "not stated"
         elif not any(source["resolved"] for source in term["origin"]["sources"]):
@@ -123,13 +127,24 @@ def read_terms(lines, today):
     return terms, places
 
 
+def disputes(pointer, source, loc, terms):
+    """Identical lines share an id. A path says which is meant, a title does not: then all."""
+    def path(loc):
+        return pointer["target"] in (loc["note"], loc["note"].removesuffix(".md"))
+
+    def same(loc):
+        return (source["vault"], pointer["line_id"]) == (loc["vault"], loc["line_id"])
+
+    return same(loc) and (path(loc) or not any(same(t["loc"]) and path(t["loc"]) for t in terms))
+
+
 def rewrites(question, terms):
-    """Rewritten questions, most terms replaced first, or None past the limit."""
+    """Rewritten questions, most terms replaced first, or None if there are too many terms."""
     asked = spans(question)
     uses = {}
     for term in terms:
-        said, means = words(term["said"]), words(term["means"])
-        if not said or not means or said == means:
+        said, means = words(term["said"]), meaning(term["means"])
+        if not said or not means:
             continue
         for i in range(len(asked) - len(said) + 1):
             if tuple(word for word, _, _ in asked[i:i+len(said)]) == said:
@@ -145,30 +160,32 @@ def rewrites(question, terms):
             for use in reversed(chosen):
                 text = (text[:asked[use[0]][1]] + uses[use]["means"]
                         + text[asked[use[1] - 1][2]:])
-            found.setdefault(words(text), (text, [uses[use] for use in chosen]))
-    return list(found.values()) if len(found) <= MAX_REWRITES else None
+            if meaning(text) != meaning(question):
+                found.setdefault(meaning(text), (text, [uses[use] for use in chosen]))
+    return list(found.values())
 
 
 def assist(view, lines, visible, question, usable):
-    """Candidates for each rewrite, taken in turn, or the reason why there are none."""
+    """Candidates for each rewrite, taken in turn. Why there are none. Whether more may exist."""
     plans = []
     for name in sorted({project(term["loc"]) for term in usable}):
         found = rewrites(question, [t for t in usable if project(t["loc"]) == name])
         if found is None or len(plans) + len(found) > MAX_REWRITES:
-            return [], f"more than {MAX_REWRITES} rewrites, narrow the project or the question"
+            return [], f"more than {MAX_REWRITES} rewrites, narrow the project or question", False
         plans += [(name, text, terms) for text, terms in found]
-    answers = []
+    answers, more = [], False
     for name, text, terms in plans:
         seen = reach(lines, [key for key in visible if project(lines[key]["loc"]) == name])
         try:
             found = find(view.only(seen), text)["candidates"]
         except Incomplete:
-            return [], "a rewrite met an incomplete replacement chain"
+            return [], "a rewrite met an incomplete replacement chain", False
         except ValueError:
-            return [], "a rewrite is too long to search for"
+            return [], "a rewrite is too long to search for", False
+        more = more or len(found) >= FOUND
         cited = [{key: term[key] for key in ("said", "means", "loc")} for term in terms]
         answers.append([dict(c, searched=text, terms=cited) for c in found])
-    return [c for turn in zip_longest(*answers) for c in turn if c], None
+    return [c for turn in zip_longest(*answers) for c in turn if c], None, more
 
 
 def lookup(search, question, today=None):
@@ -186,10 +203,10 @@ def lookup(search, question, today=None):
     terms.sort(key=lambda t: (t["status"] != "usable", place(t["loc"])))
     usable = [t for t in terms if t["status"] == "usable"]
     for term in usable:
-        term["ambiguous"] = len({words(t["means"]) for t in usable
+        term["ambiguous"] = len({meaning(t["means"]) for t in usable
                                  if project(t["loc"]) == project(term["loc"])
                                  and words(t["said"]) == words(term["said"])}) > 1
-    found, withheld = assist(view, lines, visible, question, usable)
+    found, withheld, more = assist(view, lines, visible, question, usable)
     known = {place(c["loc"]) for c in answer["candidates"]}
     assisted = []
     for candidate in found:
@@ -199,6 +216,7 @@ def lookup(search, question, today=None):
 
     answer["ambiguous"] = len(known) > 1 or any(t["ambiguous"] for t in usable)
     answer.update(assisted=assisted[:MAX_ASSISTED], terms=terms[:MAX_TERMS], withheld=withheld,
+                  more_possible=more or len(answer["candidates"]) >= FOUND,
                   omitted={"assisted": len(assisted[MAX_ASSISTED:]),
                            "terms": len(terms[MAX_TERMS:]), "candidates": 0})
     # Whatever does not fit is counted. The question's own candidates go last.

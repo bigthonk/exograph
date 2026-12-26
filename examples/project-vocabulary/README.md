@@ -67,7 +67,7 @@ To correct it, write `can mean "..."` in place of `is retired`.
 | Same words in two projects | A term leads only to lines of its own vault and exact directory, or to a line that replaced one of them |
 | Replaced, retired or past its end date | Shown under `terms` as `ended`, with the line that replaced it. Not used |
 | Starts later | `not yet in force`. Not used |
-| Another line contradicts it, or retires these words without naming a line | `disputed`. Not used |
+| Another line contradicts it, or retires these words without naming a line | `disputed`, with that line. Not used |
 | Marked `inferred` or `hunch` | `not stated`. An assistant's guess is not used |
 | No source the reader can open | `no cited origin`. Not used |
 | In a vault the reader cannot see | Not used, and not mentioned |
@@ -75,8 +75,14 @@ To correct it, write `can mean "..."` in place of `is retired`.
 
 A term works in one direction. If engineers also search for what support wrote, record a
 second line. Words match whole and in any letter case, but not in another form: "grey
-seats" is a different term. A term line is never a candidate itself, unless it replaced an
-ordinary line.
+seats" is a different term. Capitals count only where they make initials: decision-recall
+looks for the initials of "BTA", not of "bta". A term line is never a candidate itself,
+unless it replaced an ordinary line. A line that says more than the term, such as "on the
+second floor only", is no term and stays an ordinary line.
+
+Two notes can hold the same term line with the same line id. A line that contradicts one
+of them should name the note by its path, `[[booking/support-words.md#^<line id>]]`. By a
+title the lookup cannot tell which is meant, and sets both aside.
 
 ## Limits
 
@@ -85,7 +91,9 @@ ordinary line.
 - At most 8 rewrites, with up to 3 terms replaced in each. Past that `withheld` says why,
   and only the question's own candidates are given.
 - At most 5 candidates, 5 assisted candidates and 12 terms, and 32 KiB printed. `omitted`
-  counts what did not fit. The question's own candidates are the last to go.
+  counts what this lookup left out. The question's own candidates are the last to go.
+- decision-recall gives five lines a search and does not say when there were more. If any
+  search gave five, `more_possible` is true.
 - An incomplete scan gives an error and no candidates, as in decision-recall. Narrow it
   with `--project`.
 - decision-recall needs every word of a question on one line, and that holds after a term
@@ -108,35 +116,35 @@ lookup, scored on `candidates` followed by `assisted`.
 "By term" counts the lines found in the first five only because of a term. The rest of
 R@5 is unaided. "Wrong 1st" is a first line other than the expected one. "FP" is any line
 for a question that has no answer. "Read" is the mean size of the answers from the
-server in bytes, and "Printed" that of the lookup's own. Times are from one run of a debug
+server in bytes, and "Printed" that of what the finder or the lookup prints. Times are from one run of a debug
 build on Linux and will differ.
 
 The run stops if the lookup's `candidates` are not exactly those of the finder, if a
-vocabulary note holds a case id, an expected line or its line id, or if a private line
-comes back.
+recorded term holds a case id, an expected line or its line id, or if any part of an answer
+names a private vault.
 
 ### Held-out questions
 
 | Class | Method | R@1 | R@5 | By term | Wrong 1st | FP | Empty | Read | Calls | Printed | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| synonym | words | 0/24 | 0/24 | - | 0 | 0 | 24 | 194 | 1.0 | - | 2.2 |
-| synonym | finder | 0/24 | 0/24 | - | 0 | 0 | 24 | 8598 | 1.0 | - | 3.6 |
-| synonym | assisted | 13/24 | 13/24 | 13 | 0 | 0 | 11 | 15476 | 1.0 | 1158 | 6.5 |
-| acronym | words | 0/4 | 0/4 | - | 0 | 0 | 4 | 358 | 1.0 | - | 2.4 |
-| acronym | finder | 4/4 | 4/4 | - | 0 | 0 | 0 | 8361 | 1.0 | - | 4.0 |
-| acronym | assisted | 4/4 | 4/4 | 0 | 0 | 0 | 0 | 14734 | 1.0 | 826 | 6.2 |
-| rename | words | 0/3 | 2/3 | - | 2 | 0 | 1 | 686 | 1.0 | - | 2.0 |
-| rename | finder | 2/3 | 2/3 | - | 0 | 0 | 1 | 9057 | 1.0 | - | 3.7 |
-| rename | assisted | 2/3 | 2/3 | 0 | 0 | 0 | 1 | 17020 | 1.0 | 1004 | 6.6 |
-| exact | words | 6/6 | 6/6 | - | 0 | 0 | 0 | 726 | 1.0 | - | 1.9 |
-| exact | finder | 6/6 | 6/6 | - | 0 | 0 | 0 | 8843 | 1.0 | - | 3.5 |
-| exact | assisted | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 16188 | 1.0 | 774 | 6.1 |
-| distractor | words | 2/5 | 2/5 | - | 0 | 0 | 3 | 388 | 1.0 | - | 1.8 |
-| distractor | finder | 2/5 | 2/5 | - | 0 | 0 | 3 | 8532 | 1.0 | - | 3.4 |
-| distractor | assisted | 4/5 | 5/5 | 3 | 1 | 0 | 0 | 15072 | 1.0 | 1776 | 6.0 |
-| unavailable | words | - | - | - | 0 | 0 | 9 | 100 | 1.0 | - | 1.8 |
-| unavailable | finder | - | - | - | 0 | 0 | 9 | 8772 | 1.0 | - | 3.5 |
-| unavailable | assisted | - | - | 0 | 0 | 1 | 8 | 15911 | 1.0 | 681 | 6.2 |
+| synonym | words | 0/24 | 0/24 | - | 0 | 0 | 24 | 194 | 1.0 | - | 3.4 |
+| synonym | finder | 0/24 | 0/24 | - | 0 | 0 | 24 | 8598 | 1.0 | 68 | 5.1 |
+| synonym | assisted | 13/24 | 13/24 | 13 | 0 | 0 | 11 | 15476 | 1.0 | 1183 | 9.1 |
+| acronym | words | 0/4 | 0/4 | - | 0 | 0 | 4 | 358 | 1.0 | - | 2.9 |
+| acronym | finder | 4/4 | 4/4 | - | 0 | 0 | 0 | 8361 | 1.0 | 709 | 4.9 |
+| acronym | assisted | 4/4 | 4/4 | 0 | 0 | 0 | 0 | 14734 | 1.0 | 851 | 7.4 |
+| rename | words | 0/3 | 2/3 | - | 2 | 0 | 1 | 686 | 1.0 | - | 2.5 |
+| rename | finder | 2/3 | 2/3 | - | 0 | 0 | 1 | 9057 | 1.0 | 627 | 5.4 |
+| rename | assisted | 2/3 | 2/3 | 0 | 0 | 0 | 1 | 17020 | 1.0 | 1029 | 7.8 |
+| exact | words | 6/6 | 6/6 | - | 0 | 0 | 0 | 726 | 1.0 | - | 3.9 |
+| exact | finder | 6/6 | 6/6 | - | 0 | 0 | 0 | 8843 | 1.0 | 657 | 4.4 |
+| exact | assisted | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 16188 | 1.0 | 799 | 9.1 |
+| distractor | words | 2/5 | 2/5 | - | 0 | 0 | 3 | 388 | 1.0 | - | 2.4 |
+| distractor | finder | 2/5 | 2/5 | - | 0 | 0 | 3 | 8532 | 1.0 | 306 | 4.1 |
+| distractor | assisted | 4/5 | 5/5 | 3 | 1 | 0 | 0 | 15072 | 1.0 | 1801 | 7.3 |
+| unavailable | words | - | - | - | 0 | 0 | 9 | 100 | 1.0 | - | 2.4 |
+| unavailable | finder | - | - | - | 0 | 0 | 9 | 8772 | 1.0 | 68 | 4.1 |
+| unavailable | assisted | - | - | 0 | 0 | 1 | 8 | 15911 | 1.0 | 706 | 8.0 |
 
 The recorded terms found 13 of 24 decisions asked for in another team's words. Without
 them neither method found any. Every exact hit stayed first. The 11 misses:
@@ -153,6 +161,8 @@ which people there use for three things. In billing it has two meanings, and the
 wrong one comes first, with both marked `ambiguous`. In mobile the one recorded meaning is
 not the one asked for, and nothing in the answer can tell the reader that. So a common word
 makes a poor term, and an assisted line needs a look at the words it was searched by.
+The scores hold the lookup to the meaning I had in mind. Somebody who used the word in the
+recorded sense would have been served.
 
 It also reads about twice as much as the finder on this set, because the scan covers the
 vocabulary notes too.
@@ -160,7 +170,8 @@ vocabulary notes too.
 How far to trust these numbers: the lookup, notes and vocabulary were committed in
 `cd0ca75b8`, the questions in `f6ffe29bd`, and the first run came after. No question or term
 has changed since. One check of the script was narrowed before that run: it had refused
-questions that consist of a term alone. But one author wrote both the terms and the
+questions that consist of a term alone. Fixes from review came after the first run. The
+same questions then gave the same results, except for times and printed bytes. But one author wrote both the terms and the
 questions, in that order and knowing the terms, for an invented company. The set shows what the lookup does with
 terms that exist and with terms that do not. It does not show how often real colleagues
 will have recorded the word somebody asks with.
@@ -173,24 +184,24 @@ of development. So the lookup gives the finder's answers, for the same calls and
 
 | Class | Method | R@1 | R@5 | By term | Wrong 1st | FP | Empty | Read | Calls | Printed | ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| synonym | words | 0/6 | 0/6 | - | 0 | 0 | 6 | 276 | 1.0 | - | 1.6 |
-| synonym | finder | 0/6 | 0/6 | - | 0 | 0 | 6 | 13421 | 2.0 | - | 6.1 |
-| synonym | assisted | 0/6 | 0/6 | 0 | 0 | 0 | 6 | 13421 | 2.0 | 185 | 6.5 |
-| acronym | words | 0/6 | 0/6 | - | 0 | 0 | 6 | 380 | 1.0 | - | 1.4 |
-| acronym | finder | 6/6 | 6/6 | - | 0 | 0 | 0 | 13421 | 2.0 | - | 5.9 |
-| acronym | assisted | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 13421 | 2.0 | 770 | 6.0 |
-| rename | words | 1/6 | 2/6 | - | 2 | 0 | 3 | 363 | 1.0 | - | 1.3 |
-| rename | finder | 1/6 | 1/6 | - | 2 | 0 | 3 | 13421 | 2.0 | - | 5.9 |
-| rename | assisted | 1/6 | 1/6 | 0 | 2 | 0 | 3 | 13421 | 2.0 | 452 | 6.0 |
-| exact | words | 6/6 | 6/6 | - | 0 | 0 | 0 | 248 | 1.0 | - | 1.2 |
-| exact | finder | 6/6 | 6/6 | - | 0 | 0 | 0 | 13421 | 2.0 | - | 6.0 |
-| exact | assisted | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 13421 | 2.0 | 712 | 6.2 |
-| distractor | words | 4/6 | 5/6 | - | 2 | 0 | 0 | 462 | 1.0 | - | 1.4 |
-| distractor | finder | 4/6 | 5/6 | - | 2 | 0 | 0 | 13421 | 2.0 | - | 6.2 |
-| distractor | assisted | 4/6 | 5/6 | 0 | 2 | 0 | 0 | 13421 | 2.0 | 895 | 6.4 |
-| unavailable | words | - | - | - | 0 | 0 | 4 | 226 | 1.0 | - | 1.3 |
-| unavailable | finder | - | - | - | 0 | 0 | 4 | 13421 | 2.0 | - | 6.0 |
-| unavailable | assisted | - | - | 0 | 0 | 0 | 4 | 13421 | 2.0 | 185 | 6.1 |
+| synonym | words | 0/6 | 0/6 | - | 0 | 0 | 6 | 276 | 1.0 | - | 4.8 |
+| synonym | finder | 0/6 | 0/6 | - | 0 | 0 | 6 | 13421 | 2.0 | 68 | 7.4 |
+| synonym | assisted | 0/6 | 0/6 | 0 | 0 | 0 | 6 | 13421 | 2.0 | 210 | 10.4 |
+| acronym | words | 0/6 | 0/6 | - | 0 | 0 | 6 | 380 | 1.0 | - | 2.3 |
+| acronym | finder | 6/6 | 6/6 | - | 0 | 0 | 0 | 13421 | 2.0 | 653 | 7.7 |
+| acronym | assisted | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 13421 | 2.0 | 795 | 8.3 |
+| rename | words | 1/6 | 2/6 | - | 2 | 0 | 3 | 363 | 1.0 | - | 1.8 |
+| rename | finder | 1/6 | 1/6 | - | 2 | 0 | 3 | 13421 | 2.0 | 335 | 7.0 |
+| rename | assisted | 1/6 | 1/6 | 0 | 2 | 0 | 3 | 13421 | 2.0 | 477 | 7.1 |
+| exact | words | 6/6 | 6/6 | - | 0 | 0 | 0 | 248 | 1.0 | - | 1.5 |
+| exact | finder | 6/6 | 6/6 | - | 0 | 0 | 0 | 13421 | 2.0 | 595 | 7.0 |
+| exact | assisted | 6/6 | 6/6 | 0 | 0 | 0 | 0 | 13421 | 2.0 | 737 | 7.9 |
+| distractor | words | 4/6 | 5/6 | - | 2 | 0 | 0 | 462 | 1.0 | - | 2.1 |
+| distractor | finder | 4/6 | 5/6 | - | 2 | 0 | 0 | 13421 | 2.0 | 778 | 8.0 |
+| distractor | assisted | 4/6 | 5/6 | 0 | 2 | 0 | 0 | 13421 | 2.0 | 920 | 7.8 |
+| unavailable | words | - | - | - | 0 | 0 | 4 | 226 | 1.0 | - | 1.8 |
+| unavailable | finder | - | - | - | 0 | 0 | 4 | 13421 | 2.0 | 68 | 7.8 |
+| unavailable | assisted | - | - | 0 | 0 | 0 | 4 | 13421 | 2.0 | 210 | 7.2 |
 
 All 12 misses in the first five have no recorded term: 6 synonyms, 5 renames and 1
 distractor. The six synonyms of that issue stay unfound until somebody records their words.

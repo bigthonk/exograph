@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 from time import perf_counter
 
-from vocabulary import HERE, Search, TERM, find, lookup, session, size
+from vocabulary import HERE, Search, TERM, claim, find, lookup, session, size
 
 READER = ["--as", "agent:deck", "--for", "person:noor"]
 METHODS = ("words", "finder", "assisted")
@@ -32,11 +32,15 @@ def own_cases(name):
             yield row["id"], row["class"], row["project"], row["query"], pin
 
 
+def declares(line):
+    return line.startswith("- [") and TERM.fullmatch(claim({"text": [line], "line": {}}))
+
+
 def leaks(folder, cases):
-    """What a vocabulary note must not hold: case ids, answers and their line ids."""
+    """What a recorded term must not hold: case ids, answers and their line ids."""
     found = []
-    for note in sorted(folder.glob("vaults/**/vocabulary.md")):
-        text = note.read_text(encoding="utf-8")
+    for note in sorted(folder.glob("vaults/**/*.md")):
+        text = "\n".join(filter(declares, note.read_text(encoding="utf-8").splitlines()))
         for ident, _, _, _, pin in cases:
             secrets = {"id": ident}
             if pin:
@@ -48,6 +52,19 @@ def leaks(folder, cases):
                       for what, secret in secrets.items()
                       if re.search(rf"(?<!\w){re.escape(secret)}(?!\w)", text, re.I)]
     return found
+
+
+def forget(root):
+    """Take out every term. Other lines keep their numbers, and a note of terms alone goes."""
+    for note in list(root.glob("vaults/**/*.md")):
+        old = note.read_text(encoding="utf-8").splitlines()
+        new = ["" if declares(line) else line for line in old]
+        if new == old:
+            continue
+        if any(line.startswith("- [") for line in new):
+            note.write_text("\n".join(new) + "\n", encoding="utf-8")
+        else:
+            note.unlink()
 
 
 @contextmanager
@@ -68,9 +85,7 @@ def roots(binary, name):
             if found := leaks(full, cases):
                 raise RuntimeError("; ".join(found))
         shutil.copytree(full, bare)
-        for note in bare.glob("vaults/**/*.md"):
-            if any(TERM.match(line) for line in note.read_text(encoding="utf-8").splitlines()):
-                note.unlink()
+        forget(bare)
         for root in (full, bare):
             report = json.loads(subprocess.check_output(
                 [binary, "sync", "--root", root, "--no-fetch"]))
@@ -80,6 +95,14 @@ def roots(binary, name):
         yield full, bare, reader, cases
 
 
+def vaults(value):
+    """Every vault that any part of an answer names."""
+    if isinstance(value, dict):
+        own = {value["vault"]} if "vault" in value else set()
+        return own.union(*map(vaults, value.values()))
+    return set().union(*map(vaults, value)) if isinstance(value, list) else set()
+
+
 def ask(server, method, question, project):
     start = perf_counter()
     search = Search(server, project)
@@ -87,14 +110,15 @@ def ask(server, method, question, project):
     if method == "words":
         found = search.hits(question, "words")
     elif method == "finder":
-        found = find(search, question)["candidates"]
+        answer = find(search, question)
+        found = answer["candidates"]
     else:
         answer = lookup(search, question)
         found = answer["candidates"] + answer["assisted"]
     row = {"locs": [hit["loc"] for hit in found], "answer": answer, "read": search.size,
            "calls": search.calls, "ms": 1000 * (perf_counter() - start),
            "printed": size(answer) if answer else 0}
-    if any(loc["vault"] != "org" for loc in row["locs"]):
+    if not vaults([found, answer]) <= {"org"}:
         raise RuntimeError("private result")
     return row
 
@@ -105,7 +129,7 @@ def judge(row, pin):
     row.update(top=rank == 1, five=rank <= 5, wrong=bool(places and pin and rank != 1),
                false=bool(places and not pin), empty=not places)
     answer = row["answer"]
-    if answer:
+    if answer and "terms" in answer:
         # A hit in the first five that the question's own words did not bring.
         row["helped"] = row["five"] and rank > len(answer["candidates"])
         if not answer["terms"]:
@@ -129,8 +153,7 @@ def measure(binary, name):
                 server = assisted if method == "assisted" else plain
                 row[method] = judge(ask(server, method, question, project), pin)
             # The first candidates of the lookup are those of the finder, whole and in order.
-            unaided = [c["loc"] for c in row["assisted"]["answer"]["candidates"]]
-            if unaided != row["finder"]["locs"]:
+            if row["assisted"]["answer"]["candidates"] != row["finder"]["answer"]["candidates"]:
                 raise RuntimeError(f"{ident}: the question's own candidates changed")
             rows.append(row)
     return rows

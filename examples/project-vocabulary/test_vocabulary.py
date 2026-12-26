@@ -2,9 +2,11 @@
 
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -130,6 +132,40 @@ class Portable(unittest.TestCase):
             answer = self.ask(question, "booking", other)
             self.assertEqual(answer["assisted"], [])
             self.assertEqual([t["status"] for t in answer["terms"]], ["ended"])
+        source = (self.root / "vaults/org/sources/support-calls.md").read_text(encoding="utf-8")
+        self.assertIn("parked seat", source)
+
+    def test_a_retirement_dated_ahead_and_disputes_among_identical_lines(self):
+        """Two notes can hold the same line with the same id, as the server stamps them alike."""
+        text = 'Term: "held chair" can mean "seat hold"'
+
+        def append(note, lines, **more):
+            ok, body, _ = self.server.call("note_append", {
+                "vault": "org", "note": note, "observations": [
+                    {"category": c, "text": t, "provenance": "stated",
+                     "sources": [{"title": "Support calls 2026-10-02"}], **e}
+                    for c, t, e in lines], **more})
+            self.assertTrue(ok and "unresolved" not in body, body)
+            return body
+
+        first = append("booking/a.md", [("fact", text, {})], title="First")
+        append("harbour/b.md", [("fact", text, {})], title="Second")
+        line_id = first["written"][0]["line_id"]
+        first = append("booking/a.md", [("supersedes", f'Term: "held chair" is retired [[First#^{line_id}]]',
+                                         {"date": "2099-01-01"})], expected_checksum=first["checksum"])
+
+        def statuses():
+            return {t["loc"]["note"]: t["status"] for t in self.ask("held chair")["terms"]}
+
+        both = {"booking/a.md": "usable", "harbour/b.md": "usable"}
+        self.assertEqual(statuses(), both)
+        self.assertEqual(lookup(Search(self.server, "booking"), "held chair", "2099-01-01")
+                         ["terms"][0]["status"], "ended")
+        append("booking/a.md", [("contradiction", f"Not here [[booking/a.md#^{line_id}]]", {})],
+               expected_checksum=first["checksum"])
+        self.assertEqual(statuses(), {**both, "booking/a.md": "disputed"})
+        disputed = self.ask("held chair")["terms"][-1]
+        self.assertEqual(disputed["disputed_by"]["lines"], [14, 14])
 
     def test_one_scan_however_many_rewrites(self):
         plain = Search(self.server, "booking")
@@ -151,7 +187,10 @@ def hit(n, text, note="p/a.md", vault="org", **line):
               "valid": {"from": "2026-10-01"}, "pointers": [], **line}
     if replaced:
         record["superseded_by"] = replaced
-    return {"scope": "notes", "loc": loc(n), "text": [f"- [fact] {text} #stated"], "line": record,
+        if "valid" not in line:  # The server ends a line on the day its replacement starts.
+            record["valid"] = {"from": "2026-10-01", "to": "2026-10-02"}
+    return {"scope": "notes", "loc": loc(n), "line": record,
+            "text": [f"- [{line.get('category', 'fact')}] {text} #stated"],
             **({"superseded_by": replaced} if replaced else {})}
 
 
@@ -183,6 +222,10 @@ class Rules(unittest.TestCase):
                 answer = ask([line, term(2, "window", "pane", valid=valid)], "wide window")
                 self.assertEqual([t["status"] for t in answer["terms"]], [status])
                 self.assertEqual(len(answer["assisted"]), status == "usable")
+        for valid, status in [({"from": "2026-10"}, "ended"),  # Its replacement has no date.
+                              ({"from": "2026-10", "to": "2027"}, "usable")]:
+            answer = ask([line, term(2, "window", "pane", valid=valid, by=[1])], "wide window")
+            self.assertEqual([t["status"] for t in answer["terms"]], [status])
 
     def test_disputes_and_a_retirement_that_names_no_line(self):
         lines = [hit(1, "Wide pane opens"), term(2, "window", "pane")]
@@ -192,6 +235,7 @@ class Rules(unittest.TestCase):
                 (doubt, "disputed"), (lost, "disputed"),
                 (hit(3, "Agreed", pointers=points("endorses", 2)), "usable"),
                 (hit(3, "Withdrawn", pointers=points("contradicts", 2), by=[1]), "usable"),
+                (hit(3, "Elsewhere", pointers=points("contradicts", 2), vault="team/b"), "usable"),
                 (hit(3, 'Term: "window" is retired', note="q/a.md"), "usable"),
                 (hit(3, 'Term: "window" is retired', pointers=points("supersedes", 9)), "usable")]:
             with self.subTest(extra["text"]):
@@ -199,9 +243,20 @@ class Rules(unittest.TestCase):
                 self.assertEqual([t["status"] for t in answer["terms"]], [status])
                 self.assertEqual(spots(answer["assisted"]),
                                  [("p/a.md", 1)] if status == "usable" else [])
+                if status == "disputed":
+                    self.assertEqual(answer["terms"][0]["disputed_by"], extra["loc"])
+
+    def test_a_dispute_by_title_covers_every_identical_line(self):
+        twin = term(2, "window", "pane", note="q/a.md")
+        for target, expected in [("A", ["disputed", "disputed"]), ("q/a", ["usable", "disputed"]),
+                                 ("p/a.md", ["disputed", "usable"])]:
+            doubt = hit(3, "No", pointers=[{**points("contradicts", 2)[0], "target": target}])
+            answer = ask([term(2, "window", "pane"), twin, doubt], "window")
+            found = {t["loc"]["note"]: t["status"] for t in answer["terms"]}
+            self.assertEqual([found["p/a.md"], found["q/a.md"]], expected)
 
     def test_a_correction_with_a_pointer_replaces_the_meaning(self):
-        new = hit(3, 'Term: "window" can mean "slot" [[A#^000000000002]]',
+        new = hit(3, 'Term: "window" can mean "slot" [[A#^000000000002]]', category="supersedes",
                   pointers=points("supersedes", 2))
         answer = ask([hit(1, "Wide pane opens"), term(2, "window", "pane", by=[3]), new,
                       hit(4, "Wide slot opens")], "wide window")
@@ -212,12 +267,34 @@ class Rules(unittest.TestCase):
 
     def test_only_a_whole_declaration_is_a_term(self):
         for text in ('Term: "window" can mean "pane" on Mondays', 'The Term: "window" can mean "pane"',
+                     'Term: "window" can mean "pane" (2nd floor only)',
                      'Term: "window" can mean ""', f'Term: "window" can mean "{"x" * 81}"'):
             answer = ask([hit(1, "Wide pane opens"), hit(2, text)], "wide window")
             self.assertEqual((answer["terms"], answer["assisted"]), ([], []))
+        self.assertEqual(spots(ask([hit(2, 'Term: "window" can mean "pane" (2nd floor only)')],
+                                   "2nd floor only")["candidates"]), [("p/a.md", 2)])
         source = hit(2, 'Term: "window" can mean "pane"')
         del source["line"]
         self.assertEqual(ask([hit(1, "Wide pane opens"), source], "wide window")["terms"], [])
+
+    def test_metadata_in_any_order(self):
+        for text in ('#stated Term: "window" can mean "pane"',
+                     '@effective:2026-10-01 Term: "window" can mean "pane" (2026-10-01)',
+                     '(by:a@00000000 2026-10-01) Term: "window" can mean "pane" src:[[S]] @m3'):
+            line = hit(2, text)
+            line["text"] = [f"- [fact] {text}"]
+            answer = ask([hit(1, "Wide pane opens"), line], "window")
+            self.assertEqual((answer["candidates"], spots(answer["assisted"])),
+                             ([], [("p/a.md", 1)]))
+
+    def test_initials_and_the_same_letters_small_are_two_meanings(self):
+        rule = hit(1, "Berth allocation table is owned by staff")
+        for order in (("bat", "BAT"), ("BAT", "bat")):
+            lines = [rule, *(term(n, "roster", m) for n, m in enumerate(order, 2))]
+            self.assertEqual(spots(ask(lines, "roster")["assisted"]), [("p/a.md", 1)])
+        self.assertEqual(len(ask([rule, term(2, "bat", "BAT")], "bat")["assisted"]), 1)
+        self.assertEqual(ask([rule, term(2, "roster", "berth table"),
+                              term(3, "roster", "Berth Table")], "roster")["ambiguous"], False)
 
     def test_vocabulary_is_no_candidate_unless_it_replaced_an_ordinary_line(self):
         self.assertEqual(ask([term(1, "window", "pane")], "pane")["candidates"], [])
@@ -281,7 +358,8 @@ class Rules(unittest.TestCase):
         exact = hit(1, "Window tax")
         many = [term(n, "window", f"pane {n}") for n in range(2, 11)]
         self.assertIsNone(ask([exact, *many[:8]], "window")["withheld"])
-        answer = ask([exact, *many], "window")
+        with patch.object(vocabulary, "combinations", side_effect=AssertionError):  # No work.
+            answer = ask([exact, *many], "window")
         self.assertIn("more than 8", answer["withheld"])
         self.assertEqual(spots(answer["candidates"]), [("p/a.md", 1)])
         self.assertEqual(answer["assisted"], [])
@@ -300,6 +378,9 @@ class Rules(unittest.TestCase):
         answer = ask(lines, "window")
         self.assertEqual([c["loc"]["lines"][0] for c in answer["assisted"]], [1, 6, 2, 7, 3])
         self.assertEqual(answer["omitted"], {"assisted": 5, "terms": 0, "candidates": 0})
+        self.assertTrue(answer["more_possible"])
+        self.assertTrue(ask(lines[:5], "pane")["more_possible"])
+        self.assertFalse(ask(lines[:4] + [lines[-2]], "window")["more_possible"])
 
         ended = [term(n, "window", f"old {n}", valid={"from": "2026", "to": "2026-11"})
                  for n in range(30, 50)]
@@ -350,6 +431,28 @@ class Comparison(unittest.TestCase):
         found = evaluate.leaks(folder, [
             ("X", "synonym", "booking", "nothing", ("org", "booking/vocabulary.md", 12))])
         self.assertEqual([f.split(" in ")[0] for f in found], ["X: answer"])
+
+    def test_only_terms_are_taken_out_and_looked_at(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            note = folder / "vaults/org/mixed.md"
+            note.parent.mkdir(parents=True)
+            term_line = '- [fact] Term: "X1" can mean "All of the answer" #stated src:[[S]]'
+            note.write_text(f"# M\n- [fact] X1 kept\n{term_line}\n- [fact] All of the answer #stated\n",
+                            encoding="utf-8")
+            (note.parent / "terms.md").write_text(f"# T\n{term_line}\n", encoding="utf-8")
+            found = evaluate.leaks(folder, [("X1", "exact", "", "q", ("org", "mixed.md", 4))])
+            self.assertEqual({f.split(" in ")[0] for f in found}, {"X1: id", "X1: answer"})
+            self.assertEqual(len(found), 4)
+            evaluate.forget(folder)
+            self.assertEqual(note.read_text(encoding="utf-8"),
+                             "# M\n- [fact] X1 kept\n\n- [fact] All of the answer #stated\n")
+            self.assertFalse((note.parent / "terms.md").exists())
+
+    def test_every_vault_named_in_an_answer(self):
+        self.assertEqual(evaluate.vaults({"terms": [{"loc": {"vault": "person/a"}}],
+                                          "candidates": [{"loc": {"vault": "org", "lines": [1]}}]}),
+                         {"org", "person/a"})
 
 
 if __name__ == "__main__":
