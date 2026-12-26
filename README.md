@@ -7,6 +7,9 @@ Claude Desktop and Codex. The notes are plain Markdown. You can run it locally.
 [Install](#install) · [Exograph](https://exograph.ai/) · [Explore Atlas](https://exograph.ai/atlas/) ·
 [Agent guide](#for-ai-agents) · [Self-hosted preview](docs/GUIDE.md#self-hosted-quickstart)
 
+[Why I built Exograph](docs/WHY.md) · [Decision stories](https://exograph.ai/scenarios/) ·
+[Try a handoff (simulated replay)](https://exograph.ai/demo/)
+
 Pre-alpha · macOS and Linux · Apache-2.0
 
 ## The model is one node
@@ -27,9 +30,6 @@ Exograph records **provenance** so you can follow a claim back to its source.
 It also records relationships between ideas, so you can start at the source and
 follow a trail of citations and corrections forward. You decide what to record.
 Your private conversations stay out of the graph unless you put them there.
-
-[Why I built Exograph](docs/WHY.md) · [Decision stories](https://exograph.ai/scenarios/) ·
-[Try a handoff (simulated replay)](https://exograph.ai/demo/)
 
 ## Install
 

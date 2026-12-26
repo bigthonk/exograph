@@ -269,17 +269,18 @@ letter-spacing: -.05em;
 display: inline-block;
 }
 .pitch .lead {
+text-wrap: pretty;
 font-family: Georgia, serif;
 font-size: clamp(1.35rem, 2.4vw, 1.85rem);
 line-height: 1.36;
-margin-block: 1.5rem;
+margin-block: 1rem;
 }
 .pitch p, .mission p, #benchmarks p {
 max-width: 65ch;
 }
 .pitch p:not(.small, .lead), .mission p, #benchmarks > p {
 font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
-line-height: 1.6;
+line-height: 1.5;
 }
 .eyebrow, .voices strong {
 font: 650 .75rem/1.5 ui-monospace, Menlo, monospace;
