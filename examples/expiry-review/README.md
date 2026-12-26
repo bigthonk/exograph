@@ -113,25 +113,35 @@ by unique downstream decisions (`by_decision`):
   supported (descending), earliest trigger date (ascending), shortest hop count
   (ascending), and canonical reference (`vault:note#^line_id`).
 - **Grouping by unique downstream decisions (`by_decision`):** each unique
-  active `[decision]` appears once even when multiple paths reach it, linking
-  the shortest relevant evidence path (breadth-first search with deterministic
-  tie-breaking) and counting omitted alternate paths. Retired decisions
-  (`superseded_by` with `valid.to <= as_of`) are excluded.
+  active `[decision]` reached via a genuine downstream path (`hops >= 1`)
+  appears once even when multiple paths reach it, linking the shortest relevant
+  evidence path (breadth-first search with deterministic tie-breaking) and
+  setting `has_alternate_paths` when another distinct acyclic path also reaches
+  a node along that shortest path. An expiring `[decision]` does not count
+  itself as a downstream dependency (`is_decision: true` marks it separately).
+  Decisions and non-extension intermediates that are already ended
+  (`valid.to <= as_of`) or not yet active (`valid.from > as_of`) are excluded.
+- **Conflicting superseders:** when a single readable `[supersedes]` line takes
+  effect on or before the deadline, it covers the replaced line's expiry. When
+  multiple competing `[supersedes]` lines apply at the same cutoff, the
+  original line is not suppressed; it is surfaced under `unknown_validity` with
+  `conflicting_superseders`.
 - **Supported downstream edges:** incoming line-level `mentions` and `endorses`
   edges; outgoing `supersedes` edges from an active extension back to the
   replaced line(s); outgoing `mentions` from a reached `[reason]` line to the
   `[decision]` it explains; and incoming note-level `mentions`/`src` edges only
-  when the target note has a single active observation. `contradicts` edges and
+  when the target note has a single unreplaced observation. `contradicts` edges and
   sibling observations sharing a `sources/` document are never treated as
   downstream support.
 
 ## Access boundaries and missing data vs. negative results
 
 - **Access preservation:** the script never opens vault files directly. It
-  verifies `status.server.chain` and `status.server.vaults` at start and end of
-  each run. Requesting a `--vault` outside the caller's readable vaults returns
-  `status: "unavailable"` (`complete: false`, exit `1`) without revealing
-  whether that vault exists.
+  verifies `status.server.chain`, `status.server.vaults`, and skipped-file
+  counts at both the start and end of each run, failing closed if any initially
+  readable or accessed vault is revoked mid-run. Requesting a `--vault` outside
+  the caller's readable vaults returns `status: "unavailable"` (`complete: false`,
+  exit `1`) without revealing whether that vault exists.
 - **Negative result vs. missing data:**
   - Exit code `0` (`status: "complete"`, `complete: true`): `status` was healthy
     with zero skipped files, all searches and reads finished without cuts or
@@ -153,14 +163,19 @@ by unique downstream decisions (`by_decision`):
 - **Derived notes only:** `sources/` files are immutable text in Exograph and
   are not parsed for observations or validity intervals.
 - **Line pointers for multi-observation notes:** whole-note `[[Note]]` links to
-  notes containing more than one active observation are never guessed; they are
+  notes containing more than one unreplaced observation are never guessed; they are
   listed under `coverage.unattributed_note_links` so authors can replace them
   with `[[Note#^line_id]]` pointers.
-- **Bounded traversal:** defaults cap discovery at 200 candidates and 20 search
-  pages per query, reads at 4 pages of 2,000 lines, links at 4 pages of 100
-  edges per node, and downstream BFS at depth 5, 64 visits per assumption, and
-  500 total visits (all adjustable via CLI flags). Narrow large vaults with
-  `--vault` and `--path`.
+- **Bounded traversal:** configurable CLI budgets cap candidate discovery
+  (`--max-candidates`, default `200`; `--max-search-pages`, default `20`),
+  note reads (`--max-reads`, default `256`; `--max-read-pages`, default `4`),
+  link pagination (`--max-link-pages`, default `4`), and downstream BFS
+  (`--max-depth`, default `5`; `--max-visits`, default `64` per assumption;
+  `--max-total-visits`, default `500`). Fixed internal protocol page sizes and
+  chain caps (100 search hits per page, 2,000 lines per read page, 100 edges
+  per links page, supersession chain depth 16, and supersession expansion cap
+  200) are not CLI-configurable. Narrow large vaults with `--vault` and
+  `--path`.
 - **No atomic snapshot across calls:** MCP tools do not share a transaction.
   The client checks note checksums and re-checks readable vaults at the end of
   the run, flagging `note_changed_during_scan` or failing closed on access

@@ -35,6 +35,7 @@ DEFAULT_SEARCH_PAGE_SIZE = 100
 DEFAULT_MAX_DEPTH = 5
 DEFAULT_MAX_VISITS = 64
 DEFAULT_MAX_TOTAL_VISITS = 500
+DEFAULT_MAX_READS = 256
 DEFAULT_MAX_LINK_PAGES = 4
 DEFAULT_LINK_PAGE_SIZE = 100
 DEFAULT_MAX_READ_PAGES = 4
@@ -48,10 +49,25 @@ EFFECTIVE_VALID_RE = re.compile(
     r"@effective(?::(\d{4}(?:-\d{2}(?:-\d{2})?)?)\b"
     r"|\[(\d{4}(?:-\d{2}(?:-\d{2})?)?),[ \t]*(\d{4}(?:-\d{2}(?:-\d{2})?)?)?\))"
 )
-EFFECTIVE_ANY_RE = re.compile(r"@effective(?:[\[(][^\s]*|:[^\s]*)?")
-REVIEW_COLON_RE = re.compile(r"\breview[-_ ]by:(?:[ \t]*([^\s,;)\]]+))?", re.IGNORECASE)
+EFFECTIVE_ANY_RE = re.compile(r"@effective(?:[\[(][^\s]*?(?:\)|(?=\s|$))|:[^\s.,;)\]]*)")
+# Discovery superset for malformed colon-form @effective tokens without matching
+# valid open-ended @effective:YYYY[-MM[-DD]] lines in high-volume vaults.
+EFFECTIVE_MALFORMED_COLON_SEARCH_RE = (
+    r"@effective:(?:[^0-9]|$|[0-9]{1,3}(?:[^0-9]|$)|[0-9]{5}"
+    r"|[0-9]{4}-(?:[^0-9]|$)|[0-9]{4}-[0-9](?:[^0-9]|$)"
+    r"|[0-9]{4}-(?:00|1[3-9]|[2-9][0-9])"
+    r"|[0-9]{4}-[0-9]{2}-(?:[^0-9]|$)|[0-9]{4}-[0-9]{2}-[0-9](?:[^0-9]|$)"
+    r"|[0-9]{4}-[0-9]{2}-(?:00|3[2-9]|[4-9][0-9])"
+    r"|[0-9]{4}-02-(?:29|30|31)|[0-9]{4}-(?:04|06|09|11)-31"
+    r"|[0-9]{4}-[0-9]{2}-[0-9]{2}-"
+    r"|[0-9]{4}(?:-[0-9]{2}){0,2}[^0-9\s.,;)\]-])"
+)
+REVIEW_SEARCH_RE = r"\breview(?:[-_]|[ \t]+)by\b"
+REVIEW_COLON_RE = re.compile(
+    r"\breview(?:[-_]|[ \t]+)by:(?:[ \t]*([^\s,;)\]]+))?", re.IGNORECASE
+)
 REVIEW_SPACE_DATE_RE = re.compile(
-    r"\breview[-_ ]by[ \t]+(\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?)\b",
+    r"\breview(?:[-_]|[ \t]+)by[ \t]+(\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?)\b",
     re.IGNORECASE,
 )
 
@@ -396,6 +412,13 @@ def check_vault_scope(readable_vaults, requested_vaults):
     return sorted(matched)
 
 
+def compute_window_end(as_of, window_days):
+    try:
+        return as_of + datetime.timedelta(days=window_days)
+    except OverflowError:
+        raise ValueError("as_of plus window_days exceeds maximum supported date") from None
+
+
 class Inspector:
     """Bounded, read-only expiry review over one MCP session."""
 
@@ -404,11 +427,12 @@ class Inspector:
         self.config = config
         self.as_of = config["as_of"]
         self.window_days = config["window_days"]
-        self.window_end = self.as_of + datetime.timedelta(days=self.window_days)
+        self.window_end = compute_window_end(self.as_of, self.window_days)
         self.assumption_kinds = tuple(config["assumption_kinds"])
 
         self.readable_vaults = []
         self.scoped_vaults = []
+        self.accessed_vaults = set()
         self.notes = {}          # (vault, note) -> parsed note dict | None
         self.checksums = {}      # (vault, note) -> checksum
         self.note_links = {}     # (vault, note, direction) -> (edges, complete)
@@ -418,6 +442,7 @@ class Inspector:
         self.unattributed_note_links = []
         self._unattributed_keys = set()
         self.total_visits = 0
+        self.note_reads = 0
         self.beyond_window_count = 0
         self.superseded_covered_count = 0
 
@@ -432,7 +457,7 @@ class Inspector:
             self._gap_keys.add(sig)
             self.gaps.append(gap)
 
-    def check_status(self, initial=False):
+    def check_status(self):
         ok, body = self.client.call("status")
         if not ok or not isinstance(body, dict):
             raise Unavailable("status_failed", "status call failed")
@@ -444,16 +469,15 @@ class Inspector:
         if server.get("chain") != self.client.chain:
             raise Unavailable("identity_mismatch", "server identity chain does not match caller")
         vaults = list(server.get("vaults") or [])
-        if initial:
-            skipped = (body.get("vault") or {}).get("skipped") or {}
-            if skipped.get("unreadable", 0) > 0 or skipped.get("oversize", 0) > 0:
-                self.add_gap(
-                    "vault_skipped_files",
-                    detail=(
-                        f"index skipped unreadable={skipped.get('unreadable', 0)}, "
-                        f"oversize={skipped.get('oversize', 0)}"
-                    ),
-                )
+        skipped = (body.get("vault") or {}).get("skipped") or {}
+        if skipped.get("unreadable", 0) > 0 or skipped.get("oversize", 0) > 0:
+            self.add_gap(
+                "vault_skipped_files",
+                detail=(
+                    f"index skipped unreadable={skipped.get('unreadable', 0)}, "
+                    f"oversize={skipped.get('oversize', 0)}"
+                ),
+            )
         return vaults
 
     def _check_revision(self, loc):
@@ -476,6 +500,11 @@ class Inspector:
             self.add_gap("note_outside_readable_vaults")
             self.notes[cache_key] = None
             return None
+        if self.note_reads >= self.config["max_reads"]:
+            self.add_gap("max_reads_reached", ref=f"{vault}:{note_path}")
+            return None
+        self.note_reads += 1
+        self.accessed_vaults.add(vault)
 
         args = {
             "vault": vault,
@@ -610,6 +639,12 @@ class Inspector:
             return None
         return note["by_id"].get(key[2])
 
+    def get_cached_obs(self, key):
+        note = self.notes.get((key[0], key[1]))
+        if note is None:
+            return None
+        return note["by_id"].get(key[2])
+
     def _fetch_links(self, subject_args, direction, label_ref):
         args = dict(subject_args)
         args.update(
@@ -631,9 +666,11 @@ class Inspector:
                 for end_name in ("from", "to"):
                     end = edge.get(end_name) or {}
                     if "note" in end:
-                        if end.get("vault") not in self.readable_vaults:
+                        end_vault = end.get("vault")
+                        if end_vault not in self.readable_vaults:
                             self.add_gap("links_vault_mismatch", ref=label_ref)
                             return edges, False
+                        self.accessed_vaults.add(end_vault)
                         self._check_revision(end)
                 edges.append(edge)
             if not body.get("more"):
@@ -725,7 +762,13 @@ class Inspector:
         """Find scoped observations with @effective ranges, review deadlines, or assumption kinds."""
         candidates = {}
         self._run_search("effective_ranges", r"@effective[\[(]", "regex", candidates)
-        self._run_search("review_deadlines", r"\breview[-_ ]by\b", "regex", candidates)
+        self._run_search(
+            "malformed_effective_tokens",
+            EFFECTIVE_MALFORMED_COLON_SEARCH_RE,
+            "regex",
+            candidates,
+        )
+        self._run_search("review_deadlines", REVIEW_SEARCH_RE, "regex", candidates)
         if self.assumption_kinds:
             self._run_search(
                 "assumption_kinds",
@@ -736,15 +779,31 @@ class Inspector:
             )
         return sorted(candidates.keys())
 
-    def _is_ended_on_as_of(self, obs):
-        """True when a superseded observation has a valid.to <= as_of (already replaced)."""
-        if not obs["superseded_by"]:
-            return False
-        end_str = obs["valid"].get("to")
-        if not end_str:
-            return False
-        end_date, _ = parse_contract_date(end_str)
-        return end_date is not None and end_date <= self.as_of
+    def _is_active_on_as_of(self, obs):
+        """True when an observation is active on `as_of` per Contract §4.2 (from <= as_of < to).
+
+        Undated lines (no `valid.from`) without an expired `valid.to` remain active.
+        Both explicit `@effective[from,to)` end dates and supersession-derived `valid.to`
+        boundaries are enforced, as well as future `valid.from` starts.
+        """
+        valid = obs["valid"]
+        start_str = valid.get("from")
+        if start_str:
+            start_date, _ = parse_contract_date(start_str)
+            if start_date is not None and start_date > self.as_of:
+                return False
+        end_str = valid.get("to")
+        if end_str:
+            end_date, _ = parse_contract_date(end_str)
+            if end_date is not None and end_date <= self.as_of:
+                return False
+        eff = obs["effective"]
+        if not eff["malformed"]:
+            if eff["from_date"] is not None and eff["from_date"] > self.as_of:
+                return False
+            if eff["to_date"] is not None and eff["to_date"] <= self.as_of:
+                return False
+        return True
 
     def _effective_start_of(self, obs):
         start_str = obs["valid"].get("from") or obs.get("written")
@@ -754,17 +813,18 @@ class Inspector:
         return parsed
 
     def _supersession_coverage(self, obs, deadline_date):
-        """Inspect `superseded_by` to determine if a replacement covers `obs` at `deadline_date`.
+        """Inspect `superseded_by` to determine if a single replacement cleanly covers `obs`.
 
-        Returns (covered, superseder_keys, issues):
-          - covered: True only when at least one readable superseder takes effect on or
-            before `deadline_date` (or on/before `as_of` when `deadline_date` is None),
-            with no unreadable/ambiguous replacement obscuring it.
-          - superseder_keys: readable superseder keys found so they can be evaluated too.
+        Returns (covered, disputed_fork, superseder_keys, issues):
+          - covered: True only when a single readable superseder takes effect on or before
+            `deadline_date` (or `as_of` when `deadline_date` is None) with no ambiguities.
+          - disputed_fork: True when multiple competing superseders cover the cutoff so the
+            active replacement is ambiguous and must be surfaced under `unknown_validity`.
+          - superseder_keys: readable superseder keys found.
           - issues: list of coverage/ambiguity issue strings.
         """
         if not obs["superseded_by"]:
-            return False, [], []
+            return False, False, [], []
         issues = []
         superseders = []
         for s_key in obs["superseded_by"]:
@@ -779,7 +839,7 @@ class Inspector:
                 continue
             superseders.append(s_obs)
         if not superseders:
-            return False, [], issues
+            return False, False, [], issues
 
         cutoff = deadline_date if deadline_date is not None else self.as_of
         covering = []
@@ -796,10 +856,15 @@ class Inspector:
                 uncovered = True
         if undated:
             issues.append("undated_superseder")
-        if len(superseders) > 1 and uncovered:
-            issues.append("partial_supersession_fork")
-        covered = bool(covering) and not issues
-        return covered, [s["key"] for s in superseders], issues
+        disputed_fork = False
+        if len(superseders) > 1:
+            if len(covering) > 1:
+                issues.append("conflicting_superseders")
+                disputed_fork = True
+            elif uncovered:
+                issues.append("partial_supersession_fork")
+        covered = len(superseders) == 1 and len(covering) == 1 and not issues
+        return covered, disputed_fork, [s["key"] for s in superseders], issues
 
     def classify_observation(self, obs):
         """Classify an observation into already_expired, approaching_review, unknown_validity, or None.
@@ -878,14 +943,28 @@ class Inspector:
         if triggers:
             earliest_trigger_date = min(datetime.date.fromisoformat(t["date"]) for t in triggers)
 
+        disputed_fork = False
         if obs["superseded_by"]:
-            covered, _, sup_issues = self._supersession_coverage(obs, earliest_trigger_date)
+            covered, disputed_fork, _, sup_issues = self._supersession_coverage(
+                obs, earliest_trigger_date
+            )
             if covered:
                 self.superseded_covered_count += 1
                 return None, None
             for issue in sup_issues:
                 if issue not in unknown_reasons:
                     unknown_reasons.append(issue)
+
+        # Competing simultaneously-applicable superseders leave the active replacement
+        # ambiguous, so surface the observation under unknown_validity instead of
+        # suppressing it or guessing which replacement holds.
+        if disputed_fork:
+            return "unknown_validity", {
+                "trigger_date": None,
+                "triggers": sorted(triggers, key=lambda t: (t["date"], t["kind"])),
+                "unknown_reasons": sorted(set(unknown_reasons)),
+                "warnings": warnings,
+            }
 
         # 4. Priority of status: already_expired > approaching_review > unknown_validity > beyond_window.
         expired = [t for t in triggers if t["status"] == "already_expired"]
@@ -953,6 +1032,7 @@ class Inspector:
             key, depth = queue.popleft()
             obs = self.get_obs(key)
             if obs is None:
+                self.add_gap("observation_missing", ref=ref_of(key))
                 continue
             for s_key in obs["superseded_by"]:
                 if s_key[0] not in self.readable_vaults:
@@ -972,15 +1052,24 @@ class Inspector:
                 queue.append((s_key, depth + 1))
         return sorted(expanded)
 
-    def _active_observations_in_note(self, vault, note_path):
+    def _is_superseded_and_ended(self, obs):
+        if not obs["superseded_by"]:
+            return False
+        end_str = obs["valid"].get("to")
+        if not end_str:
+            return False
+        end_date, _ = parse_contract_date(end_str)
+        return end_date is not None and end_date <= self.as_of
+
+    def _unreplaced_observations_in_note(self, vault, note_path):
         note = self.load_note(vault, note_path)
         if note is None:
             return [], False
-        active = [obs for obs in note["observations"] if not self._is_ended_on_as_of(obs)]
-        return active, note["complete"]
+        unreplaced = [obs for obs in note["observations"] if not self._is_superseded_and_ended(obs)]
+        return unreplaced, note["complete"]
 
-    def _downstream_neighbors(self, obs, is_start_chain):
-        """Return deterministically ordered `(relation, neighbor_obs)` downstream steps."""
+    def _downstream_neighbor_keys(self, obs, is_start_chain):
+        """Return deterministically ordered `(relation, target_key)` steps without reading targets."""
         key = obs["key"]
         candidates = []
 
@@ -995,11 +1084,7 @@ class Inspector:
                 target = edge.get("to") or {}
                 if "line_id" not in target:
                     continue
-                t_obs = self.get_obs(key_of(target))
-                if t_obs is None:
-                    self.add_gap("superseded_target_unavailable", ref=obs["ref"])
-                    continue
-                candidates.append(("supersedes", t_obs))
+                candidates.append(("supersedes", key_of(target)))
 
         # 2. Incoming line-level support edges (mentions, endorses). Never follow
         # contradicts or incoming supersedes as downstream reliance.
@@ -1011,14 +1096,11 @@ class Inspector:
             src = edge.get("from") or {}
             if "line_id" not in src:
                 continue
-            s_obs = self.get_obs(key_of(src))
-            if s_obs is None:
-                self.add_gap("dependent_unavailable", ref=obs["ref"])
-                continue
-            candidates.append((name, s_obs))
+            candidates.append((name, key_of(src)))
 
         # 3. Incoming note-level mentions/src edges: follow ONLY when this note has a
-        # single active observation; otherwise record ambiguity without guessing.
+        # single active observation; otherwise record unattributed links without guessing.
+        # `obs`'s own note is already cached, so this adds no new read calls.
         note_in_edges, _ = self.get_note_links(obs["vault"], obs["note"], "in")
         note_level_refs = [
             edge for edge in note_in_edges
@@ -1027,14 +1109,12 @@ class Inspector:
             and "line_id" in (edge.get("from") or {})
         ]
         if note_level_refs:
-            active_in_note, note_complete = self._active_observations_in_note(obs["vault"], obs["note"])
-            if note_complete and len(active_in_note) == 1 and active_in_note[0]["key"] == key:
+            unreplaced_in_note, note_complete = self._unreplaced_observations_in_note(
+                obs["vault"], obs["note"]
+            )
+            if note_complete and len(unreplaced_in_note) == 1 and unreplaced_in_note[0]["key"] == key:
                 for edge in note_level_refs:
-                    s_obs = self.get_obs(key_of(edge["from"]))
-                    if s_obs is None:
-                        self.add_gap("dependent_unavailable", ref=obs["ref"])
-                        continue
-                    candidates.append(("note_" + edge["name"], s_obs))
+                    candidates.append(("note_" + edge["name"], key_of(edge["from"])))
             elif note_complete:
                 for edge in note_level_refs:
                     src = edge["from"]
@@ -1049,7 +1129,8 @@ class Inspector:
                         self.unattributed_note_links.append(item)
 
         # 4. Decision-record convention: a `[reason]` line points AT the `[decision]` it
-        # explains. Follow outgoing `mentions` from a reached `[reason]` only to `[decision]` lines.
+        # explains. Tag outgoing `mentions` as candidates; verified to be `[decision]`
+        # only when resolved within traversal budgets.
         if obs["category"] == "reason":
             out_edges, _ = self.get_line_links(key, "out")
             for edge in out_edges:
@@ -1058,19 +1139,17 @@ class Inspector:
                 target = edge.get("to") or {}
                 if "line_id" not in target:
                     continue
-                t_obs = self.get_obs(key_of(target))
-                if t_obs is not None and t_obs["category"] == "decision":
-                    candidates.append(("reason_for", t_obs))
+                candidates.append(("reason_for", key_of(target)))
 
         # Deterministic sort so BFS shortest-path tie-breaking is reproducible.
-        candidates.sort(key=lambda item: (RELATION_ORDER.get(item[0], 99), item[1]["ref"]))
+        candidates.sort(key=lambda item: (RELATION_ORDER.get(item[0], 99), ref_of(item[1])))
         seen = set()
         unique = []
-        for relation, target_obs in candidates:
-            pair = (relation, target_obs["key"])
+        for relation, target_key in candidates:
+            pair = (relation, target_key)
             if pair not in seen:
                 seen.add(pair)
-                unique.append((relation, target_obs))
+                unique.append(pair)
         return unique
 
     def _hop_summary(self, obs, relation=None):
@@ -1093,19 +1172,23 @@ class Inspector:
         return hop
 
     def find_downstream_decisions(self, start_obs):
-        """Bounded BFS from `start_obs` to unique active downstream `[decision]` lines."""
+        """Bounded BFS from `start_obs` to unique active downstream `[decision]` lines.
+
+        Requires a genuine downstream path (`hops >= 1`) and enforces visit/read budgets
+        before resolving dependent notes.
+        """
         start_key = start_obs["key"]
         max_depth = self.config["max_depth"]
         max_visits = self.config["max_visits"]
         max_total = self.config["max_total_visits"]
 
-        # Map key -> (hops, path_list, is_start_chain)
         start_path = [self._hop_summary(start_obs)]
         queue = deque([(start_obs, 0, start_path, True)])
         visited_depth = {start_key: 0}
+        path_keys = {start_key: (start_key,)}
+        multi_path_nodes = set()
         visits_here = 0
         decisions = {}            # decision_key -> decision record dict
-        alternate_hits = {}       # decision_key -> count of additional non-shortest paths
 
         while queue:
             current, depth, path, is_start_chain = queue.popleft()
@@ -1118,7 +1201,11 @@ class Inspector:
             visits_here += 1
             self.total_visits += 1
 
-            if current["category"] == "decision" and not self._is_ended_on_as_of(current):
+            if (
+                depth >= 1
+                and current["category"] == "decision"
+                and self._is_active_on_as_of(current)
+            ):
                 if current["key"] not in decisions:
                     decisions[current["key"]] = {
                         "ref": current["ref"],
@@ -1136,14 +1223,22 @@ class Inspector:
                         "path": path,
                     }
 
+            raw_neighbors = self._downstream_neighbor_keys(current, is_start_chain)
             if depth >= max_depth:
-                # Check whether unvisited active downstream links exist beyond max_depth
-                # so missing coverage is made visible without false positives on cycles.
-                has_more = any(
-                    nxt["key"] not in visited_depth
-                    and ((is_start_chain and rel == "supersedes") or not self._is_ended_on_as_of(nxt))
-                    for rel, nxt in self._downstream_neighbors(current, is_start_chain)
-                )
+                # Inspect raw link keys without reading new dependent notes to report
+                # depth truncation visibly while staying within read budgets.
+                has_more = False
+                for rel, nxt_key in raw_neighbors:
+                    if nxt_key in visited_depth:
+                        continue
+                    cached = self.get_cached_obs(nxt_key)
+                    if cached is not None:
+                        if rel == "reason_for" and cached["category"] != "decision":
+                            continue
+                        if not (is_start_chain and rel == "supersedes") and not self._is_active_on_as_of(cached):
+                            continue
+                    has_more = True
+                    break
                 if has_more:
                     self.add_gap(
                         "max_depth_reached",
@@ -1152,30 +1247,62 @@ class Inspector:
                     )
                 continue
 
-            for relation, nxt in self._downstream_neighbors(current, is_start_chain):
-                nxt_key = nxt["key"]
-                # Skip retired non-extension intermediate nodes (superseded & already ended).
-                next_is_start_chain = is_start_chain and relation == "supersedes"
-                if not next_is_start_chain and self._is_ended_on_as_of(nxt):
-                    continue
+            for relation, nxt_key in raw_neighbors:
                 if nxt_key in visited_depth:
-                    if nxt["category"] == "decision" and not self._is_ended_on_as_of(nxt):
-                        alternate_hits[nxt_key] = alternate_hits.get(nxt_key, 0) + 1
+                    if relation == "reason_for":
+                        cached = self.get_cached_obs(nxt_key)
+                        if cached is None or cached["category"] != "decision":
+                            continue
+                    # Ignore back-edges to ancestors on the current shortest path (cycles).
+                    if nxt_key not in path_keys[current["key"]]:
+                        multi_path_nodes.add(nxt_key)
                     continue
+
+                # Enforce visit budgets BEFORE issuing a `read` for an unvisited neighbor.
+                if visits_here + len(queue) >= max_visits:
+                    self.add_gap("max_visits_reached", ref=start_obs["ref"])
+                    break
+                if self.total_visits + len(queue) >= max_total:
+                    self.add_gap("max_total_visits_reached", ref=start_obs["ref"])
+                    break
+
+                nxt = self.get_obs(nxt_key)
+                if nxt is None:
+                    gap_kind = (
+                        "superseded_target_unavailable"
+                        if relation == "supersedes"
+                        else ("reason_target_unavailable" if relation == "reason_for" else "dependent_unavailable")
+                    )
+                    self.add_gap(gap_kind, ref=ref_of(nxt_key))
+                    continue
+
+                if relation == "reason_for" and nxt["category"] != "decision":
+                    continue
+
+                next_is_start_chain = is_start_chain and relation == "supersedes"
+                if not next_is_start_chain and not self._is_active_on_as_of(nxt):
+                    continue
+
                 visited_depth[nxt_key] = depth + 1
+                path_keys[nxt_key] = path_keys[current["key"]] + (nxt_key,)
                 nxt_path = path + [self._hop_summary(nxt, relation=relation)]
                 queue.append((nxt, depth + 1, nxt_path, next_is_start_chain))
 
         out = []
         for d_key, item in decisions.items():
-            item["alternate_paths_omitted"] = alternate_hits.get(d_key, 0)
+            # True when any node along the decision's shortest path (excluding back-edge
+            # cycles) was also reached by another acyclic path during traversal.
+            item["has_alternate_paths"] = any(
+                node_key in multi_path_nodes for node_key in path_keys[d_key][1:]
+            )
             out.append(item)
         out.sort(key=lambda d: (d["hops"], d["ref"]))
         return out
 
     def build_report(self):
-        self.readable_vaults = self.check_status(initial=True)
+        self.readable_vaults = self.check_status()
         self.scoped_vaults = check_vault_scope(self.readable_vaults, self.config["vaults"])
+        self.accessed_vaults.update(self.scoped_vaults)
 
         initial_candidates = self.discover_candidates()
         all_candidates = self._expand_superseders(initial_candidates)
@@ -1189,6 +1316,7 @@ class Inspector:
         for key in all_candidates:
             obs = self.get_obs(key)
             if obs is None:
+                self.add_gap("observation_missing", ref=ref_of(key))
                 continue
             bucket, details = self.classify_observation(obs)
             if bucket is None:
@@ -1204,6 +1332,7 @@ class Inspector:
                 "line_id": obs["line_id"],
                 "checksum": obs["checksum"],
                 "category": obs["category"],
+                "is_decision": obs["category"] == "decision",
                 "provenance": obs["provenance"],
                 "author": obs["author"],
                 "written": obs["written"],
@@ -1222,9 +1351,11 @@ class Inspector:
             }
             buckets[bucket].append(entry)
 
-        # Verify access did not narrow mid-run and touched notes did not change.
-        final_vaults = self.check_status(initial=False)
-        if not set(self.scoped_vaults).issubset(set(final_vaults)):
+        # Revalidate access and skipped-file health at the end of the run.
+        # Fail closed if any initially readable or accessed vault was revoked mid-run.
+        final_vaults = self.check_status()
+        final_set = set(final_vaults)
+        if not (set(self.readable_vaults) <= final_set and self.accessed_vaults <= final_set):
             raise Unavailable("access_revoked", "vault access changed during review")
 
         # Prioritize each bucket: unique downstream decisions desc, earliest trigger date asc,
@@ -1273,7 +1404,7 @@ class Inspector:
                             "triggers": entry["triggers"],
                             "unknown_reasons": entry["unknown_reasons"],
                             "hops": dec["hops"],
-                            "alternate_paths_omitted": dec["alternate_paths_omitted"],
+                            "has_alternate_paths": dec["has_alternate_paths"],
                             "path": dec["path"],
                         }
                     )
@@ -1332,6 +1463,7 @@ class Inspector:
                 "max_depth": self.config["max_depth"],
                 "max_visits": self.config["max_visits"],
                 "max_total_visits": self.config["max_total_visits"],
+                "max_reads": self.config["max_reads"],
                 "max_link_pages": self.config["max_link_pages"],
                 "max_read_pages": self.config["max_read_pages"],
             },
@@ -1344,6 +1476,7 @@ class Inspector:
                 "superseded_covered": self.superseded_covered_count,
                 "candidates_inspected": len(all_candidates),
                 "total_visits": self.total_visits,
+                "note_reads": self.note_reads,
             },
             "already_expired": buckets["already_expired"],
             "approaching_review": buckets["approaching_review"],
@@ -1503,12 +1636,16 @@ def run_review(config, check_shapes=False):
 def unavailable_report(config, code, message):
     as_of = config["as_of"]
     window_days = config["window_days"]
+    try:
+        window_end = compute_window_end(as_of, window_days).isoformat()
+    except ValueError:
+        window_end = None
     return {
         "status": "unavailable",
         "complete": False,
         "as_of": as_of.isoformat(),
         "window_days": window_days,
-        "window_end": (as_of + datetime.timedelta(days=window_days)).isoformat(),
+        "window_end": window_end,
         "scope": {
             "requested_vaults": list(config["vaults"]),
             "searched_vaults": [],
@@ -1566,6 +1703,7 @@ def build_parser():
     parser.add_argument("--max-depth", type=non_negative_int, default=DEFAULT_MAX_DEPTH)
     parser.add_argument("--max-visits", type=positive_int, default=DEFAULT_MAX_VISITS)
     parser.add_argument("--max-total-visits", type=positive_int, default=DEFAULT_MAX_TOTAL_VISITS)
+    parser.add_argument("--max-reads", type=positive_int, default=DEFAULT_MAX_READS)
     parser.add_argument("--max-link-pages", type=positive_int, default=DEFAULT_MAX_LINK_PAGES)
     parser.add_argument("--max-read-pages", type=positive_int, default=DEFAULT_MAX_READ_PAGES)
     parser.add_argument("--json", action="store_true", help="output structured JSON")
@@ -1589,6 +1727,10 @@ def main(argv=None):
             parser.error("--as-of requires a valid YYYY-MM-DD calendar date")
     else:
         as_of = datetime.date.today()
+    try:
+        compute_window_end(as_of, args.window_days)
+    except ValueError:
+        parser.error("--as-of plus --window-days exceeds the maximum supported date")
 
     kinds = tuple(args.assumption_kinds) if args.assumption_kinds is not None else DEFAULT_ASSUMPTION_KINDS
     for kind in kinds:
@@ -1609,6 +1751,7 @@ def main(argv=None):
         "max_depth": args.max_depth,
         "max_visits": args.max_visits,
         "max_total_visits": args.max_total_visits,
+        "max_reads": args.max_reads,
         "max_link_pages": args.max_link_pages,
         "max_read_pages": args.max_read_pages,
     }
