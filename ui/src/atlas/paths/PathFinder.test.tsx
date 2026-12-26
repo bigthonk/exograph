@@ -8,6 +8,16 @@ import { graphClient, quietCanvas, renderApp } from '../test-helpers';
 
 beforeEach(quietCanvas);
 
+it('warns when a link names an observation the note read could not confirm', async () => {
+  const user = userEvent.setup();
+  renderApp(graphClient({ world: fair() }), '/atlas?vault=eng&note=tickets.md&line=012345abcdef');
+  await user.click(await screen.findByRole('button', { name: 'Find a path' }));
+  const target = screen.getByRole('combobox', { name: 'Destination' });
+  await user.selectOptions(target, within(target).getByRole('option', { name: /Lunch/ }));
+  expect(screen.getByText(/Requested observation not yet confirmed/)).toBeVisible();
+  expect(screen.getByText(/A connection may be missing/)).toBeVisible();
+});
+
 it('includes the selected writer’s served record across vaults only at Now', async () => {
   const user = userEvent.setup();
   const world = fair();

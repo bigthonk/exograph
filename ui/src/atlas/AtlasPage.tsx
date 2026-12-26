@@ -2080,8 +2080,8 @@ function LiveAtlas({
                 filters={filters}
                 evidence={evidence?.edges}
                 evidencePartial={
-                  selectedLine !== null &&
-                  (!evidenceData || evidenceData.more || !!evidenceData.cut)
+                  loc.line !== null &&
+                  (!selectedLine || !evidenceData || evidenceData.more || !!evidenceData.cut)
                 }
                 line={selectedLine}
               />

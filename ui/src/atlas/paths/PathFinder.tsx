@@ -106,18 +106,27 @@ const Connections = memo(function Connections({
           </p>
         )}
         {available && destination && !chosen && (
-          <p>Destination is no longer visible. Check the filters, date or loaded vaults.</p>
+          <p>
+            Destination is no longer visible. Its vault may still be loading. Check the filters and
+            date.
+          </p>
         )}
         {graph.incomplete && (
           <p>
             Coverage is incomplete.{' '}
             {graph.unlisted
-              ? `No current listing for ${graph.unlisted} ${graph.unlisted === 1 ? 'vault' : 'vaults'}. Open them in the tree or check for errors.`
+              ? `No current listing for ${graph.unlisted} ${graph.unlisted === 1 ? 'vault' : 'vaults'}. Check the tree for unopened, loading or failed listings.`
               : 'Check for missing sources or partial listings.'}
           </p>
         )}
         {graph.limited && <p>Search limit reached. Some sources or links were skipped.</p>}
-        {partialReadSet && <p>The selected line’s served records may be incomplete.</p>}
+        {partialReadSet && (
+          <p>
+            {line
+              ? 'The selected line’s served records may be incomplete.'
+              : 'Requested observation not yet confirmed. Its served records are unavailable.'}
+          </p>
+        )}
         {result?.truncated && <p>Search stopped at {MAX_HOPS} links.</p>}
         {available && records.size === 1 && <p>No other visible records loaded.</p>}
         {result &&
