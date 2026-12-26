@@ -16,6 +16,14 @@ PAGE = 50
 MAX_CALLS = 12
 MAX_CHAIN = 8
 ALIAS = re.compile(r'Alias: "([^"]{1,80})" = "([^"]{1,80})"', re.I)
+# Contract 4.2. Metadata can appear in noncanonical order or without provenance.
+METADATA = re.compile(
+    r"(?<!\S)(?:#(?:stated|inferred|hunch)(?!\S)|\(by:[^)]*\)"
+    r"|\(unsourced - owner fiat, [^)]*\)|@effective(?::[\d-]+|\[[\d-]+,[\d-]*\))"
+    r"|src:\[\[[^]]+\]\](?: (?:@m\d+|@[\d-]+|p\.\d+))?"
+    r"|\(\d{4}(?:-\d\d){0,2}\)$)"
+    r"|\[\[[^]]+#\^[0-9a-f]{12}\]\]"
+)
 
 
 class Incomplete(Exception):
@@ -74,6 +82,8 @@ class Search:
                 raise Incomplete
             vaults = body["vaults"]
             if body.get("match") == "partial":
+                if mode != "words":
+                    raise Incomplete
                 return []  # Strict words baseline withholds the entire fallback.
             for hit in body["hits"]:
                 loc = hit["loc"]
@@ -100,9 +110,11 @@ def contains(words, phrase):
 
 def claim(hit):
     text = hit["text"][0].strip()
+    if len(text) > 4096:
+        raise Incomplete
     if "line" in hit:
         text = re.sub(r"^-\s+\[[^]]+\]\s*", "", text)
-        text = re.split(r"\s+#(?:stated|inferred)\b", text, 1)[0]
+        text = METADATA.sub(" ", text).strip()
     return text
 
 
@@ -171,8 +183,6 @@ def find(search, question):
         if "lines" not in loc:  # Title.
             continue
         text = claim(hit)
-        if len(text) > 4096:
-            raise Incomplete
         declaration = ALIAS.fullmatch(text)
         if declaration:
             if not hit.get("superseded_by"):
@@ -201,14 +211,15 @@ def find(search, question):
             if hit is None:
                 raise Incomplete
         key = location(hit["loc"])
-        if key not in ranked or rank < ranked[key][0]:
+        # For the same destination and match quality, prefer direct evidence.
+        if key not in ranked or (rank, len(chain)) < ranked[key][:2]:
             candidate = {"loc": hit["loc"], "text": claim(hit), "reason": reason}
             if chain:
                 candidate["replaces"] = chain
-            ranked[key] = rank, candidate
+            ranked[key] = rank, len(chain), candidate
     ordered = sorted(ranked, key=lambda key: (ranked[key][0], key))
     return {"current_answer": None, "ambiguous": len(ordered) > 1,
-            "candidates": [ranked[key][1] for key in ordered[:5]]}
+            "candidates": [ranked[key][2] for key in ordered[:5]]}
 
 
 def main():

@@ -44,7 +44,9 @@ only calls MCP `search` over stdio. No model or network service is needed.
 
 Each query starts a fresh scan of visible note lines using regex `.` with
 detailed results. The server applies access and the optional directory filter
-before the finder sees any text. Titles are skipped. A project for alias
+before the finder sees any text. It skips titles and removes observation
+stamps, provenance tags, source markers, validity dates and line pointers
+before matching. It leaves plain source text intact. A project for alias
 purposes is one vault and one exact parent directory. An alias declaration
 occupies a whole claim and works in either direction. The finder skips
 superseded declarations and never caches vocabulary.
@@ -58,12 +60,13 @@ same line. Incidental initials and matching words on unrelated lines can
 still give wrong candidates.
 
 Follow only explicit, unique `superseded_by` links within the scan. Deduplicate
-by the final location and break ties by vault, path and line. Return up to five
+by the final location. For equally good matches to that location, prefer
+the shorter chain. Break ties between locations by vault, path and line. Return up to five
 candidates with checksums and line IDs where available. Plain source lines
 have line numbers instead of IDs. A single hit also needs review.
 
 Limits are 16 query words in 256 bytes, 12 calls of 50 hits (including titles),
-4,096 characters per claim, 32 alias pairs per project and eight replacement
+4,096 characters per input line, 32 alias pairs per project and eight replacement
 edges. Each alias side takes at most 80 characters. Incomplete pages, changes
 in the reported vault list or a note's checksum, a fork, a missing replacement
 or exhausted work budget stop the search without returning tentative results.
@@ -74,9 +77,11 @@ A scan across pages assumes a stable root. Narrow large searches with
 
 The [development questions](cases.tsv) and fixture are independent of
 [#393](../../eval/paraphrase/). The finder and comparison were frozen at
-`f012303c0` before running the untouched holdout. The report now explicitly
-excludes distractors from the vocabulary gain check. This did not change the
-verdict or retrieval. Reproduce the aggregate holdout run with
+`f012303c0` before running the untouched holdout. The tables show that first
+run. The report now excludes distractors from the vocabulary gain check.
+Review fixes addressed metadata, tied evidence for the same location and
+unexpected partial responses. Replaying both sets after those fixes gave
+identical results except for timings. Reproduce the aggregate holdout run with
 
 ```sh
 python3 examples/decision-recall/compare.py --binary "$EXOGRAPH" --holdout

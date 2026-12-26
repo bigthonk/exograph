@@ -67,6 +67,12 @@ class Portable(unittest.TestCase):
         self.assertEqual(candidate["loc"]["lines"], [2, 2])
         self.assertFalse(self.ask("north wharf crane waiver")["candidates"])
 
+    def test_direct_match_wins_over_matching_ancestor(self):
+        candidate, = self.ask("Pumice permits", "cobalt")["candidates"]
+        self.assertEqual(candidate["reason"]["source"], candidate["loc"])
+        self.assertNotIn("replaces", candidate)
+        self.assertFalse(self.ask("Cobalt rules")["candidates"])
+
     def test_no_private_suggestions_or_cached_aliases(self):
         self.server.close()
         queries = ["BTA holiday approval", "ink voucher refunds", "photo proof"]
@@ -108,6 +114,38 @@ class Portable(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
+    def test_observation_metadata_is_not_evidence(self):
+        for tag in ("#hunch", "#stated", "#inferred", ""):
+            text = (f'- [fact] @effective:2026-10-16 Alias: "a" = "b" {tag} '
+                    '[[Decisions#^a01234567890]] (by:ira 2026-10-16) '
+                    'src:[[Meeting]] @m5 (2026-10-16)')
+            self.assertEqual(recall.claim({"text": [text], "line": {}}), 'Alias: "a" = "b"')
+            self.assertEqual(recall.claim({"text": [text]}), text)
+
+    def test_query_and_path_bounds(self):
+        for query in ("", "é" * 129, "term " * 17):
+            with self.assertRaises(ValueError):
+                recall.find(Mock(), query)
+        for project in ("..", "a/", "*", "/a", "a/../b"):
+            with self.assertRaises(ValueError):
+                recall.Search(Mock(), project)
+
+    def test_alias_direction_history_and_budget(self):
+        search = Mock()
+        loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}
+        alias = {"loc": loc, "text": ['Alias: "window" = "pane"']}
+        line = {"loc": dict(loc, lines=[2, 2]), "text": ["window"]}
+        search.hits.return_value = [alias, line]
+        self.assertEqual(recall.find(search, "pane")["candidates"][0]["loc"], line["loc"])
+        search.hits.return_value = [dict(alias, superseded_by=[line["loc"]]), line]
+        self.assertFalse(recall.find(search, "pane")["candidates"])
+        search.hits.return_value = [dict(alias, loc=dict(loc, lines=[i, i])) for i in range(1, 34)]
+        with self.assertRaises(recall.Incomplete):
+            recall.find(search, "pane")
+        search.hits.return_value = [dict(line, text=["x" * 4097])]
+        with self.assertRaises(recall.Incomplete):
+            recall.find(search, "window")
+
     def test_gate_requires_vocabulary_gain_and_no_regressions(self):
         hit = (True, True, False, False)
         miss = (False, False, False, False)
@@ -139,11 +177,23 @@ class Limits(unittest.TestCase):
                                "content": [{"type": "text", "text": json.dumps(body)}]}}
 
         for last in [frame(vaults=[]), frame(cut=True), frame(unindexed={"notes": True}),
+                     frame(match="partial", words=2),
                      frame(partial=[{"vault": "org", "note": "a.md"}])]:
             server = Mock()
             server.request.side_effect = [frame(more=True, cursor="next"), last]
             with self.assertRaises(recall.Incomplete):
                 recall.find(recall.Search(server), "missing")
+
+        def page(n, **fields):
+            loc = {"vault": "org", "note": "a.md", "lines": [n, n],
+                   "checksum": "sha256:" + str(n) * 64}
+            return frame(hits=[{"scope": "notes", "loc": loc, "score": 1, "text": ["x"]}], **fields)
+
+        server.request.side_effect = [page(1, more=True, cursor="next"), page(2)]
+        search = recall.Search(server)
+        with self.assertRaises(recall.Incomplete):
+            recall.find(search, "x")
+        self.assertEqual(search.calls, 2)
 
     def test_unresolved_branch_or_cycle_is_not_a_decision(self):
         loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}
