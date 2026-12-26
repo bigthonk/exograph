@@ -8,11 +8,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
-from brief import Refused, day_span, printable, project_brief, text_of
-from client import Session, ToolError
+from brief import At, Record, Refused, day_before, day_span, machine_wrote, printable, project_brief, text_of
+from client import Session, ToolError, Unavailable
+import compare
 from sample import CALLER, ELSEWHERE, ON, REPO, SINCE, VAULT, Notes, source_text, story, write_root
 
 HERE = Path(__file__).resolve().parent
@@ -31,6 +33,33 @@ class Offline(unittest.TestCase):
         self.assertEqual(day_span("2026-12"), ("2026-12-01", "2026-12-31"))
         self.assertEqual(day_span("2026"), ("2026-01-01", "2026-12-31"))
         self.assertEqual(day_span("2026-03-09"), ("2026-03-09", "2026-03-09"))
+        self.assertEqual(day_span("9999"), ("9999-01-01", "9999-12-31"))
+        self.assertEqual((day_before("2026-03-01"), day_before("0001-01-01")), ("2026-02-28", ""))
+
+    def test_who_wrote_a_source(self):
+        for head in ("origin: ci", "'type': bot", '"origin" : "automation"', "title: x\ntype: source\norigin: CI # x"):
+            self.assertIs(machine_wrote(head), True, head)
+        for head in ("title: The origin of the plan", "type: source", ""):
+            self.assertIs(machine_wrote(head), False, head)
+        for head in ("{type: source, origin: ci}", "origin: [ci]", "? origin\n: ci", "origin:\n  ci", "origin: &a ci", "a:\n  origin: ci"):
+            self.assertIsNone(machine_wrote(head), head)
+
+    def test_comparison_counts_what_is_there(self):
+        words = [w for x in compare.FACTS.values() for w in x]
+        self.assertEqual(compare.reach([" ".join(words)]), len(" ".join(words).encode()))
+        self.assertIsNone(compare.reach(words[1:]))
+        with patch.dict(compare.FACTS, absent=["a phrase that is not there"]):
+            self.assertIsNone(compare.reach(words))
+
+    def test_server_that_never_answers_is_stopped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            slow = Path(folder) / "slow"
+            slow.write_text("#!/bin/sh\nexec sleep 30\n")
+            slow.chmod(0o755)
+            begun = time.monotonic()
+            with self.assertRaises(Unavailable):
+                Session(slow, folder, [], seconds=0.2)
+            self.assertLess(time.monotonic() - begun, 10)
 
     def test_no_control_or_bidi_reaches_a_terminal(self):
         self.assertEqual(printable("a\x1b[2J\u202eb\nc"), "a\\x1b[2J\\u202eb\\nc")
@@ -176,6 +205,17 @@ class Live(unittest.TestCase):
         self.assertNotIn(ident(at["may rc3"]), json.dumps([out["lead"]["unresolved"], out.get("open")]))
         self.assertIn(ident(at["yes"]), [x["id"] for x in out["also_changed"]])
 
+    def test_check_beside_an_answer_is_no_dispute(self):
+        def change(notes, at):
+            at["yes"] = notes.add("Release", "supersedes", "No, rc3 stays inside " + at["may rc3"], "ines", "2026-03-15")
+            at["guess"] = notes.add("Audio", "supersedes", "Use the bundle " + at["bundle"], "relay", "2026-03-13",
+                                    tag="inferred")
+        root, at = self.with_lines(change)
+        out = self.ask(root)
+        got = {x["id"]: x["status"] for x in out["also_changed"] + out["unconfirmed"]}
+        self.assertEqual({got[ident(at[x])] for x in ("tests pass", "guess", "yes", "files")}, {"current"})
+        self.assertNotIn("DISPUTED", text_of(out, "x"))
+
     def test_source_without_numbers(self):
         """An agent's citation counts only if the cited message is there."""
         def change(notes, at):
@@ -190,6 +230,56 @@ class Live(unittest.TestCase):
         for data in (text.replace("\n", "\r\n"), "\ufeff" + text):
             root, at = self.with_source(lambda notes, at: None, "build-log-2026-03-13.md", data.encode())
             self.assertEqual(self.basis_of(root, at["tests pass"]), "check")
+
+    def test_correction_of_a_check_answers_nothing(self):
+        def change(notes, at):
+            at["fix"] = notes.add("Release", "supersedes", "Four tests failed, approval is still pending " + at["tests pass"],
+                                  "ines", "2026-03-15")
+            check = notes.add("Audio", "supersedes", "The bundle build passes " + at["files"], "relay", "2026-03-13",
+                              ("Build log 2026-03-13", "m1"))
+            notes.add("Audio", "supersedes", "That build failed " + check, "ines", "2026-03-15")
+        root, at = self.with_lines(change)
+        out = self.ask(root)
+        self.assertEqual(self.ask(root, expand=ident(at["may rc3"]))["item"]["status"], "current")
+        self.assertEqual(self.ask(root, expand=ident(at["files"]))["item"]["status"], "current")
+        self.assertIn(ident(at["may rc3"]), [x["id"] for x in out["open"]])
+        [open_one] = [x for x in self.ask(root, expand=ident(at["fix"]))["item"]["unresolved"] if x["id"] == ident(at["may rc3"])]
+        self.assertEqual(open_one["what"], "question about it")
+
+    def test_question_is_closed_only_by_a_person_who_points_at_it(self):
+        def change(notes, at):
+            guess = notes.add("Release", "supersedes", "Ines will surely say yes " + at["may rc3"], "relay", "2026-03-13", tag="inferred")
+            notes.add("Release", "supersedes", "Do not guess for me " + guess, "ines", "2026-03-14")
+            at["own"] = notes.add("Audio", "question", "Is mono enough?", "relay", "2026-03-12", tag="inferred")
+            notes.add("Audio", "supersedes", "Probably " + at["own"], "relay", "2026-03-13", tag="inferred")
+        root, at = self.with_lines(change)
+        for name in ("may rc3", "own"):
+            self.assertEqual(self.ask(root, expand=ident(at[name]))["item"]["status"], "current", name)
+
+    def test_yes_that_is_only_inferred_confirms_nothing(self):
+        def change(notes, at):
+            at["guess"] = notes.add("Audio", "decision", "Drop the player", "relay", "2026-03-13", tag="inferred")
+            notes.add("Audio", "endorsed", "Ines may agree " + at["guess"], "omar", "2026-03-14", tag="inferred")
+        root, at = self.with_lines(change)
+        self.assertEqual(self.basis_of(root, at["guess"]), "inference")
+
+    def test_source_that_does_not_say_plainly_who_wrote_it(self):
+        text = source_text("Build log 2026-03-13", ["rc3: 431 of 431 tests pass"], True)
+        for form, basis in (('"origin": automation', "check"), ("origin: [automation]", "unverified")):
+            root, at = self.with_source(lambda notes, at: None, "build-log-2026-03-13.md",
+                                        text.replace("origin: automation", form).encode())
+            self.assertEqual(self.basis_of(root, at["tests pass"]), basis)
+            self.assertEqual(self.ask(root)["lead"]["unresolved"]["id"], ident(at["may rc3"]))
+
+    def test_cited_message_cut_midway(self):
+        def change(notes, at):
+            at["yes"] = notes.add("Release", "decision", "Release rc4", "relay", "2026-03-14", ("Long call", "m1994"))
+        text = source_text("Long call", ["Ines: Go on."] * 1993 + ["Ines: Approved\nfor the testers only."], False)
+        root, at = self.with_source(change, "long-call.md", text.encode())
+        item = self.ask(root, expand=ident(at["yes"]))
+        self.assertEqual((item["item"]["basis"], item["item"]["sources"][0]["state"]), ("unverified", "message not read"))
+        self.assertNotIn("Approved", json.dumps(item))
+        self.assertIn("not read to its end", item["gaps"][0])
 
     def test_cited_message_past_the_part_that_is_read(self):
         def change(notes, at):
@@ -305,6 +395,64 @@ class Live(unittest.TestCase):
         lead = self.ask(root)["lead"]
         self.assertEqual((lead["id"], [x["id"] for x in lead["previous"]]), (ident(last), [ident(old)]))
 
+    def test_yes_that_counts_from_a_later_day(self):
+        notes = Notes()
+        old = notes.add("Audio", "decision", "Keep the bundle", "ines", "2026-03-01")
+        guess = notes.add("Audio", "supersedes", "Use files " + old, "relay", "2026-03-03", tag="inferred")
+        notes.add("Audio", "endorsed", "Yes " + guess, "ines", "2026-03-05", effective="2026-03-12")
+        root = self.build(notes)
+        self.assertEqual(self.ask(root, on="2026-03-11")["state"], "quiet")
+        self.assertEqual(self.ask(root, on="2026-03-11", expand=ident(old))["item"]["status"], "current")
+        lead = self.ask(root)["lead"]
+        self.assertEqual((lead["id"], lead["kind"], lead["confirmed_by"]["counts_from"]), (ident(guess), "confirmed", "2026-03-12"))
+        self.assertEqual([x["id"] for x in lead["previous"]], [ident(old)])
+
+    def test_inference_that_nobody_confirmed_is_not_what_held(self):
+        notes = Notes()
+        old = notes.add("Audio", "decision", "Keep the bundle", "ines", "2026-03-01")
+        guess = notes.add("Audio", "supersedes", "Use files " + old, "relay", "2026-03-03", tag="inferred")
+        again = notes.add("Audio", "supersedes", "Use small files " + guess, "relay", "2026-03-04", tag="inferred")
+        notes.add("Audio", "supersedes", "One file for each floor " + again, "ines", "2026-03-14")
+        lead = self.ask(self.build(notes))["lead"]
+        self.assertEqual([(x["id"], x["basis"]) for x in lead["previous"]], [(ident(old), "human")])
+        self.assertEqual(lead["also_replaced"], [ident(again), ident(guess)])
+
+    def test_plan_that_replaced_nothing_and_was_called_off(self):
+        notes = Notes()
+        plan = notes.add("Words", "decision", "Switch to two languages", "ines", "2026-03-05", effective="2026-04-01")
+        off = notes.add("Words", "supersedes", "Cancel that " + plan, "ines", "2026-03-14")
+        check = notes.add("Release", "check", "rc4 passed all tests", "relay", "2026-03-10", effective="2026-04-01")
+        notes.add("Release", "supersedes", "Cancel that run " + check, "ines", "2026-03-14")
+        root = self.build(notes)
+        item = self.ask(root, expand=ident(off))["item"]
+        self.assertEqual((item["previous"], item["also_replaced"]), ([], [ident(plan)]))
+        self.assertNotIn("checks", self.ask(root))
+
+    def test_question_that_starts_in_the_period(self):
+        notes = Notes()
+        notes.add("Release", "question", "May rc4 go to visitors?", "omar", "2026-03-01", effective="2026-03-12")
+        out = self.ask(self.build(notes))
+        self.assertEqual((out["state"], [x["says"] for x in out["open"]]), ("waiting", ["May rc4 go to visitors?"]))
+
+    def test_unconfirmed_done_is_no_progress(self):
+        notes = Notes()
+        step = notes.add("Plan", "next", "Record the east stairs", "omar", "2026-03-10")
+        done = notes.add("Plan", "supersedes", "Done " + step, "relay", "2026-03-12", tag="inferred")
+        out = self.ask(self.build(notes))
+        self.assertEqual((out["steps"]["new"], out["steps"]["replaced"]), (1, 0))
+        self.assertEqual([(x["id"], x["still_stands"]) for x in out["unconfirmed"]], [(ident(done), [ident(step)])])
+
+    def test_what_held_is_what_a_page_of_that_day_says(self):
+        """The two days that a page compares agree with the pages of those days."""
+        with Session(BINARY, self.root, CALLER, quiet=True) as client:
+            both = Record(client, VAULT, SINCE, ON)
+            eve = Record(client, VAULT, "2026-01-01", "2026-03-08")
+            for key, line in eve.lines.items():
+                self.assertEqual(both.before.state(both.lines[key]), eve.now.state(line), key)
+                self.assertEqual(both.before.basis(both.lines[key]), eve.now.basis(line), key)
+            self.assertEqual({k for k, x in both.lines.items() if both.before.state(x) != "unwritten"}, set(eve.lines))
+            self.assertIsInstance(both.before, At)
+
     def test_planned_inference_replaces_nothing(self):
         for tag, planned in (("inferred", None), ("stated", "2026-04-01")):
             def change(notes, at):
@@ -351,7 +499,7 @@ class Live(unittest.TestCase):
         self.assertNotIn("not_yet_in_effect", out)
         item = self.ask(root, expand=ident(at["off"]))["item"]
         self.assertEqual(item["previous"][0]["id"], ident(at["one language"]))
-        self.assertEqual((item["previous"][0]["status"], item["corrected_in_between"]),
+        self.assertEqual((item["previous"][0]["status"], item["also_replaced"]),
                          ("current", [ident(at["two languages"])]))
         # For somebody who was there on the 10th the plan was known, but it never held.
         for day in ("2026-03-11", "2026-04-02"):
@@ -400,7 +548,7 @@ class Live(unittest.TestCase):
         lead = self.ask(root)["lead"]
         self.assertEqual(lead["id"], ident(at["fixed"]))
         self.assertEqual([x["id"] for x in lead["previous"]], [ident(at["aim"])])
-        self.assertEqual(lead["corrected_in_between"], [ident(at["new aim"])])
+        self.assertEqual(lead["also_replaced"], [ident(at["new aim"])])
         self.assertEqual(lead["next_steps"][0]["id"], ident(at["next"]))
         # For somebody who was there on the 11th the first change is what held before.
         later = self.ask(root, since="2026-03-12")["lead"]
@@ -583,6 +731,52 @@ class Live(unittest.TestCase):
         other = self.ask(root, expand="project/zoo.md#^" + ident(at["bundle"])[-12:])["item"]
         self.assertEqual(other["status"], "current")
 
+    def test_link_to_a_line_that_moved_away(self):
+        """The step names the note Zoo, where the line no longer stands. It rests on nothing."""
+        def change(notes, at):
+            notes["Plan"], notes["Zoo"] = [], ["[decision] Closed on Monday #stated (by:ines 2026-03-12) (2026-03-12)"]
+            notes.add("Plan", "next", "Cut the files " + at["files"].replace("Audio#", "Zoo#"), "omar", "2026-03-13")
+        root, at = self.with_lines(change)
+        lead = self.ask(root)["lead"]
+        self.assertEqual((lead["id"], lead["next_steps"]), (ident(at["new aim"]), []))
+
+    def test_endorsement_of_the_same_fact_in_another_note(self):
+        """Facts are read only when a line points at one, so the first one read may not be the only one."""
+        notes = Notes()
+        one = notes.add("A", "fact", "The bundle crashes", "relay", "2026-03-10", tag="inferred")
+        notes["B"] = list(notes["A"])
+        notes.add("Review", "contradiction", "I doubt this " + one, "omar", "2026-03-11")
+        notes.add("Review", "endorsed", "I confirm this " + one.replace("A#", "B#"), "ines", "2026-03-12")
+        root = self.build(notes)
+        self.assertEqual(self.basis_of(root, one), "inference")
+
+    def test_objection_to_the_same_line_in_another_folder(self):
+        notes = Notes()
+        aim = notes.add("A", "goal", "Keep the way without stairs", "ines", "2026-03-10")
+        notes["B"] = list(notes["A"])
+        for n in range(3):
+            notes.add("Review", "contradiction", "Objection %d %s" % (n, aim.replace("A#", "B#")), "omar", "2026-03-12")
+        root = self.build(notes)
+        folder = root / "vaults" / VAULT / "old"
+        folder.mkdir()
+        (root / "vaults" / VAULT / "project/a.md").rename(folder / "a.md")
+        subprocess.run([BINARY, "sync", "--root", str(root)], check=True, capture_output=True)
+        for calls in (60, 0):
+            with patch("brief.FOLLOWED", calls):
+                out = self.ask(root, folder="old")
+                self.assertEqual((out["lead"]["status"], out["lead"]["unresolved"]), ("current", None))
+                with self.assertRaises(Refused):
+                    self.ask(root, folder="old", expand=ident(aim.replace("A#", "B#")))
+
+    def test_links_of_a_note_in_pages(self):
+        def change(notes, at):
+            for n in range(230):
+                notes.add("Plan", "next", "Step %d %s" % (n, at["files"] if n == 229 else at["closing"]), "omar", "2026-02-20")
+            notes["Plan"].pop(0)
+        root, at = self.with_lines(change)
+        steps = self.ask(root, expand=ident(at["files"]))["item"]["next_steps"]
+        self.assertEqual([x["says"] for x in steps], ["Step 229"])
+
     def test_endorsement_of_one_of_two_same_lines(self):
         def change(notes, at):
             guess = notes.add("Audio", "decision", "Drop the player", "relay", "2026-03-14", tag="inferred")
@@ -593,15 +787,11 @@ class Live(unittest.TestCase):
         self.assertEqual([self.ask(root, expand=ident(at[x]))["item"]["basis"] for x in ("one", "two")],
                          ["inference", "human"])
 
-        def crowded(notes, at):
-            change(notes, at)
-            for n in range(70):
-                notes.add("Plan", "next", "Step %d [[Audio]]" % n, "omar", "2026-03-10")
-        root, at = self.with_lines(crowded)
         with patch("brief.FOLLOWED", 0):       # whom Ines meant is not known, so nobody
             for one in ("one", "two"):
                 self.assertEqual(self.ask(root, expand=ident(at[one]))["item"]["basis"], "inference")
-        self.assertIn("the links of some lines were not followed", self.ask(root)["coverage"]["gaps"])
+            self.assertIn("the links of some notes were not followed", self.ask(root)["coverage"]["gaps"])
+        self.assertTrue(self.ask(root)["coverage"]["complete"])
 
     def test_long_text_stays_short(self):
         def change(notes, at):
@@ -621,6 +811,53 @@ class Live(unittest.TestCase):
         out = self.ask(root, expand=ident(at["new aim"]))
         self.assertEqual((len(out["item"]["unresolved"]), out["item"]["unresolved_left_out"]), (50, 10))
         self.assertIn("unresolved: 10 more", text_of(out, "x"))
+
+    def test_lists_inside_an_entry_say_what_they_leave_out(self):
+        notes = Notes()
+        asked = notes.add("Release", "question", "May rc4 ship?", "omar", "2026-03-10")
+        for n in range(5):
+            notes.add("Release", "supersedes", "Build %d passed %s" % (n, asked), "relay", "2026-03-12", ("Build log 2026-03-13", "m1"))
+        old = [notes.add("Old", "decision", "Old %d" % n, "ines", "2026-03-01") for n in range(5)]
+        notes.add("Old", "supersedes", "All of them later " + " ".join(old), "ines", "2026-03-12", effective="2026-04-01")
+        notes.add("Old", "supersedes", "All of them now " + " ".join(old), "relay", "2026-03-13", tag="inferred")
+        no = notes.add("Old", "contradiction", "None of them " + " ".join(old), "omar", "2026-03-12")
+        root = self.build(notes)
+        out = self.ask(root)
+        [first, second] = out["open"]
+        self.assertEqual((len(first["not_an_answer"]), first["not_an_answer_left_out"]), (3, 2))
+        self.assertEqual((len(second["objects_to"]), second["objects_to_left_out"]), (3, 2))
+        self.assertEqual(out["not_yet_in_effect"][0]["until_then_left_out"], 2)
+        self.assertEqual(out["unconfirmed"][0]["still_stands_left_out"], 2)
+        for words in ("not an answer: 2 more", "objects to: 2 more", "until then: 2 more", "still stands: 2 more"):
+            self.assertIn(words, text_of(out, "x"))
+        self.assertEqual(len(self.ask(root, expand=ident(asked))["item"]["not_an_answer"]), 5)
+        self.assertEqual(len(self.ask(root, expand=ident(no))["item"]["objects_to"]), 5)
+
+    def test_many_sources_are_counted(self):
+        notes = Notes()
+        line = notes.add("Many", "decision", "Read all of it", "ines", "2026-03-12")
+        text = notes["Many"][0].replace(" (2026-03-12)", "".join(" src:[[Source %d]]" % n for n in range(60)) + " (2026-03-12)")
+        notes["Many"] = [text]
+        out = self.ask(self.build(notes))["lead"]
+        self.assertEqual((len(out["sources"]), out["sources_left_out"]), (3, 57))
+        self.assertNotEqual(out["id"], ident(line))
+
+    def test_old_position_names_all_that_replaced_it(self):
+        def change(notes, at):
+            at["rival"] = notes.add("Audio", "supersedes", "One file for each floor " + at["bundle"], "ines", "2026-03-13")
+        root, at = self.with_lines(change)
+        out = self.ask(root, expand=ident(at["bundle"]))
+        both = {ident(at["files"]), ident(at["rival"])}
+        self.assertEqual({x["id"] for x in out["item"]["unresolved"] if x["what"] == "competing decision"}, both)
+        [row] = [x for x in text_of(out, "x").split("\n") if "It was replaced by" in x]
+        self.assertTrue(all(one in row for one in both))
+
+    def test_code_that_could_not_be_compared_did_not_change(self):
+        notes = Notes()
+        notes.add("Audio", "decision", "Keep the player code://example.test/no/such/player.py@1234567", "ines", "2026-03-12")
+        out = self.ask(self.build(notes))
+        self.assertEqual([x["drift"] for x in out["lead"]["code_to_check"]], ["unresolved"])
+        self.assertIn("could not be compared: code://", text_of(out, "x"))
 
     def test_line_that_no_longer_holds_says_so(self):
         text = text_of(self.ask(since="2026-02-16", expand=ident(self.at["aim"])), "x")

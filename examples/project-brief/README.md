@@ -61,8 +61,9 @@ It offers one read-only tool, `project_brief`, with `since` and, if wanted, `vau
 `on` and `expand`. The caller and the repositories are fixed at launch. Each question starts a
 new `exograph serve` and ends it, so a new session gets the same page from the same record, and
 lost access counts at the next question. Questions are answered one at a time and a running one
-cannot be cancelled. A server that takes 60 seconds is stopped, and the question fails. When the server fails, the answer
-says so without its diagnostics, which can hold paths.
+cannot be cancelled. A server still running after 60 seconds is stopped, and a question it has not
+answered by then fails. When the server fails, the answer says so without its diagnostics, which
+can hold paths.
 
 ## What comes first
 
@@ -70,7 +71,8 @@ No model and no score. Only a line that counts as a person's decision can lead. 
 in this order:
 
 1. **The next step.** First a change that an open `[next]`, `[todo]`, `[task]` or `[action]` line
-   links to by its line id, or that replaced what such a line links to, however far back. Then
+   links to by its line id, or that replaced what such a line links to, however far back. The
+   server resolves the links, and one to a line that was edited or moved counts for nothing. Then
    one whose note holds such a line or is linked from one. Then the rest.
 2. **What it is about.** A `[goal]`, `[mission]`, `[rule]` or `[policy]`, or a replacement of one.
    Then a `[decision]`, a question or an objection. Then a replacement of anything else.
@@ -80,7 +82,7 @@ in this order:
 
 `why_here` says which of these applied. Commits, checks, inferences and other vaults never enter
 into the order. A person's line that replaces nothing but a next step is progress, counted under
-`steps`.
+`steps`. Somebody's guess that a step is done is `unconfirmed`, and the step stays open.
 
 ## The words on the page
 
@@ -89,15 +91,18 @@ into the order. A person's line that replaces nothing but a next step is progres
 | `human` | It is `#stated` and written by a person, or by an agent that cites a source under `sources/` or marks it unsourced (the owner said so). Or a person endorsed an inference |
 | `inference` | It is `#inferred`, `#hunch` or has no tag |
 | `check` | Its category is `check`, `test`, `ci`, `build` or `benchmark`, or an agent wrote it and every source it cites was written by a machine |
-| `unverified` | An agent says `#stated`, but no source could be opened or the message it cites is not there |
+| `unverified` | An agent says `#stated`, but no source could be opened, the message it cites is not there or was not read to its end, or it is not clear who wrote the source |
 
 A machine wrote a source when its frontmatter has `origin:` or `type:` `automation`, `ci`, `check`,
 `build`, `benchmark` or `bot`, or when the cited message begins `ci:`, `bench:` or `commit <id>`.
-Messages are found by their number at the start of a line, `m3 Ines: ...`. Without a number cited,
-a source counts as a machine's if every line of it begins that way.
+If the frontmatter gives one of the two in another form than `key: word`, such as a list, it is not
+clear who wrote the source. Messages are found by their number at the start of a line,
+`m3 Ines: ...`. Without a number cited, a source counts as a machine's if every line of it begins
+that way.
 
 **A passing check is no approval.** A check replaces nothing but another check. An inference does
-not replace what a person decided. Only a `human` line closes a `[question]`. Such claims are
+not replace what a person decided. Only a `human` line that points at a `[question]` closes it: a
+person who corrects a check has not answered what the check claimed to answer. Such claims are
 listed under `unconfirmed` with what still stands, and under the question as `not_an_answer`.
 
 | `state` | Meaning |
@@ -107,13 +112,16 @@ listed under `unconfirmed` with what still stands, and under the question as `no
 | `quiet` | None of that. The page holds counts only, whatever the number of commits and passing checks |
 | `incomplete` | Nothing was found, and something that could hold a decision was not read |
 
-Times follow the [briefing in the UI](../../ui/src/briefing/README.md). `late` was written down
-in the period and applied before it. `effective` was written down earlier and applies since the
-period. `confirmed` was an inference until a person endorsed it in the period. What starts after
-the cutoff is only under `not_yet_in_effect`, with what holds until then. `previous` is what
-held when the period began. Corrections made since, and plans that never took effect, are listed
-by id. `disputed` means that a `human` objection is open or that two decisions replaced the same
-line. The page then picks no winner.
+Times follow the [briefing in the UI](../../ui/src/briefing/README.md). `late` was written down in
+the period and applied before it. `effective` was written down earlier and applies since the period.
+`confirmed` was an inference until, in the period, the word of a person came to stand behind it.
+What starts after the cutoff is only under `not_yet_in_effect`, with what holds until then.
+
+`previous` is what held on the day before the period, by the lines written up to that day.
+`also_replaced` gives the ids of what else a line replaced: lines that came later, plans that never
+took effect, and claims that had not displaced what they say they replace. `disputed` means that a
+`human` objection is open or that two decisions replaced the same line. The page then picks no
+winner.
 
 `coverage` gives the lines read, the categories that were not read with their counts, every gap,
 and what was written after the cutoff. A list keeps three entries, or 50 in an expanded item,
@@ -127,8 +135,8 @@ debug build, Linux). The eight facts are ours, and the notes were written to hol
 
 | First page | Calls by the assistant | Calls to Exograph | Bytes | Facts of 8 | Bytes until all |
 | --- | --- | --- | --- | --- | --- |
-| This brief | 1 | 13 | 3,854 | 8 | 3,854 |
-| Commits and lines, newest first, cut at as many bytes | 5 | 5 | 3,854 | 0 | 28,141 |
+| This brief | 1 | 15 | 3,847 | 8 | 3,847 |
+| Commits and lines, newest first, cut at as many bytes | 5 | 5 | 3,847 | 0 | 28,141 |
 | One `search` for decisions, questions and steps since the day | 1 | 1 | 7,519 | 6 | never |
 
 The feed is one that no tool gives: we merged it. The number of commits decides its size. The
@@ -143,7 +151,8 @@ holds, not whether an assistant acts better on it. No model was run.
 
 - A change that is only in a call or a chat, with no line about it, is not noticed.
 - Two decisions that contradict each other without a `[contradiction]` or `[supersedes]` line
-  both stand. So does a question answered by a line that does not point at it.
+  both stand. So does a question answered by a line that does not point at it, or that points only
+  at somebody's guess about the answer.
 - An agent that writes `#stated` and cites a person's message counts as recording a decision,
   even if the message says something else. The page quotes the message so that you can tell.
 - If no next step links to anything, the rule falls back to goals before decisions. The lead may
@@ -153,8 +162,8 @@ holds, not whether an assistant acts better on it. No model was run.
 - One vault at a time. Decisions about the project in `org` or in a personal vault are not looked for.
 - `--on` in the past is today's record without the lines written later. Edits and removals since
   then do not show. A line without a day of writing is counted, not placed.
-- The first 3,000 lines of the read categories, 40 sources and the links of 60 lines are read.
-  Past that the page says what is missing, and the lead may be wrong.
+- The first 3,000 lines of the read categories, 40 sources and 60 pages of links are read. Past that
+  the page says what is missing, and the lead may be wrong.
 - The people behind lines are as the notes state them. Local stdio proves no identity.
 
 ## Test it
