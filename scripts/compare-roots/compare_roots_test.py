@@ -1,0 +1,757 @@
+"""Tests of snapshot.py and compare.py.
+
+    python3 scripts/compare-roots/compare_roots_test.py
+    EXOGRAPH=<binary> python3 scripts/compare-roots/compare_roots_test.py
+
+Without EXOGRAPH the tests that ask a real root are skipped. All roots are invented and
+live in temporary folders. No model and no network.
+"""
+
+import contextlib
+import copy
+import hashlib
+import io
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import compare  # noqa: E402
+import example_roots  # noqa: E402
+import snapshot  # noqa: E402
+
+BINARY = os.environ.get("EXOGRAPH")
+EXAMPLE = os.path.join(HERE, "example")
+VAULT = "team/depot"
+OTHER = {"left": "right", "right": "left"}
+
+
+def example(name):
+    with open(os.path.join(EXAMPLE, name + ".json"), encoding="utf-8") as file:
+        return json.load(file)
+
+
+def sha(text):
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def line(number, text, write=None, tail="", **more):
+    """A line as snapshot.py keeps it. `tail` stands for its stamp and other marks."""
+    return {"line": number, "digest": sha(text + "|" + tail), "words": sha(text),
+            "category": "decision", "provenance": "stated", "effective": [], "said": "2026-11-01",
+            "write": write, "documents": [], "code": [], "unopened": 0,
+            "replaced_by": [], "disputed_by": [], "endorsed_by": [], **more}
+
+
+def note(path, *lines, checksum=None):
+    return {"note": path, "lines": list(lines),
+            "checksum": checksum or sha(path + json.dumps(lines, sort_keys=True))}
+
+
+def snap(name, *notes, skipped=0, vault=VAULT, dangling=()):
+    return {"format": compare.SNAPSHOT, "root": name, "reader": ["person:mira"], "under": [],
+            "skipped": skipped, "vaults": [{
+                "vault": vault, "open": True, "notes": list(notes),
+                "dangling": {"replaced_by": list(dangling), "disputed_by": [], "endorsed_by": []}}]}
+
+
+def mapping(*notes, vaults=((VAULT, VAULT),)):
+    return {"format": compare.MAP, "left": "a", "right": "b",
+            "vaults": [{"left": left, "right": right} for left, right in vaults],
+            "notes": [{"left": {"vault": vaults[0][0], "note": left},
+                       "right": {"vault": vaults[0][1], "note": right}} for left, right in notes]}
+
+
+def run(left, right, pairs=None, **options):
+    pairs = pairs or mapping()
+    for value, test in ((left, compare.IS_SNAPSHOT), (right, compare.IS_SNAPSHOT),
+                        (pairs, compare.IS_MAP)):
+        assert test(value), value
+    compare.check_map(pairs, left, right)
+    return compare.compare(left, right, pairs, **options)
+
+
+def classes(rows):
+    return [(row["class"], row["why"]) for row in rows]
+
+
+def swapped(report):
+    """The report with left and right exchanged, rows in the order that then holds."""
+    if isinstance(report, list):
+        return [swapped(v) for v in report]
+    if isinstance(report, str):
+        for side, other in OTHER.items():
+            if report == side:
+                return other
+            if report.endswith("_" + side):
+                return report[:-len(side)] + other
+        return report
+    if not isinstance(report, dict):
+        return report
+    names = {"left": "right", "right": "left", "left_only": "right_only",
+             "right_only": "left_only", "unopened_left": "unopened_right",
+             "unopened_right": "unopened_left"}
+    return {names.get(k, k): swapped(v) for k, v in report.items()}
+
+
+def unordered(value):
+    if isinstance(value, dict):
+        return {k: unordered(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return sorted((unordered(v) for v in value), key=lambda v: json.dumps(v, sort_keys=True))
+    return value
+
+
+class Example(unittest.TestCase):
+    """The committed snapshots: a copied root, then two of everything."""
+
+    def setUp(self):
+        self.left, self.right, self.map = example("office"), example("van"), example("map")
+        self.report = compare.compare(self.left, self.right, self.map)
+
+    def rows(self, part, report=None):
+        return {(row["left"][0] if part != "notes" else row["left"])["note"]
+                + (":%d" % row["left"][0]["lines"][0] if part == "lines" else ""): row
+                for row in (report or self.report)["vaults"][0][part]}
+
+    def test_each_class_is_found(self):
+        lines = self.rows("lines")
+        self.assertEqual({k: (v["class"], v["why"]) for k, v in lines.items()}, {
+            "projects/cold-store.md:8": ("divergent", ["one_write"]),
+            "projects/cold-store.md:9": ("shared", ["one_write"]),
+            "projects/cold-store.md:11": ("lookalike", ["separate_writes"]),
+            "projects/routes.md:8": ("unresolved", ["no_write_right"])})
+        self.assertEqual({k: v["class"] for k, v in self.rows("notes").items()}, {
+            "projects/cold-store.md": "divergent", "projects/radio.md": "lookalike",
+            "projects/routes.md": "unresolved"})
+        self.assertEqual({k: v["class"] for k, v in self.rows("documents").items()}, {
+            "sources/kickoff.md": "shared", "sources/survey.md": "shared"})
+
+    def test_independent_corrections_are_both_cited(self):
+        differs, = self.rows("lines")["projects/cold-store.md:8"]["differs"]
+        self.assertEqual(differs["what"], "replaced_by")
+        self.assertEqual([x["lines"] for x in differs["left"] + differs["right"]], [[10, 10]] * 2)
+        self.assertNotEqual(differs["left"][0]["line_id"], differs["right"][0]["line_id"])
+
+    def test_a_renamed_note_is_shared_once_the_map_pairs_it(self):
+        self.map["notes"] = [{"left": {"vault": VAULT, "note": "projects/routes.md"},
+                              "right": {"vault": VAULT, "note": "projects/winter-routes.md"}}]
+        report = compare.compare(self.left, self.right, self.map)
+        self.assertEqual(classes([self.rows("lines", report)["projects/routes.md:8"]]),
+                         [("shared", ["mapped"])])
+        renamed = self.rows("notes", report)["projects/routes.md"]
+        self.assertEqual((renamed["class"], renamed["same_path"], renamed["same_bytes"]),
+                         ("shared", False, True))
+
+    def test_a_closed_vault_is_a_gap_and_not_an_absence(self):
+        self.assertEqual(self.report["gaps"], [
+            {"side": "right", "what": "vault_not_open", "vault": "team/night"}])
+        self.assertFalse(self.report["complete"])
+        self.assertEqual(self.report["vaults"][1],
+                         {"left": "team/night", "right": "team/night", "compared": False})
+        # What the left reader sees there stays out of the report.
+        self.assertNotIn("keys.md", json.dumps(self.report))
+
+    def test_the_readme_shows_this_report(self):
+        with open(os.path.join(HERE, "README.md"), encoding="utf-8") as file:
+            self.assertIn("```\n" + compare.render(self.report) + "```\n", file.read())
+
+    def test_no_words_of_a_note_leave_the_root(self):
+        text = json.dumps([self.left, self.right])
+        text += json.dumps(self.report) + compare.render(self.report)
+        for word in ("Fridays", "Mondays", "batteries", "crate", "handsets", "Channel", "coast",
+                     "Kickoff", "standup"):
+            self.assertNotIn(word, text)
+
+
+class Rules(unittest.TestCase):
+    def one(self, left, right, pairs=None):
+        rows = run(left, right, pairs)["vaults"][0]["lines"]
+        self.assertEqual(len(rows), 1, rows)
+        return rows[0]
+
+    def test_equal_local_names_with_other_content_share_nothing(self):
+        # The same path, line number and write id, and line ids that collide in 12 digits.
+        ours, theirs = line(8, "north", "a" * 12 + ".1"), line(8, "south", "a" * 12 + ".1")
+        theirs["digest"] = ours["digest"][:19] + theirs["digest"][19:]
+        vault = run(snap("a", note("p.md", ours)), snap("b", note("p.md", theirs)))["vaults"][0]
+        self.assertEqual(vault["lines"], [])
+        self.assertEqual(classes(vault["notes"]), [("unresolved", ["one_write_two_lines"])])
+        self.assertEqual(vault["only_in"]["left"], {"lines": 1, "notes": 0})
+
+        theirs["write"] = "b" * 12 + ".1"
+        vault = run(snap("a", note("p.md", ours)), snap("b", note("p.md", theirs)))["vaults"][0]
+        self.assertEqual(vault["lines"], [])
+        self.assertEqual(classes(vault["notes"]), [("lookalike", ["separate_writes"])])
+
+    def test_equal_vault_ids_are_not_paired_without_the_map(self):
+        ours, theirs = snap("a", note("p.md", line(8, "x"))), snap("b", note("p.md", line(8, "x")))
+        theirs["vaults"].append({**copy.deepcopy(theirs["vaults"][0]), "vault": "team/van"})
+        report = run(ours, theirs, mapping(vaults=((VAULT, "team/van"),)))
+        self.assertEqual([(v["left"], v["right"]) for v in report["vaults"]],
+                         [(VAULT, "team/van")])
+        self.assertEqual(report["gaps"], [
+            {"side": "right", "what": "vault_not_mapped", "vault": VAULT}])
+
+    def test_what_says_that_equal_lines_are_one_record(self):
+        one, two = "a" * 12 + ".1", "b" * 12 + ".1"
+        paired = mapping(("p.md", "p.md"))
+        for ours, theirs, pairs, expected in [
+            (one, one, None, ("shared", ["one_write"])),
+            (one, two, None, ("lookalike", ["separate_writes"])),
+            (one, None, None, ("unresolved", ["no_write_right"])),
+            (None, None, None, ("unresolved", ["no_write_left", "no_write_right"])),
+            (one, None, paired, ("shared", ["mapped"])),
+            (None, None, paired, ("shared", ["mapped"])),
+            # A map cannot make one record of two writes.
+            (one, two, paired, ("lookalike", ["separate_writes"])),
+        ]:
+            with self.subTest(ours=ours, theirs=theirs, mapped=pairs is paired):
+                row = self.one(snap("a", note("p.md", line(8, "x", ours))),
+                               snap("b", note("p.md", line(8, "x", theirs))), pairs)
+                self.assertEqual((row["class"], row["why"]), expected)
+
+    def test_equal_words_with_other_marks_are_never_shared(self):
+        one, two = "a" * 12 + ".1", "b" * 12 + ".1"
+        for ours, theirs, expected in [
+            (one, two, ("lookalike", ["separate_writes"])),
+            (one, None, ("unresolved", ["no_write_right"])),
+            (one, one, ("unresolved", ["one_write_two_lines"])),
+        ]:
+            with self.subTest(theirs=theirs):
+                row = self.one(
+                    snap("a", note("p.md", line(8, "x", ours, "2026"))),
+                    snap("b", note("q.md", line(9, "x", theirs, "2025", provenance="hunch",
+                                                said="2025"))),
+                    mapping(("p.md", "q.md")))
+                self.assertEqual((row["class"], row["why"]), expected)
+                self.assertEqual([d["what"] for d in row["differs"]], ["provenance", "dates"])
+
+    def test_a_second_record_of_a_shared_line_is_a_row_of_its_own(self):
+        one, two = "a" * 12 + ".1", "b" * 12 + ".1"
+        report = run(snap("a", note("p.md", line(8, "x", one))),
+                     snap("b", note("p.md", line(8, "x", one), line(9, "x", two, "later"))))
+        self.assertEqual(classes(report["vaults"][0]["lines"]),
+                         [("shared", ["one_write"]), ("lookalike", ["separate_writes"])])
+        self.assertEqual(report["vaults"][0]["only_in"]["right"]["lines"], 0)
+
+    def lineage(self, kind, left, right, **options):
+        def side(name, says, **more):
+            held = line(8, "x", "a" * 12 + ".1")
+            held[kind] = [{"note": "p.md", "line": 9 + i, "digest": sha(s)}
+                          for i, s in enumerate(says)]
+            return snap(name, note("p.md", held), **more)
+        return self.one(side("a", left), side("b", right, **options))
+
+    def test_later_lines_on_one_side_make_it_divergent(self):
+        for kind in compare.LINEAGE:
+            with self.subTest(kind=kind):
+                self.assertEqual(self.lineage(kind, ["n"], ["n"])["class"], "shared")
+                row = self.lineage(kind, ["n"], ["m"])
+                self.assertEqual((row["class"], row["why"]), ("divergent", ["one_write"]))
+                row = self.lineage(kind, ["n"], [])
+                self.assertEqual(row["class"], "divergent")
+                self.assertEqual(row["differs"], [{"what": kind, "right": [], "left": [{
+                    "vault": VAULT, "note": "p.md", "lines": [9, 9],
+                    "line_id": sha("n")[7:19]}]}])
+
+    def test_missing_data_is_not_taken_for_a_difference(self):
+        me = line(8, "x")["digest"][7:19]
+        for options in ({"skipped": 1}, {"dangling": [me]}):
+            with self.subTest(**options):
+                row = self.lineage("replaced_by", ["n"], [], **options)
+                self.assertEqual((row["class"], row["why"]),
+                                 ("unresolved", ["one_write", "maybe_missing_right"]))
+                # Seen on the side with the gap and not on the whole one: a real difference.
+                self.assertEqual(self.lineage("replaced_by", [], ["n"], **options)["class"],
+                                 "divergent")
+        row = self.lineage("replaced_by", ["n"], [], dangling=["0" * 12])
+        self.assertEqual(row["class"], "divergent")
+
+    def test_evidence(self):
+        def cites(name, *documents, unopened=0, code=()):
+            return snap(name, note("p.md", line(8, "x", "a" * 12 + ".1", unopened=unopened,
+                                                code=list(code), documents=[
+                {"vault": VAULT, "note": "sources/" + d, "checksum": sha(d + v)}
+                for d, v in documents])))
+        for left, right, line_class, verdict in [
+            ([("k", "1")], [("k", "1")], "shared", "same"),
+            ([("k", "1")], [("k", "2")], "divergent", "different"),
+            ([("k", "1"), ("m", "1")], [("k", "2"), ("m", "1")], "divergent", "partly"),
+            ([], [], "shared", "none"),
+        ]:
+            with self.subTest(left=left, right=right):
+                row = self.one(cites("a", *left), cites("b", *right))
+                self.assertEqual((row["class"], row["evidence"]["verdict"]), (line_class, verdict))
+        row = self.one(cites("a", ("k", "1")), cites("b", unopened=1))
+        self.assertEqual((row["class"], row["evidence"]["verdict"]), ("shared", "unknown"))
+        row = self.one(cites("a", code=["code://h/o/r/f@" + "1" * 40]),
+                       cites("b", code=["code://h/o/r/f@" + "1" * 40]))
+        self.assertEqual(row["evidence"]["verdict"], "same")
+
+        documents = run(cites("a", ("k", "1")), cites("b", ("k", "2")))["vaults"][0]["documents"]
+        self.assertEqual(classes(documents), [("unresolved", ["same_path_only"])])
+
+    def test_a_renamed_document_is_the_same_document(self):
+        def cites(name, path):
+            return snap(name, note("p.md", line(8, name, documents=[
+                {"vault": VAULT, "note": path, "checksum": sha("k")}])))
+        documents = run(cites("a", "sources/k.md"), cites("b", "sources/n.md"))["vaults"][0]
+        self.assertEqual(classes(documents["documents"]), [("shared", ["same_bytes"])])
+
+    def test_one_sided_lines_are_counted_and_listed_only_when_asked(self):
+        left, right = snap("a", note("secret.md", line(8, "x"))), snap("b")
+        report = run(left, right)
+        self.assertEqual(report["vaults"][0]["only_in"], {
+            "left": {"lines": 1, "notes": 1}, "right": {"lines": 0, "notes": 0}})
+        self.assertNotIn("secret", json.dumps(report) + compare.render(report))
+        self.assertTrue(report["complete"])
+        self.assertIn("does not say it was deleted", compare.render(report))
+        listed = run(left, right, one_sided=True)["vaults"][0]["only_in"]["left"]
+        self.assertEqual([listed["line_list"][0]["note"], listed["note_list"][0]["note"]],
+                         ["secret.md"] * 2)
+
+    def test_a_mapped_note_that_is_not_there_is_a_gap(self):
+        report = run(snap("a", note("p.md", line(8, "x"))), snap("b"), mapping(("p.md", "q.md")))
+        self.assertEqual(report["gaps"], [{"side": "right", "vault": VAULT, "note": "q.md",
+                                           "what": "mapped_note_not_in_snapshot"}])
+
+    def test_a_note_without_observations_stays_unresolved(self):
+        report = run(snap("a", note("p.md", checksum=sha("n"))),
+                     snap("b", note("p.md", checksum=sha("n"))))
+        self.assertEqual(classes(report["vaults"][0]["notes"]),
+                         [("unresolved", ["no_write_left", "no_write_right"])])
+
+    def test_equal_bytes_pair_notes_that_share_no_observation(self):
+        report = run(snap("a", note("p.md", checksum=sha("n"))),
+                     snap("b", note("q.md", checksum=sha("n"))))
+        row, = report["vaults"][0]["notes"]
+        self.assertEqual((row["class"], row["same_bytes"], row["same_path"]),
+                         ("unresolved", True, False))
+
+    def test_skipped_files_make_the_comparison_incomplete(self):
+        report = run(snap("a"), snap("b", skipped=2))
+        self.assertEqual(report["gaps"], [{"side": "right", "what": "skipped_files", "count": 2}])
+        self.assertFalse(report["complete"])
+        self.assertIn("skipped 2 files", compare.render(report))
+
+    def test_names_cannot_steer_a_terminal(self):
+        path = "p\x1b[2J\u202e.md"
+        text = compare.render(run(snap("a", note(path, line(8, "x"))),
+                                  snap("b", note(path, line(8, "x")))))
+        self.assertIn("p\\x1b[2J\\u202e.md", text)
+        self.assertTrue(text.replace("\n", "").isprintable())
+
+
+class Histories(unittest.TestCase):
+    """Random histories of a copied root, compared with what really happened."""
+
+    def side(self, rng, name, notes):
+        """Goes on from a copy: writes, corrects, renames, retypes and edits by hand."""
+        notes = copy.deepcopy(notes)
+        for step in range(rng.randrange(8)):
+            path = rng.choice(sorted(notes))
+            lines, write = notes[path], "%s.%d" % (sha(name)[7:19], step + 1)
+            number, what = max([7, *(x["line"] for x in lines)]) + 1, rng.randrange(6)
+            if what == 0:
+                lines.append({**line(number, rng.choice("tuvw"), write, name + str(step)),
+                              "truth": (name, step)})
+            elif what in (1, 2) and lines:
+                old = rng.choice(lines)
+                new = line(number, "instead of %s %s%d" % (old["digest"], name, step), write)
+                lines.append({**new, "truth": (name, step)})
+                for other in lines:
+                    if other["digest"] == old["digest"]:
+                        other["replaced_by"].append(
+                            {"note": path, "line": number, "digest": new["digest"]})
+            elif what == 3:
+                notes["renamed-%s-%d.md" % (name, step)] = [
+                    {**x, "write": None} for x in notes.pop(path)]
+            elif what == 4 and lines:
+                # Typed again to the byte, in a write of its own.
+                old = rng.choice(lines)
+                lines.append({**line(number, "", write), "digest": old["digest"],
+                              "words": old["words"], "truth": (name, step),
+                              "replaced_by": copy.deepcopy(old["replaced_by"])})
+            elif lines:
+                lines.remove(rng.choice(lines))
+        return notes
+
+    def test_every_verdict_agrees_with_what_happened(self):
+        seen = {c: 0 for c in compare.CLASSES}
+        for seed in range(3000):
+            rng = random.Random(seed)
+            base = {"n%d.md" % i: [
+                {**line(8 + k, rng.choice("stuv"), "%s.%d" % ("c" * 12, i + 1), "%d %d" % (i, k)),
+                 "truth": ("base", i, k)} for k in range(rng.randrange(4))] for i in range(3)}
+            sides, truth = [], []
+            for name in "ab":
+                notes = self.side(rng, name, base)
+                truth.append({(path, x["line"]): x["truth"]
+                              for path, lines in notes.items() for x in lines})
+                sides.append(snap(name, *(note(path, *(
+                    {k: v for k, v in x.items() if k != "truth"} for x in lines))
+                    for path, lines in notes.items())))
+            report = run(*sides)
+            self.assertEqual(unordered(swapped(report)), unordered(
+                run(sides[1], sides[0], {**mapping(), "left": "b", "right": "a"})), seed)
+            by_place = [{(n["note"], x["line"]): x for n in s["vaults"][0]["notes"]
+                         for x in n["lines"]} for s in sides]
+            listed = [set(), set()]
+            for row in report["vaults"][0]["lines"]:
+                seen[row["class"]] += 1
+                places = [{(p["note"], p["lines"][0]) for p in row[s]} for s in compare.SIDES]
+                origins = [{truth[i][p] for p in places[i]} for i in (0, 1)]
+                lines = [[by_place[i][p] for p in places[i]] for i in (0, 1)]
+                for i in (0, 1):
+                    listed[i] |= places[i]
+                if row["class"] in ("shared", "divergent"):
+                    self.assertTrue(origins[0] & origins[1], (seed, row))
+                if row["class"] == "lookalike":
+                    self.assertFalse(origins[0] & origins[1], (seed, row))
+                if row["class"] == "unresolved":
+                    self.assertTrue(any(x["write"] is None for x in lines[0] + lines[1])
+                                    or row["why"] == ["one_write_two_lines"], (seed, row))
+            # Every line is in a row, or alone in its words.
+            words = [{x["words"] for x in p.values()} for p in by_place]
+            for i in (0, 1):
+                alone = {p for p, x in by_place[i].items() if x["words"] not in words[1 - i]}
+                self.assertEqual(alone, by_place[i].keys() - listed[i], seed)
+                self.assertEqual(len(alone), report["vaults"][0]["only_in"][
+                    compare.SIDES[i]]["lines"], seed)
+        self.assertGreater(min(seen.values()), 200, seen)
+
+
+class Input(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        for name in ("office.json", "van.json", "map.json"):
+            shutil.copy(os.path.join(EXAMPLE, name), self.folder)
+
+    def run_cli(self, *more, seed="0"):
+        return subprocess.run(
+            [sys.executable, os.path.join(HERE, "compare.py"), "office.json", "van.json",
+             "--map", "map.json", *more],
+            cwd=self.folder, capture_output=True, env={**os.environ, "PYTHONHASHSEED": seed})
+
+    def edit(self, name, change):
+        path = os.path.join(self.folder, name + ".json")
+        with open(path, encoding="utf-8") as file:
+            value = json.load(file)
+        change(value)
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(value, file)
+
+    def refused(self, says):
+        done = self.run_cli()
+        self.assertEqual((done.returncode, done.stdout), (2, b""))
+        self.assertIn(says, done.stderr.decode())
+
+    def test_the_same_bytes_every_time(self):
+        for more in ((), ("--json",), ("--json", "--one-sided")):
+            runs = [self.run_cli(*more, seed=str(seed)) for seed in range(5)]
+            self.assertEqual({r.returncode for r in runs}, {1})
+            self.assertEqual(len({r.stdout for r in runs}), 1)
+        self.assertEqual(sorted(os.listdir(self.folder)), ["map.json", "office.json", "van.json"])
+
+    def test_a_whole_comparison_exits_0(self):
+        self.edit("map", lambda m: m["vaults"].pop())
+        for name in ("office", "van"):
+            self.edit(name, lambda s: s["vaults"].pop())
+        done = self.run_cli()
+        self.assertEqual(done.returncode, 0)
+        self.assertIn(b"No known gaps", done.stdout)
+
+    def test_two_snapshots_need_two_names(self):
+        self.edit("van", lambda s: s.update(root="office"))
+        self.refused("both snapshots call their root office")
+
+    def test_a_map_the_wrong_way_round_is_refused(self):
+        self.edit("map", lambda m: m.update(left="van", right="office"))
+        self.refused("the map's left root is van")
+
+    def test_a_map_pairs_a_vault_once_and_notes_only_in_paired_vaults(self):
+        extra = {"left": "team/depot", "right": "org"}
+        self.edit("map", lambda m: m["vaults"].append(extra))
+        self.refused("pairs a left vault twice")
+        self.edit("map", lambda m: (m["vaults"].pop(), m["notes"].append({
+            "left": {"vault": "team/depot", "note": "a.md"},
+            "right": {"vault": "team/night", "note": "a.md"}})))
+        self.refused("vaults it does not pair")
+
+    def test_malformed_files_are_refused(self):
+        for change in (lambda s: s.update(more=1), lambda s: s.pop("skipped"),
+                       lambda s: s.update(skipped=True),
+                       lambda s: s["vaults"].append(s["vaults"][0]),
+                       lambda s: s["vaults"][0]["notes"][0].update(checksum="sha256:0"),
+                       lambda s: s["vaults"][0]["notes"][0]["lines"][0].update(line=0)):
+            self.setUp()
+            self.edit("van", change)
+            self.refused("van.json is not a snapshot")
+        path = os.path.join(self.folder, "van.json")
+        for raw in (b"", b"{", b"\xff", b'{"a": 1, "a": 2}', b"[" * 100000):
+            with open(path, "wb") as file:
+                file.write(raw)
+            self.refused("cannot read van.json")
+
+
+def fingerprint(folder):
+    found = {}
+    for where, folders, files in os.walk(folder):
+        for name in folders + files + ["."]:
+            path = os.path.join(where, name)
+            stat = os.lstat(path)
+            data = b""
+            if name in files and not os.path.islink(path):
+                with open(path, "rb") as file:
+                    data = file.read()
+            found[path] = (stat.st_mode, stat.st_mtime_ns, stat.st_size, data)
+    return found
+
+
+@unittest.skipUnless(BINARY, "EXOGRAPH names no binary")
+class Live(unittest.TestCase):
+    """Real roots, asked through the binary."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        home = unittest.mock.patch.dict(os.environ, {"HOME": self.folder})
+        home.start()
+        self.addCleanup(home.stop)
+        self.count = 0
+
+    def snapshot(self, root, name, *more, person="mira", vaults=(VAULT,), binary=BINARY, code=0):
+        self.count += 1
+        out = os.path.join(self.folder, "%d.json" % self.count)
+        args = ["--binary", binary, "--root", root, "--as", "person:" + person, "--name", name,
+                *(x for v in vaults for x in ("--vault", v)), *more]
+        said, wrong = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(wrong):
+            self.assertEqual(snapshot.main([*args, "--out", out]), code, wrong.getvalue())
+        self.said, self.wrong = said.getvalue(), wrong.getvalue()
+        if code:
+            self.assertFalse(os.path.exists(out))
+            return None
+        self.assertEqual(os.stat(out).st_mode & 0o777, 0o600)
+        with open(out, encoding="utf-8") as file:
+            value = json.load(file)
+        self.assertTrue(compare.IS_SNAPSHOT(value))
+        return value
+
+    def tool(self, root, name, args, person="mira"):
+        return json.loads(subprocess.check_output(
+            [BINARY, "call", "--root", root, "--as", "person:" + person, name, json.dumps(args)]))
+
+    def append(self, root, path, *observations, title=None, person="mira"):
+        args = {"vault": VAULT, "note": path, "observations": [
+            {"category": c, "text": t, "provenance": "stated", "sources": [{"title": "Kickoff"}]}
+            for c, t in observations]}
+        if title:
+            args["title"] = title
+        else:
+            args["expected_checksum"] = self.tool(root, "read", {
+                "vault": VAULT, "note": path}, person)["loc"]["checksum"]
+        return [w["line_id"] for w in self.tool(root, "note_append", args, person)["written"]]
+
+    def root(self, config=example_roots.CONFIG):
+        root = os.path.join(self.folder, "one")
+        example_roots.put(os.path.join(root, "exograph.toml"), config)
+        example_roots.put(os.path.join(root, "vaults", VAULT, "sources", "kickoff.md"),
+                          "---\ntitle: Kickoff\n---\nMira: twelve crates.\n")
+        return root
+
+    def test_the_example_is_what_the_binary_says_and_the_roots_do_not_change(self):
+        office, van = example_roots.make(self.folder)
+        before = fingerprint(office), fingerprint(van)
+        vaults = (VAULT, "team/night")
+        self.assertEqual(self.snapshot(office, "office", vaults=vaults), example("office"))
+        self.assertEqual(self.snapshot(van, "van", person="jonas", vaults=vaults), example("van"))
+        self.assertEqual((fingerprint(office), fingerprint(van)), before)
+
+    def test_a_copied_root_that_went_its_own_way(self):
+        one = self.root()
+        ids = self.append(one, "stock.md", ("decision", "Count on Mondays"),
+                          ("rule", "Label the crates"), title="Stock")
+        self.append(one, "roads.md", ("decision", "Take the coast road"), title="Roads")
+        two = os.path.join(self.folder, "two")
+        shutil.copytree(one, two)
+        for root, text in ((one, "Count on Fridays"), (two, "Count twice a week")):
+            self.append(root, "stock.md", ("supersedes", "%s [[Stock#^%s]]" % (text, ids[0])),
+                        ("rule", "Close the gate"))
+            self.append(root, "radio.md", ("fact", text), title="Radio")
+        os.rename(os.path.join(two, "vaults", VAULT, "roads.md"),
+                  os.path.join(two, "vaults", VAULT, "ways.md"))
+        # With an index in one of them, which must stay as it is too.
+        subprocess.run([BINARY, "sync", "--root", two, "--no-fetch"], check=True,
+                       stdout=subprocess.DEVNULL)
+        self.assertTrue(os.path.isdir(os.path.join(two, "index")))
+        before = fingerprint(one), fingerprint(two)
+        left, right = self.snapshot(one, "a"), self.snapshot(two, "b")
+        self.assertEqual((fingerprint(one), fingerprint(two)), before)
+        report = run(left, right)["vaults"][0]
+        self.assertEqual(sorted((r["class"], r["left"][0]["note"], r["left"][0]["lines"][0])
+                                for r in report["lines"]), [
+            ("divergent", "stock.md", 12), ("lookalike", "stock.md", 15),
+            ("shared", "stock.md", 13), ("unresolved", "roads.md", 8 + 4)])
+        self.assertEqual({r["left"]["note"]: r["class"] for r in report["notes"]}, {
+            "stock.md": "divergent", "radio.md": "lookalike", "roads.md": "unresolved"})
+        report = run(left, right, mapping(("roads.md", "ways.md")))["vaults"][0]
+        self.assertEqual({r["left"]["note"]: r["class"] for r in report["notes"]}["roads.md"],
+                         "shared")
+
+    def test_a_closed_vault_gives_what_a_missing_one_gives(self):
+        office, _ = example_roots.make(self.folder)
+        closed = self.snapshot(office, "x", person="jonas", vaults=("team/night",))
+        self.assertIn("team/night: not open to this reader, or no such vault", self.said)
+        missing = self.snapshot(office, "x", person="jonas", vaults=("team/nowhere",))
+        self.assertEqual(json.dumps(closed).replace("team/night", "team/nowhere"),
+                         json.dumps(missing))
+
+    def test_only_what_is_asked_for_is_kept(self):
+        office, _ = example_roots.make(self.folder)
+        kept = self.snapshot(office, "x", "--under", "projects/cold-store.md")
+        self.assertEqual([n["note"] for n in kept["vaults"][0]["notes"]],
+                         ["projects/cold-store.md"])
+        self.assertEqual(self.snapshot(office, "x", "--under", "proj")["vaults"][0]["notes"], [])
+
+    def test_a_long_note_is_read_whole(self):
+        root = self.root()
+        lines = ["- [fact] %d %s #stated (2026-11-01)" % (i, "\u00e9" * (i % 7) * 40)
+                 for i in range(1500)] + ["- [fact] %s #hunch (2026)" % ("w" * 60000)] * 3
+        example_roots.put(os.path.join(root, "vaults", VAULT, "long.md"),
+                          "# Long\n\n" + "\n".join(lines) + "\n")
+        kept = self.snapshot(root, "x")["vaults"][0]["notes"][0]["lines"]
+        self.assertEqual([x["line"] for x in kept], list(range(3, 1506)))
+        self.assertEqual([x["digest"] for x in kept], [sha(x[2:]) for x in lines])
+
+    def test_marks_are_told_from_words(self):
+        root = self.root()
+        example_roots.put(os.path.join(root, "vaults", VAULT, "marks.md"), "\n".join([
+            "- [rule] Close the gate",
+            "  - [rule] @effective[2026-01,2027) Close  the gate #stated (by:mira 2026-01)"
+            " src:[[Kickoff]] @m4 src:[[Lost]] p.3 (2026-01-05)  ",
+            "- [rule] @effective:2026 Close the gate (unsourced - owner fiat, call) #hunch\r",
+            "- [fact] Close the gate",
+            "- [rule] Close the gate at [[Kickoff]]", ""]))
+        kept = self.snapshot(root, "x")["vaults"][0]["notes"][0]["lines"]
+        self.assertEqual([x["words"] == kept[0]["words"] for x in kept], [True] * 3 + [False] * 2)
+        self.assertEqual([(x["effective"], x["said"], x["provenance"]) for x in kept[:3]], [
+            ([], None, None), (["@effective[2026-01,2027)"], "2026-01-05", "stated"),
+            (["@effective:2026"], None, "hunch")])
+        self.assertEqual((kept[1]["unopened"], [d["note"] for d in kept[1]["documents"]]),
+                         (1, ["sources/kickoff.md"]))
+
+    def test_a_correction_that_finds_nothing_is_kept_as_a_doubt(self):
+        root = self.root()
+        example_roots.put(os.path.join(root, "vaults", VAULT, "p.md"),
+                          "- [supersedes] No [[Gone#^0123456789ab]] #stated (2026)\n")
+        self.assertEqual(self.snapshot(root, "x")["vaults"][0]["dangling"],
+                         {"replaced_by": ["0123456789ab"], "disputed_by": [], "endorsed_by": []})
+
+    def test_skipped_files_are_a_gap(self):
+        root = self.root()
+        os.symlink("sources/kickoff.md", os.path.join(root, "vaults", VAULT, "link.md"))
+        self.assertEqual(self.snapshot(root, "a")["skipped"], 1)
+
+    def test_a_root_that_changes_meanwhile_gives_no_snapshot(self):
+        office, _ = example_roots.make(self.folder)
+        target = os.path.join(office, "vaults", VAULT, "projects/routes.md")
+        calls, wrapper = os.path.join(self.folder, "calls"), os.path.join(self.folder, "wrapper")
+        with open(target, "rb") as file:
+            original = file.read()
+        still = [self.snapshot(office, "x")]
+        with open(target, "a") as file:
+            file.write("- [fact] New\n")
+        still.append(self.snapshot(office, "x"))
+        codes = []
+        # One call at a time, so that "the call number n" is one moment.
+        jobs = unittest.mock.patch.object(snapshot, "JOBS", 1)
+        jobs.start()
+        self.addCleanup(jobs.stop)
+        for at in range(1, 100):
+            with open(target, "wb") as file:
+                file.write(original)
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(calls)
+            # The binary, and somebody who adds a line just before the call number `at`.
+            example_roots.put(wrapper, "#!/bin/sh\necho x >> '%s'\nif [ $(wc -l < '%s') -eq %d ]; "
+                              "then echo '- [fact] New' >> '%s'; fi\nexec '%s' \"$@\"\n"
+                              % (calls, calls, at, target, os.path.abspath(BINARY)))
+            os.chmod(wrapper, 0o755)
+            out = os.path.join(self.folder, "changed-%d.json" % at)
+            with contextlib.redirect_stderr(io.StringIO()) as wrong, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                codes.append(snapshot.main([
+                    "--binary", wrapper, "--root", office, "--as", "person:mira",
+                    "--name", "x", "--vault", VAULT, "--out", out]))
+            if codes[-1] == 0:
+                with open(out, encoding="utf-8") as file:
+                    self.assertIn(json.load(file), still, at)
+            else:
+                self.assertIn("changed while it was read", wrong.getvalue())
+            with open(calls) as file:
+                if len(file.readlines()) < at:
+                    break
+        self.assertEqual(set(codes), {0, 2})
+        self.assertGreater(codes.count(2), 5)
+
+    def test_nothing_is_written_over_or_into_the_root(self):
+        office, _ = example_roots.make(self.folder)
+        before = fingerprint(office)
+        base = ["--binary", BINARY, "--root", office, "--as", "person:mira", "--name", "x",
+                "--vault", VAULT, "--out"]
+        there = os.path.join(self.folder, "there.json")
+        example_roots.put(there, "mine")
+        for out, says in ((os.path.join(office, "x.json"), "inside the root"),
+                          (there, "File exists")):
+            wrong = io.StringIO()
+            with contextlib.redirect_stderr(wrong):
+                self.assertEqual(snapshot.main([*base, out]), 2)
+            self.assertIn(says, wrong.getvalue())
+        self.assertEqual(fingerprint(office), before)
+        with open(there) as file:
+            self.assertEqual(file.read(), "mine")
+
+    def test_a_caller_the_root_does_not_know_gets_nothing(self):
+        office, _ = example_roots.make(self.folder)
+        self.snapshot(office, "x", person="nobody", code=2)
+
+    @unittest.skipUnless(shutil.which("strace"), "strace is not installed")
+    def test_no_connection_is_opened(self):
+        config = example_roots.CONFIG + '\n[[repo]]\nurl = "https://example.invalid/o/r.git"\n'
+        root = self.root(config)
+        anchor = "code://example.invalid/o/r/f.rs@" + "1" * 40
+        self.append(root, "p.md", ("fact", "See " + anchor), title="P")
+        before = fingerprint(root)
+        out, log = os.path.join(self.folder, "s.json"), os.path.join(self.folder, "trace")
+        trace = ["strace", "-f", "-e", "trace=socket,connect,sendto,sendmsg", "-o", log]
+        subprocess.run([*trace, sys.executable, os.path.join(HERE, "snapshot.py"),
+                        "--binary", BINARY, "--root", root, "--as", "person:mira", "--name", "x",
+                        "--vault", VAULT, "--out", out], check=True, stdout=subprocess.DEVNULL)
+        with open(log) as file:
+            snapshot_calls = [x for x in file if "(" in x and "+++" not in x and "---" not in x]
+        subprocess.run([*trace, sys.executable, os.path.join(HERE, "compare.py"),
+                        *(os.path.join(EXAMPLE, n + ".json") for n in ("office", "van")),
+                        "--map", os.path.join(EXAMPLE, "map.json")], stdout=subprocess.DEVNULL)
+        with open(log) as file:
+            compare_calls = [x for x in file if "(" in x and "+++" not in x and "---" not in x]
+        self.assertEqual((snapshot_calls, compare_calls), ([], []))
+        self.assertEqual(fingerprint(root), before)
+        with open(out, encoding="utf-8") as file:
+            kept = json.load(file)["vaults"][0]["notes"][0]["lines"][0]
+        self.assertEqual(kept["code"], [anchor])
+
+
+if __name__ == "__main__":
+    unittest.main()
