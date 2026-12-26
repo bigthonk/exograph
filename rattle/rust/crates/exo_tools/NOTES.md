@@ -131,7 +131,7 @@ A new stored index still has to match every document checksum.
 
 The session keeps stamps for up to 131,072 documents in vault and path order.
 It reads later documents normally and retains no earlier snapshots. An
-incomplete walk, a skipped entry, an unreadable or oversized note or a failed
+incomplete walk, an unreadable or oversized note during a rebuild, or a failed
 checksum check sends the session through the full loader. Check `status` for
 `vault.skipped` before treating a missing result as evidence of absence.
 The usual vault gates apply to every answer.

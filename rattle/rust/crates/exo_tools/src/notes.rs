@@ -714,28 +714,35 @@ impl Documents {
             return None;
         }
         let settled = stamp.changed.0 > 0 && stamp.inode != 0 && stamp.is_settled(now);
+        let previous = if settled {
+            old.previous(vault, path, stamp)
+        } else {
+            None
+        };
+        let bytes = match previous {
+            Some(bytes) => {
+                self.reused = self.reused.saturating_add(1);
+                bytes.to_vec()
+            }
+            None => {
+                let limit = stamp.len.saturating_add(1);
+                let mut bytes = Vec::with_capacity(usize::try_from(limit).ok()?);
+                file.take(limit).read_to_end(&mut bytes).ok()?;
+                if bytes.len() as u64 != stamp.len {
+                    return None;
+                }
+                bytes
+            }
+        };
         if self.stamps.len() < MAX_STAMPS {
             self.stamps.push(if settled { Some(stamp) } else { None });
-        }
-        if settled {
-            if let Some(bytes) = old.previous(vault, path, stamp) {
-                self.reused = self.reused.saturating_add(1);
-                return Some(bytes.to_vec());
-            }
-        }
-        let mut bytes = Vec::with_capacity(usize::try_from(stamp.len.saturating_add(1)).ok()?);
-        file.take(stamp.len.saturating_add(1))
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() as u64 != stamp.len {
-            return None;
         }
         Some(bytes)
     }
 }
 
 /// Bind a stored index or rebuild a World with the same walk, write budget,
-/// records and logs as load_root. Leave skipped entries, unreadable inputs and
+/// records and logs as load_root. On a rebuild leave unreadable inputs and
 /// other exceptional cases to the full loader, which counts them for status.
 fn read_docs(
     root_dir: &Path,
@@ -747,7 +754,7 @@ fn read_docs(
     let state = RootState::new();
     let root = Root::open(root_dir, &write_config, &state).ok()?;
     let (vaults, _, unlistable) = exo_notes::load::vaults_on_disk(&root);
-    if unlistable != 0 {
+    if stored.is_none() && unlistable != 0 {
         return None;
     }
     let mut world = World::new(&write_config);
@@ -758,7 +765,7 @@ fn read_docs(
     for (id, dir) in vaults {
         let name = id.to_string();
         let walk = exo_write::fsio::walk_notes(&dir);
-        if walk.unreadable != 0 || walk.skipped != 0 {
+        if stored.is_none() && walk.unreadable != 0 {
             return None;
         }
         if stored.is_none() {
@@ -783,7 +790,17 @@ fn read_docs(
             world.set_log(&name, log).ok()?;
         }
         for file in &walk.files {
-            let bytes = out.read(old, &name, &file.rel, &file.abs, now)?;
+            let bytes = match out.read(old, &name, &file.rel, &file.abs, now) {
+                Some(bytes) => bytes,
+                None => {
+                    // A stored index already counts skipped files. Its complete
+                    // set of indexed notes must still match below.
+                    if stored.is_some() {
+                        continue;
+                    }
+                    return None;
+                }
+            };
             if stored.is_none() {
                 world.set_note(&name, &file.rel, bytes).ok()?;
                 count = count.checked_add(1)?;
