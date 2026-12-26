@@ -2,8 +2,8 @@
 """Check whether a stopped local root has lost records of who wrote its notes and from what.
 
 Reads files and changes none. The findings are those of eval/integrity/check.py. This
-command tells apart a root that is damaged and one that cannot be judged, and it prints no
-text or name of a note.
+command tells apart a root that is damaged and one that cannot be judged. It never prints
+the text of a note, and the name of one only with --paths.
 
 exit status:
   0  no loss found
@@ -41,7 +41,8 @@ WITHOUT_BASELINE = [
     "a deleted note, or a line deleted from one: its write record looks like that of a write "
     "that was interrupted",
     "a lost read record of a write whose lines were edited out of the note since",
-    "lost writes at the end of a log, once new writes have used their numbers again",
+    "lost writes at the end of a log, once new writes have used their numbers again, if no "
+    "read record or signed line of theirs is left",
 ]
 WITH_BASELINE = ["anything that was already gone when the inventory was saved"]
 
@@ -122,10 +123,9 @@ def survey(check, root):
             elif what == "stray":
                 if is_link or is_folder:
                     blocked.append((parts, "folder in vaults/", "not the name of a vault"))
-            elif wanted == "folder" and not is_folder:
+            elif wanted == "folder" and not is_folder and (is_link or what != "month"):
                 # A plain file among the months of a log is not a log, and harmless.
-                if is_link or what != "month":
-                    blocked.append((parts, what, LINK if is_link else "not a folder"))
+                blocked.append((parts, what, LINK if is_link else "not a folder"))
             elif wanted == "file" and not stat.S_ISREG(info.st_mode):
                 blocked.append((parts, what, LINK if is_link else "not a file"))
             elif is_folder:
@@ -134,7 +134,9 @@ def survey(check, root):
             elif is_link:
                 if what in ("note", "other"):
                     links[vault_of(check, parts)[0]] += 1
-            elif wanted == "file" or (what == "note" and stat.S_ISREG(info.st_mode)):
+            elif what != "hidden" and stat.S_ISREG(info.st_mode):
+                # The checker reads only notes, records and logs. An inventory and a backup
+                # need every file, so one that cannot be read is told about here.
                 try:
                     with open(path, "rb") as file:
                         file.read(1)
@@ -269,7 +271,8 @@ def place(check, found, paths):
     """A place that could not be checked, as it may be printed."""
     parts, what, why = found
     vault, path = shown_file(check, "/".join(("vaults", *parts)), paths or what in FIXED)
-    return dict(vault=vault, what="log folder" if what == "month" else what, why=why, file=path)
+    what = {"month": "log folder", "other": "file", "internal": "file"}.get(what, what)
+    return dict(vault=vault, what=what, why=why, file=path)
 
 
 def examine(check, root, previous, paths):

@@ -27,12 +27,13 @@ python3 scripts/check-memory/check_memory.py "$ROOT"
 
 Only 0 is a clean result. A root is unverifiable, never clean and never damaged, when:
 
-- **something could not be read.** A file or folder is unreadable, or a link stands where a
+- **something could not be read.** A file or folder of a vault is unreadable, or a link stands where a
   record, a log or a vault should be, or a folder in `vaults/` has no vault's name. Nothing
   else is judged then, because a record that cannot be read would look like a lost one;
 - **the root changed** while it was checked;
-- **there is nothing to check**: no line, author record or log. That is right for a new root
-  and wrong for a restored one;
+- **there is nothing to check**: no line, author record or log, and no inventory to compare
+  with. That is right for a new root and wrong for a restored one. An inventory can show that
+  there never was more, and then the result is `CLEAN`;
 - **the files cannot tell** a loss from something harmless, such as a line edited by hand.
 
 If a root has both a certain loss and something that cannot be told, it is `DAMAGED`, and
@@ -103,7 +104,8 @@ that was edited is reported as changed, with exit code 3. Logs may have grown.
 - a deleted note, or a line deleted from one. Its write record looks like that of a write
   that was interrupted;
 - a lost read record of a write whose lines were edited out of the note since;
-- lost writes at the end of a log, once new writes have used their numbers again.
+- lost writes at the end of a log, once new writes have used their numbers again, if no read
+  record or signed line of theirs is left.
 
 **With a baseline**, whatever was already gone when the inventory was saved stays unseen. An
 inventory says which file changed, not what was in it.

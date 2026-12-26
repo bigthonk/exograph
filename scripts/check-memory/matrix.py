@@ -46,16 +46,16 @@ def state(root):
     return found
 
 
-def bodies(root):
+def withheld(root):
     """The text of every line of every note that says something, and the notes' names."""
-    found = set()
+    found, names = set(), set()
     for path in (root / "vaults").rglob("*.md"):
         if ".exograph" not in path.parts and ".git" not in path.parts:
-            found.add(path.name)
+            names.add(path.name)
             for line in path.read_text().splitlines():
                 text = line.split("#stated")[0].split("(by:")[0].removeprefix("- [fact] ")
                 found.add(text.removeprefix("- [decision] ").strip("-# "))
-    return {text for text in found if len(text) > 5}
+    return {text for text in found if len(text) > 5}, names
 
 
 def ask(root, *args):
@@ -65,7 +65,8 @@ def ask(root, *args):
                             capture_output=True, text=True)
     expect(state(root) == before, True, f"{root.name}: the root is as it was")
     expect(result.stderr, "", f"{root.name}: errors")
-    for text in bodies(root):
+    texts, names = withheld(root)
+    for text in texts if "--paths" in args else texts | names:
         if text in result.stdout:
             raise AssertionError(f"{root.name}: the output holds {text!r}")
     return result.returncode, result.stdout
@@ -103,7 +104,8 @@ def main():
                                 for level in ("missing", "unexplained"))), expected,
                        f"{root.name} {'recovered' if again else 'damaged'} {more[:1]}")
                 expect((report["exit_status"], report["compared"]), (code, bool(more)), root.name)
-                expect(ask(root, *more)[0], code, f"{root.name}: the same without --json")
+                for form in ([], ["--paths"], ["--paths", "--json"]):
+                    expect(ask(root, *more, *form)[0], code, f"{root.name}: {form}")
             shown = "recovered" if again else "as made"
             print(f"  check_memory.py  {root.name}, {shown}: exit {wanted[0][0]}, and "
                   f"{wanted[1][0]} with the inventory")
@@ -120,7 +122,7 @@ def main():
     expect(seen, ["control", *(name for name in WANTED if name != "control" for _ in range(2))],
            "copies checked")
     print("PASS  Eleven copies: every exit status and finding as expected, no root changed, "
-          "and no text or name of a note was printed.")
+          "no text of a note was printed, and the name of one only with --paths.")
 
 
 if __name__ == "__main__":

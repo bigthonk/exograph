@@ -25,7 +25,8 @@ from matrix import state  # noqa: E402
 ALEX, SAM, SESSION, OTHER = (check_test.ALEX, check_test.SAM, check_test.SESSION,
                              check_test.OTHER)
 stamped = check_test.stamped
-SECRET = "Zanzibar"     # in every text and name that must not be printed
+SECRET = "Zanzibar"     # in every name that only --paths may print
+BODY = "Quokka"         # in every text, which nothing may print
 NOTE = f"org/{SECRET}.md"
 
 
@@ -48,8 +49,8 @@ class CommandTest(unittest.TestCase):
         """A root with nothing missing: one line by Alex, who had read a private note."""
         shutil.rmtree(self.root, ignore_errors=True)
         self.record()
-        self.note(stamped(SECRET), name=NOTE)
-        self.log(self.entry(1, 1, stamped(SECRET), redacted=1))
+        self.note(stamped(BODY), name=NOTE)
+        self.log(self.entry(1, 1, stamped(BODY), redacted=1))
         self.log(self.read(1, 0), vault="person/alex")
 
     def save(self):
@@ -75,6 +76,7 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.report["verdict"], check_memory.NAMES[code])
         for output in (text, data):
             self.assertTrue(output.isascii() and output.replace("\n", "").isprintable(), output)
+            self.assertNotIn(BODY, output)
             if "--paths" not in args:
                 self.assertNotIn(SECRET, output)
         return code, [item["kind"] for level in ("missing", "unexplained")
@@ -100,7 +102,7 @@ class CommandTest(unittest.TestCase):
             file=f"vaults/org/.exograph/authors/{ALEX}.md")])
 
     def test_a_missing_write_record(self):
-        self.log(self.entry(3, 3, stamped(SECRET)))
+        self.log(self.entry(3, 3, stamped(BODY)))
         self.log(self.read(1, 0), self.read(2, 0), vault="person/alex")
         code, kinds, text = self.run_it()
         self.assertEqual((code, kinds), (1, ["write_entry"]))
@@ -118,12 +120,12 @@ class CommandTest(unittest.TestCase):
 
     def test_damage_wins_over_what_cannot_be_told(self):
         (self.org / f".exograph/authors/{ALEX}.md").unlink()
-        self.note(stamped(SECRET), stamped("pasted"), name=NOTE)
+        self.note(stamped(BODY), stamped("pasted"), name=NOTE)
         code, kinds, _ = self.run_it()
         self.assertEqual((code, kinds), (1, ["author_record", "unlogged_lines"]))
 
     def test_older_notes_are_not_damage(self):
-        self.note(f"- [fact] {SECRET} (2026-10-01)", "- [fact] Old (by:claude 2026-10-02)",
+        self.note(f"- [fact] {BODY} (2026-10-01)", "- [fact] Old (by:claude 2026-10-02)",
                   name="org/old.md")
         code, kinds, text = self.run_it()
         self.assertEqual((code, kinds), (0, []))
@@ -131,7 +133,7 @@ class CommandTest(unittest.TestCase):
                       "an author id", text)
         # The same with no record or log at all, as in a vault from before Exograph.
         shutil.rmtree(self.root)
-        self.note(f"- [fact] {SECRET} (2026-10-01)", name=NOTE)
+        self.note(f"- [fact] {BODY} (2026-10-01)", name=NOTE)
         self.assertEqual(self.run_it()[:2], (0, []))
 
     def test_nothing_to_check_is_not_a_clean_root(self):
@@ -165,10 +167,14 @@ class CommandTest(unittest.TestCase):
                     "vaults/org/.exograph", "vaults/org/.exograph/authors",
                     "vaults/org/.exograph/writes", "vaults/org/.exograph/writes/2026-12")),
                 (f"vaults/org/{SECRET}", "org: folder, name withheld"),
+                (f"vaults/org/sources/{SECRET}.jsonl", "org: file, name withheld"),
+                (f"vaults/org/.trash/{SECRET}.md", "org: file, name withheld"),
                 ("vaults/person/alex", 'person/alex: "vaults/person/alex"'),
                 ("vaults/person", '"vaults/person"'), ("vaults", '"vaults"')):
             self.whole()
             (self.org / SECRET).mkdir()
+            self.put(f"org/sources/{SECRET}.jsonl", BODY)
+            self.put(f"org/.trash/{SECRET}.md", BODY)
             self.log(self.entry(2, 2, stamped("x", SAM), session=OTHER, author=SAM),
                      session=OTHER)
             path = self.root / name
@@ -215,7 +221,7 @@ class CommandTest(unittest.TestCase):
         self.assertIn(f'  org: "vaults/org/.exograph/authors/{ALEX}.md": Permission denied\n', text)
 
     def test_the_history_of_a_vault_is_left_alone(self):
-        self.put("org/.git/objects/x.md", SECRET)
+        self.put("org/.git/objects/x.md", BODY)
         (self.org / ".git/link").symlink_to("nowhere")
         locked = self.org / ".git/locked"
         locked.mkdir()
@@ -338,12 +344,20 @@ class CommandTest(unittest.TestCase):
 
         def edited_line():
             logs[1].unlink()
-            self.note(f"- [fact] {SECRET} (2026-10-01)", name=NOTE)
+            self.note(f"- [fact] {BODY} (2026-10-01)", name=NOTE)
 
         def number_used_again():
             everything()
             self.note(stamped("b"), name=NOTE)
             self.log(self.entry(1, 1, stamped("b"), session=OTHER), session=OTHER)
+
+        # The same numbers used again, but a read record still names the lost write.
+        self.whole()
+        everything()
+        self.note(stamped("b"), name=NOTE)
+        self.log(self.entry(1, 1, stamped("b"), session=OTHER), session=OTHER)
+        self.log(self.read(1, 0), vault="person/alex")
+        self.assertEqual(self.run_it()[:2], (1, ["write_entry"]))
 
         for loss in (everything, unnamed_record, (self.root / "vaults" / NOTE).unlink,
                      edited_line, number_used_again):
@@ -355,7 +369,7 @@ class CommandTest(unittest.TestCase):
 
     def test_a_changed_file_is_not_called_damage(self):
         self.save()
-        self.note(stamped(SECRET), "More.", name=NOTE)
+        self.note(stamped(BODY), "More.", name=NOTE)
         code, kinds, text = self.run_it("--previous", self.saved)
         self.assertEqual((code, kinds), (3, ["inventory_file"]))
         self.assertIn("  org: a file, name withheld, changed, 1 line before and 2 now\n",
@@ -377,10 +391,10 @@ class CommandTest(unittest.TestCase):
         # The name of a record, of a note in a log and of a file in an inventory can hold
         # anything, a sequence that steers a terminal included.
         steer = f"{SECRET}\x1b[2J\n"
-        self.put(f"org/.exograph/authors/{steer}.md", SECRET)
-        self.log(self.entry(1, 1, stamped(SECRET), redacted=2))
-        self.put(f"org/{steer}.md", stamped(SECRET) + "\n")
-        self.put(f"org/.exograph/writes/{steer}/{SECRET}.jsonl", SECRET + "\n")
+        self.put(f"org/.exograph/authors/{steer}.md", BODY)
+        self.log(self.entry(1, 1, stamped(BODY), redacted=2))
+        self.put(f"org/{steer}.md", stamped(BODY) + "\n")
+        self.put(f"org/.exograph/writes/{steer}/{SECRET}.jsonl", BODY + "\n")
         self.save()
         shutil.rmtree(self.org / f".exograph/writes/{steer}")
         for more in ((), ("--previous", self.saved)):
@@ -405,8 +419,8 @@ class CommandTest(unittest.TestCase):
 
         anchored = f"- [fact] (by:claude 2026) code://h/o/r@abcdef0(by:alex@{ALEX} 2026)"
         self.save()
-        self.note(stamped(SECRET), stamped("b"), anchored, name=NOTE)
-        self.log(self.entry(1, 1, stamped(SECRET), redacted=2), "{}",
+        self.note(stamped(BODY), stamped("b"), anchored, name=NOTE)
+        self.log(self.entry(1, 1, stamped(BODY), redacted=2), "{}",
                  self.entry(4, 5, stamped("c"), redacted=1))
         self.log(self.read(1, 0), vault="team/ovens")
         self.put(f"org/.exograph/authors/{SAM}.md", "")
