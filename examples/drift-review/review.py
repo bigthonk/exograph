@@ -199,26 +199,48 @@ def main():
     parser.add_argument("--as", dest="identity", required=True)
     parser.add_argument("--vault", help="restrict the notes to this vault")
     parser.add_argument("--path", help="note path or glob within each vault")
-    parser.add_argument("--limit", type=int, default=20, help="decision hits per page (1–50)")
+    parser.add_argument("--limit", type=int, help="decision hits per page (1–50, default 20)")
     parser.add_argument("--cursor", help="resume a previous search")
     parser.add_argument("--allow-skip", action="store_true",
                         help="with --limit 1, allow advancing past an incomplete decision")
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--find-moves", action="store_true",
-                        help="look for possible locations in indexed changes, without repinning")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--find-moves", action="store_true",
+                      help="look for possible locations in indexed changes, without repinning")
+    mode.add_argument("--recheck", type=Path, metavar="FILE",
+                      help="recheck one saved moves.proposal JSON object")
     args = parser.parse_args()
     for flag in ("vault", "path", "cursor", "root", "binary", "as"):
         if getattr(args, "identity" if flag == "as" else flag) == "":
             parser.error(f"--{flag} cannot be empty")
+    if args.recheck and (args.vault or args.path or args.cursor or args.limit is not None):
+        parser.error("--recheck takes its scope from the proposal")
+    if args.limit is None:
+        args.limit = 20
     if not 1 <= args.limit <= 50:
         parser.error("--limit must be between 1 and 50")
     if args.allow_skip and args.limit != 1:
         parser.error("--allow-skip requires --limit 1")
     try:
         args.binary = Path(args.binary).resolve()
+
+        def invoke(tool, **params):
+            return call(args, tool, **params)
+
+        if args.recheck:
+            proposal = json.loads(args.recheck.read_text(encoding="utf-8"))
+            result = moves.recheck(invoke, proposal)
+            if args.json:
+                print(json.dumps(result, indent=2))
+            else:
+                print(f'{result["status"]} — {result["reason"]}')
+                if result["status"] == "confirmed":
+                    loc = result["candidate"]
+                    print(display(f'{loc["repo"]}/{loc["path"]}@{loc["commit"]} ({location(loc)})'))
+            return
         report = review(args)
         if args.find_moves:
-            find = moves.finder(lambda tool, **params: call(args, tool, **params))
+            find = moves.finder(invoke, propose=args.json)
             for group in report["groups"].values():
                 for row in group:
                     row["moves"] = find(row)
