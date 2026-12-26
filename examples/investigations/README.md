@@ -106,7 +106,8 @@ deduplication. Keep it private along with any exported JSON.
 
 The executor can be replaced by supplying another measurement function to
 `cycle` as in the [controls](test_investigate.py). It must measure the same
-test and return the three counts or signal failure. The local adapter holds
+test and return the three counts or raise `RuntimeError` on failure.
+The local adapter holds
 the evidence behind `result_refs`. An outside executor needs its own trusted
 resolver and verification of the underlying observations before accepting its
 results. No external queue or live vault is connected.

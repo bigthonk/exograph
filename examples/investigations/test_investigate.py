@@ -180,6 +180,14 @@ class Controls(unittest.TestCase):
         self.assertEqual(self.call("run", data=request), pending)
         self.execute.assert_called_once()
 
+    def test_executor_failure_returns_a_receipt(self):
+        request = self.approve()
+        self.execute.side_effect = RuntimeError("internal diagnostic")
+        result = self.call("run", data=request)
+        self.assertEqual(result["outcome"], "failed")
+        self.assertNotIn("internal diagnostic", json.dumps(result))
+        self.assertEqual(self.call()["pending"], result)
+
     def test_changed_build_during_measurement_discards_counts(self):
         def replace(binary):
             binary.write_bytes(b"new build")
@@ -199,13 +207,18 @@ class FreshReader(unittest.TestCase):
         self.addCleanup(home.cleanup)
         self.home = Path(home.name)
 
-    def cli(self, *args, data=None, binary=sys.executable):
+    def cli(self, *args, data=None, binary=sys.executable, rejected=False):
         done = subprocess.run(
             [sys.executable, str(HERE / "investigate.py"), "--state", str(self.home / "state"),
              "--binary", binary, *args],
             input=json.dumps(data), text=True, capture_output=True, timeout=90,
             env={"PATH": os.environ["PATH"], "HOME": str(self.home)},
         )
+        if rejected:
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertEqual(done.stdout, "")
+            self.assertNotIn("Traceback", done.stderr)
+            return
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
@@ -227,6 +240,13 @@ class FreshReader(unittest.TestCase):
             replies = list(pool.map(lambda key: self.cli("approve", key), [token, token]))
         self.assertEqual(replies.count({"status": "already issued"}), 1)
         self.assertIn(self.cli("read")["issued"], replies)
+
+    def test_rejected_result_exits_nonzero(self):
+        request = self.cli("approve", self.cli("read")["proposal"])
+        before = self.cli("read")
+        self.cli("accept", data={"request_id": request["id"], "outcome": "supported"},
+                 rejected=True)
+        self.assertEqual(self.cli("read"), before)
 
     @unittest.skipUnless(BINARY, "set EXOGRAPH_BIN to exercise real writes")
     def test_did_my_write_land(self):

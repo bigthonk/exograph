@@ -227,7 +227,7 @@ def cycle(args, data, executor=measure):
         counts = executor(args.binary)
         interpret(counts)
         attempt.update(counts=counts, error=None)
-    except (OSError, subprocess.SubprocessError, ValueError):
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
         attempt["error"] = "Local test failed or timed out."
     if proposal(args.records, args.binary)[1] != request:
         raise ValueError("inputs changed during execution")
