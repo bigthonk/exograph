@@ -4,6 +4,7 @@ Python 3.9+ standard library only. Never acts on a real service or prints raw to
 """
 
 from datetime import datetime, timezone
+import hashlib
 import http.client
 import json
 import os
@@ -77,9 +78,18 @@ class ToolCallError(DrillFailure):
     """Error body returned by an Exograph MCP tool call."""
 
     def __init__(self, code, body, client=None):
-        outcome = "missing_data" if code in MISSING_DATA_TOOL_ERRORS else "negative"
-        kind = "missing_data" if outcome == "missing_data" else "tool_error"
-        reason = "tool_" + code if code in KNOWN_TOOL_ERRORS else "tool_error"
+        if code in MISSING_DATA_TOOL_ERRORS:
+            outcome = "missing_data"
+            kind = "missing_data"
+            reason = "tool_" + code
+        elif code in KNOWN_TOOL_ERRORS:
+            outcome = "negative"
+            kind = "tool_error"
+            reason = "tool_" + code
+        else:
+            outcome = "missing_data"
+            kind = "wrong_answer"
+            reason = "unknown_tool_error"
         super().__init__(outcome, kind, reason, "tool call returned error code " + (code or "unknown"),
                          client=client, tool_error_code=code or "unknown")
         self.code = code
@@ -119,10 +129,11 @@ def expires_in_seconds(expires_text, now=None):
 
 
 class PrivateTokenFile:
-    """A private 0600 temporary file storing exactly one bearer token."""
+    """A private 0600 temporary file storing exactly one bearer token with digest binding."""
 
-    def __init__(self, path):
+    def __init__(self, path, expected_sha256):
         self.path = path
+        self.expected_sha256 = expected_sha256
         self.removed = False
 
     @classmethod
@@ -131,6 +142,7 @@ class PrivateTokenFile:
         if not isinstance(token, str) or not token or any(c in token for c in ("\n", "\r", "\x00")):
             raise DrillFailure("missing_data", "internal", "invalid_token_value",
                                "refusing to write a malformed token to disk")
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
         path = os.path.join(directory, filename)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | O_NOFOLLOW
         try:
@@ -156,10 +168,10 @@ class PrivateTokenFile:
             except OSError:
                 pass
             raise
-        return cls(path)
+        return cls(path, digest)
 
     def read(self):
-        """Read and return the token after checking owner and 0600 permissions."""
+        """Read and return the token after checking owner, 0600 mode, and SHA-256 digest."""
         flags = os.O_RDONLY | O_NOFOLLOW
         try:
             fd = os.open(self.path, flags)
@@ -191,6 +203,10 @@ class PrivateTokenFile:
         if not text or any(ord(ch) < 0x21 or ord(ch) > 0x7E for ch in text):
             raise DrillFailure("missing_data", "internal", "invalid_token_value",
                                "token file did not contain one single-line bearer token")
+        actual_sha256 = hashlib.sha256(text.encode("ascii")).hexdigest()
+        if actual_sha256 != self.expected_sha256:
+            raise DrillFailure("missing_data", "internal", "token_file_modified",
+                               "private temporary token file changed unexpectedly during the drill")
         return text
 
     def shred_and_unlink(self):
@@ -269,18 +285,25 @@ class HttpResponse:
 
 
 class LoopbackEndpoint:
-    """Loopback-only HTTP endpoint for the disposable drill server."""
+    """Loopback-only HTTP endpoint bound to the spawned disposable server process."""
 
-    def __init__(self, host, port, path):
+    def __init__(self, host, port, path, process=None):
         if host != "127.0.0.1":
             raise DrillFailure("negative", "configuration", "non_loopback_endpoint",
                                "credential drill only permits loopback 127.0.0.1 endpoints")
         self.host = host
         self.port = port
         self.path = path
+        self.process = process
         self.authority = "%s:%d" % (host, port)
 
+    def is_server_alive(self):
+        return self.process is None or self.process.poll() is None
+
     def request(self, method, seconds, token_file=None, session=None, version=None, message=None):
+        if not self.is_server_alive():
+            raise DrillFailure("missing_data", "unavailable", "server_exited",
+                               "disposable loopback server exited before the request could be sent")
         headers = [
             ("Host", self.authority),
             ("User-Agent", "exograph-credential-drill"),
@@ -305,6 +328,9 @@ class LoopbackEndpoint:
         response = None
         try:
             sock = socket.create_connection((self.host, self.port), timeout=seconds)
+            if not self.is_server_alive():
+                raise DrillFailure("missing_data", "unavailable", "server_exited",
+                                   "disposable loopback server exited before sending headers")
 
             def on_timeout():
                 nonlocal expired
@@ -406,7 +432,7 @@ class McpClient:
                             "unexpected HTTP status %d from MCP endpoint" % status,
                             client=self.role, http_status=status)
 
-    def _extract_reply(self, answer, expected_id):
+    def extract_reply(self, answer, expected_id):
         media = answer.media_type()
         if media == EVENTS_CT:
             messages = []
@@ -449,7 +475,7 @@ class McpClient:
                                    "initialize returned no usable Mcp-Session-Id",
                                    client=self.role)
             self.session = session_id
-        reply = self._extract_reply(answer, req_id)
+        reply = self.extract_reply(answer, req_id)
         if "error" in reply:
             raise DrillFailure("missing_data", "wrong_answer", "rpc_error",
                                "server answered with a JSON-RPC error", client=self.role)
@@ -524,6 +550,9 @@ class McpClient:
     def close(self):
         if not self.session:
             return False
+        if not self.endpoint.is_server_alive():
+            self.session = None
+            return False
         session = self.session
         answer = self.endpoint.request(
             "DELETE", self.timeout, token_file=self.token_file,
@@ -554,6 +583,9 @@ class DisposableRoot:
             "LANG": "C.UTF-8",
             "PATH": os.environ.get("PATH", os.defpath),
         }
+
+    def is_server_alive(self):
+        return self.process is not None and self.process.poll() is None
 
     def prepare(self):
         os.mkdir(self.root, 0o700)
@@ -615,23 +647,37 @@ class DisposableRoot:
             args.extend(["--for", who])
         if expires is not None:
             args.extend(["--expires", expires])
-        rc, stdout, _stderr = self._run_cli(*args)
+        rc, stdout, stderr = self._run_cli(*args)
+        if rc < 0:
+            raise DrillFailure("missing_data", "unavailable", "cli_terminated_by_signal",
+                               "exograph credential issue was terminated by a signal", client=role)
         if rc != 0:
-            raise DrillFailure("negative", "permission", "credential_issue_failed",
-                               "exograph credential issue failed for " + role, client=role)
+            if stderr.lstrip().startswith("exograph:"):
+                raise DrillFailure("negative", "permission", "credential_issue_failed",
+                                   "exograph credential issue refused the request for " + role, client=role)
+            raise DrillFailure("missing_data", "unavailable", "credential_issue_unavailable",
+                               "exograph credential issue exited abnormally for " + role, client=role)
         try:
             data = json.loads(stdout)
         except ValueError as exc:
             raise DrillFailure("missing_data", "wrong_answer", "invalid_cli_json",
                                "exograph credential issue did not return JSON", client=role) from exc
+        if not isinstance(data, dict):
+            raise DrillFailure("missing_data", "wrong_answer", "invalid_cli_json",
+                               "exograph credential issue did not return a JSON object", client=role)
         token = data.pop("token", None)
-        if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
+        token_match = TOKEN_RE.fullmatch(token) if isinstance(token, str) else None
+        if token_match is None:
             raise DrillFailure("missing_data", "wrong_answer", "missing_issued_token",
                                "exograph credential issue did not return a valid token", client=role)
         cred_id = data.get("id")
         if not isinstance(cred_id, str) or not re.fullmatch(r"[0-9a-f]{12}", cred_id):
             raise DrillFailure("missing_data", "wrong_answer", "invalid_credential_id",
                                "exograph credential issue did not return a valid credential id",
+                               client=role)
+        if token_match.group(1) != cred_id:
+            raise DrillFailure("negative", "identity", "token_id_mismatch",
+                               "issued token prefix did not match the reported credential id",
                                client=role)
         self.register_secret(token)
         cred_file = os.path.join(self.root, "credentials", cred_id + ".json")
@@ -663,6 +709,9 @@ class DisposableRoot:
 
     def list_credentials(self):
         rc, stdout, stderr = self._run_cli("credential", "list", "--root", self.root)
+        if rc < 0:
+            raise DrillFailure("missing_data", "unavailable", "cli_terminated_by_signal",
+                               "exograph credential list was terminated by a signal")
         if rc != 0:
             raise DrillFailure("missing_data", "unavailable", "credential_list_failed",
                                "exograph credential list failed")
@@ -683,11 +732,17 @@ class DisposableRoot:
         return items
 
     def revoke_credential(self, cred_id):
-        rc, stdout, _stderr = self._run_cli("credential", "revoke", "--root", self.root, cred_id)
+        rc, stdout, stderr = self._run_cli("credential", "revoke", "--root", self.root, cred_id)
+        if rc < 0:
+            raise DrillFailure("missing_data", "unavailable", "cli_terminated_by_signal",
+                               "exograph credential revoke was terminated by a signal")
         if rc != 0:
-            raise DrillFailure("negative", "revocation", "credential_revoke_failed",
-                               "exograph credential revoke failed")
-        if self.contains_secret(stdout):
+            if stderr.lstrip().startswith("exograph:"):
+                raise DrillFailure("negative", "revocation", "credential_revoke_failed",
+                                   "exograph credential revoke refused the request")
+            raise DrillFailure("missing_data", "unavailable", "credential_revoke_unavailable",
+                               "exograph credential revoke exited abnormally")
+        if self.contains_secret(stdout) or self.contains_secret(stderr):
             raise DrillFailure("negative", "secret_leak", "credential_revoke_leaked_secret",
                                "exograph credential revoke output contained a secret token")
         try:
@@ -719,7 +774,8 @@ class DisposableRoot:
             except OSError:
                 match = None
             if match:
-                return LoopbackEndpoint("127.0.0.1", int(match.group(1)), match.group(2))
+                return LoopbackEndpoint("127.0.0.1", int(match.group(1)), match.group(2),
+                                        process=self.process)
             time.sleep(0.05)
         raise DrillFailure("missing_data", "unavailable", "server_did_not_start",
                            "disposable loopback server did not start within %gs" % START_TIMEOUT_S)
@@ -732,36 +788,48 @@ class DisposableRoot:
         return any(secret in text for secret in self.secrets)
 
     def cleanup(self):
-        """Stop the loopback server, shred private token files, and delete the workspace."""
+        """Stop server, shred every token file, and delete workspace with isolated error guards."""
         server_stopped = True
         server_exit_code = None
         if self.process is not None:
-            if self.process.poll() is None:
-                try:
-                    self.process.send_signal(signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                try:
-                    self.process.wait(timeout=STOP_TIMEOUT_S)
-                except subprocess.TimeoutExpired:
+            try:
+                if self.process.poll() is None:
                     try:
-                        self.process.kill()
-                    except ProcessLookupError:
+                        self.process.send_signal(signal.SIGTERM)
+                    except OSError:
                         pass
-                    self.process.wait(timeout=10)
-            server_exit_code = self.process.returncode
-            server_stopped = self.process.poll() is not None
+                    try:
+                        self.process.wait(timeout=STOP_TIMEOUT_S)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            self.process.kill()
+                        except OSError:
+                            pass
+                        try:
+                            self.process.wait(timeout=10)
+                        except (subprocess.TimeoutExpired, OSError):
+                            pass
+                server_exit_code = self.process.returncode
+                server_stopped = self.process.poll() is not None
+            except Exception:
+                server_stopped = False
 
         removed_tokens = 0
         for tf in self.token_files:
-            tf.shred_and_unlink()
+            try:
+                tf.shred_and_unlink()
+            except Exception:
+                pass
             if tf.removed:
                 removed_tokens += 1
 
-        if os.path.lexists(self.workspace):
-            shutil.rmtree(self.workspace, ignore_errors=True)
+        try:
+            if os.path.lexists(self.workspace):
+                shutil.rmtree(self.workspace, ignore_errors=True)
+        except Exception:
+            pass
         temp_removed = not os.path.lexists(self.workspace)
-        self.cleaned = server_stopped and temp_removed
+        self.cleaned = server_stopped and temp_removed and (removed_tokens == len(self.token_files))
         return {
             "server_stopped": server_stopped,
             "server_exit_code": server_exit_code,
