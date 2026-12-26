@@ -429,13 +429,21 @@ def planted(args, base, code, phases):
     return run.group(base / "0", old, bad, None, phases)
 
 
-def lose(drill, _):
+def lose(drill, *_):
     ferry = drill.root / "vaults" / made.VAULT / made.FERRY
     ferry.write_text("".join(x for x in ferry.read_text().splitlines(True) if "Told while" not in x))
 
 
+def alter(drill, _, answered):
+    ferry, until = drill.root / "vaults" / made.VAULT / made.FERRY, time.monotonic() + made.DEADLINE
+    while not answered and "[note] Told while" not in ferry.read_text():
+        made.require(time.monotonic() < until, "the unanswered line never came")
+    if not answered:
+        ferry.write_text(ferry.read_text().replace("[note] Told while", "[fact] Told while"))
+
+
 def end(how):
-    def ended(_, session):
+    def ended(_, session, *__):
         session.proc.send_signal(how)
         session.proc.wait(made.DEADLINE)
     return ended
@@ -445,9 +453,10 @@ def end(how):
 LATE = {
     "nothing else": (lambda *_: None, None),
     "loses the answered line": (lose, "a write that was answered is lost"),
+    "an unanswered line is of another kind": (alter, "a write that was cut off is not what was asked for: - [fact] Told"),
     "the server ends": (end(signal.SIGTERM), "the server ended by itself with 0"),
     "the server ends at the kill": (
-        lambda _, session: setattr(session, "kill", lambda: end(signal.SIGTERM)(None, session)),
+        lambda _, session, *__: setattr(session, "kill", lambda: end(signal.SIGTERM)(None, session)),
         "the server ended by itself with 0"),
     "the server is killed": (end(signal.SIGKILL), "the server ended by itself with -9"),
 }
@@ -461,7 +470,7 @@ def too_late(args, base, name):
     def one(drill, n, write=run.Drill.stopped_write):
         stamp, until = drill.root / "index/rattle-v1/vault/stamp", time.monotonic() + made.DEADLINE
 
-        def slow(ask):
+        def slow(ask, answered):
             def then(session, tool, *rest, **arguments):
                 answer = ask(session, tool, *rest, **arguments)
                 if tool == "note_append" and n not in late:
@@ -469,10 +478,11 @@ def too_late(args, base, name):
                     while not stamp.exists() and time.monotonic() < until:
                         time.sleep(0.001)
                     made.require(stamp.exists(), "the first index was never whole")
-                    LATE[name][0](drill, session)
+                    LATE[name][0](drill, session, answered)
                 return answer
             return then
-        with unittest.mock.patch.multiple(made.Session, get=slow(made.Session.get), send=slow(made.Session.send)):
+        with unittest.mock.patch.multiple(made.Session, get=slow(made.Session.get, True),
+                                               send=slow(made.Session.send, False)):
             return write(drill, n)
     with unittest.mock.patch.object(run.Drill, "stopped_write", one):
         old, new = run.releases(base, args)

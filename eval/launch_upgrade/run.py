@@ -185,6 +185,11 @@ def settle(session, asked):
     return answers
 
 
+# A line of the note once `remark("Told while it was indexing")` is written to it.
+TOLD = re.compile(r"- \[note\] Told while it was indexing #inferred \(by:claude-code@[0-9a-f]+ \d{4}-\d\d-\d\d\) "
+                  r"src:\[\[Harbour meeting\]\] @m1 \(\d{4}-\d\d-\d\d\)")
+
+
 def remark(text):
     return {"category": "note", "text": text, "provenance": "inferred", "sources": [{"title": "Harbour meeting", "at": "m1"}]}
 
@@ -662,6 +667,7 @@ class Drill:
             else:                   # killed without an answer, a little later each time
                 session.send("note_append", write)
                 time.sleep(n * 0.0004)
+            # A signal of somebody else between these two cannot be told from this one.
             ended = session.proc.poll()
             session.kill()
             require(ended is None and session.proc.returncode == -signal.SIGKILL, "the server ended by itself with",
@@ -684,6 +690,9 @@ class Drill:
                 write["expected_checksum"] = note["loc"]["checksum"]
                 receipts.append(again.get("note_append", **write))
             settle(again, self.asked)
+        # An unanswered write has no other receipt than what was read, so that is held to what was asked.
+        receipt, = receipts[-1]["text"]
+        require(TOLD.fullmatch(receipt), "a write that was cut off is not what was asked for:", receipt)
         found = clients.changed_notes(self.written, self.notes(), receipts)
         require(not found, "after a write that was cut off:", found)
         return whole, end

@@ -425,7 +425,7 @@ export function Onboarding(props: OnboardingProps) {
     first: FirstMemory | null;
     /**
      * The note it is, while the live event of its write is awaited. Undefined until it is
-     * listed, and null once no event is awaited.
+     * listed: a count does not say which note it counted. Null once no event is awaited.
      */
     only: string | null | undefined;
     told: boolean;
@@ -474,8 +474,9 @@ export function Onboarding(props: OnboardingProps) {
   useEffect(() => {
     if (first) report.current?.(first);
   }, [first]);
-  // An event that is still not there is not waited for: a later write is no first note.
-  const waiting = unnamed !== null;
+  // An event that is still not there is not waited for: a later write is no first note. One that
+  // came in time can wait for the listing.
+  const waiting = unnamed !== null && write === null;
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setTimeout(() => {
