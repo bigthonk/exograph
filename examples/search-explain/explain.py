@@ -1,0 +1,180 @@
+"""Explain a notes search against one line you can read in a local Exograph root."""
+
+import argparse
+from datetime import date
+import json
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval"))
+import mcp  # noqa: E402
+
+MAX_PAGES = 10
+
+
+class Unavailable(Exception):
+    """No reliable comparison. Do not forward tool errors or candidate names."""
+
+
+def checked(server, tool, args):
+    ok, body, _ = server.call(tool, args)
+    if (not ok or mcp.check(tool, args, ok, body)
+            or any(body.get(k) for k in ("truncated", "cut", "partial", "unindexed", "skipped"))):
+        raise Unavailable
+    return body
+
+
+def read_line(server, ref):
+    body = checked(server, "read", {**ref, "verbosity": "detailed"})
+    # A path can resolve as a title. Only accept the exact requested location.
+    if any(body["loc"].get(k) != v for k, v in ref.items()):
+        raise Unavailable
+    return body
+
+
+def locate(server, search, target):
+    """Count actual hits (including titles) until the target or the end."""
+    args = search.copy()
+    rank = 0
+    for page in range(1, MAX_PAGES + 1):
+        body = checked(server, "search", args)
+        if page == 1:
+            vaults = body["vaults"]
+            fallback = body.get("match") == "partial"
+        elif body["vaults"] != vaults or (body.get("match") == "partial") != fallback:
+            raise Unavailable
+
+        found = None
+        for hit in body["hits"]:
+            rank += 1
+            if hit["scope"] != "notes" or hit.get("cut"):
+                raise Unavailable
+            loc = hit["loc"]
+            if (loc["vault"], loc["note"]) != (target["vault"], target["note"]):
+                continue
+            if loc["checksum"] != target["checksum"]:
+                raise Unavailable
+            if loc.get("lines") == target["lines"]:
+                found = rank
+        if found or not body["more"]:
+            return found, page, vaults, fallback
+        args["cursor"] = body["cursor"]
+    raise Unavailable
+
+
+def date_hint(body, day):
+    valid = next((row["valid"] for row in body.get("lines", []) if "valid" in row), None)
+    if not valid:
+        return "This line has no recorded validity interval for the as_of filter."
+    if day < valid["from"]:
+        return f"The recorded interval starts on {valid['from']}, after the requested date."
+    if "to" in valid and day >= valid["to"]:
+        return f"This line stopped applying on {valid['to']}. The end date is exclusive."
+    return "The requested date falls within the recorded validity interval."
+
+
+def explain(server, search, ref):
+    body = read_line(server, ref)
+    rank, page, vaults, fallback = locate(server, search, body["loc"])
+    if read_line(server, ref) != body:
+        raise Unavailable
+
+    if rank is None:
+        report = ["Search did not return this line on any page."]
+    else:
+        report = [f"Search returned this line at rank {rank} on page {page}."]
+        if page > 1:
+            report.append("The first page ended earlier. Follow the search cursor to see it.")
+    if fallback:
+        report.append("Search returned partial matches. Clients requiring all words drop them.")
+    if ref["vault"] not in vaults:
+        report.append("The reference is outside the searched vaults.")
+    path = search.get("path")
+    if path and ref["note"] != path and not ref["note"].startswith(path + "/"):
+        report.append("The reference is outside the search path.")
+    if "as_of" in search:
+        report.append(date_hint(body, search["as_of"]))
+    elif body.get("superseded"):
+        report.append("Search had no date filter. A replacement link alone does not hide a hit.")
+
+    # These are observations about the visible line, not a reimplementation of search.
+    text = body["text"].rstrip("\r\n")
+    report.append("Line text " + json.dumps(text[:240]) + (" (excerpt)" if len(text) > 240 else ""))
+    query = search["query"]
+    if search["mode"] == "literal":
+        if query.casefold() not in text.casefold():
+            report.append("The literal phrase does not appear on this line ignoring case.")
+    else:
+        folded = text.casefold()
+        missing = [word for word in query.split() if word.casefold() not in folded]
+        if missing:
+            report.append("Query terms absent as typed on this line (ignoring case) "
+                          + json.dumps(missing))
+            report.append("Words can also match across a note.")
+
+    # Offer an exact substring, never send the line back as a new search query.
+    phrase = re.match(r"(?:- \[[\w-]+\] )?([\w-]+ [\w-]+)\b", text[:240])
+    if (rank is None or fallback) and phrase and "*" not in ref["note"] and "as_of" not in search:
+        retry = dict(scope=["notes"], vault=[ref["vault"]], path=ref["note"],
+                     mode="literal", query=phrase[1])
+        report.append("Try this wording with search " + json.dumps(retry))
+    report.append("Open this line with read " + json.dumps({**ref, "verbosity": "detailed"}))
+    for entry in body.get("superseded", []):
+        for loc in entry["by"]:
+            other = {k: loc[k] for k in ("vault", "note", "lines")}
+            report.append("Check the replacement and its dates with read "
+                          + json.dumps({**other, "verbosity": "detailed"}))
+    report.append("Search shows the order of hits. Its internal ranking reasons are unavailable.")
+    return "\n".join(report)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("query")
+    parser.add_argument("--binary", default="exograph")
+    parser.add_argument("--root", required=True)
+    parser.add_argument("--as", dest="actor", required=True)
+    parser.add_argument("--for", dest="principal")
+    parser.add_argument("--vault", required=True, help="exact vault for read")
+    parser.add_argument("--note", required=True, help="exact vault-relative path")
+    parser.add_argument("--line", type=int, required=True, help="one-based line number")
+    parser.add_argument("--mode", choices=("words", "literal"), default="words")
+    parser.add_argument("--as-of", type=date.fromisoformat, metavar="YYYY-MM-DD")
+    parser.add_argument("--search-vault", help="limit search to a vault or pattern")
+    parser.add_argument("--path", help="limit search to a vault-relative path or directory")
+    parser.add_argument("--limit", type=int, default=20, help="hits per page (1 to 200)")
+    args = parser.parse_args()
+    if not args.query.strip() or args.line < 1 or not 1 <= args.limit <= 200:
+        parser.error("provide a query, a positive line number and a limit between 1 and 200")
+    ref = dict(vault=args.vault, note=args.note, lines=[args.line, args.line])
+    search = dict(scope=["notes"], query=args.query, mode=args.mode, limit=args.limit)
+    if args.path is not None:
+        if "*" in args.path or any(p in ("", ".", "..") for p in args.path.split("/")):
+            parser.error("use a plain relative path without wildcards or a trailing slash")
+        search["path"] = args.path
+    if args.search_vault is not None:
+        search["vault"] = [args.search_vault]
+    if args.as_of:
+        search["as_of"] = args.as_of.isoformat()
+    flags = ["--as", args.actor]
+    if args.principal is not None:
+        flags.extend(["--for", args.principal])
+
+    try:
+        server = mcp.Server(args.binary, args.root, flags)
+        try:
+            server.handshake("search-explain", "1")
+            result = explain(server, search, ref)
+        finally:
+            server.close()
+            server.proc.stdout.close()
+    except (Unavailable, OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError):
+        print("Comparison unavailable. Check the reference, caller, index and search limits.")
+        return 1
+    print(result)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
