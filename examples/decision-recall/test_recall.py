@@ -211,6 +211,23 @@ class Limits(unittest.TestCase):
         with self.assertRaises(recall.Incomplete):
             recall.find(search, "window")
 
+    def test_alias_stays_active_until_its_replacement_starts(self):
+        loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}
+        new = dict(loc, lines=[2, 2])
+        alias = {"loc": loc, "text": ['Alias: "image receipt" = "photo proof"'],
+                 "line": {"valid": {"from": "2020", "to": "2099"}}, "superseded_by": [new]}
+        future = {"loc": new, "text": ['Alias: "image receipt" = "scan slip"'],
+                  "line": {"valid": {"from": "2099"}}}
+        rule = {"loc": dict(loc, lines=[3, 3]), "text": ["photo proof for refunds"]}
+        search = Mock()
+        for hits in ([alias, future, rule], [rule, future, alias]):
+            search.hits.return_value = hits
+            candidate, = recall.find(search, "image receipt refunds")["candidates"]
+            self.assertEqual(candidate["loc"], rule["loc"])
+            self.assertEqual(candidate["reason"]["source"], loc)
+        future["line"]["valid"]["from"] = "2021"
+        self.assertFalse(recall.find(search, "image receipt refunds")["candidates"])
+
     def test_gate_requires_vocabulary_gain_and_no_regressions(self):
         hit = (True, True, False, False)
         miss = (False, False, False, False)

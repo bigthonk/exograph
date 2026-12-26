@@ -180,24 +180,30 @@ def expired(hit, today):
     return end and end <= today
 
 
-def follow(hit, lines, today):
+def started_hits(hits, today):
+    """Remove only visibly future links, before separating aliases and claims."""
+    future = {location(hit["loc"]) for hit in hits
+              if "lines" in hit["loc"] and start(hit) > today}
+    for hit in hits:
+        if "lines" not in hit["loc"] or start(hit) > today:
+            continue
+        links = hit.get("superseded_by", [])
+        # Leave oversized forks unresolved without examining their targets.
+        if future and 0 < len(links) <= MAX_SUCCESSORS:
+            hit = dict(hit, superseded_by=[loc for loc in links if location(loc) not in future])
+        yield hit
+
+
+def follow(hit, lines):
     """Only the server's visible forward edges can join two claims (contract 4.4)."""
     chain = []
     while replacements := hit.get("superseded_by"):
-        if len(replacements) > MAX_SUCCESSORS:
+        if len(replacements) != 1:
             raise Incomplete
-        successor = None
-        for loc in replacements:
-            target = lines.get(location(loc))
-            if not target or not start(target):
-                raise Incomplete
-            if start(target) > today:
-                continue
-            if successor is not None or project(loc) != project(hit["loc"]):
-                raise Incomplete
-            successor = target
-        if successor is None:
-            break
+        successor = lines.get(location(replacements[0]))
+        if (not successor or project(successor["loc"]) != project(hit["loc"])
+                or not start(successor)):
+            raise Incomplete
         if len(chain) == MAX_CHAIN or hit["loc"] in chain:
             raise Incomplete
         chain.append(hit["loc"])
@@ -218,14 +224,11 @@ def find(search, question):
     lines = {}
     aliases = defaultdict(list)
     today = date.today().isoformat()
-    for hit in search.hits(".", "regex"):
+    for hit in started_hits(search.hits(".", "regex"), today):
         loc = hit["loc"]
-        if "lines" not in loc:  # Title.
-            continue
         text = claim(hit)
         declaration = ALIAS.fullmatch(text)
-        # Retain future lines for date checks on incoming links only.
-        if declaration and start(hit) <= today:
+        if declaration:
             if not hit.get("superseded_by") and not expired(hit, today):
                 left, right = map(tokens, declaration.groups())
                 pairs = aliases[project(loc)]
@@ -242,8 +245,6 @@ def find(search, question):
     fragments = []
     incomplete = False
     for hit in lines.values():
-        if start(hit) > today:
-            continue
         source = hit["loc"]
         text = claim(hit)
         words = tokens(text)
@@ -257,7 +258,7 @@ def find(search, question):
                     fragments.append((source, text, sorted(shared)))
                 continue
         try:
-            hit, chain = follow(hit, lines, today)
+            hit, chain = follow(hit, lines)
         except Incomplete:
             # The scan was complete. Only this path lacks usable evidence.
             incomplete = True
