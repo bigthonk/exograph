@@ -73,7 +73,7 @@ for (const colorScheme of ['light', 'dark']) {
     test(`the opening screen offers each next step, ${viewport.width} ${colorScheme}`, async t => {
       const page = await open(t, '', viewport, { colorScheme });
       assert.equal((await page.locator('h1').innerText()).replace(/\s+/g, ' '), 'The model is one node.');
-      assert.equal(await page.locator('#mission h2').innerText(), 'Five agents agree. How many observations do you have?');
+      assert.equal(await page.locator('#mission h2').innerText(), 'What if the smartest member of the team is a model?');
       for (const target of ['atlas/index.html', 'mission/index.html', '#install', 'start/index.html']) {
         const link = page.locator(`.pitch a[href="${target}"]`);
         assert.equal(await link.count(), 1, target);
@@ -227,13 +227,13 @@ test('a keyboard reaches the navigation and the next steps, with the focus in si
 test('without JavaScript the page still fits and every step is there', async t => {
   const page = await open(t, '', phone, { javaScriptEnabled: false });
   assert.deepEqual(await spills(page), []);
-  assert.ok(await page.locator(`#mission a[href="${evidence}"]`).isVisible());
+  assert.ok(await page.locator(`footer a[href="${evidence}"]`).isVisible());
   await page.locator('#benchmarks summary').click();
   await page.getByText(/6bc1419/).waitFor();
 });
 
 test('the homepage leads to each page beside it', async t => {
-  for (const [folder, section] of [['experience', '#mission'], ['mission', '.pitch'], ['agents', '#agents'], ['engineering', '#benchmarks'],
+  for (const [folder, section] of [['mission', '.pitch'], ['agents', '#agents'], ['engineering', '#benchmarks'],
     ['atlas', '.pitch'], ['start', '.pitch']]) {
     for (const from of [section, 'footer']) {
       const page = await open(t, '', phone);

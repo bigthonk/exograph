@@ -61,39 +61,29 @@
   <h1 id="promise">The model is <em>one node.</em></h1>
   <p class="lead">When I look at an AI lab, I see two kinds of intelligence. One is being trained. The other is doing the training.</p>
   <p>A researcher spots a failure. A colleague explains it. An engineer turns that insight into a test. Years later the lab still catches the mistake, even if all three have left.</p>
-  <p>An organization can be smarter than the sum of its members. A model is one node in that larger intelligence, alongside people and the software they build.</p>
-  <p>I’m building <strong>Exograph</strong> to give that network a memory.</p>
+  <p>A good organization is smarter than its smartest member. That’s why we form teams. Together we can solve problems none of us could solve alone.</p>
+  <p>A model is one node in that network. <strong>Exograph</strong> is the shared memory I’m building for it.</p>
   <div class="actions">
     <a class="button" href="atlas/index.html">Explore Atlas</a>
     <a class="button quiet" href="mission/index.html">Read the essay</a>
   </div>
   <p class="small">Open source · <a href="#install">Install Exograph</a> · <a href="start/index.html">Quickstart</a></p>
-  <noscript><p class="small"><a href="#file">Read the example</a></p></noscript>
  </div>
 </section>
 
-<section class="band mission" id="singularity" aria-labelledby="singularity-title">
-  <h2 id="singularity-title">Then the model goes to work in the lab.</h2>
-  <p>I suspect we’ve already built models smarter than we are. But when I think about the singularity we’re living through, I keep coming back to the lab.</p>
-  <p>A statistical model spots a pattern in past failures. A language model suggests an explanation. A deterministic program replays the failure. A researcher sees that the test is asking the wrong question.</p>
-  <p>What the researcher learned can now change how the next model is trained. And that model can help the lab ask a better question.</p>
-  <p>That’s how intelligence compounds. How fast it compounds depends on how well the participants can share what they learn, including what they got wrong.</p>
-</section>
-
 <section class="band mission" id="mission" aria-labelledby="mission-title">
-  <h2 id="mission-title">Five agents agree. How many observations do you have?</h2>
-  <p>If each agent ran its own experiment, you might have five. If they all read the same report, you have one.</p>
-  <p>Search can find all five answers. To know how much weight to give them, you need to know where each came from. That’s <strong>provenance</strong>.</p>
-  <p>Now imagine someone finds a mistake in the report. You want to follow those connections in reverse, from the faulty observation to the conclusions and decisions that relied on it.</p>
-  <p>Exograph is an open-source memory system for people and AI agents. It keeps those relationships alongside the words. You can see who made a claim, what they cited, what they inferred and who later corrected it.</p>
-  <p><a href="experience/index.html">How an agent found a contradiction that wasn’t there</a></p>
+  <h2 id="mission-title">What if the smartest member of the team is a model?</h2>
+  <p>I suspect we’ve already built models smarter than any one of us. I’d still rather have the whole lab.</p>
+  <p>Think about the test that engineer wrote. A model can now use it to check a thousand variations of an idea the researcher tried once. One of those variations might reveal something the researcher missed. That discovery changes the next experiment, and eventually the next model.</p>
+  <p>This is where I think a team can become smarter even than the sum of its members. Each discovery changes what everyone else can do. The better the network is at sharing what it learns, the faster that advantage compounds.</p>
+  <p>That’s the part of the singularity I think we’re already living through.</p>
 </section>
 
 <section class="band" id="benchmarks" aria-labelledby="benchmarks-h">
   <h2 id="benchmarks-h">Why I built it</h2>
   <p>The labs already ship memory. The trouble is that I work with several of them at once. When one model proposes a fix, another writes it and a test runner checks it, I want to be able to trace the reasoning across all three.</p>
   <p>The built-in memories I’ve tried leave that history split across tools. That’s a powerful form of vendor lock-in. The more an assistant learns about my work, the more it costs me to choose a different one.</p>
-  <p>I built Exograph so that what I learn with one tool makes the next one more useful. It’s open source, and the graph lives on my machine.</p>
+  <p>I built Exograph so that what I learn with one tool makes the next one more useful. It’s an open-source graph that connects a decision to who made it, the evidence behind it and what changed later.</p>
   <p>Longer term, I want independently run graphs to connect. Imagine being able to trace an engineering decision in one organization back to a finding in another, with each side choosing what to share.</p>
   <p><a href="mission/index.html">Read the full essay</a> · <a href="engineering/index.html">Why Rust and Rattle</a></p>
   <details>
@@ -128,9 +118,7 @@
 </section>
 
 <section class="band" id="file" aria-labelledby="file-h">
-  <p class="eyebrow">Inside a shared note</p>
-  <h2 id="file-h">What does a correction look like?</h2>
-  <p class="lead">Exograph shares the notes you and your agents write. It doesn’t collect your chats. Here’s how a correction travels between two assistants.</p>
+  <h2 id="file-h">Example note</h2>
   <figure class="thread">
     <ol>
       <li class="slip right">
@@ -155,7 +143,7 @@
       </li>
     </ol>
     <figcaption>An invented example. The clients are simulated; the lines are
-      <a href="#markdown">real output</a>.</figcaption>
+      real output.</figcaption>
   </figure>
   <details id="markdown">
   <summary>Open the underlying Markdown</summary>
@@ -242,11 +230,7 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
 
 <section class="band" id="data" aria-labelledby="data-h">
   <h2 id="data-h">Where your notes live</h2>
-  <p class="lead">You choose what to record. This website can’t read your notes and has no visitor tracking.</p>
-  <ul class="facts">
-    <li><b>On your computer</b> Exograph saves plain Markdown in <code>~/exograph</code> by default. You can keep the files, back them up or move them. No account required.</li>
-    <li><b>On a server you run · Preview</b> Vault permissions limit which notes a client can read. All clients can read indexed code. <a href="https://github.com/bigthonk/exograph/blob/main/docs/GUIDE.md#self-hosted-quickstart">Self-hosting guide ↗</a></li>
-  </ul>
+  <p class="lead">On your computer.</p>
 </section>
 
 <section class="band" id="limits" aria-labelledby="limits-h">
@@ -268,6 +252,7 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
       <a href="start/index.html">Quickstart</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#data">Data</a>
+      <a href="#markdown">Markdown example</a>
       <a href="#limits">Limits</a>
       <a href="#agents">Agent setup</a>
       <a href="scenarios/index.html">Decision stories</a>

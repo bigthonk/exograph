@@ -54,9 +54,9 @@ for (const [width, height, colorScheme] of [
     const homeScan = await new AxeBuilder({ page }).analyze();
     assert.deepEqual(homeScan.violations.map(v => [v.id, v.nodes.map(n => n.target)]), []);
     const argument = page.locator('#mission');
-    await expect(argument.getByRole('heading')).toContainText('Five agents agree');
-    await expect(argument).toContainText('provenance');
-    await expect(argument.getByRole('link')).toHaveAttribute('href', 'experience/index.html');
+    await expect(argument.getByRole('heading')).toContainText('smartest member');
+    await expect(argument).toContainText('compounds');
+    await expect(page.locator('#file')).toBeHidden();
     await page.locator('a[href="#markdown"]').press('Enter');
     await expect(page.locator('#markdown pre')).toBeVisible();
     await expect(page.locator('#markdown pre')).toContainText('The launch is Friday');

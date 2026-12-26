@@ -98,8 +98,7 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
 
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter'); // Skip to content
-    for (const target of ['atlas/index.html', 'mission/index.html', '#install', 'start/index.html',
-      '#file']) {
+    for (const target of ['atlas/index.html', 'mission/index.html', '#install', 'start/index.html']) {
       await page.keyboard.press('Tab');
       const link = page.locator(':focus');
       assert.equal(await link.getAttribute('href'), target);
@@ -108,7 +107,7 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
       assert.ok(box.y >= 0 && box.y + box.height <= height, target);
     }
     await page.keyboard.press('Enter');
-    await expect(page.locator('#file h2')).toBeInViewport();
+    await expect(page.locator('h1')).toHaveText('Your first memory handoff');
   });
 
   for (const colorScheme of ['light', 'dark']) {
