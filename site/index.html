@@ -194,12 +194,12 @@ curl -fsSL -O https://github.com/bigthonk/exograph/releases/latest/download/inst
     <details class="route">
       <summary>Cargo (legacy)</summary>
       <pre><code>cargo install exograph</code></pre>
-      <p>Builds 0.1.0 from source, with Rust 1.100 or later and a C compiler.</p>
+      <p>Builds 0.1.0 from source, with Rust 1.100 or later and a C compiler. Its
+        <code>init</code> replaces a Codex server named <code>exograph</code>.</p>
     </details>
   </div>
 
   <h3>Connect your assistant</h3>
-  <p>Check <code>exograph --version</code> first. Unless it says <code>exograph 0.2.0</code>, don't run <code>init</code>: 0.1.0 can replace a Codex server named <code>exograph</code>.</p>
   <pre class="big"><code>exograph init</code></pre>
   <p class="lead">This makes your memory in <code>~/exograph</code> and adds Exograph to the
     clients below that it finds on your machine. Restart one that <code>init</code> lists as
