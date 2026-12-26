@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router';
 import { useReadySession } from '../app/session-context';
 import { Page } from '../components/Page';
 import { ConnectionTest } from './ConnectionTest';
+import { IdentityCheck } from './IdentityCheck';
 import { SharedCheck } from './SharedCheck';
 
 const SELECT = 'min-h-9 max-w-full rounded-md border border-line-control bg-surface-2 px-3 text-md';
@@ -110,17 +111,33 @@ function Undo({ client }: { client: Client }) {
   );
 }
 
-function Registration({ client, os, person }: { client: Client; os: string; person: string }) {
+function Registration({
+  client,
+  os,
+  person,
+  hasSharedVault,
+}: {
+  client: Client;
+  os: string;
+  person: string;
+  hasSharedVault: boolean;
+}) {
   const [entry, setEntry] = useState('');
   const level = support(client, os);
   const agent = `agent:${client.id}`;
   if (level === UNAVAILABLE) {
-    return os === 'Linux' ? (
-      <p>Setup has no supported steps for {client.label} on Linux. Choose another client.</p>
-    ) : (
-      <p>This checklist supports Linux and macOS only.</p>
+    return (
+      <>
+        {os === 'Linux' ? (
+          <p>Setup has no supported steps for {client.label} on Linux. Choose another client.</p>
+        ) : (
+          <p>This checklist supports Linux and macOS only.</p>
+        )}
+        <IdentityCheck />
+      </>
     );
   }
+  const ready = entry === 'new' || entry === 'matches';
   return (
     <>
       <section className="space-y-3 border-t border-line pt-5">
@@ -185,9 +202,9 @@ function Registration({ client, os, person }: { client: Client; os: string; pers
         {entry === 'matches' ? (
           <p>Keep this entry. Restart the client if you just added it.</p>
         ) : null}
-        {entry === 'new' || entry === 'matches' ? <Undo client={client} /> : null}
+        {ready ? <Undo client={client} /> : null}
       </section>
-      {entry === 'new' || entry === 'matches' ? (
+      {ready ? (
         <>
           <ConnectionTest person={person} agent={agent} />
           <SharedCheck
@@ -197,6 +214,7 @@ function Registration({ client, os, person }: { client: Client; os: string; pers
           />
         </>
       ) : null}
+      <IdentityCheck hasSharedCheck={ready && hasSharedVault} />
     </>
   );
 }
@@ -208,21 +226,30 @@ export default function SetupPage() {
   const os = platforms.find((platform) => platform === params.get('os')) ?? '';
   const client = clients.find((item) => item.id === params.get('client'));
   const person = /^person:([a-z0-9][a-zA-Z0-9-]*)$/.exec(caller.actor)?.[1];
+  const hasSharedVault = vaults.read.some(
+    (v) => (v === 'org' || /^team\/[a-z0-9][a-zA-Z0-9-]*$/.test(v)) && vaults.write.includes(v),
+  );
   return (
     <Page title="Setup" description="Connect one assistant and check what it saved.">
       <div className="max-w-3xl space-y-5 rounded-lg border border-line bg-surface p-5 text-md wrap-anywhere shadow-sm">
         {mode === 'hosted' ? (
-          <p>
-            This checklist connects a local root. For a shared server ask its owner for the MCP
-            endpoint and your own credential. Keep this tab’s token private.
-          </p>
+          <>
+            <p>
+              This checklist connects a local root. For a shared server ask its owner for the MCP
+              endpoint and your own credential. Keep this tab’s token private.
+            </p>
+            <IdentityCheck />
+          </>
         ) : !person ||
           !vaults.read.includes(`person/${person}`) ||
           !vaults.write.includes(`person/${person}`) ? (
-          <p>
-            Open the local UI as a person who can read and write their personal vault to test a
-            connection.
-          </p>
+          <>
+            <p>
+              Open the local UI as a person who can read and write their personal vault to test a
+              connection.
+            </p>
+            <IdentityCheck />
+          </>
         ) : (
           <>
             <section className="space-y-3">
@@ -283,8 +310,11 @@ export default function SetupPage() {
                 client={client}
                 os={os}
                 person={person}
+                hasSharedVault={hasSharedVault}
               />
-            ) : null}
+            ) : (
+              <IdentityCheck />
+            )}
           </>
         )}
       </div>

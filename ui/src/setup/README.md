@@ -1,9 +1,11 @@
-# Check whether a second assistant can cite the same note
+# Setup checks for a second assistant
 
-Open the local UI for your project and choose **Setup** (`g`, then `c`). Follow the
-[one-assistant checklist](../../README.md#connect-just-one-assistant) for the first
-client. You can stop there. The optional check uses a separate note and never
-sends the personal test to the second client.
+Open the UI for your project and choose **Setup** (`g`, then `c`). Follow the
+[one-assistant checklist](../../README.md#connect-just-one-assistant) for a local
+client. You can stop there. Both optional checks below are separate from your
+personal test note.
+
+## Check whether a second assistant can cite the same note
 
 1. Choose **Check two assistants**, a shared vault and a different, already
    configured assistant. Compare both active registrations with the absolute
@@ -34,19 +36,98 @@ complete list. `NOT_FOUND` can mean missing data or restricted access.
 `UNKNOWN`, an incomplete read or an unready index leaves the check unresolved.
 Do not broaden permissions or copy a private record to get a match.
 
+## Compare two assistant identities
+
+The shared-note marker checks whether two clients can see the same note, not
+whether they accidentally share the same identity. Use **Compare two assistant
+identities** to compare caller observations without writing any note.
+
+- **Local UI**: open **Setup** and choose **Compare two assistant identities**
+  at any step, including when investigating an uncertain or mismatched
+  registration (`Different root, identity or unsure`).
+- **Hosted server** (or a local caller without personal vault write access):
+  open **Setup** and choose **Compare two assistant identities** directly. No
+  local registration commands are shown on hosted servers.
+
+1. Copy the **Identity check prompt** and send it in a fresh chat with each
+   assistant. Approve only the read-only `status` call (`{"verbosity":"detailed"}`).
+2. Paste each JSON reply into **First assistant’s identity report** and
+   **Second assistant’s identity report**, or choose **Load observed writers** to
+   pick from recorded assistant writes in vaults you can read on this server.
+   Never paste bearer tokens, credentials, or transcripts.
+3. Choose **Compare identities** to distinguish:
+   - **Same actor**: both observations end at the same actor (either an identical
+     chain, as from a copied configuration or reused credential, or the same
+     team-owned agent acting through different chains). Intentional shared setups
+     are allowed; when both reports include complete write-author records, writes
+     from both clients share the same actor attribution (when `status.author` is
+     omitted, such as for a non-writing caller, the check establishes reported
+     caller identity only).
+   - **Shared owner with distinct agents**: distinct actors with the same
+     recorded owner (for example, two agents owned by one person or one team).
+   - **Shared principal with distinct agents and different owners**: distinct
+     agents acting for the same delegated principal while owned by different
+     teams.
+   - **Independent principals**: distinct actors belonging to different
+     principals and different recorded owners.
+   - **Unverified caller report**: malformed text, pasted credential-like strings
+     (cleared immediately without keeping or echoing them), implicit legacy
+     authors, or contradictory fields within or across reports (such as
+     mismatched `chain`, `actor`, `identity_trust`, `owners`, `kind`, `origin`,
+     or `server.principal`).
+   - **Missing identity evidence**: blank inputs, `UNKNOWN`/`NO_ACCESS`,
+     truncated (`cut`) responses, missing `chain` or `identity_trust`, agent
+     comparisons missing `author.owners` (where shared ownership cannot be ruled
+     out), selecting the exact same server-observed writer entry for both sides,
+     or selecting two separate historical entries that record the same writer
+     identity (across vaults or trust modes). Missing data is never treated as a
+     negative result.
+4. **Cancel comparison** closes the panel and aborts any pending read of
+   observed writers without affecting the personal test or shared-note check.
+
+### Trust and limitations
+
+- **Local trust (`local`)**: over local stdio (`exograph serve --root`), the
+  server applies `--as` and `--for` from launch settings. It enforces vault reach
+  for answers, but proves nothing about which application ran.
+- **Credential-backed trust (`credential`)**: on a hosted server
+  (`exograph serve --http`), the server authenticates the reported caller chain
+  from a bearer credential checked on every request. The status observations
+  show the authenticated chain and trust mode—not which credential ID was used,
+  which app or person holds the token, or whether two clients share one token or
+  hold separate credentials issued for the same chain.
+- **Self-reported replies vs. server-observed writes**: pasted `status` replies
+  are self-reported and cannot prove which app sent them or that both clients
+  point to the same root. Historical write records establish recorded
+  attribution at write time, not which live client applications produced them.
+  In the local Setup checklist, combine with **Check two assistants** to test
+  shared root visibility; on a hosted server, confirm both clients point to the
+  same server URL and can read the same shared vault, and audit issued
+  credentials with `exograph credential list` on the host alongside each client’s
+  configuration (never paste tokens into Setup).
+- **Access boundaries**: **Load observed writers** inspects only the latest page
+  (up to 50 entries) of `GET /api/activity` within the signed-in caller’s
+  readable vaults, skipping truncated, non-assistant, and implicit records. An
+  empty page—or a page where every inspected entry was skipped—means no eligible
+  complete assistant writes appeared in that scanned window, not that two
+  configurations are distinct; when `more` is set, older pages were not scanned.
+  Refreshing rebuilds retained entries from the new page and clears stale
+  server-observed selections that are no longer confirmed.
+
 ## Repeat with synthetic clients
 
 From the repository root with the UI dependencies and Playwright Chromium
-installed, run the Setup tests and the two-root check. The latter starts a
-local UI and stdio MCP processes in a temporary home. It puts different text
-at the same vault and path in another root and checks both citations. It
-does not test real applications or model behavior.
+installed, run the Setup tests and the synthetic client checks. They start local
+UI, hosted HTTP, and stdio MCP processes in temporary homes with invented
+identities only. They do not test real applications or model behavior.
 
 ```sh
 (cd ui && npm test -- src/setup && npm run build)
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph --features ui
 EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph" \
   node --experimental-strip-types ui/src/setup/check-shared.mjs
+EXOGRAPH_BIN="$PWD/rattle/rust/target/debug/exograph" \
+  node --experimental-strip-types ui/src/setup/check-identity.mjs
 ```
 
 Adjust `EXOGRAPH_BIN` if you set a custom Cargo target directory.
