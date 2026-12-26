@@ -65,20 +65,27 @@ hypothesis in that test only. A single save cannot prove a display bug.
   pairs and their topics. Other pairs do not generate questions. Topic
   names must match exactly. A project can have no observations, so check
   the spelling of project names yourself. Rank by
-  distinct projects (at least two), then lower estimated minutes, then
-  test ID. Greedily take those that fit `limit`, `per_topic` and the remaining
+  distinct projects reporting the failure (at least two), then lower
+  estimated minutes, then test ID. Include contrary observations such
+  as `single_save` in the citations, without counting them as failures.
+  Greedily take those that fit `limit`, `per_topic` and the remaining
   `minutes`. Each cap is a nonnegative integer. Costs are estimates.
 - `history` contains one entry per request ID, initially just
   `{"request": ...}`. Include only investigations for these patterns.
   History evidence must resolve to originals for the indicated test.
+  A request can cite both outcomes, including both sides of a dispute.
   Put readable decision and result references in `readable_context_refs`.
   The helper checks references and correlation. It cannot authenticate
   the records or judge whether a result's interpretation is sound.
 - Any pending request blocks that pattern. For completed work, include
   `result` and `closed_seq` on the entry. Use one shared event order for
   observations and closures, including when backfilling old records.
-  Only an original observed strictly after the latest closure reopens
-  the question. Rewording, a different request ID and copies do not.
+  Only an original failure observed strictly after the latest closure
+  reopens the question. A later success alone does not, even after a
+  supported result. Keep trial outputs in `result_refs` with their original
+  identities. The selector excludes them and their copies from discovery.
+  Keep the verified `limitations` as a list of strings suitable for this
+  audience. The report includes them with the request and attempt IDs.
   Even `failed` and `inconclusive` attempts exhaust this budget. Neither
   refutes the hypothesis. This rule groups all instances of a pattern
   and can suppress distinct causes with the same labels.

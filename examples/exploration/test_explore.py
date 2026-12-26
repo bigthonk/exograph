@@ -108,6 +108,8 @@ class Exploration(unittest.TestCase):
 
     def test_no_silent_truncation_of_evidence(self):
         for i in range(30):
+            if i == 29:
+                self.assertEqual(len(candidates(self.data)[0]["request"]["evidence_refs"]), 32)
             ref = f"extra-{i}"
             self.data["readable_refs"].append(ref)
             self.data["records"].append(dict(self.data["records"][0], ref=ref, seq=9 + i))
@@ -170,7 +172,61 @@ class Exploration(unittest.TestCase):
                 self.assertEqual(report["prior"][0]["evidence_refs"], ["a1", "b1", "c1"])
                 if outcome:
                     self.assertEqual(report["prior"][0]["result_refs"], ["trial"])
+                    self.assertEqual(report["prior"][0]["limitations"], ["Synthetic"])
+                    self.assertEqual(report["prior"][0]["attempt_id"], "run1")
+                self.assertEqual(report["prior"][0]["request_id"], "other-wording")
                 self.assertEqual(self.data, original)
+
+    def test_counterevidence_does_not_count_as_another_failure(self):
+        self.data["records"][2]["symptom"] = "single_save"
+        self.data["records"][1]["symptom"] = "single_save"
+        self.assertNotIn("retry_after_ack_loss", tests(self.data))
+        self.data["records"][1]["symptom"] = "duplicate_save"
+        self.policy["topics"] = ["writes"]
+        proposal = candidates(self.data)[0]
+        self.assertIn("single_save", proposal["novelty_reason"])
+        self.assertIn("c1", proposal["request"]["evidence_refs"])
+
+    def test_shared_request_can_cite_both_sides(self):
+        self.remember(None)
+        self.data["readable_refs"].append("s1")
+        self.data["records"].append(dict(self.data["records"][1], ref="s1", seq=8,
+                                         symptom="single_save"))
+        self.data["readable_context_refs"] = ["decision"]
+        self.data["history"][0]["request"].update(
+            evidence_refs=["a1", "s1"], decision_refs=["decision"])
+        self.assertEqual(tests(self.data), ["rename"])
+        self.assertEqual(explore.propose(self.data)["prior"][0]["outcome"], "pending")
+
+    def test_a_trial_cannot_reopen_itself(self):
+        self.remember("supported")
+        self.data["readable_refs"].extend(["trial", "replay"])
+        self.data["records"].extend([dict(self.data["records"][0], ref="trial", seq=10),
+                                     {"ref": "replay", "repeats": "trial"}])
+        self.assertNotIn("retry_after_ack_loss", tests(self.data))
+        self.data["records"][-2]["symptom"] = "single_save"
+        self.assertNotIn("retry_after_ack_loss", tests(self.data))
+        self.data["records"][-2]["project"] = "Elsewhere"
+        self.assertEqual(explore.propose(self.data)["coverage"], "incomplete")
+
+    def test_a_later_success_alone_does_not_reopen_a_failure_pattern(self):
+        self.remember("supported")
+        self.data["readable_refs"].append("s1")
+        self.data["records"].append(dict(self.data["records"][1], ref="s1", seq=10,
+                                         symptom="single_save"))
+        self.assertNotIn("retry_after_ack_loss", tests(self.data))
+
+    def test_tied_closures_do_not_depend_on_input_order(self):
+        self.remember("refuted")
+        second = copy.deepcopy(self.data["history"][0])
+        second["request"]["id"] = "second"
+        second["result"].update(request_id="second", attempt_id="run2", outcome="failed")
+        self.data["history"].append(second)
+        self.data["readable_refs"].append("fresh")
+        self.data["records"].append(dict(self.data["records"][0], ref="fresh", seq=10))
+        first = candidates(self.data)[0]
+        self.data["history"].reverse()
+        self.assertEqual(first, candidates(self.data)[0])
 
     def test_only_later_independent_observation_reopens(self):
         first_id = candidates(self.data)[0]["request"]["id"]
@@ -235,6 +291,9 @@ class Exploration(unittest.TestCase):
             entry["result"] = dict(result, **change)
             self.assertEqual(explore.propose(self.data),
                              {"coverage": "incomplete", "candidates": [], "prior": []})
+        entry["result"] = result
+        del result["limitations"]
+        self.assertEqual(explore.propose(self.data)["coverage"], "incomplete")
 
     def test_partial_history_does_not_leak_or_reissue_work(self):
         self.remember("refuted")

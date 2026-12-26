@@ -100,7 +100,8 @@ def observations(snapshot):
         symptom = text(row["symptom"])
         text(row["project"])
         count(row["seq"])
-        if trigger in TESTS and TESTS[trigger].symptom == symptom:
+        test = TESTS.get(trigger)
+        if test and symptom in (test.symptom, test.alternative):
             groups[trigger].append(row)
     return roots, groups
 
@@ -124,11 +125,13 @@ def history(snapshot, roots, groups):
         require(len(keys) == 1)
         key = keys.pop()
         require(request["test_id"] == key)
-        item = {"test_id": key, "evidence_refs": sorted(refs), "outcome": "pending"}
+        item = {"test_id": key, "request_id": request_id,
+                "evidence_refs": sorted(refs), "outcome": "pending"}
         if "result" in entry:
             result = entry["result"]
             require(count(result["version"]) == 1 and result["request_id"] == request_id)
-            text(result["attempt_id"])
+            attempt_id = text(result["attempt_id"])
+            strings(result["limitations"])
             evidence = strings(result["result_refs"])
             require(evidence <= context)
             outcome = result["outcome"]
@@ -137,31 +140,39 @@ def history(snapshot, roots, groups):
                 require(evidence)
             closed = count(entry["closed_seq"])
             require(all(sequence[ref] <= closed for ref in refs))
-            item.update(outcome=outcome, closed_seq=closed, result_refs=sorted(evidence))
+            item.update(outcome=outcome, closed_seq=closed, result_refs=sorted(evidence),
+                        attempt_id=attempt_id, limitations=list(result["limitations"]))
         else:
             require("closed_seq" not in entry)
         prior[key].append(item)
     return prior
 
 
+def citations(rows, symptom):
+    return ", ".join(f'{row["project"]} [{row["ref"]}]' for row in rows
+                     if row["symptom"] == symptom)
+
+
 def candidate(key, rows, previous):
     test = TESTS[key]
     refs = [row["ref"] for row in rows]
-    citations = ", ".join(f'{row["project"]} [{row["ref"]}]' for row in rows)
-    reason = (f"{citations} report {test.symptom} after {key}. "
+    reason = (f"{citations(rows, test.symptom)} report {test.symptom} after {key}. "
               "The pattern spans projects. A direct check can separate a storage "
               "or index error from what the client shows.")
+    contrary = citations(rows, test.alternative)
+    if contrary:
+        reason += f" Reports of {test.alternative} include {contrary}."
     if previous:
         if any(item["outcome"] == "pending" for item in previous):
             return None
-        latest = max(previous, key=lambda item: item["closed_seq"])
-        later = [row["ref"] for row in rows if row["seq"] > latest["closed_seq"]]
+        closed = max(item["closed_seq"] for item in previous)
+        later = [row["ref"] for row in rows
+                 if row["seq"] > closed and row["symptom"] == test.symptom]
         if not later:
             return None
-        reason += f' New evidence after the {latest["outcome"]} result includes {", ".join(later)}.'
-        earlier = sorted({item["outcome"] for item in previous} - {latest["outcome"]})
-        if earlier:
-            reason += f' Other recorded outcomes include {", ".join(earlier)}.'
+        outcomes = sorted({item["outcome"] for item in previous})
+        reason += (f' Previous outcomes include {", ".join(outcomes)}.'
+                   f' New evidence since the last trial includes {", ".join(later)}.')
     require(len(refs) <= 32)
     identity = json.dumps([key, refs]).encode()
     return {
@@ -194,6 +205,8 @@ def select(snapshot):
     minutes = count(policy["minutes"])
     roots, groups = observations(snapshot)
     prior = history(snapshot, roots, groups)
+    trial_outputs = {roots[ref] for items in prior.values() for item in items
+                     for ref in item.get("result_refs", []) if ref in roots}
     ranked = []
     visible_prior = []
     for key, test in TESTS.items():
@@ -202,10 +215,14 @@ def select(snapshot):
         rows = [row for row in groups[key] if row["project"] in projects]
         scoped = {row["ref"] for row in rows}
         # Dropping even a wholly disjoint request could repeat an exhausted test.
-        for item in prior[key]:
+        for item in sorted(prior[key], key=lambda item: item["request_id"]):
             require(scoped.issuperset(item["evidence_refs"]))
+            for ref in item.get("result_refs", []):
+                if ref in roots:
+                    require(roots[ref] in scoped)
             visible_prior.append(item)
-        breadth = len({row["project"] for row in rows})
+        rows = [row for row in rows if row["ref"] not in trial_outputs]
+        breadth = len({row["project"] for row in rows if row["symptom"] == test.symptom})
         if breadth >= 2:
             ranked.append((-breadth, test.minutes, key, rows))
 
