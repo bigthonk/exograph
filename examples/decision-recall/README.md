@@ -52,8 +52,9 @@ before the finder sees any text. It skips titles and removes observation
 stamps, provenance tags, source markers, validity dates and line pointers
 before matching. It leaves plain source text intact. A project for alias
 purposes is one vault and one exact parent directory. An alias declaration
-occupies a whole claim and works in either direction. The finder skips
-superseded declarations and never caches vocabulary.
+occupies a whole claim and works in either direction. The finder never
+caches vocabulary. It skips expired declarations and those with replacement
+links unless all the links are within budget and visibly start in the future.
 
 The order is direct phrase, direct all words, the same two matches via a
 replacement, one recorded alias, one initialism, words split across a
@@ -85,7 +86,7 @@ An expired destination drops out.
 The finder also keeps some of the lexical context that strict words can
 return. When a direct match already holds every token, another line in
 that same note holding at least half the distinct tokens can fill a spare
-slot. It must have no replacement, future start or expired validity period.
+slot. It must have no remaining replacement link, future start or expired validity period.
 Its reason names the matching words and direct hit. It cannot lead, supply
 an alias or establish a rename. For example, `Swift badges` in Slate
 finds Swift first, followed by an unrelated Larkspur line sharing the
@@ -107,12 +108,16 @@ budget after receiving each page. No walk makes another call.
 Incomplete pages, changes to the vault list or a note's checksum and
 exhausted scan budgets raise `Incomplete` and withhold all results. After
 a complete scan a cycle, fork, depth or fan-out limit, or a missing,
-undated or out-of-project successor invalidates that path alone. Even a
-single shared word can start such a path. The finder marks
+undated or out-of-project successor invalidates that path alone. An alias
+declaration supplies vocabulary only, so a path into a started declaration
+also stops as incomplete. Even a single shared word can start such a path.
+The finder marks
 independently supported results with `incomplete: true` at the top level.
 If none remain it raises `Incomplete` and the CLI exits with an error.
 The comparison refuses to score incomplete coverage. Paging assumes a
-stable root. Narrow large searches with `--project`.
+stable root. Narrow large searches with `--project`. If that excludes a
+successor, even a future one, the finder cannot verify its date and treats
+the path as incomplete.
 
 ## Measurements
 
@@ -121,8 +126,9 @@ The [development cases](cases.tsv) are independent of
 `d67d38115` before aggregate scoring. The tables show the replay at
 `a29885d0e` after review. That revision preserves independent hits beside
 broken chains and excludes importing #874 from the timer. The scores,
-bytes and call counts were identical to the first run. A further replay
-at `c681cd635` after checking dates before forks also preserved these results.
+bytes and call counts were identical to the first run. Replays at
+`c681cd635` and `2699e58e9` after checking dates before forks and alias
+selection also preserved these results.
 To run the comparison with the
 unmodified [#874 finder](https://github.com/bigthonk/exograph/pull/874)
 from a clone with that history, use the portable binary above and a fresh
