@@ -86,6 +86,7 @@ A readable source can have lost the log tying it to the write.
 Exit 0 means every selected check passed. Exit 1 means review the report.
 Exit 2 means the drill could not run safely or complete the calls. Check
 paths, permissions, free space, JSON, local identity and binary version.
+Exit 130 means the drill handled an interrupt and produced no report.
 Each command has a ten-minute timeout. Keep the backup intact on any
 failure. A missing or unverifiable result cannot establish that the original
 never had a note or supporting evidence. For example, a commit outside the
