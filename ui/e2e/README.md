@@ -40,7 +40,10 @@ build` or `cargo test` in the same target directory produces, or a file of the b
 For the portable Rust build, run `ui/scripts/check-web.sh` from the repository root
 after installing the dependencies above. It runs the UI checks and the tests in `site/`,
 builds the portable binary for the host, then runs these journeys with
-`E2E_STRICT=1`. A skipped journey fails the check. See
+`E2E_STRICT=1`. A skipped journey fails the check. `ui/scripts/check-web.sh journeys` leaves
+out the other checks and passes its arguments to Playwright. CI gives each mode two runners
+that way, with `--shard`; when they come near the job's time limit, add a shard in
+`.github/workflows/web.yml`. See
 [CONTRIBUTING.md](../../CONTRIBUTING.md) for the full command sequence.
 
 The report, traces and screenshots of failures go to `target/ui-e2e/` at the

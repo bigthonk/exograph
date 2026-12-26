@@ -98,7 +98,9 @@ ui/scripts/check-web.sh
 
 The script checks the website's [sitemap](scripts/discovery/README.md), runs `npm run check`,
 tests the pages under `site/`, then builds the portable Rust binary with that UI and
-runs the journeys in strict mode. On Linux, add `--with-deps` to the Playwright install
+runs the journeys in strict mode. CI runs its parts on separate machines: `check-web.sh checks`
+is everything but the journeys, and `check-web.sh journeys --project=local --shard=1/2` is
+half of those of one mode. On Linux, add `--with-deps` to the Playwright install
 command if Chromium needs system libraries. Keep `target/ui-e2e/` private, including
 `run.log`. Failures can include sign-in links.
 
