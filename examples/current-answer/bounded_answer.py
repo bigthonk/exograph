@@ -57,9 +57,9 @@ class Ties:
 
     def __init__(self, answer):
         self.previous = {x["id"] for x in answer["previous"]}
-        # Every line that took effect, as a replacement withdrawn before its first day did not.
+        # Every line that took effect. A replacement withdrawn before its first day did not, nor one without a date.
         self.begun = {x["id"]: x for name in ("current", "unconfirmed", "previous") for x in answer[name]
-                      if x.get("ended", {}).get("how") != "withdrawn"}
+                      if x["from"] and x.get("ended", {}).get("how") != "withdrawn"}
         self.to = {}
         for x in [x for name in LISTS for x in answer[name]]:
             after = self.after(x)

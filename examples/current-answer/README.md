@@ -67,7 +67,8 @@ first day back, and each has its lines in the order of `--json`, the earliest fi
 **Always shown, and word for word**: the state, its reason and the day; every line under `current`,
 `upcoming`, `unconfirmed` and `undated` with its text, author, dates and citations; and each earlier line
 
-- that was replaced only by lines that nobody confirmed, with these,
+- that was replaced only by lines that nobody confirmed, with these, unless a line that somebody
+  stated or endorsed has replaced them since,
 - that is the last of its history, if the state is `previous` or `unknown`,
 - that replaced a line which holds all the same,
 - that contradicts a shown line, or that a shown line contradicts,

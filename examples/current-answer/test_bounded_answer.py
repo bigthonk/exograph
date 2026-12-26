@@ -18,9 +18,10 @@ import unittest
 import unittest.mock
 
 import bounded_answer as ba
+import current_answer as ca
 from cases import LISTS
 from test_current_answer import CASES, DOCUMENT, ask
-from test_properties import Line, Truth, ask as ask_model, random_vault
+from test_properties import ON, Line, Model, Truth, ask as ask_model, random_vault
 
 COMMAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bounded_answer.py")
 VAULTS = 1500
@@ -44,6 +45,10 @@ LAST = {
     "withdrawn-withdrawal": ["bikes-as-planned", "bikes-no-hall", "bikes-hall"],   # the hall held last, not the plan
     "inferred-withdrawal-of-an-old-plan": ["shuttle-stop"],
 }
+
+
+def ask_undated(lines, bare):
+    return ca.current_answer(Undated(lines, bare), "apple", ON, waits=(), settle=0)
 
 
 def least(answer):
@@ -74,6 +79,38 @@ def pages(full, omitted, limit):
     return found
 
 
+class Undated(Model):
+    """The server, with replacements that say neither when they start nor when they were written:
+    those in `bare`. They end nothing."""
+
+    def __init__(self, lines, bare):
+        self.bare = bare
+        super().__init__(lines)
+
+    def valid(self, line, at):
+        closes = [x.start for x in self.into(line, "supersedes") if x not in self.bare]
+        end = line.end or min(closes, default=None)
+        return {"from": line.start, **({"to": end} if end else {})} if line.dated else None
+
+    def observation(self, at, line):
+        out = super().observation(at, line)
+        return {**out, "written": None} if line in self.bare else out
+
+
+class TruthOfUndated(Truth):
+    """The same for the notes: these lines never took effect."""
+
+    def __init__(self, lines, bare):
+        super().__init__(lines)
+        self.bare = bare
+
+    def replacements(self, line):
+        return [x for x in super().replacements(line) if x not in self.bare]
+
+    def holds(self, line):
+        return line not in self.bare and super().holds(line)
+
+
 def settled(truth, line):
     """Whether somebody who counts replaced a line, or what replaced it."""
     return any(truth.confirmed(x) or settled(truth, x) for x in truth.replacements(line))
@@ -86,7 +123,7 @@ def partners(truth, line):
         out += truth.pointing(line, "supersedes")
     if not any(map(truth.confirmed, truth.replacements(line))):
         out += truth.replacements(line)
-    if line.dated or line.category == "supersedes":   # else it has no first day
+    if line.dated or line.category == "supersedes" and line not in truth.bare:   # else it has no first day
         before = [x for x in truth.replacements(line) if truth.confirmed(x) and x.start < line.start]
         out += truth.replacements(line) if before else []
     return {x.key for x in out}
@@ -167,7 +204,10 @@ class Budget(unittest.TestCase):
         rng, seen = random.Random(904), collections.Counter()
         for _ in range(VAULTS):
             lines = random_vault(rng)
-            full, truth = ask_model(lines), Truth(lines)
+            for x in lines:   # more of the kind that can be without any date
+                x.dated &= x.category != "supersedes" or bool(x.end) or rng.random() < 0.8
+            bare = {x for x in lines if not x.dated and x.category == "supersedes" and rng.random() < 0.5}
+            full, truth = ask_undated(lines, bare), TruthOfUndated(lines, bare)
             by_key = {x.key: x for x in lines}
             told = {x["id"]: name for name in LISTS for x in full[name]}
             low, high = least(full), ba.size(full)
@@ -209,6 +249,16 @@ class Budget(unittest.TestCase):
         full = ask_model([stated, inferred, one, other])
         self.assertEqual((full["state"], len(full["previous"])), ("disputed", 2))
         self.assertEqual(self.check(full, least(full))["previous"], full["previous"])
+
+    def test_a_replacement_without_any_date_settles_nothing(self):
+        stated = Line("fact", "apple 1", "stated", "human", "2026-12-01", "2026-12-03", [])
+        inferred = Line("supersedes", "apple 2", "inferred", "ai", "2026-12-05", "2026-12-07", [stated])
+        undated = Line("supersedes", "apple 3", "stated", "human", "2026-12-08", None, [inferred], dated=False)
+        last = Line("supersedes", "apple 4", "stated", "human", "2026-12-09", None, [undated])
+        full = ask_undated([stated, inferred, undated, last], {undated})
+        self.assertEqual((full["reason"], len(full["previous"])), ("unconfirmed_replacement", 3))
+        shown = {x["id"] for x in self.check(full, least(full))["previous"]}
+        self.assertLessEqual({stated.key, inferred.key}, shown)
 
     def test_a_history_with_inferences_is_settled_once_a_human_says_so(self):
         """By an endorsement of each, or by a stated line after it."""
