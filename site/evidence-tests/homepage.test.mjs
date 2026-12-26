@@ -84,6 +84,19 @@ test('the footer scrolls to the benchmark table and Back reopens it', async t =>
   await expect(caption).toBeHidden();
   await page.goBack();
   await expect(caption).toBeVisible();
+  await expect(caption).toBeInViewport({ ratio: 1 });
+});
+
+test('opening the comparison in a new tab leaves the original tab alone', async t => {
+  const page = await visit(t, home + '#benchmarks', { reducedMotion: 'reduce' });
+  await page.locator('#benchmarks summary').click();
+  await expect(page.locator('#benchmarks caption')).toBeHidden();
+  const [tab] = await Promise.all([
+    page.context().waitForEvent('page', { timeout: 5000 }),
+    page.getByRole('link', { name: 'Benchmarks' }).click({ modifiers: ['ControlOrMeta'] }),
+  ]);
+  await expect(tab.locator('#benchmarks caption')).toBeVisible();
+  await expect(page.locator('#benchmarks caption')).toBeHidden();
 });
 
 test('without JavaScript the link leads to the heading, which opens the lines', async t => {

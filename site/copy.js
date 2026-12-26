@@ -15,7 +15,10 @@ for (const details of document.querySelectorAll("details[id]")) {
   addEventListener("hashchange", openLinked);
   // Following the same link after closing the details fires no hashchange.
   for (const link of document.querySelectorAll(`a[href="${hash}"]`)) {
-    link.addEventListener("click", openLinked);
+    link.addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      openLinked();
+    });
   }
 }
 
