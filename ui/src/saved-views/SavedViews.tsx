@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { ApiError } from '../api/client';
@@ -8,7 +8,38 @@ import { Button } from '../components/Button';
 import { Page } from '../components/Page';
 import { ServerError } from '../components/RetryLater';
 import { bookmarks, forget, save } from './bookmarks';
-import { MAX_PINS, reference, resolveView, type Pin, type Restored, type View } from './reference';
+import type { Place } from './ChangesPanel';
+import {
+  MAX_PINS,
+  reference,
+  resolveView,
+  sameReach,
+  type Pin,
+  type Restored,
+  type View,
+} from './reference';
+
+// Asked for by a button, so the map does not wait for it.
+const ChangesPanel = lazy(() => import('./ChangesPanel').catch(() => ({ default: NotLoaded })));
+
+/** In place of the panel, so that a server that is away does not take the map with it. */
+function NotLoaded() {
+  return (
+    <div className="flex flex-col gap-2">
+      <p role="alert">
+        The changes could not be loaded. Reload the page once the server answers. Removing the
+        bookmark also removes its checkpoint.
+      </p>
+      <Button
+        onClick={() => {
+          window.location.reload();
+        }}
+      >
+        Reload the page
+      </Button>
+    </div>
+  );
+}
 
 export function OpenView({
   hash,
@@ -36,11 +67,7 @@ export function OpenView({
       // identity or reach changed, then resolve under that new session.
       const current = await api.session({ signal: controller.signal });
       controller.signal.throwIfAborted();
-      if (
-        current.mode !== session.mode ||
-        JSON.stringify(current.caller) !== JSON.stringify(session.caller) ||
-        JSON.stringify(current.vaults) !== JSON.stringify(session.vaults)
-      ) {
+      if (!sameReach(current, session)) {
         retry();
         return;
       }
@@ -91,7 +118,7 @@ export function OpenView({
 interface Props {
   view: View;
   categoryVaults: () => string[];
-  onSelect: (pin: Pin) => void;
+  onSelect: (pin: Pin | Place) => void;
   restored: boolean;
   ready: boolean;
 }
@@ -108,6 +135,8 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
   const [items, setItems] = useState(load);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
+  /** The bookmark whose changes are shown. */
+  const [checking, setChecking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<{
     url: string;
@@ -245,27 +274,45 @@ export function SavedViews({ view, categoryVaults, onSelect, restored, ready }: 
         {items ? (
           <ul aria-label="Local bookmarks">
             {items.map((item) => (
-              <li className="flex items-center gap-1" key={item.id}>
-                <Link
-                  className="flex-1 py-1 break-all text-accent hover:underline"
-                  to={'/atlas#bookmark=' + item.id}
-                >
-                  {item.name}
-                </Link>
-                <Button
-                  variant="ghost"
-                  aria-label={'Remove ' + item.name}
-                  onClick={() => {
-                    try {
-                      forget(session, item.id);
-                      setItems(load());
-                    } catch {
-                      setError('Could not remove this bookmark.');
-                    }
-                  }}
-                >
-                  ×
-                </Button>
+              <li key={item.id}>
+                <div className="flex items-center gap-1">
+                  <Link
+                    className="min-w-0 flex-1 py-1 wrap-anywhere text-accent hover:underline"
+                    to={'/atlas#bookmark=' + item.id}
+                  >
+                    {item.name}
+                  </Link>
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 text-fg-muted underline hover:bg-surface-2 hover:text-fg"
+                    aria-label={'Changes in ' + item.name}
+                    aria-expanded={checking === item.id}
+                    onClick={() => {
+                      setChecking(checking === item.id ? null : item.id);
+                    }}
+                  >
+                    Changes
+                  </button>
+                  <Button
+                    variant="ghost"
+                    aria-label={'Remove ' + item.name}
+                    onClick={() => {
+                      try {
+                        forget(session, item.id);
+                        setItems(load());
+                      } catch {
+                        setError('Could not remove this bookmark.');
+                      }
+                    }}
+                  >
+                    ×
+                  </Button>
+                </div>
+                {checking === item.id ? (
+                  <Suspense fallback={<p role="status">Checking this view…</p>}>
+                    <ChangesPanel bookmark={item} onSelect={onSelect} />
+                  </Suspense>
+                ) : null}
               </li>
             ))}
           </ul>

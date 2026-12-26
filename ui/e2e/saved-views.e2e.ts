@@ -1,5 +1,15 @@
 // The same origin, two authenticated readers and a bookmark on one browser.
-import { issue, startHosted, startUi } from './support/exograph.ts';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import {
+  call,
+  issue,
+  makeFixtureRoot,
+  removeRoot,
+  startHosted,
+  startUi,
+} from './support/exograph.ts';
 import { expect, expectAccessible, open, test } from './support/test.ts';
 import { ALICE_SECRETS, HANDBOOK } from './support/vaults.ts';
 
@@ -122,5 +132,120 @@ test('on a phone the vault panel can pin an open note and reopen its bookmark', 
     );
   } finally {
     await server.stop();
+  }
+});
+
+test('a checkpoint shows a late correction on every return, and closed notes as closed', async ({
+  page,
+}) => {
+  const root = makeFixtureRoot('checkpoint', { atlasNotes: 6 });
+  const server = await startUi(root, 'person:alice');
+  const platform = 'services/note-0000.md';
+  const correction = 'Deploys happen on Tuesday mornings';
+  const stored = () =>
+    page.evaluate(() =>
+      Object.entries(localStorage).filter(([key]) => key.startsWith('exograph.checkpoints.')),
+    );
+  const changes = page.getByRole('region', { name: 'Changes in Release rules' });
+  const showChanges = async () => {
+    await page.getByText('Saved views', { exact: true }).click();
+    await page.getByRole('button', { name: 'Changes in Release rules' }).click();
+  };
+  try {
+    await open(page, server, `/atlas?vault=org&note=${HANDBOOK.path}`);
+    await expect(page.getByRole('heading', { name: HANDBOOK.title })).toBeVisible();
+    await page.getByText('Saved views', { exact: true }).click();
+    await page.getByRole('button', { name: 'Pin selected note' }).click();
+    const tree = page.getByRole('tree');
+    await tree.getByRole('treeitem', { name: /^team\/platform,/ }).click();
+    await tree.getByRole('treeitem', { name: /^services,/ }).click();
+    await tree.getByText('Platform note 0000', { exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Platform note 0000' })).toBeVisible();
+    await page.getByRole('button', { name: 'Pin selected note' }).click();
+    await page.getByLabel('View name').fill('Release rules');
+    await page.getByRole('button', { name: 'Save view' }).click();
+    await page.getByRole('button', { name: 'Changes in Release rules' }).click();
+    await expect(changes).toContainText('No checkpoint yet. This view holds 6 entries in 2 notes.');
+    await changes.getByRole('button', { name: 'Set checkpoint' }).click();
+    await expect(changes).toContainText('Nothing changed since your checkpoint');
+
+    // An agent corrects the rule, for a day before the checkpoint.
+    const as = ['--as', 'agent:alice-assistant', '--for', 'person:alice'];
+    const note = call(root, as, 'read', {
+      vault: HANDBOOK.vault,
+      note: HANDBOOK.path,
+      verbosity: 'detailed',
+    }) as { loc: { checksum: string }; lines: { loc: { line_id: string } }[] };
+    const old = note.lines[0]?.loc.line_id ?? '';
+    call(root, as, 'note_append', {
+      vault: HANDBOOK.vault,
+      note: HANDBOOK.path,
+      expected_checksum: note.loc.checksum,
+      observations: [
+        {
+          category: 'supersedes',
+          text: `${correction} [[${HANDBOOK.title}#^${old}]]`,
+          provenance: 'stated',
+          sources: [{ title: 'Release notes' }],
+          date: '2026-12-02',
+        },
+      ],
+    });
+    const before = await stored();
+    expect(before).toHaveLength(1);
+    for (const secret of [
+      HANDBOOK.path,
+      HANDBOOK.title,
+      'org',
+      'platform',
+      'alice',
+      old,
+      'Release',
+    ])
+      expect(JSON.stringify(before)).not.toContain(secret);
+
+    await expect(async () => {
+      await changes.getByRole('button', { name: 'Check again' }).click();
+      await expect(changes).toContainText('1 new, 1 changed.', { timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+    for (let i = 0; i < 2; i += 1) {
+      await page.reload();
+      await showChanges();
+      await expect(changes).toContainText('1 new, 1 changed.');
+    }
+    await expect(changes.getByRole('list', { name: 'Changed' })).toContainText(
+      'A newer line replaces it.',
+    );
+    await expectAccessible(page, 'changes in a saved view');
+    await changes.getByRole('button', { name: new RegExp(`^${correction}`) }).click();
+    await expect(page).toHaveURL(/note=handbook%2Fdeploy-policy\.md&line=[a-f0-9]{12}/);
+    await expect(changes).toContainText('1 new, 1 changed.');
+    expect(await stored()).toEqual(before);
+
+    // The team's vault is taken away: its note was not removed.
+    const config = join(root, 'exograph.toml');
+    writeFileSync(
+      config,
+      readFileSync(config, 'utf8').replace('teams = ["platform"]', 'teams = []'),
+    );
+    await expect
+      .poll(async () => JSON.stringify((await server.get('session')).body), { timeout: 30_000 })
+      .not.toContain('team/platform');
+    await page.goto(new URL('/atlas', server.origin).href);
+    await showChanges();
+    await expect(changes).toContainText('1 new, 1 changed, 4 no longer visible.');
+    await expect(changes).toContainText('4 entries are in a vault you cannot open now.');
+    await expect(changes).not.toContainText('Platform note');
+    await expect(changes).not.toContainText('no longer listed');
+
+    await changes.getByRole('button', { name: 'Remove checkpoint' }).click();
+    await expect(changes).toContainText('No checkpoint yet.');
+    expect(await stored()).toEqual([]);
+    expect(readFileSync(join(root, 'vaults/team/platform', platform), 'utf8')).toContain(
+      'platformword',
+    );
+  } finally {
+    await server.stop();
+    removeRoot(root);
   }
 });

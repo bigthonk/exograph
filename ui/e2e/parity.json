@@ -680,6 +680,11 @@
       "areas": ["graph"]
     },
     {
+      "file": "saved-views.e2e.ts",
+      "title": "a checkpoint shows a late correction on every return, and closed notes as closed",
+      "areas": ["graph", "access", "accessibility"]
+    },
+    {
       "file": "search-inspect.e2e.ts",
       "title": "Cmd+K, Search and the Inspector › the first and last of seven open tabs both answer a search",
       "areas": ["search", "live activity"]
