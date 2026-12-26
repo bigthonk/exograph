@@ -10,6 +10,10 @@ are. It shows who is writing, where the line goes, its category, what it rests o
 the line itself, and writes only after a typed `yes`. Then a second server process
 reads the line back. README.md says what each step is for.
 
+    python3 examples/capture/capture.py --root <root> --as person:<you> --recover
+
+looks again for the writes nobody could confirm, and writes nothing.
+
 Python 3.9 or later, standard library only.
 """
 import argparse
@@ -18,6 +22,7 @@ import difflib
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -30,9 +35,16 @@ try:
 except ImportError:         # not a POSIX terminal: nothing typed ahead can be discarded
     termios = None
 
+import pending
+
 CLIENT = {"name": "capture-example", "version": "1"}
 REVIEWS = ("supersedes", "superseded", "endorsed", "contradiction")   # they point at a line someone wrote
 PAGE = 400          # lines of a note asked for at once: `read`'s own default
+SETTLE = 2          # seconds a server that has just started is given to count the files it cannot serve
+# The codes of contract 3.3 that refuse a call, with nothing written. `internal` does not say
+# that, and neither does an error without a code or with one not known here.
+REFUSALS = ("invalid_argument", "not_found", "not_indexed", "ambiguous", "cursor_expired", "stale_checksum",
+            "refused", "invalid_line")
 
 
 class Stop(Exception):
@@ -228,7 +240,9 @@ def identify(session, who):
     if server.get("chain") != [who] or author.get("chain") != [who] or author.get("kind") != "human":
         raise Stop("the server says this session is %s, not %s alone"
                    % (" > ".join(server.get("chain") or ["nobody"]), who))
-    return {"author": author, "write_vaults": server.get("write_vaults") or []}
+    skipped = (body.get("vault") or {}).get("skipped") or {}
+    return {"author": author, "write_vaults": server.get("write_vaults") or [],
+            "read_vaults": server.get("vaults") or [], "skipped": sum(skipped.values())}
 
 
 def destination(me, who, asked):
@@ -271,15 +285,17 @@ def evidence(session, wait, vault, args):
             "said": said or [l for l in source["text"] if l.strip()][:1], "length": len(source["text"])}
 
 
-def rendered(author, plan, day):
-    """The line as contract 4.2 writes it; the server's own copy is compared with it afterwards."""
+def rendered(author, plan, day=None):
+    """The line as contract 4.2 writes it; the server's own copy is compared with it afterwards.
+    Without a day, the stamp has neither the author id nor the day, which are the server's to choose."""
+    name = author["actor"].split(":")[1]
+    stamp = "(by:%s@%s %s)" % (name, author["id"], day) if day else "(by:%s)" % name
     if "unsourced" in plan["evidence"]:
         proof = " (unsourced - owner fiat, %s)" % plan["evidence"]["unsourced"]
     else:
         source = plan["evidence"]["source"]
         proof = " src:[[%s]]%s" % (source["title"], " @" + source["at"] if "at" in source else "")
-    return "- [%s] %s #stated (by:%s@%s %s)%s (%s)" % (
-        plan["category"], plan["text"], author["actor"].split(":")[1], author["id"], day, proof, plan["date"])
+    return "- [%s] %s #stated %s%s (%s)" % (plan["category"], plan["text"], stamp, proof, plan["date"])
 
 
 def show(say, who, me, plan, note, title):
@@ -360,49 +376,287 @@ def moved(error, note):
 
 
 def unstamped(line):
-    """A line without the author id and the day of its stamp, which are the server's to choose."""
-    return re.sub(r"\(by:([a-z0-9-]+)@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", r"(by:\1)", line)
+    """A line without the author id and the day of its stamp, to compare with `rendered` without
+    a day. Its stamp is the first: the server refuses one in the words before it. The title of
+    a source comes after it, and what looks like a stamp there is left as it is."""
+    return re.sub(r"\(by:([a-z0-9-]+)@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", r"(by:\1)", line, count=1)
 
 
-def locate(after, before, plan, answer):
-    """The number of the line just written, in a note's text as another client read it.
-    With an answer it is the number the server gave. Without one, it is the last line that
-    is the line confirmed, if the note has one more of those than it had."""
-    text = after["text"] if after else []
-    if answer is not None:
-        number = answer["written"][0]["line"]
-        return number if isinstance(number, int) and 1 <= number <= len(text) else None
-    want, old = unstamped(plan["line"]), before["text"] if before else []
-    same = [n for n, line in enumerate(text, 1) if unstamped(line) == want]
-    return same[-1] if len(same) > sum(unstamped(line) == want for line in old) else None
-
-
-def read_back(args, plan, before, answer):
-    """The line as a second client finds it, typed and with its text: another server
-    process as the same person, started after the first one ended. None only when the
-    write got no answer and the note is exactly as it was shown: the same checksum, or
-    still absent. Stops when it cannot tell: the note changed or went away and the line
-    is not in it, or the text has the line and the index does not have it yet."""
+def read_back(args, plan, answer):
+    """The line the server answered with, as a second client finds it, typed and with its
+    text: another server process as the same person, started after the first one ended.
+    Stops when it does not find it. A line has no write id until the indexer has seen it,
+    which may be another open server, so it is waited for."""
+    number, line_id = answer["written"][0]["line"], answer["written"][0]["line_id"]
     deadline = time.monotonic() + args.wait
     while True:
         with Session(args.binary, args.root, args.who, args.timeout) as second:
             after = note_at(second, args.wait, plan["vault"], plan["note"])
-            number = locate(after, before, plan, answer)
-            line = typed(second, args.wait, after, number) if number else None
-        if line and answer is not None and line["loc"].get("line_id") != answer["written"][0]["line_id"]:
-            line = None
-        if line:
+            line = typed(second, args.wait, after, number) if after and isinstance(number, int) else None
+        late = time.monotonic() > deadline
+        if line and line["loc"].get("line_id") == line_id and (line.get("write_id") or late):
             return line
-        if answer is None and number is None:
-            if (after and after["checksum"]) == (before and before["checksum"]):
-                return None
-            raise Stop("the line is not in %s, but the note is %s" % (
-                plan["note"], "not as you were shown it" if after else "not there to be read"))
-        if time.monotonic() > deadline:
-            raise Stop("it finds no line %s in %s with %s" % (
-                number or answer["written"][0]["line"], plan["note"],
-                "the id the server answered with" if answer else "an id, though the text is there"))
+        if late:
+            raise Stop("it finds no line %s in %s with the id the server answered with" % (number, plan["note"]))
         time.sleep(0.5)
+
+
+# ---- a write that got no answer, now or in an earlier run
+
+
+def absent(session, who, vault, path):
+    """Whether there is no such note, as far as a server can tell. False when it is there after
+    all. Stops when a file may be there that the server cannot serve: that is no answer."""
+    ok, body = session.call("read", vault=vault, note=path, max_lines=1)
+    if ok and (body["loc"]["vault"], body["loc"]["note"]) == (vault, path):
+        return False
+    # The server says so when the file is over 8 MiB. Any answer but the plain one may be such a
+    # reason. (An answer with another note is as plain: the path is that one's title.)
+    said = "" if ok else str(body["error"].get("message"))
+    if not ok and (body["error"].get("code") != "not_found" or not said.startswith("no note in vault ")):
+        raise Stop("read %s: %s" % (path, said))
+    # Of other files it only counts how many it cannot serve, and it may still be counting.
+    deadline = time.monotonic() + SETTLE
+    while True:
+        skipped = identify(session, who)["skipped"]
+        if skipped:
+            raise Stop("the server serves no note %s, but it skips %d files it cannot serve, and this may "
+                       "be one" % (path, skipped))
+        if time.monotonic() > deadline:
+            return True
+        time.sleep(0.2)
+
+
+def observe(session, wait, who, attempt):
+    """What the note shows now of a write that nobody confirmed: (outcome, reason, more).
+
+    - `confirmed`: a line reads as the one sent and carries the write id the server answered
+      this very write with.
+    - `ambiguous`: lines that are, or may be, new read as the one sent, and nothing says
+      which write they are of. The same words by the same person are no proof: another
+      session can have written them.
+    - `unobserved`: the whole note was read and no new line reads so.
+
+    Stops when it cannot look. That is missing data, and says nothing about the write."""
+    facts, deadline = attempt.facts, time.monotonic() + wait
+    vault, path, wrote = facts["vault"], facts["note"], facts.get("write_id")
+    me = identify(session, who)
+    if vault not in me["read_vaults"]:
+        raise Stop("%s cannot read %s now" % (who, vault))
+    while True:
+        note = note_at(session, wait, vault, path)
+        if note is None:
+            if facts["before"] is not None or wrote:
+                raise Stop("%s is not there to be read, and it was: moved, deleted, or grown over 8 MiB" % path)
+            if not absent(session, who, vault, path):
+                continue            # it was made just now
+            return "unobserved", ("the server finds no note %s, as before the write. A file it cannot read and has "
+                                  "not counted yet would look the same" % path), {"absent": True}
+        unchanged = note["checksum"] == facts["before"]
+        if unchanged and not wrote:
+            return "unobserved", "the note is exactly as it was before the write", {"unchanged": True}
+        found, lines = [], {}
+        for number, text in enumerate(note["text"], 1):
+            if attempt.fits(unstamped(text)):
+                line = lines[number] = typed(session, wait, note, number) or {"loc": {}}
+                found.append({"vault": vault, "note": path, "line": number, "line_id": line["loc"].get("line_id"),
+                              "write_id": line.get("write_id"), "author": line.get("author"), "text": text,
+                              "checksum": note["checksum"]})
+        # A line has no write id until the indexer has seen it, and one typed by hand never gets one.
+        ids = [match["write_id"] for match in found]
+        if all(ids) or (wrote and wrote in ids) or time.monotonic() > deadline:
+            break
+        time.sleep(0.5)
+    proven = [match for match in found if wrote and match["write_id"] == wrote]
+    if proven:
+        line, author, differs = lines[proven[0]["line"]], proven[0]["author"] or {}, []
+        if author.get("chain") != [who] or author.get("id") != facts["author"]:
+            differs.append("its author is not the one you were shown, %s (%s)" % (who, facts["author"]))
+        if facts.get("line_id") != proven[0]["line_id"]:
+            differs.append("its line id is not the one the server answered with, %s" % facts.get("line_id"))
+        if line.get("provenance") != "stated":
+            differs.append("it does not read as a stated line")
+        if not all(source.get("resolved") for source in line.get("sources") or []):
+            differs.append("its source does not resolve to a note under sources/")
+        if facts.get("differs"):
+            differs.append("when it was written, the server's answer was not all as you were shown")
+        why = "the line carries the write id the server answered with"
+        return "confirmed", why, {"matches": proven, "differs": differs, "unchanged": unchanged}
+    same = [ident for ident in facts["same"] if ident]
+    new = [match for match in found if match["write_id"] not in same]
+    # Lines from before that cannot be told from these: they had no write id then, or one that no
+    # line shows now while some line shows none.
+    unsure = len(facts["same"]) - len(same)
+    if any(match["write_id"] is None for match in new):
+        unsure += len(set(same) - set(ids))
+    told = "the server answered that it wrote the line, as write %s; " % wrote if wrote else ""
+    if not new:
+        why = "%sno new line like yours is in %s, " % (told, path)
+        why += ("and the note is as it was before the write" if unchanged
+                else "but the note is not as you were shown it")
+        if found:
+            why += "; lines that read the same and were there before the write: %d" % len(found)
+        return "unobserved", why, {"unchanged": unchanged}
+    if unsure:
+        why = ["lines that read like yours: %d. Before the write there were %d that cannot be told from "
+               "them, so which are new is not known" % (len(new), unsure)]
+    else:
+        why = ["%d new lines read like yours" % len(new) if len(new) > 1 else "one new line reads like yours"]
+    if any(match["write_id"] is None for match in new):
+        why.append("a line without a write id was typed or changed by hand, or is not indexed yet")
+    if any((match["author"] or {}).get("id") != facts["author"] for match in new):
+        why.append("an author id is not the one you wrote with")
+    why.append("the same words are no proof that this write made it, since another session of yours can have "
+               "written them")
+    return "ambiguous", told + "; ".join(why), {"matches": new, "unchanged": unchanged}
+
+
+def settled(attempt, look):
+    """What `look` finds of an attempt, as one object. What stops it is told as such."""
+    try:
+        outcome, reason, more = look()
+        looked = True
+    except Exception as why:
+        reason = str(why) if isinstance(why, (Stop, NoAnswer)) else "an answer out of its contract (%r)" % why
+        outcome, looked, more = "unobserved", False, {}
+    return dict({"attempt": attempt.id, "outcome": outcome, "looked": looked, "reason": reason, "running": attempt.running,
+                 "started": attempt.facts["started"], "vault": attempt.facts["vault"], "note": attempt.facts["note"],
+                 "matches": [], "differs": [], "unchanged": False, "absent": False}, **more)
+
+
+def sure(found):
+    """Whether nothing is left to look at: the write is proven, and the line is as it was shown."""
+    return found["outcome"] == "confirmed" and not found["differs"]
+
+
+def reopen(args, attempt):
+    """The same through a server started for it: nothing an earlier session held is reused."""
+    def look():
+        with Session(args.binary, args.root, args.who, args.timeout) as fresh:
+            return observe(fresh, args.wait, args.who, attempt)
+    return settled(attempt, look)
+
+
+def show_found(say, found):
+    say("")
+    say("  Write %s, begun %s, to %s in %s" % (found["attempt"], found["started"], found["note"], found["vault"]))
+    name = found["outcome"].upper() if found["looked"] else "COULD NOT LOOK"
+    say("  %s: %s." % (name, found["reason"]))
+    for match in found["matches"]:
+        author = match["author"] or {}
+        say("    %s in %s, line %d, line id %s, write id %s, by %s (author id %s)" % (
+            match["note"], match["vault"], match["line"], match["line_id"] or "none", match["write_id"] or "none",
+            " > ".join(author.get("chain") or ["unknown"]), author.get("id")))
+        say("    %s" % match["text"])
+    for difference in found["differs"]:
+        say("  DIFFERENT: %s." % difference)
+    if found["running"]:
+        say("  Another capture has this write open now, so it may still land.")
+    if found["outcome"] == "confirmed":
+        say("  It is recorded, and there is nothing to write again.")
+    elif found["outcome"] == "ambiguous":
+        say("  If a line above is your decision, it is recorded: do not write it again.")
+    elif found["absent"]:
+        say("  This is no proof that the line is not there. To write it, give the whole command again: it asks first.")
+    elif found["looked"]:
+        say("  No new line like yours is there now. To write it, give the whole command again: it asks first.")
+    else:
+        say("  This does not say whether the line was written. Look again when the note can be read.")
+
+
+def settle(say, attempt):
+    """Drops the record of a write that is settled. One that cannot be removed is named."""
+    if not attempt.close():
+        say("The record of write %s could not be removed, so it will be looked for again: %s" % (attempt.id, attempt.path))
+
+
+def command(args, *more):
+    """How to call this client again, for the same root and person."""
+    words = ["python3", sys.argv[0], "--root", args.root, "--as", args.who]
+    words += ["--binary", args.binary] if args.binary != "exograph" else []
+    words += ["--state", args.state] if args.state != pending.default_folder() else []
+    return " ".join(map(shlex.quote, words + list(more)))
+
+
+def waiting(args):
+    """`pending.find` for this root and person."""
+    try:
+        return pending.find(args.state, args.root, args.who)
+    except OSError as why:
+        raise Stop("the records of earlier writes in %s cannot be read (%s). Give another folder with --state"
+                   % (args.state, why.strerror)) from None
+
+
+def recover(args, say, progress):
+    """Looks for every write of this person in this root that is not settled. Writes nothing
+    to a vault, and forgets only the ones it confirms."""
+    mine, others, unreadable = waiting(args)
+    if not mine and not unreadable:
+        say("No write of %s in this root is waiting to be settled." % args.who)
+    out = []
+    for attempt in mine:
+        found = reopen(args, attempt)
+        show_found(say, found)
+        out.append(found)
+        if sure(found):
+            progress["done"].append(attempt)
+        else:
+            say("  Once it is settled for you: %s" % command(args, "--forget", attempt.id))
+    if others:
+        say("\n%d more in %s, of another root or another person." % (others, args.state))
+    for path in unreadable:
+        say("\nThis record cannot be read, so whose it is and what it was about are not known: %s" % path)
+    say("\nNothing was written.")
+    return (0 if all(map(sure, out)) and not unreadable else 3), {
+        "outcome": "looked", "writes": out, "others": others, "unreadable": unreadable}
+
+
+def forget(args, say):
+    mine, _, unreadable = waiting(args)
+    for path in unreadable:
+        if os.path.basename(path) == args.forget + ".json":
+            raise Stop("this record cannot be read, so whose it is and what it was about are not known. Remove "
+                       "the file yourself if you do not need it: %s" % path)
+    for attempt in mine:
+        if attempt.id == args.forget:
+            if attempt.running:
+                raise Stop("another capture has write %s open now" % attempt.id)
+            if not attempt.close():
+                raise Stop("the record of write %s could not be removed: %s" % (attempt.id, attempt.path))
+            say("The record of write %s is gone. No vault was touched." % attempt.id)
+            return 0, {"outcome": "forgotten", "attempt": attempt.id}
+    raise Stop("%s has no write %s waiting in this root" % (args.who, args.forget))
+
+
+def show_earlier(say, args, plan, progress):
+    """The unsettled writes to the same note, or of the same words, as they look now. The
+    person sees them before they are asked. They are looked for through servers of their own:
+    the log of a write names what its session read. Returns whether there were any with these
+    words, and the attempts that a new write of them to this note settles."""
+    again, replaced = False, []
+    mine, _, progress["unreadable"] = waiting(args)
+    for path in progress["unreadable"]:
+        say("\nBefore you decide: this record of an earlier write cannot be read, so it may have been this "
+            "line: %s" % path)
+    for attempt in mine:
+        alike = attempt.same_words(plan["category"], plan["text"])
+        here = (attempt.facts["vault"], attempt.facts["note"]) == (plan["vault"], plan["note"])
+        if not alike and not here:
+            attempt.release()
+            continue
+        if not progress["earlier"]:
+            say("\nBefore you decide: what became of an earlier write is not settled.")
+        found = reopen(args, attempt)
+        progress["earlier"].append(dict(found, same_words=alike))
+        show_found(say, found)
+        again = again or alike
+        if sure(found):         # whatever is answered to the question
+            progress["done"].append(attempt)
+        elif alike and here and found["looked"] and found["outcome"] != "confirmed":
+            replaced.append(attempt)
+        else:
+            attempt.release()
+    return again, replaced
 
 
 def receipt(args, plan, author, line, answer):
@@ -422,7 +676,7 @@ def receipt(args, plan, author, line, answer):
     if line["author"].get("chain") != [args.who] or line["author"].get("id") != author["id"]:
         differs.append("its author is %s (%s), not the one you were shown"
                        % (" > ".join(line["author"].get("chain") or []), line["author"].get("id")))
-    if unstamped(line["text"]) != unstamped(plan["line"]):
+    if unstamped(line["text"]) != plan["bare"]:
         differs.append("its text is not the line you were shown")
     cited = [plan["evidence"]["source"]] if "source" in plan["evidence"] else []
     if (line.get("category"), line.get("provenance"), line.get("unsourced")) != (
@@ -443,13 +697,17 @@ def run(args, say, progress):
                 "text": args.text, "date": args.date or datetime.date.today().isoformat()}
         plan["evidence"] = evidence(first, args.wait, plan["vault"], args)
         note = note_at(first, args.wait, plan["vault"], plan["note"])
-        question = "Write this line?"
         say("Nothing is written until you type yes.")
+        # After the note was read: an earlier write that lands from here on changes its checksum.
+        before, replaced = show_earlier(say, args, plan, progress)
+        again = "You tried to save these words before (above). " if before else ""
+        question = again + ("Write this line as well?" if before else "Write this line?")
         while True:
             if note is None and not title:
                 raise Stop("the server finds no note %s in %s. Give --title to make it; a note it cannot "
                            "read, such as one over 8 MiB, is not written to" % (plan["note"], plan["vault"]))
             plan["line"] = rendered(me["author"], plan, datetime.date.today().isoformat())
+            plan["bare"] = rendered(me["author"], plan)
             show(say, who, me, plan, note, title)
             try:
                 if not confirmed(say, question):
@@ -459,6 +717,15 @@ def run(args, say, progress):
                 say("\nCancelled. Nothing was written.")
                 return 1, {"outcome": "cancelled"}
             answer, lost = None, "no answer to the write"
+            same = [(typed(first, args.wait, note, n) or {}).get("write_id")
+                    for n, text in enumerate(note["text"] if note else [], 1) if unstamped(text) == plan["bare"]]
+            try:
+                attempt = progress["attempt"] = pending.start(
+                    args.state, args.root, who, plan["category"], plan["text"], plan["bare"], vault=plan["vault"],
+                    note=plan["note"], before=note and note["checksum"], author=me["author"]["id"], same=same)
+            except OSError as why:
+                raise Stop("the record that lets a lost write be looked for cannot be kept in %s (%s). Give "
+                           "another folder with --state" % (args.state, why.strerror)) from None
             progress["sent"] = True
             try:
                 ok, body = first.call("note_append", **request(plan, note, title))
@@ -470,40 +737,60 @@ def run(args, say, progress):
                 break
             if ok:
                 answer = body
+                # What the answer says otherwise than shown is kept with the write id, at once: a
+                # later look compares the line with what was shown, and has no answer to compare.
+                author, shown = answer.get("author") or {}, (plan["vault"], plan["note"], [who], me["author"]["id"], plan["bare"])
+                told = (answer.get("vault"), answer.get("note"), author.get("chain"), author.get("id"),
+                        unstamped((answer.get("text") or [""])[0]))
+                try:
+                    attempt.add(write_id=answer["write_id"], line_id=answer["written"][0]["line_id"], differs=told != shown)
+                except OSError:
+                    pass            # without it a later look finds the line and cannot prove whose it is
                 break
             if not moved(body["error"], note):
-                # Every refusal with a contract code comes before anything is written; `internal` may not.
-                if body["error"].get("code") == "internal":
+                if body["error"].get("code") not in REFUSALS:
                     first.stop()
                     lost = "the server failed during the write"
                     say("\nThe server failed during the write: %s. Looking at the note with a second client."
-                        % body["error"].get("message"))
+                        % (body["error"].get("message") or "it did not say how"))
                     break
                 progress["sent"] = False
                 raise Stop("you were asked, and the server refused the line: %s" % body["error"].get("message"))
             progress["sent"] = False
+            settle(say, attempt)
+            progress["attempt"] = None
             was, note = note, note_at(first, args.wait, plan["vault"], plan["note"])
             if (was is None) == (note is None) and (note is None or note["checksum"] == was["checksum"]):
                 raise Stop("the server refused the write (%s), but the note reads as it did"
                            % body["error"].get("message"))
             show_change(say, plan["note"], was, note)
-            question = "Write this line to the note as it is now?"
+            question = again + "Write this line to the note as it is now?"
+    if answer is None:
+        found = reopen(args, attempt)
+        # What was seen, and no more: the server that had the write was stopped, so none is under way.
+        if found["unchanged"]:
+            progress["done"].append(attempt)
+            say("The second client finds the note exactly as you were shown it, with no line added.")
+            return 1, {"outcome": "not_written", "reason": "%s, and the note is as it was shown, with no line added" % lost}
+        say("\nIt is not known whether the line was written: the write got no answer, and nothing the second "
+            "client reads proves it.")
+        show_found(say, found)
+        say("\nTo look again: %s" % command(args, "--recover"))
+        return 3, {"outcome": "unknown", "reason": found["reason"], "answer": None, "recovery": found}
     try:
-        line = read_back(args, plan, note, answer)
+        line = read_back(args, plan, answer)
     except (Stop, NoAnswer, KeyboardInterrupt) as why:
-        say("\nIt is not known whether the line %s: a second client could not confirm it (%s)."
-            % ("can be read" if answer else "was written", str(why) or "interrupted"))
-        if answer is not None:
-            say("The server answered that it wrote line %d of %s in %s, line id %s."
-                % (answer["written"][0]["line"], answer.get("note"), answer.get("vault"), answer["written"][0]["line_id"]))
-        say("Read %s in %s before you try again." % (plan["note"], plan["vault"]))
+        say("\nIt is not known whether the line can be read: a second client could not confirm it (%s)."
+            % (str(why) or "interrupted"))
+        say("The server answered that it wrote line %d of %s in %s, line id %s."
+            % (answer["written"][0]["line"], answer.get("note"), answer.get("vault"), answer["written"][0]["line_id"]))
+        say("Look again before you write it again: %s" % command(args, "--recover"))
         return 3, {"outcome": "unknown", "reason": str(why) or "interrupted", "answer": answer}
-    if line is None:
-        say("The second client finds the note exactly as you were shown it, without the line. Nothing was written to it.")
-        return 1, {"outcome": "not_written", "reason": "%s, and the note is as it was shown, without the line" % lost}
     out = receipt(args, plan, me["author"], line, answer)
+    if not out["differs"]:
+        progress["done"] += [attempt] + replaced    # what was found of those was shown before this yes
     author = out["author"]
-    say("\nWritten%s, and read back by a second client." % ("" if out["answered"] else " (the write itself got no answer)"))
+    say("\nWritten, and read back by a second client.")
     say("")
     say("  Author       %s (%s), author id %s, identity %s"
         % (" > ".join(author["chain"]), author["kind"], author["id"], author["identity_trust"]))
@@ -512,8 +799,7 @@ def run(args, say, progress):
     say("  Line id      %s" % out["line_id"])
     say("  Write id     %s" % out["write_id"])
     say("  Line         %s" % out["text"])
-    say("  Read back    by a new session as %s, %s" % (
-        who, "by the line id the server answered with" if out["answered"] else "as the one new line with this text"))
+    say("  Read back    by a new session as %s, by the line id the server answered with" % who)
     for difference in out["differs"]:
         say("  DIFFERENT    %s" % difference)
     return (3 if out["differs"] else 0), out
@@ -528,9 +814,9 @@ def arguments(argv):
     p.add_argument("--binary", default="exograph", help="the exograph program (default: exograph on PATH)")
     p.add_argument("--vault", help="where the line goes (default: your private vault, person/<name>); "
                                    "a shared vault only if you name it")
-    p.add_argument("--note", required=True, help="the note's path in the vault, such as decisions/launch.md")
+    p.add_argument("--note", help="the note's path in the vault, such as decisions/launch.md")
     p.add_argument("--title", help="the title of the note, to make a new one")
-    p.add_argument("--category", default="decision", help="decision (the default), rule, fact, ...")
+    p.add_argument("--category", help="decision (the default), rule, fact, ...")
     proof = p.add_mutually_exclusive_group()
     proof.add_argument("--source", metavar="TITLE", help="a source under sources/ of that vault that says so")
     proof.add_argument("--i-decided", metavar="WHERE", help="it is your own decision or rule, with no source: where you said it")
@@ -539,9 +825,16 @@ def arguments(argv):
     p.add_argument("--json", action="store_true", help="print the outcome as one JSON object; what you are shown goes to standard error")
     p.add_argument("--timeout", type=float, default=60, help="seconds to wait for one answer of the server (default: 60)")
     p.add_argument("--wait", type=float, default=10, help="seconds to wait for a new root's index (a source's title is looked up there), and for the line to be read back (default: 10)")
-    p.add_argument("text", nargs="+", help="the line, in your words")
+    p.add_argument("--state", metavar="DIR", default=pending.default_folder(),
+                   help="where the record of a write that is not confirmed yet is kept (default: %(default)s)")
+    later = p.add_mutually_exclusive_group()
+    later.add_argument("--recover", action="store_true", help="look again for your writes that were not confirmed; writes nothing")
+    later.add_argument("--forget", metavar="ID", help="drop the record of one of them; no vault is touched")
+    p.add_argument("text", nargs="*", help="the line, in your words")
     args = p.parse_args(argv)
     args.text = " ".join(args.text).strip()
+    # One root for every server of this run, whatever a link in its path points to later.
+    args.root = os.path.realpath(args.root)
     for name in ("title", "source", "i_decided"):
         if getattr(args, name) is not None:
             setattr(args, name, getattr(args, name).strip())
@@ -550,6 +843,15 @@ def arguments(argv):
                 "lowercase there), and this client always names the vault" % args.who)
     if not re.fullmatch(r"person:[a-z0-9][a-z0-9-]*", args.who):
         p.error("--as takes person:<name>: this client writes for a person at the terminal, not for an agent")
+    if args.recover or args.forget is not None:
+        if args.text or any(getattr(args, name) is not None for name in (
+                "vault", "note", "title", "category", "source", "i_decided", "at", "date")):
+            p.error("--recover and --forget take no line and nothing about one: they only look")
+        return args
+    if args.note is None or not args.text:
+        p.error("give --note and the line")
+    if args.category is None:
+        args.category = "decision"
     if args.vault and not re.fullmatch(r"org|(team|person|agent)/[a-z0-9][a-z0-9-]*", args.vault):
         p.error("--vault takes a vault's id: org, team/<name>, person/<name> or agent/<name>")
     parts = args.note.split("/")
@@ -586,7 +888,9 @@ def arguments(argv):
 def main(argv=None):
     args = arguments(argv)
 
-    progress = {"sent": False}      # true from the moment the write is sent until it is refused
+    # `sent` is true from the moment the write is sent until it is refused. `done` are the writes
+    # that this run settles, and `lost` is whether anything of what it said found no reader.
+    progress = {"sent": False, "attempt": None, "earlier": [], "unreadable": [], "done": [], "lost": False}
 
     def put(text, stream, end="\n"):
         """Whether the text was printed. A stream that is closed, or whose reader has gone,
@@ -611,7 +915,9 @@ def main(argv=None):
         # Notes, sources and error messages hold what anyone wrote: nothing in them reaches
         # the terminal as a control or an invisible character.
         text = "".join(c if c.isprintable() or c == "\n" else c.encode("unicode_escape").decode() for c in text)
-        return put(text, sys.stderr if args.json else sys.stdout, end)
+        shown = put(text, sys.stderr if args.json else sys.stdout, end)
+        progress["lost"] = progress["lost"] or not shown
+        return shown
 
     def say(text, end="\n"):
         # What could not be shown cannot be confirmed: before the write is sent, the client
@@ -619,22 +925,32 @@ def main(argv=None):
         if not tell(text, end) and not progress["sent"]:
             raise Stop("what you have to see could not be shown")
     try:
-        code, out = run(args, say, progress)
+        code, out = (recover(args, say, progress) if args.recover else forget(args, say) if args.forget is not None
+                     else run(args, say, progress))
     except (Exception, KeyboardInterrupt) as why:
+        progress["done"] = []           # what it settled was not told
         if not isinstance(why, (Stop, NoAnswer, KeyboardInterrupt)):
             why = "this client failed, on an answer out of its contract or an error of its own (%r)" % why
         if progress["sent"]:
-            tell("\nStopped after the write was sent (%s). It is not known whether the line was written: "
-                 "read the note before you try again." % (str(why) or "interrupted"))
+            tell("\nStopped after the write was sent (%s). It is not known whether the line was written. "
+                 "Look before you try again: %s" % (str(why) or "interrupted", command(args, "--recover")))
             code, out = 3, {"outcome": "unknown", "reason": str(why) or "interrupted"}
         elif isinstance(why, KeyboardInterrupt):
             tell("\nInterrupted. Nothing was written.")
             code, out = 1, {"outcome": "cancelled"}
+        elif args.recover or args.forget is not None:
+            tell("\nStopped: %s. Nothing was written." % why)
+            code, out = 1, {"outcome": "failed", "reason": str(why)}
         else:
             tell("\nNot written: %s. Nothing was written." % why)
             code, out = 1, {"outcome": "not_written", "reason": str(why)}
-    if args.json:
-        put(json.dumps(out, indent=1), sys.stdout)
+    if progress["attempt"] and not progress["sent"]:
+        settle(tell, progress["attempt"])       # refused, or never sent
+    out.update({k: progress[k] for k in ("earlier", "unreadable") if progress[k]})
+    told = put(json.dumps(out, indent=1), sys.stdout) if args.json else not progress["lost"]
+    # Not before the outcome was told: one that nobody was told of can still be looked for.
+    for attempt in progress["done"] if told else []:
+        settle(tell, attempt)
     return code
 
 
