@@ -4,17 +4,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router';
 
-import { MAX_RETRY_AFTER, type ApiClient } from '../api/client';
-import type {
-  AppendResult,
-  LinksArgs,
-  LinksResult,
-  Loc,
-  NoteLoc,
-  ToolArgs,
-  ToolName,
-  ToolResult,
-} from '../api/generated';
+import { MAX_RETRY_AFTER } from '../api/client';
+import type { AppendResult, Loc, NoteLoc } from '../api/generated';
 import { useRetryAfter } from '../api/useRetryAfter';
 import { SessionContext, useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
@@ -42,7 +33,7 @@ import {
   type NoteRow,
 } from '../provenance';
 import { AsOfBar, BadAsOf } from './AsOfBar';
-import { AtRest } from './AtRest';
+import { AtRest, REST_MS } from './AtRest';
 import { onNewObservationRequest } from './compose-request';
 import { ComposerHost } from './ComposerHost';
 import { lineLocKey } from './current-state';
@@ -57,12 +48,7 @@ import { complete } from './resume-draft';
 import { WhyPanel } from './WhyPanel';
 import { noteTicks } from './ticks';
 import { useAsOf } from './useAsOf';
-import {
-  cachedLinksCall,
-  useCurrentState,
-  type KnownLineMap,
-  type LinksCache,
-} from './useCurrentState';
+import { useInspectorCurrentState, type KnownLineMap } from './useCurrentState';
 import { useNote } from './useNote';
 import { useWide } from './useWide';
 
@@ -278,14 +264,16 @@ export function NoteInspector({
   const listRef = useRef<HTMLUListElement>(null);
 
   // Below 1100px the lineage is a modal drawer, opened with Enter, a click, or the
-  // Why this line button; j and k only move the selection (spec 4, 11).
+  // Why this line / Inspect historical citation button; j and k only move the selection.
   const wide = useWide();
   // A click selects the line and opens the drawer at once, but the address names the line
   // a render later: "opening" waits for it, and only an open drawer closes for want of one.
   const [drawer, setDrawer] = useState<'closed' | 'opening' | 'open'>('closed');
-  if (drawer === 'opening' && current !== undefined) setDrawer('open');
-  if (drawer === 'open' && current === undefined) setDrawer('closed');
-  const drawerShown = !wide && drawer !== 'closed' && current !== undefined;
+  const drawerHasTarget =
+    current !== undefined || (focusedProvisional === undefined && lineParam !== undefined);
+  if (drawer === 'opening' && drawerHasTarget) setDrawer('open');
+  if (drawer === 'open' && !drawerHasTarget) setDrawer('closed');
+  const drawerShown = !wide && drawer !== 'closed' && drawerHasTarget;
   // What opened the drawer gets the focus back (spec 7): the list, or the button.
   const drawerOpener = useRef<HTMLElement | null>(null);
   const openDrawer = useCallback(() => {
@@ -498,60 +486,41 @@ export function NoteInspector({
       ? allObservations.find((o) => o.line.loc.line_id === lineParam)
       : undefined;
   const inspectedRow = current ?? hiddenByDateRow;
+  // When a bookmarked line is hidden by `asOf`, the reader can still inspect its historical
+  // citation in place (wide panel or narrow drawer) without dropping the selected `as_of`.
+  const archiveScope = JSON.stringify([lineParam ?? null, asOf ?? null]);
+  const [archivedInspect, setArchivedInspect] = useState<string | null>(null);
+  const showingArchivedInPanel = hiddenByDateRow !== undefined && archivedInspect === archiveScope;
+  const panelRow = current ?? (showingArchivedInPanel ? hiddenByDateRow : undefined);
+
   const currentKey =
     current && note ? `${note.vault ?? ''}:${note.path}:${String(current.number)}` : undefined;
+  const inspectedKey =
+    inspectedRow && note
+      ? `${note.vault ?? ''}:${note.path}:${String(inspectedRow.number)}`
+      : undefined;
   const [restedKey, setRestedKey] = useState<string | undefined>(currentKey);
 
-  // Per-revision links cache shared between CurrentStateBanner and WhyPanel/LineagePanel
-  // so page 1 of incoming relation links is never fetched twice.
-  const revisionKey = JSON.stringify([
-    note?.vault ?? null,
-    note?.path ?? null,
-    note?.checksum ?? null,
-    query.refreshes,
-  ]);
-  const [linksRevision, setLinksRevision] = useState<{ key: string; cache: LinksCache }>(() => ({
-    key: revisionKey,
-    cache: new Map<string, Promise<LinksResult>>(),
-  }));
-  if (linksRevision.key !== revisionKey) {
-    setLinksRevision({ key: revisionKey, cache: new Map<string, Promise<LinksResult>>() });
-  }
-  const linksCache = linksRevision.cache;
-  const sharedSession = useMemo(() => {
-    const baseApi = sessionCtx.api;
-    const api: ApiClient = {
-      ...baseApi,
-      call<K extends ToolName>(
-        tool: K,
-        args: ToolArgs[K],
-        options?: { signal?: AbortSignal; session?: string },
-      ): Promise<ToolResult[K]> {
-        if (tool === 'links') {
-          return cachedLinksCall(
-            baseApi,
-            linksCache,
-            args as LinksArgs,
-            options?.signal,
-          ) as Promise<ToolResult[K]>;
-        }
-        return baseApi.call(tool, args, options);
-      },
-    };
-    return { ...sessionCtx, api };
-  }, [sessionCtx, linksCache]);
-
-  const currentState = useCurrentState({
-    api: sessionCtx.api,
-    linksCache,
-    line: inspectedRow?.line,
-    raw: inspectedRow?.raw,
+  const { sharedSession, currentState, safePanelLine } = useInspectorCurrentState({
+    sessionCtx,
+    session,
+    noteVault: note?.vault,
+    notePath: note?.path,
+    noteChecksum: note?.checksum,
+    noteReady: note !== undefined,
+    refreshes: query.refreshes,
+    inspectedLine: inspectedRow?.line,
+    inspectedRaw: inspectedRow?.raw,
+    inspectedKey,
+    panelLine: panelRow?.line,
+    currentKey,
+    restedKey,
+    hasCurrent: current !== undefined,
+    wide,
     day: day.slice(0, 10),
     asOf,
-    readableVaults: session.vaults.read,
     knownLines,
-    revisionKey,
-    enabled: !wide || current === undefined || restedKey === currentKey,
+    delayMs: REST_MS,
   });
 
   // Focusing the historical citation (Evidence section) from the current-state banner.
@@ -571,6 +540,9 @@ export function NoteInspector({
     return false;
   }, []);
   const inspectCitation = () => {
+    if (hiddenByDateRow) {
+      setArchivedInspect(archiveScope);
+    }
     if (wide) {
       if (currentKey) setRestedKey(currentKey);
       if (!focusEvidenceIn(asideRef.current)) {
@@ -792,16 +764,17 @@ export function NoteInspector({
   const whole = !query.busy && !query.paused && !query.error;
   const lineage = (
     <SessionContext.Provider value={sharedSession}>
-      {current ? (
+      {panelRow && safePanelLine ? (
         <WhyPanel
-          line={current.line}
-          raw={current.raw}
+          line={safePanelLine}
+          raw={panelRow.raw}
           asOf={asOf}
           now={day}
           startOf={startOf}
           viewer={session.caller.actor}
+          currentState={currentState}
           actions={
-            gate.open || !gate.hidden ? (
+            current && (gate.open || !gate.hidden) ? (
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap gap-2">
                   <ActionButton
@@ -889,7 +862,6 @@ export function NoteInspector({
           hiddenByDate={hiddenByDateRow !== undefined}
           query={currentState}
           onInspectCitation={inspectCitation}
-          onReturnToNow={hiddenByDateRow ? () => setAsOf(undefined) : undefined}
         />
       ) : null}
 

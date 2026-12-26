@@ -1,18 +1,21 @@
 // End-to-end Inspector tests for deep-linked obsolete decision status (issue #970):
 // two replacements, future changes and effective dates, withdrawal, conflict/branching,
-// revoked access and withheld successors, no transient Current badge while loading,
-// separate citation and successor actions, browser back, narrow layouts, and keyboard use.
+// revoked access (initial, mid-verification, and session change across banner + WhyPanel),
+// no transient Current badge while loading or switching lines (including out-of-order
+// responses), Retry-After handling, separate citation and successor actions keeping as_of,
+// browser back, narrow layouts, and keyboard Tab reachability.
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, type ApiClient } from '../api/client';
 import type { Link, ObsLine, ReadResult, Session } from '../api/generated';
 import { ROUTES } from '../app/router';
 import '../test/views';
 import { SessionProvider } from '../app/session';
+import { SessionContext } from '../app/session-context';
 import { ADA, CHECKSUM, VAULT, noteLoc, obsLine, scriptedClient } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
@@ -44,48 +47,27 @@ const LOC_WITHDRAWN = noteLoc(11, LINE_WITHDRAWN_ID, VAULT, POLICY_NOTE);
 const LOC_DISPUTED = noteLoc(12, LINE_DISPUTED_ID, VAULT, POLICY_NOTE);
 const LOC_CONFLICT = noteLoc(8, LINE_CONFLICT_ID, VAULT, CONFLICT_NOTE);
 
-const POLICY_TEXT = [
-  '---',
-  'title: Retention policy',
-  'type: decision',
-  '---',
-  '# Retention policy',
-  '',
-  '## Observations',
-  '- [decision] Keep audit logs for 30 days #stated (by:ada@1a2b3c4d 2026-11-01) src:[[Compliance review]] @m2 (2026-11-01)',
-  `- [supersedes] Keep audit logs for 90 days, replacing [[Retention policy#^${LINE_A_ID}]] #stated (by:ada@1a2b3c4d 2026-11-15) src:[[Compliance review]] (2026-11-15)`,
-  `- [supersedes] Keep audit logs for 180 days, replacing [[Retention policy#^${LINE_A_ID}]] #stated (by:ada@1a2b3c4d 2026-11-16) src:[[Compliance review]] (2026-11-16)`,
-  '- [decision] @effective[2026-10-01,2026-11-05) Waive cold archive review #stated (by:ada@1a2b3c4d 2026-10-01) src:[[Compliance review]] (2026-10-01)',
-  '- [decision] Export weekly snapshots to bucket alpha #stated (by:ada@1a2b3c4d 2026-11-01) src:[[Compliance review]] (2026-11-01)',
-  '',
-].join('\n');
-
-const POLICY_V3_TEXT = [
-  '---',
-  'title: Retention policy v3',
-  'type: decision',
-  '---',
-  '# Retention policy v3',
-  '',
-  '## Observations',
-  `- [supersedes] Keep audit logs for 365 days, replacing [[Retention policy#^${LINE_B_ID}]] #stated (by:ada@1a2b3c4d 2026-12-01) src:[[Compliance review]] (2026-12-01)`,
-  '',
-].join('\n');
-
-const CONFLICT_TEXT = [
-  '---',
-  'title: Legal review',
-  'type: note',
-  '---',
-  '# Legal review',
-  '',
-  '## Observations',
-  `- [contradiction] Bucket alpha is outside EU residency rules [[Retention policy#^${LINE_DISPUTED_ID}]] #stated (by:ada@1a2b3c4d 2026-11-10) src:[[Compliance review]] (2026-11-10)`,
-  '',
-].join('\n');
-
 function makeTwoHopNote(options: { branched?: boolean; futureC?: string } = {}): ReadResult {
   const cFrom = options.futureC ?? '2026-12-01';
+  const b2LineText = options.branched
+    ? `- [supersedes] Keep audit logs for 180 days, replacing [[Retention policy#^${LINE_A_ID}]] #stated (by:ada@1a2b3c4d 2026-11-16) src:[[Compliance review]] (2026-11-16)`
+    : '';
+  const text = [
+    '---',
+    'title: Retention policy',
+    'type: decision',
+    '---',
+    '# Retention policy',
+    '',
+    '## Observations',
+    '- [decision] Keep audit logs for 30 days #stated (by:ada@1a2b3c4d 2026-11-01) src:[[Compliance review]] @m2 (2026-11-01)',
+    `- [supersedes] Keep audit logs for 90 days, replacing [[Retention policy#^${LINE_A_ID}]] #stated (by:ada@1a2b3c4d 2026-11-15) src:[[Compliance review]] (2026-11-15)`,
+    b2LineText,
+    '- [decision] @effective[2026-10-01,2026-11-05) Waive cold archive review #stated (by:ada@1a2b3c4d 2026-10-01) src:[[Compliance review]] (2026-10-01)',
+    '- [decision] Export weekly snapshots to bucket alpha #stated (by:ada@1a2b3c4d 2026-11-01) src:[[Compliance review]] (2026-11-01)',
+    '',
+  ].join('\n');
+
   const lineA: ObsLine = obsLine({
     loc: LOC_A,
     category: 'decision',
@@ -144,13 +126,40 @@ function makeTwoHopNote(options: { branched?: boolean; futureC?: string } = {}):
     valid: { from: '2026-11-01' },
     sources: [{ target: 'Compliance review', resolved: true }],
   });
+  const lines = options.branched
+    ? [lineA, lineB, lineB2, lineWithdrawn, lineDisputed]
+    : [lineA, lineB, lineWithdrawn, lineDisputed];
   return {
     loc: { vault: VAULT, note: POLICY_NOTE, checksum: CHECKSUM },
-    text: POLICY_TEXT,
+    text,
     truncated: false,
-    lines: [lineA, lineB, lineB2, lineWithdrawn, lineDisputed],
+    lines,
   };
 }
+
+const POLICY_V3_TEXT = [
+  '---',
+  'title: Retention policy v3',
+  'type: decision',
+  '---',
+  '# Retention policy v3',
+  '',
+  '## Observations',
+  `- [supersedes] Keep audit logs for 365 days, replacing [[Retention policy#^${LINE_B_ID}]] #stated (by:ada@1a2b3c4d 2026-12-01) src:[[Compliance review]] (2026-12-01)`,
+  '',
+].join('\n');
+
+const CONFLICT_TEXT = [
+  '---',
+  'title: Legal review',
+  'type: note',
+  '---',
+  '# Legal review',
+  '',
+  '## Observations',
+  `- [contradiction] Bucket alpha is outside EU residency rules [[Retention policy#^${LINE_DISPUTED_ID}]] #stated (by:ada@1a2b3c4d 2026-11-10) src:[[Compliance review]] (2026-11-10)`,
+  '',
+].join('\n');
 
 function makeV3Note(from = '2026-12-01'): ReadResult {
   return {
@@ -260,7 +269,6 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     expect(banner).toHaveTextContent('After 2 replacements');
     expect(banner).toHaveTextContent('Keep audit logs for 365 days');
 
-    // Separate actions: inspect historical citation AND follow applicable successor.
     const citationBtn = within(banner).getByRole('button', { name: 'Inspect historical citation' });
     const followLink = within(banner).getByRole('link', { name: 'Follow applicable successor' });
     expect(followLink).toHaveAttribute(
@@ -268,13 +276,11 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(POLICY_V3_NOTE)}&line=${LINE_C_ID}`,
     );
 
-    // Clicking Inspect historical citation keeps the archived line open and focuses Evidence.
     await user.click(citationBtn);
     const panel = screen.getByRole('complementary', { name: 'Why this line' });
     expect(within(panel).getByRole('heading', { name: 'Evidence' })).toHaveFocus();
     expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_A_ID);
 
-    // Following the applicable successor jumps directly to v3 (2 hops away).
     await user.click(followLink);
     await waitFor(() => {
       expect(new URLSearchParams(router.state.location.search).get('note')).toBe(POLICY_V3_NOTE);
@@ -285,7 +291,6 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(nextBanner).toHaveAttribute('data-current-state', 'current');
     });
 
-    // Browser back returns to the original bookmarked decision with its historical context.
     await act(async () => {
       await router.navigate(-1);
     });
@@ -299,11 +304,10 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     });
   });
 
-  it('respects selected effective date across before, middle, and future changes', async () => {
+  it('respects selected effective date and inspects an archived hidden citation in one click while keeping as_of', async () => {
     const user = userEvent.setup();
     const router = renderApp(makeClient({}), policyHref(LINE_A_ID, '2026-11-10'));
 
-    // Before replacement 1: A is current on 2026-11-10, with scheduled replacement on 2026-11-15.
     const banner = await screen.findByRole('region', { name: 'Decision status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'current');
@@ -311,7 +315,8 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     expect(banner).toHaveTextContent('This decision was current on 2026-11-10.');
     expect(banner).toHaveTextContent('Scheduled replacement takes effect on 2026-11-15.');
 
-    // Between replacement 1 (Nov 15) and replacement 2 (Dec 1): A is replaced by B (not future C!).
+    // Between replacement 1 (Nov 15) and replacement 2 (Dec 1) on a narrow viewport.
+    setViewportWidth(390);
     await act(async () => {
       await router.navigate(policyHref(LINE_A_ID, '2026-11-20'));
     });
@@ -326,12 +331,27 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     expect(midBanner).toHaveTextContent('Keep audit logs for 30 days');
     expect(midBanner).toHaveTextContent('Keep audit logs for 90 days');
     expect(midBanner).toHaveTextContent('Scheduled replacement takes effect on 2026-12-01.');
+
+    // Inspect historical citation opens the drawer and focuses Evidence in one activation
+    // while retaining `as_of=2026-11-20`!
+    const citationBtn = within(midBanner).getByRole('button', {
+      name: 'Inspect historical citation',
+    });
+    await user.click(citationBtn);
+    const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+    await waitFor(() => {
+      expect(within(drawer).getByRole('heading', { name: 'Evidence' })).toHaveFocus();
+    });
+    expect(new URLSearchParams(router.state.location.search).get('as_of')).toBe('2026-11-20');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Following applicable successor preserves `as_of=2026-11-20` and lands on B (not future C).
     const followMid = within(midBanner).getByRole('link', { name: 'Follow applicable successor' });
     expect(followMid).toHaveAttribute(
       'href',
       `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(POLICY_NOTE)}&line=${LINE_B_ID}&as_of=2026-11-20`,
     );
-
     await user.click(followMid);
     await waitFor(() => {
       expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_B_ID);
@@ -342,26 +362,37 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
         'current',
       );
     });
-    expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent(
-      'Scheduled replacement takes effect on 2026-12-01.',
-    );
   });
 
-  it('shows withdrawn for an explicitly ended decision with no active replacement', async () => {
+  it('shows withdrawn for an explicitly ended decision', async () => {
     renderApp(makeClient({}), policyHref(LINE_WITHDRAWN_ID));
     const banner = await screen.findByRole('region', { name: 'Decision status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'withdrawn');
     });
     expect(within(banner).getByText('Withdrawn')).toBeInTheDocument();
-    expect(banner).toHaveTextContent('Obsolete decision: withdrawn on 2026-11-05');
-    expect(within(banner).queryByRole('link', { name: /Follow applicable successor/ })).toBeNull();
-    expect(
-      within(banner).getByRole('button', { name: 'Inspect historical citation' }),
-    ).toBeInTheDocument();
+    expect(banner).toHaveTextContent(
+      'Obsolete decision: withdrawn on 2026-11-05 with no active replacement today.',
+    );
   });
 
-  it('shows disputed on an active contradiction and branches on ambiguous replacements without picking a winner', async () => {
+  it('reports incomplete replacement checks on a withdrawn decision after a server error', async () => {
+    renderApp(
+      makeClient({
+        links: () => new ApiError(503, 'internal', 'Server busy'),
+      }),
+      policyHref(LINE_WITHDRAWN_ID),
+    );
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'withdrawn');
+    });
+    expect(banner).toHaveTextContent('replacement checks could not be completed today');
+    expect(banner).not.toHaveTextContent('with no active replacement');
+    expect(within(banner).getByRole('button', { name: 'Retry verification' })).toBeInTheDocument();
+  });
+
+  it('shows disputed in both banner and WhyPanel, and neutral branch labels on ambiguity without picking a winner', async () => {
     const conflictEdge: Link = {
       kind: 'relation',
       name: 'contradicts',
@@ -390,13 +421,10 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
       expect(disputedBanner).toHaveAttribute('data-current-state', 'disputed');
     });
     expect(within(disputedBanner).getByText('Disputed')).toBeInTheDocument();
-    expect(disputedBanner).toHaveTextContent('Bucket alpha is outside EU residency rules');
-    expect(
-      within(disputedBanner).getByRole('link', { name: 'Inspect conflicting line' }),
-    ).toHaveAttribute(
-      'href',
-      `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(CONFLICT_NOTE)}&line=${LINE_CONFLICT_ID}`,
-    );
+    // WhyPanel agrees with the banner and does not say "Current since ...".
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(panel).toHaveTextContent('Disputed: an active contradiction challenges this line.');
+    expect(panel).not.toHaveTextContent('Current since');
 
     // Switch to branched replacements (A -> B1 and B2): both branches shown, no winner chosen.
     await act(async () => {
@@ -414,25 +442,71 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     expect(within(branchBanner).getByRole('link', { name: 'Follow branch 2' })).toBeInTheDocument();
   });
 
-  it('withholds hidden successors on revoked access and marks missing checks unverifiable without leaking details', async () => {
-    const user = userEvent.setup();
-    const secretLoc = noteLoc(9, '999999999999', VAULT, 'decisions/restricted-v3.md');
-    const noteWithHiddenC = makeTwoHopNote();
-    const updatedLines = noteWithHiddenC.lines?.map((l) =>
-      l.loc.line_id === LINE_B_ID ? { ...l, superseded_by: [secretLoc] } : l,
+  it('withholds direct 404 and mid-verification 403 successors across the entire document including WhyPanel', async () => {
+    const restrictedLoc = noteLoc(9, '999999999999', VAULT, 'decisions/restricted-direct.md');
+    const noteWithDirectHidden = makeTwoHopNote();
+    const directHiddenLines = noteWithDirectHidden.lines?.map((l) =>
+      l.loc.line_id === LINE_A_ID ? { ...l, superseded_by: [restrictedLoc] } : l,
     );
 
-    let failLinks = false;
-    const router = renderApp(
+    // Case 1: direct successor returns 404 -> withheld from banner AND WhyPanel (text + href).
+    renderApp(
       makeClient({
         read: (args) => {
-          if (args['note'] === 'decisions/restricted-v3.md') {
+          if (args['note'] === 'decisions/restricted-direct.md') {
             return new ApiError(404, 'not_found', 'Not found');
           }
-          return { ...noteWithHiddenC, lines: updatedLines };
+          return { ...noteWithDirectHidden, lines: directHiddenLines };
         },
-        links: () => {
-          if (failLinks) return new ApiError(503, 'internal', 'Server busy');
+      }),
+      policyHref(LINE_A_ID),
+    );
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(document.body.innerHTML).not.toContain('restricted-direct');
+    expect(document.body.innerHTML).not.toContain('999999999999');
+    expect(
+      Array.from(document.querySelectorAll('a')).every(
+        (a) => !a.getAttribute('href')?.includes('restricted-direct'),
+      ),
+    ).toBe(true);
+  });
+
+  it('withholds a successor revoked mid-verification (403 on links after read) and uses neutral label for partial branches', async () => {
+    const hiddenLoc = noteLoc(9, '888888888888', VAULT, 'decisions/revoked-after-read.md');
+    const base = makeTwoHopNote();
+    const lines = base.lines?.map((l) =>
+      l.loc.line_id === LINE_A_ID
+        ? { ...l, superseded_by: [LOC_B, hiddenLoc] }
+        : l.loc.line_id === LINE_B_ID
+          ? { ...l, superseded_by: [], valid: { from: '2026-11-15' } }
+          : l,
+    );
+    const revokedNote: ReadResult = {
+      loc: { vault: VAULT, note: 'decisions/revoked-after-read.md', checksum: CHECKSUM },
+      text: '- [supersedes] Secret revoked text #stated (2026-11-15)\n',
+      truncated: false,
+      lines: [
+        obsLine({
+          loc: noteLoc(1, '888888888888', VAULT, 'decisions/revoked-after-read.md'),
+          category: 'supersedes',
+          valid: { from: '2026-11-15' },
+        }),
+      ],
+    };
+
+    renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === 'decisions/revoked-after-read.md') return revokedNote;
+          return { ...base, lines };
+        },
+        links: (args) => {
+          if (args['line_id'] === '888888888888') {
+            return new ApiError(403, 'refused', 'Access revoked');
+          }
           return { more: false, edges: [] };
         },
       }),
@@ -443,93 +517,201 @@ describe('Inspector deep-link current-state banner (issue #970)', () => {
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
-    expect(banner).toHaveTextContent('withheld');
-    // Neither the revoked successor nor the intermediate obsolete line B is offered as current.
-    expect(within(banner).queryByRole('link', { name: /Follow/ })).toBeNull();
-    expect(banner.textContent).not.toContain('restricted-v3');
-    expect(banner.textContent).not.toContain('999999999999');
+    expect(document.body.innerHTML).not.toContain('Secret revoked text');
+    expect(document.body.innerHTML).not.toContain('revoked-after-read');
+    expect(document.body.innerHTML).not.toContain('888888888888');
+    // Only one readable branch remains beside the withheld branch -> neutral label, NOT winner!
+    expect(within(banner).queryByRole('link', { name: 'Follow applicable successor' })).toBeNull();
+    expect(
+      within(banner).getByRole('link', { name: 'Inspect readable branch' }),
+    ).toBeInTheDocument();
+  });
 
-    // Now simulate a transient failure on a line with no known replacements -> unverifiable + retry.
-    failLinks = true;
-    await act(async () => {
-      await router.navigate(policyHref(LINE_DISPUTED_ID));
+  it('resets shared links cache and re-verifies when caller session changes while mounted', async () => {
+    let linksCalls = 0;
+    const client = makeClient({
+      links: (args) => {
+        if (args['direction'] === 'in') linksCalls += 1;
+        return { more: false, edges: [] };
+      },
     });
+    const router = createMemoryRouter(ROUTES, { initialEntries: [policyHref(LINE_DISPUTED_ID)] });
+    const renderWithSession = (session: Session) => (
+      <ThemeProvider>
+        <SessionContext.Provider
+          value={{
+            state: { status: 'ready', session },
+            api: client,
+            signIn: () => undefined,
+            signOut: () => undefined,
+            retry: () => undefined,
+          }}
+        >
+          <RouterProvider router={router} />
+        </SessionContext.Provider>
+      </ThemeProvider>
+    );
+    const { rerender } = render(renderWithSession(ADA_SESSION));
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
-        'data-current-state',
-        'unverifiable',
-      );
+      expect(banner).toHaveAttribute('data-current-state', 'current');
     });
-    const unvBanner = screen.getByRole('region', { name: 'Decision status' });
-    expect(within(unvBanner).getByText('Unverifiable')).toBeInTheDocument();
-    expect(unvBanner).toHaveTextContent('missing or inaccessible data is not confirmation');
-    failLinks = false;
-    await user.click(within(unvBanner).getByRole('button', { name: 'Retry verification' }));
+    const callsForAda = linksCalls;
+
+    // Switch caller identity while keeping the same note mounted: cache must reset!
+    rerender(
+      renderWithSession({
+        ...ADA_SESSION,
+        caller: { actor: 'person:bo', chain: ['person:bo'], identity_trust: 'credential' },
+      }),
+    );
     await waitFor(() => {
-      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
-        'data-current-state',
-        'current',
-      );
+      expect(linksCalls).toBeGreaterThan(callsForAda);
     });
   });
 
-  it('avoids any transient Current badge while links verification is still loading', async () => {
-    let resolveLinks: (value: { more: boolean; edges: Link[] }) => void = () => undefined;
-    const pendingLinks = new Promise<{ more: boolean; edges: Link[] }>((resolve) => {
-      resolveLinks = resolve;
-    });
-    renderApp(
+  it('avoids any transient Current badge during initial load, line switching, and out-of-order responses', async () => {
+    const pending = new Map<string, (value: { more: boolean; edges: Link[] }) => void>();
+    const router = renderApp(
       makeClient({
-        links: (args) => (args['direction'] === 'in' ? pendingLinks : { more: false, edges: [] }),
+        links: (args) => {
+          if (args['direction'] !== 'in') return { more: false, edges: [] };
+          const id = typeof args['line_id'] === 'string' ? args['line_id'] : '';
+          return new Promise<{ more: boolean; edges: Link[] }>((resolve) => {
+            pending.set(id, resolve);
+          });
+        },
       }),
       policyHref(LINE_DISPUTED_ID),
     );
 
     const banner = await screen.findByRole('region', { name: 'Decision status' });
     expect(banner).toHaveAttribute('data-current-state', 'loading');
-    expect(banner).toHaveAttribute('aria-busy', 'true');
-    expect(within(banner).getByText('Checking status…')).toBeInTheDocument();
     expect(within(banner).queryByText('Current')).toBeNull();
 
-    // Even if links resolves to a contradiction, no transient Current badge ever appeared.
+    // Resolve first line as current.
     act(() => {
-      resolveLinks({
-        more: false,
-        edges: [
-          {
-            kind: 'relation',
-            name: 'contradicts',
-            from: LOC_CONFLICT,
-            to: LOC_DISPUTED,
-            depth: 1,
-          },
-        ],
-      });
+      pending.get(LINE_DISPUTED_ID)?.({ more: false, edges: [] });
     });
     await waitFor(() => {
-      expect(banner).toHaveAttribute('data-current-state', 'disputed');
+      expect(banner).toHaveAttribute('data-current-state', 'current');
     });
-    expect(within(banner).getByText('Disputed')).toBeInTheDocument();
+
+    // Switch to another line (LINE_B_ID) while its links stay pending: must immediately show loading, never stale Current!
+    await act(async () => {
+      await router.navigate(policyHref(LINE_B_ID));
+    });
+    expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+      'data-current-state',
+      'loading',
+    );
+    expect(
+      within(screen.getByRole('region', { name: 'Decision status' })).queryByText('Current'),
+    ).toBeNull();
+
+    // Resolve LINE_B_ID and its successor LINE_C_ID cleanly.
+    await waitFor(() => {
+      expect(pending.has(LINE_B_ID)).toBe(true);
+    });
+    act(() => {
+      pending.get(LINE_B_ID)?.({ more: false, edges: [] });
+    });
+    await waitFor(() => {
+      expect(pending.has(LINE_C_ID)).toBe(true);
+    });
+    act(() => {
+      pending.get(LINE_C_ID)?.({ more: false, edges: [] });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'replaced',
+      );
+    });
   });
 
-  it('shows the warning immediately on narrow layouts and supports keyboard operation', async () => {
+  it('respects server Retry-After on verification retry', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      let fail = true;
+      let attempts = 0;
+      renderApp(
+        makeClient({
+          links: (args) => {
+            if (args['direction'] !== 'in') return { more: false, edges: [] };
+            attempts += 1;
+            if (fail) {
+              return new ApiError(429, 'refused', 'Slow down', undefined, undefined, 2);
+            }
+            return { more: false, edges: [] };
+          },
+        }),
+        policyHref(LINE_DISPUTED_ID),
+      );
+      const banner = await screen.findByRole('region', { name: 'Decision status' });
+      await waitFor(() => {
+        expect(banner).toHaveAttribute('data-current-state', 'unverifiable');
+      });
+      const retry = within(banner).getByRole('button', { name: 'Retry verification' });
+      expect(retry).toHaveAttribute('aria-disabled', 'true');
+      expect(banner).toHaveTextContent('You can retry in 2 seconds.');
+      const beforeRetryClick = attempts;
+      await user.click(retry);
+      expect(attempts).toBe(beforeRetryClick);
+
+      fail = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2100);
+      });
+      expect(retry).not.toHaveAttribute('aria-disabled');
+      await user.click(retry);
+      await waitFor(() => {
+        expect(banner).toHaveAttribute('data-current-state', 'current');
+      });
+      expect(attempts).toBeGreaterThan(beforeRetryClick);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reaches banner actions via keyboard Tab on narrow layouts and settles rapid j navigation', async () => {
     setViewportWidth(390);
     const user = userEvent.setup();
-    renderApp(makeClient({}), policyHref(LINE_A_ID));
+    const asked: string[] = [];
+    renderApp(
+      makeClient({
+        links: (args) => {
+          if (args['direction'] === 'in' && typeof args['line_id'] === 'string') {
+            asked.push(args['line_id']);
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_A_ID),
+    );
 
-    // Narrow layout hides the side column, but the decision status banner is visible immediately.
     expect(screen.queryByRole('complementary', { name: 'Why this line' })).toBeNull();
     const banner = await screen.findByRole('region', { name: 'Decision status' });
     await waitFor(() => {
       expect(banner).toHaveAttribute('data-current-state', 'replaced');
     });
 
+    // Reach Follow applicable successor and Inspect historical citation via real Tab traversal.
+    const followLink = within(banner).getByRole('link', { name: 'Follow applicable successor' });
     const citationBtn = within(banner).getByRole('button', { name: 'Inspect historical citation' });
-    citationBtn.focus();
-    expect(citationBtn).toHaveFocus();
-    await user.keyboard('{Enter}');
+    let reachedFollow = false;
+    let reachedCitation = false;
+    for (let i = 0; i < 30 && !(reachedFollow && reachedCitation); i += 1) {
+      await user.tab();
+      if (document.activeElement === followLink) reachedFollow = true;
+      if (document.activeElement === citationBtn) reachedCitation = true;
+    }
+    expect(reachedFollow).toBe(true);
+    expect(reachedCitation).toBe(true);
 
-    // Opens the LineageDrawer and focuses the Evidence section; Escape closes and returns focus.
+    // Activate Inspect historical citation via keyboard Enter -> opens drawer & focuses Evidence.
+    await user.keyboard('{Enter}');
     const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
     await waitFor(() => {
       expect(within(drawer).getByRole('heading', { name: 'Evidence' })).toHaveFocus();

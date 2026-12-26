@@ -10,50 +10,61 @@ note so a reader sees whether the choice still holds before copying it.
    `/inspect?vault=<vault>&note=<path>&line=<line_id>`, optionally with `&as_of=YYYY-MM-DD`).
 2. While incoming relation links (`links`) and forward replacements (`read`) are being
    checked, the banner displays **Checking status…** (`aria-busy="true"`). No transient
-   **Current** badge is shown before verification completes.
+   **Current** badge is shown before verification completes. Once verified, **Why this
+   line** also aligns its standing note with disputed, withdrawn, or unverifiable results.
 3. Once verified for the selected effective date (`as_of`, or today when viewing **Now**),
    the banner classifies the line into one of five states:
 
-| State            | Meaning on the selected effective date                                                                                                                                                                                               |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Current**      | Verified in effect on the date: no active replacement, withdrawal, or contradiction, and all checks completed cleanly. Scheduled future changes (effective after the selected date) are noted separately with a preview link.        |
-| **Replaced**     | At least one active replacement has taken effect on or before the selected date. The check walks forward through multi-hop replacement chains to find the applicable terminal successor(s) on that date.                             |
-| **Withdrawn**    | The line's explicit `@effective[from, to)` validity ended on or before the selected date (or it carries a `withdrawn`/`retracted` category) with no active replacement on that date.                                                 |
-| **Disputed**     | An active, unresolved `[contradiction]` line challenges this line (or this contradiction challenges a still-active line) on the selected date.                                                                                       |
-| **Unverifiable** | Required verification data is missing, truncated, cut by the server byte cap, failed to load, undated, not yet in effect, or blocked by access boundaries. Missing data is never treated as confirmation that a decision is current. |
+| State            | Meaning on the selected effective date                                                                                                                                                                                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Current**      | Verified in effect on the date: valid start on or before the date, no active replacement, withdrawal, or contradiction, and all checks completed cleanly. Scheduled future changes (effective after the selected date) are noted separately with a preview link.                                                         |
+| **Replaced**     | At least one active replacement has taken effect on or before the selected date. The check walks forward through multi-hop replacement chains to find the applicable terminal successor(s) on that date, without picking a winner on branches, cycles, or incomplete intermediate checks.                                |
+| **Withdrawn**    | The line's explicit `@effective[from, to)` validity ended on or before the selected date (or it carries a `withdrawn`/`retracted` category) with no active replacement found on that date. When replacement checks fail or are incomplete, the banner states that explicitly rather than claiming no replacement exists. |
+| **Disputed**     | An active, unresolved `[contradiction]` line challenges this line (or this contradiction challenges a still-active line) on the selected date. Only lines already in effect on the selected date are classified as actively disputed.                                                                                    |
+| **Unverifiable** | Required verification data is missing, malformed (for example a replacement without a `line_id`), truncated, cut by the server byte cap, failed to load, undated, not yet in effect, or blocked by access boundaries. Missing data is never treated as confirmation that a decision is current.                          |
 
 4. Use the two separate actions from the banner:
-   - **Inspect historical citation**: keeps the selected line open and moves focus to its
-     **Evidence** section (opening the **Why this line** drawer on narrow layouts below
-     `1100px`, or returning to **Now** when `as_of` hides the bookmarked line).
-   - **Follow applicable successor**: when a single unambiguous current terminal successor
-     exists (including through multiple replacements), opens it directly while preserving
-     `as_of` and browser history so **Back** returns to the original permalink. When
-     multiple branches or conflicts exist, every readable branch or conflicting line is
-     listed individually without picking a winner.
+   - **Inspect historical citation**: keeps the selected line and selected effective date
+     (`as_of`) intact and moves focus to its **Evidence** section (in the side panel on
+     wide layouts, or by opening the **Why this line** drawer on narrow layouts below
+     `1100px`, including when `as_of` hides the archived line from the filtered list).
+   - **Follow applicable successor**: shown only when a single unambiguous, verified
+     current terminal successor exists (including through multiple replacements). Opens it
+     directly while preserving `as_of` and browser history so **Back** returns to the
+     original permalink. When branches, cycles, disputes, withheld successors, or
+     incomplete checks exist, readable branches are shown with neutral links
+     (**Follow branch N** / **Inspect readable branch** / **Inspect successor**) without
+     picking a winner.
+   - **Retry verification**: offered when a transient server/network error occurred,
+     honoring any server-requested `Retry-After` delay before re-sending.
 
 ## Helpers
 
-- `current-state.ts` (`evaluateCurrentState`): pure evaluation engine over `ObsLine`,
-  selected effective day, `readableVaults`, incoming `links`, and loaded forward nodes.
+- `current-state.ts` (`evaluateCurrentState`): pure `O(V + E)` evaluation engine over
+  `ObsLine`, selected effective day, `readableVaults`, incoming `links`, and loaded
+  forward nodes.
 - `useCurrentState.ts` (`useCurrentState`, `cachedLinksCall`): loads incoming relation
   links and walks forward replacements and contradictions, sharing page 1 of incoming
-  `links` with `LineagePanel` per note revision and pausing behind `AtRest` during rapid
-  keyboard navigation.
+  `links` with `LineagePanel` in a cache scoped to caller identity, readable vaults, and
+  note revision, cancelling underlying requests when all consumers abort, and settling
+  behind `AtRest` / narrow selection settling during rapid keyboard navigation.
 - `CurrentStateBanner.tsx`: renders the status banner, historical context, successor/branch
-  or conflict lists, scheduled future changes, and separate citation/successor actions on
-  both wide and narrow layouts.
+  or conflict lists, scheduled future changes, `Retry-After`-aware retry button, and
+  separate citation/successor actions on both wide and narrow layouts.
 
 ## Access boundaries and limitations
 
-- **Read-vault enforcement**: every successor and contradiction is checked against
-  `session.vaults.read` as well as server responses (`404 not_found` / `403 refused`).
-  Hidden or revoked successors are withheld: their text, vault, note path, and line id
-  are never displayed or linked.
+- **Consistent access enforcement**: every successor and contradiction is checked against
+  `session.vaults.read` as well as server responses (`404 not_found` / `403 refused`) at
+  every stage (`read` and `links`). Any access denial immediately withholds the node's
+  text, vault, note path, and line id from both the banner and **Why this line** /
+  **Replacement**. Caches and evaluations reset whenever caller identity or readable
+  vaults change.
 - **Missing data vs. negative result**: server errors (`503`, `429`, network failures),
-  server byte-cap truncation (`cut: true`), incoming link paging beyond 10 pages, chain
-  walks beyond 40 nodes, ambiguous titles, or missing line ids / effective dates yield
-  **Unverifiable** (or mark a replacement ambiguous) rather than **Current**.
+  server byte-cap truncation (`cut: true`), malformed replacement/contradiction references
+  lacking `line_id`, incoming link paging beyond 10 pages, chain walks beyond 40 nodes,
+  ambiguous titles, or missing line ids / effective dates yield **Unverifiable** (or mark
+  a replacement ambiguous) rather than **Current**.
 - **Deleted vs. unauthorized**: the server intentionally returns `not_found` for both
   deleted notes and vaults the caller cannot read, so both are treated identically as
   withheld/unavailable.

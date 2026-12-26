@@ -1,7 +1,9 @@
 // Loads incoming relation links and walks forward replacements/contradictions for the
 // selected line in the Inspector (issue #970), then evaluates its current state for the
 // selected effective date. Never emits a transient `current` badge while loading, enforces
-// caller read-vault boundaries, and deduplicates `links` queries with the shared cache.
+// caller read-vault boundaries (reclassifying any 403/404 during verification as hidden),
+// cancels underlying requests when all consumers abort, and scopes caches to the caller
+// session and readable vaults.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -13,7 +15,12 @@ import type {
   ObsLine,
   ReadArgs,
   ReadResult,
+  Session,
+  ToolArgs,
+  ToolName,
+  ToolResult,
 } from '../api/generated';
+import type { SessionValue } from '../app/session-context';
 import { rawLine } from '../provenance';
 import {
   MAX_CHAIN_NODES,
@@ -30,8 +37,16 @@ import {
 /** Already-read observation lines in the open note, keyed by `lineLocKey`. */
 export type KnownLineMap = ReadonlyMap<string, { line: ObsLine; raw: string | undefined }>;
 
-/** Shared per-revision cache for `links` calls so the banner and WhyPanel share page 1. */
-export type LinksCache = Map<string, Promise<LinksResult>>;
+/** Reference-counted cache entry so cancelling all consumers aborts the underlying fetch. */
+export interface CachedLinksEntry {
+  promise: Promise<LinksResult>;
+  controller: AbortController;
+  waiters: number;
+  settled: boolean;
+}
+
+/** Shared per-session, per-revision cache for `links` calls. */
+export type LinksCache = Map<string, CachedLinksEntry>;
 
 export type CurrentStateQuery =
   | { status: 'idle' }
@@ -49,6 +64,9 @@ function asApiError(error: unknown): ApiError {
 }
 
 function isHiddenError(error: ApiError): boolean {
+  // HTTP 429 rate limits also carry code `'refused'` in Exograph's contract, but are
+  // transient and retryable rather than access denials.
+  if (error.status === 429) return false;
   return (
     error.code === 'not_found' ||
     error.code === 'refused' ||
@@ -62,52 +80,91 @@ function isAborted(signal: AbortSignal): boolean {
   return signal.aborted;
 }
 
+/** Normalizes a note path for exact path matching (no leading `./` or `/` or `.md`). */
+function barePath(path: string): string {
+  return path
+    .trim()
+    .replace(/^\.?\//, '')
+    .replace(/\.md$/i, '');
+}
+
 /**
- * Calls `links` through a per-revision cache keyed by exact arguments.
- * Failures evict all cached pages for the same `(vault, note, line_id)` so retries
- * and `cursor_expired` restarts always hit the server cleanly.
+ * Calls `links` through a per-session, per-revision cache keyed by exact arguments and
+ * optional write-session id. Reference-counts attached `AbortSignal`s so when every
+ * consumer aborts, the underlying request is aborted and evicted. Failures evict all
+ * cached pages for the same `(vault, note, line_id)` so retries and `cursor_expired`
+ * restarts always hit the server cleanly.
  */
 export function cachedLinksCall(
   api: ApiClient,
   cache: LinksCache,
   args: LinksArgs,
-  signal?: AbortSignal,
+  options?: { signal?: AbortSignal; session?: string },
 ): Promise<LinksResult> {
+  const signal = options?.signal;
   if (signal?.aborted) {
     return Promise.reject(new DOMException('Aborted', 'AbortError'));
   }
-  const key = JSON.stringify(args);
-  let promise = cache.get(key);
-  if (!promise) {
-    promise = api.call('links', args);
-    promise.catch(() => {
-      cache.delete(key);
-      // Also clear sibling pages for the same subject on failure (e.g. cursor_expired).
-      for (const cachedKey of [...cache.keys()]) {
-        try {
-          const parsed = JSON.parse(cachedKey) as LinksArgs;
-          if (
-            parsed.vault === args.vault &&
-            parsed.note === args.note &&
-            parsed.line_id === args.line_id &&
-            parsed.direction === args.direction
-          ) {
-            cache.delete(cachedKey);
-          }
-        } catch {
-          // Ignore malformed key.
-        }
-      }
-    });
-    cache.set(key, promise);
+  // Requests bound to a specific write session bypass the shared read cache and forward
+  // all options directly.
+  if (options?.session !== undefined) {
+    return api.call('links', args, options);
   }
-  if (!signal) return promise;
+  const key = JSON.stringify(args);
+  let entry = cache.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const promise = api.call('links', args, { signal: controller.signal });
+    const created: CachedLinksEntry = { promise, controller, waiters: 0, settled: false };
+    entry = created;
+    promise.then(
+      () => {
+        created.settled = true;
+      },
+      () => {
+        created.settled = true;
+        if (cache.get(key) === created) cache.delete(key);
+        // Also clear sibling pages for the same subject on failure (e.g. cursor_expired).
+        for (const cachedKey of [...cache.keys()]) {
+          try {
+            const parsed = JSON.parse(cachedKey) as LinksArgs;
+            if (
+              parsed.vault === args.vault &&
+              parsed.note === args.note &&
+              parsed.line_id === args.line_id &&
+              parsed.direction === args.direction
+            ) {
+              cache.delete(cachedKey);
+            }
+          } catch {
+            // Ignore malformed key.
+          }
+        }
+      },
+    );
+    cache.set(key, created);
+  }
+
+  const active = entry;
+  if (!signal) return active.promise;
+  active.waiters += 1;
   return new Promise<LinksResult>((resolve, reject) => {
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      active.waiters = Math.max(0, active.waiters - 1);
+      if (active.waiters === 0 && !active.settled) {
+        if (cache.get(key) === active) cache.delete(key);
+        active.controller.abort();
+      }
+    };
     const onAbort = () => {
+      release();
       reject(new DOMException('Aborted', 'AbortError'));
     };
     signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
+    active.promise.then(
       (value) => {
         signal.removeEventListener('abort', onAbort);
         if (!signal.aborted) resolve(value);
@@ -146,25 +203,31 @@ async function fetchIncomingLinks(
     let cursor: string | undefined;
     let pages = 0;
     let cut = false;
+    let malformedEdges = 0;
 
     try {
       for (;;) {
-        if (signal.aborted) {
+        if (isAborted(signal)) {
           throw new DOMException('Aborted', 'AbortError');
         }
         const args: LinksArgs = cursor ? { ...base, cursor } : base;
-        const result = await cachedLinksCall(api, cache, args, signal);
+        const result = await cachedLinksCall(api, cache, args, { signal });
         pages += 1;
         if (result.cut) cut = true;
         for (const edge of result.edges ?? []) {
-          if (!isNoteEnd(edge.from)) continue;
+          if (edge.name !== 'supersedes' && edge.name !== 'contradicts') continue;
+          if (!isNoteEnd(edge.from) || !edge.from.line_id) {
+            malformedEdges += 1;
+            continue;
+          }
           if (edge.name === 'supersedes') supersedes.push(edge.from);
-          else if (edge.name === 'contradicts') contradicts.push(edge.from);
+          else contradicts.push(edge.from);
         }
         if (!result.more) {
           return {
-            complete: !cut,
+            complete: !cut && malformedEdges === 0,
             ...(cut ? { cut: true } : {}),
+            ...(malformedEdges > 0 ? { malformedEdges } : {}),
             supersedes,
             contradicts,
           };
@@ -174,6 +237,7 @@ async function fetchIncomingLinks(
             complete: false,
             truncated: true,
             ...(cut ? { cut: true } : {}),
+            ...(malformedEdges > 0 ? { malformedEdges } : {}),
             supersedes,
             contradicts,
           };
@@ -181,11 +245,19 @@ async function fetchIncomingLinks(
         cursor = result.cursor;
       }
     } catch (error) {
-      if (signal.aborted) throw error;
+      if (isAborted(signal)) throw error;
       const apiErr = asApiError(error);
       if (cursor && apiErr.code === 'cursor_expired' && !restarted) {
         restarted = true;
         continue;
+      }
+      if (isHiddenError(apiErr)) {
+        return {
+          complete: false,
+          accessDenied: true,
+          supersedes: [],
+          contradicts: [],
+        };
       }
       return {
         complete: false,
@@ -207,11 +279,11 @@ async function readLineInNote(
   let request = args;
   let from = 0;
   for (;;) {
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (isAborted(signal)) throw new DOMException('Aborted', 'AbortError');
     const key = JSON.stringify(request);
     let promise = readCache.get(key);
     if (!promise) {
-      promise = api.call('read', request);
+      promise = api.call('read', request, { signal });
       promise.catch(() => readCache.delete(key));
       readCache.set(key, promise);
     }
@@ -275,7 +347,7 @@ async function fetchNodeByLoc(
     if (!readable.has(found.line.loc.vault)) return { status: 'hidden' };
     return { status: 'loaded', loc: found.line.loc, line: found.line, raw: found.raw };
   } catch (error) {
-    if (signal.aborted) throw error;
+    if (isAborted(signal)) throw error;
     const apiErr = asApiError(error);
     if (isHiddenError(apiErr)) return { status: 'hidden' };
     if (apiErr.code === 'ambiguous') return { status: 'ambiguous' };
@@ -288,18 +360,19 @@ async function fetchNodeByPointer(
   vault: string,
   target: string,
   lineId: string,
+  openNotePath: string,
   knownLines: KnownLineMap,
   readable: ReadonlySet<string>,
   readCache: Map<string, Promise<ReadResult>>,
   signal: AbortSignal,
 ): Promise<ResolvedNode> {
   if (!readable.has(vault)) return { status: 'hidden' };
-  for (const known of knownLines.values()) {
-    if (
-      known.line.loc.vault === vault &&
-      known.line.loc.line_id === lineId &&
-      !isRecordCut(known.line)
-    ) {
+  // Only reuse the open note's already-read line when the pointer explicitly names the
+  // open note's path; title pointers always resolve via the server so duplicate titles
+  // across notes return `ambiguous` or resolve to the right note.
+  if (barePath(target) === barePath(openNotePath)) {
+    const known = knownLines.get(lineLocKey({ vault, note: openNotePath, line_id: lineId }));
+    if (known && !isRecordCut(known.line)) {
       return { status: 'loaded', loc: known.line.loc, line: known.line, raw: known.raw };
     }
   }
@@ -315,7 +388,7 @@ async function fetchNodeByPointer(
     if (!readable.has(found.line.loc.vault)) return { status: 'hidden' };
     return { status: 'loaded', loc: found.line.loc, line: found.line, raw: found.raw };
   } catch (error) {
-    if (signal.aborted) throw error;
+    if (isAborted(signal)) throw error;
     const apiErr = asApiError(error);
     if (isHiddenError(apiErr)) return { status: 'hidden' };
     if (apiErr.code === 'ambiguous') return { status: 'ambiguous' };
@@ -345,9 +418,29 @@ async function resolveCurrentStateGraph(
   const outgoingContradictions = new Map<string, ResolvedNode>();
   let walkTruncated = false;
 
+  // Defense in depth: never issue lookups when caller lacks read access to the root vault.
+  if (!readable.has(root.loc.vault)) {
+    return {
+      key: runKey,
+      incoming: { complete: false, accessDenied: true, supersedes: [], contradicts: [] },
+      nodes,
+      outgoingContradictions,
+      walkTruncated: false,
+    };
+  }
+
   // 1. Incoming relation links on the selected line (shared with LineagePanel via cache).
   const incoming = await fetchIncomingLinks(api, linksCache, root.loc, signal);
   if (isAborted(signal)) return undefined;
+  if (incoming.accessDenied) {
+    return {
+      key: runKey,
+      incoming,
+      nodes,
+      outgoingContradictions,
+      walkTruncated: false,
+    };
+  }
 
   const rootKey = lineLocKey(root.loc);
   const visited = new Set<string>([rootKey]);
@@ -368,17 +461,36 @@ async function resolveCurrentStateGraph(
     return node;
   };
 
-  // Helper to inspect contradictions pointing at any line (and whether each contradiction
-  // itself was superseded, so resolved historical disputes are not mislabeled active).
+  // Enrich a loaded contradiction or contradiction target with its incoming relation links
+  // (to detect replacements recorded in links as well as `superseded_by`) and reclassify
+  // as hidden if access was denied during that lookup.
+  const inspectContradictionNode = async (
+    key: string,
+    node: Extract<ResolvedNode, { status: 'loaded' }>,
+  ): Promise<ResolvedNode | undefined> => {
+    if (node.incoming) return node;
+    const cIncoming = await fetchIncomingLinks(api, linksCache, node.loc, signal);
+    if (isAborted(signal)) return undefined;
+    if (cIncoming.accessDenied) {
+      const hidden: ResolvedNode = { status: 'hidden' };
+      nodes.set(key, hidden);
+      return hidden;
+    }
+    const enriched: ResolvedNode = { ...node, incoming: cIncoming };
+    nodes.set(key, enriched);
+    for (const replLoc of directSuccessorsOf(node.line, cIncoming)) {
+      if (isAborted(signal)) return undefined;
+      await ensureNode(replLoc);
+    }
+    return enriched;
+  };
+
   const loadContradictions = async (locs: readonly NoteLoc[]) => {
     for (const cLoc of locs) {
       if (isAborted(signal)) return;
       const node = await ensureNode(cLoc);
       if (!node || node.status !== 'loaded') continue;
-      for (const replLoc of node.line.superseded_by ?? []) {
-        if (isAborted(signal)) return;
-        await ensureNode(replLoc);
-      }
+      await inspectContradictionNode(lineLocKey(node.loc), node);
     }
   };
 
@@ -401,19 +513,21 @@ async function resolveCurrentStateGraph(
       root.loc.vault,
       pointer.target,
       pointer.line_id,
+      root.loc.note,
       knownLines,
       readable,
       readCache,
       signal,
     );
     if (isAborted(signal)) return undefined;
-    outgoingContradictions.set(outKey, node);
     if (node.status === 'loaded') {
-      nodes.set(lineLocKey(node.loc), node);
-      for (const replLoc of node.line.superseded_by ?? []) {
-        if (isAborted(signal)) return undefined;
-        await ensureNode(replLoc);
-      }
+      const nodeKey = lineLocKey(node.loc);
+      nodes.set(nodeKey, node);
+      const enriched = await inspectContradictionNode(nodeKey, node);
+      if (isAborted(signal)) return undefined;
+      outgoingContradictions.set(outKey, enriched ?? { status: 'hidden' });
+    } else {
+      outgoingContradictions.set(outKey, node);
     }
   }
   if (isAborted(signal)) return undefined;
@@ -432,9 +546,14 @@ async function resolveCurrentStateGraph(
       if (isAborted(signal) || !node || node.status !== 'loaded') continue;
 
       // Fetch incoming links on each loaded successor so we detect both further
-      // replacements and active disputes against terminal successors.
+      // replacements and active disputes against terminal successors. If access was
+      // revoked before `links` completes, immediately reclassify the node as hidden.
       const nodeIncoming = await fetchIncomingLinks(api, linksCache, node.loc, signal);
       if (isAborted(signal)) return undefined;
+      if (nodeIncoming.accessDenied) {
+        nodes.set(key, { status: 'hidden' });
+        continue;
+      }
       const enriched: ResolvedNode = { ...node, incoming: nodeIncoming };
       nodes.set(key, enriched);
 
@@ -463,9 +582,9 @@ async function resolveCurrentStateGraph(
  * Loads the incoming relation links and forward replacement/contradiction graph for the
  * selected line, then evaluates its current state as of `day`.
  *
- * Returns `{ status: 'loading' }` synchronously whenever the line, revision, access set,
- * or retry attempt changes (and whenever `enabled` is false during fast keyboard moves),
- * ensuring no transient `current` badge is ever shown before verification finishes.
+ * Returns `{ status: 'loading' }` synchronously whenever the line, revision, caller
+ * identity, readable vaults, or retry attempt changes (and whenever `enabled` is false
+ * during fast keyboard moves), ensuring no transient `current` badge is ever shown.
  */
 export function useCurrentState({
   api,
@@ -474,6 +593,7 @@ export function useCurrentState({
   raw,
   day,
   asOf,
+  callerKey,
   readableVaults,
   knownLines,
   revisionKey,
@@ -485,10 +605,12 @@ export function useCurrentState({
   raw: string | undefined;
   day: string;
   asOf: string | undefined;
+  /** Caller identity/session scope key so cache & evaluations reset on session change. */
+  callerKey: string;
   readableVaults: readonly string[];
   knownLines: KnownLineMap;
   revisionKey: string;
-  /** False while `AtRest` holds back server lookups during rapid selection moves. */
+  /** False while selection settling holds back server lookups during rapid moves. */
   enabled?: boolean;
 }): CurrentStateQuery {
   const [attempt, setAttempt] = useState(0);
@@ -499,6 +621,7 @@ export function useCurrentState({
         line.loc.note,
         line.loc.line_id ?? null,
         revisionKey,
+        callerKey,
         vaultsKey,
         attempt,
       ])
@@ -525,9 +648,12 @@ export function useCurrentState({
       },
       (error: unknown) => {
         if (isAborted(signal)) return;
+        const apiErr = asApiError(error);
         setLoaded({
           key: targetKey,
-          incoming: { complete: false, error: asApiError(error), supersedes: [], contradicts: [] },
+          incoming: isHiddenError(apiErr)
+            ? { complete: false, accessDenied: true, supersedes: [], contradicts: [] }
+            : { complete: false, error: apiErr, supersedes: [], contradicts: [] },
           nodes: new Map(),
           outgoingContradictions: new Map(),
           walkTruncated: false,
@@ -563,4 +689,180 @@ export function useCurrentState({
   if (!line || targetKey === null) return { status: 'idle' };
   if (!evaluation) return { status: 'loading' };
   return { status: 'ready', evaluation, retry };
+}
+
+/**
+ * Mirrors `AtRest`'s `requestAnimationFrame` + `delayMs` settling cadence for narrow
+ * viewports (where `AtRest` is not mounted) so rapid `j`/`k` stepping skips intermediate
+ * server lookups while initial deep-link loads settle immediately.
+ */
+export function useNarrowSettled(
+  key: string | undefined,
+  noteReady: boolean,
+  active: boolean,
+  delayMs: number,
+): boolean {
+  const [settled, setSettled] = useState<{ initialized: boolean; key: string | undefined }>({
+    initialized: false,
+    key: undefined,
+  });
+  if (!settled.initialized && noteReady) {
+    setSettled({ initialized: true, key });
+  } else if (key === undefined && settled.key !== undefined) {
+    setSettled({ initialized: true, key: undefined });
+  }
+  useEffect(() => {
+    if (!active || key === undefined || key === settled.key) return;
+    let timer: number | undefined;
+    const frame = window.requestAnimationFrame(() => {
+      timer = window.setTimeout(() => {
+        setSettled({ initialized: true, key });
+      }, delayMs);
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [active, key, settled.key, delayMs]);
+  return settled.initialized && key === settled.key;
+}
+
+/** Filters hidden/unreadable/unverified external `superseded_by` entries out of an ObsLine. */
+export function filterSafeObsLine(
+  line: ObsLine,
+  readableVaults: readonly string[],
+  currentState: CurrentStateQuery,
+  knownLines: KnownLineMap,
+): ObsLine {
+  const by = line.superseded_by;
+  if (!by || by.length === 0) return line;
+  const readableSet = new Set(readableVaults);
+  const hiddenKeys =
+    currentState.status === 'ready' ? currentState.evaluation.hiddenLocKeys : undefined;
+  const verified = currentState.status === 'ready';
+  const filtered = by.filter((loc) => {
+    if (!readableSet.has(loc.vault)) return false;
+    const key = lineLocKey(loc);
+    if (hiddenKeys?.has(key)) return false;
+    // Before verification finishes, allow only successors already confirmed readable in the
+    // open note so an external 404/403 successor is never transiently linked.
+    if (!verified && !knownLines.has(key)) return false;
+    return true;
+  });
+  if (filtered.length === by.length) return line;
+  return { ...line, superseded_by: filtered };
+}
+
+/**
+ * Bundles the per-session/per-revision shared links cache, narrow-viewport settling,
+ * current-state verification, and consistent WhyPanel access filtering for `NoteInspector`.
+ */
+export function useInspectorCurrentState({
+  sessionCtx,
+  session,
+  noteVault,
+  notePath,
+  noteChecksum,
+  noteReady,
+  refreshes,
+  inspectedLine,
+  inspectedRaw,
+  inspectedKey,
+  panelLine,
+  currentKey,
+  restedKey,
+  hasCurrent,
+  wide,
+  day,
+  asOf,
+  knownLines,
+  delayMs,
+}: {
+  sessionCtx: SessionValue;
+  session: Session;
+  noteVault: string | undefined;
+  notePath: string | undefined;
+  noteChecksum: string | undefined;
+  noteReady: boolean;
+  refreshes: number;
+  inspectedLine: ObsLine | undefined;
+  inspectedRaw: string | undefined;
+  inspectedKey: string | undefined;
+  panelLine: ObsLine | undefined;
+  currentKey: string | undefined;
+  restedKey: string | undefined;
+  hasCurrent: boolean;
+  wide: boolean;
+  day: string;
+  asOf: string | undefined;
+  knownLines: KnownLineMap;
+  delayMs: number;
+}): {
+  sharedSession: SessionValue;
+  currentState: CurrentStateQuery;
+  safePanelLine: ObsLine | undefined;
+} {
+  const narrowReady = useNarrowSettled(inspectedKey, noteReady, !wide, delayMs);
+  const callerKey = JSON.stringify([session.caller.actor, session.caller.chain, session.mode]);
+  const vaultsKey = session.vaults.read.join('\n');
+  const revisionKey = JSON.stringify([
+    noteVault ?? null,
+    notePath ?? null,
+    noteChecksum ?? null,
+    refreshes,
+    callerKey,
+    vaultsKey,
+  ]);
+  const [linksRevision, setLinksRevision] = useState<{ key: string; cache: LinksCache }>(() => ({
+    key: revisionKey,
+    cache: new Map<string, CachedLinksEntry>(),
+  }));
+  if (linksRevision.key !== revisionKey) {
+    setLinksRevision({ key: revisionKey, cache: new Map<string, CachedLinksEntry>() });
+  }
+  const linksCache = linksRevision.cache;
+
+  const sharedSession = useMemo<SessionValue>(() => {
+    const baseApi = sessionCtx.api;
+    const api: ApiClient = {
+      ...baseApi,
+      call<K extends ToolName>(
+        tool: K,
+        args: ToolArgs[K],
+        options?: { signal?: AbortSignal; session?: string },
+      ): Promise<ToolResult[K]> {
+        if (tool === 'links') {
+          return cachedLinksCall(baseApi, linksCache, args as LinksArgs, options) as Promise<
+            ToolResult[K]
+          >;
+        }
+        return baseApi.call(tool, args, options);
+      },
+    };
+    return { ...sessionCtx, api };
+  }, [sessionCtx, linksCache]);
+
+  const currentState = useCurrentState({
+    api: sessionCtx.api,
+    linksCache,
+    line: inspectedLine,
+    raw: inspectedRaw,
+    day,
+    asOf,
+    callerKey,
+    readableVaults: session.vaults.read,
+    knownLines,
+    revisionKey,
+    enabled: wide ? !hasCurrent || restedKey === currentKey : narrowReady,
+  });
+
+  const safePanelLine = useMemo(
+    () =>
+      panelLine
+        ? filterSafeObsLine(panelLine, session.vaults.read, currentState, knownLines)
+        : undefined,
+    [panelLine, session.vaults.read, currentState, knownLines],
+  );
+
+  return { sharedSession, currentState, safePanelLine };
 }

@@ -2,12 +2,14 @@
 // (issue #970). Retains historical context, warns before a reader copies an obsolete,
 // withdrawn, disputed, or unverifiable choice, avoids any transient `Current` badge while
 // loading, withholds hidden successors, shows branches/conflicts without picking a winner,
-// and offers separate actions to inspect the historical citation and follow the applicable
-// successor.
+// respects Retry-After delays on retries, and offers separate actions to inspect the
+// historical citation and follow the applicable successor.
 
+import { useId } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import type { NoteLoc, ObsLine } from '../api/generated';
+import { useRetryAfter } from '../api/useRetryAfter';
 import { Button } from '../components/Button';
 import { LineText, inspectLineHref, parseLine } from '../provenance';
 import type {
@@ -99,6 +101,9 @@ function headlineFor(evaluation: CurrentStateEvaluation): string {
     }
     case 'withdrawn': {
       const when = evaluation.endedOn ? ` on ${evaluation.endedOn}` : '';
+      if (evaluation.ambiguous || evaluation.reasons.length > 0) {
+        return `Obsolete decision: withdrawn${when}; replacement checks could not be completed ${scope}.`;
+      }
       return `Obsolete decision: withdrawn${when} with no active replacement ${scope}.`;
     }
     case 'disputed':
@@ -115,6 +120,7 @@ function SuccessorItem({
   successor,
   index,
   total,
+  ambiguous,
   asOf,
   currentNote,
   currentVault,
@@ -122,17 +128,20 @@ function SuccessorItem({
   successor: ApplicableSuccessor;
   index: number;
   total: number;
+  ambiguous: boolean;
   asOf: string | undefined;
   currentNote: string;
   currentVault: string;
 }) {
   const otherNote = successor.loc.note !== currentNote || successor.loc.vault !== currentVault;
+  // Never label a branch "Follow applicable successor" when the overall evaluation is
+  // ambiguous or the successor itself is not verified current.
   const label =
     total > 1
       ? `Follow branch ${String(index + 1)}`
-      : successor.state === 'current'
-        ? 'Follow applicable successor'
-        : 'Open successor';
+      : ambiguous
+        ? 'Inspect readable branch'
+        : 'Inspect successor';
   return (
     <li className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -275,6 +284,47 @@ function UpcomingList({
   );
 }
 
+function RetryVerificationButton({
+  error,
+  onRetry,
+}: {
+  error: CurrentStateEvaluation['retryError'];
+  onRetry: () => void;
+}) {
+  const waitId = useId();
+  const { wait } = useRetryAfter(error);
+  const blocked = wait > 0;
+  return (
+    <>
+      <Button
+        variant="secondary"
+        aria-disabled={blocked || undefined}
+        aria-describedby={blocked ? waitId : undefined}
+        onClick={() => {
+          if (!blocked) onRetry();
+        }}
+        className={
+          blocked
+            ? 'cursor-not-allowed border-line-control bg-surface-2 text-fg-subtle hover:bg-surface-2'
+            : ''
+        }
+      >
+        Retry verification
+      </Button>
+      {blocked ? (
+        <>
+          <span id={waitId} className="sr-only">
+            The server asked to wait before retrying verification.
+          </span>
+          <span aria-hidden="true" className="text-sm text-fg-muted tabular-nums">
+            You can retry in {wait === 1 ? '1 second' : `${String(wait)} seconds`}.
+          </span>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 export function CurrentStateBanner({
   line,
   raw,
@@ -282,7 +332,6 @@ export function CurrentStateBanner({
   hiddenByDate,
   query,
   onInspectCitation,
-  onReturnToNow,
 }: {
   line: ObsLine;
   raw: string | undefined;
@@ -290,10 +339,8 @@ export function CurrentStateBanner({
   /** True when the bookmarked line exists in the note, but `asOf` hides it from the list. */
   hiddenByDate: boolean;
   query: CurrentStateQuery;
-  /** Opens/focuses the historical citation (Evidence section / drawer). */
+  /** Opens/focuses the historical citation (Evidence section / drawer) while retaining `as_of`. */
   onInspectCitation: () => void;
-  /** Optional handler to clear `as_of` when a deep-linked line is hidden by `asOf`. */
-  onReturnToNow?: (() => void) | undefined;
 }) {
   if (query.status === 'idle') return null;
 
@@ -305,7 +352,7 @@ export function CurrentStateBanner({
         aria-label="Decision status"
         aria-busy="true"
         data-current-state="loading"
-        className={`mb-4 flex flex-col gap-2 rounded-lg border p-4 ${CONTAINER_STYLE.loading}`}
+        className={`mb-4 flex min-w-0 flex-col gap-2 rounded-lg border p-4 ${CONTAINER_STYLE.loading}`}
       >
         <div className="flex flex-wrap items-center gap-2">
           <span
@@ -337,7 +384,7 @@ export function CurrentStateBanner({
     <section
       aria-label="Decision status"
       data-current-state={evaluation.state}
-      className={`mb-4 flex flex-col gap-3 rounded-lg border p-4 text-md text-fg ${CONTAINER_STYLE[evaluation.state]}`}
+      className={`mb-4 flex min-w-0 flex-col gap-3 rounded-lg border p-4 text-md text-fg ${CONTAINER_STYLE[evaluation.state]}`}
     >
       <div className="flex flex-wrap items-center gap-2">
         <span
@@ -398,7 +445,9 @@ export function CurrentStateBanner({
           <p className="text-sm font-medium text-fg">
             {evaluation.successors.length > 1
               ? 'Branched successors (no single winner selected):'
-              : 'Successor requires review:'}
+              : evaluation.ambiguous
+                ? 'Readable successor (verification incomplete or branches withheld):'
+                : 'Successor requires review:'}
           </p>
           <ul aria-label="Successor branches" className="flex flex-col gap-2">
             {evaluation.successors.map((successor, index) => (
@@ -407,6 +456,7 @@ export function CurrentStateBanner({
                 successor={successor}
                 index={index}
                 total={evaluation.successors.length}
+                ambiguous={evaluation.ambiguous}
                 asOf={asOf}
                 currentNote={line.loc.note}
                 currentVault={line.loc.vault}
@@ -441,19 +491,11 @@ export function CurrentStateBanner({
             Follow applicable successor
           </RouterLink>
         ) : null}
-        {hiddenByDate && onReturnToNow ? (
-          <Button variant="secondary" onClick={onReturnToNow}>
-            Inspect historical citation
-          </Button>
-        ) : (
-          <Button variant="secondary" onClick={onInspectCitation}>
-            Inspect historical citation
-          </Button>
-        )}
+        <Button variant="secondary" onClick={onInspectCitation}>
+          Inspect historical citation
+        </Button>
         {evaluation.retryable ? (
-          <Button variant="secondary" onClick={retry}>
-            Retry verification
-          </Button>
+          <RetryVerificationButton error={evaluation.retryError} onRetry={retry} />
         ) : null}
       </div>
     </section>

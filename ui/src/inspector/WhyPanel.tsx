@@ -26,6 +26,7 @@ import {
   today,
   type Standing,
 } from '../provenance';
+import type { CurrentStateQuery } from './useCurrentState';
 
 const STANDING_STYLE: Record<Standing['state'], string> = {
   current: 'border-line bg-surface-2',
@@ -42,6 +43,7 @@ function StandingNote({
   asOf,
   now,
   startOf,
+  currentState,
   onFollow,
 }: {
   line: ObsLine;
@@ -49,19 +51,65 @@ function StandingNote({
   asOf: string | undefined;
   now: string;
   startOf: ((loc: NoteLoc) => string | undefined) | undefined;
+  currentState: CurrentStateQuery | undefined;
   /** The link was followed here, not in a new tab. */
   onFollow: () => void;
 }) {
   const { state, text } = standing(line, asOf?.slice(0, 10) ?? now, { raw, startOf });
-  // One replacement has one place to go; several are listed under Replacement.
+  const prefix = asOf ? `On ${asOf.slice(0, 10)}: ` : '';
+
+  if (currentState?.status === 'ready') {
+    const { evaluation } = currentState;
+    if (evaluation.state === 'disputed') {
+      return (
+        <p
+          data-standing="disputed"
+          className="rounded-md border border-danger bg-danger-soft px-3 py-2 text-md text-fg"
+        >
+          {prefix}Disputed: an active contradiction challenges this line.
+        </p>
+      );
+    }
+    if (evaluation.state === 'withdrawn') {
+      const when = evaluation.endedOn ? ` on ${evaluation.endedOn}` : '';
+      return (
+        <p
+          data-standing="ended"
+          className="rounded-md border border-danger bg-danger-soft px-3 py-2 text-md text-fg"
+        >
+          {prefix}Withdrawn{when}.
+        </p>
+      );
+    }
+    if (evaluation.state === 'unverifiable' && state === 'current') {
+      return (
+        <p
+          data-standing="unverifiable"
+          className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-md text-fg"
+        >
+          {prefix}Current status could not be verified.
+        </p>
+      );
+    }
+  }
+
+  // One verified readable replacement has one place to go; withheld or ambiguous
+  // replacements never get a direct link here. (During initial loading, `NoteInspector`
+  // already filters `line.superseded_by` to same-note readable lines only.)
   const by = line.superseded_by ?? [];
-  const replacement = state === 'replaced' && by.length === 1 ? by[0] : undefined;
+  const allowDirectLink =
+    state === 'replaced' &&
+    by.length === 1 &&
+    (currentState === undefined ||
+      currentState.status !== 'ready' ||
+      (currentState.evaluation.withheldSuccessors === 0 && !currentState.evaluation.ambiguous));
+  const replacement = allowDirectLink ? by[0] : undefined;
   return (
     <p
       data-standing={state}
       className={`rounded-md border px-3 py-2 text-md text-fg ${STANDING_STYLE[state]}`}
     >
-      {asOf ? `On ${asOf.slice(0, 10)}: ` : ''}
+      {prefix}
       {text}
       {replacement ? (
         <>
@@ -90,6 +138,7 @@ export function WhyPanel({
   now = today(),
   startOf,
   viewer,
+  currentState,
   actions,
 }: {
   line: ObsLine;
@@ -103,6 +152,8 @@ export function WhyPanel({
   startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
   /** The signed-in identity, called "you". */
   viewer?: string | undefined;
+  /** Verified current-state query from NoteInspector, keeping StandingNote aligned. */
+  currentState?: CurrentStateQuery | undefined;
   /** What can be done about the line: Correct or Supersede, and Endorse. */
   actions?: ReactNode;
 }) {
@@ -141,6 +192,7 @@ export function WhyPanel({
           asOf={asOf}
           now={now}
           startOf={startOf}
+          currentState={currentState}
           onFollow={() => {
             followed.current = true;
           }}
