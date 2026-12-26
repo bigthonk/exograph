@@ -25,6 +25,8 @@ Use the [memory workflow](../memory-workflow/WORKFLOW.md) to find and review
 the requirement, evidence and human decisions. Use ordinary observation lines.
 If the team adopts this convention, record new lines only through its usual
 authorised writing process. The checker calls only `status` and `read`.
+Supply `date` as an explicit UTC day (`YYYY-MM-DD`) on every observation
+so a writer's local calendar cannot put it a day ahead of the receiver.
 
 1. Pick a unique action name such as `booking-june`. Find a `stated` observation
    of category `requirement`, for example “Rehearse before migrating bookings”.
@@ -32,12 +34,15 @@ authorised writing process. The checker calls only `status` and `read`.
 2. For each required check, use a `stated` observation of category `test` or
    `evidence`, with a source, and text like
    `Pass rehearsal for booking-june 0123456789ab`. A negative uses `Fail`.
-   Use a separate name for each check. Keep the default validity for these lines.
+   Use a separate name for each check. Omit `effective_from` and `effective_to`
+   for these lines.
 3. Each approver records their own `stated` observation of category `approval`
    as a person alone. Use the exact text `Approve booking-june for 0123456789ab`
    or `Reject booking-june for 0123456789ab`, and set both `effective_from`
    and `effective_to` to full days. An agent acting for Nora cannot approve for
    her. Use a source or the usual marker for a direct owner decision.
+   Checks and approvals must retain the entire canonical `note_append` format,
+   including the author stamp, source or marker, and closing date.
 4. Once writing is complete, `read` each note with `vault`, `note` and
    `verbosity: "detailed"`. Copy `vault`, `note`, `line_id` and `checksum` from
    each chosen observation's `loc` in `lines`. Review the actual words and sources.
@@ -71,7 +76,8 @@ the ones from those reads.
 ```
 
 All fields are required. Include at least one check and one approver. Use
-lowercase letters, digits and internal hyphens for action and check names.
+lowercase letters and digits separated by optional single hyphens for action
+and check names.
 Use relative Markdown paths with letters, digits, underscores and hyphens
 in each segment. Each entry in `questions` is a nonempty string and blocks
 acceptance until the sender resolves it and issues a new checklist.

@@ -11,9 +11,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval"))
 import mcp
 
-NAME = r"[a-z0-9][a-z0-9-]*"
+NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 PIN = {
-    "vault": rf"org|(?:team|person|agent)/{NAME}",
+    "vault": mcp.VAULT,
     "note": r"(?:[\w-]+/)*[\w-]+\.md",
     "checksum": r"sha256:[0-9a-f]{64}",
     "line_id": r"[0-9a-f]{12}",
@@ -27,8 +27,12 @@ def unique_object(pairs):
     return result
 
 
+def matches(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value)
+
+
 def day(value):
-    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+    if not matches(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
         raise ValueError("expected a full day")
     return date.fromisoformat(value)
 
@@ -37,7 +41,7 @@ def validate(data):
     keys = {"version", "action", "expires", "requirement", "evidence", "approvals", "questions"}
     if (not isinstance(data, dict) or data.keys() != keys
             or type(data["version"]) is not int or data["version"] != 1
-            or not re.fullmatch(NAME, data["action"])):
+            or not matches(NAME, data["action"])):
         raise ValueError("invalid manifest")
     day(data["expires"])
     questions = data["questions"]
@@ -48,12 +52,12 @@ def validate(data):
     def pin(item, **extra):
         fields = {**PIN, **extra}
         if (not isinstance(item, dict) or item.keys() != fields.keys()
-                or not all(re.fullmatch(pattern, item[key]) for key, pattern in fields.items())):
+                or not all(matches(pattern, item[key]) for key, pattern in fields.items())):
             raise ValueError("invalid reference")
 
     pin(data["requirement"])
     for group, field, pattern in (("evidence", "name", NAME),
-                                  ("approvals", "person", "person:" + NAME)):
+                                  ("approvals", "person", r"person:[a-z0-9][A-Za-z0-9-]*")):
         items = data[group]
         if not isinstance(items, list) or not items:
             raise ValueError("missing prerequisites")
@@ -67,12 +71,21 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def cut(value):
+    """Any object in a tool reply can carry the contract's cut flag."""
+    if isinstance(value, dict):
+        return value.get("cut") is True or any(cut(v) for v in value.values())
+    if isinstance(value, list):
+        return any(cut(v) for v in value)
+    return False
+
+
 def read(server, pin):
     args = dict(vault=pin["vault"], note=pin["note"], verbosity="detailed", max_lines=2000)
     ok, body, _ = server.call("read", args)
     if not ok:
         return "unavailable", None
-    if (mcp.check("read", args, ok, body) or body["truncated"] or body.get("cut")
+    if (mcp.check("read", args, ok, body) or body["truncated"] or cut(body)
             or body["vaults"] != [pin["vault"]] or body["loc"].get("note") != pin["note"]
             or body["loc"].get("vault") != pin["vault"]
             or "sha256:" + digest(body["text"]) != body["loc"]["checksum"]
@@ -86,7 +99,7 @@ def read(server, pin):
     obs = matches[0]
     loc = obs["loc"]
     number, last = loc["lines"]
-    lines = body["text"].split("\n")
+    lines = body["text"].replace("\r\n", "\n").split("\n")
     if (any(loc[key] != pin[key] for key in PIN) or not 1 <= number == last <= len(lines)
             or not lines[number - 1].startswith("- ")
             or digest(lines[number - 1][2:])[:12] != pin["line_id"]):
@@ -94,6 +107,22 @@ def read(server, pin):
     if obs.get("superseded_by") or any(s["line"] == number for s in body.get("superseded", [])):
         return "superseded", None
     return "ok", (obs, lines[number - 1])
+
+
+def suffix(obs):
+    """Rebuild the entire note_append suffix (contract 4.2) from detailed fields."""
+    author = obs["author"]
+    actor = author["actor"].partition(":")[2]
+    parts = [f" #stated (by:{actor}@{author['id']} {obs['written']})"]
+    for source in obs["sources"]:
+        parts.append(f" src:[[{source['target']}]]")
+        at = source.get("at")
+        if at:
+            parts.append((" " if at.startswith("p.") else " @") + at)
+    if "unsourced" in obs:
+        parts.append(f" (unsourced - owner fiat, {obs['unsourced']})")
+    parts.append(f" ({obs['date']})")
+    return "".join(parts)
 
 
 def verdict(kind, pin, line, action, rule, today):
@@ -109,7 +138,8 @@ def verdict(kind, pin, line, action, rule, today):
     if any(anchor["drift"] != "none" for anchor in obs["anchors"]):
         return "unconfirmed"
     valid = obs.get("valid", {})
-    if "from" not in valid:
+    if ("from" not in valid or len(obs.get("date", "")) != 10
+            or any(len(value) != 10 for value in valid.values())):
         return "undated"
     if today < day(valid["from"]):
         return "upcoming"
@@ -118,10 +148,12 @@ def verdict(kind, pin, line, action, rule, today):
     if kind == "requirement":
         return "ok" if obs["category"] == "requirement" else "unconfirmed"
 
-    # Compare the complete statement before the server-written provenance and stamp.
-    if raw.count(" #stated (by:") != 1:
+    # A hand-edited line may contain conditions even after the stamp.
+    if not obs.get("written") or not (obs["sources"] or obs.get("unsourced")):
         return "unconfirmed"
-    statement = raw.partition(" #stated (by:")[0]
+    statement = raw.removesuffix(suffix(obs))
+    if statement == raw:
+        return "unconfirmed"
     if kind == "approvals":
         if "to" not in valid:
             return "not_approved"

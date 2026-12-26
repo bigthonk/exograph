@@ -33,7 +33,8 @@ class Receipt(unittest.TestCase):
         (self.root / "exograph.toml").write_text(
             'schema = 2\norganisation = "workshop"\n'
             '[people.nora]\nteams = ["quay"]\n[people.omar]\nteams = ["quay"]\n'
-            '[people.ada]\n[agents.reader]\nkind = "ai"\nowner = "person:omar"\n')
+            '[people.ada]\n[people.noraB]\nteams = ["quay"]\n'
+            '[agents.reader]\nkind = "ai"\nowner = "person:omar"\n')
         self.vault = self.root / "vaults" / TEAM
         (self.vault / "sources").mkdir(parents=True)
         (self.vault / "sources/log.md").write_text(
@@ -53,6 +54,7 @@ class Receipt(unittest.TestCase):
             server.handshake()
             if "sources" not in fields:
                 fields["unsourced"] = "release meeting"
+            fields.setdefault("date", "2020-01-01")
             obs = dict(category=category, text=text, provenance="stated", **fields)
             ok, body, _ = server.call("note_append", dict(
                 vault=TEAM, note="projects/" + title.lower() + ".md", title=title,
@@ -71,14 +73,17 @@ class Receipt(unittest.TestCase):
                          caller=caller or ["--as", person])
         return dict(pin, person=person)
 
-    def receive(self, accepted=False, caller=RECEIVER):
+    def run_cli(self, contents, caller, code):
         path = self.root.parent / "handoff.json"
-        path.write_text(json.dumps(self.manifest))
+        path.write_text(contents)
         proc = subprocess.run([sys.executable, HERE / "check.py", "--root", self.root,
                                "--binary", BINARY, *caller, path], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 0 if accepted else 1, proc.stderr + proc.stdout)
+        self.assertEqual(proc.returncode, code, proc.stderr + proc.stdout)
         self.assertEqual(proc.stderr, "")
-        result = json.loads(proc.stdout)
+        return json.loads(proc.stdout)
+
+    def receive(self, accepted=False, caller=RECEIVER):
+        result = self.run_cli(json.dumps(self.manifest), caller, 0 if accepted else 1)
         self.assertIs(result["accepted"], accepted)
         return result["checks"]
 
@@ -155,13 +160,55 @@ class Receipt(unittest.TestCase):
     def test_invalid_checklists(self):
         for change in (dict(approvals=[]), dict(evidence=[]), dict(questions="none"),
                        dict(expires="2099-02-30"), dict(root="elsewhere"),
+                       dict(action="book-"), dict(action=123), dict(expires=None),
                        dict(action="$(echo booking)"), dict(version=True),
                        dict(requirement=dict(self.manifest["requirement"], note="../note.md"))):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 check.validate({**self.manifest, **change})
-        with self.assertRaises(ValueError):
-            json.loads('{"questions":["pending"],"questions":[]}',
-                       object_pairs_hook=check.unique_object)
+        duplicate = json.dumps(self.manifest).replace('"questions": []',
+                                                      '"questions": ["pending"], "questions": []')
+        error = {"accepted": False, "error": "invalid_manifest_or_session"}
+        self.assertEqual(self.run_cli(duplicate, RECEIVER, 2), error)
+        self.assertEqual(self.run_cli(json.dumps(self.manifest), ["--as", "person:absent"], 2),
+                         error)
+
+    def test_qualified_line(self):
+        for group in ("approvals", "evidence"):
+            pin = self.manifest[group][0]
+            note = self.vault / pin["note"]
+            text = note.read_text().replace(") (unsourced", ") only if cleared (unsourced")
+            text = text.replace(") src:", ") except rollback failed src:")
+            note.write_text(text)
+            line = next(s for s in text.splitlines() if s.startswith("- ["))
+            pin["line_id"] = hashlib.sha256(line[2:].encode()).hexdigest()[:12]
+            pin["checksum"] = "sha256:" + hashlib.sha256(note.read_bytes()).hexdigest()
+            self.assertEqual(self.receive()[group + "[0]"], "unconfirmed")
+
+    def test_crlf_and_second_approver(self):
+        self.manifest["approvals"].append(self.approval("Second", person="person:noraB"))
+        pin = self.manifest["evidence"][0]
+        note = self.vault / pin["note"]
+        note.write_bytes(note.read_bytes().replace(b"\n", b"\r\n"))
+        pin["checksum"] = "sha256:" + hashlib.sha256(note.read_bytes()).hexdigest()
+        self.receive(True)
+
+    def test_partial_date(self):
+        self.manifest["requirement"] = self.write("Month", "requirement", "Rehearse", date="2020-01")
+        self.assertEqual(self.receive()["requirement"], "undated")
+
+    def test_cut_inside_a_line(self):
+        server = mcp.Server(BINARY, self.root, RECEIVER)
+        try:
+            server.handshake()
+            pin = self.manifest["requirement"]
+            args = dict(vault=TEAM, note=pin["note"], verbosity="detailed")
+            ok, body, elapsed = server.call("read", args)
+            body["lines"][0]["cut"] = True
+            with patch.object(server, "call", return_value=(ok, body, elapsed)):
+                self.assertEqual(check.read(server, pin), ("incomplete", None))
+        finally:
+            server.close()
+            server.proc.stdout.close()
 
     def test_receiver_loses_access(self):
         self.receive(True)
