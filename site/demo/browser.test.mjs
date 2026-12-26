@@ -53,18 +53,13 @@ for (const [width, height, colorScheme] of [
     assert.equal(page.url(), home.href);
     const homeScan = await new AxeBuilder({ page }).analyze();
     assert.deepEqual(homeScan.violations.map(v => [v.id, v.nodes.map(n => n.target)]), []);
-    const example = page.locator('.example');
-    for (const [person, text] of [
-      ['You', 'final go-ahead'],
-      ['Test suite', 'All 12,480 records match'],
-      ['AI agent', 'May I release build 814?'],
-    ]) {
-      const participant = example.getByRole('button', { name: person, exact: true });
-      await participant.press('Enter');
-      await expect(participant).toHaveAttribute('aria-pressed', 'true');
-      await expect(example.locator('.voices > div:visible')).toHaveCount(1);
-      await expect(example.locator('.voices > div:visible')).toContainText(text);
-    }
+    const release = page.locator('#mission');
+    await expect(release.getByRole('heading')).toContainText('Which build?');
+    await expect(release.getByRole('link', { name: 'review', exact: true }))
+      .toHaveAttribute('href', /release-review\/README.md$/);
+    await page.locator('a[href="#markdown"]').press('Enter');
+    await expect(page.locator('#markdown pre')).toBeVisible();
+    await expect(page.locator('#markdown pre')).toContainText('The launch is Friday');
     await expect(page.getByRole('link', { name: 'Try it in your browser' })).toHaveCount(0);
     await page.getByRole('link', { name: 'Install Exograph', exact: true }).click();
     assert.equal(page.url(), home.href + '#install');

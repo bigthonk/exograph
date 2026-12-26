@@ -38,7 +38,7 @@ those relationships from scratch.
 ## How far should a correction travel?
 
 I want an answer to carry enough of its history that the next person can challenge
-it. If I follow two independent reports back to the same observation, I should
+it. If I follow two apparently independent reports back to the same observation, I should
 count it once. If I change my mind, someone looking up the old decision should
 find the correction. And if I share a decision with a collaborator, I should get
 to keep my private deliberations to myself.

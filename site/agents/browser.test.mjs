@@ -65,7 +65,7 @@ test('leads back to installation without JavaScript, by keyboard', async t => {
   for (let i = 0; i < 5 && !(await install.evaluate(e => e === document.activeElement)); i++) await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await page.waitForURL(site + 'index.html#install');
-  assert.ok(await page.getByRole('heading', { name: /install it/i }).isVisible());
+  assert.ok(await page.getByRole('heading', { name: /run exograph locally/i }).isVisible());
   await page.goBack();
   await page.waitForURL(guide);
   assert.deepEqual(errors, []);
