@@ -27,7 +27,7 @@ const sumsFor = script =>
 
 /** Runs the page's check in a folder with these two files. Nothing else from the page is run. */
 function checked(t, { script, sums }) {
-  assert.equal(check, "grep ' install.sh$' SHA256SUMS | sha256sum -c -");
+  assert.equal(check, String.raw`entry=$(grep '  install[.]sh$' SHA256SUMS) && printf '%s\n' "$entry" | sha256sum -c -`);
   const folder = mkdtempSync(join(tmpdir(), 'exograph-check-'));
   t.after(() => rmSync(folder, { recursive: true }));
   writeFileSync(join(folder, 'install.sh'), script);

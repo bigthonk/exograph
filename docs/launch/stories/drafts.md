@@ -87,7 +87,7 @@ the rest as the founder’s first comment. Text only.
 
 > https://github.com/bigthonk/exograph
 
-> I built Exograph because I kept telling each assistant what the others had done.
+> I’m building Exograph because I keep telling each assistant what the others have done.
 > It gives assistants a common place to look things up over MCP. A correction
 > points to an earlier line in a Markdown note, so you can still inspect the
 > old answer and who wrote it.

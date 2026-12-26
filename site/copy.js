@@ -45,19 +45,3 @@ for (const pre of document.querySelectorAll("#install pre")) {
   row.append(button, said);
   pre.after(row);
 }
-
-// The example is self-contained. Without JS the three entries read in sequence.
-const example = document.querySelector(".example");
-const people = example.querySelectorAll(".orbit button");
-function selectPerson(selected) {
-  for (const person of people) {
-    const active = person === selected;
-    person.setAttribute("aria-pressed", String(active));
-    document.getElementById(person.getAttribute("aria-controls")).hidden = !active;
-  }
-}
-for (const person of people) {
-  person.addEventListener("click", () => selectPerson(person));
-}
-selectPerson(people[0]);
-example.classList.add("interactive");

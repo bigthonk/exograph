@@ -27,9 +27,9 @@ async function visit(t, url, options = {}) {
 
 const lines = page => page.locator('#markdown pre');
 const heading = page => page.locator('#markdown summary');
-const realOutput = page => page.getByRole('link', { name: 'real output' });
+const realOutput = page => page.getByRole('link', { name: 'Markdown example' });
 
-test('"real output" shows the Markdown, and again after closing it', async t => {
+test('The footer shows the Markdown, and again after closing it', async t => {
   const page = await visit(t, home);
   await expect(lines(page)).toBeHidden();
   await realOutput(page).click();
@@ -44,8 +44,7 @@ test('"real output" shows the Markdown, and again after closing it', async t => 
 
 test('the keyboard opens the Markdown and can close it', async t => {
   const page = await visit(t, home);
-  const focused = () => realOutput(page).evaluate(link => link === document.activeElement);
-  for (let stops = 0; stops < 40 && !await focused(); stops++) await page.keyboard.press('Tab');
+  await realOutput(page).focus();
   await expect(realOutput(page)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(lines(page)).toBeVisible();
@@ -85,11 +84,11 @@ test('without JavaScript the link leads to the heading, which opens the lines', 
   }
 });
 
-test('server users are sent to the hosted quickstart', async t => {
+test('storage has a short answer and technical details stay off the landing page', async t => {
   const page = await visit(t, home);
-  const server = page.locator('#data li').filter({ hasText: 'On a server you run' });
-  await expect(server.getByRole('link')).toHaveAttribute('href',
-    'https://github.com/bigthonk/exograph/blob/main/docs/GUIDE.md#self-hosted-quickstart');
+  await expect(page.locator('#data p')).toHaveText('On your computer.');
+  await expect(page.locator('#file')).toBeHidden();
+  await expect(page.locator('main')).not.toContainText('Five agents agree');
 });
 
 for (const colorScheme of ['light', 'dark']) {

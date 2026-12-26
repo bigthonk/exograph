@@ -4,6 +4,13 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the gates, the sign-off and the e
 rule. `src/` and `tests/` at the root are [frozen](docs/decisions/2026-12-23-freeze-the-original.md).
 New behavior goes into `rattle/`.
 
+## Apple Silicon builds
+
+On macOS arm64, use the prebuilt release or Cargo in `rattle/rust/`. Do not try
+to build the Rattle toolchain or native `rattle/rt/` here, including in a VM.
+Native work needs [x86-64 Linux with AVX2](rattle/TOOLCHAIN.md). If a task needs
+native checks, use a compatible Linux runner and report what ran there.
+
 ## Development memory
 
 We use Exograph to build Exograph. This section applies only when the `exograph` MCP tools
