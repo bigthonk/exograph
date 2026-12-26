@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Research · Exograph</title>
+  <meta name="description" content="A retrieval benchmark and proposed experiments on source independence, handoffs and corrections in teams of AI agents.">
+  <link rel="canonical" href="https://exograph.ai/research/">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Exograph">
+  <meta property="og:title" content="Exograph research">
+  <meta property="og:description" content="A retrieval benchmark and proposed experiments on source independence, handoffs and corrections in teams of AI agents.">
+  <meta property="og:url" content="https://exograph.ai/research/">
+  <meta property="og:image" content="https://exograph.ai/social/card.png">
+  <meta property="og:image:alt" content="The model is one node.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../mission/mission.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+  <div class="band top">
+    <a class="name" href="../index.html"><img src="../favicon.svg" width="32" height="32" alt="">Exograph</a>
+    <nav aria-label="Main">
+      <a href="../engineering/">Engineering</a>
+      <a href="../index.html#install">Install</a>
+    </nav>
+  </div>
+</header>
+<main class="band" id="main" tabindex="-1">
+  <article>
+    <p class="eyebrow">Research · Dan Carroll</p>
+    <h1 id="research"><a href="#research">What survives a <em>handoff?</em></a></h1>
+    <p class="intro">I want to know whether a team can make better decisions with the same people, the same models and a better record of how it learned something.</p>
+    <h2 id="retrieval"><a href="#retrieval">What the first test measured</a></h2>
+    <p>An early Exograph build answered 199 of 199 retrieval questions exactly. An agent with ordinary file and Git tools answered 180 and used about a third as many input tokens per exact answer. The questions helped shape the software, so I’d expect some advantage on familiar ground.</p>
+    <p><a href="../engineering/index.html#benchmarks">Read the comparison</a> for the method and costs. That test covered a single round of questions. The experiments below are proposals for studying what happens over time.</p>
+    <h2 id="correction"><a href="#correction">Can a correction catch up?</a></h2>
+    <p>Give two groups the same project history. In one, link claims to sources and corrections. In the other, leave the same words searchable. Change a dependency that invalidates an early decision, then continue the project with the same models and token budget.</p>
+    <p>Count how often each group acts on the obsolete assumption, how long it takes to recognize the change and how many valid decisions it needlessly reopens.</p>
+    <h2 id="handoff"><a href="#handoff">What survives a handoff?</a></h2>
+    <p>Replace every agent midway through a project. Give the new arrivals a task that depends on a decision made before the switch. Compare the work against a group that kept its original agents.</p>
+    <p>Measure repeated investigations, errors and minutes of human explanation. Saving a model a few thousand tokens means little if I spend an hour rebuilding its context.</p>
+    <h2 id="agreement"><a href="#agreement">When does agreement mislead?</a></h2>
+    <p>Give one team five reports derived from one observation. Give another five independent observations. Vary whether the sources are visible. Ask each team how confident it is and what evidence it wants next.</p>
+    <p>I’d like to see confidence change with the number of independent observations, even when the number of reports stays the same.</p>
+    <div class="actions">
+      <a class="button" href="../engineering/">Why Rust and Rattle <span aria-hidden="true">→</span></a>
+      <a class="button quiet" href="../index.html#install">Install Exograph</a>
+    </div>
+  </article>
+</main>
+</body>
+</html>

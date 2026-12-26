@@ -31,7 +31,7 @@ after(async () => {
 test('Pages lists the launch routes with their metadata and only the public assets', () => {
   assert.deepEqual(check(out), []);
   const listed = pages(out);
-  for (const path of ['', 'atlas/', 'demo/', 'start/', 'early-access/']) {
+  for (const path of ['', 'atlas/', 'demo/', 'start/', 'research/']) {
     assert.ok(listed.includes(path), path);
   }
   assert.deepEqual(readdirSync(join(out, 'launch-hero')), ['atlas.svg']);
@@ -82,9 +82,9 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
   const viewport = { width, height };
   test(`${width} · no scripts, reduced motion and keyboard navigation`, async t => {
     const page = await open(t, viewport, { javaScriptEnabled: false });
-    assert.equal(await page.locator('h1').textContent(), 'One memory for every AI you use.');
-    assert.match(await page.locator('h1 + p').innerText(), /supported.*Claude Code.*Cursor.*explicitly/s);
-    assert.match(await page.locator('.pitch').innerText(), /local.*[Ss]elf-hosted preview.*Managed hosting is proposed.*Sign-ups are closed/s);
+    assert.equal(await page.locator('h1').textContent(), 'The model is one node.');
+    assert.match(await page.locator('.pitch').innerText(), /Claude Code.*Cursor.*Codex/s);
+    assert.doesNotMatch(await page.locator('body').innerText(), /managed hosting|early access|sign-ups/i);
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior), 'auto');
     assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
     const poster = page.locator('[data-poster] img');
@@ -100,8 +100,8 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
 
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter'); // Skip to content
-    for (const target of ['atlas/index.html', 'early-access/index.html', '#install', 'start/index.html',
-      '#data', '#limits', '#mission', 'experience/index.html', '#file']) {
+    for (const target of ['atlas/index.html', 'mission/index.html', '#install', 'start/index.html',
+      '#file']) {
       await page.keyboard.press('Tab');
       const link = page.locator(':focus');
       assert.equal(await link.getAttribute('href'), target);
@@ -127,10 +127,10 @@ for (const [width, height] of [[390, 844], [768, 1024], [1280, 800]]) {
 }
 
 for (const javaScriptEnabled of [true, false]) {
-  test(`keyboard from the homepage to Atlas, quickstart, install and closed early access (JS ${javaScriptEnabled})`, async t => {
+  test(`keyboard from the homepage to Atlas, quickstart, install and research (JS ${javaScriptEnabled})`, async t => {
     const page = await open(t, { width: 390, height: 844 }, { javaScriptEnabled });
     const follow = name => page.getByRole('link', { name, exact: true }).first().press('Enter');
-    await follow('Explore the demo');
+    await follow('Explore Atlas');
     await expect(page.locator(javaScriptEnabled ? '#atlas' : '#fallback')).toBeVisible();
     await expect(page.locator('main')).toContainText('Release 0.1.0 doesn’t include Atlas');
     await follow('Quickstart');
@@ -139,22 +139,18 @@ for (const javaScriptEnabled of [true, false]) {
     await follow('Install Exograph');
     await expect(page.locator('#install h2')).toBeInViewport();
     await expect(page.locator('#install h2 + .lead')).toContainText('Release 0.2.0 needs');
-    await follow('Early access');
-    await expect(page.locator('#closed')).toBeVisible();
-    await expect(page.locator('#email')).toBeDisabled();
-    await expect(page.locator('#send')).toBeDisabled();
+    await follow('Research');
+    await expect(page.locator('#correction')).toBeVisible();
     await expect(page.locator('meta[http-equiv]')).toHaveAttribute('content', /connect-src 'none'/);
     await follow('Install');
     await expect(page.locator('#install h2')).toBeInViewport();
   });
 }
 
-test('early access links back to the homepage from disk', async t => {
-  const page = await browser.newPage({ offline: true, javaScriptEnabled: false, reducedMotion: 'reduce' });
+test('research links back to the homepage from disk', async t => {
+  const page = await browser.newPage({ offline: true, javaScriptEnabled: false });
   t.after(() => page.close());
-  await page.goto(pathToFileURL(join(out, 'early-access/index.html')).href);
-  const links = await page.locator('a[href^="../"]').evaluateAll(all => all.map(a => a.getAttribute('href')));
-  assert.deepEqual(links, ['../index.html', '../index.html#data', '../index.html#install', '../index.html#install']);
+  await page.goto(pathToFileURL(join(out, 'research/index.html')).href);
   await page.getByRole('link', { name: 'Install Exograph' }).press('Enter');
   await expect(page.locator('#install h2')).toBeInViewport();
 });

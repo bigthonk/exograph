@@ -29,7 +29,7 @@ BASE = "https://exograph.ai/"
 OLD_HOST = "bigthonk.github.io"
 
 # Files that must be in every export: the routes and the pictures other sites link to.
-LAUNCH_PAGES = ("index.html", "atlas/index.html", "start/index.html", "early-access/index.html")
+LAUNCH_PAGES = ("index.html", "atlas/index.html", "start/index.html", "research/index.html")
 REQUIRED = (
     *LAUNCH_PAGES,
     "launch-hero/atlas.svg",

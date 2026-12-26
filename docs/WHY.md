@@ -1,94 +1,68 @@
 # The model is one node
 
-**Our mission is to build a shared memory that helps people, deterministic
-software and AI agents think together, while leaving people in control of
-what they share.**
+*Dan Carroll*
 
-I started with a small annoyance. I was using several AI assistants to work on
-the same project and spending a surprising amount of time telling each one
-what the others had done.
+I started building Exograph because I was tired of explaining to one AI assistant what
+another had just done. I wanted to be able to switch tools and get back to work.
 
-I thought I wanted a better memory for my assistant. Then I watched two agents
-use Exograph to help build Exograph.
+Here’s a question from Exograph’s own history. Was the release ready?
 
-One agent summarized a long code review. It said there had never been a
-clean round. It also described thirteen rounds in a row with no blockers.
-A second agent read the summary and thought it had found a contradiction.
+## Which build passed?
 
-Both statements could be true. A reviewer can flag small problems without
-finding anything serious enough to hold up a release. The distinction was
-there in the review history, and we could go back and check it.
+On December 25, 2026, the [release review](https://github.com/bigthonk/exograph/pull/852)
+recorded a pass on all nine checks for each of four platforms. By then the code on
+the main branch had already changed. Someone asking about the latest code could get
+a perfectly accurate account of those 36 checks and still draw the wrong conclusion.
 
-That made me wonder how often a team remembers the words perfectly and
-loses the distinction that mattered.
+The tests had answered a precise question about four archives built from
+[`d9de4a653755`](https://github.com/bigthonk/exograph/commit/d9de4a6537552decf4756c25b22989a421283b82).
+The answer stayed true. What changed was the software I was asking about.
 
-## How does a team know something?
+That's an easy mistake to make even when you have the whole history in front of you.
+It's easier still when one assistant summarizes the results, a second writes release
+notes from the summary, and a third picks up the work tomorrow. By then I might have
+three accounts that agree and no idea that they all came from the same test run.
 
-Think about the last time you asked a colleague a question and they said,
-“You need to talk to Sarah. She was here when we tried that.”
+## What I think we're missing
 
-There may be no record anywhere that Sarah is the person to ask. The org chart
-tells you who she reports to. A commit tells you who changed the code. Your
-colleague knows who remembers why the first attempt failed.
+I think we can make a group better at reasoning by improving the connections
+between its members, even if every person, program and model in it stays exactly
+as capable as they are today.
 
-We design reporting structures, databases and review processes. Much of the
-network we actually use to find things out grows up in the spaces between them.
-It works remarkably well until someone leaves, the team doubles in size or a
-new agent starts work with none of that history.
+Take that release. A test runner can tell me exactly which bytes it checked.
+An agent can compare the intervening changes and suggest which tests to rerun.
+I can decide what risk I'm willing to take. Each of us needs something different
+from the others. A shared transcript leaves the next reader to reconstruct all
+those relationships from scratch.
 
-I think we can design more of that network deliberately.
+## How far should a correction travel?
 
-## Carbon and silicon
+I want an answer to carry enough of its history that the next person can challenge
+it. If I follow two independent reports back to the same observation, I should
+count it once. If I change my mind, someone looking up the old decision should
+find the correction. And if I share a decision with a collaborator, I should get
+to keep my private deliberations to myself.
 
-A mechanic tries a replacement part and finds that it catches on the housing.
-The catalog says it fits. She knows precisely which machine she tried it on,
-and she knows she hasn't tried the newer model.
+## From one graph to many
 
-A program can compare the serial number with a manufacturing record. An AI
-agent can look through years of service reports and suggest that the housing
-changed halfway through a production run. The mechanic can tell us what to
-measure next.
+I’m starting with one person or team. Eventually I want independently run Exograph nodes to connect. A lab could share a finding, an engineer could trace a design choice back to it, and the lab could publish a correction. Could that correction reach the engineer without either side sharing its private notes?
 
-Each has a different relationship to the world. A person can look under the
-cover. A deterministic program can repeat a calculation exactly. A model can
-connect observations across more reports than one person has time to read.
+That’s what I mean by a distributed knowledge graph of the world. Each participant keeps its own account, including places where people disagree. The network I’m describing is a goal. Today you can try the idea on a single installation.
 
-Each can also fail. The mechanic might have the wrong part. The serial number
-might be wrong. The agent might have found five reports that all copied the
-same mistake. Even a perfectly accurate calculation can be working from
-yesterday's sensor reading.
+## Where I'm starting
 
-**Five copies of one observation are still one observation.** I'd like the
-next person who asks about that part to be able to tell the difference.
+I'm building [Exograph](https://exograph.ai/) in the middle of that work. I use it
+to look through the project's history. People and agents can write down decisions,
+mark inferences, link evidence to a revision of code and record what a correction
+replaces. The notes are Markdown files that I can read long after I've switched tools.
 
-## What should travel with an answer?
+The hard part is finding out when those connections actually help. Give two groups
+the same models, the same budget and a project that changes underneath them.
+Give one group a searchable history and the other that same history with the
+relationships intact. Replace the agents halfway through. Which group catches a
+stale assumption first? How often does each repeat a mistake? How much time does
+a person spend putting the story back together?
 
-Who saw it firsthand? Which source did they use? Where did they stop being
-certain? Who disagreed? If a correction comes in tomorrow, which decisions
-depended on the old answer?
-
-The hard question is how to let that correction travel as far as it needs to
-without sending someone's entire notebook along with it. Sometimes the most
-useful thing a network can do is help you find a person willing to answer
-a question while leaving their notes private.
-
-That's the world memory I'd like to help build. People and organizations could
-maintain their own accounts of the world, connect the parts they choose to
-share and preserve the places where they disagree. No one has to surrender
-their history to a particular model or accept a single account of the truth.
-
-## Where we start
-
-Exograph today works at the scale of a person or a team. You can connect
-agents to shared notes, record who said what, follow a correction and check
-a claim against a particular revision of code. Run it locally or try the
-self-hosted preview. There is no worldwide network behind your installation.
-
-The [engineering problem](../README.md#why-rust-and-rattle) is already hard.
-Can an agent see a correction quickly while a hundred other things are
-changing? Can we show that a search stayed within its allowed scope? Can we
-tell a missing answer from a confident mistake?
-
-I'd like to work with people who have examples where a group knew everything
-it needed to know and still got the answer wrong. What was the connection
-that failed? That's where I'd start designing the next piece of Exograph.
+Those are the [experiments I want to run](https://exograph.ai/research/).
+I'd count it as progress if the next assistant that reads a passing test report
+knows to ask me which build I mean.

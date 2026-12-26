@@ -6,12 +6,12 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Why Rust and Rattle · Exograph</title>
-  <meta name="description" content="What the first read after a correction costs, why we build Exograph two ways and exactly what a proof about listing notes guarantees.">
+  <meta name="description" content="Why I chose Rust for a growing network of knowledge and Rattle to check specific promises about AI-written code.">
   <link rel="canonical" href="https://exograph.ai/engineering/">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Exograph">
   <meta property="og:title" content="Why Rust and Rattle">
-  <meta property="og:description" content="What the first read after a correction costs, why we build Exograph two ways and exactly what a proof about listing notes guarantees.">
+  <meta property="og:description" content="Why I chose Rust for a growing network of knowledge and Rattle to check specific promises about AI-written code.">
   <meta property="og:url" content="https://exograph.ai/engineering/">
   <meta property="og:image" content="https://exograph.ai/social/card.png">
   <meta property="og:image:alt" content="The model is one node.">
@@ -27,7 +27,7 @@
     <a class="name" href="../"><img src="../favicon.svg" width="32" height="32" alt="">Exograph</a>
     <nav aria-label="Main">
       <a href="../mission/">Mission</a>
-      <a href="../#install">Install</a>
+      <a href="../index.html#install">Install</a>
     </nav>
   </div>
 </header>
@@ -35,10 +35,10 @@
   <section class="band">
     <p class="eyebrow">Engineering</p>
     <h1 id="engineering"><a href="#engineering">Why <em>Rust and Rattle</em>?</a></h1>
-    <p class="intro">You correct a note while two agents are reading. How soon can
-      they see the change? How can we check that each sees only what you shared?</p>
+    <p class="intro">I expect the graph to grow faster than I can read it. With AI writing much of the software, I expect the code to do the same. Those are two different engineering problems.</p>
     <nav aria-label="In this essay">
-      <a href="#first-read">First read</a>
+      <a href="#scale">Scale</a>
+      <a href="#confidence">Confidence</a>
       <a href="#builds">Builds</a>
       <a href="#vault">Vault proof</a>
       <a href="#benchmarks">Benchmarks</a>
@@ -46,31 +46,21 @@
   </section>
 
   <section class="band letter">
-    <h2 id="first-read"><a href="#first-read">The first read after a correction</a></h2>
+    <h2 id="scale"><a href="#scale">What happens when the graphs connect?</a></h2>
     <div>
-      <p>A decision might take one sentence. To check it later you might need hundreds
-        of observations, test results, code revisions and records of what the authors saw.
-        I expect busy teams’ memories to grow by orders of magnitude. That’s a hypothesis.
-        We have no representative survey of what teams store today.</p>
-      <p>We did measure one edit. In a synthetic vault of 100,000 notes, two connected
-        readers repeated a search. A writer appended one line. Both readers searched
-        again before the next background sync.</p>
-      <table>
-        <caption>Median search time per request</caption>
-        <tbody>
-          <tr><th scope="row">Unchanged repeat</th><td>0.95 s</td></tr>
-          <tr><th scope="row">First search after the append</th><td>3.72 s</td></tr>
-          <tr><th scope="row">Next repeat</th><td>0.83 s</td></tr>
-        </tbody>
-      </table>
-      <p>Both readers saw the new line every time. Each reloaded the vault.
-        That’s a lot of work for one changed note. Rust lets us choose how much
-        data to read, allocate and copy, then measure the cost of those choices.</p>
-      <p class="small">The <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/eval/memory_scale/results.md">100,000-note experiment</a>
-        used portable Rust at <a href="https://github.com/bigthonk/exograph/commit/17560a35cbb21d2a6066e60c64f08545851f4f74">17560a35c</a>
-        on a shared Linux machine. Just three trials gave six timings per search phase.
-        The <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/eval/memory_scale/README.md">procedure</a> held off
-        background sync. Your workload and timing can differ.</p>
+      <p>Today an Exograph installation can hold the working memory of a person or a team. I’m designing for a future in which many independently run installations connect. Each participant would decide what to share and whom to trust. Together they could form a distributed knowledge graph of the world.</p>
+      <p>Consider one correction to a widely used specification. A thousand projects might depend on it. Each project might have its own interpretation, tests and downstream users. I want to find the work affected by the correction without making every participant read the entire network again.</p>
+      <p>That’s why I chose Rust. I want control over how the graph is laid out in memory, what stays on disk, how much gets copied and which updates can run concurrently. The cost of following one relationship matters when a single question leads through millions of them.</p>
+    </div>
+  </section>
+
+  <section class="band letter">
+    <h2 id="confidence"><a href="#confidence">How do I check code faster than I can read it?</a></h2>
+    <div>
+      <p>Imagine an agent changes how access rules work while another rewrites the index. Each patch passes its tests. Can a search now reveal a private note through a public link? The hard part is reasoning about what the changes do together.</p>
+      <p>That’s what draws me to <a href="https://github.com/anthropics/rattle">Rattle</a>. I suspect Anthropic has learned a great deal about the conditions under which new models write reliable software. The idea I want to test is whether an agent can do better work when it has to state exactly what its code promises and produce a proof that a separate program can check.</p>
+      <p>That still leaves me responsible for asking the right question. One of Exograph’s first proofs illustrates why.</p>
+      <p><a href="#vault">Read the empty list example</a></p>
     </div>
   </section>
 
@@ -79,7 +69,7 @@
     <div>
       <p><strong>Release 0.1.0</strong> shipped the original Rust implementation.
         You can <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/README.md#the-handoff">follow a correction across
-        assistants</a> in that release. We keep the original as a compatibility
+        assistants</a> in that release. I keep the original as a compatibility
         reference. <strong>Release 0.2.0</strong> is built from the portable Rust
         rewrite below. The native rewrite is development work.</p>
       <p><strong>Portable Rust.</strong> Ordinary Cargo builds the rewrite in
@@ -87,14 +77,14 @@
         on an Apple silicon laptop without installing a proof toolchain.
         The shared Rust dialect also builds under Rattle, which can check it for
         undefined behavior. Bad indices can still panic.</p>
-      <p><strong>Native Rattle.</strong> In <code>rattle/rt/</code> we write explicit
-        contracts for selected behaviors. We state the assumptions and what a function must do.
+      <p><strong>Native Rattle.</strong> In <code>rattle/rt/</code> I use explicit
+        contracts for selected behaviors. The contracts state the assumptions and what a function must do.
         AnTT, Rattle’s proof assistant, checks the proof against that specification
         and the code. Each component documents its remaining proof goals.
-        People still have to decide whether we asked the right question.</p>
+        People still have to decide whether I asked the right question.</p>
       <p class="small">See <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/docs/RATTLE.md">the two rewrites</a>
         and <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/rattle/TOOLCHAIN.md">the Bazel build instructions</a>.
-        Our Rattle toolchain requires x86-64 Linux with AVX2.</p>
+        Native Rattle requires x86-64 Linux with AVX2. On Apple Silicon, use the macOS arm64 release or portable Cargo build. I had poor results with a VM.</p>
     </div>
   </section>
 
@@ -104,10 +94,10 @@
       <p>AI agents write much of this code. I want to be able to challenge their work
         with a precise question. Say I ask for a list of notes in one vault, a
         collection the reader is allowed to see.</p>
-      <p><strong>Does every result belong here?</strong> Our first proof established
+      <p><strong>Does every result belong here?</strong> The first proof established
         that each returned note belonged to that visible vault. A function that
         always returned an empty list would pass. It would be useless.</p>
-      <p><strong>Did we miss anything?</strong> The stronger
+      <p><strong>Did the listing miss anything?</strong> The stronger
         <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/rattle/rt/crates/exo_notes_gate/src/gate.rt#L464-L473">native
         <code>Gate::notes</code> contract</a> also requires every matching row for
         that one admitted vault in the sealed snapshot. If the snapshot has two
@@ -115,7 +105,7 @@
       <p>The snapshot is the fixed index the function received. The proof cannot
         tell you whether a later edit made it into that index, whether a search
         found every relevant note or whether the writer was right.</p>
-      <p>We feed the two implementations the same inputs in differential tests.
+      <p>Differential tests give both implementations the same inputs.
         A disagreement gives us a case to investigate. Agreement on those cases
         <strong>doesn’t transfer a native proof</strong> to the Rust dialect,
         the Cargo binary or the original release.</p>
@@ -130,10 +120,10 @@
     <div>
       <p>A separate <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/docs/BENCHMARKS.md">comparison of 11 systems</a>
         asked 199 questions about an invented organization and eight public repositories.
-        We wrote the questions around problems Exograph was built to solve.
-        Correct refusals counted as exact answers. We scored one answer per system
-        per question. We’d already fixed problems in Exograph and the answer key
-        that these questions exposed, so some tuning to this set is likely.</p>
+        The questions target problems Exograph was built to solve.
+        Correct refusals counted as exact answers. The comparison scored one answer per system
+        per question. Earlier runs prompted fixes in Exograph and the answer key
+        before scoring, so some tuning to this set is likely.</p>
       <p>The original Rust source build at
         <a href="https://github.com/bigthonk/exograph/commit/6bc1419e83f798681edb7e5dbfbb7c39be430622">6bc1419</a>
         scored 199/199. The plain agent scored 180/199 and used fewer input tokens
@@ -143,7 +133,7 @@
       <p class="small">Engineering sources at revision <code>68d04fe66</code>,
         including <a href="https://github.com/bigthonk/exograph/blob/68d04fe663b28f7aee78a329ba090fb20a30ab81/README.md#why-rust-and-rattle">the original rationale</a>.</p>
       <div class="actions">
-        <a class="button" href="../#install">Install Exograph</a>
+        <a class="button" href="../index.html#install">Install Exograph</a>
         <a class="button quiet" href="../mission/">Read the mission</a>
       </div>
     </div>
