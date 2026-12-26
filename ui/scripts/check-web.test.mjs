@@ -44,6 +44,8 @@ it('CI runs the checks, and every journey in exactly one of its parts', async ()
     '      - name: Check (ui/scripts/check-web.sh)',
     '        run: ui/scripts/check-web.sh ${{ matrix.part }}',
   ]);
+  // A part that is skipped, or whose failure does not count, would leave the run green.
+  expect(lines.filter((line) => /^\s*(- )?["']?(if|continue-on-error)\b/.test(line))).toEqual([]);
 
   // The whole list first. Side by side with an empty compile cache, Playwright's processes
   // read each other's unfinished entries and give wrong line numbers.

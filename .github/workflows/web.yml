@@ -77,7 +77,8 @@ jobs:
           npx playwright install --with-deps chromium-headless-shell
 
       # `checks`: lint, types, unit tests and build of ui/, and the tests of site/. The other
-      # parts: the browser journeys on the portable build. On a failed journey the log names its file and line
-      # only: Playwright's own output can hold sign-in links, so it is not uploaded.
+      # parts: the browser journeys on the portable build. On a failed journey the log names
+      # its file and line only: Playwright's own output can hold sign-in links, so it is not
+      # uploaded.
       - name: Check (ui/scripts/check-web.sh)
         run: ui/scripts/check-web.sh ${{ matrix.part }}
