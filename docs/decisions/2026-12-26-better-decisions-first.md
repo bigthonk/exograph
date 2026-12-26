@@ -21,9 +21,9 @@ has to look for it.
 | --- | --- | --- |
 | Observations | An observation line written with `note_append` has its writer, a date and a source, a code link or a mark that says it has neither. A correction adds a line and keeps the old one | Link the result of an experiment to the question that asked for it |
 | Derived knowledge | The same line says whether it was `stated`, `inferred` or a `hunch` | Work out what follows from several records, and show the steps |
-| Choices | A decision is a line like any other. A later line can replace it by naming it | Record who was entitled to choose, under which rule, and when to look again |
+| Choices | A decision is a line like any other. A `supersedes` line that points at it replaces it | Record who was entitled to choose, under which rule, and when to look again |
 | Dependencies | `links` follows citations between the notes of one vault, and from notes to code, in both directions | Find the decisions that a new result should reopen |
-| Dissent | A `contradiction` line names the line it disputes, and both stay | Send a disagreement to someone who may settle it, and keep the losing side |
+| Dissent | A `contradiction` line can point at the line it disputes, and both stay | Send a disagreement to someone who may settle it, and keep the losing side |
 
 `search`, `read` and `links` return what is recorded or indexed. No language model runs in the server,
 and it doesn't detect that two lines disagree unless a line says so.
@@ -41,8 +41,8 @@ None of this is in 0.2.0. It is what the work should lead to.
    configured your own, and what it suggested would be marked as an inference.
 4. **You should set who settles a disagreement.** Some decisions could go to an independent
    reviewer, which may be an agent. Others would require a person, and no agent could satisfy
-   that rule. Agents that repeat one source would count once. If independence or authority
-   couldn't be established, the decision would wait.
+   that rule. Several agents citing one source would still be one source of evidence. If
+   independence or authority couldn't be established, the decision would wait.
 5. **Asking for an experiment should not approve it.** Whoever runs it would check the request
    against its own rules, and another runner could take its place. A finished run would be
    evidence to weigh. It would not change a decision by itself.
