@@ -45,12 +45,20 @@ const after = search(5, 'second', {
   counts: { hits: 3 },
 });
 
-function Drawer({ source, viewer }: { source: LiveSource; viewer: string }) {
+function Drawer({
+  source,
+  viewer,
+  open = true,
+}: {
+  source: LiveSource;
+  viewer: string;
+  open?: boolean;
+}) {
   const trace = useLiveTrace(source, [viewer]);
   return (
     <TraceDrawer
       trace={trace}
-      open
+      open={open}
       onOpenChange={() => undefined}
       onSelect={() => {
         throw new Error('Unexpected Atlas navigation');
@@ -71,6 +79,7 @@ function load(...events: LiveEvent[]) {
   const { rerender } = render(<Drawer source={source} viewer="person:ada" />);
   return {
     send: (action: (handlers: StreamHandlers) => void) => act(() => action(stream)),
+    show: (open: boolean) => rerender(<Drawer source={source} viewer="person:ada" open={open} />),
     switchViewer: () => rerender(<Drawer source={source} viewer="person:lee" />),
   };
 }
@@ -203,6 +212,44 @@ describe('comparing visible requests across sessions', () => {
     expect(panel()).toHaveTextContent('History limit reached');
   });
 
+  it('keeps incomplete identifiers separate even when the visible fields coincide', () => {
+    const partial = { kind: 'note', vault: 'org' };
+    load(
+      { ...before, touched: [{ ...partial, rank: 1 }] },
+      { ...after, touched: [{ ...partial, rank: 2 }] },
+    );
+    const view = compare();
+    expect(within(view).getAllByText('Identifier unavailable')).toHaveLength(2);
+    expect(within(view).getAllByText('Only 1 location listed.')).toHaveLength(2);
+    expect(within(view).getAllByText('Unknown')).toHaveLength(2);
+  });
+
+  it('keeps repeated unranked locations in order across reads and clears on session navigation', () => {
+    const read = { tool: 'read', subject: timetable, counts: { lines: 3 } };
+    load(
+      { ...before, ...read, touched: [original, correction, original] },
+      { ...after, ...read, touched: [original, original, correction] },
+    );
+    const view = compare();
+    const rows = within(view).getAllByRole('row');
+    expect(rows).toHaveLength(4);
+    expect(rows[1]).toHaveTextContent(/aaaabbbbcccc.*Item 1.*Item 1/);
+    expect(rows[3]).toHaveTextContent(/aaaabbbbcccc.*Item 3.*Item 2/);
+    expect(view).not.toHaveTextContent(/Query summaries|Rank/);
+    choose('first');
+    expect(view).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear comparison' })).toBeNull();
+  });
+
+  it('discards a comparison on close', () => {
+    const { show } = load(before, after);
+    compare();
+    show(false);
+    show(true);
+    expect(screen.queryByRole('region', { name: 'Request comparison' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear comparison' })).toBeNull();
+  });
+
   it.each(['viewer', 'reset', 'refusal', 'replay', 'eviction'])(
     'forgets both selections on %s',
     (reason) => {
@@ -222,6 +269,8 @@ describe('comparing visible requests across sessions', () => {
           for (let seq = 6; seq < 1005; seq++) h.onEvent(search(seq, 'third'));
         });
         expect(screen.getByText(/no longer visible/i)).toBeInTheDocument();
+        choose('');
+        expect(screen.queryByText(/no longer visible/i)).toBeNull();
       }
       expect(view).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Clear comparison' })).toBeNull();

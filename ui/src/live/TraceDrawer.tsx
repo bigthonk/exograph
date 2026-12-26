@@ -323,7 +323,7 @@ export function TraceDrawer({
                   }}
                   value={trace.sessionChosen && trace.session ? trace.session : ''}
                   onChange={(event) => {
-                    if (second) setComparison(null);
+                    if (second || comparison === 'expired') setComparison(null);
                     trace.setSession(event.target.value || null);
                   }}
                 >

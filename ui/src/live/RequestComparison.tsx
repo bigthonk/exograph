@@ -30,7 +30,9 @@ function Summary({ event, label }: { event: LiveEvent; label: string | undefined
           {event.tool === 'search' &&
           event.counts?.hits !== undefined &&
           event.counts.hits > places.length ? (
-            <p>Only {places.length} locations listed.</p>
+            <p>
+              Only {places.length} {places.length === 1 ? 'location' : 'locations'} listed.
+            </p>
           ) : null}
         </>
       ) : (
@@ -57,13 +59,15 @@ function placeKey(p: Place) {
 function positions(event: LiveEvent) {
   const places = event.ok ? (event.touched?.slice(0, MAX_PLACES) ?? []) : [];
   const seen = new Map<string, number>();
-  const entries = new Map<string, { label: string; order: string }>();
+  const entries = new Map<string, { label: string | undefined; order: string }>();
   places.forEach((place, index) => {
-    const key = placeKey(place);
+    const label = location(place);
+    // An unidentified place cannot establish a match across requests.
+    const key = label ? placeKey(place) : String(event.seq);
     const nth = seen.get(key) ?? 0;
     seen.set(key, nth + 1);
     entries.set(`${key}:${String(nth)}`, {
-      label: location(place) ?? 'Identifier unavailable',
+      label,
       order: place.rank === undefined ? `Item ${String(index + 1)}` : `Rank ${String(place.rank)}`,
     });
   });
@@ -95,13 +99,14 @@ function Results({ a, b }: { a: LiveEvent; b: LiveEvent }) {
         {[...keys].map((key) => {
           const first = left.get(key);
           const second = right.get(key);
+          const label = first?.label ?? second?.label;
           return (
             <tr key={key} className="border-t border-line">
               <th scope="row" className="py-1 pr-2 font-normal">
-                {first?.label ?? second?.label}
+                {label ?? 'Identifier unavailable'}
               </th>
-              <td>{first?.order ?? absent(a)}</td>
-              <td>{second?.order ?? absent(b)}</td>
+              <td>{first?.order ?? (label ? absent(a) : 'Unknown')}</td>
+              <td>{second?.order ?? (label ? absent(b) : 'Unknown')}</td>
             </tr>
           );
         })}
