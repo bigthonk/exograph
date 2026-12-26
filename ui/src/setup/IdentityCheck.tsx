@@ -28,6 +28,7 @@ type SlotState = {
   source: ObservationSource;
   sourceDetail: string;
   observedKey: string;
+  identityKey: string;
   rejectedCredential: boolean;
 };
 
@@ -36,6 +37,7 @@ const EMPTY_SLOT: SlotState = {
   source: 'report',
   sourceDetail: 'Self-reported paste',
   observedKey: '',
+  identityKey: '',
   rejectedCredential: false,
 };
 
@@ -177,6 +179,7 @@ function describeWindow(
   skippedTruncated: number,
   skippedNonAssistant: number,
   skippedImplicit: number,
+  skippedInvalid: number,
 ): string {
   const details: string[] = [];
   if (more) details.push('older writes beyond this page were not scanned');
@@ -196,15 +199,22 @@ function describeWindow(
       `${skippedImplicit} implicit ${skippedImplicit === 1 ? 'entry' : 'entries'} skipped`,
     );
   }
+  if (skippedInvalid > 0) {
+    details.push(`${skippedInvalid} invalid ${skippedInvalid === 1 ? 'entry' : 'entries'} skipped`);
+  }
   return details.length > 0 ? ` (${details.join('; ')})` : '';
 }
 
 function slotFromOption(option: ObservedWriterOption): SlotState {
+  if (looksLikeCredential(option.payload)) {
+    return { ...EMPTY_SLOT, rejectedCredential: true };
+  }
   return {
     text: option.payload,
     source: 'observed',
     sourceDetail: `Server-observed write in ${option.vault}`,
     observedKey: option.key,
+    identityKey: option.identityKey,
     rejectedCredential: false,
   };
 }
@@ -221,7 +231,10 @@ function ComparePanel({
   const [first, setFirst] = useState<SlotState>(EMPTY_SLOT);
   const [second, setSecond] = useState<SlotState>(EMPTY_SLOT);
   const slotsRef = useRef({ first: EMPTY_SLOT, second: EMPTY_SLOT });
-  const [compared, setCompared] = useState<IdentityComparison | null>(null);
+  const [comparedInputs, setComparedInputs] = useState<{
+    first: ParsedObservation;
+    second: ParsedObservation;
+  } | null>(null);
   const [loadingObserved, setLoadingObserved] = useState(false);
   const [observed, setObserved] = useState<ObservedWriterOption[] | null>(null);
   const [observedStatus, setObservedStatus] = useState('');
@@ -276,14 +289,14 @@ function ComparePanel({
     controllerRef.current = controller;
     setLoadingObserved(true);
     setObservedError(null);
-    setCompared(null);
+    setComparedInputs(null);
     setObservedStatus('Reading recent assistant writes from vaults you can read…');
     try {
       const activity = await api.get('activity', { limit: 50 }, { signal: controller.signal });
       if (controller.signal.aborted) return;
       const summary = distinctObservedWriters(activity.writes);
       const { cleared, touchedObserved } = reconcileObservedSlots(summary.options);
-      if (cleared || touchedObserved) setCompared(null);
+      if (cleared || touchedObserved) setComparedInputs(null);
       setObserved(summary.options);
       const windowDetails = describeWindow(
         activity.more,
@@ -291,6 +304,7 @@ function ComparePanel({
         summary.skippedTruncated,
         summary.skippedNonAssistant,
         summary.skippedImplicit,
+        summary.skippedInvalid,
       );
       const staleNote = cleared
         ? ' Earlier server-observed selections no longer in this page were cleared.'
@@ -307,14 +321,14 @@ function ComparePanel({
         }
       } else {
         setObservedStatus(
-          `Loaded ${summary.options.length} distinct assistant writer ${summary.options.length === 1 ? 'identity' : 'identities'} from the latest ${summary.inspected} activity ${summary.inspected === 1 ? 'entry' : 'entries'}${windowDetails}.${staleNote}`,
+          `Loaded ${summary.options.length} observed writer ${summary.options.length === 1 ? 'entry' : 'entries'} (${summary.distinctIdentities} distinct ${summary.distinctIdentities === 1 ? 'identity' : 'identities'}) from the latest ${summary.inspected} activity ${summary.inspected === 1 ? 'entry' : 'entries'}${windowDetails}.${staleNote}`,
         );
       }
     } catch (error: unknown) {
       if (controller.signal.aborted) return;
       setObserved(null);
       const { cleared, touchedObserved } = reconcileObservedSlots();
-      if (cleared || touchedObserved) setCompared(null);
+      if (cleared || touchedObserved) setComparedInputs(null);
       const staleNote = cleared ? ' Earlier server-observed selections were cleared.' : '';
       const apiError = error as ApiError;
       if (apiError.code === 'not_indexed') {
@@ -337,18 +351,18 @@ function ComparePanel({
     const setSlot = target === 'first' ? setFirstSlot : setSecondSlot;
     if (!key) {
       setSlot(EMPTY_SLOT);
-      setCompared(null);
+      setComparedInputs(null);
       return;
     }
     const match = observed?.find((item) => item.key === key);
     if (!match) return;
     setSlot(slotFromOption(match));
-    setCompared(null);
+    setComparedInputs(null);
   }
 
   function handleSlotChange(target: 'first' | 'second', value: string) {
     const setSlot = target === 'first' ? setFirstSlot : setSecondSlot;
-    setCompared(null);
+    setComparedInputs(null);
     if (looksLikeCredential(value)) {
       setSlot({
         ...EMPTY_SLOT,
@@ -361,6 +375,7 @@ function ComparePanel({
       source: 'report',
       sourceDetail: 'Self-reported paste',
       observedKey: '',
+      identityKey: '',
       rejectedCredential: false,
     });
   }
@@ -374,6 +389,7 @@ function ComparePanel({
       slot.source,
       slot.sourceDetail,
       slot.source === 'observed' ? slot.observedKey : undefined,
+      slot.source === 'observed' ? slot.identityKey : undefined,
     );
   }
 
@@ -381,13 +397,19 @@ function ComparePanel({
     if (loadingObserved && (first.source === 'observed' || second.source === 'observed')) {
       return;
     }
-    const a = parseSlot(first);
-    const b = parseSlot(second);
-    setCompared(compareIdentities(a, b, { hasSharedCheck, sessionMode: mode }));
+    setComparedInputs({ first: parseSlot(first), second: parseSlot(second) });
   }
 
   const compareDisabled =
     loadingObserved && (first.source === 'observed' || second.source === 'observed');
+  // Derive comparison from current session mode and shared-check availability so
+  // changing registration state immediately refreshes guidance without stale links.
+  const compared = comparedInputs
+    ? compareIdentities(comparedInputs.first, comparedInputs.second, {
+        hasSharedCheck,
+        sessionMode: mode,
+      })
+    : null;
 
   return (
     <>

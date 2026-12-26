@@ -301,6 +301,36 @@ describe('identity helper', () => {
     const missingOwners = compareIdentities(readOnlyA, otherReadOnly);
     expect(missingOwners.verdict).toBe('missing');
     expect(missingOwners.guidance).toContain('exograph.toml');
+
+    // Empty author: {} must not defeat non-writing qualification
+    const emptyAuthorReport = JSON.stringify({
+      server: {
+        agent: 'observer',
+        chain: ['person:alice', 'agent:observer'],
+        identity_trust: 'credential',
+      },
+      author: {},
+    });
+    const emptyAuthorSame = compareIdentities(
+      parseCallerObservation(emptyAuthorReport),
+      parseCallerObservation(emptyAuthorReport),
+    );
+    expect(emptyAuthorSame.verdict).toBe('same_actor');
+    expect(emptyAuthorSame.guidance).not.toContain('writes from both clients will share');
+    expect(emptyAuthorSame.notes.join(' ')).toContain('not write permission or write attribution');
+
+    // Missing ownership for person vs agent must not call them "the agents"
+    const personOnly = parseCallerObservation(
+      makePromptReport({
+        chain: ['person:alice'],
+        identity_trust: 'credential',
+        includeAuthor: false,
+      }),
+    );
+    const personVsAgentMissing = compareIdentities(personOnly, readOnlyA);
+    expect(personVsAgentMissing.verdict).toBe('missing');
+    expect(personVsAgentMissing.summary).not.toContain('the agents');
+    expect(personVsAgentMissing.summary).toContain('person:alice owns agent:observer');
   });
 
   it('distinguishes independent principals when recorded owners are established', () => {
@@ -466,6 +496,17 @@ describe('identity helper', () => {
       expect(adjacentCred.message).not.toContain(secretToken);
       expect(adjacentCred.conflicts.join(' ')).not.toContain(secretToken);
     }
+
+    // Raw JSON with duplicate property names is rejected before JSON.parse drops earlier keys
+    const dupChainRaw =
+      '{"server":{"chain":["person:bob"],"chain":["person:alice"],"identity_trust":"local"}}';
+    expect(parseCallerObservation(dupChainRaw).status).toBe('unverified');
+    const dupOwnerRaw =
+      '{"chain":["person:alice","agent:codex"],"identity_trust":"local","author":{"actor":"agent:codex","chain":["person:alice","agent:codex"],"owners":{"agent:codex":"person:bob","agent:codex":"person:alice"},"identity_trust":"local","kind":"ai","origin":"record"}}';
+    expect(parseCallerObservation(dupOwnerRaw).status).toBe('unverified');
+    const dupEscapedRaw =
+      '{"chain":["person:bob"],"\\u0063hain":["person:alice"],"identity_trust":"local"}';
+    expect(parseCallerObservation(dupEscapedRaw).status).toBe('unverified');
 
     // Cross-report organisation conflict preserved by prompt shape
     const orgA = parseCallerObservation(
@@ -636,8 +677,35 @@ describe('identity helper', () => {
     expect(summary.skippedTruncated).toBe(1);
     expect(summary.skippedImplicit).toBe(1);
     expect(summary.options).toHaveLength(2);
+    expect(summary.distinctIdentities).toBe(2);
     expect(summary.options[0]?.label).toContain('person:alice → agent:codex');
     expect(summary.options[1]?.label).toContain('person:alice → agent:cursor');
+
+    // Same writer across two vaults counts as 1 distinct identity (2 vault entries),
+    // and optional harness/model metadata is omitted from serialized payloads
+    const secretToken = 'exg_0123456789ab_' + 'f'.repeat(64);
+    const codexWithHarness: Author = { ...codex, harness: secretToken };
+    const crossVault = distinctObservedWriters([
+      {
+        t: '2026-12-26T08:00:00Z',
+        write_id: 's1.1',
+        author: codexWithHarness,
+        vault: 'org',
+        note: 'a.md',
+        lines: [],
+      },
+      {
+        t: '2026-12-26T08:01:00Z',
+        write_id: 's1.2',
+        author: codexWithHarness,
+        vault: 'team/blue',
+        note: 'b.md',
+        lines: [],
+      },
+    ]);
+    expect(crossVault.options).toHaveLength(2);
+    expect(crossVault.distinctIdentities).toBe(1);
+    expect(crossVault.options[0]?.payload).not.toContain(secretToken);
   });
 });
 
@@ -789,6 +857,7 @@ describe('IdentityCheck workflow in Setup', () => {
     const region = screen.getByRole('region', { name: 'Identity comparison result' });
     expect(region).toHaveTextContent('Independent principals');
     expect(region).toHaveTextContent('Credential-backed trust (credential)');
+    expect(region).toHaveTextContent('not which credential ID was used');
     expect(region).not.toHaveTextContent('Check two assistants');
   });
 
@@ -917,24 +986,48 @@ describe('IdentityCheck workflow in Setup', () => {
     ).toBe('');
 
     // Selecting a write in team/blue and refreshing with only a write in org invalidates the obsolete team/blue source
+    const secretHarness = 'exg_0123456789ab_' + 'f'.repeat(64);
     answers.activity = {
       writes: [
         {
           t: '2026-12-26T08:00:00Z',
           write_id: 's1.1',
-          author: codex,
+          author: { ...codex, harness: secretHarness },
           vault: 'team/blue',
           note: 'a.md',
+          lines: [],
+        },
+        {
+          t: '2026-12-26T08:02:00Z',
+          write_id: 's1.2',
+          author: { ...codex, harness: secretHarness },
+          vault: 'org',
+          note: 'b.md',
           lines: [],
         },
       ],
       more: false,
     };
     await user.click(screen.getByRole('button', { name: 'Load observed writers' }));
-    const teamSelect = await screen.findByLabelText<HTMLSelectElement>(
+    expect(
+      await screen.findByText(/2 observed writer entries \(1 distinct identity\)/i),
+    ).toBeVisible();
+    const teamSelect = screen.getByLabelText<HTMLSelectElement>(
       'Use observed writer for first assistant',
     );
+    const orgSelect = screen.getByLabelText<HTMLSelectElement>(
+      'Use observed writer for second assistant',
+    );
     await user.selectOptions(teamSelect, teamSelect.options[1]?.value ?? '');
+    await user.selectOptions(orgSelect, orgSelect.options[2]?.value ?? '');
+    expect(document.body.textContent).not.toContain(secretHarness);
+    await user.click(screen.getByRole('button', { name: 'Compare identities' }));
+    const crossVaultRegion = screen.getByRole('region', { name: 'Identity comparison result' });
+    expect(crossVaultRegion).toHaveTextContent('Missing identity evidence');
+    expect(crossVaultRegion).toHaveTextContent('Multiple historical writes by one identity');
+    expect(crossVaultRegion).not.toHaveTextContent('Same actor');
+
+    // Refresh with only org remaining invalidates the obsolete team/blue selection
     answers.activity = {
       writes: [
         {
@@ -995,10 +1088,39 @@ describe('IdentityCheck workflow in Setup', () => {
       </ThemeProvider>,
     );
     const user = userEvent.setup();
-    await user.selectOptions(await screen.findByLabelText('What did you find?'), 'different');
-    expect(screen.queryByLabelText('Test prompt')).toBeNull();
+    const registration = await screen.findByLabelText('What did you find?');
+    await user.selectOptions(registration, 'matches');
     await user.click(screen.getByRole('button', { name: 'Compare two assistant identities' }));
+    await pasteInto(
+      user,
+      'First assistant’s identity report',
+      makePromptReport({
+        chain: ['person:alice', 'agent:codex'],
+        identity_trust: 'local',
+        owners: { 'agent:codex': 'person:alice' },
+      }),
+    );
+    await pasteInto(
+      user,
+      'Second assistant’s identity report',
+      makePromptReport({
+        chain: ['person:alice', 'agent:cursor'],
+        identity_trust: 'local',
+        owners: { 'agent:cursor': 'person:alice' },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Compare identities' }));
+    expect(screen.getByRole('region', { name: 'Identity comparison result' })).toHaveTextContent(
+      'Check two assistants',
+    );
+
+    // Changing registration to uncertain keeps IdentityCheck open and immediately drops stale Check two assistants guidance
+    await user.selectOptions(registration, 'different');
+    expect(screen.queryByLabelText('Test prompt')).toBeNull();
     expect(screen.getByLabelText('Identity check prompt')).toBeVisible();
+    expect(
+      screen.getByRole('region', { name: 'Identity comparison result' }),
+    ).not.toHaveTextContent('Check two assistants');
     unmount();
 
     // 2. Local caller without personal-vault write access receives local guidance, not hosted URL guidance

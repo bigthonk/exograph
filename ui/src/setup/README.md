@@ -59,7 +59,10 @@ identities** to compare caller observations without writing any note.
    - **Same actor**: both observations end at the same actor (either an identical
      chain, as from a copied configuration or reused credential, or the same
      team-owned agent acting through different chains). Intentional shared setups
-     are allowed; writes from both clients share the same actor attribution.
+     are allowed; when both reports include complete write-author records, writes
+     from both clients share the same actor attribution (when `status.author` is
+     omitted, such as for a non-writing caller, the check establishes reported
+     caller identity only).
    - **Shared owner with distinct agents**: distinct actors with the same
      recorded owner (for example, two agents owned by one person or one team).
    - **Shared principal with distinct agents and different owners**: distinct
@@ -86,18 +89,20 @@ identities** to compare caller observations without writing any note.
   server applies `--as` and `--for` from launch settings. It enforces vault reach
   for answers, but proves nothing about which application ran.
 - **Credential-backed trust (`credential`)**: on a hosted server
-  (`exograph serve --http`), the server derives the caller chain from a bearer
-  credential checked on every request. That proves which credential authenticated
-  to that server, not which app or person holds a copied token.
+  (`exograph serve --http`), the server authenticates the reported caller chain
+  from a bearer credential checked on every request. The status observations
+  show the authenticated chain and trust mode—not which credential ID was used,
+  which app or person holds the token, or whether two clients share one token or
+  hold separate credentials issued for the same chain.
 - **Self-reported replies vs. server-observed writes**: pasted `status` replies
   are self-reported and cannot prove which app sent them or that both clients
   point to the same root. Historical write records establish recorded
   attribution at write time, not which live client applications produced them.
   In the local Setup checklist, combine with **Check two assistants** to test
   shared root visibility; on a hosted server, confirm both clients point to the
-  same server URL and can read the same shared vault, and inspect
-  `exograph credential list` on the host if you need to audit credentials (never
-  paste tokens into Setup).
+  same server URL and can read the same shared vault, and audit issued
+  credentials with `exograph credential list` on the host alongside each client’s
+  configuration (never paste tokens into Setup).
 - **Access boundaries**: **Load observed writers** inspects only the latest page
   (up to 50 entries) of `GET /api/activity` within the signed-in caller’s
   readable vaults, skipping truncated, non-assistant, and implicit records. An

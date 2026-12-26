@@ -75,6 +75,18 @@ assert.equal(
   }),
   'UNKNOWN',
 );
+assert.equal(
+  compactStatus({
+    server: {
+      principal: 'acme',
+      agent: 'codex',
+      chain: ['person:alice', 'agent:codex'],
+      identity_trust: 'local',
+    },
+    author: { cut: true },
+  }),
+  'UNKNOWN',
+);
 
 async function stdioStatus(root, actor, principal) {
   const agent = await StdioAgent.start(root, actor, principal);

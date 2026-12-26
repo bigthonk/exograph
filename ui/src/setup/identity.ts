@@ -29,6 +29,7 @@ export type IdentityRecord = {
   source: ObservationSource;
   sourceDetail: string;
   observationId?: string;
+  identityKey?: string;
   serverPrincipal?: string;
   kind?: Author['kind'];
   harness?: string;
@@ -84,6 +85,7 @@ export type IdentityComparison = {
 
 export type ObservedWriterOption = {
   key: string;
+  identityKey: string;
   label: string;
   payload: string;
   author: Author;
@@ -92,10 +94,12 @@ export type ObservedWriterOption = {
 
 export type ObservedWritersSummary = {
   options: ObservedWriterOption[];
+  distinctIdentities: number;
   inspected: number;
   skippedTruncated: number;
   skippedNonAssistant: number;
   skippedImplicit: number;
+  skippedInvalid: number;
 };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -134,6 +138,116 @@ function sameOwners(a: Record<string, string>, b: Record<string, string>): boole
     keysA.length === keysB.length &&
     keysA.every((key, index) => key === keysB[index] && a[key] === b[key])
   );
+}
+
+// Walks syntactically valid JSON text to detect duplicate property names in any object,
+// which JSON.parse() would otherwise silently overwrite.
+function hasDuplicateJsonKeys(text: string): boolean {
+  let pos = 0;
+  const len = text.length;
+
+  function skipWs() {
+    while (pos < len) {
+      const ch = text[pos];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') pos += 1;
+      else break;
+    }
+  }
+
+  function readString(): string {
+    const start = pos;
+    pos += 1; // opening quote
+    while (pos < len) {
+      const ch = text[pos];
+      if (ch === '\\') {
+        pos += 2;
+      } else if (ch === '"') {
+        pos += 1;
+        return JSON.parse(text.slice(start, pos)) as string;
+      } else {
+        pos += 1;
+      }
+    }
+    return '';
+  }
+
+  function scanValue(): boolean {
+    skipWs();
+    if (pos >= len) return false;
+    const ch = text[pos];
+    if (ch === '"') {
+      readString();
+      return false;
+    }
+    if (ch === '{') {
+      pos += 1;
+      const keys = new Set<string>();
+      skipWs();
+      if (text[pos] === '}') {
+        pos += 1;
+        return false;
+      }
+      while (pos < len) {
+        skipWs();
+        if (text[pos] !== '"') return false;
+        const key = readString();
+        if (keys.has(key)) return true;
+        keys.add(key);
+        skipWs();
+        if (text[pos] === ':') pos += 1;
+        if (scanValue()) return true;
+        skipWs();
+        if (text[pos] === ',') {
+          pos += 1;
+        } else if (text[pos] === '}') {
+          pos += 1;
+          return false;
+        } else {
+          return false;
+        }
+      }
+      return false;
+    }
+    if (ch === '[') {
+      pos += 1;
+      skipWs();
+      if (text[pos] === ']') {
+        pos += 1;
+        return false;
+      }
+      while (pos < len) {
+        if (scanValue()) return true;
+        skipWs();
+        if (text[pos] === ',') {
+          pos += 1;
+        } else if (text[pos] === ']') {
+          pos += 1;
+          return false;
+        } else {
+          return false;
+        }
+      }
+      return false;
+    }
+    while (pos < len) {
+      const c = text[pos];
+      if (
+        c === ',' ||
+        c === '}' ||
+        c === ']' ||
+        c === ' ' ||
+        c === '\t' ||
+        c === '\n' ||
+        c === '\r'
+      ) {
+        break;
+      }
+      pos += 1;
+    }
+    return false;
+  }
+
+  return scanValue();
 }
 
 function validateChain(
@@ -225,6 +339,7 @@ export function parseCallerObservation(
   source: ObservationSource = 'report',
   sourceDetail = 'Self-reported paste',
   observationId?: string,
+  identityKey?: string,
 ): ParsedObservation {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -277,6 +392,15 @@ export function parseCallerObservation(
       reason: 'invalid_format',
       message: 'Paste a JSON object from status or an Author record.',
       conflicts: ['JSON value is not an object.'],
+    };
+  }
+  if (hasDuplicateJsonKeys(trimmed)) {
+    return {
+      status: 'unverified',
+      reason: 'conflict',
+      message:
+        'The caller report JSON repeats a property name, which can hide conflicting identity fields.',
+      conflicts: ['JSON object contains duplicate property names.'],
     };
   }
 
@@ -461,9 +585,28 @@ export function parseCallerObservation(
   }
   const hasOwners = topOwners.present || authorOwners.present;
   const owners = authorOwners.present ? authorOwners.owners : topOwners.owners;
-  const hasAuthor = Boolean(
-    author || topOwners.present || origin !== undefined || kind !== undefined,
+
+  // Require a complete validated write-author record (not an empty {} or partial fields)
+  // before making write-attribution claims.
+  const completeNestedAuthor = Boolean(
+    author &&
+    author.actor !== undefined &&
+    author.chain !== undefined &&
+    authorOwners.present &&
+    author.identity_trust !== undefined &&
+    author.kind !== undefined &&
+    author.origin === 'record',
   );
+  const completeTopAuthor =
+    !server &&
+    !author &&
+    parsed.actor !== undefined &&
+    parsed.chain !== undefined &&
+    topOwners.present &&
+    parsed.identity_trust !== undefined &&
+    parsed.kind !== undefined &&
+    parsed.origin === 'record';
+  const hasAuthor = completeNestedAuthor || completeTopAuthor;
 
   const principals: Array<{ label: string; value: string }> = [];
   for (const [label, value] of [
@@ -544,6 +687,7 @@ export function parseCallerObservation(
     source,
     sourceDetail,
     ...(observationId ? { observationId } : {}),
+    ...(identityKey ? { identityKey } : {}),
     ...(serverPrincipal ? { serverPrincipal } : {}),
     ...(kind ? { kind } : {}),
     ...(harness ? { harness } : {}),
@@ -552,6 +696,7 @@ export function parseCallerObservation(
   return { status: 'ok', record };
 }
 
+// Keep only the identity fields needed for comparison (never optional harness/model metadata).
 export function serializeAuthorObservation(author: Author): string {
   return JSON.stringify({
     chain: author.chain,
@@ -563,18 +708,18 @@ export function serializeAuthorObservation(author: Author): string {
       identity_trust: author.identity_trust,
       kind: author.kind,
       origin: author.origin,
-      ...(author.harness ? { harness: author.harness } : {}),
-      ...(author.model ? { model: author.model } : {}),
     },
   });
 }
 
 export function distinctObservedWriters(writes: readonly ActivityWrite[]): ObservedWritersSummary {
   const seen = new Set<string>();
+  const distinctIdentityKeys = new Set<string>();
   const options: ObservedWriterOption[] = [];
   let skippedTruncated = 0;
   let skippedNonAssistant = 0;
   let skippedImplicit = 0;
+  let skippedInvalid = 0;
   for (const write of writes) {
     const { author } = write;
     if (write.cut || author.cut) {
@@ -589,32 +734,41 @@ export function distinctObservedWriters(writes: readonly ActivityWrite[]): Obser
       skippedImplicit += 1;
       continue;
     }
+    const payload = serializeAuthorObservation(author);
+    if (looksLikeCredential(payload)) {
+      skippedInvalid += 1;
+      continue;
+    }
     const ownerEntries = Object.entries(author.owners).sort(([a], [b]) => a.localeCompare(b));
-    // Include vault in key so a write moving between vaults is never misattributed on refresh.
-    const key = JSON.stringify([
-      write.vault,
+    const identityKey = JSON.stringify([
       author.actor,
       author.chain,
       ownerEntries,
       author.identity_trust,
       author.origin,
     ]);
+    // Include vault in option key so refresh reconciliation never misattributes vaults.
+    const key = JSON.stringify([write.vault, identityKey]);
     if (seen.has(key)) continue;
     seen.add(key);
+    distinctIdentityKeys.add(identityKey);
     options.push({
       key,
+      identityKey,
       label: `${formatChain(author.chain)} · ${author.identity_trust} (${write.vault})`,
-      payload: serializeAuthorObservation(author),
+      payload,
       author,
       vault: write.vault,
     });
   }
   return {
     options,
+    distinctIdentities: distinctIdentityKeys.size,
     inspected: writes.length,
     skippedTruncated,
     skippedNonAssistant,
     skippedImplicit,
+    skippedInvalid,
   };
 }
 
@@ -630,15 +784,15 @@ function explainTrust(first: ParsedObservation, second: ParsedObservation): stri
     else if (obs.status === 'missing' && obs.partialTrust) trusts.add(obs.partialTrust);
   }
   if (trusts.size === 1 && trusts.has('credential')) {
-    return 'Credential-backed trust (credential): on a hosted server, the server derives each caller chain from a bearer credential checked on every request. That proves which credential authenticated to that server, not which app or person holds a copied token.';
+    return 'Credential-backed trust (credential): on a hosted server, the server authenticated each reported chain from a bearer credential checked on every request. These observations show the authenticated chain and trust mode, not which credential ID was used, which app holds it, or whether two clients share one token or hold separate credentials for the same chain.';
   }
   if (trusts.size === 1 && trusts.has('local')) {
     return 'Local trust (local): over local stdio, the server applies --as and --for from launch settings. It enforces vault reach for answers, but does not authenticate the caller or prove which application ran.';
   }
   if (trusts.has('credential') && trusts.has('local')) {
-    return 'Mixed trust (credential and local): one side reports a server-checked bearer credential, while the other reports local stdio launch settings. Trust in the comparison is bounded by the local side, which is not authenticated.';
+    return 'Mixed trust (credential and local): one side reports a chain authenticated by a hosted server from a bearer credential, while the other reports local stdio launch settings. Trust in the comparison is bounded by the local side, which is not authenticated.';
   }
-  return 'Local trust (local) comes from stdio launch settings (--as/--for) and proves nothing about which app ran. Credential-backed trust (credential) is derived by a hosted server from a bearer credential checked on every request.';
+  return 'Local trust (local) comes from stdio launch settings (--as/--for) and proves nothing about which app ran. Credential-backed trust (credential) means a hosted server authenticated the reported chain from a bearer credential checked on every request (status does not identify which credential ID was used).';
 }
 
 function explainEvidence(first: ParsedObservation, second: ParsedObservation): string {
@@ -671,7 +825,7 @@ function explainVisibilityStep(hasSharedCheck: boolean, sessionMode: Session['mo
 
 function explainLimitations(hasSharedCheck: boolean, sessionMode: Session['mode']): string {
   const sharedVisibility = explainVisibilityStep(hasSharedCheck, sessionMode);
-  return `This check compares reported or recorded caller identities only. It does not prove shared root visibility (${sharedVisibility}), does not block intentional shared setups, and cannot tell two separate credentials for the same chain apart from one copied token without checking exograph credential list on the host.`;
+  return `This check compares reported or recorded caller identities only. It does not prove shared root visibility (${sharedVisibility}), does not block intentional shared setups, and cannot tell two separate credentials for the same chain apart from one copied token; audit issued credentials with exograph credential list on the host alongside each client’s configuration.`;
 }
 
 function checkCrossOwnership(
@@ -771,28 +925,42 @@ export function compareIdentities(
   const a = first.record;
   const b = second.record;
 
-  // Selecting the exact same historical write entry for both slots provides no second configuration.
-  if (
-    a.source === 'observed' &&
-    b.source === 'observed' &&
-    a.observationId &&
-    a.observationId === b.observationId
-  ) {
-    return {
-      verdict: 'missing',
-      headline: 'Missing identity evidence',
-      summary:
-        'The same server-observed writer entry was selected for both assistants. One historical writer record cannot establish what a second client configuration uses; missing second-client evidence is not a negative result.',
-      guidance:
-        'Select a second distinct recorded writer, or paste a read-only status reply from the second assistant.',
-      notes: [`Selected recorded identity: ${formatChain(a.chain)} (${a.identity_trust}).`],
-      trustExplanation,
-      evidenceExplanation:
-        'The same historical write record from this server was selected for both assistants, so only one server-observed record is present and no second configuration was observed.',
-      limitations,
-      first,
-      second,
-    };
+  // Selecting the exact same historical write entry or two historical writes by the exact same
+  // recorded writer identity (across vaults) cannot establish two separate live configurations.
+  if (a.source === 'observed' && b.source === 'observed') {
+    if (a.observationId && a.observationId === b.observationId) {
+      return {
+        verdict: 'missing',
+        headline: 'Missing identity evidence',
+        summary:
+          'The same server-observed writer entry was selected for both assistants. One historical writer record cannot establish what a second client configuration uses; missing second-client evidence is not a negative result.',
+        guidance:
+          'Select a second distinct recorded writer, or paste a read-only status reply from the second assistant.',
+        notes: [`Selected recorded identity: ${formatChain(a.chain)} (${a.identity_trust}).`],
+        trustExplanation,
+        evidenceExplanation:
+          'The same historical write record from this server was selected for both assistants, so only one server-observed record is present and no second configuration was observed.',
+        limitations,
+        first,
+        second,
+      };
+    }
+    if (a.identityKey && a.identityKey === b.identityKey) {
+      return {
+        verdict: 'missing',
+        headline: 'Missing identity evidence',
+        summary: `Both selected historical entries record the same writer identity (${formatChain(a.chain)}) in different vaults. Multiple historical writes by one identity cannot establish whether two live client configurations exist; missing second-client evidence is not a negative result.`,
+        guidance:
+          'To test whether two live client configurations share this identity, paste a read-only status reply from at least one live assistant.',
+        notes: [`First selection: ${a.sourceDetail}.`, `Second selection: ${b.sourceDetail}.`],
+        trustExplanation,
+        evidenceExplanation:
+          'Both selections come from historical write records of the same recorded writer identity, which cannot establish whether two separate client configurations produced them.',
+        limitations,
+        first,
+        second,
+      };
+    }
   }
 
   // Cross-report conflict checks (explicit owner disagreements, Contract 7.3 cross-chain
@@ -848,7 +1016,7 @@ export function compareIdentities(
     }
     if (!bothHaveAuthor) {
       notes.push(
-        'status.author was omitted on at least one report (which also occurs when a caller cannot write or when concise status was run), so this establishes reported caller identity only—not write permission or write attribution.',
+        'A complete write-author record (status.author) was not present on at least one report (which also occurs when a caller cannot write or when concise status was run), so this establishes reported caller identity only—not write permission or write attribution.',
       );
     }
     const attributionClause = bothHaveAuthor
@@ -996,10 +1164,13 @@ export function compareIdentities(
   const principalRelation = sameDelegatedPrincipal
     ? `Both chains act for the same delegated principal (${a.principal}) with distinct actors (${a.actor} and ${b.actor})`
     : `The chains name different principals (${a.principal} and ${b.principal}) and distinct actors (${a.actor} and ${b.actor})`;
+  const unresolvedClause = bothAgents
+    ? 'it cannot establish whether the agents share a recorded owner (such as a team owner) or belong to different owners.'
+    : `it cannot establish whether ${a.actor.startsWith('person:') ? a.actor : b.actor} owns ${a.actor.startsWith('agent:') ? a.actor : b.actor} or the agent has a different recorded owner.`;
   return {
     verdict: 'missing',
     headline: 'Missing identity evidence',
-    summary: `${principalRelation}, but author.owners was omitted for at least one agent. Missing ownership evidence is not a negative result—it cannot establish whether the agents share a recorded owner (such as a team owner) or belong to different owners.`,
+    summary: `${principalRelation}, but author.owners was omitted for at least one agent. Missing ownership evidence is not a negative result—${unresolvedClause}`,
     guidance:
       'If status was run at concise verbosity, re-run with {"verbosity":"detailed"}. Note that status also omits author (and author.owners) when a caller is not permitted to write; in that case inspect the agent owners in exograph.toml.',
     notes: [

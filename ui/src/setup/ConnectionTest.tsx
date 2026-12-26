@@ -51,7 +51,7 @@ function Receipt({
       <blockquote>{rawLine(data, line)}</blockquote>
       <p className="text-sm text-fg-muted">
         {author.identity_trust === 'credential'
-          ? 'This checks the saved line and its recorded identity. The server derived this chain from a bearer credential checked on each request, which proves which credential authenticated, not which app holds it.'
+          ? 'This checks the saved line and its recorded identity. The server authenticated this chain from a bearer credential checked on each request, which does not identify which credential ID was used or which app holds it.'
           : 'This checks the saved line and its recorded identity. A local agent name comes from the launch settings. It cannot prove which app made the call.'}
       </p>
       {line.write_id ? (
