@@ -5,7 +5,34 @@ shows it?
 
 `classifyTransfers` answers it from records the viewer already has. It is a pure function: no
 clock, no call, no state. `loadTransferInput` collects those records from the existing API with
-at most 60 calls unless `limits` says otherwise. Nothing here is wired into a page yet.
+at most 60 calls unless `limits` says otherwise. Activity can make up to ten more reads for
+previews and metrics.
+
+## Inspect a handoff in Activity
+
+Open **Activity → Knowledge reuse** and choose an **Evidence type**. Under **Knowledge
+transfers**, use **Show handoff** or, if the map preview is unavailable, **Explain transfer**.
+Enter or Space opens and closes the explanation. Follow the source or destination link to
+inspect the exact line. The explanation uses the records already loaded for this viewer.
+
+Read **Strongest evidence** for that row. A read and a later citation have separate rows.
+Check the source ID and any replacement warning before acting on a line.
+
+| Stage                         | What supports it                                                                                                                                                      |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Delivery                      | The trace establishes that this line reached the receiver. Delivery of the note alone leaves this stage unavailable.                                                  |
+| Explicit citation             | A destination line points to this exact source. A link can endorse, contradict or replace it. The preview's “Cited use” and “Used at” describe the link and its time. |
+| Reported use                  | The receiver explicitly reports applying this line.                                                                                                                   |
+| Independently checked outcome | A separate check of the result records what passed or failed.                                                                                                         |
+
+The live adapter exposes only the first two stages. Neither the wording or category of a line
+nor a successful tool call establishes that the receiver followed the advice. **Unavailable**
+means the records leave the question open. A failed independent check is a recorded result.
+The [synthetic examples](TransferStages.test.tsx) pass a separate report and check for the
+Juniper rollback task directly to the display, keyed to the transfer. They add nothing to the API.
+When the trace alone identifies a receiver without confirming its kind, the row says **Unknown
+receiver** and omits its session. The detector leaves out unverified authors and inaccessible
+lines. Open **What the records can show** for gaps in this reading.
 
 ```ts
 import { classifyTransfers, explainGap, explainTransfer, loadTransferInput } from './transfers';

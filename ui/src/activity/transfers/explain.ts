@@ -16,16 +16,23 @@ const ACTION = {
   contradicts: 'contradicted',
 } as const;
 
-const REPLACED = {
+export const REPLACED = {
   none: '',
   before: ' The line had already been replaced by then.',
   after: ' The line has been replaced since.',
   unknown: ' Whether the line had been replaced by then is not known.',
 } as const;
 
+/** The trace alone cannot distinguish an agent from a person configured as one. */
+export function receiverName({ receiver }: Transfer) {
+  return receiver.kind === 'ai' || receiver.kind === 'mixed'
+    ? identityName(receiver.actor)
+    : undefined;
+}
+
 /** One transfer in words: who, whose line, what happened, and what it rests on. */
 export function explainTransfer(transfer: Transfer): string {
-  const receiver = identityName(transfer.receiver.actor);
+  const receiver = receiverName(transfer) ?? 'Unknown receiver';
   const source = `a line by ${identityName(transfer.source.author.actor)}`;
   const at = transfer.time.at;
   const on = transfer.time.basis === 'stamp' ? `on ${at}, by the date in its line` : `at ${at}`;

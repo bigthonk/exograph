@@ -7,6 +7,8 @@ import { atlasHref } from '../../briefing/links';
 import { Button } from '../../components/Button';
 import { LINK, identityName, inspectLineHref } from '../../provenance';
 import { explainTransfer, type LineRef, type Transfer } from '../transfers';
+import { receiverName } from '../transfers/explain';
+import { TransferStages } from '../transfers/TransferStages';
 import { placeKey, type ImpactReport } from './report';
 
 // A two-point detail of the evidence path. The full Atlas keeps its own camera.
@@ -26,7 +28,7 @@ function handoff(t: Transfer, report: ImpactReport): HandoffTransfer | null {
     id: t.id,
     writtenAt: source.writtenAt,
     author: identityName(t.source.author.actor),
-    receiver: identityName(t.receiver.actor),
+    receiver: receiverName(t) ?? 'Unknown receiver',
     source: {
       title: t.source.note,
       loc: source.loc,
@@ -95,7 +97,10 @@ export function TransferRow({ transfer, report }: { transfer: Transfer; report: 
   const trigger = useRef<HTMLButtonElement>(null);
   const [map, setMap] = useState<HTMLDivElement | null>(null);
   const navigate = useNavigate();
+  const receiver = receiverName(transfer);
   const flight = handoff(transfer, report);
+  const show = flight ? 'Show handoff' : 'Explain transfer';
+  const hide = flight ? 'Hide handoff' : 'Hide explanation';
   const read = transfer.support.find((s) => s.kind === 'read');
   return (
     <li
@@ -104,7 +109,7 @@ export function TransferRow({ transfer, report }: { transfer: Transfer; report: 
     >
       <h3 className="text-md font-medium">
         {transfer.kind === 'read'
-          ? `${identityName(transfer.receiver.actor)} was sent a line by ${identityName(transfer.source.author.actor)}. A read alone cannot prove later use.${transfer.repeats ? ' Repeated reads counted once.' : ''}`
+          ? `${receiver ?? 'Unknown receiver'} was sent a line by ${identityName(transfer.source.author.actor)}. A read alone cannot prove later use.${transfer.repeats ? ' Repeated reads counted once.' : ''}`
           : explainTransfer(transfer)}
       </h3>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -115,7 +120,8 @@ export function TransferRow({ transfer, report }: { transfer: Transfer; report: 
       </div>
       {read && (
         <p className="text-sm text-fg-muted">
-          Read at {read.t} · Call {read.seq} in session {read.session} ·{' '}
+          Read at {read.t} · Call {read.seq}
+          {receiver && ` in session ${read.session}`} ·{' '}
           {read.shown === 'named'
             ? 'The trace names the line.'
             : read.shown === 'counted'
@@ -124,49 +130,48 @@ export function TransferRow({ transfer, report }: { transfer: Transfer; report: 
           {transfer.kind === 'read' && ' ' + replaced[transfer.source.replaced]}
         </p>
       )}
-      {flight ? (
-        <>
-          <Button
-            ref={trigger}
-            aria-expanded={open}
-            onClick={() => {
-              setOpen(!open);
-            }}
-          >
-            {open ? 'Hide handoff' : 'Show handoff'}
-            <span className="sr-only">
-              {' '}
-              for {transfer.source.note}, line {transfer.source.line_id}
-            </span>
-          </Button>
-          {open && (
-            <>
-              <div
-                ref={setMap}
-                aria-hidden="true"
-                className="relative mx-auto h-[70px] w-[224px]"
-              />
-              <Handoff
-                transfer={flight}
-                map={map}
-                viewport={viewport}
-                camera={camera}
-                isReadable={(loc) => report.readable.includes(loc.vault)}
-                onOpen={(loc) => {
-                  void navigate(inspectLineHref(loc));
-                }}
-                onReturn={() => {
-                  setOpen(false);
-                  trigger.current?.focus();
-                }}
-              />
-            </>
-          )}
-        </>
-      ) : (
+      {!flight && (
         <p className="text-sm text-fg-muted">
           Preview unavailable. The records lack matching locations, times or an evidence path.
         </p>
+      )}
+      <Button
+        ref={trigger}
+        aria-expanded={open}
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        {open ? hide : show}
+        <span className="sr-only">
+          {' '}
+          for {transfer.source.note}, line {transfer.source.line_id}
+        </span>
+      </Button>
+      {open && <TransferStages transfer={transfer} />}
+      {open && flight && (
+        <>
+          {transfer.destination && (
+            <p className="text-sm text-fg-muted">
+              In this preview, “Used at” is when the receiver wrote the link.
+            </p>
+          )}
+          <div ref={setMap} aria-hidden="true" className="relative mx-auto h-[70px] w-[224px]" />
+          <Handoff
+            transfer={flight}
+            map={map}
+            viewport={viewport}
+            camera={camera}
+            isReadable={(loc) => report.readable.includes(loc.vault)}
+            onOpen={(loc) => {
+              void navigate(inspectLineHref(loc));
+            }}
+            onReturn={() => {
+              setOpen(false);
+              trigger.current?.focus();
+            }}
+          />
+        </>
       )}
     </li>
   );
