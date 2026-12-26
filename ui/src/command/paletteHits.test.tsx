@@ -116,6 +116,10 @@ describe('palette citations', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/inspect'));
     expect(new URLSearchParams(router.state.location.search).get('note')).toBe(loc.note);
     expect(recentNotes()).toEqual([]);
+    await act(() => router.navigate('/inspect?vault=org&note=other.md&via=citation'));
+    await act(() => router.navigate(-1));
+    expect(new URLSearchParams(router.state.location.search).get('note')).toBe(loc.note);
+    expect(recentNotes()).toEqual([]);
   });
 
   it('keeps ordinary words and facets in search and rejects malformed or external references', () => {
@@ -151,6 +155,11 @@ describe('palette citations', () => {
       unavailable,
     );
     expect(parseCitation('[[ADR: Why?]]', session)).toMatchObject({ note: 'ADR: Why?' });
+    expect(parseCitation('[[10:30 standup]]', session)).toMatchObject({ note: '10:30 standup' });
+    expect(parseCitation('eng:my note.md', SESSION)).toMatchObject({
+      vault: 'eng',
+      note: 'my note.md',
+    });
   });
 
   it('checks a Unicode path in a nested vault and escapes it as data', async () => {
@@ -253,6 +262,16 @@ describe('palette citations', () => {
       note: loc.note,
       lines: [2, 2],
     });
+  });
+
+  it('opens a verified heading and line without reading the rest of a long note', async () => {
+    const client = fakeClient(
+      { read: { ...answer, loc: { ...loc, lines: [1, 2] }, truncated: true, next: [3, 12000] } },
+      session,
+    );
+    const { dialog } = await paste(`[[Flexible location#^${line_id}]]`, client);
+    await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(client.calls.filter((c) => c.tool === 'read')).toHaveLength(1);
   });
 
   it('discards the match on permission loss and restores the prior field on Escape', async () => {

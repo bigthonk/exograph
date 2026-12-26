@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useApi, useReadySession } from '../app/session-context';
 import { inspectHref } from '../provenance/model';
@@ -25,6 +25,7 @@ function status(title: string): Command {
 
 export function useCitation(query: string, close: () => void): Command[] | null {
   const api = useApi();
+  const opening = useRef<AbortSignal | null>(null);
   const session = useReadySession();
   const parsed = useMemo(() => parseCitation(query, session), [query, session]);
   const [pick, setPick] = useState<{ from: Citation; scoped: Citation } | null>(null);
@@ -92,6 +93,8 @@ export function useCitation(query: string, close: () => void): Command[] | null 
       stayOpen: true,
       run: ({ navigate }) => {
         // Access and title resolution can change while the palette is open.
+        if (signal.aborted || opening.current === signal) return;
+        opening.current = signal;
         setAnswer(null);
         void resolveCitation(api, session, citation, signal).then((checked) => {
           if (signal.aborted) return;

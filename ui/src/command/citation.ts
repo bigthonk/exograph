@@ -1,5 +1,6 @@
 import { ApiError, type ApiClient } from '../api/client';
 import type { NoteLoc, ReadArgs, Session } from '../api/generated';
+import { parseFrontmatter } from '../provenance/frontmatter';
 import { noteTitle, textByLine } from '../provenance/note';
 import { parseTypedQuery } from '../search/grammar';
 import { isNoteLoc } from '../search/loc';
@@ -25,26 +26,25 @@ export function parseCitation(query: string, session: Session): Citation | strin
   const text = query.trim();
   const wiki = text.startsWith('[[');
   const malformed = 'Use a note path or [[Title]]. A line ID needs #^ and 12 hex digits.';
-  const qualified = prefix.exec(text);
+  const inner = wiki ? text.slice(2, -2) : text;
+  const vault =
+    prefix.exec(inner)?.[1] ??
+    session.vaults.read.find((v) => inner.startsWith(v + '/') || inner.startsWith(v + ':'));
   if (!wiki && !text.includes('#^')) {
     if (!/\.md(?:#|$)/.test(text)) return null;
     // Keep "who wrote README.md" as search. Brackets make a spaced path explicit.
-    if (!qualified && /\s/.test(text)) return null;
+    if (!vault && /\s/.test(text)) return null;
     // In particular, path:foo.md and vault:org foo.md are ordinary search facets.
     if (parseTypedQuery(text).q !== text.split(/\s+/).join(' ')) return null;
   }
   if (wiki && !text.endsWith(']]')) return malformed;
-  const inner = wiki ? text.slice(2, -2) : text;
   const [name, anchor, extra] = inner.split('#');
   if (!name || extra !== undefined || (anchor !== undefined && !/^\^[a-fA-F0-9]{12}$/.test(anchor)))
     return malformed;
-  const vault =
-    prefix.exec(name)?.[1] ??
-    session.vaults.read.find((v) => name.startsWith(v + '/') || name.startsWith(v + ':'));
   const note = vault ? name.slice(vault.length + 1) : name;
   if (
     /[\\#[\]|\p{Cc}]/u.test(note) ||
-    (wiki ? /:(?!\s)/.test(note) : /[:?]/.test(note)) ||
+    (wiki ? /^[a-z][a-z0-9+.-]*:(?!\s)/i.test(note) : /[:?]/.test(note)) ||
     (vault && vault.split('/').some((part) => part === '.' || part === '..')) ||
     note.trim() !== note ||
     note.split('/').some((part) => !part || part === '.' || part === '..')
@@ -83,7 +83,7 @@ export async function resolveCitation(
     verbosity: 'detailed',
   };
   let first: NoteLoc | undefined;
-  const titleText = new Map<number, string>();
+  let titleText = note.endsWith('.md') ? null : new Map<number, string>();
   let matched = !line;
   try {
     // Bound the work one paste can trigger, even on a file of short lines.
@@ -111,10 +111,20 @@ export async function resolveCitation(
       if (loc.vault !== first.vault || loc.note !== first.note || loc.checksum !== first.checksum)
         return { message: unavailable };
       const found = { vault: loc.vault, note: loc.note };
-      const byTitle = note !== loc.note;
-      if (byTitle) {
+      if (titleText) {
         for (const [n, text] of textByLine(read)) titleText.set(n, text);
-        if (!read.truncated && noteTitle(titleText, loc.note) !== note) return { message: missing };
+        // A heading or closed frontmatter can establish the title early. The
+        // filename fallback is safe only once the whole note has been read.
+        const front =
+          titleText
+            .get(1)
+            ?.replace(/^\uFEFF+/, '')
+            .trimEnd() === '---';
+        if (!read.truncated || !front || parseFrontmatter([...titleText.values()]).lines) {
+          const title = noteTitle(titleText, read.truncated ? '' : loc.note);
+          if (title && title !== note) return { message: missing };
+          if (title === note) titleText = null;
+        }
       }
       if (
         line &&
@@ -130,7 +140,7 @@ export async function resolveCitation(
       )
         return { message: unavailable };
       if (read.lines?.some((row) => row.loc.line_id === line)) matched = true;
-      if (matched && (!byTitle || !read.truncated)) return { found };
+      if (matched && !titleText) return { found };
       if (!read.truncated || !next) return { message: missing };
       args = { ...args, ...found, lines: next };
     }

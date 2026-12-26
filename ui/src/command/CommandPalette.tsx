@@ -67,26 +67,35 @@ export function CommandPalette({
 }
 
 function useRememberOpenedNotes() {
-  const { pathname } = useLocation();
+  const { pathname, key: entry } = useLocation();
   const [params] = useSearchParams();
   // The view switcher carries the selection through Atlas without the Inspector's
-  // via parameter. Keep that selection out of recents until a different note opens.
+  // via parameter. For Back/Forward, retain only the opaque history keys of
+  // those visits, not a second list of note names.
   const fromCitation = useRef<string | null>(null);
+  const privateEntries = useRef(new Set<string>());
   useEffect(() => {
-    if (!pathname.startsWith('/inspect')) return;
     const vault = params.get('vault');
     const note = params.get('note');
     if (!vault || !note) return;
     const key = JSON.stringify([vault, note]);
-    if (params.get('via') === 'citation') fromCitation.current = key;
-    if (fromCitation.current === key) return;
+    if (
+      params.get('via') === 'citation' ||
+      privateEntries.current.has(entry) ||
+      fromCitation.current === key
+    ) {
+      privateEntries.current.add(entry);
+      fromCitation.current = key;
+      return;
+    }
+    if (!pathname.startsWith('/inspect')) return;
     fromCitation.current = null;
     rememberNote({
       vault,
       note,
       title: note.split('/').pop()?.replace(/\.md$/i, '') ?? note,
     });
-  }, [pathname, params]);
+  }, [pathname, params, entry]);
 }
 
 function useRecent() {
