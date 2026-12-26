@@ -1,5 +1,6 @@
 """Offline checks with the public eval/current fixture and a local portable binary."""
 
+import io
 import json
 import os
 from pathlib import Path
@@ -153,6 +154,17 @@ class Citations(unittest.TestCase):
         shutil.rmtree(self.root)
         self.check([loc], "incomplete")
 
+    def test_status_failure(self):
+        loc = self.loc(10)
+        args = ([BINARY, "call", *self.caller], [loc], verify.day("2026-03-01"))
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired(BINARY, 10)):
+            self.assertEqual(verify.verify(*args), [{"status": "incomplete"}])
+        status = dict(server=dict(vaults=["org"], config_error="bad config"),
+                      vault=dict(skipped=dict(oversize=0, unreadable=0)))
+        with patch.object(verify, "call", return_value=status) as call:
+            self.assertEqual(verify.verify(*args), [{"status": "incomplete"}])
+            call.assert_called_once_with(args[0], "status", {})
+
     def test_removed_source_and_broken_pointer(self):
         sources = self.org / "sources"
         sources.mkdir()
@@ -175,7 +187,8 @@ class Citations(unittest.TestCase):
             previous = self.loc(16 + i)["line_id"]
             with (self.org / "operations.md").open("a") as f:
                 f.write(f"- [supersedes] Update [[Operations#^{previous}]] #stated (2026-02-01)\n")
-        self.check([self.loc(16), self.loc(17)], "incomplete", "invalid")
+        self.check([self.loc(16)], "incomplete")
+        self.check([self.loc(17)], "invalid")
 
     def test_future_branch_must_also_be_readable(self):
         first = self.loc(11)
@@ -244,6 +257,12 @@ class Citations(unittest.TestCase):
             with patch.object(verify, "read", side_effect=[original, broken]):
                 with self.assertRaises(verify.Incomplete):
                     verify.trace([], first, verify.day("2026-01-31"))
+
+    def test_closed_stdin(self):
+        with patch.object(sys, "argv", ["verify.py", *map(str, self.caller)]), \
+                patch.object(sys, "stdin", None), patch.object(sys, "stdout", io.StringIO()) as out:
+            self.assertEqual(verify.main(), 2)
+            self.assertEqual(json.loads(out.getvalue())["error"], "invalid_input")
 
     def test_bad_inputs(self):
         loc = self.loc(10)

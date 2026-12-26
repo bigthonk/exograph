@@ -213,6 +213,8 @@ def main():
     try:
         args = parser.parse_args()
         on = day(args.on)
+        if sys.stdin is None:
+            raise ValueError
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise ValueError

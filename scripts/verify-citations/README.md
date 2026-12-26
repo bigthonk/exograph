@@ -73,7 +73,9 @@ Only observation lines are supported. Code anchors and raw source passages
 need separate checks.
 
 The verifier checks up to 16 distinct observations per citation, with a
-10-second timeout per call. It follows **all** `superseded_by` links, including
+10-second timeout per call. Set a timeout on the whole job as well, since
+a full batch can take over 40 minutes if each call runs close to its limit.
+It follows **all** `superseded_by` links, including
 future changes, and checks each target's revision, ID and return pointer.
 Validity includes `from` and excludes `to`. If the cited line and a successor
 both qualify, the result is incomplete. The day selects validity in the
