@@ -134,12 +134,75 @@ matrix: `npm test` compares it with Playwright's own list. The runner compares b
 |---|---|
 | `original-x86_64-unknown-linux-gnu` | [report](parity/original-x86_64-unknown-linux-gnu.md) |
 | `rewrite-x86_64-unknown-linux-gnu` | [report](parity/rewrite-x86_64-unknown-linux-gnu.md) |
-| `rewrite-x86_64-unknown-linux-musl` | [Report](parity/rewrite-x86_64-unknown-linux-musl.md) for the [Release workflow archive](#release-workflow-archive-2026-12-25) |
-| `rewrite-aarch64-unknown-linux-musl`, `rewrite-aarch64-apple-darwin`, `rewrite-x86_64-apple-darwin` | Installation checks only. Run the journeys on each platform. |
+| `rewrite-x86_64-unknown-linux-musl` | [report](parity/rewrite-x86_64-unknown-linux-musl.md), the [published 0.2.0](#published-release-020-2026-12-26) |
+| `rewrite-aarch64-unknown-linux-musl` | [report](parity/rewrite-aarch64-unknown-linux-musl.md), the published 0.2.0 |
+| `rewrite-aarch64-apple-darwin` | [report](parity/rewrite-aarch64-apple-darwin.md), the published 0.2.0 |
+| `rewrite-x86_64-apple-darwin` | [report](parity/rewrite-x86_64-apple-darwin.md), the published 0.2.0 |
+
+## Published release 0.2.0, 2026-12-26
+
+**Passed on all four platforms.** The programs are those of the public
+[v0.2.0](https://github.com/bigthonk/exograph/releases/tag/v0.2.0), each installed by the release's own
+`install.sh` into an empty folder, and each stamped with the tag's commit
+`8f98e09245db7552a2be5c3d8576f72434e62238`. The journeys came from a clean checkout of that commit.
+
+| Target | Machine | Strict parity | Package test, root UI and API tests | Opener and MCP |
+|---|---|---|---|---|
+| `x86_64-unknown-linux-musl` | Ubuntu 24.04, a large machine | 286 of 286 | 1 of 1, 82 of 82 | 30 of 30 |
+| `aarch64-unknown-linux-musl` | Ubuntu 24.04, GitHub's | 286 of 286 | 1 of 1, 82 of 82 | 30 of 30 |
+| `aarch64-apple-darwin` | macOS 15.8, GitHub's | 286 of 286 | 1 of 1, 81 of 81 | 30 of 30 |
+| `x86_64-apple-darwin` | macOS 15.8, GitHub's | 286 of 286 | 1 of 1, 81 of 81 | 30 of 30 |
+
+| Target | SHA-256 of the archive | SHA-256 of the installed `exograph` |
+|---|---|---|
+| `x86_64-unknown-linux-musl` | `974fba975a29afad9602c57919a2bbd87aadfc5ef4881067138653bc2bb8225e` | `4c7a4e2daa00583e81be6e57b5caccd531b7413323b116d11e688bc7ce3a7568` |
+| `aarch64-unknown-linux-musl` | `7da833cbf4428f2d775a7babfe6559bb4851dc2469415ce0ed03436907224696` | `23b9c6cc0bc736d0afa6b3646fcba424d12890dc354dea3761cd64eb70ed3f8f` |
+| `aarch64-apple-darwin` | `bc84c97a5135f7ce79ce3d62b365959378925585377afd13f16278f86a84ef54` | `d2cc80b87fba036994ba85156672fc18d3fc6abe9fff59ad9da3da47391fda7e` |
+| `x86_64-apple-darwin` | `ebdbdcb649102e2ba778ed89f19f5b0e30ede979d807ece3b9a329c2c1ec0b48` | `fbbf3c6a595c94f1e82ececb7d4758c0b4db12eb2640edb2c24723858bcd74ff` |
+
+GitHub's machines ran all this in [one run](https://github.com/bigthonk/exograph/actions/runs/51875497991), from a
+[scratch branch](https://github.com/bigthonk/exograph/tree/bigthonk/i350-scratch-native) that is never merged.
+
+- **Parity** is 140 local and 143 hosted browser journeys and three process scenarios, with none omitted, in Chromium
+  without a window. The reports have the areas and what no journey covers.
+- **The root tests** are `tests/ui*.rs` and `tests/live_events.rs`, with `EXOGRAPH_UI_TEST_BIN` set to the installed
+  program. Some hold the reference in the same process. They cover the eight tool routes, sessions, graph, activity,
+  review and its actions, events and trace of [API v1](../contract/api-v1.json). Four of them expected the original's
+  version, and take it from the program under test since this record. One test of `--open` is for Linux alone.
+- **Opener and MCP:** `exograph ui --open` with no opener on `PATH`, where Chromium signed in by the printed link, and with
+  a stand-in for `xdg-open` or `open`. It got one private file (mode 0600) and no token. Chromium signed in through that file, the address
+  lost the token, and the file was gone after the server stopped. MCP over stdio, and over HTTP with and
+  without `--ui`: 0.2.0, eight tools and `status`. Without `--ui`, the page and `/api/session` were 404. With it, a missing or
+  wrong token got 401.
+
+**Not checked:** a desktop's own browser, other browsers than Chromium, macOS other than 15, Linux other than
+Ubuntu 24.04. The other checks of these files are in the [release review](../launch/release-review/README.md).
+
+### Do it again
+
+For the next release, from a clean checkout of its tag, install that tag's archive with its own
+`install.sh` into a fresh directory. Set `bin` to the absolute path of the installed
+executable and `tag` to the release tag. After installing the test prerequisites
+above, run these checks from the repository root.
+
+```sh
+(
+  set -eu
+  (cd ui && npm run parity -- --binary "$bin" --revision "$tag" --record)
+  export EXOGRAPH_UI_TEST_BIN="$bin"
+  cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --features ui --test ui_package
+  cargo test --locked --features ui --no-fail-fast \
+    $(for t in tests/ui*.rs tests/live_events.rs; do printf ' --test %s' "$(basename "$t" .rs)"; done)
+)
+```
+
+Record the tag, archive and executable checksums and platform with the report.
+Recheck the browser handoff and plain MCP separately from the journeys.
 
 ## Release workflow archive, 2026-12-25
 
-**Published release check pending for [#350](https://github.com/bigthonk/exograph/issues/350).**
+An earlier check, of a build that was never published. Its report is in
+[the files of v0.2.0](https://github.com/bigthonk/exograph/blob/v0.2.0/docs/ui/parity/rewrite-x86_64-unknown-linux-musl.md).
 The only published release on this date was [v0.1.0](https://github.com/bigthonk/exograph/releases/tag/v0.1.0).
 Its Linux x86-64 installer and archive passed their checksums. On a clean install,
 `exograph ui` exited 2 with `unknown command "ui"`. The rewrite below also reports
@@ -176,23 +239,3 @@ binary from the downloaded `exograph-release` artifact into an empty directory.
   tests covered the eight tool routes, session creation and closure, graph,
   activity, review and its draft, accept, correct and dismiss actions, events
   and trace in [API v1](../contract/api-v1.json).
-
-Before retiring the original, repeat the checks with the published rewrite.
-From a clean checkout of its tag, install that tag's archive with its own
-`install.sh` into a fresh directory. Set `bin` to the absolute path of the installed
-executable and `tag` to the release tag. After installing the test prerequisites
-above, run these checks from the repository root.
-
-```sh
-(
-  set -eu
-  (cd ui && npm run parity -- --binary "$bin" --revision "$tag" --record)
-  export EXOGRAPH_UI_TEST_BIN="$bin"
-  cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --features ui --test ui_package
-  cargo test --locked --features ui --no-fail-fast \
-    $(for t in tests/ui*.rs tests/live_events.rs; do printf ' --test %s' "$(basename "$t" .rs)"; done)
-)
-```
-
-Record the tag, archive and executable checksums and platform with the report.
-Recheck the browser handoff and plain MCP separately from the journeys.

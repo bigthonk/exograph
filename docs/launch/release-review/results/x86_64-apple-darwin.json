@@ -1,14 +1,14 @@
 {
  "target": "x86_64-apple-darwin",
- "name": "v0.2.0-rc.1-dev.d9de4a653755",
- "revision": "d9de4a6537552decf4756c25b22989a421283b82",
- "archive_sha256": "995c3594f259dccd8595bb49f5190e3ac22a3fc98553df06442a12ae650bff17",
- "binary_sha256": "c9a7279ee223fa5e08116b9e29d6bbd1656096c71bb7528bb31f99885d6e80ff",
+ "name": "v0.2.0",
+ "revision": "8f98e09245db7552a2be5c3d8576f72434e62238",
+ "archive_sha256": "ebdbdcb649102e2ba778ed89f19f5b0e30ede979d807ece3b9a329c2c1ec0b48",
+ "binary_sha256": "fbbf3c6a595c94f1e82ececb7d4758c0b4db12eb2640edb2c24723858bcd74ff",
  "system": "macOS 15.8.3",
  "checks": {
   "install": {
    "result": "PASS",
-   "seconds": 6
+   "seconds": 5
   },
   "handoff": {
    "result": "PASS",
@@ -16,31 +16,31 @@
   },
   "upgrade": {
    "result": "PASS",
-   "seconds": 151
+   "seconds": 141
   },
   "first_atlas": {
    "result": "PASS",
-   "seconds": 10
+   "seconds": 9
   },
   "first_minutes": {
    "result": "PASS",
-   "seconds": 88
+   "seconds": 83
   },
   "access": {
    "result": "PASS",
-   "seconds": 82
+   "seconds": 87
   },
   "atlas_704": {
    "result": "PASS",
-   "seconds": 68
+   "seconds": 66
   },
   "atlas_705": {
    "result": "PASS",
-   "seconds": 68
+   "seconds": 66
   },
   "atlas_706": {
    "result": "PASS",
-   "seconds": 68
+   "seconds": 66
   }
  }
 }
