@@ -184,6 +184,8 @@ def _evaluate_root_flags(root_info: dict[str, Any] | None, flags: list[str]) -> 
         "unknown_launch_environment",
         "live_env_unreadable",
         "live_env_unavailable",
+        "different_mount_namespace",
+        "mount_namespace_unreadable",
     ):
         _add_flag(flags, "unobservable_live_root")
         return
@@ -216,58 +218,94 @@ def _pid_compatible_with_target(
     target: str,
     pid_info: dict[str, Any],
     *,
+    client_transport: str | None = None,
     expected_url_port: int | None = None,
+    expected_url_is_loopback: bool = False,
     expected_chain: list[str] | None = None,
-) -> tuple[bool, str | None]:
-    """Verify the inspected PID actually corresponds to `target`'s expected subcommand/transport."""
+) -> tuple[str, str | None]:
+    """Verify the inspected PID corresponds to `target`'s expected transport, identity and socket.
+
+    Returns `(status, reason)` where status is `"ok"`, `"mismatch"`, or `"uncorrelatable"`.
+    """
     mode = pid_info.get("transport_mode")
     if target == "http":
         if mode not in ("http", "http_ui"):
             return (
-                False,
+                "mismatch",
                 f"PID {pid_info['pid']} is running mode `{mode}`, not an HTTP MCP server (`serve --http`)",
             )
     elif target == "ui":
         if mode not in ("ui", "http_ui"):
             return (
-                False,
+                "mismatch",
                 f"PID {pid_info['pid']} is running mode `{mode}`, not a UI server (`ui` or `serve --http --ui`)",
             )
     else:
-        # Local assistant client (stdio)
+        if client_transport in ("streamable-http", "sse"):
+            return (
+                "mismatch",
+                f"client `{target}` is configured for remote `{client_transport}`; a local PID cannot certify a remote connection",
+            )
         if mode != "stdio":
             return (
-                False,
+                "mismatch",
                 f"PID {pid_info['pid']} is running mode `{mode}`, not a stdio MCP server (`serve`)",
             )
         pid_chain = pid_info.get("_pid_chain")
-        if expected_chain is not None and pid_chain is not None and pid_chain != expected_chain:
-            return (
-                False,
-                f"PID {pid_info['pid']} identity chain does not match client's configured --as/--for",
-            )
+        if expected_chain is not None:
+            if pid_chain is None:
+                return (
+                    "mismatch",
+                    f"PID {pid_info['pid']} has no --as/--for identity flags, but client config expects an identity chain",
+                )
+            if pid_chain != expected_chain:
+                return (
+                    "mismatch",
+                    f"PID {pid_info['pid']} identity chain does not match client's configured --as/--for",
+                )
 
     explicit_port = pid_info.get("explicit_port")
     if expected_url_port is not None and explicit_port is not None and explicit_port != expected_url_port:
         return (
-            False,
+            "mismatch",
             f"PID {pid_info['pid']} binds port {explicit_port}, which differs from probed URL port {expected_url_port}",
         )
-    return True, None
+
+    if target in ("http", "ui") and expected_url_port is not None:
+        if not expected_url_is_loopback:
+            return (
+                "uncorrelatable",
+                f"probed {target} URL is non-loopback; local PID {pid_info['pid']} cannot be positively correlated to a remote endpoint",
+            )
+        if pid_info.get("listening_ports_checked"):
+            ports = pid_info.get("listening_ports") or []
+            if expected_url_port not in ports:
+                return (
+                    "mismatch",
+                    f"PID {pid_info['pid']} is not listening on probed loopback port {expected_url_port}",
+                )
+        else:
+            return (
+                "uncorrelatable",
+                f"cannot verify whether PID {pid_info['pid']} owns listening port {expected_url_port} on this platform",
+            )
+    return "ok", None
 
 
 def _evaluate_pid_flags(
     target: str,
     pid_info: dict[str, Any],
     *,
+    client_transport: str | None = None,
     configured_root_id: str | None,
     intended_root_id: str | None,
     expected_url_port: int | None,
+    expected_url_is_loopback: bool = False,
     expected_chain: list[str] | None,
     flags: list[str],
     notes: list[str],
 ) -> bool:
-    """Evaluate PID flags and return True only if this PID is compatible with `target`."""
+    """Evaluate PID flags and return True only if this PID is positively correlated with `target`."""
     state = pid_info.get("state")
     if state == "not_running":
         _add_flag(flags, "pid_not_running")
@@ -276,11 +314,21 @@ def _evaluate_pid_flags(
         _add_flag(flags, "pid_unreadable")
         return False
 
-    compatible, reason = _pid_compatible_with_target(
-        target, pid_info, expected_url_port=expected_url_port, expected_chain=expected_chain
+    compat_status, reason = _pid_compatible_with_target(
+        target,
+        pid_info,
+        client_transport=client_transport,
+        expected_url_port=expected_url_port,
+        expected_url_is_loopback=expected_url_is_loopback,
+        expected_chain=expected_chain,
     )
-    if not compatible:
+    if compat_status == "mismatch":
         _add_flag(flags, "pid_target_mismatch")
+        if reason:
+            notes.append(reason)
+        return False
+    if compat_status == "uncorrelatable":
+        _add_flag(flags, "unobservable_live_root")
         if reason:
             notes.append(reason)
         return False
@@ -503,10 +551,16 @@ def diagnose(
                     root_source = "env"
                 elif raw_root is None:
                     root_source = "home"
+                if entry.get("home_unset"):
+                    launch_home: pathlib.Path | None = None
+                elif entry.get("env_home") is not None:
+                    launch_home = pathlib.Path(entry["env_home"])
+                else:
+                    launch_home = home
                 configured_root_info = configs.inspect_root(
                     raw_root,
-                    home=None if entry.get("cleared_env") else home,
-                    default_root=None if entry.get("cleared_env") else (home / "exograph"),
+                    home=launch_home,
+                    default_root=(launch_home / "exograph") if launch_home is not None else None,
                     intended_root_id=intended_root_id,
                     source=root_source,
                 )
@@ -524,12 +578,12 @@ def diagnose(
                 )
                 _evaluate_root_flags(configured_root_info, flags)
 
-                # Use client's configured PATH when set (or empty when env -i cleared it)
-                effective_path = (
-                    entry["env_path"]
-                    if entry.get("env_path") is not None
-                    else (None if entry.get("cleared_env") else path_env)
-                )
+                if entry.get("env_path") is not None:
+                    effective_path: str | None = entry["env_path"]
+                elif entry.get("path_unset") or entry.get("cleared_env"):
+                    effective_path = ""
+                else:
+                    effective_path = path_env
                 bin_raw = configs.inspect_binary(
                     entry["command"],
                     home=home,
@@ -551,11 +605,10 @@ def diagnose(
                         flags=flags,
                         is_installed_binary=False,
                     )
-                    # Configured command must launch a server (`serve`), not `sync`/`init`/etc.
-                    if parsed.get("subcommand") != "serve":
+                    if parsed.get("subcommand") != "serve" or parsed.get("is_http"):
                         _add_flag(flags, "invalid_server_config")
                         notes.append(
-                            f"configured command subcommand `{parsed.get('subcommand') or 'none'}` does not start an MCP server (expected `serve`)"
+                            "configured local assistant command does not launch a stdio MCP server (expected `serve` without `--http`)"
                         )
 
             elif entry["remote_url_raw"] is not None:
@@ -620,11 +673,13 @@ def diagnose(
             compatible = _evaluate_pid_flags(
                 client,
                 p_info,
+                client_transport=transport,
                 configured_root_id=(
                     configured_root_info.get("opaque_id") if configured_root_info else None
                 ),
                 intended_root_id=intended_root_id,
                 expected_url_port=None,
+                expected_url_is_loopback=False,
                 expected_chain=expected_chain,
                 flags=flags,
                 notes=notes,
@@ -643,12 +698,23 @@ def diagnose(
         # Evaluate ALL supplied live `status` captures for this client
         observed_versions: list[tuple[str, str]] = []
         observed_chains: list[list[str]] = []
+        observed_principals: set[str] = set()
+        if endpoint_probe is not None:
+            ep_p = (endpoint_probe.get("status_info") or {}).get("_raw_principal")
+            if isinstance(ep_p, str):
+                observed_principals.add(ep_p)
+            ep_c = (endpoint_probe.get("status_info") or {}).get("_raw_chain")
+            if isinstance(ep_c, list):
+                observed_chains.append(ep_c)
         live_status_info: dict[str, Any] = {}
         for idx_cap, cap in enumerate(client_captures):
             src_label = cap["source"] if len(client_captures) == 1 else f"{cap['source']}[{idx_cap}]"
             observed_versions.append((src_label, cap["observed_live_version"]))
             cap_status = dict(cap.get("status_info") or {})
             _evaluate_status_health(cap_status, flags, notes)
+            obs_principal = cap_status.get("_raw_principal")
+            if isinstance(obs_principal, str):
+                observed_principals.add(obs_principal)
             obs_chain = cap_status.get("_raw_chain")
             if expected_chain is not None:
                 if obs_chain is None:
@@ -670,7 +736,7 @@ def diagnose(
             if not live_status_info:
                 live_status_info = cap_status
 
-        if len({tuple(c) for c in observed_chains}) > 1:
+        if len({tuple(c) for c in observed_chains}) > 1 or len(observed_principals) > 1:
             _add_flag(flags, "conflicting_live_evidence")
             _add_flag(flags, "identity_mismatch")
 
@@ -722,7 +788,16 @@ def diagnose(
             live_root_id is not None
             and observed_live_root_info is not None
             and observed_live_root_info.get("matches_intended") is True
-            and "pid_target_mismatch" not in flags
+            and not any(
+                f in flags
+                for f in (
+                    "pid_target_mismatch",
+                    "stale_process",
+                    "unobservable_process_exe",
+                    "root_mismatch",
+                    "conflicting_live_evidence",
+                )
+            )
         )
         if client_active and live_root_id is None:
             _add_flag(flags, "unobservable_live_root")
@@ -893,6 +968,9 @@ def _diagnose_service(
     configured_command: str | None = None
     remote_status_fingerprint: str | None = None
     expected_url_port: int | None = None
+    expected_url_is_loopback = False
+    observed_principals: set[str] = set()
+    observed_chains: list[list[str]] = []
 
     active = (url is not None) or bool(pid_list) or bool(capture_list)
     state = "configured" if active else "not_configured"
@@ -954,6 +1032,7 @@ def _diagnose_service(
             probe_kind = "http_mcp_probe"
 
         expected_url_port = probe_result.get("url_port")
+        expected_url_is_loopback = bool(probe_result.get("url_host_is_loopback"))
         if probe_result.get("url_had_redacted_parts"):
             notes.append(
                 f"URL contained credentials, query or fragment that were redacted; pass tokens via --{target}-token-env or --{target}-token-file"
@@ -963,6 +1042,10 @@ def _diagnose_service(
             observed_versions.append((probe_kind, probe_result["observed_live_version"]))
         p_status = probe_result.get("status_info") or {}
         _evaluate_status_health(p_status, flags, notes)
+        if isinstance(p_status.get("_raw_principal"), str):
+            observed_principals.add(p_status["_raw_principal"])
+        if isinstance(p_status.get("_raw_chain"), list):
+            observed_chains.append(p_status["_raw_chain"])
         if p_status.get("status_version"):
             observed_versions.append((f"{probe_kind}:status", p_status["status_version"]))
         if p_status:
@@ -985,9 +1068,11 @@ def _diagnose_service(
         compatible = _evaluate_pid_flags(
             target,
             p_info,
+            client_transport=None,
             configured_root_id=None,
             intended_root_id=intended_root_id,
             expected_url_port=expected_url_port,
+            expected_url_is_loopback=expected_url_is_loopback,
             expected_chain=None,
             flags=flags,
             notes=notes,
@@ -1008,8 +1093,17 @@ def _diagnose_service(
         observed_versions.append((src_label, cap["observed_live_version"]))
         cap_status = cap.get("status_info") or {}
         _evaluate_status_health(cap_status, flags, notes)
+        if isinstance(cap_status.get("_raw_principal"), str):
+            observed_principals.add(cap_status["_raw_principal"])
+        if isinstance(cap_status.get("_raw_chain"), list):
+            observed_chains.append(cap_status["_raw_chain"])
         if not live_status_info and cap_status:
             live_status_info = dict(cap_status)
+
+    if len(observed_principals) > 1 or len({tuple(c) for c in observed_chains}) > 1:
+        _add_flag(flags, "conflicting_live_evidence")
+        _add_flag(flags, "identity_mismatch")
+        notes.append("conflicting server principal or delegation chain across live observations")
 
     distinct_versions = {ver for _, ver in observed_versions}
     if len(distinct_versions) > 1:
@@ -1046,7 +1140,16 @@ def _diagnose_service(
         live_root_id is not None
         and observed_live_root_info is not None
         and observed_live_root_info.get("matches_intended") is True
-        and "pid_target_mismatch" not in flags
+        and not any(
+            f in flags
+            for f in (
+                "pid_target_mismatch",
+                "stale_process",
+                "unobservable_process_exe",
+                "root_mismatch",
+                "conflicting_live_evidence",
+            )
+        )
     )
     if live_root_id is None:
         if not any(

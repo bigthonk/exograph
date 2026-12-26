@@ -83,6 +83,7 @@ python3 scripts/client-versions/check_clients.py \
   --intended-release 0.2.0 \
   --intended-root "$HOME/exograph" \
   --binary "$HOME/.local/bin/exograph" \
+  --expected-sha256 "<SHA256_OF_RELEASE_BINARY>" \
   --ui-url http://127.0.0.1:4747 \
   --ui-token-env EXOGRAPH_UI_TOKEN \
   --pid ui=12340 \
@@ -193,37 +194,41 @@ local notes.
    `exograph serve --http` server before copying, so no write or SQLite transaction is in
    flight.
 2. Back up your primary memory root into a new private directory (`0700`), rejecting
-   unexpected symlinks first (the same safety check used in the 0.2.0 release notes). The
-   command substitution runs with `set -eu`, so any failed symlink check, copy, or
-   verification aborts before printing or setting a verified `BACKUP_DIR`:
+   unexpected symlinks first (the same safety check used in the 0.2.0 release notes). Every
+   step uses explicit `|| exit 1` guards (so it behaves identically under both `bash` and
+   POSIX `sh`, without relying on `errexit` inside a conditional):
 
    ```sh
    BACKUP_DIR="$(
-     set -eu
      MEMORY_DIR="$HOME/exograph"
-     [ -d "$MEMORY_DIR" ]
-     MEMORY_DIR="$(cd -P "$MEMORY_DIR" && pwd -P)"
+     [ -d "$MEMORY_DIR" ] || exit 1
+     MEMORY_DIR="$(cd -P "$MEMORY_DIR" && pwd -P)" || exit 1
      LINKS="$(
-       cd "$MEMORY_DIR"
+       cd "$MEMORY_DIR" || exit 1
        [ ! -L exograph.toml ] || [ -f exograph.toml ] || echo ./exograph.toml
        for d in . ./credentials ./index ./mirrors ./vaults ./vaults/person ./vaults/team ./vaults/agent; do
          if [ "$d" = . ] || [ -L "$d" ]; then
            [ -d "$d" ] || echo "$d"
            find -H "$d" -type l ! -path ./exograph.toml ! -path ./credentials ! -path ./index ! -path ./mirrors \
-             ! -path ./vaults ! -path ./vaults/person ! -path ./vaults/team ! -path ./vaults/agent
+             ! -path ./vaults ! -path ./vaults/person ! -path ./vaults/team ! -path ./vaults/agent || exit 1
          fi
        done
-     )"
+     )" || exit 1
      if [ -n "$LINKS" ]; then
        printf '%s\n' "Nothing was copied. Unexpected symlinks in $MEMORY_DIR:" "$LINKS" >&2
        exit 1
      fi
-     out="$(mktemp -d "$HOME/exograph-backup-before-upgrade.XXXXXX")"
-     chmod 700 "$out"
-     cp -RLp "$MEMORY_DIR" "$out/memory"
-     test -f "$out/memory/exograph.toml"
+     out="$(mktemp -d "$HOME/exograph-backup-before-upgrade.XXXXXX")" || exit 1
+     chmod 700 "$out" || exit 1
+     cp -RLp "$MEMORY_DIR" "$out/memory" || exit 1
+     test -f "$out/memory/exograph.toml" || exit 1
      printf '%s\n' "$out"
-   )" && printf 'Backed up primary root to %s/memory\n' "$BACKUP_DIR"
+   )"
+   if [ -n "$BACKUP_DIR" ] && [ -f "$BACKUP_DIR/memory/exograph.toml" ]; then
+     printf 'Backed up primary root to %s/memory\n' "$BACKUP_DIR"
+   else
+     printf 'Backup failed; nothing was verified.\n' >&2
+   fi
    ```
 
    Record the printed `$BACKUP_DIR` value somewhere private before continuing.
@@ -396,8 +401,9 @@ the upgraded root after the backup) or if you kept a separate legacy root untouc
 
 ## Testing
 
-Run the local test suite (unit tests, failure-mode demonstrations, credential redaction
-checks, and disposable-home installed-release smoke tests):
+This operational verification tool does not change Exograph's retrieval, ranking, or memory
+engine, so there is no paid `eval/` model question; correctness is carried by the
+deterministic local and disposable-home smoke suite below:
 
 ```sh
 python3 scripts/client-versions/check_clients_test.py

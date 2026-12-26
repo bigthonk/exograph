@@ -171,7 +171,10 @@ def _parse_jsonrpc_for_id(
         return None, f"no JSON-RPC 2.0 response matching request id {expected_id}"
     if len(matching) > 1:
         return None, f"multiple conflicting JSON-RPC responses for request id {expected_id}"
-    return matching[0], None
+    chosen = matching[0]
+    if "result" in chosen and "error" in chosen:
+        return None, "contradictory JSON-RPC response containing both result and error"
+    return chosen, None
 
 
 def _extract_status_from_mcp_result(
@@ -248,6 +251,7 @@ def _extract_safe_status_fields(
     principal = server.get("principal")
     if isinstance(principal, str) and principal.strip():
         out["has_principal"] = True
+        out["_raw_principal"] = principal.strip()
     elif require_essential:
         warnings.append("status server.principal is missing")
 
@@ -296,6 +300,7 @@ def probe_http_mcp(
     clean_url, url_redacted = configs.sanitize_url(url)
     result: dict[str, Any] = {
         "url": clean_url,
+        "url_host_is_loopback": False,
         "url_port": None,
         "url_had_redacted_parts": url_redacted,
         "probe_state": "inaccessible",
@@ -319,6 +324,7 @@ def probe_http_mcp(
         return result
 
     scheme, host, port, raw_path = parsed_url
+    result["url_host_is_loopback"] = _is_loopback_host(host)
     result["url_port"] = port
     path = raw_path or "/mcp"
 
@@ -445,18 +451,27 @@ def probe_http_mcp(
             negotiated_protocol = init_result["protocolVersion"]
             result["protocol_version"] = negotiated_protocol
 
-        # 2. notifications/initialized (best-effort)
+        # 2. notifications/initialized — surface auth/protocol failures instead of silently ignoring
         session_headers = {"MCP-Protocol-Version": negotiated_protocol}
         if session_id:
             session_headers["Mcp-Session-Id"] = session_id
-        try:
-            do_request(
-                "POST",
-                extra_headers=session_headers,
-                body_obj={"jsonrpc": "2.0", "method": "notifications/initialized"},
-            )
-        except Exception:
-            pass
+        notif_status, _, _ = do_request(
+            "POST",
+            extra_headers=session_headers,
+            body_obj={"jsonrpc": "2.0", "method": "notifications/initialized"},
+        )
+        if notif_status in (401, 403):
+            result["probe_state"] = "unauthorized"
+            result["error_code"] = f"initialized_http_{notif_status}"
+            result["status_error"] = f"notifications/initialized refused with HTTP {notif_status}"
+            result["error"] = result["status_error"]
+            return result
+        if notif_status < 200 or notif_status >= 300:
+            result["probe_state"] = "partial_error"
+            result["error_code"] = f"initialized_http_{notif_status}"
+            result["status_error"] = f"notifications/initialized returned HTTP {notif_status}"
+            result["error"] = result["status_error"]
+            return result
 
         # 3. Read-only `status` tool call (id=2) — MUST correlate to id=2 and return essential fields
         call_status, call_headers, call_raw = do_request(
@@ -554,6 +569,7 @@ def probe_ui(
     clean_url, url_redacted = configs.sanitize_url(url)
     result: dict[str, Any] = {
         "url": clean_url,
+        "url_host_is_loopback": False,
         "url_port": None,
         "url_had_redacted_parts": url_redacted,
         "probe_state": "inaccessible",
@@ -578,6 +594,7 @@ def probe_ui(
         return result
 
     scheme, host, port, raw_path = parsed_url
+    result["url_host_is_loopback"] = _is_loopback_host(host)
     result["url_port"] = port
     base_path = raw_path.rstrip("/")
     if base_path.endswith("/api/session"):
@@ -757,6 +774,52 @@ def _classify_pid_mode(parsed: dict[str, Any] | None) -> str:
     return "other"
 
 
+def _read_proc_listening_ports(proc_dir: pathlib.Path) -> tuple[list[int] | None, bool]:
+    """Return TCP ports that ONLY this explicit PID is listening on (no scanning of other PIDs)."""
+    fd_dir = proc_dir / "fd"
+    socket_inodes: set[str] = set()
+    try:
+        for entry in fd_dir.iterdir():
+            try:
+                link = os.readlink(str(entry))
+            except OSError:
+                continue
+            if link.startswith("socket:[") and link.endswith("]"):
+                socket_inodes.add(link[8:-1])
+    except OSError:
+        return None, False
+
+    ports: set[int] = set()
+    read_any_table = False
+    for table in ("tcp", "tcp6"):
+        net_file = proc_dir / "net" / table
+        try:
+            lines = net_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            read_any_table = True
+        except OSError:
+            continue
+        for line in lines[1:]:
+            cols = line.split()
+            if len(cols) >= 10 and cols[3] == "0A" and cols[9] in socket_inodes:
+                local_addr = cols[1]
+                if ":" in local_addr:
+                    try:
+                        ports.add(int(local_addr.rsplit(":", 1)[1], 16))
+                    except ValueError:
+                        pass
+    if not read_any_table:
+        return None, False
+    return sorted(ports), True
+
+
+def _same_mount_namespace(proc_dir: pathlib.Path) -> bool | None:
+    """Return True if `/proc/<pid>/ns/mnt` matches `/proc/self/ns/mnt`, False if different, None if unreadable."""
+    try:
+        return os.readlink(str(proc_dir / "ns" / "mnt")) == os.readlink("/proc/self/ns/mnt")
+    except OSError:
+        return None
+
+
 def inspect_pid(
     pid: int,
     *,
@@ -781,6 +844,9 @@ def inspect_pid(
         "subcommand": None,
         "transport_mode": "unknown",
         "explicit_port": None,
+        "listening_ports": None,
+        "listening_ports_checked": False,
+        "same_mount_namespace": None,
         "_pid_chain": None,
         "live_root": None,
         "note": None,
@@ -853,46 +919,65 @@ def inspect_pid(
         except OSError as exc:
             info["note"] = f"could not inspect /proc/<pid>/exe: {exc.strerror or type(exc).__name__}"
 
+        ports_found, ports_ok = _read_proc_listening_ports(proc_dir)
+        info["listening_ports"] = ports_found
+        info["listening_ports_checked"] = ports_ok
+        same_mnt = _same_mount_namespace(proc_dir)
+        info["same_mount_namespace"] = same_mnt
+
         if parsed is not None:
-            raw_root = parsed.get("root")
-            if raw_root is not None:
-                info["live_root"] = configs.inspect_root(
-                    raw_root,
-                    home=None,
-                    intended_root_id=intended_root_id,
-                    cwd=cwd,
-                    source="live_pid_arg",
-                )
+            if same_mnt is not True:
+                info["live_root"] = {
+                    "opaque_id": None,
+                    "basis": "different_mount_namespace" if same_mnt is False else "mount_namespace_unreadable",
+                    "relative": False,
+                    "exists": None,
+                    "has_config": None,
+                    "config_schema": None,
+                    "has_legacy_index": None,
+                    "has_rewrite_index": None,
+                    "matches_intended": None,
+                }
             else:
-                proc_exo_root, proc_home, env_ok = _read_proc_launch_env(proc_dir)
-                if not env_ok:
-                    info["live_root"] = {
-                        "opaque_id": None,
-                        "basis": "live_env_unreadable",
-                        "relative": False,
-                        "exists": None,
-                        "has_config": None,
-                        "config_schema": None,
-                        "has_legacy_index": None,
-                        "has_rewrite_index": None,
-                        "matches_intended": None,
-                    }
-                elif proc_exo_root is not None:
+                raw_root = parsed.get("root")
+                if raw_root is not None:
                     info["live_root"] = configs.inspect_root(
-                        proc_exo_root,
-                        home=proc_home,
+                        raw_root,
+                        home=None,
                         intended_root_id=intended_root_id,
                         cwd=cwd,
-                        source="live_pid_env",
+                        source="live_pid_arg",
                     )
                 else:
-                    info["live_root"] = configs.inspect_root(
-                        None,
-                        home=proc_home,
-                        intended_root_id=intended_root_id,
-                        cwd=cwd,
-                        source="live_pid_home",
-                    )
+                    proc_exo_root, proc_home, env_ok = _read_proc_launch_env(proc_dir)
+                    if not env_ok:
+                        info["live_root"] = {
+                            "opaque_id": None,
+                            "basis": "live_env_unreadable",
+                            "relative": False,
+                            "exists": None,
+                            "has_config": None,
+                            "config_schema": None,
+                            "has_legacy_index": None,
+                            "has_rewrite_index": None,
+                            "matches_intended": None,
+                        }
+                    elif proc_exo_root is not None:
+                        info["live_root"] = configs.inspect_root(
+                            proc_exo_root,
+                            home=proc_home,
+                            intended_root_id=intended_root_id,
+                            cwd=cwd,
+                            source="live_pid_env",
+                        )
+                    else:
+                        info["live_root"] = configs.inspect_root(
+                            None,
+                            home=proc_home,
+                            intended_root_id=intended_root_id,
+                            cwd=cwd,
+                            source="live_pid_home",
+                        )
 
         if argv:
             live_label = None
@@ -1006,7 +1091,7 @@ def load_live_status_capture(path: pathlib.Path) -> dict[str, Any]:
     if ver is None:
         raise ValueError("capture `server.version` is missing or not a valid version")
 
-    info, warnings = _extract_safe_status_fields(status_body, require_essential=False)
+    info, warnings = _extract_safe_status_fields(status_body, require_essential=True)
     if warnings:
         raise ValueError("; ".join(warnings))
     return {

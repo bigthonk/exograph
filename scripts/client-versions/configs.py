@@ -52,8 +52,10 @@ TOKEN_PATTERN = re.compile(
     r"(?i)\b(?:exg_[A-Za-z0-9_-]{4,}|exgui_[A-Za-z0-9_-]{4,}|sk-[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{10,})\b"
 )
 BEARER_PATTERN = re.compile(r"(?i)\bBearer\s+\S+")
-VERSION_PATTERN = re.compile(r"\bexograph\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]{1,16})?)\b")
-STRICT_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]{1,16})?$")
+VERSION_PATTERN = re.compile(
+    r"(?:^|\s)exograph\s+([0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9._-]{1,24})?)(?=$|\s)"
+)
+STRICT_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9._-]{1,24})?$")
 STRICT_IDENTITY_PATTERN = re.compile(r"^(?:person|agent|team):[a-z0-9][a-z0-9_-]{0,63}$")
 SCHEMA_LINE_PATTERN = re.compile(r"^\s*schema\s*=\s*([0-9]+)\s*(?:#.*)?$")
 TRIPLE_PATTERN = re.compile(r"^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(?:-[a-z0-9_]+)?$")
@@ -126,7 +128,7 @@ def sanitize_url(raw: str) -> tuple[str, bool]:
         _ = parts.port
     except ValueError:
         return ("[invalid-url]", True)
-    if not parts.scheme or not parts.netloc:
+    if not parts.netloc:
         cleaned = redact_secret_text(raw)
         return (cleaned, cleaned != raw)
     netloc = parts.netloc
@@ -199,10 +201,11 @@ def _strip_env_wrapper(
     *,
     base_env_root: str | None,
     base_env_path: str | None,
+    base_env_home: str | None,
 ) -> dict[str, Any]:
     """Unwrap `/usr/bin/env [flags...] [--] [KEY=VAL...] <program> [args...]` safely.
 
-    Honors `-i`/`--ignore-environment`, `-u`/`--unset`, and `--` (which ends env options
+    Honors `-`/`-i`/`--ignore-environment`, `-u`/`--unset`, and `--` (which ends env options
     while still allowing subsequent `KEY=VAL` assignments). Marks `-S`/`--split-string` or
     `-C`/`--chdir` as opaque because they cannot be resolved safely without executing env.
     """
@@ -212,6 +215,9 @@ def _strip_env_wrapper(
             "args": args,
             "env_root": base_env_root,
             "env_path": base_env_path,
+            "env_home": base_env_home,
+            "path_unset": False,
+            "home_unset": False,
             "cleared_env": False,
             "opaque_wrapper": False,
             "redacted_any": False,
@@ -221,6 +227,9 @@ def _strip_env_wrapper(
     end_of_options = False
     env_root = base_env_root
     env_path = base_env_path
+    env_home = base_env_home
+    path_unset = False
+    home_unset = False
     cleared_env = False
     opaque_wrapper = False
     redacted_any = False
@@ -232,10 +241,13 @@ def _strip_env_wrapper(
                 end_of_options = True
                 pos += 1
                 continue
-            if tok in ("-i", "--ignore-environment"):
+            if tok in ("-", "-i", "--ignore-environment"):
                 cleared_env = True
                 env_root = None
                 env_path = None
+                env_home = None
+                path_unset = True
+                home_unset = True
                 pos += 1
                 continue
             if tok in ("-u", "--unset"):
@@ -244,6 +256,10 @@ def _strip_env_wrapper(
                     env_root = None
                 elif var_name == "PATH":
                     env_path = None
+                    path_unset = True
+                elif var_name == "HOME":
+                    env_home = None
+                    home_unset = True
                 pos += 2
                 continue
             if tok.startswith("--unset="):
@@ -252,6 +268,10 @@ def _strip_env_wrapper(
                     env_root = None
                 elif var_name == "PATH":
                     env_path = None
+                    path_unset = True
+                elif var_name == "HOME":
+                    env_home = None
+                    home_unset = True
                 pos += 1
                 continue
             if tok in ("-S", "--split-string", "-C", "--chdir"):
@@ -268,24 +288,29 @@ def _strip_env_wrapper(
                 pos += 1
                 continue
             if tok.startswith("-") and len(tok) > 1 and "=" not in tok:
-                # Combined short options like `-i0` or `-uVAR`
                 if "i" in tok[1:]:
                     cleared_env = True
                     env_root = None
                     env_path = None
+                    env_home = None
+                    path_unset = True
+                    home_unset = True
                 if "S" in tok[1:] or "C" in tok[1:]:
                     opaque_wrapper = True
                     redacted_any = True
                 pos += 1
                 continue
 
-        # Environment assignments remain valid EVEN AFTER `--` in POSIX env(1)!
         if "=" in tok:
             key, val = tok.split("=", 1)
             if key == "EXOGRAPH_ROOT":
                 env_root = val.strip() if val.strip() else None
             elif key == "PATH":
                 env_path = val
+                path_unset = False
+            elif key == "HOME":
+                env_home = val.strip() if val.strip() else None
+                home_unset = env_home is None
             else:
                 redacted_any = True
             pos += 1
@@ -298,6 +323,9 @@ def _strip_env_wrapper(
             "args": [] if opaque_wrapper else args,
             "env_root": None if opaque_wrapper else env_root,
             "env_path": env_path,
+            "env_home": env_home,
+            "path_unset": path_unset,
+            "home_unset": home_unset,
             "cleared_env": cleared_env,
             "opaque_wrapper": True,
             "redacted_any": redacted_any,
@@ -308,6 +336,9 @@ def _strip_env_wrapper(
         "args": args[pos + 1 :],
         "env_root": env_root,
         "env_path": env_path,
+        "env_home": env_home,
+        "path_unset": path_unset,
+        "home_unset": home_unset,
         "cleared_env": cleared_env,
         "opaque_wrapper": False,
         "redacted_any": redacted_any,
@@ -352,6 +383,9 @@ def sanitize_command_line(
             continue
         if in_env_prefix:
             if not env_end_of_options:
+                if arg == "-":
+                    parts.append(arg)
+                    continue
                 if arg == "--":
                     parts.append(arg)
                     env_end_of_options = True
@@ -614,7 +648,7 @@ def inspect_binary(
 ) -> dict[str, Any]:
     """Inspect a local executable on disk without assuming it is a running server."""
     result: dict[str, Any] = {
-        "configured_path": redact_path_text(raw_command, home, redact_paths)
+        "configured_path": redact_path_text(redact_secret_text(raw_command), home, redact_paths)
         if raw_command
         else None,
         "resolved_path": None,
@@ -650,7 +684,7 @@ def inspect_binary(
 
     result["exists"] = True
     realpath = os.path.realpath(str(candidate))
-    result["resolved_path"] = redact_path_text(realpath, home, redact_paths)
+    result["resolved_path"] = redact_path_text(redact_secret_text(realpath), home, redact_paths)
     stat_key: tuple[int, int] | None = None
     try:
         st = os.stat(realpath)
@@ -693,7 +727,12 @@ def inspect_binary(
         result["is_source_build"] = is_src
         return result
 
-    if not allow_exec:
+    if expected_sha256 is not None and result["sha256_matches_expected"] is not True:
+        result["version_state"] = "unexecuted"
+        result["version_note"] = (
+            "not executed because --expected-sha256 verification failed or could not be computed"
+        )
+    elif not allow_exec:
         result["version_state"] = "unexecuted"
         result["version_note"] = "execution disabled (--no-exec)"
     elif authorized_stat_keys is not None and stat_key not in authorized_stat_keys:
@@ -946,12 +985,53 @@ def _split_toml_key_value(line: str) -> tuple[str, str]:
     raise ValueError("expected key = value in TOML")
 
 
+def _decode_toml_basic_string(inner: str) -> str:
+    """Decode a TOML basic string including \\UXXXXXXXX 8-hex Unicode escapes."""
+    out: list[str] = []
+    i = 0
+    n = len(inner)
+    simple = {'"': '"', "\\": "\\", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+    while i < n:
+        ch = inner[i]
+        if ch != "\\":
+            if ord(ch) < 0x20 and ch != "\t":
+                raise ValueError("unescaped control character in TOML string")
+            out.append(ch)
+            i += 1
+            continue
+        i += 1
+        if i >= n:
+            raise ValueError("trailing backslash in TOML string")
+        esc = inner[i]
+        if esc in simple:
+            out.append(simple[esc])
+            i += 1
+        elif esc == "u":
+            hex_part = inner[i + 1 : i + 5]
+            if len(hex_part) != 4 or not re.fullmatch(r"[0-9A-Fa-f]{4}", hex_part):
+                raise ValueError("invalid \\u escape in TOML string")
+            codepoint = int(hex_part, 16)
+            if 0xD800 <= codepoint <= 0xDFFF:
+                raise ValueError("surrogate codepoint in TOML string")
+            out.append(chr(codepoint))
+            i += 5
+        elif esc == "U":
+            hex_part = inner[i + 1 : i + 9]
+            if len(hex_part) != 8 or not re.fullmatch(r"[0-9A-Fa-f]{8}", hex_part):
+                raise ValueError("invalid \\U escape in TOML string")
+            codepoint = int(hex_part, 16)
+            if codepoint > 0x10FFFF or (0xD800 <= codepoint <= 0xDFFF):
+                raise ValueError("invalid Unicode scalar value in TOML string")
+            out.append(chr(codepoint))
+            i += 9
+        else:
+            raise ValueError(f"invalid escape \\{esc} in TOML string")
+    return "".join(out)
+
+
 def _parse_toml_string_literal(token: str) -> str:
     if token.startswith('"') and token.endswith('"') and len(token) >= 2:
-        val = json.loads(token)
-        if not isinstance(val, str):
-            raise ValueError("invalid TOML basic string")
-        return val
+        return _decode_toml_basic_string(token[1:-1])
     if token.startswith("'") and token.endswith("'") and len(token) >= 2:
         inner = token[1:-1]
         if "'" in inner:
@@ -1002,8 +1082,9 @@ def _parse_toml_value(val_raw: str) -> Any:
                     depth -= 1
                 elif ch == "," and depth == 0:
                     piece = "".join(buf).strip()
-                    if piece:
-                        items.append(_parse_toml_value(piece))
+                    if not piece:
+                        raise ValueError("empty element in TOML array")
+                    items.append(_parse_toml_value(piece))
                     buf = []
                     continue
             buf.append(ch)
@@ -1185,6 +1266,7 @@ def _extract_server_entry(
     env_block = entry.get("env")
     env_root = None
     env_path = None
+    env_home = None
     env_redacted = False
     if isinstance(env_block, dict):
         raw_env_root = env_block.get("EXOGRAPH_ROOT")
@@ -1193,7 +1275,10 @@ def _extract_server_entry(
         raw_env_path = env_block.get("PATH")
         if isinstance(raw_env_path, str):
             env_path = raw_env_path
-        if any(k not in ("EXOGRAPH_ROOT", "PATH") for k in env_block):
+        raw_env_home = env_block.get("HOME")
+        if isinstance(raw_env_home, str) and raw_env_home.strip():
+            env_home = raw_env_home.strip()
+        if any(k not in ("EXOGRAPH_ROOT", "PATH", "HOME") for k in env_block):
             env_redacted = True
 
     headers_block = entry.get("headers") or entry.get("http_headers")
@@ -1223,7 +1308,11 @@ def _extract_server_entry(
     if isinstance(raw_command, str) and raw_command.strip():
         cmd = raw_command.strip()
         unwrapped = _strip_env_wrapper(
-            cmd, args, base_env_root=env_root, base_env_path=env_path
+            cmd,
+            args,
+            base_env_root=env_root,
+            base_env_path=env_path,
+            base_env_home=env_home,
         )
         effective_cmd = unwrapped["command"]
         effective_args = unwrapped["args"]
@@ -1236,6 +1325,8 @@ def _extract_server_entry(
             "args_valid": args_valid,
             "opaque_wrapper": unwrapped["opaque_wrapper"],
             "cleared_env": unwrapped["cleared_env"],
+            "path_unset": unwrapped["path_unset"],
+            "home_unset": unwrapped["home_unset"],
             "transport": transport,
             "command": effective_cmd,
             "raw_command": cmd,
@@ -1245,6 +1336,7 @@ def _extract_server_entry(
             "expected_chain": expected_chain_from_args(parsed),
             "env_root": unwrapped["env_root"],
             "env_path": unwrapped["env_path"],
+            "env_home": unwrapped["env_home"],
             "remote_url": None,
             "remote_url_raw": None,
             "bearer_token_env_var": bearer_env_var,
@@ -1419,8 +1511,7 @@ def read_client_config(
             "error": f"`{section_key}` is not an object/table",
         }
 
-    raw_entry = servers.get(server_name)
-    if raw_entry is None:
+    if server_name not in servers:
         return {
             "client": client,
             "state": "not_configured",
@@ -1430,6 +1521,7 @@ def read_client_config(
             "entry": None,
             "error": None,
         }
+    raw_entry = servers[server_name]
     if not isinstance(raw_entry, dict):
         return {
             "client": client,
@@ -1470,13 +1562,13 @@ def default_installed_binary(
 ) -> pathlib.Path | None:
     """Resolve ONLY the explicit release install path (`$EXOGRAPH_INSTALL_DIR` or `~/.local/bin`).
 
-    Never silently executes an arbitrary `exograph` discovered on PATH without `--binary`.
+    Always returns an absolute path so relative directories (such as `.`) never fall back to PATH.
     """
     if install_dir is not None:
-        candidate = install_dir / "exograph"
+        candidate = pathlib.Path(os.path.abspath(str(install_dir / "exograph")))
         if candidate.exists():
             return candidate
-    local_bin = home / ".local" / "bin" / "exograph"
+    local_bin = pathlib.Path(os.path.abspath(str(home / ".local" / "bin" / "exograph")))
     if local_bin.exists():
         return local_bin
     return None
