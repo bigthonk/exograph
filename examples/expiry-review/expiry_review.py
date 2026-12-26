@@ -51,7 +51,9 @@ EFFECTIVE_VALID_RE = re.compile(
 )
 EFFECTIVE_ANY_RE = re.compile(r"@effective(?:[\[(][^\s]*?(?:\)|(?=\s|$))|:[^\s.,;)\]]*)")
 # Exhaustive discovery superset for malformed colon-form @effective tokens without
-# matching valid open-ended @effective:YYYY[-MM[-DD]] lines in high-volume vaults.
+# matching valid open-ended @effective:YYYY[-MM[-DD]] lines in high-volume vaults
+# (valid Feb 29 leap-day matches are filtered in `_run_search` before charging
+# `max_candidates`).
 EFFECTIVE_MALFORMED_COLON_SEARCH_RE = (
     r"@effective:(?:[^0-9]|$|[0-9]{1,3}(?:[^0-9]|$)|[0-9]{5}|0000"
     r"|[0-9]{4}[^0-9\s.,;)\]-]"
@@ -68,7 +70,7 @@ REVIEW_COLON_RE = re.compile(
     r"\breview(?:[-_]|[ \t]+)by:(?:[ \t]*([^\s,;)\]]+))?", re.IGNORECASE
 )
 REVIEW_SPACE_DATE_RE = re.compile(
-    r"\breview(?:[-_]|[ \t]+)by[ \t]+(\d{4}(?:-\d{1,2}(?:-\d{1,2})?)?)\b",
+    r"\breview(?:[-_]|[ \t]+)by[ \t]+(\d{4}[^\s,;)\]]*)",
     re.IGNORECASE,
 )
 
@@ -302,7 +304,8 @@ def parse_review_deadlines(raw_line):
     for match in REVIEW_SPACE_DATE_RE.finditer(body):
         if any(s <= match.start() < e for s, e in colon_spans):
             continue
-        tokens.append((match.start(), match.group(1)))
+        token = match.group(1).rstrip(".,;:!?")
+        tokens.append((match.start(), token))
     if not tokens:
         return {"date": None, "raw": None, "issue": None}
     tokens.sort(key=lambda item: item[0])
@@ -438,6 +441,7 @@ class Inspector:
         self.checksums = {}      # (vault, note) -> checksum
         self.note_links = {}     # (vault, note, direction) -> (edges, complete)
         self.line_links = {}     # (vault, note, line_id, direction) -> (edges, complete)
+        self.decision_role_cache = {}  # key -> bool (True for [decision] and its [supersedes] chain)
         self.gaps = []
         self._gap_keys = set()
         self.unattributed_note_links = []
@@ -458,25 +462,40 @@ class Inspector:
             self._gap_keys.add(sig)
             self.gaps.append(gap)
 
+    @staticmethod
+    def _is_non_bool_int(value):
+        return isinstance(value, int) and not isinstance(value, bool)
+
     def check_status(self):
         ok, body = self.client.call("status")
         if not ok or not isinstance(body, dict):
             raise Unavailable("status_failed", "status call failed")
         if was_cut(body):
             raise Unavailable("status_cut", "status response was shortened")
-        server = body.get("server") or {}
+        server = body.get("server")
+        vault_info = body.get("vault")
+        skipped = vault_info.get("skipped") if isinstance(vault_info, dict) else None
+        if (
+            not isinstance(server, dict)
+            or not isinstance(server.get("chain"), list)
+            or not isinstance(server.get("vaults"), list)
+            or not all(isinstance(v, str) for v in server["vaults"])
+            or not isinstance(skipped, dict)
+            or not self._is_non_bool_int(skipped.get("unreadable"))
+            or not self._is_non_bool_int(skipped.get("oversize"))
+        ):
+            raise Unavailable("status_malformed", "status response is missing mandatory fields")
         if server.get("config_error"):
             raise Unavailable("config_error", "root configuration has an active error")
-        if server.get("chain") != self.client.chain:
+        if server["chain"] != self.client.chain:
             raise Unavailable("identity_mismatch", "server identity chain does not match caller")
-        vaults = list(server.get("vaults") or [])
-        skipped = (body.get("vault") or {}).get("skipped") or {}
-        if skipped.get("unreadable", 0) > 0 or skipped.get("oversize", 0) > 0:
+        vaults = list(server["vaults"])
+        if skipped["unreadable"] > 0 or skipped["oversize"] > 0:
             self.add_gap(
                 "vault_skipped_files",
                 detail=(
-                    f"index skipped unreadable={skipped.get('unreadable', 0)}, "
-                    f"oversize={skipped.get('oversize', 0)}"
+                    f"index skipped unreadable={skipped['unreadable']}, "
+                    f"oversize={skipped['oversize']}"
                 ),
             )
         return vaults
@@ -518,6 +537,7 @@ class Inspector:
         all_obs = []
         truncated = False
         had_invalid_obs = False
+        expected_first = 1
         for _ in range(self.config["max_read_pages"]):
             ok, body = self.client.call("read", **args)
             if not ok:
@@ -528,11 +548,22 @@ class Inspector:
                 self.add_gap("note_read_cut", ref=f"{vault}:{note_path}")
                 self.notes[cache_key] = None
                 return None
-            if vault not in (body.get("vaults") or []):
+            if (
+                not isinstance(body, dict)
+                or not isinstance(body.get("loc"), dict)
+                or not isinstance(body.get("text"), str)
+                or not isinstance(body.get("truncated"), bool)
+                or not isinstance(body.get("vaults"), list)
+                or not isinstance(body.get("lines"), list)
+            ):
+                self.add_gap("note_read_malformed", ref=f"{vault}:{note_path}")
+                self.notes[cache_key] = None
+                return None
+            if vault not in body["vaults"]:
                 self.add_gap("note_vault_mismatch", ref=f"{vault}:{note_path}")
                 self.notes[cache_key] = None
                 return None
-            page_loc = body.get("loc") or {}
+            page_loc = body["loc"]
             if (page_loc.get("vault"), page_loc.get("note")) != (vault, note_path):
                 self.add_gap("note_target_mismatch", ref=f"{vault}:{note_path}")
                 self.notes[cache_key] = None
@@ -544,17 +575,36 @@ class Inspector:
                 self.add_gap("note_changed_during_scan", ref=f"{vault}:{note_path}")
                 self.notes[cache_key] = None
                 return None
-            page_lines = split_lines(body.get("text") or "")
+            page_lines = split_lines(body["text"])
             span = page_loc.get("lines")
-            if span and len(page_lines) != span[1] - span[0] + 1:
-                self.add_gap("note_span_mismatch", ref=f"{vault}:{note_path}")
-                self.notes[cache_key] = None
-                return None
-            first_line = span[0] if span else 1
-            for obs in body.get("lines") or []:
-                obs_loc = obs.get("loc") or {}
+            if span is not None:
                 if (
-                    obs_loc.get("vault") != vault
+                    not isinstance(span, list)
+                    or len(span) != 2
+                    or not self._is_non_bool_int(span[0])
+                    or not self._is_non_bool_int(span[1])
+                    or span[0] != expected_first
+                    or span[1] < span[0]
+                    or len(page_lines) != span[1] - span[0] + 1
+                ):
+                    self.add_gap("note_span_mismatch", ref=f"{vault}:{note_path}")
+                    self.notes[cache_key] = None
+                    return None
+                first_line = span[0]
+                last_line = span[1]
+            else:
+                # Contract §3.2: an untruncated whole-note read may omit `loc.lines`.
+                if expected_first != 1 or body["truncated"]:
+                    self.add_gap("note_span_mismatch", ref=f"{vault}:{note_path}")
+                    self.notes[cache_key] = None
+                    return None
+                first_line = 1
+                last_line = len(page_lines)
+            for obs in body["lines"]:
+                obs_loc = obs.get("loc") if isinstance(obs, dict) else None
+                if (
+                    not isinstance(obs_loc, dict)
+                    or obs_loc.get("vault") != vault
                     or obs_loc.get("note") != note_path
                     or obs_loc.get("checksum") != page_loc.get("checksum")
                 ):
@@ -566,8 +616,7 @@ class Inspector:
                     not isinstance(obs_lines, list)
                     or len(obs_lines) != 2
                     or obs_lines[0] != obs_lines[1]
-                    or not isinstance(obs_lines[0], int)
-                    or isinstance(obs_lines[0], bool)
+                    or not self._is_non_bool_int(obs_lines[0])
                 ):
                     self.add_gap("note_line_out_of_range", ref=f"{vault}:{note_path}")
                     had_invalid_obs = True
@@ -585,13 +634,22 @@ class Inspector:
                     continue
                 all_obs.append((obs, raw_text))
             all_text.extend(page_lines)
-            if not body.get("truncated"):
+            if not body["truncated"]:
                 truncated = False
                 break
             next_span = body.get("next")
-            if not next_span:
-                truncated = True
-                break
+            if (
+                not isinstance(next_span, list)
+                or len(next_span) != 2
+                or not self._is_non_bool_int(next_span[0])
+                or not self._is_non_bool_int(next_span[1])
+                or next_span[0] != last_line + 1
+                or next_span[1] < next_span[0]
+            ):
+                self.add_gap("note_span_mismatch", ref=f"{vault}:{note_path}")
+                self.notes[cache_key] = None
+                return None
+            expected_first = next_span[0]
             args["lines"] = next_span
             truncated = True
 
@@ -627,8 +685,13 @@ class Inspector:
         superseded_by = []
         for s_loc in obs.get("superseded_by") or []:
             if "note" in s_loc:
-                if s_loc.get("vault") in self.readable_vaults:
-                    self.accessed_vaults.add(s_loc["vault"])
+                s_vault = s_loc.get("vault")
+                if s_vault not in self.readable_vaults:
+                    raise Unavailable(
+                        "vault_scope_mismatch",
+                        "observation referenced an unreadable vault",
+                    )
+                self.accessed_vaults.add(s_vault)
                 self._check_revision(s_loc)
             superseded_by.append(key_of(s_loc))
         return {
@@ -692,26 +755,35 @@ class Inspector:
             if was_cut(body):
                 self.add_gap("links_response_cut", ref=label_ref)
                 return edges, False
-            returned_vaults = set(body.get("vaults") or [])
+            if (
+                not isinstance(body, dict)
+                or not isinstance(body.get("more"), bool)
+                or not isinstance(body.get("edges"), list)
+                or not isinstance(body.get("vaults"), list)
+            ):
+                raise Unavailable("links_malformed", "links response is missing mandatory fields")
+            returned_vaults = set(body["vaults"])
             if not returned_vaults.issubset(set(self.readable_vaults)):
                 raise Unavailable("vault_scope_mismatch", "links returned an unreadable vault")
             if not set(self.readable_vaults).issubset(returned_vaults):
                 raise Unavailable("links_scope_reduced", "links did not cover all readable vaults")
-            for edge in body.get("edges") or []:
+            for edge in body["edges"]:
                 for end_name in ("from", "to"):
                     end = edge.get(end_name) or {}
                     if "note" in end:
                         end_vault = end.get("vault")
                         if end_vault not in self.readable_vaults:
-                            self.add_gap("links_vault_mismatch", ref=label_ref)
-                            return edges, False
+                            raise Unavailable(
+                                "vault_scope_mismatch",
+                                "links returned an endpoint in an unreadable vault",
+                            )
                         self.accessed_vaults.add(end_vault)
                         self._check_revision(end)
                 edges.append(edge)
-            if not body.get("more"):
+            if not body["more"]:
                 return edges, True
             cursor = body.get("cursor")
-            if not cursor:
+            if not isinstance(cursor, str) or not cursor:
                 self.add_gap("links_missing_cursor", ref=label_ref)
                 return edges, False
             args["cursor"] = cursor
@@ -755,6 +827,12 @@ class Inspector:
                     raise Unavailable("notes_unindexed", "notes index is not ready")
                 self.add_gap("search_failed", detail=label)
                 return
+            if (
+                not isinstance(body, dict)
+                or not isinstance(body.get("more"), bool)
+                or not isinstance(body.get("hits"), list)
+            ):
+                raise Unavailable("search_malformed", "search response is missing mandatory fields")
             cut = was_cut(body)
             if cut:
                 self.add_gap("search_response_cut", detail=label)
@@ -768,6 +846,8 @@ class Inspector:
                 if skip.get("scope") == "notes":
                     notes_skipped = True
                     self.add_gap("search_skipped_notes", detail=label)
+            if not notes_skipped and not isinstance(body.get("vaults"), list):
+                raise Unavailable("search_malformed", "search response is missing vaults list")
             returned_vaults = set(body.get("vaults") or [])
             if not returned_vaults.issubset(set(self.readable_vaults)):
                 raise Unavailable("vault_scope_mismatch", "search returned an unreadable vault")
@@ -777,12 +857,18 @@ class Inspector:
                     "search did not cover every requested readable vault",
                 )
 
-            for hit in body.get("hits") or []:
+            for hit in body["hits"]:
                 loc = hit.get("loc") or {}
                 if "line_id" not in loc or loc.get("note", "").startswith("sources/"):
                     continue
                 if loc.get("vault") not in self.scoped_vaults:
                     continue
+                # Filter out valid leap-day open-ended @effective:YYYY-02-29 hits from the
+                # malformed-colon regex before charging the candidate budget.
+                if label == "malformed_effective_tokens":
+                    hit_lines = hit.get("text") or []
+                    if hit_lines and parse_effective_tokens(hit_lines[0])["malformed"] is None:
+                        continue
                 self._check_revision(loc)
                 k = key_of(loc)
                 if k not in candidates:
@@ -791,10 +877,10 @@ class Inspector:
                         return
                     candidates[k] = loc
 
-            if cut or not body.get("more"):
+            if cut or not body["more"]:
                 return
             cursor = body.get("cursor")
-            if not cursor:
+            if not isinstance(cursor, str) or not cursor:
                 self.add_gap("search_missing_cursor", detail=label)
                 return
             args["cursor"] = cursor
@@ -847,12 +933,22 @@ class Inspector:
                 return False
         return True
 
-    def _effective_start_of(self, obs):
-        start_str = obs["valid"].get("from") or obs.get("written")
-        if not start_str:
-            return None
-        parsed, _ = parse_contract_date(start_str)
-        return parsed
+    def _established_start_of(self, obs):
+        """Single consistent start-date rule across supersession coverage and inheritance.
+
+        Uses the explicit non-malformed `@effective` start date when present, else
+        `valid.from`. Never falls back to stamp `written` when `@effective` is present
+        or when `valid.from` is absent, keeping coverage and inheritance identical.
+        """
+        eff = obs["effective"]
+        if not eff["malformed"] and eff["from_date"] is not None:
+            return eff["from_date"]
+        start_str = obs["valid"].get("from")
+        if start_str:
+            parsed, _ = parse_contract_date(start_str)
+            if parsed is not None:
+                return parsed
+        return None
 
     def _effective_end_of(self, obs):
         """Return the earliest applicable exclusive end date across @effective and valid.to."""
@@ -900,7 +996,7 @@ class Inspector:
         for s_obs in superseders:
             if s_obs["effective"]["malformed"]:
                 issues.append("malformed_superseder")
-            s_start = self._effective_start_of(s_obs)
+            s_start = self._established_start_of(s_obs)
             s_end = self._effective_end_of(s_obs)
             if s_start is None:
                 issues.append("undated_superseder")
@@ -1220,6 +1316,66 @@ class Inspector:
                 unique.append(pair)
         return unique
 
+    def _cached_is_decision(self, obs):
+        """Return bool when decision role is known without extra I/O, else None."""
+        if obs["category"] == "decision":
+            return True
+        if obs["category"] != "supersedes":
+            return False
+        return self.decision_role_cache.get(obs["key"])
+
+    def _is_decision_record(self, obs):
+        """True for `[decision]` lines and `[supersedes]` corrections of a `[decision]` record."""
+        key = obs["key"]
+        if key in self.decision_role_cache:
+            return self.decision_role_cache[key]
+        if obs["category"] == "decision":
+            self.decision_role_cache[key] = True
+            return True
+        if obs["category"] != "supersedes":
+            self.decision_role_cache[key] = False
+            return False
+
+        visited = {key}
+        queue = deque([(obs, 0)])
+        is_decision = False
+        while queue:
+            cur, depth = queue.popleft()
+            if depth >= MAX_SUPERSESSION_DEPTH:
+                self.add_gap("supersession_depth_limit", ref=obs["ref"])
+                break
+            out_edges, _ = self.get_line_links(cur["key"], "out")
+            for edge in out_edges:
+                if edge.get("name") != "supersedes":
+                    continue
+                target = edge.get("to") or {}
+                if "line_id" not in target:
+                    continue
+                t_key = key_of(target)
+                if t_key in visited:
+                    continue
+                visited.add(t_key)
+                t_obs = self.get_obs(t_key)
+                if t_obs is None:
+                    self.add_gap("superseded_target_unavailable", ref=ref_of(t_key))
+                    continue
+                if t_obs["category"] == "decision":
+                    is_decision = True
+                    break
+                if t_obs["category"] == "supersedes":
+                    queue.append((t_obs, depth + 1))
+            if is_decision:
+                break
+        self.decision_role_cache[key] = is_decision
+        return is_decision
+
+    @staticmethod
+    def _is_conjectural_intermediate(obs):
+        """Decision-record convention: non-stated `[reason]` or `#hunch` intermediates are conjectural."""
+        return obs["provenance"] == "hunch" or (
+            obs["category"] == "reason" and obs["provenance"] != "stated"
+        )
+
     def _hop_summary(self, obs, relation=None):
         hop = {
             "ref": obs["ref"],
@@ -1229,6 +1385,8 @@ class Inspector:
             "line_id": obs["line_id"],
             "checksum": obs["checksum"],
             "category": obs["category"],
+            "provenance": obs["provenance"],
+            "author": obs["author"],
             "excerpt": obs["excerpt"],
         }
         if relation is not None:
@@ -1241,25 +1399,21 @@ class Inspector:
 
     def _has_started_on_as_of(self, obs):
         """True only when `obs` has an established start date on or before `as_of`."""
-        starts = []
-        start_str = obs["valid"].get("from")
-        if start_str:
-            start_date, _ = parse_contract_date(start_str)
-            if start_date is not None:
-                starts.append(start_date)
-        eff = obs["effective"]
-        if not eff["malformed"] and eff["from_date"] is not None:
-            starts.append(eff["from_date"])
-        if not starts:
-            return False
-        return max(starts) <= self.as_of
+        start = self._established_start_of(obs)
+        return start is not None and start <= self.as_of
 
     def find_downstream_decisions(self, start_obs):
-        """Bounded BFS from `start_obs` to unique active downstream `[decision]` lines.
+        """Bounded BFS from `start_obs` to unique active downstream decision records.
 
-        Requires a genuine downstream path (`hops >= 1`) and charges every attempted
-        unvisited neighbor resolution against visit budgets before issuing reads.
-        Extensions inherit dependents of replaced lines only once effective (`from <= as_of`).
+        Returns `(established_decisions, conjectural_decisions)`:
+          - Requires a genuine downstream path (`hops >= 1`).
+          - Recognizes both `[decision]` lines and active `[supersedes]` corrections
+            of a `[decision]` record.
+          - Keeps paths passing through conjectural intermediates (non-stated `[reason]`
+            or `#hunch`) separate from established support so conjecture never inflates
+            established decision counts or hides provenance.
+          - Charges every attempted unvisited neighbor resolution against visit budgets
+            before issuing reads.
         """
         start_key = start_obs["key"]
         max_depth = self.config["max_depth"]
@@ -1268,41 +1422,48 @@ class Inspector:
 
         if self.total_visits >= max_total:
             self.add_gap("max_total_visits_reached", ref=start_obs["ref"])
-            return []
+            return [], []
 
         start_can_inherit = (
             start_obs["category"] == "supersedes" and self._has_started_on_as_of(start_obs)
         )
         start_path = [self._hop_summary(start_obs)]
-        queue = deque([(start_obs, 0, start_path, start_can_inherit)])
-        visited_depth = {start_key: 0}
-        path_keys = {start_key: (start_key,)}
-        multi_path_nodes = set()
+        # State key is (node_key, is_conjectural) so a shorter conjectural path cannot
+        # shadow an established path to the same decision.
+        queue = deque([(start_obs, 0, start_path, start_can_inherit, False)])
+        visited_depth = {(start_key, False): 0}
+        path_keys = {(start_key, False): (start_key,)}
+        multi_path_states = set()
         inspected_here = 1
         self.total_visits += 1
-        decisions = {}            # decision_key -> decision record dict
+        established = {}          # decision_key -> decision record dict
+        conjectural = {}          # decision_key -> decision record dict
 
         while queue:
-            current, depth, path, is_start_chain = queue.popleft()
+            current, depth, path, is_start_chain, is_conjectural = queue.popleft()
+            cur_state = (current["key"], is_conjectural)
 
             if (
                 depth >= 1
-                and current["category"] == "decision"
+                and self._is_decision_record(current)
                 and self._is_active_on_as_of(current)
             ):
-                if current["key"] not in decisions:
-                    decisions[current["key"]] = {
+                target_map = conjectural if is_conjectural else established
+                if current["key"] not in target_map:
+                    target_map[current["key"]] = {
                         "ref": current["ref"],
                         "vault": current["vault"],
                         "note": current["note"],
                         "line": current["line"],
                         "line_id": current["line_id"],
                         "checksum": current["checksum"],
+                        "category": current["category"],
                         "excerpt": current["excerpt"],
                         "author": current["author"],
                         "provenance": current["provenance"],
                         "written": current["written"],
                         "valid": current["valid"],
+                        "support_strength": "conjectural" if is_conjectural else "established",
                         "hops": depth,
                         "path": path,
                     }
@@ -1313,21 +1474,34 @@ class Inspector:
                 # and detect unvisited neighbors without reading any new dependent notes.
                 has_more = False
                 for rel, nxt_key in raw_neighbors:
-                    if nxt_key in visited_depth:
-                        if rel == "reason_for":
-                            cached = self.get_cached_obs(nxt_key)
-                            if cached is None or cached["category"] != "decision":
-                                continue
-                        if nxt_key not in path_keys[current["key"]]:
-                            multi_path_nodes.add(nxt_key)
-                        continue
                     cached = self.get_cached_obs(nxt_key)
                     if cached is not None:
-                        if rel == "reason_for" and cached["category"] != "decision":
+                        known_dec = self._cached_is_decision(cached)
+                        if rel == "reason_for" and known_dec is False:
+                            continue
+                        if known_dec is not None:
+                            step_conj = is_conjectural or (
+                                not known_dec
+                                and self._is_conjectural_intermediate(cached)
+                            )
+                            nxt_state = (nxt_key, step_conj)
+                            if nxt_state in visited_depth:
+                                if nxt_key not in path_keys[cur_state]:
+                                    multi_path_states.add(nxt_state)
+                                continue
+                        elif (nxt_key, is_conjectural) in visited_depth:
+                            if nxt_key not in path_keys[cur_state]:
+                                multi_path_states.add((nxt_key, is_conjectural))
                             continue
                         if not (is_start_chain and rel == "supersedes") and not self._is_active_on_as_of(cached):
                             continue
-                    has_more = True
+                        has_more = True
+                    else:
+                        if (nxt_key, is_conjectural) in visited_depth:
+                            if nxt_key not in path_keys[cur_state]:
+                                multi_path_states.add((nxt_key, is_conjectural))
+                            continue
+                        has_more = True
                 if has_more:
                     self.add_gap(
                         "max_depth_reached",
@@ -1337,19 +1511,28 @@ class Inspector:
                 continue
 
             for relation, nxt_key in raw_neighbors:
-                if nxt_key in visited_depth:
-                    if relation == "reason_for":
-                        cached = self.get_cached_obs(nxt_key)
-                        if cached is None or cached["category"] != "decision":
+                cached = self.get_cached_obs(nxt_key)
+                if cached is not None:
+                    known_dec = self._cached_is_decision(cached)
+                    if relation == "reason_for" and known_dec is False:
+                        continue
+                    if known_dec is not None:
+                        step_conj = is_conjectural or (
+                            not known_dec
+                            and self._is_conjectural_intermediate(cached)
+                        )
+                        nxt_state = (nxt_key, step_conj)
+                        if nxt_state in visited_depth:
+                            if nxt_key not in path_keys[cur_state]:
+                                multi_path_states.add(nxt_state)
                             continue
-                    # Ignore back-edges to ancestors on the current shortest path (cycles).
-                    if nxt_key not in path_keys[current["key"]]:
-                        multi_path_nodes.add(nxt_key)
+                elif (nxt_key, is_conjectural) in visited_depth:
+                    if nxt_key not in path_keys[cur_state]:
+                        multi_path_states.add((nxt_key, is_conjectural))
                     continue
 
-                # Charge every attempted unvisited neighbor resolution against visit
-                # budgets BEFORE issuing a `read`, so inactive/rejected neighbors cannot
-                # bypass the visit cap.
+                # Charge every attempted unvisited state resolution against visit budgets
+                # BEFORE issuing a `read`, so inactive/rejected neighbors cannot bypass it.
                 if inspected_here >= max_visits:
                     self.add_gap("max_visits_reached", ref=start_obs["ref"])
                     break
@@ -1369,7 +1552,8 @@ class Inspector:
                     self.add_gap(gap_kind, ref=ref_of(nxt_key))
                     continue
 
-                if relation == "reason_for" and nxt["category"] != "decision":
+                is_dec = self._is_decision_record(nxt)
+                if relation == "reason_for" and not is_dec:
                     continue
 
                 next_is_start_chain = is_start_chain and relation == "supersedes"
@@ -1378,21 +1562,36 @@ class Inspector:
                 if not next_is_start_chain and not self._is_active_on_as_of(nxt):
                     continue
 
-                visited_depth[nxt_key] = depth + 1
-                path_keys[nxt_key] = path_keys[current["key"]] + (nxt_key,)
-                nxt_path = path + [self._hop_summary(nxt, relation=relation)]
-                queue.append((nxt, depth + 1, nxt_path, next_is_start_chain))
+                step_conj = is_conjectural or (
+                    not is_dec and self._is_conjectural_intermediate(nxt)
+                )
+                nxt_state = (nxt_key, step_conj)
+                if nxt_state in visited_depth:
+                    if nxt_key not in path_keys[cur_state]:
+                        multi_path_states.add(nxt_state)
+                    continue
 
-        out = []
-        for d_key, item in decisions.items():
-            # True when any node along the decision's shortest path (excluding back-edge
-            # cycles) was also reached by another acyclic path during traversal.
-            item["has_alternate_paths"] = any(
-                node_key in multi_path_nodes for node_key in path_keys[d_key][1:]
-            )
-            out.append(item)
-        out.sort(key=lambda d: (d["hops"], d["ref"]))
-        return out
+                visited_depth[nxt_state] = depth + 1
+                path_keys[nxt_state] = path_keys[cur_state] + (nxt_key,)
+                nxt_path = path + [self._hop_summary(nxt, relation=relation)]
+                queue.append((nxt, depth + 1, nxt_path, next_is_start_chain, step_conj))
+
+        def finalize(mapping, is_conj):
+            out = []
+            for d_key, item in mapping.items():
+                p_keys = path_keys[(d_key, is_conj)]
+                item["has_alternate_paths"] = any(
+                    (node_key, is_conj) in multi_path_states or (node_key, False) in multi_path_states
+                    for node_key in p_keys[1:]
+                )
+                out.append(item)
+            out.sort(key=lambda d: (d["hops"], d["ref"]))
+            return out
+
+        est_out = finalize(established, False)
+        conj_only = {k: v for k, v in conjectural.items() if k not in established}
+        conj_out = finalize(conj_only, True)
+        return est_out, conj_out
 
     def build_report(self):
         self.readable_vaults = self.check_status()
@@ -1416,7 +1615,7 @@ class Inspector:
             bucket, details = self.classify_observation(obs)
             if bucket is None:
                 continue
-            decisions = self.find_downstream_decisions(obs)
+            decisions, conjectural_decisions = self.find_downstream_decisions(obs)
             shortest_hops = decisions[0]["hops"] if decisions else None
             entry = {
                 "status": bucket,
@@ -1427,7 +1626,7 @@ class Inspector:
                 "line_id": obs["line_id"],
                 "checksum": obs["checksum"],
                 "category": obs["category"],
-                "is_decision": obs["category"] == "decision",
+                "is_decision": self._is_decision_record(obs),
                 "provenance": obs["provenance"],
                 "author": obs["author"],
                 "written": obs["written"],
@@ -1441,8 +1640,10 @@ class Inspector:
                 "unknown_reasons": details["unknown_reasons"],
                 "warnings": details["warnings"],
                 "decision_count": len(decisions),
+                "conjectural_decision_count": len(conjectural_decisions),
                 "shortest_hops": shortest_hops,
                 "decisions": decisions,
+                "conjectural_decisions": conjectural_decisions,
             }
             buckets[bucket].append(entry)
 
@@ -1453,43 +1654,56 @@ class Inspector:
         if not (set(self.readable_vaults) <= final_set and self.accessed_vaults <= final_set):
             raise Unavailable("access_revoked", "vault access changed during review")
 
-        # Prioritize each bucket: unique downstream decisions desc, earliest trigger date asc,
-        # shortest hops asc, canonical ref asc.
+        # Prioritize each bucket: established unique downstream decisions desc,
+        # conjectural-only decisions desc, earliest trigger date asc, shortest hops asc, ref asc.
         def sort_key(entry):
             hops_rank = entry["shortest_hops"] if entry["shortest_hops"] is not None else 10**9
             date_rank = entry["trigger_date"] or "9999-99-99"
-            return (-entry["decision_count"], date_rank, hops_rank, entry["ref"])
+            return (
+                -entry["decision_count"],
+                -entry["conjectural_decision_count"],
+                date_rank,
+                hops_rank,
+                entry["ref"],
+            )
 
         for bucket_name in buckets:
             buckets[bucket_name].sort(key=sort_key)
 
-        # Group by unique downstream decisions, linking the shortest relevant evidence path
-        # for each supporting assumption.
+        # Group by unique downstream decisions, separating established support from
+        # conjectural-only paths and linking the shortest relevant evidence path for each.
         decision_groups = {}
+
+        def ensure_group(dec):
+            group = decision_groups.get(dec["ref"])
+            if group is None:
+                group = {
+                    "decision": {
+                        "ref": dec["ref"],
+                        "vault": dec["vault"],
+                        "note": dec["note"],
+                        "line": dec["line"],
+                        "line_id": dec["line_id"],
+                        "checksum": dec["checksum"],
+                        "category": dec["category"],
+                        "excerpt": dec["excerpt"],
+                        "author": dec["author"],
+                        "provenance": dec["provenance"],
+                        "written": dec["written"],
+                        "valid": dec["valid"],
+                    },
+                    "already_expired": [],
+                    "approaching_review": [],
+                    "unknown_validity": [],
+                    "conjectural": [],
+                }
+                decision_groups[dec["ref"]] = group
+            return group
+
         for bucket_name in ("already_expired", "approaching_review", "unknown_validity"):
             for entry in buckets[bucket_name]:
                 for dec in entry["decisions"]:
-                    group = decision_groups.get(dec["ref"])
-                    if group is None:
-                        group = {
-                            "decision": {
-                                "ref": dec["ref"],
-                                "vault": dec["vault"],
-                                "note": dec["note"],
-                                "line": dec["line"],
-                                "line_id": dec["line_id"],
-                                "checksum": dec["checksum"],
-                                "excerpt": dec["excerpt"],
-                                "author": dec["author"],
-                                "provenance": dec["provenance"],
-                                "written": dec["written"],
-                                "valid": dec["valid"],
-                            },
-                            "already_expired": [],
-                            "approaching_review": [],
-                            "unknown_validity": [],
-                        }
-                        decision_groups[dec["ref"]] = group
+                    group = ensure_group(dec)
                     group[bucket_name].append(
                         {
                             "assumption_ref": entry["ref"],
@@ -1498,6 +1712,24 @@ class Inspector:
                             "trigger_date": entry["trigger_date"],
                             "triggers": entry["triggers"],
                             "unknown_reasons": entry["unknown_reasons"],
+                            "support_strength": "established",
+                            "hops": dec["hops"],
+                            "has_alternate_paths": dec["has_alternate_paths"],
+                            "path": dec["path"],
+                        }
+                    )
+                for dec in entry["conjectural_decisions"]:
+                    group = ensure_group(dec)
+                    group["conjectural"].append(
+                        {
+                            "status": bucket_name,
+                            "assumption_ref": entry["ref"],
+                            "category": entry["category"],
+                            "excerpt": entry["excerpt"],
+                            "trigger_date": entry["trigger_date"],
+                            "triggers": entry["triggers"],
+                            "unknown_reasons": entry["unknown_reasons"],
+                            "support_strength": "conjectural",
                             "hops": dec["hops"],
                             "has_alternate_paths": dec["has_alternate_paths"],
                             "path": dec["path"],
@@ -1514,10 +1746,18 @@ class Inspector:
                         item["assumption_ref"],
                     )
                 )
+            group["conjectural"].sort(
+                key=lambda item: (
+                    item["trigger_date"] or "9999-99-99",
+                    item["hops"],
+                    item["assumption_ref"],
+                )
+            )
             group["counts"] = {
                 "already_expired": len(group["already_expired"]),
                 "approaching_review": len(group["approaching_review"]),
                 "unknown_validity": len(group["unknown_validity"]),
+                "conjectural": len(group["conjectural"]),
             }
             by_decision.append(group)
 
@@ -1534,11 +1774,17 @@ class Inspector:
                 -counts["approaching_review"],
                 earliest,
                 -counts["unknown_validity"],
+                -counts["conjectural"],
                 group["decision"]["ref"],
             )
 
         by_decision.sort(key=decision_sort_key)
 
+        established_decisions_count = sum(
+            1 for g in by_decision
+            if (g["counts"]["already_expired"] + g["counts"]["approaching_review"] + g["counts"]["unknown_validity"]) > 0
+        )
+        conjectural_only_decisions_count = len(by_decision) - established_decisions_count
         complete = len(self.gaps) == 0
         return {
             "status": "complete" if complete else "incomplete",
@@ -1566,7 +1812,8 @@ class Inspector:
                 "already_expired": len(buckets["already_expired"]),
                 "approaching_review": len(buckets["approaching_review"]),
                 "unknown_validity": len(buckets["unknown_validity"]),
-                "unique_decisions_affected": len(by_decision),
+                "unique_decisions_affected": established_decisions_count,
+                "conjectural_only_decisions": conjectural_only_decisions_count,
                 "beyond_window": self.beyond_window_count,
                 "superseded_covered": self.superseded_covered_count,
                 "candidates_inspected": len(all_candidates),
@@ -1593,7 +1840,10 @@ def format_path(path):
     parts = []
     for hop in path:
         prefix = f"--({hop['relation']})--> " if "relation" in hop else ""
-        parts.append(f"{prefix}[{hop['category']}] {hop['ref']}")
+        prov = hop.get("provenance") or "unlabeled"
+        actor = (hop.get("author") or {}).get("actor")
+        who = f" by {actor}" if actor else ""
+        parts.append(f"{prefix}[{hop['category']} #{prov}{who}] {hop['ref']}")
     return " ".join(parts)
 
 
@@ -1675,6 +1925,14 @@ def render_text(report):
                     )
                 )
                 lines.append("       path: " + display(format_path(dec["path"])))
+            for dec in item.get("conjectural_decisions") or []:
+                hop_word = "hop" if dec["hops"] == 1 else "hops"
+                lines.append(
+                    display(
+                        f"    -> decision [CONJECTURAL] {dec['ref']} ({dec['hops']} {hop_word}): {dec['excerpt']}"
+                    )
+                )
+                lines.append("       path: " + display(format_path(dec["path"])))
 
     lines.append(f"\nBY UNIQUE DOWNSTREAM DECISION ({len(report['by_decision'])})")
     if not report["by_decision"]:
@@ -1687,7 +1945,7 @@ def render_text(report):
                 display(
                     f"  * {dec['ref']}  "
                     f"[expired={c['already_expired']}, approaching={c['approaching_review']}, "
-                    f"unknown={c['unknown_validity']}]"
+                    f"unknown={c['unknown_validity']}, conjectural={c.get('conjectural', 0)}]"
                 )
             )
             lines.append("    " + display(dec["excerpt"]))
@@ -1704,6 +1962,14 @@ def render_text(report):
                             + format_path(support["path"])
                         )
                     )
+            for support in group.get("conjectural") or []:
+                when = support["trigger_date"] or ", ".join(support["unknown_reasons"])
+                lines.append(
+                    display(
+                        f"    - (CONJECTURAL {support['status']}: {when}, {support['hops']} hops) "
+                        + format_path(support["path"])
+                    )
+                )
 
     lines.append("\n" + report["disclaimer"])
     return "\n".join(lines)

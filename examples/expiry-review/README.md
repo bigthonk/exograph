@@ -109,19 +109,27 @@ by unique downstream decisions (`by_decision`):
 - **Never inferred from age:** an old `[fact]` or `[rule]` with no end date and
   no review deadline is never flagged as expired; an old `[assumption]` or
   `[estimate]` with no end date or review deadline stays in `unknown_validity`.
-- **Prioritization within each section:** unique active downstream decisions
-  supported (descending), earliest trigger date (ascending), shortest hop count
+- **Prioritization within each section:** unique established downstream
+  decisions supported (descending), conjectural-only downstream decisions
+  (descending), earliest trigger date (ascending), shortest hop count
   (ascending), and canonical reference (`vault:note#^line_id`).
 - **Grouping by unique downstream decisions (`by_decision`):** each unique
-  active `[decision]` reached via a genuine downstream path (`hops >= 1`)
+  active decision record (`[decision]` or an active `[supersedes]` correction
+  of a `[decision]`) reached via a genuine downstream path (`hops >= 1`)
   appears once even when multiple paths reach it, linking the shortest relevant
-  evidence path (breadth-first search with deterministic tie-breaking) and
-  setting `has_alternate_paths` when another distinct acyclic path also reaches
-  a node along that shortest path. An expiring `[decision]` does not count
-  itself as a downstream dependency (`is_decision: true` marks it separately).
-  Decisions and non-extension intermediates that are already ended
+  evidence path (breadth-first search with deterministic tie-breaking, carrying
+  each hop's `provenance` and `author`) and setting `has_alternate_paths` when
+  another distinct acyclic path also reaches a node along that shortest path.
+  Paths that pass through conjectural intermediates (a non-stated `[reason]` or
+  `#hunch` intermediate, per [CONVENTION.md](../decision-record/CONVENTION.md))
+  are kept separate under `conjectural_decisions` / `conjectural` so guesses
+  never inflate established decision counts. An expiring decision does not
+  count itself as a downstream dependency (`is_decision: true` marks it
+  separately). Decisions and non-extension intermediates that are already ended
   (`valid.to <= as_of`) or not yet active (`valid.from > as_of`) are excluded.
-- **Conflicting superseders:** when a single readable `[supersedes]` line (or
+- **Conflicting superseders:** supersession coverage and inheritance share the
+  same established-start rule (explicit non-malformed `@effective` start date,
+  else `valid.from`). When a single readable `[supersedes]` line (or
   exactly one replacement active at the deadline: `from <= cutoff < to`, using
   the earliest applicable exclusive end date, or a single shortening
   replacement) covers the deadline, it covers the replaced line's expiry. When
@@ -141,12 +149,13 @@ by unique downstream decisions (`by_decision`):
 ## Access boundaries and missing data vs. negative results
 
 - **Access preservation:** the script never opens vault files directly. It
-  verifies `status.server.chain`, `status.server.vaults`, and skipped-file
-  counts at both the start and end of each run, verifies that every search
-  response covered the requested readable vaults, and fails closed if access
-  narrows mid-run. Requesting a `--vault` outside the caller's readable vaults
-  returns `status: "unavailable"` (`complete: false`, exit `1`) without
-  revealing whether that vault exists.
+  verifies `status.server.chain`, `status.server.vaults`, mandatory MCP fields,
+  and skipped-file counts at both the start and end of each run, verifies that
+  every `search` and `links` response covered the expected readable vaults and
+  that read pages are contiguous from line 1, and fails closed if access
+  narrows or an unreadable vault is named mid-run. Requesting a `--vault`
+  outside the caller's readable vaults returns `status: "unavailable"`
+  (`complete: false`, exit `1`) without revealing whether that vault exists.
 - **Negative result vs. missing data:**
   - Exit code `0` (`status: "complete"`, `complete: true`): `status` was healthy
     with zero skipped files, all searches and reads finished without cuts or
