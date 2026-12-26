@@ -1,9 +1,9 @@
 {
- "name": "v0.2.0-rc.1-dev.d9de4a653755",
- "revision": "d9de4a6537552decf4756c25b22989a421283b82",
- "release_run": 51855550186,
- "ci_run": 51855533451,
- "web_run": 51855533496,
+ "name": "v0.2.0",
+ "revision": "8f98e09245db7552a2be5c3d8576f72434e62238",
+ "release_run": 51870734204,
+ "ci_run": 51870708683,
+ "web_run": 51870708627,
  "installed": [
   "x86_64-unknown-linux-musl",
   "aarch64-unknown-linux-musl",

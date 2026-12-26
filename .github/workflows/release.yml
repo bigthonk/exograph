@@ -1,224 +1,230 @@
 name: Release
 
-# Builds exograph, the Cargo workspace in rattle/rust/ with the web UI of ui/ inside, for
-# Linux and macOS and packages each build as a tar.gz with LICENSE,
-# THIRD-PARTY-LICENSES.txt and README.md, plus a SHA-256 checksum file and install.sh, the
-# script behind `curl -fsSL .../releases/latest/download/install.sh | sh`. The Linux builds
-# are static (musl), so they run on any distribution, old glibc or none. Each archive is
-# then installed on its platform with install.sh, clean and over the original
-# implementation, and with Homebrew. The steps are scripts in packaging/, which run on any
-# machine too.
-#
-#   A pushed tag v*      builds and installs, then creates a draft GitHub Release with the
-#                        archives, SHA256SUMS and install.sh; a tag with a hyphen, such
-#                        as v0.2.0-rc.1, as a prerelease. The owner reviews the draft and
-#                        publishes it by hand; publishing runs publish.yml (Homebrew,
-#                        crates.io).
-#   Run by hand          builds, installs and keeps the archives as workflow artifacts. No
-#                        release, no tag. GitHub offers this only once this file is on the
-#                        default branch.
+# Scratch branch only, never merged (issue 350): the checks of the published files of v0.2.0 on GitHub's own
+# machines. It reads public files, publishes nothing, tags nothing and uses no secret.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "One job (checks, parity, suites, public, repeats), or all"
+        default: all
 
 permissions:
   contents: read
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  TAG: v0.2.0
+  REVISION: 8f98e09245db7552a2be5c3d8576f72434e62238
+
 jobs:
-  build:
-    name: build ${{ matrix.target }}
+  # The nine checks of docs/launch/release-review.
+  checks:
+    if: inputs.only == 'all' || inputs.only == 'checks'
     strategy:
-      # One platform failing should not hide whether the others build.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: packet }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "8f98e09245db7552a2be5c3d8576f72434e62238", path: source }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - name: The published files
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist
+          gh release download v0.1.0 -R "$GITHUB_REPOSITORY" -D original
+      - name: UI and Chromium
+        working-directory: source/ui
+        run: |
+          npm ci
+          npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium-headless-shell
+          npm run build
+      - name: Checks
+        run: python3 packet/docs/launch/release-review/review.py check --dist dist --original original --source source --out results
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: result-${{ matrix.os }}
+          path: results/*.json
+
+  # docs/ui/PARITY.md, strict, on the program that the published installer put there.
+  parity:
+    if: inputs.only == 'all' || inputs.only == 'parity'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: packet }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "8f98e09245db7552a2be5c3d8576f72434e62238", path: source }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - name: Install the published program
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D serve/download/"$TAG"
+          mkdir home
+          env -i HOME="$PWD/home" PATH=/usr/bin:/bin EXOGRAPH_INSTALL_DIR="$PWD/bin" \
+              EXOGRAPH_DOWNLOAD_URL="file://$PWD/serve" sh serve/download/"$TAG"/install.sh
+          python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' bin/exograph
+      - name: Rust, UI and Chromium
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --no-self-update
+          cd source/ui
+          npm ci
+          npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium-headless-shell
+      - name: Strict parity
+        working-directory: source/ui
+        run: npm run parity -- --binary "$GITHUB_WORKSPACE/bin/exograph" --revision "$REVISION"
+      - name: The opener in a browser, and plain MCP
+        if: always()
+        run: node packet/.github/scratch/smoke.mjs bin/exograph source/ui
+      - name: What did not pass
+        if: always()
+        run: node packet/.github/scratch/failures.mjs source/target/ui-parity/rewrite-*/results.json
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parity-${{ matrix.os }}
+          # Never raw.log, the traces or the HTML report: they can hold sign-in links.
+          path: |
+            source/target/ui-parity/rewrite-*/report.md
+            source/target/ui-parity/rewrite-*/report.json
+
+  # The root UI, API and live suites with this branch's repair of the version tests, and the package test.
+  suites:
+    if: inputs.only == 'all' || inputs.only == 'suites'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - name: Install the published program
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/serve/download/$TAG"
+          mkdir "$RUNNER_TEMP/home"
+          env -i HOME="$RUNNER_TEMP/home" PATH=/usr/bin:/bin EXOGRAPH_INSTALL_DIR="$RUNNER_TEMP/bin" \
+              EXOGRAPH_DOWNLOAD_URL="file://$RUNNER_TEMP/serve" sh "$RUNNER_TEMP/serve/download/$TAG/install.sh"
+          echo "EXOGRAPH_UI_TEST_BIN=$RUNNER_TEMP/bin/exograph" >> "$GITHUB_ENV"
+      - name: Rust and the UI
+        run: |
+          git diff --stat "$REVISION" HEAD
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --no-self-update
+          cd ui && npm ci && npm run build
+      - name: Package test
+        run: cargo test --manifest-path rattle/rust/Cargo.toml --locked -p exograph --features ui --test ui_package
+      - name: Root UI, API and live suites
+        if: always()
+        run: |
+          status=0
+          cargo test --locked --features ui --no-fail-fast \
+              $(for t in tests/ui*.rs tests/live_events.rs; do printf ' --test %s' "$(basename "$t" .rs)"; done) \
+              > "$RUNNER_TEMP/log" 2>&1 || status=$?
+          sed -E 's/token=[^[:space:]"]+/token=.../g; s/Bearer [^[:space:]"]+/Bearer .../g' "$RUNNER_TEMP/log" | grep -v "^ *Compiling" | cut -c1-600 | tail -250
+          exit "$status"
+
+  # What a person gets from the public addresses, on all four platforms.
+  public:
+    if: inputs.only == 'all' || inputs.only == 'public'
+    strategy:
       fail-fast: false
       matrix:
         include:
-          # Each target builds natively on its own runner, so each binary can be run once
-          # before it is packaged. A glibc build from ubuntu-24.04 would need glibc 2.39
-          # and not start on Ubuntu 22.04, Debian 12 or Amazon Linux 2023, so the Linux
-          # targets are musl.
-          - target: x86_64-unknown-linux-musl
-            os: ubuntu-24.04
-          - target: aarch64-unknown-linux-musl
-            os: ubuntu-24.04-arm
-          - target: aarch64-apple-darwin
-            os: macos-15
-          - target: x86_64-apple-darwin
-            os: macos-15-intel
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+      GH_TOKEN: ""
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The token stays out of .git/config, where build scripts could read it.
-          persist-credentials: false
-
-      # A tag must name the version in rattle/rust/Cargo.toml, so `exograph --version` and
-      # the archive name agree. A run by hand is named after the commit instead.
-      - name: Decide the version name
-        id: version
+      - name: The README's install command
         run: |
-          name=$(packaging/version.sh --name)
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "version name: $name"
-
-      # The release is pinned, as in ci.yml and rust-toolchain.toml. Raise it there and
-      # here together. rustfmt and clippy are not used here, but rust-toolchain.toml
-      # names them, and rustup would otherwise fetch them at the first cargo command.
-      - name: Install Rust (the pinned release)
-        shell: bash
-        env:
-          RUST_RELEASE: "1.100.1"
+          sums() { python3 -c 'import hashlib, sys; [print(hashlib.sha256(open(p, "rb").read()).hexdigest(), p) for p in sys.argv[1:]]' "$@"; }
+          mkdir home archive
+          env -i HOME="$PWD/home" PATH=/usr/bin:/bin sh -c 'curl -fsSL https://github.com/bigthonk/exograph/releases/latest/download/install.sh | sh'
+          curl -fsSL "https://github.com/bigthonk/exograph/releases/download/$TAG/exograph-$TAG-$TARGET.tar.gz" | tar xz -C archive
+          sums home/.local/bin/exograph archive/*/exograph
+          cmp home/.local/bin/exograph archive/*/exograph
+          test "$(home/.local/bin/exograph --version)" = "exograph 0.2.0"
+          env -i HOME="$PWD/home" PATH=/usr/bin:/bin TMPDIR="$RUNNER_TEMP" home/.local/bin/exograph demo < /dev/null | tail -5
+      - name: brew install from the tap
+        if: always()
         run: |
-          rustup toolchain install "$RUST_RELEASE" --profile minimal --component rustfmt,clippy --target "${{ matrix.target }}" --no-self-update
-          rustup default "$RUST_RELEASE"
-          rustc --version --verbose
+          command -v brew >/dev/null || eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          export HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1
+          brew install bigthonk/tap/exograph
+          brew test --verbose bigthonk/tap/exograph
+          bin="$(brew --prefix bigthonk/tap/exograph)/bin/exograph"
+          test "$("$bin" --version)" = "exograph 0.2.0"
+          python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest(), "from Homebrew")' "$bin"
+          cmp "$bin" archive/*/exograph
 
-      # Builds the web UI, which the binary holds. Nothing of Node is needed to run it.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-
-      # rustc brings its own musl and needs no musl-gcc. The package is here for the licence
-      # of musl, which the archive carries.
-      - name: Install musl's licence (Linux)
-        if: endsWith(matrix.target, '-musl')
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq musl
-
-      # Fails when two builds of the web UI differ, or the binary does not start here, reports another version, or is a Linux
-      # binary that is not static.
-      - name: Build and package
-        env:
-          TARGET: ${{ matrix.target }}
-          NAME: ${{ steps.version.outputs.name }}
-        run: packaging/build.sh "$TARGET" "$NAME" dist
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: build-${{ matrix.target }}
-          path: dist/*.tar.gz
-          if-no-files-found: error
-
-  checksums:
-    name: checksums and install.sh
-    needs: build
-    runs-on: ubuntu-24.04
-    outputs:
-      name: ${{ steps.version.outputs.name }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: build-*
-          path: dist
-          merge-multiple: true
-
-      # The copy of install.sh attached to a release installs that release.
-      - name: Write install.sh and SHA256SUMS
-        id: version
-        run: |
-          count=$(find dist -maxdepth 1 -name '*.tar.gz' | wc -l)
-          if [ "$count" -ne 4 ]; then
-            echo "::error::expected 4 archives, found $count"
-            exit 1
-          fi
-          name=$(packaging/version.sh --name)
-          packaging/checksums.sh "$name" dist
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-
-      # On a run by hand, this artifact is the whole result.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: exograph-release
-          path: |
-            dist/*.tar.gz
-            dist/SHA256SUMS
-            dist/install.sh
-          if-no-files-found: error
-
-  # What a user does with the release, on every platform it is for.
-  install:
-    name: install on ${{ matrix.os }}
-    needs: checksums
+  # The two checks that are known to race (issue 854), as they are at the tag, often enough to give a rate.
+  repeats:
+    if: inputs.only == 'all' || inputs.only == 'repeats'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+        include:
+          - { os: ubuntu-24.04-arm, what: upgrade, part: 1 }
+          - { os: ubuntu-24.04-arm, what: upgrade, part: 2 }
+          - { os: ubuntu-24.04-arm, what: upgrade, part: 3 }
+          - { os: macos-15, what: first_minutes, part: 1 }
     runs-on: ${{ matrix.os }}
-    env:
-      NAME: ${{ needs.checksums.outputs.name }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: exograph-release
-          path: dist
-
-      - name: install.sh, clean and over the original implementation
-        run: python3 packaging/test_install.py --release dist --name "$NAME"
-
-      # The Linux runner images have Homebrew, but not on PATH.
-      - name: Homebrew
+        with: { persist-credentials: false, path: packet }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "8f98e09245db7552a2be5c3d8576f72434e62238", path: source }
+      - name: The published files
         run: |
-          if ! command -v brew >/dev/null; then
-            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
-          fi
-          packaging/homebrew/test.sh "$NAME" dist
-
-  release:
-    name: draft GitHub Release
-    needs: [checksums, install]
-    # Only for a pushed v* tag, never for a run by hand.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    permissions:
-      # Creating a release and uploading its files. This job checks out no code.
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: exograph-release
-          path: dist
-
-      # A draft: nothing is public until the owner publishes it. --verify-tag refuses to
-      # create a tag that is not already on GitHub. A prerelease never becomes the latest
-      # release, which install.sh and the README's links install, and publish.yml leaves
-      # the Homebrew formula alone for it.
-      - name: Create the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist
+          gh release download v0.1.0 -R "$GITHUB_REPOSITORY" -D original
+      - name: upgrade, ten times
+        if: matrix.what == 'upgrade'
         run: |
-          cd dist
-          sha256sum -c SHA256SUMS
-          case "$TAG" in
-            *-*) prerelease=true; brew= ;;
-            *) prerelease=false; brew=$'# or\nbrew install bigthonk/tap/exograph\n' ;;
-          esac
-          gh release create "$TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft \
-            --prerelease="$prerelease" \
-            --verify-tag \
-            --title "$TAG" \
-            --notes-file - \
-            ./*.tar.gz ./SHA256SUMS ./install.sh <<NOTES
-          Builds of exograph $TAG for macOS (aarch64, x86_64) and Linux (x86_64, aarch64; static, any distribution).
-
-          Install:
-
-          \`\`\`sh
-          curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | sh
-          $brew\`\`\`
-
-          Then run \`exograph init\`.
-
-          To check a download by hand: \`sha256sum -c SHA256SUMS --ignore-missing\` (or \`shasum -a 256 -c SHA256SUMS --ignore-missing\` on macOS).
-          NOTES
+          passed=0
+          for n in $(seq 10); do
+            if python3 source/eval/launch_upgrade/run.py --name "$TAG" --release dist --original original > log 2>&1; then
+              passed=$((passed + 1)); echo "$n passed"
+            else
+              echo "$n FAILED"; sed -E 's/token=[^[:space:]"]+/token=.../g' log | tail -12 | cut -c1-400
+            fi
+          done
+          echo "upgrade: $passed of 10 passed"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.what == 'first_minutes'
+        with: { node-version: "24" }
+      - name: The journeys of the first note, forty times
+        if: matrix.what == 'first_minutes'
+        run: |
+          tar xzf "dist/exograph-$TAG-aarch64-apple-darwin.tar.gz"
+          export EXOGRAPH_BIN="$PWD/exograph-$TAG-aarch64-apple-darwin/exograph" E2E_STRICT=1 E2E_OUT="$RUNNER_TEMP/out"
+          cd source/ui
+          npm ci
+          npx playwright install chromium-headless-shell
+          npm run build
+          npx playwright test -c e2e/playwright.config.ts first-five-minutes \
+              -g "by keyboard alone, the first note takes the place of the steps|serves the UI" --repeat-each=40 > "$RUNNER_TEMP/log" 2>&1 || true
+          node ../../packet/.github/scratch/failures.mjs "$RUNNER_TEMP/out/results.json" --tally
