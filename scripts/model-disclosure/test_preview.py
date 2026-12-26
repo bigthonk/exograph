@@ -79,7 +79,8 @@ class Preview(unittest.TestCase):
         (self.team / "private").mkdir()
         (self.team / note).write_text(
             "---\ntitle: canary-title\n---\n## Observations\n\n"
-            f"- [rule] {quote} token_canary #stated src:[[canary-first]] (2026-10-10)\n"
+            f"- [rule] {quote} token_canary #stated src:[[canary-first]] (2026-10-10)\n",
+            encoding="utf-8",
         )
         (self.team / "sources/canary-first.md").write_text(
             "---\ntitle: canary-first\n---\nsrc:[[canary-second]]\n"
@@ -173,10 +174,13 @@ class Preview(unittest.TestCase):
     def test_no_permitted_evidence_or_bad_quote(self):
         for refs in ([], [self.loc]):
             self.assertEqual(self.preview(refs, [], code=1)["status"], "withheld")
-        self.preview([self.loc], self.allow, dest="wrong", code=1)
-        self.preview([self.loc], [dict(loc=self.loc, quote="Load test")], code=1)
+        wrong = self.preview([self.loc], self.allow, dest="wrong", code=1)
+        self.assertEqual(wrong["status"], "wrong_destination")
+        bad = self.preview([self.loc], [dict(loc=self.loc, quote="Load test")], code=1)
+        self.assertEqual(bad["status"], "quote_mismatch")
         absent = dict(self.loc, note="missing.md")
-        self.preview([self.loc, absent], self.allow + [dict(loc=absent, quote=NEXT)], code=1)
+        partial = self.preview([self.loc, absent], self.allow + [dict(loc=absent, quote=NEXT)], code=1)
+        self.assertEqual(partial["status"], "unavailable")
 
     def test_malformed_inputs_do_not_echo(self):
         valid = json.dumps(dict(destination=DEST, allow=self.allow))

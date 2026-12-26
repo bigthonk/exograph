@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Preview exact policy-approved observation excerpts locally. Never send them."""
 
-import argparse
 import hashlib
 import json
 from pathlib import Path

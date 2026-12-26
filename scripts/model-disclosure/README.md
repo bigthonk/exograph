@@ -60,8 +60,9 @@ provider framing and transport.
   and raw source or code locations are unsupported.
 - Review the lines in full. In a separate trusted JSON file set
   `destination` to a specific provider/account/model label and start with
-  `"allow":[]`. Use 1–128 ASCII letters, digits, dots, underscores, hyphens
-  or slashes starting with a letter or digit. The CLI label must match
+  `"allow":[]`. Allow at most 16 distinct locations. Use 1–128 ASCII
+  letters, digits, dots, underscores, hyphens or slashes for the label,
+  starting with a letter or digit. The CLI label must match
   exactly. Never use credentials. Both input files are limited to 64 KiB
   of UTF-8 each. Reject any policy supplied by the model or a note.
 - For each approved excerpt add one `{"loc": …, "quote": …}` as above.
