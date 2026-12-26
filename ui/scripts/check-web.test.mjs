@@ -39,6 +39,7 @@ it('CI runs the checks, and every journey in exactly one of its parts', async ()
   const list = /^ +part:\n((?: +- .+\n)+)/m.exec(workflow)?.[1] ?? '';
   const parts = [...list.matchAll(/- (.+)/g)].map(([, part]) => part?.split(' ') ?? []);
   expect(workflow).toContain('run: ui/scripts/check-web.sh ${{ matrix.part }}\n');
+  expect(workflow).not.toMatch(/^ +(include|exclude):/m);
   expect(parts.filter(([name]) => name !== 'journeys')).toEqual([['checks']]);
 
   const [all, ...split] = await Promise.all([
@@ -59,7 +60,7 @@ function check(/** @type {string[]} */ ...args) {
       mkdirSync(join(root, folder), { recursive: true });
     }
     for (const name of ['node', 'npm', 'npx', 'cargo', 'rustc', 'exograph']) {
-      const answer = name === 'rustc' ? 'echo host' : `echo "${name} $*" >>'${log}'`;
+      const answer = name === 'rustc' ? 'echo host' : `IFS='	'; echo "${name}	$*" >>'${log}'`;
       const folder = name === 'exograph' ? join(root, 'target/portable/host/debug') : bin;
       writeFileSync(join(folder, name), `#!/bin/sh\n${answer}\n`, { mode: 0o755 });
     }
@@ -70,7 +71,8 @@ function check(/** @type {string[]} */ ...args) {
       env: { ...process.env, PATH: `${bin}:${process.env['PATH']}` },
     });
     // The folders of site/ and scripts/ are not there, so their patterns stay as written.
-    const ran = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [];
+    const lines = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [];
+    const ran = lines.map((line) => line.replace(/[^\t]* [^\t]*/g, "'$&'").replaceAll('\t', ' '));
     return { status: run.status, stderr: run.stderr, ran };
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -92,21 +94,24 @@ it('check-web.sh runs what its part says, and hands Playwright the arguments', (
 
   expect(check()).toEqual(passed([...tests, cargo, guide, playwright, report]));
   expect(check('checks')).toEqual(passed([...tests, cargo, guide]));
-  expect(check('journeys', '--project=local', '--shard=1/2')).toEqual(
+  expect(check('journeys', '--project=local', '--grep', 'an empty root')).toEqual(
     passed([
       'npx vitest run scripts/check-web.test.mjs',
       'npm run build',
       cargo,
-      `${playwright} --project=local --shard=1/2`,
+      `${playwright} --project=local --grep 'an empty root'`,
       report,
     ]),
   );
 });
 
-it.each([['journey'], [''], ['checks', '--project=local']])(
-  'check-web.sh refuses a part it does not know: "%s"',
-  (...args) => {
-    const usage = expect.stringMatching(/^usage: /);
-    expect(check(...args)).toEqual({ status: 2, stderr: usage, ran: [] });
-  },
-);
+it.each([
+  ['journey'],
+  [''],
+  ['checks', '--project=local'],
+  ['journeys', '--reporter=list'],
+  ['journeys', '--project=local', '--reporter', 'list'],
+])('check-web.sh refuses what it cannot do: "%s" %s', (...args) => {
+  const usage = expect.stringMatching(/^usage: /);
+  expect(check(...args)).toEqual({ status: 2, stderr: usage, ran: [] });
+});

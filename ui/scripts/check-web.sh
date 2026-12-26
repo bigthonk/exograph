@@ -19,7 +19,7 @@ if [ "$#" -gt 0 ]; then
     shift
     case "$part" in
         checks) [ "$#" -eq 0 ] || usage ;;
-        journeys) ;;
+        journeys) case " $*" in *" --reporter"*) usage ;; esac ;;
         *) usage ;;
     esac
 fi
