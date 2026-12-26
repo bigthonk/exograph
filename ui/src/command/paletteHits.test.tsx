@@ -8,9 +8,10 @@ import { ApiError } from '../api/client';
 import { ROUTES } from '../app/router';
 import '../test/views';
 import { SessionProvider } from '../app/session';
-import { fakeClient } from '../test/fixtures';
+import { fakeClient, SESSION } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
-import { rememberNote, resetRecentNotes } from './recent';
+import { parseCitation, resolveCitation, unavailable } from './citation';
+import { recentNotes, rememberNote, resetRecentNotes } from './recent';
 import { resetPalettePause } from './usePaletteHits';
 
 const NOTE = {
@@ -62,6 +63,340 @@ function renderApp(client: ReturnType<typeof fakeClient>, path = '/atlas') {
 afterEach(() => {
   resetRecentNotes();
   resetPalettePause();
+});
+
+describe('palette citations', () => {
+  // The exact answer to renamed-by-its-old-name in eval/resolution_cases.
+  const loc = { checksum: NOTE.loc.checksum, vault: 'org', note: 'policies/flexible-location.md' };
+  const line_id = '974d9ed39090';
+  const citation = `org:${loc.note}#^${line_id}`;
+  const answer = {
+    loc,
+    text: '# Flexible location\n- [supersedes] Three days',
+    truncated: false,
+    lines: [{ ...NOTE.line, loc: { ...loc, line_id, lines: [2, 2] } }],
+  };
+  const session = { ...SESSION, vaults: { read: ['org', 'team/quay'], write: [] } };
+
+  async function paste(text: string, client = fakeClient({ read: answer }, session)) {
+    const user = userEvent.setup();
+    const router = renderApp(client, '/search?q=previous');
+    await screen.findByRole('heading', { name: 'Search', level: 1 });
+    await user.click(await screen.findByDisplayValue('previous'));
+    await user.keyboard('{Control>}k{/Control}');
+    await user.paste(text);
+    return { user, client, router, dialog: within(screen.getByRole('dialog')) };
+  }
+
+  it('opens the exact copied line, bypasses general search and returns with Back', async () => {
+    const { user, client, router, dialog } = await paste(citation);
+    await user.keyboard('{Enter}');
+    expect(router.state.location.pathname).toBe('/search');
+    expect(await dialog.findByRole('option', { name: /Open exact line/ })).toHaveTextContent(
+      loc.note,
+    );
+    expect(client.calls.filter((c) => c.tool === 'read')).toEqual([
+      { tool: 'read', args: { vault: 'org', note: loc.note, verbosity: 'detailed' } },
+    ]);
+    expect(JSON.stringify(client.calls)).not.toContain(citation);
+    await user.keyboard('{Enter}');
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(router.state.location.pathname).toBe('/inspect');
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toMatchObject({
+      vault: 'org',
+      note: loc.note,
+      line: line_id,
+    });
+    await act(() => router.navigate(-1));
+    await screen.findByRole('heading', { name: 'Search', level: 1 });
+    expect(router.state.location.search).toBe('?q=previous');
+    await act(() => router.navigate(1));
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(recentNotes()).toEqual([]);
+    // The router publishes its next path before the new view and its keyboard
+    // handlers mount. Wait for each page as a keyboard user would.
+    await user.keyboard('ga');
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    expect(router.state.location.pathname).toBe('/atlas');
+    expect(new URLSearchParams(router.state.location.search).get('note')).toBe(loc.note);
+    await user.keyboard('gi');
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(router.state.location.pathname).toBe('/inspect');
+    expect(new URLSearchParams(router.state.location.search).get('note')).toBe(loc.note);
+    expect(recentNotes()).toEqual([]);
+    await act(() => router.navigate('/inspect?vault=org&note=other.md&via=citation'));
+    await act(() => router.navigate(-1));
+    expect(new URLSearchParams(router.state.location.search).get('note')).toBe(loc.note);
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it('keeps ordinary words and facets in search and rejects malformed or external references', () => {
+    for (const text of [
+      'Flexible location',
+      'path:old.md',
+      'vault:org plan.md',
+      'refund #stated',
+      'who wrote README.md',
+      'see guide.md#setup',
+    ]) {
+      expect(parseCitation(text, session)).toBeNull();
+    }
+    for (const text of [
+      '[[Plan#^123]]',
+      'Plan.md#',
+      'Plan.md#^',
+      'Plan.md#123456789abc',
+      'Plan.md#^123456789abcx',
+      'Plan.md#^123456789abc#^123456789abc',
+      'team/../read.md',
+      'org/../read.md',
+      '//host/Plan.md',
+      'https://example.test/org/Plan.md#^123456789abc',
+      'javascript:alert(1).md',
+      '[[Plan]]; New note',
+      '[[Plan#^123456789abc]',
+    ])
+      expect(parseCitation(text, session)).toMatch(/^Use a note path/);
+    expect(parseCitation('team/private/read.md', session)).toBe(unavailable);
+    expect(parseCitation(citation, { ...session, cut: true })).toBe(unavailable);
+    expect(parseCitation(citation, { ...session, vaults: { ...session.vaults, cut: true } })).toBe(
+      unavailable,
+    );
+    expect(parseCitation('[[ADR: Why?]]', session)).toMatchObject({ note: 'ADR: Why?' });
+    expect(parseCitation('[[10:30 standup]]', session)).toMatchObject({ note: '10:30 standup' });
+    expect(parseCitation('eng:my note.md', SESSION)).toMatchObject({
+      vault: 'eng',
+      note: 'my note.md',
+    });
+    const nested = { ...SESSION, vaults: { read: ['eng', 'eng/core'], write: [] } };
+    for (const text of ['eng/core:plan.md', 'eng/core/plan.md']) {
+      expect(parseCitation(text, nested)).toMatchObject({ vault: 'eng/core', note: 'plan.md' });
+    }
+  });
+
+  it('remembers an independent Inspector visit after the Atlas selection changes', async () => {
+    const router = renderApp(
+      fakeClient({}, session),
+      '/inspect?vault=org&note=plan.md&via=citation',
+    );
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(recentNotes()).toEqual([]);
+    await act(() => router.navigate('/atlas?vault=org&note=other.md'));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await act(() => router.navigate('/inspect?vault=org&note=plan.md'));
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(recentNotes()).toEqual([{ vault: 'org', note: 'plan.md', title: 'plan' }]);
+  });
+
+  it('checks a Unicode path in a nested vault and escapes it as data', async () => {
+    const note = 'café/東京 & 東京.md';
+    const client = fakeClient(
+      { read: { ...answer, loc: { ...loc, vault: 'team/quay', note }, lines: [] } },
+      session,
+    );
+    const { user, router, dialog } = await paste('team/quay/' + note, client);
+    await dialog.findByRole('option', { name: /Open exact note/ });
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/inspect'));
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get('vault')).toBe('team/quay');
+    expect(params.get('note')).toBe(note);
+    expect(params.has('line')).toBe(false);
+  });
+
+  it('asks which duplicate to check and keeps the line ID when choosing by keyboard', async () => {
+    const client = fakeClient({ read: answer }, session);
+    const inner = client.call.bind(client);
+    const candidates = [
+      { ...loc, vault: 'team/quay' },
+      loc,
+      loc,
+      { ...loc, vault: 'person/other' },
+    ];
+    client.call = (tool, args, options) => {
+      if (tool === 'read' && 'vault' in args && args.vault === 'team/quay') {
+        return Promise.resolve({ ...answer, loc: candidates[0], lines: [] } as never);
+      }
+      if (tool === 'read' && !('vault' in args)) {
+        return Promise.reject(
+          new ApiError(409, 'ambiguous', 'several', {
+            error: { code: 'ambiguous', message: 'several', candidates },
+          }),
+        );
+      }
+      return inner(tool, args, options);
+    };
+    const { user, router, dialog } = await paste(`[[Flexible location#^${line_id}]]`, client);
+    await dialog.findByRole('option', { name: /Choose a vault/ });
+    expect(dialog.getAllByRole('option')).toHaveLength(3);
+    expect(dialog.queryByText(/person\/other/)).toBeNull();
+    await user.keyboard('{Enter}');
+    expect(router.state.location.pathname).toBe('/search');
+    await user.keyboard('{ArrowDown}{Enter}');
+    await dialog.findByRole('option', { name: /No exact match in this note/ });
+    await user.keyboard('{ArrowDown}{Enter}');
+    await dialog.findByRole('option', { name: /Choose a vault/ });
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    expect(await dialog.findByRole('option', { name: /Open exact line/ })).toHaveTextContent(
+      line_id,
+    );
+    expect(client.calls.find((c) => c.tool === 'read')?.args).toMatchObject({
+      vault: 'org',
+      note: loc.note,
+    });
+  });
+
+  it.each([
+    [
+      citation,
+      { ...answer, lines: [{ ...NOTE.line, loc: { ...loc, line_id: '974d9ed39091' } }] },
+      /No exact match/,
+    ],
+    ['[[Flexible Location]]', answer, /No exact match/],
+    [
+      `org:sources/spec.md#^${line_id}`,
+      { loc: { ...loc, note: 'sources/spec.md' }, text: '# Spec', truncated: false },
+      /No exact match/,
+    ],
+    [citation, { loc, text: '# Spec', truncated: false }, /Could not verify/],
+    [citation, { ...answer, loc: { ...loc, vault: 'team/quay' } }, /Could not verify/],
+    [citation, { ...answer, loc: { ...loc, note: 'other/' + loc.note } }, /Could not verify/],
+    [citation, { ...answer, lines: [], cut: true }, /Could not verify/],
+    [citation, { ...answer, lines: [], truncated: true }, /Could not verify/],
+  ] as const)('never opens a near or incomplete answer for %s', async (text, read, message) => {
+    const { user, router, dialog } = await paste(text, fakeClient({ read }, session));
+    expect(await dialog.findByRole('option', { name: message })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await user.keyboard('{Enter}');
+    expect(router.state.location.pathname).toBe('/search');
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it('reads later spans of the same note for a line', async () => {
+    const client = fakeClient({ read: { ...answer, loc: { ...loc, lines: [2, 2] } } }, session);
+    const inner = client.call.bind(client);
+    client.call = (tool, args, options) =>
+      tool === 'read' && !('lines' in args)
+        ? Promise.resolve({
+            ...answer,
+            loc: { ...loc, lines: [1, 1] },
+            lines: [],
+            truncated: true,
+            next: [2, 2],
+          } as never)
+        : inner(tool, args, options);
+    const { dialog } = await paste(`${loc.note}#^${line_id}`, client);
+    await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(client.calls.find((c) => c.tool === 'read')?.args).toMatchObject({
+      vault: 'org',
+      note: loc.note,
+      lines: [2, 2],
+    });
+  });
+
+  it('opens a verified heading and line without reading the rest of a long note', async () => {
+    const client = fakeClient(
+      { read: { ...answer, loc: { ...loc, lines: [1, 2] }, truncated: true, next: [3, 12000] } },
+      session,
+    );
+    const { dialog } = await paste(`[[Flexible location#^${line_id}]]`, client);
+    await dialog.findByRole('option', { name: /Open exact line/ });
+    expect(client.calls.filter((c) => c.tool === 'read')).toHaveLength(1);
+  });
+
+  it('discards the match on permission loss and restores the prior field on Escape', async () => {
+    const { user, router, client, dialog } = await paste(citation);
+    await dialog.findByRole('option', { name: /Open exact line/ });
+    client.call = () => Promise.reject(new ApiError(404, 'not_found', 'private detail'));
+    await user.keyboard('{Enter}');
+    await dialog.findByRole('option', { name: /Could not verify/ });
+    expect(dialog.queryByText(/private detail/)).toBeNull();
+    await user.keyboard('{Escape}');
+    expect(router.state.location.search).toBe('?q=previous');
+    expect(document.activeElement).toHaveValue('previous');
+    expect(recentNotes()).toEqual([]);
+  });
+
+  it('distinguishes a removed line on Enter from a failed read', async () => {
+    const { user, client, dialog } = await paste(citation);
+    await dialog.findByRole('option', { name: /Open exact line/ });
+    client.call = () => Promise.resolve({ ...answer, lines: [] } as never);
+    await user.keyboard('{Enter}');
+    await dialog.findByRole('option', { name: /No exact match/ });
+  });
+
+  it('does not infer absence from gaps, changed versions, cut lines or exhausted reads', async () => {
+    const first = {
+      ...answer,
+      lines: [],
+      loc: { ...loc, lines: [1, 1] },
+      truncated: true,
+      next: [2, 3],
+    };
+    const last = { ...answer, lines: [], loc: { ...loc, lines: [2, 3] } };
+    for (const page of [
+      { ...last, loc: { ...loc, lines: [3, 3] } },
+      { ...last, loc: { ...loc, lines: [2, 2] } },
+      { ...last, loc: { ...last.loc, checksum: 'different' } },
+      { ...last, lines: [{ ...NOTE.line, loc: { ...loc, line_id, cut: true } }] },
+      { ...last, lines: [{ ...NOTE.line, loc: { ...loc, line_id, note: 'other.md' } }] },
+    ]) {
+      const client = fakeClient();
+      let count = 0;
+      client.call = () => Promise.resolve((count++ === 0 ? first : page) as never);
+      expect(
+        await resolveCitation(
+          client,
+          session,
+          { ...loc, line: line_id },
+          new AbortController().signal,
+        ),
+      ).toEqual({ message: unavailable });
+      expect(count).toBe(2);
+    }
+    const client = fakeClient();
+    let calls = 0;
+    client.call = () => {
+      calls++;
+      return Promise.resolve({
+        ...first,
+        loc: { ...loc, lines: [calls, calls] },
+        next: [calls + 1, 30],
+      } as never);
+    };
+    expect(
+      await resolveCitation(
+        client,
+        session,
+        { ...loc, line: line_id },
+        new AbortController().signal,
+      ),
+    ).toEqual({ message: unavailable });
+    expect(calls).toBe(25);
+  });
+
+  it('ignores a late verification after the user moves on', async () => {
+    const { user, router, client, dialog } = await paste(citation);
+    await dialog.findByRole('option', { name: /Open exact line/ });
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const inner = client.call.bind(client);
+    client.call = (tool, args, options) =>
+      tool === 'read' ? pending.then(() => answer as never) : inner(tool, args, options);
+    await user.keyboard('{Enter}');
+    await user.clear(dialog.getByRole('combobox'));
+    await user.paste('refund');
+    await act(async () => {
+      finish();
+      await pending;
+    });
+    expect(dialog.getByRole('option', { name: /Search for/ })).toHaveTextContent('refund');
+    expect(router.state.location.search).toBe('?q=previous');
+  });
 });
 
 describe('palette note hits', () => {

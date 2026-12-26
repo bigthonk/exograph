@@ -29,6 +29,7 @@ import { hitPlace, hitTitle, inspectHref, isNoteLoc } from '../search/loc';
 import { WHOLE_MATCH, rankScored } from './match';
 import { inspectNoteHref, recentNotes, rememberNote, subscribeRecent } from './recent';
 import type { Command, CommandContext } from './types';
+import { useCitation } from './useCitation';
 import { usePaletteHits } from './usePaletteHits';
 import { hitWords, type HitWords } from './words';
 
@@ -66,19 +67,36 @@ export function CommandPalette({
 }
 
 function useRememberOpenedNotes() {
-  const { pathname } = useLocation();
+  const { pathname, key: entry } = useLocation();
   const [params] = useSearchParams();
+  // The view switcher carries the selection through Atlas without the Inspector's
+  // via parameter. For Back/Forward, retain only the opaque history keys of
+  // those visits, not a second list of note names.
+  const fromCitation = useRef<string | null>(null);
+  const privateEntries = useRef(new Set<string>());
   useEffect(() => {
-    if (!pathname.startsWith('/inspect')) return;
     const vault = params.get('vault');
     const note = params.get('note');
     if (!vault || !note) return;
+    const key = JSON.stringify([vault, note]);
+    if (
+      params.get('via') === 'citation' ||
+      privateEntries.current.has(entry) ||
+      fromCitation.current === key
+    ) {
+      privateEntries.current.add(entry);
+      fromCitation.current = key;
+      return;
+    }
+    if (pathname.startsWith('/atlas')) fromCitation.current = null;
+    if (!pathname.startsWith('/inspect')) return;
+    fromCitation.current = null;
     rememberNote({
       vault,
       note,
       title: note.split('/').pop()?.replace(/\.md$/i, '') ?? note,
     });
-  }, [pathname, params]);
+  }, [pathname, params, entry]);
 }
 
 function useRecent() {
@@ -166,7 +184,8 @@ function PaletteDialog({
   const list = useRef<HTMLUListElement>(null);
   const listId = useId();
   const recent = useRecent();
-  const live = usePaletteHits(query, query.trim().length > 0);
+  const citation = useCitation(query, onClose);
+  const live = usePaletteHits(query, !citation && query.trim().length > 0);
   const paused = live.wait > 0;
   // Which lines still hold changes at midnight, with the palette open.
   useLocalDay();
@@ -174,6 +193,7 @@ function PaletteDialog({
   const day = hitsDay(live.hits, asOf);
 
   const results = useMemo(() => {
+    if (citation) return citation;
     const typed = query.trim();
     if (!typed) {
       const recents: Command[] = recent.map((note) => ({
@@ -233,6 +253,7 @@ function PaletteDialog({
     ];
   }, [
     asOf,
+    citation,
     commands,
     commandsFor,
     day,
@@ -298,7 +319,6 @@ function PaletteDialog({
     }
   };
 
-  let lastGroup = '';
   return (
     <Dialog
       title="Command palette"
@@ -342,8 +362,7 @@ function PaletteDialog({
           </li>
         ) : null}
         {results.map((command, index) => {
-          const heading = command.group !== lastGroup ? command.group : null;
-          lastGroup = command.group;
+          const heading = command.group !== results[index - 1]?.group ? command.group : null;
           const Icon = command.icon;
           const isActive = index === selected;
           return (
@@ -401,9 +420,9 @@ function PaletteDialog({
           );
         })}
       </ul>
-      {/* Said once, when the server's wait for the query shown is over (spec 9). */}
+      {/* Announce a citation response or the end of the server's wait (spec 9). */}
       <p role="status" className="sr-only">
-        {live.resumed ? 'You can search again now.' : ''}
+        {citation?.[0]?.title ?? (live.resumed ? 'You can search again now.' : '')}
       </p>
       <div className="flex flex-wrap items-center gap-4 border-t border-line bg-surface-2 px-4 py-2 text-sm text-fg-muted">
         <span className="flex items-center gap-1">
