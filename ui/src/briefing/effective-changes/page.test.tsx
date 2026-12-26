@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../api/client';
 import { quietCanvas, renderApp } from '../../atlas/test-helpers';
+import { written } from '../../recap/morning/testing';
 import { resetMemory } from '../memory';
 import { briefingHref } from '../scope';
 import { HARBOR, LINE, PROJECT, SHIPPING, TODAY, harborClient, harborRead } from '../testing';
@@ -81,11 +82,88 @@ it('uses local midnight on an open page even when a write bears tomorrow’s sta
   });
   renderApp(api, page);
   expect(await comparison()).not.toHaveTextContent('Saturdays');
+  expect(screen.getByRole('list', { name: 'Changes' })).toHaveTextContent('Quay warehouse');
+  const reads = () => api.calls.filter((c) => c.route === 'read').length;
+  const before = reads();
   vi.setSystemTime(new Date('2026-03-11T00:01:00+01:00'));
   act(() => {
     document.dispatchEvent(new Event('visibilitychange'));
   });
   expect(await within(await comparison()).findByRole('link', { name: /Saturdays/ })).toBeVisible();
+  expect(reads()).toBeGreaterThan(before);
+});
+
+it('lists expirations and missing sources, with links behind the first three citations', async () => {
+  const shipping = harborRead(SHIPPING);
+  const api = harborClient({
+    override: ({ route, args }) =>
+      route === 'read' && (args as { note: string }).note === SHIPPING
+        ? {
+            ...shipping,
+            lines: shipping.lines?.map((line) =>
+              line.loc.line_id === LINE.missingSource
+                ? { ...line, valid: { from: '2026-02-05', to: TODAY } }
+                : line,
+            ),
+          }
+        : undefined,
+  });
+  renderApp(api, briefingHref(PROJECT, '2026-02-10'));
+  const panel = await comparison();
+  expect(panel).toHaveTextContent('Stopped applying on 2026-03-11');
+  expect(panel).toHaveTextContent('Cited source unavailable');
+  expect(panel).not.toHaveTextContent('[[');
+  const earlier = within(panel).getByRole('link', { name: /50 euros/ });
+  expect(earlier).not.toBeVisible();
+  await userEvent.click(within(panel).getByText('1 more effective change'));
+  expect(earlier).toBeVisible();
+  expect(within(panel).getAllByRole('link')).toHaveLength(4);
+});
+
+it('shows an empty listing as unavailable for comparison', async () => {
+  renderApp(harborClient(), briefingHref({ vault: 'org', folder: null }));
+  const panel = await comparison();
+  expect(panel).toHaveTextContent('No notes were listed');
+  expect(panel).not.toHaveTextContent('No change');
+});
+
+it('summarizes starts covered by agent writes once, newest day first', async () => {
+  const shipping = harborRead(SHIPPING);
+  const write = written(
+    'scout.1',
+    '2026-03-10T22:00:00Z',
+    'agent:scout',
+    SHIPPING,
+    ['Harbor prints its labels', 'Harbor ships on Saturdays too'],
+    PROJECT.vault,
+  );
+  write.lines = write.lines.map((line, i) => ({
+    ...line,
+    line_id: i === 0 ? LINE.missingSource : LINE.today,
+  }));
+  const api = harborClient({
+    override: ({ route, args }) => {
+      if (route === 'activity') return { writes: [write], more: false };
+      if (route === 'read' && (args as { note: string }).note === SHIPPING)
+        return {
+          ...shipping,
+          lines: shipping.lines?.map((line) =>
+            line.loc.line_id === LINE.missingSource
+              ? { ...line, valid: { from: '2026-03-10' } }
+              : line,
+          ),
+        };
+      return undefined;
+    },
+  });
+  renderApp(api, briefingHref(PROJECT, '2026-03-09'));
+  const panel = await comparison();
+  const summaries = await within(panel).findAllByText(/in the activity recap below/);
+  expect(summaries.map((p) => p.textContent)).toEqual([
+    '1 decision in effect from 2026-03-11 in the activity recap below.',
+    '1 decision in effect from 2026-03-10 in the activity recap below.',
+  ]);
+  expect(within(panel).queryByRole('link')).not.toBeInTheDocument();
 });
 
 it('uses the visit itself despite the hosted write margin, and follows an explicit Since', async () => {

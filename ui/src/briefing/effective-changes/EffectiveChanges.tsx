@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router';
 
-import { LINK } from '../../provenance';
+import { LINK, textParts } from '../../provenance';
 import type { RecapWindow } from '../../recap/window';
 import { evidenceHref } from '../links';
 import type { Loaded } from '../load';
@@ -18,8 +18,15 @@ interface Props {
 }
 
 function excerpt(words: string) {
-  const chars = Array.from(words);
-  return chars.length > 120 ? chars.slice(0, 120).join('').trimEnd() + '…' : words;
+  const plain = textParts(words)
+    .map((part) => {
+      if (part.kind !== 'link') return part.text;
+      const [title = '', alias] = part.target.split('|');
+      return alias ?? title.replace(/#\^.*$/, '');
+    })
+    .join('');
+  const chars = Array.from(plain);
+  return chars.length > 120 ? chars.slice(0, 120).join('').trimEnd() + '…' : plain;
 }
 
 /** A short index into the evidence, ahead of even a long activity recap. */
@@ -54,10 +61,12 @@ export function EffectiveChanges({
   );
   return (
     <section
-      aria-label="Effective changes"
+      aria-labelledby="briefing-effective"
       className="mb-4 rounded-lg border border-line bg-surface p-4 text-md text-fg wrap-anywhere"
     >
-      <p className="font-medium">Effective changes</p>
+      <strong id="briefing-effective" className="font-medium">
+        Effective changes
+      </strong>
       <p className="text-sm text-fg-muted">
         Comparing {checkpoint} with {today} using today’s records. This cannot show what you knew
         then.
@@ -78,12 +87,14 @@ export function EffectiveChanges({
           <ul>{changes.slice(3).map(citation)}</ul>
         </details>
       ) : null}
-      {[...inRecap].map(([day, count]) => (
-        <p key={day}>
-          {String(count)} {count === 1 ? 'decision' : 'decisions'} in effect from {day} in the
-          activity recap below.
-        </p>
-      ))}
+      {[...inRecap]
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([day, count]) => (
+          <p key={day}>
+            {String(count)} {count === 1 ? 'decision' : 'decisions'} in effect from {day} in the
+            activity recap below.
+          </p>
+        ))}
       {!changes.length && !inRecap.size && !incomplete && !uncertain ? (
         <p>No change in which stated decisions apply.</p>
       ) : null}

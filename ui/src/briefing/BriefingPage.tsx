@@ -17,7 +17,7 @@ import { Button } from '../components/Button';
 import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
-import { LINK, LineText } from '../provenance';
+import { LINK, LineText, currentDay } from '../provenance';
 import {
   MorningRecap,
   forgetSeen,
@@ -311,8 +311,21 @@ export default function BriefingPage({
   const project = useProject(scope, first);
   const { loaded } = project;
 
-  // The server's stamps can run ahead of the reader's calendar. They must
-  // never advance a project checkpoint or activate tomorrow's decisions.
+  // On rollover, start another reading before React commits the comparison
+  // or remembers a visit based on yesterday's data.
+  const [readingDay, setReadingDay] = useState(today);
+  if (readingDay !== today) {
+    setReadingDay(today);
+    project.reload();
+  }
+
+  // Keep the Inspector's server-day convention for the existing cards,
+  // including writes already stamped tomorrow. Only the local calendar
+  // drives the comparison and advances the project checkpoint.
+  const digestDay = useMemo(
+    () => currentDay(loaded?.notes.flatMap((note) => note.lines.map((line) => line.written)) ?? []),
+    [loaded],
+  );
   const visit = key === null ? undefined : memory.visits[key];
   // A hosted server's day may be behind this browser's: it then goes on stamping lines
   // with the day before the visit, so the window starts a day earlier. `exograph ui` runs
@@ -329,8 +342,8 @@ export default function BriefingPage({
   // the day to compare against, including when reopening today's window.
   const checkpoint = explicit ?? auto.visited ?? auto.since;
   const digest = useMemo(
-    () => (loaded ? buildDigest(loaded, { since, today }, memory) : null),
-    [loaded, since, today, memory],
+    () => (loaded ? buildDigest(loaded, { since, today: digestDay }, memory) : null),
+    [loaded, since, digestDay, memory],
   );
   const stale = project.error !== undefined && loaded !== undefined;
   // Whether this reading settles the window: only Changes depends on it, so a gap that
@@ -350,16 +363,7 @@ export default function BriefingPage({
   // to a window that fell back to yesterday.
   const { day: nextDay, previous: nextPrevious, since: nextSince } = auto.next;
   const autoSince = auto.since;
-  const readingDay = useRef(today);
-  const { reload } = project;
   useEffect(() => {
-    // A tab left open overnight needs a fresh reading before it can
-    // remember another complete visit.
-    if (readingDay.current !== today) {
-      readingDay.current = today;
-      reload();
-      return;
-    }
     if (vault === null || !settled || asked !== null || forgotten) return;
     if (changesWhole) {
       const next = { day: nextDay, previous: nextPrevious, since: nextSince };
@@ -368,8 +372,6 @@ export default function BriefingPage({
       update((m) => rememberUnfinished(m, { vault, folder }, autoSince));
     }
   }, [
-    today,
-    reload,
     vault,
     folder,
     settled,
@@ -575,6 +577,9 @@ export default function BriefingPage({
                 : auto.visited !== null && since < auto.visited
                   ? `From ${since}, the day before your last visit on ${auto.visited}, to today, ${today}. The server’s day may be behind this browser’s, and write time is known only to the day.`
                   : `From ${since}, the day of your last visit, to today, ${today}. That day is included, because write time is known only to the day.`}
+          {digestDay > today
+            ? ` The cards below use the server’s day, ${digestDay}, to include writes it has already stamped. Effective changes uses your local day.`
+            : null}
         </p>
 
         {project.error ? (

@@ -19,6 +19,9 @@ reader's local day. The extra day of write history on hosted servers does not
 move the comparison back. Reopening on the same day keeps the same comparison.
 Without a visit, Briefing uses yesterday or the start of an unfinished reading.
 An open page reads the project again when the local day changes.
+When a server has already stamped a write with tomorrow's date, the full cards
+below still follow the Inspector's server day so you can see that write now.
+The comparison and visit date stay on your local day.
 
 Choose **Since** for a different comparison day. **Since my last visit** restores
 the automatic window. An explicit window leaves your checkpoint alone. The
