@@ -1,0 +1,186 @@
+// Run from the repository root with EXOGRAPH_BIN set to the embedded build:
+//   EXOGRAPH_BIN="$PWD/target/portable/debug/exograph" node ui/src/welcome/check-walkthrough.mjs
+// Verifies the disposable walkthrough in real Chromium against a populated root:
+// no write calls or sample leakage, keyboard-only completion, reduced motion, small screens,
+// accessible text alternative, WCAG 2.2 AA contrast in light and dark, and reopening.
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import AxeBuilder from '@axe-core/playwright';
+import { chromium, expect } from '@playwright/test';
+
+import { vaultDigest } from '../../e2e/support/disk.ts';
+import { startUi, sync } from '../../e2e/support/exograph.ts';
+import { CONFIG } from '../../e2e/support/vaults.ts';
+
+const DURATIONS = ['--duration-fast', '--duration-base', '--duration-slow', '--duration-live'];
+const PRIVATE_TEXT = /person\/bob|budget\.md|Private budget|Budget approved/i;
+const SAMPLE_TEXT = /Larkspur|releases\/schedule\.md|support\/handoff\.md/i;
+
+async function checkAxe(page, label) {
+  const result = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  assert.equal(
+    result.violations.length,
+    0,
+    `${label}: ${result.violations.map((v) => `${v.id}: ${v.help}`).join('; ')}`,
+  );
+}
+
+async function checkReducedMotion(page) {
+  const durations = await page.evaluate(
+    (names) =>
+      names.map((n) => {
+        const v = getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+        return v.endsWith('ms') ? Number.parseFloat(v) : Number.parseFloat(v) * 1000;
+      }),
+    DURATIONS,
+  );
+  assert.deepEqual(durations, [0, 0, 0, 0]);
+  const moving = await page.evaluate(() => {
+    const out = [];
+    for (const el of document.querySelectorAll('*')) {
+      const s = getComputedStyle(el);
+      const t = s.transitionDuration.split(',').some((d) => Number.parseFloat(d) > 0);
+      const a =
+        s.animationName !== 'none' &&
+        s.animationDuration.split(',').some((d) => Number.parseFloat(d) > 0);
+      if (t || a) out.push(el.tagName);
+    }
+    return out;
+  });
+  assert.deepEqual(moving, []);
+}
+
+async function tabTo(page, role, name, limit = 40) {
+  const target = page.getByRole(role, { name });
+  for (let i = 0; i < limit; i += 1) {
+    if (await target.evaluate((el) => el === document.activeElement)) return target;
+    await page.keyboard.press('Tab');
+  }
+  throw new Error(`Could not reach ${role} "${name}" by Tab within ${String(limit)} presses`);
+}
+
+const browser = await chromium.launch();
+const home = mkdtempSync(join(tmpdir(), 'exograph-welcome-'));
+const root = join(home, 'project');
+process.env.HOME = home;
+
+try {
+  const aliceVault = join(root, 'vaults', 'person', 'alice');
+  const bobVault = join(root, 'vaults', 'person', 'bob');
+  mkdirSync(aliceVault, { recursive: true });
+  mkdirSync(bobVault, { recursive: true });
+  writeFileSync(join(root, 'exograph.toml'), CONFIG);
+  writeFileSync(
+    join(aliceVault, 'roadmap.md'),
+    '# Roadmap\n\n## Observations\n\n- [decision] Keep local indexes disposable #stated\n',
+  );
+  writeFileSync(
+    join(bobVault, 'budget.md'),
+    '# Private budget\n\n## Observations\n\n- [fact] Budget approved #stated\n',
+  );
+  sync(root);
+  const before = vaultDigest(root);
+  const ui = await startUi(root, 'person:alice');
+
+  try {
+    for (const theme of ['light', 'dark']) {
+      const context = await browser.newContext({
+        colorScheme: theme,
+        reducedMotion: 'reduce',
+        viewport: { width: 360, height: 640 },
+      });
+      const page = await context.newPage();
+      const apiCalls = [];
+      page.on('request', (req) => {
+        const url = new URL(req.url());
+        if (url.pathname.startsWith('/api/')) apiCalls.push(`${req.method()} ${url.pathname}`);
+      });
+
+      // Open populated root with a selection, then reopen walkthrough with selection preserved.
+      await page.goto(ui.link('/atlas?vault=person%2Falice&note=roadmap.md&walkthrough=1'));
+      await expect(page.getByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+      await expect(page.getByText('No notes you can read yet.')).toHaveCount(0);
+      await expect(page.locator('body')).not.toContainText(PRIVATE_TEXT);
+
+      await checkReducedMotion(page);
+      const overflowBefore = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      assert.equal(overflowBefore, false, `${theme}: horizontal overflow at 360px before steps`);
+
+      // Keyboard-only completion of all three steps and the text alternative.
+      const keepThursday = await tabTo(page, 'button', 'Keep Thursday guess');
+      await page.keyboard.press('Enter');
+      await expect(page.getByText(/unverified AI inference/)).toBeVisible();
+      await expect(keepThursday).toHaveAttribute('aria-pressed', 'true');
+
+      const change = page.getByRole('button', { name: 'Change to Wednesday' });
+      await change.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByText('Superseded', { exact: true })).toBeVisible();
+      await expect(page.getByText(/We ship on Wednesdays/)).toBeVisible();
+
+      await tabTo(page, 'button', 'Follow the correction');
+      await page.keyboard.press('Enter');
+      await expect(page.getByText(/Staff two support engineers on Wednesday/)).toBeVisible();
+
+      await tabTo(page, 'button', 'Inspect why Thursday no longer holds');
+      await page.keyboard.press('Enter');
+      await expect(
+        page.getByText('Missing record is not a negative result', { exact: true }),
+      ).toBeVisible();
+      await checkAxe(page, `walkthrough visual (${theme})`);
+
+      const overflowAfter = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      assert.equal(overflowAfter, false, `${theme}: horizontal overflow at 360px at step 3`);
+
+      await tabTo(page, 'button', 'Text alternative');
+      await page.keyboard.press('Enter');
+      const textRegion = page.getByRole('region', { name: 'Accessible text alternative' });
+      await expect(textRegion).toBeVisible();
+      await expect(textRegion).toContainText(/l2 supersedes l1/);
+      await expect(textRegion).toContainText(/Missing record is not a negative result/);
+      await checkAxe(page, `walkthrough text alternative (${theme})`);
+
+      await checkReducedMotion(page);
+      await expect(page.locator('body')).not.toContainText(PRIVATE_TEXT);
+
+      // Return to the populated project and verify selection preserved and no sample leakage.
+      await page.getByRole('button', { name: 'Return to current project' }).click();
+      await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
+      await expect(page).toHaveURL(/vault=person%2Falice&note=roadmap\.md$/);
+      await expect(page.locator('body')).not.toContainText(PRIVATE_TEXT);
+
+      // Verify Command Palette recent items contain no sample notes.
+      await page.keyboard.press('ControlOrMeta+k');
+      const palette = page.getByRole('dialog', { name: 'Command palette' });
+      await expect(palette).toBeVisible();
+      await expect(palette).not.toContainText(SAMPLE_TEXT);
+      await page.keyboard.press('Escape');
+
+      // Verify zero write calls and zero session calls.
+      assert.deepEqual(
+        apiCalls.filter((call) => /note_append|\/api\/sessions/.test(call)),
+        [],
+      );
+      await context.close();
+    }
+
+    assert.deepEqual(vaultDigest(root), before);
+    console.log(
+      'Walkthrough verified in Chromium (light & dark, 360px, reduced motion, keyboard-only, populated root, zero writes, axe-core clean).',
+    );
+  } finally {
+    await ui.stop();
+  }
+} finally {
+  await browser.close();
+  rmSync(home, { recursive: true, force: true });
+}
