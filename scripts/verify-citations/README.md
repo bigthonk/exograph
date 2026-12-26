@@ -78,11 +78,20 @@ The verifier checks up to 16 distinct observations per citation, with a
 a full batch can take over 40 minutes if each call runs close to its limit.
 It follows **all** `superseded_by` links, including
 future changes, and checks each target's revision, ID and return pointer.
-Validity includes `from` and excludes `to`. If the cited line and a successor
-both qualify, the result is incomplete. The day selects validity in the
-current records. The verifier does not surface linked contradictions or
-unlinked corrections, reconstruct deleted history, authenticate authors,
-or check source contents. See the
+Validity includes `from` and excludes `to`. A visible future replacement
+can leave the original verified until the change takes effect. If their
+dates overlap, citing the original gives `incomplete`. Citing the replacement
+itself can still give `verified` because traversal only follows successors.
+
+A `supersedes`, `endorsed` or `contradiction` line needs a pointer. A missing
+pointer or one that no longer resolves in that vault gives `incomplete`,
+even if the review text and checksum are unchanged. Stop the job and check
+the evidence. This result leaves the claim undecided. A resolved endorsement
+can still be `invalid` with reason `not_effective` before its start date.
+
+The day selects validity in the current records. The verifier does not
+surface linked contradictions or unlinked corrections, reconstruct deleted
+history, authenticate authors, or check source contents. See the
 [contract](../../docs/CONTRACT.md) §§3.2, 4.2, 4.4 and 7.6.
 
 ## Offline shell job
@@ -93,8 +102,13 @@ public fixture. No model, account or network is needed with a built binary.
 ```sh
 cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 export EXOGRAPH="$PWD/rattle/rust/target/debug/exograph"
-python3 scripts/verify-citations/verify_test.py -v
+TZ=Pacific/Kiritimati python3 scripts/verify-citations/verify_test.py -v
+TZ=Pacific/Honolulu python3 scripts/verify-citations/verify_test.py -v
 ```
+
+The suite runs the verifier as a subprocess and checks the JSON and exit
+status. The default-day test omits `--on` in two opposing time zones and
+accepts either UTC date if midnight falls during a call.
 
 ```sh
 (
