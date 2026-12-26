@@ -115,7 +115,8 @@ def status(args, report):
     if body.get("cut", False) is not False or server.get("cut", False) is not False:
         return "partial"
     chain, trust = server.get("chain"), server.get("identity_trust")
-    if (not isinstance(chain, list) or not all(isinstance(v, str) and v for v in chain)
+    if (not isinstance(chain, list) or not chain
+            or not all(isinstance(v, str) and v for v in chain)
             or not isinstance(trust, str) or not trust):
         return "partial"
     if chain != [args.person, args.agent] or trust != "local":
@@ -131,10 +132,17 @@ def status(args, report):
     return "ok"
 
 
+def diagnostic(message):
+    # print(file=None) falls back to stdout when the caller closed stderr.
+    if sys.stderr is not None:
+        print(message, file=sys.stderr, flush=True)
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         # argparse's normal diagnostic can quote any argument.
-        self.exit(2, "Invalid arguments. See --help.\n")
+        diagnostic("Invalid arguments. See --help.")
+        self.exit(2)
 
 
 class Once(argparse.Action):
@@ -167,9 +175,9 @@ def main():
     sys.stdout.buffer.write(preview)
     sys.stdout.buffer.flush()
     if args.save is not None:
-        print("Type save to create the file, or press Return to cancel.", file=sys.stderr)
+        diagnostic("Type save to create the file, or press Return to cancel.")
         if sys.stdin is None or sys.stdin.buffer.readline(6) != b"save\n":
-            print("Cancelled.", file=sys.stderr)
+            diagnostic("Cancelled.")
             return
         fd = os.open(args.save, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as out:

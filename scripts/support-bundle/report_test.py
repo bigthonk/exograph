@@ -136,7 +136,8 @@ else:
             ({"cut": True}, "partial"), ({"write_vaults": None}, "partial"),
             ({"write_vaults": [PRIVATE]}, "partial"),
             ({"config_error": PRIVATE}, "config"),
-            ({"chain": None}, "partial"), ({"chain": [None, AGENT]}, "partial"),
+            ({"chain": None}, "partial"), ({"chain": []}, "partial"),
+            ({"chain": [None, AGENT]}, "partial"),
             ({"identity_trust": [PRIVATE]}, "partial"),
             ({"identity_trust": "hosted"}, "mismatch"),
             ({"chain": ["person:" + PRIVATE, AGENT]}, "mismatch"),
@@ -186,6 +187,17 @@ else:
         self.check_output_privacy(result.stdout, result.stderr)
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(self.binary.read_bytes().startswith(b"#!"))
+
+    def test_closed_stderr_keeps_the_preview_exact(self):
+        self.fake(self.status())
+        command = ["sh", "-c", 'exec "$@" 2>&-', "sh", *self.command("--save", str(self.save))]
+        for reply in (b"no\n", b"save\n"):
+            result = subprocess.run(command, env=self.env, input=reply,
+                                    capture_output=True, timeout=20)
+            self.check_output_privacy(result.stdout, result.stderr)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(json.loads(result.stdout)["status"], "ok")
+        self.assertEqual(result.stdout, self.save.read_bytes())
 
     def test_bad_arguments_are_private(self):
         for extra in [("--" + PRIVATE,), ("--for", "person:" + PRIVATE)]:
