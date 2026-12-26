@@ -19,8 +19,16 @@ that builds the model. One person spots a problem, another works out why it
 happens, and someone turns that insight into an evaluation. Years later the lab
 can catch the same mistake even if everyone involved has moved on.
 
-A model can play any of those roles. What I want to preserve is the reasoning
-that connects one contribution to the next.
+Now put the model to work inside the lab. A statistical model can find a
+pattern in failed runs, a language model can propose an explanation, and a
+deterministic program can reproduce the failure. A human can recognize that
+the evaluation itself needs to change. That insight shapes the next model,
+which can help design the next evaluation.
+
+I think that feedback loop is central to [the singularity we’re living
+through](docs/WHY.md). How fast the network gets smarter depends on how
+well its participants can share what they learn. That includes enough
+history to tell when they’ve all inherited the same mistake.
 
 Suppose five agents recommend the same change. Did they reach that conclusion
 independently, or did they all cite the same benchmark? If the benchmark turns

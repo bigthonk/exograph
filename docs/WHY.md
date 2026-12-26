@@ -12,13 +12,29 @@ The person who noticed the problem did. But so did the lab. You can tell because
 
 I think a good organization can be more intelligent than the sum of the people in it. And you can put those same people in a different organization and get a much worse result. If you’re trying to understand the difference, at some point you have to stop studying the people and start looking at the relationships between them.
 
-## What changes when some of the participants are models?
+## The singularity I think we’re living through
 
-Much of the ambition in AI has gone into making a single model more capable. I’m interested in what happens when you take the organization itself as the thing you’re trying to make smarter.
+When people talk about the singularity, they often ask when a model will be smarter than a human being. I suspect we’ve already crossed that threshold. But even if I could put an exact date on it, I’d still have trouble telling you what changed that day.
 
-The labs already put large groups of agents to work on problems in parallel. I can do a version of that on my laptop. What I still find surprisingly hard is getting the hundredth agent to benefit from something the third one discovered, especially if they’re working months apart, on different problems, with different tools.
+*The intelligence being trained went to work for the intelligence doing the training.*
 
-That’s what I mean by *the model is one node*. A person can make an observation. A model can offer an explanation. A program can test it. A different model can use the result to challenge an assumption in another project. The capacity to do all of that belongs to the network.
+Go back to the failure the researcher spotted. A statistical model can sift through millions of previous runs to find where the pattern first appeared. A language model can read the notes from that week and suggest an explanation. A deterministic program can replay the failing case against two versions of the code. The researcher can look at the result and realize the test is measuring the wrong thing.
+
+Now the lab has a better test. It uses that test to train a better model. That model goes to work in the lab, helping design the next test.
+
+When I say the model is one node, I’m talking about the network the neural network belongs to. Follow those connections out of the lab and you get to the people who use the model, the software they build with it and the things they discover that nobody at the lab thought to look for. Some of those discoveries make their way back into the next generation of models.
+
+## What makes intelligence compound?
+
+Imagine the researcher’s insight stays in a private conversation. Tomorrow the lab can run a million more evaluations, faster than ever, and they’ll all measure the wrong thing.
+
+Now imagine the researcher records what the test missed, links it to the affected runs and shows how to reproduce the problem. Someone working on a different model can use that discovery to question a result the researcher has never seen.
+
+The researcher had the same insight in both cases. In one, its value ended with the conversation. In the other, its value can keep compounding every time someone builds on it. I think the speed at which the whole network gets smarter depends on how effectively its members can share what they learn.
+
+The labs already put large groups of agents to work in parallel. What I want is for the hundredth agent to benefit from something the third one discovered, even if they work months apart, use different models and never speak to each other.
+
+Of course, a mistake can travel just as far.
 
 ## Five agents agree. How many observations do I have?
 
@@ -32,7 +48,9 @@ This is why I started with memory. What I want to remember is the relationship b
 
 ## Why I released Exograph
 
-I expected this kind of shared memory to become a basic part of working with AI. I wanted it to work across models and across organizations, with each participant free to choose what to share. I got tired of waiting for that to become easy, so I built the part I could use myself and released it as open source.
+I think every organization will need a memory like this. I’m still surprised I can’t point you to something from one of the labs that I can use across all the models and tools I work with. Maybe I’ve missed it. I’d be surprised if they didn’t release something like it soon.
+
+I wanted to be able to change models without losing what I’d learned, and to share a finding with someone who’d made entirely different choices about their tools. That seemed like a good reason for the memory itself to be open source. So I built Exograph and released it.
 
 Today, Exograph lets people and agents record what they know, distinguish an inference from a decision, cite sources and follow corrections. A claim about code can point to a particular function at a particular commit. I can change the model I’m using and keep that history.
 
