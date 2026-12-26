@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Compare today's evidence with surviving observations stamped through a given day."""
+import argparse
+from datetime import date
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent / "current-answer"), str(HERE.parents[1] / "eval")]
+import current_answer as resolver  # noqa: E402
+from snapshot import Incomplete, Unavailable, config, offline, serving, snapshot  # noqa: E402
+
+
+def day(text):
+    if date.fromisoformat(text).isoformat() != text:
+        raise ValueError("expected YYYY-MM-DD")
+    return text
+
+
+def stamp(obs):
+    try:
+        return day(obs.get("written", ""))
+    except ValueError:
+        return None
+
+
+def unknown(reason):
+    return {"state": "unknown", "reason": reason, "current": []}
+
+
+def log_gap(files):
+    """Missing logged text might be an edit, a deletion or an abandoned write."""
+    present = {}
+    for name, text in files.items():
+        if not name.startswith(".exograph/writes/"):
+            continue
+        for row in text.split("\n"):
+            if not row:
+                continue
+            entry = json.loads(row)
+            if "write" in entry and "note" not in entry:  # a read-set continuation
+                continue
+            note = entry["note"]
+            if not entry["lines"] or note not in files:
+                return True
+            if note not in present:
+                present[note] = set(files[note].split("\n"))
+            if any(line not in present[note] for line in entry["lines"]):
+                return True
+    return False
+
+
+def broken(obs):
+    return (obs["category"] in ("supersedes", "contradiction", "endorsed")
+            and (not obs["pointers"] or not all(p["resolved"] for p in obs["pointers"])))
+
+
+def project(client, args, files):
+    """Blank excluded rows, keeping physical line numbers. Take no derived dates or links."""
+    reader = resolver.Reader(client)
+    projected = dict(files)
+    undated_targets = set()
+    gap = False
+    for name, text in files.items():
+        if name.startswith(("sources/", ".exograph/")):
+            continue
+        loc = {"vault": args.vault, "note": name,
+               "checksum": "sha256:" + hashlib.sha256(text.encode()).hexdigest()}
+        whole = reader.whole(loc)
+        if whole is None:
+            raise Incomplete
+        rows = text.split("\n")
+        for number, obs in whole[1].items():
+            written = stamp(obs)
+            if written is None:
+                undated_targets.update(p["line_id"] for p in obs["pointers"])
+            if written is None or written > args.recorded_through:
+                rows[number - 1] = ""
+            # A dangling correction can be the only sign of a since-edited decision,
+            # even when the new wording no longer matches. Never return its details.
+            gap |= broken(obs)
+        projected[name] = "\n".join(rows)
+    return projected, undated_targets, gap
+
+
+def resolve(client, args):
+    # The same resolver as current-answer, for an exact path in a static, private copy.
+    reader = resolver.Reader(client)
+    loc = {"vault": args.vault, "note": args.note}
+    where = {"vault": [args.vault], "path": resolver.within(loc)}
+    answer = resolver.Answer(reader, args.query, where, args.effective, resolver.note_of(loc))
+    while True:
+        calls = len(reader.asked)
+        result = answer.result()
+        if len(reader.asked) == calls:
+            break
+    result.pop("leads")  # can include whole-note locations and unrelated partial matches
+    result.pop("on")  # labelled effective in the report
+    lines = [line.obs for line in reader.lines.values()]
+    days = [written for obs in lines if (written := stamp(obs))]
+    warnings = []
+    if len(days) != len(set(days)):
+        warnings.append("same_day_order_unknown")
+    if any(broken(obs) for obs in lines):
+        warnings.append("missing_or_edited_target")
+    if any(not obs.get("provenance") or not obs["sources"]
+           or any(not s["resolved"] for s in obs["sources"]) for obs in lines):
+        warnings.append("incomplete_evidence")
+    result["warnings"] = warnings
+    return result, answer
+
+
+def historical_citations(result):
+    # The checksum belongs to a synthetic note. Only cite the surviving rows,
+    # and leave the source references as written, without today's file metadata.
+    for group in ("current", "previous", "unconfirmed", "upcoming", "undated"):
+        for line in result[group]:
+            line.pop("checksum")
+            line.pop("has_source")
+            for source in line["sources"]:
+                source.pop("file")
+                source.pop("resolved")
+            for anchor in line["anchors"]:
+                anchor.pop("drift")
+
+
+def compare(args, scratch):
+    original = config(args.root)
+    settings = offline(args.binary, scratch, original)
+    # status on the config alone runs the server's real chain and ceiling checks
+    # before we even enter the selected vault.
+    with serving(args, scratch / "access", settings, {}):
+        pass
+    files = snapshot(args.root, args.vault)
+    if args.note not in files or args.note.startswith(("sources/", ".exograph/")):
+        raise Unavailable
+    with serving(args, scratch / "all", settings, files) as client:
+        current, answer = resolve(client, args)
+        missing = any(stamp(line.obs) is None for line in answer.seeds)
+        projected, targets, gap = project(client, args, files)
+
+    with serving(args, scratch / "then", settings, projected) as client:
+        recorded, past = resolve(client, args)
+        for line in past.reader.lines.values():
+            written = stamp(line.obs)
+            if written is None or written > args.recorded_through:
+                raise Incomplete
+            # An unstamped objection, replacement or endorsement need not match the query.
+            missing |= line.obs["loc"]["line_id"] in targets
+        historical_citations(recorded)
+    if missing:
+        recorded = unknown("missing_write_day")
+    elif gap or log_gap(files) or "missing_or_edited_target" in recorded["warnings"]:
+        recorded = unknown("missing_or_edited_history")
+    elif current["reason"] == "incomplete":
+        recorded = unknown("incomplete")
+    if snapshot(args.root, args.vault) != files or config(args.root) != original:
+        raise Incomplete
+    return current, recorded
+
+
+def report(args):
+    try:
+        # Avoid even tempfile's directory probes in a TMPDIR inside the source.
+        scratch = Path("/tmp").resolve()
+        if scratch.is_relative_to(args.root.resolve()):
+            raise Incomplete
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            current, recorded = compare(args, Path(tmp))
+    except Unavailable:
+        current = recorded = unknown("not_found")
+    except (Incomplete, OSError, ValueError, KeyError, TypeError, RuntimeError,
+            resolver.DamagedText, resolver.Moved, resolver.ToolError):
+        current = recorded = unknown("incomplete")
+    return {
+        "current_evidence": {"effective": args.effective, **current},
+        "recorded": {"effective": args.effective, "recorded_through": args.recorded_through, **recorded},
+        "limits": [
+            "Surviving stamped observations only. This cannot prove what anyone knew.",
+            "Edits and deletions may be undetectable. No historical snapshot is available.",
+            "The cutoff includes the whole local day. Stamps cannot order writes within a day.",
+            "Permissions, note titles and source files are checked as they stand today.",
+        ],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--binary", default="exograph")
+    parser.add_argument("--root", required=True, type=Path)
+    parser.add_argument("--as", required=True, dest="actor")
+    parser.add_argument("--for", action="append", dest="chain", default=[])
+    parser.add_argument("--vault", required=True)
+    parser.add_argument("--note", required=True, help="exact derived note path in this vault")
+    parser.add_argument("--effective", required=True, type=day)
+    parser.add_argument("--recorded-through", required=True, type=day)
+    parser.add_argument("query", help="words from a decision in the note")
+    args = parser.parse_args()
+    if not resolver.words_of(args.query) or len(args.query.encode()) > resolver.MAX_QUERY:
+        parser.error("give decision words up to 4096 bytes")
+    print(json.dumps(report(args), indent=2))
+
+
+if __name__ == "__main__":
+    main()
