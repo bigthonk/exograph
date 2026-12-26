@@ -189,7 +189,7 @@ Ubuntu 24.04. The other checks of these files are in the [release review](../lau
 | Palette open within 50 ms | local, hosted | local, hosted | The same |
 | Select, facet and drawer within 100 ms | local, hosted | hosted | The same |
 | The first note takes the place of the steps, on a phone | local | | [#854](https://github.com/bigthonk/exograph/issues/854), in part a fault of 0.2.0 |
-| Quick capture: a stale edit keeps the draft | hosted | | The check scans during a fade |
+| Quick capture: a stale edit keeps the draft | hosted | | The check scanned during a fade |
 | By keyboard to Setup and back, at 390px | local | | The same |
 
 - **The time limits** were [measured again](https://github.com/bigthonk/exograph/actions/runs/51877444544) beside a plain page that has nothing of Exograph. On that page,
@@ -200,7 +200,7 @@ Ubuntu 24.04. The other checks of these files are in the [release review](../lau
 - **The two fades.** axe read the contrast of a dialog while it appeared, or of a button while it changed colour. Repeated on
   Apple silicon, quick capture passed 14 of 16 and the way to Setup 15 of 16, and all three failures were that contrast. On Linux, the published
   program failed on the same elements once its animations were slowed down, and passed at the same slow speed
-  when the scan waited for them to end. The colours at rest pass. The check has waited for them since
+  when the scan waited for them to end. The colours at rest pass. The check has waited for fades since
   [#873](https://github.com/bigthonk/exograph/pull/873), which came after the tag.
 - **#854** is described in the [release review](../launch/release-review/README.md#the-two-checks-that-race). The note is written and
   on the map, but 0.2.0 can leave it without its name and selection. `main` has the fix.
