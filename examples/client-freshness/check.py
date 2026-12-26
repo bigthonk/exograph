@@ -1,6 +1,7 @@
 """Read one JSON note_append receipt per line on a single local MCP session."""
 
 import argparse
+from contextlib import suppress
 import json
 from pathlib import Path
 import subprocess
@@ -50,16 +51,20 @@ def main():
                 failed = True
             if report["reason"] in ("deadline", "transport"):
                 server.proc.kill()
+                server.proc.wait()
                 break
     finally:
         proc = server.proc
-        try:
+        # After a timeout the adapter thread can still be unwinding.
+        with suppress(OSError, ValueError, RuntimeError):
             proc.stdin.close()
+        try:
             proc.wait(timeout=1)
-        except (OSError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-        proc.stdout.close()
+        with suppress(OSError, ValueError, RuntimeError):
+            proc.stdout.close()
     return int(failed or proc.returncode != 0)
 
 

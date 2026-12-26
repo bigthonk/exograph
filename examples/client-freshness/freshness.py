@@ -16,7 +16,7 @@ def _valid(ack):
                 and re.fullmatch(r"[^*?\\\[\]\x00-\x1f]+\.md", note)
                 and len(note) <= 1024 and len(note.split("/")) <= 64
                 and not any(p.startswith((".", "-")) or not p for p in note.split("/"))
-                and not ack.get("unresolved")
+                and not ack.get("unresolved") and not ack.get("cut")
                 and isinstance(ack["written"], list) and 0 < len(ack["written"]) <= 50
                 and len({w["line"] for w in ack["written"]}) == len(ack["written"])
                 and all(type(w["line"]) is int and w["line"] > 0
@@ -48,7 +48,7 @@ def _relations(read, edges, lines, quotes, locations):
         if any(source["resolved"] is not True for source in line["sources"]):
             return False
         titles = re.findall(r"src:\[\[([^\]]+)\]\]", quotes[i])
-        if titles and titles != [source["target"] for source in line["sources"]]:
+        if titles != [source["target"] for source in line["sources"]]:
             return False
         if line["category"] == "supersedes":
             targets = re.findall(r"\[\[([^\]]+)#\^([a-f0-9]{12})\]\]", quotes[i])
@@ -62,7 +62,8 @@ def _relations(read, edges, lines, quotes, locations):
                     return False
                 for n in matches:
                     replacements[n].append(locations[i])
-        elif line["pointers"]:
+        elif (line["pointers"] or line["category"] in ("endorsed", "contradiction")
+              or "#^" in quotes[i]):
             return False
     expected = [dict(line=i, by=replacements[i]) for i in sorted(replacements)]
     if read.get("superseded", []) != expected:
@@ -156,12 +157,13 @@ def check(call, ack, *, timeout=5, attempts=20):
 
     def result(status, reason):
         elapsed = time.monotonic() - start
-        if elapsed >= timeout:
-            status, reason = "unknown", "deadline"
+        if status == "fresh" and elapsed >= timeout:
+            status, reason = "unknown", "budget_exhausted"
         return dict(status=status, reason=reason, attempts=count,
                     observed=observed, elapsed_ms=round(elapsed * 1000, 3))
 
-    if not 0 < timeout <= 300 or type(attempts) is not int or not 1 <= attempts <= 100:
+    if (type(timeout) not in (int, float) or not 0 < timeout <= 300
+            or type(attempts) is not int or not 1 <= attempts <= 100):
         raise ValueError("timeout must be in (0, 300] and attempts in [1, 100]")
     if not _valid(ack):
         return result("unknown", "invalid_reference")
@@ -173,15 +175,14 @@ def check(call, ack, *, timeout=5, attempts=20):
                        query="- [", verbosity="detailed", limit=200),
         "links": dict(vault=vault, note=note, direction="out", kind=["relation"], limit=200),
     }
-    while count < attempts:
-        if time.monotonic() >= deadline:
-            return result("unknown", "deadline")
+    status, reason = "unknown", "budget_exhausted"
+    while count < attempts and time.monotonic() < deadline:
         count += 1
         observed, responses = {}, {}
         status, reason = "unknown", "incomplete"
         for tool, args in probes.items():
             if time.monotonic() >= deadline:
-                return result("unknown", "deadline")
+                return result("unknown", "budget_exhausted")
             try:
                 answer = _bounded(call, tool, args, deadline)
                 if answer is None:
@@ -218,6 +219,9 @@ def check(call, ack, *, timeout=5, attempts=20):
                         return result("fresh", "consistent")
                 except (KeyError, IndexError, TypeError, ValueError, AttributeError):
                     pass  # Missing evidence cannot establish a negative.
-        if count < attempts:
-            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+        # An idle reader can serve the next receipt. Preserve the last
+        # completed result when there isn't time to start another round.
+        if count == attempts or deadline - time.monotonic() <= 0.1:
+            break
+        time.sleep(0.1)
     return result(status, reason)

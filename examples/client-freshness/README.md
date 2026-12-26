@@ -39,15 +39,19 @@ python3 examples/client-freshness/check.py --binary rattle/rust/target/debug/exo
 ```
 
 Use your own configured identity. Share only `vault`, `note`, `checksum` and
-`written` (line numbers and line IDs) plus `unresolved` if present, and only
+`written` (line numbers and line IDs) plus `unresolved` and `cut` if present, and only
 with readers entitled to those details. The check uses the exact vault and
 note from the receipt. It never assumes the writer's identity or reads vault
 files. Local `serve` can perform its usual background indexing. To test an
 already open editor session, import the helper there. A separate command
 only measures its own session.
 
-The command exits 0 if all checks passed and 1 on a warning. A deadline or
-transport failure ends the stream. The default budget per check is 5 seconds
+The command exits 0 if all checks passed and 1 on a warning. An in-flight
+timeout (`deadline`) or transport failure ends the stream. If the remaining
+time cannot cover the next 100 ms pause, you get the last round's result.
+An incomplete round that runs out of time between calls or during validation
+gives `unknown` with `budget_exhausted`. Both leave the stream open.
+The default budget per check is 5 seconds
 and 20 attempts, whichever runs out first. The maximum is 300 seconds and
 100 attempts. The monotonic clock starts on entry to `check` and includes
 the first handshake, calls and waits of up to 100 ms between rounds.

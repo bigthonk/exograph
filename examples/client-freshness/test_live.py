@@ -40,7 +40,7 @@ class Live(unittest.TestCase):
         source.write_text(SOURCE)
         binary = os.environ["EXOGRAPH_BIN"]
         writer = mcp.Server(binary, self.root, ["--as", "person:ana"])
-        with self.reader(binary, "--attempts", "10") as reader:
+        with self.reader(binary, "--attempts", "5") as reader:
             def sample(ack):
                 print(json.dumps(ack), file=reader.stdin, flush=True)
                 report = json.loads(reader.stdout.readline())
@@ -68,6 +68,7 @@ class Live(unittest.TestCase):
                     if i == 0:
                         first = ack
                 self.assertEqual(sample(first)["status"], "stale")
+                self.assertEqual(sample(ack)["status"], "fresh")
                 private = append(dict(append_args(0, None), vault="person/ana"))
                 for ref in (private, dict(ack, note="missing.md")):
                     report = sample(ref)
@@ -80,6 +81,11 @@ class Live(unittest.TestCase):
                 writer.close()
                 writer.proc.stdout.close()
                 timer.cancel()
+
+        with self.reader(binary) as reader:
+            output, _ = reader.communicate(json.dumps(ack) + "\n", timeout=10)
+            self.assertEqual(json.loads(output)["status"], "fresh")
+            self.assertEqual(reader.returncode, 0)
 
     def test_stalled_handshake(self):
         binary = self.root / "stalled"

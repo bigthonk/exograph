@@ -1,6 +1,7 @@
 """Negative controls based on eval/freshness. No server needed."""
 
 from copy import deepcopy
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -12,13 +13,27 @@ from freshness import check
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "eval/freshness"))
 from freshness_test import corrected  # noqa: E402
-from decision import NOTE, SOURCE, SOURCE_PATH, checksum  # noqa: E402
+from decision import Decision, NOTE, SOURCE, SOURCE_PATH, append_args, checksum  # noqa: E402
 
 OLD = checksum(b"earlier")
 
 
-def fixture():
-    d = corrected()
+def cited_timetable():
+    """Use the evaluator's correction with source tokens in the actual bytes."""
+    data, previous = b"", None
+    for i in range(3):
+        obs, = append_args(i, previous)["observations"]
+        text = (f"[{obs['category']}] {obs['text']} #stated (by:ana 2026-12-01) "
+                f"src:[[Dispatch]] @m{i + 1} ({obs['date']})")
+        data += f"- {text}\n".encode()
+        written = dict(line=i + 1, line_id=sha256(text.encode()).hexdigest()[:12])
+        ack = dict(NOTE, checksum=checksum(data), written=[written])
+        previous = Decision(data, ack, previous)
+    return previous
+
+
+def fixture(d=None):
+    d = d or cited_timetable()
     old, _, new = d.locations
     ack = dict(d.note, written=[dict(line=3, line_id=new["line_id"])])
     lines = [dict(loc=loc, category="decision", sources=[dict(target="Dispatch", resolved=True)],
@@ -113,7 +128,7 @@ class Freshness(unittest.TestCase):
             lambda a: a["links"]["edges"].pop(0),
             lambda a: a["links"]["edges"][0]["to"].update(note="sources/other.md"),
             lambda a: a["links"]["edges"][-1]["to"].update(line_id="0" * 12),
-            lambda a: a["links"]["edges"][0]["from"].update(vault="person:other"),
+            lambda a: a["links"]["edges"][0]["from"].update(vault="person/other"),
         ]:
             with self.subTest(mutate=mutate):
                 _, self.answers = fixture()
@@ -122,6 +137,47 @@ class Freshness(unittest.TestCase):
         self.ack["written"][0]["line_id"] = "0" * 12
         _, self.answers = fixture()
         self.assertNotEqual(self.once()["status"], "fresh")
+
+    def test_index_invents_citations_missing_from_the_bytes(self):
+        self.ack, self.answers = fixture(corrected())
+        self.assertEqual(self.once()["status"], "unknown")
+
+    def test_dropped_endorsement_or_contradiction(self):
+        for category in ("endorsed", "contradiction"):
+            with self.subTest(category=category):
+                self.ack, self.answers = fixture()
+                read = self.answers["read"]
+                hits = self.answers["search"]["hits"]
+                edges = self.answers["links"]["edges"]
+                # A different review replaces the correction in the fixture.
+                # Omit its pointer and edge, retaining the real citation.
+                read.pop("superseded")
+                read["lines"][0].pop("superseded_by")
+                hits[0].pop("superseded_by")
+                edges.pop()
+                last = read["lines"][-1]
+                last.update(category=category, pointers=[])
+                read["text"] = read["text"].replace("[supersedes]", f"[{category}]")
+                quote = read["text"].splitlines()[-1]
+                digest = checksum(read["text"].encode())
+                line_id = sha256(quote[2:].encode()).hexdigest()[:12]
+                self.ack.update(checksum=digest, written=[dict(line=3, line_id=line_id)])
+                read["loc"]["checksum"] = digest
+                last["loc"]["line_id"] = line_id
+                hits[-1]["text"] = [quote]
+                for line, hit, edge in zip(read["lines"], hits, edges):
+                    line["loc"]["checksum"] = digest
+                    hit.update(line=line, loc=line["loc"])
+                    edge["from"] = line["loc"]
+                self.assertEqual(self.once()["status"], "unknown")
+
+    def test_no_time_for_retry_keeps_completed_result(self):
+        def call(tool, args):
+            return False, {"error": {"code": "not_indexed"}}
+
+        result = check(call, self.ack, timeout=0.25)
+        self.assertEqual(result["status"], "stale")
+        self.assertEqual(result["reason"], "not_indexed")
 
     def test_incomplete_or_missing_is_unknown(self):
         for tool, fields in [
@@ -158,6 +214,7 @@ class Freshness(unittest.TestCase):
 
     def test_bad_budgets_never_probe(self):
         for options in [dict(timeout=float("nan")), dict(timeout=0),
+                        dict(timeout=True), dict(timeout="5"),
                         dict(attempts=0), dict(attempts=101), dict(attempts=1.5)]:
             with self.assertRaises(ValueError):
                 check(self.fail, self.ack, **options)
@@ -194,7 +251,8 @@ class Freshness(unittest.TestCase):
     def test_bad_reference_never_probes(self):
         for fields in [dict(vault="team/*"), dict(note="*.md"), dict(written=[]),
                        dict(checksum=""), dict(written=[{}]), dict(unresolved=[{}]),
-                       dict(note="../schedule.md"), dict(written=self.ack["written"] * 2)]:
+                       dict(note="../schedule.md"), dict(written=self.ack["written"] * 2),
+                       dict(cut=True)]:
             calls = []
             result = check(lambda *args: calls.append(args), dict(self.ack, **fields))
             self.assertEqual(result["status"], "unknown")
