@@ -135,7 +135,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(before, self.lookup())
 
     def test_changed_source_list_and_quoted_tokens(self):
-        result = "Run #1 (cold) recorded [[a]] and #hunch as data"
+        result = "Run #1 (cold) recorded [[a]], #hunch, @effective and code:// as data"
         self.save(dict(RUN, result=result))
         extra = "sources/second.md"
         (self.vault / extra).write_text("# Second\n\nRepeat on a different set.\n")
@@ -145,6 +145,16 @@ class Handoff(unittest.TestCase):
         self.assertEqual(row["assessment"], "new question")
         self.assertEqual(list(row["changed"]), [extra])
         self.assertIn(SOURCE, row["matched"])
+        self.save(dict(RUN, sources=[SOURCE, extra]))
+        reordered = self.lookup(sources=[extra, SOURCE])["runs"][-1]
+        self.assertFalse(reordered["changed"])
+        self.assertEqual(reordered["assessment"], "previously refuted under these premises")
+
+    def test_missing_executable(self):
+        self.env["EXOGRAPH_BINARY"] = str(self.home / "missing")
+        message = self.call("lookup", PROPOSAL, error=True)
+        self.assertIn("EXOGRAPH_BINARY", message)
+        self.assertNotIn(".exograph-dev.json", message)
 
     def test_failed_and_small_sample(self):
         self.save(dict(RUN, outcome="failed", sample=0, result="Harness timed out"))

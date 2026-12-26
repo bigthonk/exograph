@@ -98,6 +98,8 @@ Neither is evidence against the hypothesis. A tool error stops the command.
 ## Scope and limitations
 
 - The helper checks identity through `status` and uses `read` within one vault.
+  It uses the [dev-memory client](../dev-memory/memory.py), so the reported
+  harness is `exograph-dev-memory 1`. It takes no settings from that example.
   Only `save` calls `note_append`. Local identities assume a [trusted machine](../team/README.md#local-identities-assume-a-trusted-machine).
   Everyone who can read that vault can read the result and cited paths.
   Keep sensitive inputs, previews and output private. Confirmation guards
@@ -106,8 +108,9 @@ Neither is evidence against the hypothesis. A tool error stops the command.
   `experiments/negative-results.md`, then use its exact wording in `lookup`.
   The helper reads that note in full and skips superseded lines. Each
   `[experiment-v1]` observation is a writer's `#stated` account. It carries
-  searchable JSON and ordinary source citations. Lookup compares strings
-  literally, ignoring key order and source order. Every difference counts.
+  searchable JSON and ordinary source citations. Lookup compares all premise
+  values exactly, including sample size and minimum. Key and source order
+  do not matter.
 - Cite 1–20 distinct `sources/…md` paths with simple names in that vault.
   The JSON including checksums must fit 2,000 characters. This is for small
   ledgers. The helper checks indexed whole-file checksums, even for a change

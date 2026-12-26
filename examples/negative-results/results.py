@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dev-memory"))
@@ -167,8 +168,10 @@ def main():
         parser.error("Only save requires --confirm from preview.")
     data = json.load(sys.stdin, object_pairs_hook=unique)
     validate(data, capture=args.action != "lookup")
-    config = dict(root=str(args.root.resolve()), project=None,
-                  binary=os.environ.get("EXOGRAPH_BINARY", "exograph"))
+    binary = shutil.which(os.environ.get("EXOGRAPH_BINARY", "exograph"))
+    if not binary:
+        raise Stop("Set EXOGRAPH_BINARY to the executable or put exograph on PATH.")
+    config = dict(root=str(args.root.resolve()), project=None, binary=binary)
     with Session(config, [args.actor]) as session:
         note = session.note(args.vault, NOTE)
         if note and note["path"] != NOTE:
