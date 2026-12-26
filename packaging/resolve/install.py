@@ -191,14 +191,20 @@ def setup(args):
     print("Done. Restart the client.")
 
 
+def nonempty_path(value):
+    if not value.strip():
+        raise argparse.ArgumentTypeError("expected a nonempty path")
+    return Path(value)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("client", choices=["claude-code", "codex"])
-    parser.add_argument("--root", type=Path)
+    parser.add_argument("--root", type=nonempty_path)
     parser.add_argument("--as", dest="actor")
     parser.add_argument("--for", dest="chain", action="append", default=[])
     parser.add_argument("--binary", help="portable executable (default: exograph on PATH)")
-    parser.add_argument("--source", type=Path, help="offline examples directory")
+    parser.add_argument("--source", type=nonempty_path, help="offline examples directory")
     parser.add_argument("--remove", action="store_true")
     parser.add_argument("--apply", action="store_true", help="make the previewed changes")
     args = parser.parse_args()

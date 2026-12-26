@@ -190,6 +190,12 @@ class Installed(unittest.TestCase):
                 self.setup_client("codex", "--remove", "--apply", option, "unused", fail=True)
                 self.assertIn(NAME, self.servers("codex"))
 
+    def test_empty_paths_do_not_select_the_working_directory(self):
+        shutil.copy2(self.root / "exograph.toml", self.home / "exograph.toml")
+        for option in ("--root", "--source"):
+            with self.subTest(option=option):
+                self.setup_client("codex", option, "", fail=True)
+
     def test_download_error(self):
         command = ["install.py", "codex", "--root", str(self.root), "--as", "person:nora", "--apply"]
         with (patch.dict(os.environ, self.env), patch.object(sys, "argv", command),
