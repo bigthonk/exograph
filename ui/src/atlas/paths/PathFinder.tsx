@@ -105,9 +105,15 @@ const Connections = memo(function Connections({
               : 'Choose a visible note with a current listing for this date.'}
           </p>
         )}
+        {available && destination && !chosen && (
+          <p>Destination is no longer visible. Check the filters, date or loaded vaults.</p>
+        )}
         {graph.incomplete && (
           <p>
-            Coverage is incomplete. Check for unloaded vaults, missing sources or partial listings.
+            Coverage is incomplete.{' '}
+            {graph.unlisted
+              ? `No current listing for ${graph.unlisted} ${graph.unlisted === 1 ? 'vault' : 'vaults'}. Open them in the tree or check for errors.`
+              : 'Check for missing sources or partial listings.'}
           </p>
         )}
         {graph.limited && <p>Search limit reached. Some sources or links were skipped.</p>}

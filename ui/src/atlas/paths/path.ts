@@ -24,6 +24,7 @@ export interface PathGraph {
   records: Map<string, RecordRef>;
   neighbours: Map<string, Step[]>;
   incomplete: boolean;
+  unlisted: number;
   limited: boolean;
 }
 
@@ -42,14 +43,20 @@ export function pathGraph(
   let incomplete =
     !overview || overview.cut || !!snapshot.error || snapshot.pendingAsOf !== undefined;
   let limited = false;
+  let unlisted = 0;
   let sources = 0;
   const current = new Map<string, VaultState>();
   const filtered = new Set<string>();
-  for (const { id, notes } of overview?.vaults ?? []) {
+  // Spend both the shelf and edge budgets on the starting vault first.
+  const vaults = overview?.vaults ?? [];
+  const first = vaults.find((v) => v.id === focusedVault);
+  const ordered = first ? [first, ...vaults.filter((v) => v !== first)] : vaults;
+  for (const { id, notes } of ordered) {
     if (filters.hiddenVaults.has(id)) continue;
     const vault = snapshot.vaults.get(id);
     const layout = scene.vaults.get(id);
     if (!vault || vault.status !== 'ready' || vault.refreshing || vault.asOf !== asOf) {
+      unlisted++;
       incomplete = true;
       continue;
     }
@@ -115,7 +122,7 @@ export function pathGraph(
   }
   // Count even discarded edges against the limit. Use the page edges so a
   // missing endpoint can be distinguished from one excluded by the filters.
-  const scan = (vault: VaultState, id: string) => {
+  for (const [id, vault] of current) {
     const take = Math.min(vault.edges.length, MAX_EDGES - scanned);
     if (take < vault.edges.length) limited = true;
     scanned += take;
@@ -131,14 +138,7 @@ export function pathGraph(
       const name = kind === 'citation' ? 'src' : (edge.name ?? 'relates_to');
       connect(a, b, kind, name);
     }
-  };
-  // A dense earlier vault must not crowd out the starting vault's own links.
-  const first = focusedVault === null ? undefined : current.get(focusedVault);
-  if (focusedVault !== null && first) {
-    scan(first, focusedVault);
-    current.delete(focusedVault);
   }
-  current.forEach(scan);
   // Stable ties regardless of page or vault arrival order. Prefer a direct
   // citation over a parallel reference between the same two records.
   for (const list of neighbours.values())
@@ -149,7 +149,7 @@ export function pathGraph(
         Number(a.reverse) - Number(b.reverse) ||
         compare(a.name, b.name),
     );
-  return { records, neighbours, incomplete, limited };
+  return { records, neighbours, incomplete, limited, unlisted };
 }
 
 function compare(a: string, b: string) {

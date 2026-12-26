@@ -49,6 +49,8 @@ it('includes the selected writer’s served record across vaults only at Now', a
   await act(() => router.navigate(path + '&as_of=2026-12-01'));
   await screen.findByText(/Only relations and citations/);
   await screen.findByRole('option', { name: /Venue plan/ });
+  expect(screen.getByRole('combobox', { name: 'Destination' })).toBe(target);
+  expect(target).toHaveDisplayValue(/Venue plan/);
   expect(screen.queryByRole('list', { name: 'Connection path' })).toBeNull();
 });
 
@@ -110,6 +112,19 @@ it('follows Tickets to Capacity by keyboard, preserving the date and filters', a
   expect(screen.getByRole('checkbox', { name: 'inferred' })).toBeChecked();
 });
 
+it('restores the entry’s filters on Forward from another view', async () => {
+  const user = userEvent.setup();
+  const router = renderApp(graphClient({ world: fair() }), '/search');
+  await act(() => router.navigate('/atlas?vault=eng&note=tickets.md'));
+  await screen.findByRole('button', { name: 'Find a path' });
+  await user.click(screen.getByRole('checkbox', { name: 'stated' }));
+  await act(() => router.navigate(-1));
+  expect(router.state.location.pathname).toBe('/search');
+  await act(() => router.navigate(1));
+  await screen.findByRole('button', { name: 'Find a path' });
+  expect(screen.getByRole('checkbox', { name: 'stated' })).toBeChecked();
+});
+
 it('recomputes the route as a filter hides a bridge, without changing the selection', async () => {
   const user = userEvent.setup();
   const client = graphClient({ world: fair() });
@@ -129,6 +144,12 @@ it('recomputes the route as a filter hides a bridge, without changing the select
   expect(router.state.location.search).toBe('?vault=eng&note=tickets.md');
   await user.click(stated);
   expect(list()).toHaveTextContent('Seating');
+  await user.selectOptions(target, within(target).getByRole('option', { name: /Seating/ }));
+  await user.click(stated);
+  expect(screen.getByText(/Destination is no longer visible/)).toBeVisible();
+  expect(list()).toBeNull();
+  await user.click(stated);
+  expect(target).toHaveDisplayValue(/Seating/);
 });
 
 it('shows reverse direction and warns of missing coverage on both hits and misses', async () => {

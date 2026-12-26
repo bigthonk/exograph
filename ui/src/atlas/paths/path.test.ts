@@ -68,18 +68,27 @@ it('distinguishes a listed empty vault from missing coverage and a source-only v
     vaults: [...overview.vaults, { id: 'extra', notes: 0 }],
   };
   const vaults = new Map(snapshot.vaults);
-  const incomplete = () =>
-    pathGraph(scene, { ...snapshot, overview: overviewWithEmpty, vaults }, NO_FILTERS, 'eng')
-      .incomplete;
+  const view = () =>
+    pathGraph(scene, { ...snapshot, overview: overviewWithEmpty, vaults }, NO_FILTERS, 'eng');
   // The overview counts derived notes alone. An unlisted vault can still have sources.
-  expect(incomplete()).toBe(true);
+  expect(view()).toMatchObject({ incomplete: true, unlisted: 1 });
   const empty = { ...shared, folders: [], loaded: 0, total: 0, sources: [], edges: [] };
   vaults.set('extra', empty);
-  expect(incomplete()).toBe(false);
+  expect(view()).toMatchObject({ incomplete: false, unlisted: 0 });
   vaults.set('extra', { ...empty, sources: shared.sources });
-  expect(incomplete()).toBe(true);
+  expect(view().incomplete).toBe(true);
   vaults.set('extra', { ...empty, cut: true });
-  expect(incomplete()).toBe(true);
+  expect(view().incomplete).toBe(true);
+});
+
+it('keeps sources from the starting vault when another shelf fills the budget', async () => {
+  const { scene, snapshot } = await listed(
+    [{ kind: 'citation', from: at('0', 'shared'), to: at('sources/0', 'shared') }],
+    MAX_SOURCES,
+  );
+  const graph = pathGraph(scene, snapshot, NO_FILTERS, 'shared');
+  expect(graph.limited).toBe(true);
+  expect(findPath(graph, key('0', 'shared'), key('sources/0', 'shared')).steps).toHaveLength(1);
 });
 
 it('checks the starting vault before an earlier vault can exhaust the budget', async () => {
