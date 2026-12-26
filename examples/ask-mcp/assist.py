@@ -94,11 +94,13 @@ def request(answer, policy, vault):
         return None, "vault_not_allowed"
     if not answer["evidence"]:
         return None, "nothing_to_send"
+    if answer["status"] == "not_checked":   # lines can be missing, and nobody can say which
+        return None, "not_checked"
     ids = {x["id"] for x in answer["evidence"]}
 
     def here(keys):   # a line that the answer does not show is named by its note
         return [key for key in keys if key in ids]
-    body = {"instructions": INSTRUCTIONS, "question": answer["question"], "day": answer["day"], "status": answer["status"],
+    body = {"instructions": INSTRUCTIONS, "question": answer["question"], "day": answer["day"], "status": answer["status"], "says": answer["says"],
             "evidence": [{"id": x["id"], "role": x["role"], "quote": x["quote"], "from": x["from"], "to": x["to"],
                           **{name: here(x[name]) for name in ("replaces", "replaced_by", "contradicts")}} for x in answer["evidence"]],
             "basis": [{"line": x["line"], "path": here(x["path"]), "standing": x["standing"]} for x in answer["basis"]],

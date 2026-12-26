@@ -102,7 +102,7 @@ stdin, asks the model and prints one JSON reply. The request holds the instructi
 shape of the reply. All six fields are required. The file is read at every call, so removing
 it withdraws consent. Keep it where an assistant cannot write.
 
-**What is sent.** The question, the day, the status, and for each line in `evidence` its id,
+**What is sent.** The question, the day, the status and its meaning, and for each line in `evidence` its id,
 role, dates, links to the others and exact text. The text includes its author stamp and the
 titles and code it cites. So is how the lines rest on each other, which origins they share and
 why something could not be followed. Names of notes and vaults, checksums and the rest are
@@ -110,6 +110,7 @@ not sent, unless the text or question has them.
 
 - A call that names no vault, or one the policy does not list, sends nothing. With a vault,
   only that vault is read for the question, so nothing sent depends on another.
+- If the answer is `not_checked` or has no evidence, nothing is sent.
 - All of the evidence is sent or none. If the request is larger than `max_bytes`, narrow the
   question with `project` or `about`. A part of a dispute would mislead.
 - There is one request per call and no second try.

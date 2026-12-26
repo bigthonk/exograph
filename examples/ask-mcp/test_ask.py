@@ -416,6 +416,7 @@ class Model(Studio):
         data, why = assist.request(a, assist.load(self.policy), "org")
         self.assertEqual((why, b"org:" in data, b"digest.md" in data), (None, False, False))
         self.assertIn(investigate.NO_STANDING, [g["why"] for g in json.loads(data)["gaps"]])
+        self.assertEqual(assist.request({**a, "status": "not_checked"}, assist.load(self.policy), "org"), (None, "not_checked"))
 
     def test_what_the_rules_found_is_told(self):
         with studio.studio(BINARY) as root:
