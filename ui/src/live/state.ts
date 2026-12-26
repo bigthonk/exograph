@@ -10,6 +10,7 @@ import type { StreamStatus } from './types';
 export interface LiveState {
   /** `idle` while no trace is mounted. */
   status: StreamStatus;
+  polling: boolean;
   /** The session chosen in the drawer; null while it follows the latest. */
   session: string | null;
   /** The drawer's "Show my own calls". */
@@ -23,6 +24,7 @@ type Listener = (now: LiveState, before: LiveState) => void;
 
 const IDLE: LiveState = {
   status: 'idle',
+  polling: false,
   session: null,
   showOwn: false,
   replaying: false,

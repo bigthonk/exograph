@@ -29,6 +29,7 @@ export interface TraceSession {
 
 export interface LiveTrace {
   status: StreamStatus;
+  polling: boolean;
   events: readonly LiveEvent[];
   visible: readonly LiveEvent[];
   latest: LiveEvent | undefined;
@@ -148,6 +149,7 @@ function replayDelay(event: LiveEvent): number {
 
 export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]): LiveTrace {
   const [status, setStatus] = useState<StreamStatus>('connecting');
+  const [polling, setPolling] = useState(false);
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [replayed, setReplayed] = useState<LiveEvent[] | null>(null);
   const [paused, setPausedState] = useState(false);
@@ -222,21 +224,25 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     const source = resolveLiveSource(injected, showOwn);
     source.start(
       {
-        onOpen: () => {
+        onOpen: (checking = false) => {
           if (!cancelled) {
+            setPolling(checking);
             opened.current = true;
             // A lost stream that opens again resumes where it stopped when it can; a
             // write it could not resume over is read by looking again (changes.ts).
             if (lostSince.current) publishMemoryChange('look');
             lostSince.current = false;
-            publishLiveState({ status: 'live' });
+            const current = readLiveState();
+            if (current.status !== 'live' || current.polling !== checking) {
+              publishLiveState({ status: 'live', polling: checking });
+            }
             setStatus('live');
             setAssertive('');
           }
         },
-        onEvent: (event) => {
+        onEvent: (event, history) => {
           if (cancelled) return;
-          publishActivity();
+          if (!history) publishActivity();
           const key = `${event.session}-${String(event.seq)}`;
           if (seen.current.has(key)) return;
           seen.current.add(key);
@@ -282,8 +288,8 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             const shown = !sessionLocked.current || event.session === chosenSession.current;
             if (opened.current && pausedRef.current && shown) setHeld((n) => n + 1);
             // The atlas paints live calls, not the history loaded before the stream opened.
-            if (opened.current && shown) publishLiveEvent(event);
-            if (opened.current && shown) {
+            if (opened.current && shown && !history) {
+              publishLiveEvent(event);
               const now = Date.now();
               if (now - lastSpoken.current >= ANNOUNCE_MS) {
                 lastSpoken.current = now;
@@ -456,6 +462,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
 
   return {
     status,
+    polling,
     events,
     visible,
     latest,

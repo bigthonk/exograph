@@ -438,6 +438,27 @@ describe('the first write', () => {
       },
     );
 
+    it('is named once it is listed, however long after an event that came in time', async () => {
+      // Not the date: the next reading is a second after the last one, in the tests after this too.
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+      const { memory, answers, onFirstMemory } = await ahead('not there');
+      act(() => {
+        publishLiveEvent(WRITTEN);
+      });
+      act(() => {
+        vi.advanceTimersByTime(LATE_MS + 1000);
+      });
+      expect(said()).toBe(FOUND);
+      vi.spyOn(memory, 'graph').mockImplementation(answers);
+      await readAfter(() => {
+        publishMemoryChange('look');
+      });
+      await waitFor(() => {
+        expect(said()).toBe(NAMED);
+      });
+      expect(onFirstMemory).toHaveBeenCalledTimes(2);
+    });
+
     it('is not told of again by a write long after it', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const { onFirstMemory } = await ahead();

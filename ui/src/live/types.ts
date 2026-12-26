@@ -56,10 +56,10 @@ export interface LiveEvent {
 export type StreamStatus = 'idle' | 'connecting' | 'live' | 'lost' | 'denied';
 
 export interface StreamHandlers {
-  onEvent: (event: LiveEvent) => void;
+  onEvent: (event: LiveEvent, history?: boolean) => void;
   onReset: () => void;
   onGap: () => void;
-  onOpen: () => void;
+  onOpen: (polling?: boolean) => void;
   onLost: (message?: string) => void;
   onDenied: (message: string, token?: string | null) => void;
 }

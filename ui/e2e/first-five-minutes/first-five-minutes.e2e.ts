@@ -212,6 +212,26 @@ const listsVault = (request: Request) => {
   return pathname === '/api/graph' && searchParams.get('vault') === VAULT;
 };
 
+/** Whether the page's last reading of the map from here on is over, with the notes of `VAULT`. */
+function watchReadings(page: Page): () => boolean {
+  const asked: Request[] = [];
+  const ended = new Set<Request>();
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/graph') asked.push(request);
+  });
+  page.on('requestfinished', (request) => ended.add(request));
+  page.on('requestfailed', (request) => ended.add(request));
+  return () => {
+    // A reading starts with the counts of all vaults, and lists each vault after that.
+    const last = asked.findLastIndex((r) => !new URL(r.url()).searchParams.has('vault'));
+    return (
+      last >= 0 &&
+      asked.slice(last).some(listsVault) &&
+      asked.every((request) => ended.has(request))
+    );
+  };
+}
+
 /** Keeps the live event of a write from the page until the returned call. */
 async function holdWrites(page: Page): Promise<() => Promise<void>> {
   await page.addInitScript(() => {
@@ -593,10 +613,10 @@ for (const [device, viewport] of [
         }
         // The check lists the vaults again after it has said that. A listing asked for before the
         // note is saved can be answered after it, and then the note is there ahead of its event.
-        const listing = page.waitForRequest(listsVault);
+        const read = watchReadings(page);
         await page.keyboard.press('Enter');
         await expect(page.getByText('Checked. Nothing new yet.')).toBeVisible();
-        await (await (await listing).response())?.finished();
+        await expect.poll(read, SHOWN).toBe(true);
         expect(vaultDigest(root)).toEqual({});
 
         client = await StdioAgent.start(root, 'agent:claude-code', 'person:alice');
