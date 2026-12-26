@@ -480,6 +480,139 @@ class Portable(unittest.TestCase):
                 self.assertEqual(competing["loc"]["note"], "guides/manual.md")
                 self.assertTrue(competing["signals"]["status"]["disputed"])
 
+    def test_alias_only_replacement_archived_endorsement_and_adverse_relation(self):
+        self.server.close()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(self.root / "vaults", root / "vaults")
+            shutil.copy2(self.root / "exograph.toml", root / "exograph.toml")
+            import hashlib
+
+            def line_id(line):
+                return hashlib.sha256(line.strip()[2:].encode()).hexdigest()[:12]
+
+            # S2: Replacement note has only title + alias + note-level supersedes relation.
+            (root / "vaults/org/s2_old").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/s2_new").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/s2_old/rules.md").write_text(
+                "---\ntitle: Old S2\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                "# Old S2\n\n## Observations\n\n"
+                "- [decision] Quartzite trays stack high #stated "
+                "(by:ira 2026-10-01) (unsourced - owner fiat, session 2026-10-01) (2026-10-01)\n",
+                encoding="utf-8",
+            )
+            (root / "vaults/org/s2_new/rules.md").write_text(
+                "---\ntitle: New S2\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-10\n---\n"
+                "# New S2\n\n## Observations\n\n"
+                '- [fact] Alias: "tray" = "rack" #stated '
+                "(by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)\n\n"
+                "## Relations\n\n"
+                "- supersedes [[Old S2]]\n",
+                encoding="utf-8",
+            )
+
+            # S3: Archived review note cannot promote an #inferred decision over a #stated one.
+            inf_line = (
+                "- [decision] Kiln fans run quiet #inferred "
+                "(by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)"
+            )
+            (root / "vaults/org/s3_proj").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/s3_proj/a_stated.md").write_text(
+                "---\ntitle: Stated S3\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                "# Stated S3\n\n## Observations\n\n"
+                "- [decision] Kiln fans run loud #stated "
+                "(by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)\n",
+                encoding="utf-8",
+            )
+            (root / "vaults/org/s3_proj/b_inferred.md").write_text(
+                "---\ntitle: Inferred S3\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                f"# Inferred S3\n\n## Observations\n\n{inf_line}\n",
+                encoding="utf-8",
+            )
+            (root / "vaults/org/s3_proj/c_review.md").write_text(
+                "---\ntitle: Archived review\ntype: project\nstatus: archived # historical only\n"
+                "derived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                "# Archived review\n\n## Observations\n\n"
+                f"- [endorsed] Checked fan noise [[Inferred S3#^{line_id(inf_line)}]] #stated "
+                "(by:ira 2026-10-12) (unsourced - owner fiat, review 2026-10-12) (2026-10-12)\n",
+                encoding="utf-8",
+            )
+
+            # S4: Adverse note relation (conflicts_with) must not grant positive support.
+            (root / "vaults/org/s4_a").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/s4_b").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/s4_a/rules.md").write_text(
+                "---\ntitle: S4 A\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                "# S4 A\n\n## Observations\n\n"
+                "- [decision] Furnace damper stays half open #stated "
+                "(by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)\n\n"
+                "## Relations\n\n"
+                "- conflicts_with [[Cobalt rules]]\n",
+                encoding="utf-8",
+            )
+            (root / "vaults/org/s4_b/rules.md").write_text(
+                "---\ntitle: S4 B\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                "# S4 B\n\n## Observations\n\n"
+                "- [decision] Furnace damper stays half open #stated "
+                "(by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)\n",
+                encoding="utf-8",
+            )
+
+            # S5: Broken contradiction on Blue Guide must not make Backup Manual incomplete.
+            dup_line = (
+                "- [decision] Glaze oven warms evenly #stated "
+                "(by:ira 2026-10-10) (unsourced - owner fiat, session 2026-10-10) (2026-10-10)"
+            )
+            dup_c = (
+                f"- [contradiction] Blue guide wrong [[S5 Blue#^{line_id(dup_line)}]] #stated "
+                "(by:ira 2026-10-11) (unsourced - owner fiat, review 2026-10-11) (2026-10-11)"
+            )
+            (root / "vaults/org/s5").mkdir(parents=True, exist_ok=True)
+            (root / "vaults/org/s5/blue.md").write_text(
+                "---\ntitle: S5 Blue\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                f"# S5 Blue\n\n## Observations\n\n{dup_line}\n",
+                encoding="utf-8",
+            )
+            (root / "vaults/org/s5/backup.md").write_text(
+                "---\ntitle: S5 Backup\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                f"# S5 Backup\n\n## Observations\n\n{dup_line}\n",
+                encoding="utf-8",
+            )
+            (root / "vaults/org/s5/reviews.md").write_text(
+                "---\ntitle: S5 Reviews\ntype: project\nderived: true\nauthor: ira\ncreated: 2026-10-01\n---\n"
+                f"# S5 Reviews\n\n## Observations\n\n{dup_c}\n"
+                f"- [supersedes] Fork one [[S5 Reviews#^{line_id(dup_c)}]] #stated "
+                "(by:ira 2026-10-12) (unsourced - owner fiat, review 2026-10-12) (2026-10-12)\n"
+                f"- [supersedes] Fork two [[S5 Reviews#^{line_id(dup_c)}]] #stated "
+                "(by:ira 2026-10-12) (unsourced - owner fiat, review 2026-10-12) (2026-10-12)\n",
+                encoding="utf-8",
+            )
+
+            subprocess.check_call([BINARY, "sync", "--root", root, "--no-fetch"],
+                                  stdout=subprocess.DEVNULL)
+            with recall.session(BINARY, root, self.reader) as server:
+                # S2: Old S2 is superseded by alias-only New S2 -> abstains non_current_status.
+                s2 = recall.find(recall.Search(server), "quartzite trays stack high")
+                self.assertEqual(s2["decision"], "abstain")
+                self.assertEqual(s2["first_choice"]["reason"], "non_current_status")
+
+                # S3: Stated S3 beats Inferred S3 because archived review note does not promote it.
+                s3 = recall.find(recall.Search(server, "s3_proj"), "kiln fans run")
+                self.assertEqual(s3["decision"], "select")
+                self.assertEqual(s3["first"]["loc"]["note"], "s3_proj/a_stated.md")
+                self.assertEqual(s3["competing"][0]["signals"]["relations"]["human_endorsements"], 0)
+
+                # S4: conflicts_with does not break tie between S4 A and S4 B.
+                s4 = recall.find(recall.Search(server), "furnace damper stays half open")
+                self.assertEqual(s4["decision"], "abstain")
+                self.assertEqual(s4["first_choice"]["reason"], "tied_evidence")
+
+                # S5: Querying only backup (via project/note token "backup") stays complete.
+                s5 = recall.find(recall.Search(server, "s5"), "backup glaze oven warms evenly")
+                self.assertEqual(s5["decision"], "select")
+                self.assertEqual(s5["first"]["loc"]["note"], "s5/backup.md")
+                self.assertFalse(s5["missing_data"])
+
     def test_note_level_supersedes_relation_and_frontmatter_status(self):
         self.server.close()
         with tempfile.TemporaryDirectory() as directory:
@@ -888,6 +1021,17 @@ class Limits(unittest.TestCase):
         # in the same class improves from wrong to correct (offsetting aggregate counts).
         self.assertFalse(compare.safety_passes({**groups, ("distractor", "finder"): [abstain_in5, abstain_in5]}))
         self.assertFalse(compare.safety_passes({**groups, ("distractor", "finder"): [abstain_in5, hit]}))
+        # S7: Offsetting wrong-first / rename R@5 regressions fail per-question safety gate.
+        self.assertFalse(compare.safety_passes({
+            **groups,
+            ("rename", "words"): [wrong_in5, miss],
+            ("rename", "finder"): [miss, wrong_in5],
+            ("distractor", "words"): [hit, wrong_in5],
+            ("distractor", "finder"): [hit, abstain_in5],
+        }))
+        # N2: Words-only safety gate does not depend on #874 rename counts.
+        with_874 = {**groups, ("rename", "#874"): [hit]}
+        self.assertTrue(compare.safety_passes(with_874))
         # No reduction in wrong first fails the safety gate.
         self.assertFalse(compare.safety_passes({
             **groups,
@@ -898,6 +1042,145 @@ class Limits(unittest.TestCase):
         self.assertFalse(compare.safety_passes({**groups, ("rename", "finder"): [miss]}))
         # Any false positive on unavailable fails the safety gate.
         self.assertFalse(compare.safety_passes({**groups, ("unavailable", "finder"): [fp]}))
+
+    def test_frontmatter_comments_unterminated_nested_superseded_and_lineless_contradiction(self):
+        # B1 & B2: YAML comments, quoted comments, and fail-closed unterminated frontmatter.
+        for raw in (
+            "---\nstatus: archived # historical\n---\n",
+            '---\nstatus: "archived" # quoted comment\n---\n',
+            "---\nstatus: 'archived' # single-quoted comment\n---\n",
+        ):
+            meta, complete = recall.parse_frontmatter(raw, truncated=False)
+            self.assertTrue(complete)
+            self.assertEqual(meta["status"], "archived")
+
+        # Unterminated frontmatter below first page boundary (complete read) fails closed.
+        with self.assertRaises(recall.Incomplete):
+            recall.parse_frontmatter("---\nstatus: archived\ntitle: Old\n", truncated=False)
+        # Unterminated frontmatter across page boundary fails closed when exceeding cap.
+        with self.assertRaises(recall.Incomplete):
+            recall.parse_frontmatter("---\nstatus: [archived]\n---\n", truncated=False)
+
+        # S1: Nested line.superseded_by is respected and conflicting copies raise Incomplete.
+        loc1 = {"vault": "org", "note": "a.md", "lines": [1, 1], "line_id": "111111111111", "checksum": "a"}
+        loc2 = {"vault": "org", "note": "a.md", "lines": [2, 2], "line_id": "222222222222", "checksum": "a"}
+        old = {
+            "loc": loc1, "text": ["- [decision] Old glaze rule #stated"],
+            "line": {"category": "decision", "provenance": "stated", "unsourced": "s",
+                     "valid": {"from": "2020"}, "pointers": [], "sources": [], "anchors": [],
+                     "superseded_by": [loc2]},
+        }
+        new = {
+            "loc": loc2, "text": ["- [supersedes] New glaze rule #stated"],
+            "line": {"category": "supersedes", "provenance": "stated", "unsourced": "s",
+                     "valid": {"from": "2021"}, "pointers": [], "sources": [], "anchors": []},
+        }
+        search = Mock()
+        search.project = None
+        search.hits.return_value = [old, new]
+        ans = recall.find(search, "old glaze rule")
+        self.assertEqual(ans["decision"], "select")
+        self.assertEqual(ans["first"]["loc"], loc2)
+
+        conflicting = dict(old, superseded_by=[])
+        search.hits.return_value = [conflicting, new]
+        with self.assertRaises(recall.Incomplete):
+            recall.find(search, "old glaze rule")
+
+        # S6: Nested superseded_by checksum drift is caught even on an unrelated query.
+        def frame(body):
+            return {"result": {"structuredContent": body,
+                               "content": [{"type": "text", "text": json.dumps(body)}]}}
+
+        chk_x = "sha256:" + "a" * 64
+        chk_y = "sha256:" + "b" * 64
+        author = {"id": "12345678", "kind": "human", "actor": "person:ira",
+                  "chain": ["person:ira"], "owners": {}, "identity_trust": "local",
+                  "origin": "implicit"}
+        by = {"actor": "person:ira", "kind": "human"}
+
+        def obs(note, line_no, lid, chk, text, sup=None):
+            loc = {"vault": "org", "note": note, "lines": [line_no, line_no],
+                   "line_id": lid, "checksum": chk}
+            line_obj = {"loc": loc, "category": "decision", "provenance": "stated",
+                        "author": author, "written": "2026-10-10", "sources": [],
+                        "unsourced": "s", "pointers": [], "anchors": []}
+            h = {"scope": "notes", "score": 0.5, "loc": loc, "by": by,
+                 "text": [text], "line": line_obj}
+            if sup is not None:
+                h["superseded_by"] = sup
+            return h
+
+        srv = Mock()
+        srv.request.return_value = frame({
+            "vaults": ["org"], "more": False,
+            "hits": [
+                obs("a.md", 1, "111111111111", chk_x, "- [decision] Unrelated target #stated"),
+                obs("c.md", 1, "222222222222", chk_x, "- [decision] Other #stated",
+                    sup=[{"vault": "org", "note": "b.md", "lines": [1, 1],
+                          "line_id": "333333333333", "checksum": chk_x}]),
+                obs("b.md", 1, "333333333333", chk_y, "- [decision] Replaced #stated"),
+            ],
+        })
+        with self.assertRaises(recall.Incomplete):
+            recall.find(recall.Search(srv), "unrelated target")
+
+        # B3: Authoritative contradicts edge without `lines` on `from` is NOT discarded.
+        target_loc = {"vault": "org", "note": "cedar/rules.md", "lines": [1, 1],
+                      "line_id": "aaaaaaaaaaaa", "checksum": chk_x}
+        contra_loc = {"vault": "org", "note": "cedar/rules.md", "lines": [2, 2],
+                      "line_id": "bbbbbbbbbbbb", "checksum": chk_x}
+        target_hit = obs("cedar/rules.md", 1, "aaaaaaaaaaaa", chk_x,
+                         "- [decision] Overnight kiln watch #stated")
+        contra_hit = obs("cedar/rules.md", 2, "bbbbbbbbbbbb", chk_x,
+                         "- [contradiction] Daytime kiln watch #stated")
+        contra_hit["line"]["category"] = "contradiction"
+        contra_hit["line"]["pointers"] = [{"type": "contradicts", "target": "Cedar rules",
+                                           "line_id": "aaaaaaaaaaaa", "resolved": True}]
+        srv = Mock()
+        srv.request.side_effect = [
+            frame({"vaults": ["org"], "more": False, "hits": [target_hit, contra_hit]}),
+            frame({
+                "vaults": ["org"], "more": False,
+                "edges": [{
+                    "kind": "relation", "name": "contradicts", "depth": 1, "by": by,
+                    # Deliberately omit `lines` on `from` (permitted by mcp.py).
+                    "from": {"vault": "org", "note": "cedar/rules.md",
+                             "line_id": "bbbbbbbbbbbb", "checksum": chk_x},
+                    "to": target_loc,
+                }],
+            }),
+            frame({
+                "vaults": ["org"], "truncated": False,
+                "loc": {"vault": "org", "note": "cedar/rules.md",
+                        "lines": [1, 4], "checksum": chk_x},
+                "text": "---\ntitle: Cedar rules\ntype: project\n---",
+            }),
+        ]
+        res = recall.find(recall.Search(srv), "overnight kiln watch")
+        self.assertEqual(res["decision"], "abstain")
+        self.assertEqual(res["first_choice"]["reason"], "disputed")
+        self.assertEqual(res["first_choice"]["disputed_by"], [contra_loc])
+
+        # B1 over real Search: unterminated frontmatter above page boundary raises Incomplete.
+        srv = Mock()
+        big_lines = "\n".join(f"k{i}: v{i}" for i in range(1, 21))
+        srv.request.side_effect = [
+            frame({
+                "vaults": ["org"], "truncated": True, "next": [21, 40],
+                "loc": {"vault": "org", "note": "a.md", "lines": [1, 20], "checksum": chk_x},
+                "text": "---\n" + big_lines,
+            }),
+            frame({
+                "vaults": ["org"], "truncated": False,
+                "loc": {"vault": "org", "note": "a.md", "lines": [21, 22], "checksum": chk_x},
+                "text": "status: archived\nno closing fence",
+            }),
+        ]
+        s = recall.Search(srv)
+        s.vaults = ["org"]
+        with self.assertRaises(recall.Incomplete):
+            s.frontmatter("org", "a.md")
 
     def test_context_needs_a_direct_match_in_that_note_and_cannot_lead(self):
         loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}

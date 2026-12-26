@@ -135,10 +135,14 @@ slots only when a direct match holds every token in that note and cannot lead.
 For every non-context candidate note (up to six unique notes), the finder
 makes bounded read-only `links` calls (`relation`, `anchor`, `evidence`) and
 concise frontmatter `read` calls (paging in 20-line chunks up to 100 lines for
-non-source notes, failing closed as `Incomplete` if frontmatter is unterminated
-within that cap). No-match queries make zero extra calls. Server-resolved
-`links` edges are authoritative for endorsements, contradictions, and
-note-level `supersedes`/`replaces`/`deprecates` relations on inspected notes.
+non-source notes, handling plain and quoted YAML comments, and failing closed
+as `Incomplete` on unterminated or unsupported frontmatter syntax). No-match
+queries make zero extra calls. Server-resolved `links` edges are authoritative
+for endorsements, contradictions, and note-level
+`supersedes`/`replaces`/`deprecates` relations on inspected notes. Endorsements
+from archived, draft, or non-current review notes receive no credit, and only
+explicitly positive note relations (such as `part_of`, `depends_on`, `governs`,
+`implements`, `supports`, `validates`) count as supporting note relations.
 
 Candidates are ranked deterministically on visible signals (never answer
 labels):
@@ -220,8 +224,10 @@ raise `Incomplete` so missing data is never mistaken for a negative result.
   does not change mid-query; detected changes fail closed with `Incomplete`.
 - **Extra calls for candidate verification.** Verifying frontmatter status and
   external disputes/supersession adds bounded `links` and frontmatter `read`
-  calls on candidate notes (+1 to +2 calls per answerable query; 0 extra calls
-  on no-match queries).
+  calls on candidate notes (typically +2 calls per inspected non-source note or
+  +1 for a source note, plus bounded checks on separate endorsing/replacing
+  notes; 0 extra calls on no-match queries; e.g., mean 3.0–4.8 calls on
+  answerable development classes and 2.5–3.0 on holdout).
 - **Not a full authority resolver.** `current_answer` stays `null`; use
   `examples/current-answer/` when you need full temporal/authority resolution.
 
@@ -269,9 +275,9 @@ Three gates run: the original vocabulary `Recall gate` against strict words,
 the `Rename gate` against strict words and `#874`, and the
 `First-decision safety gate` requiring strictly fewer total wrong-first hits
 than strict words and `#911` (labeled `words baseline only` when `--with-911`
-is omitted) without losing any previously correct first answer (checked
-per-question across all answerable classes), losing exact/acronym hits, losing
-rename top-five coverage, or adding wrong first hits or false positives.
+is omitted) without losing any previously correct first answer, introducing any
+new wrong first hit, losing any rename top-five hit, losing any exact/acronym
+hit, or adding any unavailable false positive (all checked per question).
 
 ### Development
 

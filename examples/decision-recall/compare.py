@@ -182,20 +182,21 @@ def safety_passes(groups):
         for kind, method in groups:
             if method != "finder":
                 continue
-            # Never hide a previously correct first answer (per-question) or add wrong1/FP.
+            pairs = zip(groups[kind, baseline], groups[kind, "finder"], strict=True)
+            # Per-question preservation: never hide a correct first, add a new wrong first,
+            # or add an unavailable FP.
             if kind != "unavailable":
-                pairs = zip(groups[kind, baseline], groups[kind, "finder"], strict=True)
-                if any(old[0] and not new[0] for old, new in pairs):
+                if any((old[0] and not new[0]) or (not old[2] and new[2]) for old, new in pairs):
                     return False
-            if any(count(kind, "finder", k) > count(kind, baseline, k) for k in (2, 3)):
-                return False
-        if count("rename", "finder", 1) < count("rename", baseline, 1):
+            else:
+                if any(not old[3] and new[3] for old, new in pairs):
+                    return False
+        rename_pairs = zip(groups["rename", baseline], groups["rename", "finder"], strict=True)
+        if any(old[1] and not new[1] for old, new in rename_pairs):
             return False
         if total("finder", 2) >= total(baseline, 2):
             return False
     if ("unavailable", "finder") in groups and count("unavailable", "finder", 3) > 0:
-        return False
-    if ("rename", "#874") in groups and count("rename", "finder", 1) <= count("rename", "#874", 1):
         return False
     return True
 
