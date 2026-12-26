@@ -14,7 +14,7 @@ import preview
 import run
 
 HERE = Path(__file__).resolve().parent
-BINARY = os.path.abspath(os.environ.get("EXOGRAPH_BINARY", bootstrap.BINARY))
+BINARY = os.environ.get("EXOGRAPH_BINARY", bootstrap.BINARY)
 
 
 class Preview(unittest.TestCase):
@@ -33,6 +33,7 @@ class Preview(unittest.TestCase):
             "person:dana RW -- R- R- RW RW org+private yes",
             "agent:builder-one -- -- RW -- RW RW org yes",
             "agent:builder-two -- -- -- RW RW RW org yes",
+            "agent:reviewer -- -- -- -- RW RW org yes",
             "person:dana > agent:reviewer -- -- -- -- RW RW org yes",
             "person:omar -- RW R- R- RW RW org yes",
             "person:omar after removal -- RW -- -- -- RW n/a yes",
