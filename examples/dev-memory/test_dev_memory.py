@@ -28,6 +28,8 @@ import recall
 import save
 from memory import Session, Stop, REPO, REVIEWS
 
+for name in [n for n in os.environ if n.startswith("GIT_")]:
+    del os.environ[name]        # so that no git here works on a repository of the shell's
 HERE = Path(__file__).resolve().parent
 BINARY = os.environ.get("EXOGRAPH_BINARY") or str(REPO / "rattle/rust/target/release/exograph")
 PROJECT = "example.test/lantern/atlas"
@@ -68,8 +70,7 @@ PRIVATE = "Mara is leaving the project in March"
 
 
 def git(where, *args):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
     return subprocess.run(["git", "-C", str(where), "-c", "user.name=Mara", "-c", "user.email=mara@example.test",
                            *args], check=True, capture_output=True, text=True, env=env).stdout.strip()
 
@@ -577,7 +578,7 @@ class DevMemory(unittest.TestCase):
         del silent["because"]
         self.send(self.run_check(self.proposal(silent))[0])
         self.assertIn("Already recorded", self.run_check(self.proposal(silent))[1])
-        self.refused("another reason or source", self.decision())
+        self.refused("another reason, source or day", self.decision())
         with Session(self.cfg, ["person:mara"]) as m:
             old = m.note(VAULT, "decisions/overview.md")["lines"][0]["loc"]
         fuller = self.decision(supersedes={"note": old["note"], "line_id": old["line_id"]})
@@ -594,8 +595,14 @@ class DevMemory(unittest.TestCase):
         self.by_hand("sources/run.md", "# Run 8", "", "m1 ci: overview ok")
         run = {"sources": [{"title": "Run 8", "at": "m1", "quote": "overview ok"}]}
         self.refused("another kind of line", dict(fact, category="result"))
-        self.refused("another reason or source", dict(fact, **run))
-        self.refused("another reason or source", dict({k: v for k, v in said.items() if k != "unsourced"}, **run))
+        self.refused("another reason, source or day", dict(fact, **run))
+        self.refused("another reason, source or day", dict({k: v for k, v in said.items() if k != "unsourced"}, **run))
+        self.refused("another reason, source or day", dict(fact, category="rule", text="We keep it"))
+        self.refused("another reason, source or day", dict(said, unsourced="review"))
+        self.refused("another reason, source or day", dict(said, date="2026-10-01"))
+        self.send(self.run_check(self.proposal(dict(said, text="We stop", date="2099-01-01")))[0])
+        self.refused("another reason, source or day", dict(said, text="We stop"))
+        self.assertIn("Nothing new", self.run_check(self.proposal(dict(said, text="We stop", date="2099-01-01")))[1])
         self.send(self.run_check(self.proposal(self.finding()))[0])
         more = self.finding(code=self.finding()["code"] + [{"target": "src/palette.py", "shows": "return []"}])
         shown = self.run_check(self.proposal(more, read_not_cited=[]))[1]
@@ -628,9 +635,12 @@ class DevMemory(unittest.TestCase):
         with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
             m.must("read", anchor=anchor)
             m.must("read", repo=PROJECT, path="src/palette.py", lines=[1, 1])
+            m.must("read", repo=PROJECT, path="src/overview.py", lines=[2, 3])
+            m.must("read", repo=PROJECT, path="docs/architecture.md", lines=[2, 3])
             m.must("read", repo=PROJECT, path="src/limits.py", lines=[1, 1])
             m.must("note_append", vault=VAULT, note="cites.md", title="Cites", observations=[
-                {"category": "fact", "text": "Both %s %s" % (anchor, whole), "provenance": "inferred"}])
+                {"category": "fact", "text": "All of %s %s code://%s/docs/architecture.md#L1-L3@%s" % (
+                    anchor, whole, PROJECT, self.first), "provenance": "inferred"}])
         rows = [l for l in self.told("cites.md").splitlines() if " shown  " in l]
         self.assertEqual(len(rows), 1, rows)
         self.assertIn("src/limits.py#L1-L1 at " + self.first[:12], rows[0])
@@ -655,6 +665,7 @@ class DevMemory(unittest.TestCase):
                  ["loc"]["line_id"], "provenance": "stated", "unsourced": "call"}])
             older = m.note(VAULT, "older.md")["lines"][0]["loc"]
         self.assertIn("does not say as what", self.told("older.md"))
+        self.refused("another kind of line", {"category": "rule", "provenance": "stated", "text": "Mara stays", "unsourced": "call"})
         self.refused("or may be one", self.finding(text="It hides some", supersedes={"note": "older.md", "line_id": older["line_id"]}))
         told = self.told().split("Replaced or over")[0]
         for part in ("It draws what repo_markers returns\n    is        an agent's inference",
@@ -679,11 +690,55 @@ class DevMemory(unittest.TestCase):
             for name in set(self.files()) - set(before):
                 self.assertNotIn(part.encode(), self.files()[name], name)
 
+    def test_each_way_to_name_a_place_is_previewed_as_it_is_stored(self):
+        self.by_hand("sources/manual.md", "# Manual", "", "m4 One.", "2026-11-28 Two.", "p.41 Three.")
+        claims = [self.finding(text=q, sources=[{"title": "Manual", "at": at, "quote": q}])
+                  for at, q in (("m4", "One"), ("2026-11-28", "Two"), ("p.41", "Three"))]
+        self.assertIn("src:[[Manual]] p.41", self.run_check(self.proposal(*claims))[1])
+        self.assertIn("Saved, and read back:", self.save(self.proposal(*claims))[1].stdout)
+        told = self.told()
+        for part in ("Manual @m4,", "Manual @2026-11-28,", "Manual p.41,", "\u201cp.41 Three.\u201d"):
+            self.assertIn(part, told)
+
+    def test_a_reason_keeps_its_links(self):
+        why = "it replaces [[Legacy API]] without downtime, as (Mara) said"
+        self.save(self.proposal(self.decision(because=why, sources=[], unsourced="call")))
+        self.assertIn("because   %s\n" % why, self.told())
+
+    def test_a_replacement_that_replaced_nothing_is_said(self):
+        old = self.decision()
+        self.save(self.proposal(old, note="old.md", title="Old"))
+        path = self.root / "vaults/person/mara/old.md"
+        with Session(self.cfg, ["person:mara"]) as m:
+            loc = m.note(VAULT, "old.md")["lines"][0]["loc"]
+        mine = self.proposal(self.decision(text="It shows some", supersedes={"note": "old.md", "line_id": loc["line_id"]}))
+        code = re.search(r"save\.py ([0-9a-f]{16})", self.cli("check.py", stdin=json.dumps(mine)).stdout).group(1)
+        call = Session.call
+
+        def edited(session, tool, **args):
+            if tool == "note_append":
+                path.write_text(path.read_text().replace("every indexed", "each indexed"))
+            return call(session, tool, **args)
+        given = {"argv": ["save.py", code, "--config", str(self.root / "opt-in.json")], "stdin": io.StringIO(json.dumps(mine))}
+        out = io.StringIO()
+        with mock.patch.object(Session, "call", edited), mock.patch.multiple(sys, **given), redirect_stdout(out):
+            save.main()
+        self.assertIn("nothing was replaced and it may still stand", out.getvalue())
+        self.assertNotIn("Saved, and read back", out.getvalue())
+
+    def test_the_line_read_back_is_the_one_this_save_wrote(self):
+        with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
+            sent = {"category": "fact", "text": "A", "provenance": "stated", "sources": [{"title": "Issue 7"}]}
+            first = m.must("note_append", vault=VAULT, note="twice.md", title="Twice", observations=[sent])
+            m.must("note_append", vault=VAULT, note="twice.md", expected_checksum=first["checksum"], observations=[sent])
+            said = save.read_back(m, {"vault": VAULT, "observations": [sent]}, first, "agent:helper")
+        self.assertIn("twice.md:%d " % first["written"][0]["line"], said)
+
     def test_a_line_stored_otherwise_is_not_called_as_approved(self):
         self.send(self.run_check(self.proposal(self.finding()))[0])
         with Session(self.cfg, ["person:mara", "agent:helper"]) as m:
             line, = m.note(VAULT, "decisions/overview.md")["lines"]
-            body = {"note": "decisions/overview.md", "written": [{"line_id": line["loc"]["line_id"]}]}
+            body = {"note": "decisions/overview.md", "written": [{"line": line["loc"]["lines"][0], "line_id": line["loc"]["line_id"]}]}
             sent = {"category": "finding", "text": "Something else", "provenance": "inferred"}
             said = save.read_back(m, {"vault": VAULT, "observations": [sent]}, body, "agent:helper")
         self.assertIn("not word for word", said)
@@ -791,13 +846,16 @@ class DevMemory(unittest.TestCase):
         sync(self.root)
         self.assertIn("nothing here has that name now", self.told())
         source.write_text(ISSUE)
+        self.send({"vault": VAULT, "note": "unseen.md", "title": "Unseen", "observations": [
+            {"category": "fact", "text": "A", "provenance": "stated", "sources": [{"title": "Issue 7", "at": "m1"}]}]})
+        self.assertIn("this was: the session that saved this was shown none", self.told("unseen.md"))
         gone = "code://%s/src/overview.py#repo_markers@%s" % (PROJECT, "0" * 40)
         self.by_hand("hand.md", "# Hand", "", "- [decision] A src:[[Issue 7]] @m1 #stated (2026-11-01)", "- [rule] B src:[[Issue 7]] #stated",
                      "- [fact] C %s #inferred" % gone, "- [decision] D #stated (unsourced - owner fiat, call)", "- [fact] E",
                      "- [result] F src:[[Issue 7]] @m1 #stated")
         sync(self.root)
         lines = dict(zip("ABCDEF", self.told("hand.md").split("hand.md:")[1:]))
-        self.assertIn("missing   which version of Issue 7 @m1 this was: the session that saved this was shown none", lines["A"])
+        self.assertIn("missing   which version of Issue 7 @m1 this was: no save of this line is recorded", lines["A"])
         self.assertIn("missing   the reason", lines["A"])
         self.assertIn("the line cites the whole source", lines["B"])
         self.assertIn("that revision cannot be opened here", lines["C"])

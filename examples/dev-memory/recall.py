@@ -11,7 +11,7 @@ import datetime
 import re
 import sys
 
-from memory import RELATED, RESULT, Session, Stop, category, claim, kind, load, parted, place, shown
+from memory import RELATED, RESULT, Session, Stop, category, claim, kind, later, load, over, parted, place, shown, spot
 
 CODE_LINES = 8
 WIDE = 400      # characters of one line of a source or of code
@@ -23,7 +23,7 @@ def short(text):
 
 def cited_source(memory, line, source, served):
     """What a citation says now, and whether that is the version the line was saved with."""
-    name = source["target"] + (" @" + source["at"] if "at" in source else "")
+    name = source["target"] + spot(source.get("at"))
     try:
         note = memory.note(line["loc"]["vault"], source["target"]) if source["resolved"] else None
     except Stop as why:
@@ -32,7 +32,9 @@ def cited_source(memory, line, source, served):
         return None, ["source    " + name], ["the source %s: nothing here has that name now" % name]
     seen = served.get(note["path"], [])
     out = ["source    %s, %s now at %s" % (name, note["path"], note["checksum"][:19])]
-    if not seen:
+    if "write_id" not in line:
+        state, gap = "says now", ["which version of %s this was: no save of this line is recorded" % name]
+    elif not seen:
         state, gap = "says now", ["which version of %s this was: the session that saved this was shown none" % name]
     elif len(seen) > 1:
         state, gap = "says now", ["which version of %s this was: the session that saved this was shown %d" % (name, len(seen))]
@@ -53,15 +55,17 @@ def cited_source(memory, line, source, served):
 
 
 def cited_code(memory, anchor):
-    """The code as it was pinned, and how it stands to the code indexed now."""
+    """The code as it was pinned, how it stands to the code indexed now, and which lines it is."""
     state = {"none": "unchanged since", "changed": "has changed since", "gone": "is gone since",
              "unresolved": "cannot be compared here"}[anchor["drift"]]
     out = ["code      %s (%s)" % (anchor["anchor"], state)]
     ok, body = memory.call("read", anchor=anchor["anchor"], max_lines=CODE_LINES)
     if not ok:
-        return out, ["the code at %s: that revision cannot be opened here" % anchor["anchor"]]
+        return out, ["the code at %s: that revision cannot be opened here" % anchor["anchor"]], None
     out += ["          | " + short(t) for t in body["text"].splitlines()]
-    return out + ["          | ..."] * bool(body["truncated"] or body.get("cut")), []
+    span, rest = body["loc"].get("lines"), body.get("next")
+    return (out + ["          | ..."] * bool(body["truncated"] or body.get("cut")), [],
+            dict(body["loc"], lines=[span[0], rest[1] if rest else span[1]]) if span else body["loc"])
 
 
 def linked(memory, loc):
@@ -76,7 +80,15 @@ def linked(memory, loc):
     return ends["anchor"], ends["evidence"]
 
 
-def spot(to):
+def covers(cited, to):
+    """Whether a place that was shown is in one that the line cites."""
+    if any(cited.get(k) != to.get(k) for k in ("repo", "path", "commit")):
+        return False
+    mine, other = cited.get("lines"), to.get("lines")
+    return "path" not in to or not (mine or "symbol" in cited) or bool(mine and other and mine[0] <= other[0] and other[1] <= mine[1])
+
+
+def named(to):
     """How a place that was shown is printed."""
     if "note" in to:
         return "%s (%s)" % (to["note"], to["vault"])
@@ -99,7 +111,8 @@ def recalled(memory, line, today):
         cites, gaps = cites + out, gaps + gap
         cited.add(path)
     for anchor in line["anchors"]:
-        out, gap = cited_code(memory, anchor)
+        out, gap, span = cited_code(memory, anchor)
+        code += [span] if span else []
         cites, gaps = cites + out, gaps + gap
     if label == "stated" and sort in ("decision", "rule") and not because:
         gaps.insert(0, "the reason")
@@ -124,22 +137,10 @@ def recalled(memory, line, today):
     by = ", by " + " and ".join(place(b) for b in line.get("superseded_by") or []) if line.get("superseded_by") else ""
     if by or valid.get("to"):
         rows.append("  %s  %s%s" % ("replaced" if by else "until   ", valid.get("to", "on a day not recorded"), by))
-    # A line that cites a whole file cites every part of it that was shown.
-    others = {spot(to) for to in shown_then if not (to.get("vault") == loc["vault"] and to.get("note") in cited)
-              and to not in code and {k: to.get(k) for k in ("repo", "path", "commit")} not in code}
+    others = {named(to) for to in shown_then if not (to.get("vault") == loc["vault"] and to.get("note") in cited)
+              and to not in code and not any(covers(c, to) for c in code)}
     rows += ["  shown     %s to the session that saved this. The line does not cite it: no support" % o for o in sorted(others)]
     return rows + ["  missing   " + g for g in gaps]
-
-
-def later(line, today):
-    """Whether a line holds only from a day still to come."""
-    return (line.get("valid") or {}).get("from", "") > today
-
-
-def over(line, today):
-    """Whether a line has stopped holding. One replaced from a later day still holds."""
-    to = (line.get("valid") or {}).get("to")
-    return to <= today if to else bool(line.get("superseded_by"))
 
 
 NOW, LATER, OVER = "Holds now", "From a later day", "Replaced or over, and kept"

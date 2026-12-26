@@ -194,7 +194,7 @@ def claim(line):
     """A line's own words, as written: no category, label, stamp, citation, anchor or pointer."""
     text = re.sub(r"^\s*- \[[^\]]+\]\s*(@effective\S*\s*)?", "", line)
     text = STAMP.split(text)[0]
-    text = re.sub(r"\s*(?:code://\S+|;? ?replaces \[\[[^\]]*\]\](?: as [a-z][a-z0-9_-]*(?!\S))?|see " + RELATED + r"(?!\S)|\[\[[^\]]*#\^[0-9a-f]{12}\]\])", "", text)
+    text = re.sub(r"\s*(?:code://\S+|;? ?replaces \[\[[^\]]*#\^[0-9a-f]{12}\]\](?: as [a-z][a-z0-9_-]*(?!\S))?|see " + RELATED + r"(?!\S)|\[\[[^\]]*#\^[0-9a-f]{12}\]\])", "", text)
     return text.strip().rstrip(" .;,")
 
 
@@ -228,6 +228,22 @@ def kind(sort, label):
 def standing(line):
     """Whether no later line has replaced this one."""
     return not line.get("superseded_by")
+
+
+def later(line, today):
+    """Whether a line holds only from a day still to come."""
+    return (line.get("valid") or {}).get("from", "") > today
+
+
+def over(line, today):
+    """Whether a line has stopped holding. One replaced from a later day still holds."""
+    to = (line.get("valid") or {}).get("to")
+    return to <= today if to else bool(line.get("superseded_by"))
+
+
+def spot(at):
+    """Where in a source, as a line has it after the source's name (contract 4.2)."""
+    return "" if not at else " " + at if at.startswith("p.") else " @" + at
 
 
 def place(loc):

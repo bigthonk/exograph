@@ -96,18 +96,20 @@ def as_approved(line, sent, agent):
 
 def read_back(memory, args, body, agent):
     """The lines as the memory has them now, each with its place."""
-    ids = [w["line_id"] for w in body["written"]]
+    there = [(w["line"], w["line_id"]) for w in body["written"]]      # the same words twice have one id
     try:
         note = memory.note(args["vault"], body["note"])
     except Stop:
         note = None
-    found = {line["loc"]["line_id"]: line for line in note["lines"]} if note else {}
-    if not set(ids) <= set(found):
+    found = {(line["loc"]["lines"][0], line["loc"]["line_id"]): line for line in note["lines"]} if note else {}
+    if not set(there) <= set(found):
         return "Saved to %s / %s, but it could not be read back. Look at the note." % (args["vault"], body["note"])
-    lines, sent = [found[i] for i in ids], args["observations"]
+    lines, sent = [found[w] for w in there], args["observations"]
     same = len(lines) == len(sent) and all(as_approved(line["text"], o, agent) for line, o in zip(lines, sent))
-    return "\n".join(["Saved, and read back:" if same else
-                      "Saved, but not word for word what the preview showed. Show the person what is there now:"]
+    said = ("Saved, but the line to replace changed meanwhile, so nothing was replaced and it may still stand. Tell the "
+            "person, and look at both:" if body.get("unresolved") else "Saved, and read back:" if same else
+            "Saved, but not word for word what the preview showed. Show the person what is there now:")
+    return "\n".join([said]
                      + ["  %s\n    %s" % (place(l["loc"]), l["text"]) for l in lines])
 
 

@@ -77,8 +77,10 @@ decision is saved beside it, for the person to answer.
 It refuses an anchor that does not resolve or does not hold the passage, a quote the source
 does not have, a claim with no evidence, a claim labeled `stated` that rests on code alone,
 a claim made twice, a path both cited and listed as not cited, and a call outside the schema
-of `note_append`. The server still has the last word. It drops a claim the vault already has,
-and shows the nearest lines and those that cite the same code. Then it prints the preview and
+of `note_append`. The server still has the last word. It drops a claim the vault already has. The
+same words as another kind of line, or with another reason, source or day, are refused until you
+replace the older line, so that nothing is dropped unseen. It shows the nearest lines and those
+that cite the same code. Then it prints the preview and
 the command that saves it:
 
 ```sh
@@ -101,8 +103,8 @@ length of a save the memory has an empty `.save-...` folder. If one stays behind
 **What is kept.** The preview prints each line as it will stand in the note. The passages you see
 beside it are there for you to judge, and are not kept. The server also records what it showed the
 connection that writes. `save.py` opens one for that alone, and has it shown the cited sources and
-nothing else, so what stays is the version of each. The server compares only the note with what the
-preview saw. A source edited in the milliseconds between its last look and the write does not stop
+nothing else, so what stays is the version of each. The server compares only the note with what
+the preview saw. A source edited in the milliseconds between its last look and the write does not stop
 the save, but the version kept is the one you approved, and reading back shows that it changed.
 What the search for older lines turned up is
 not in it, and neither is what the assistant read before: no record of that is made up. The
@@ -194,5 +196,5 @@ cargo build --release --locked --manifest-path rattle/rust/Cargo.toml -p exograp
 python3 examples/dev-memory/test_dev_memory.py
 ```
 
-53 tests in about thirty seconds, on invented code and notes, against a real server. CI does not
+57 tests in about thirty seconds, on invented code and notes, against a real server. CI does not
 run them.

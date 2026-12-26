@@ -7,6 +7,7 @@ The proposal comes on standard input, so nothing private lands in the checkout. 
 goes to standard output with the `save.py` command that writes it, for after the person said
 yes to the preview. Exits 1 when capture is off or something does not hold."""
 import argparse
+import datetime
 import hashlib
 import json
 import os
@@ -17,7 +18,7 @@ import sys
 import unicodedata
 
 from memory import (OWN_WORD, RELATED, REPO, RESULT, REVIEWS, Session, Stop, WHOLE_COMMIT, category, claim, holds, kind,
-                    load, parted, place, private, shown, standing)
+                    later, load, over, parted, place, private, shown, spot, standing)
 
 FIELDS = {"note", "title", "claims", "read_not_cited"}
 CLAIM = {"category", "provenance", "text", "date", "sources", "code", "unsourced", "supersedes", "related", "because"}
@@ -93,8 +94,8 @@ def source(memory, vault, cited, what):
             raise Stop("%s: %r has no one message %s" % (what, title, cited["at"]))
     if not holds("\n".join(text), quote):
         raise Stop("%s: %r does not say %r there" % (what, title, quote))
-    return {k: cited[k] for k in ("title", "at") if k in cited}, "%s%s: \u201c%s\u201d" % (
-        title, " @" + cited["at"] if "at" in cited else "", quote), "\n".join(text), (note["path"], note["checksum"])
+    return dict({"title": title}, **({"at": cited["at"]} if "at" in cited else {})), "%s%s: \u201c%s\u201d" % (
+        title, spot(cited.get("at")), quote), "\n".join(text), (note["path"], note["checksum"])
 
 
 def evidence(memory, cited, head, what):
@@ -145,6 +146,16 @@ def recorded(memory, vault, note, text):
         elif line["loc"] not in [n["loc"] for n in near]:
             near.append(line)
     return same, near[:NEAR]
+
+
+def repeats(line, item, because):
+    """Whether a recorded line already keeps all that a claim of the same words would, so that
+    nothing is lost when it is dropped. Code is compared apart: it moves with every commit."""
+    today = datetime.date.today().isoformat()
+    holds_then = line.get("date") == item["date"] if "date" in item else not (later(line, today) or over(line, today))
+    return (holds_then and category(line) == item["category"].strip() and line["provenance"] == item["provenance"].strip()
+            and parted(claim(line["text"]))[1] == because and (line.get("unsourced") or "") == item.get("unsourced", "").strip()
+            and {(s["title"].strip(), s.get("at")) for s in item.get("sources", ())} <= {(s["target"], s.get("at")) for s in line["sources"]})
 
 
 def missing(sort, label, because, sources, code):
@@ -213,11 +224,9 @@ def check(memory, proposal, vault):
             raise Stop("%s is recorded already at %s. Say instead why the older line no longer holds"
                        % (what, place(others[0]["loc"])))
         if same and not old:
-            cites = {(c["title"], c.get("at")) for c, _, _, _ in sources}
-            alike = [s for s in same if (s["provenance"], parted(claim(s["text"]))[1]) == (label, because)
-                     and category(s) in (sort, None) and cites <= {(c["target"], c.get("at")) for c in s["sources"]}]
+            alike = [s for s in same if repeats(s, item, because)]
             if not alike:
-                raise Stop("%s is recorded already at %s, as another kind of line or with another reason or source. "
+                raise Stop("%s is recorded already at %s, as another kind of line or with another reason, source or day. "
                            "Replace that line if this one is right" % (what, place(same[0]["loc"])))
             lines.append("  Already recorded at %s" % place(alike[0]["loc"]))
             lines += ["    which does not cite " + c["anchor"] for c in code
@@ -282,7 +291,7 @@ def which(path, there):
 
 def stored(sent, stamp, day):
     """The line that the server writes for one observation (contract 4.2)."""
-    cites = "".join(" src:[[%s]]%s" % (s["title"], " @" + s["at"] if "at" in s else "") for s in sent.get("sources", ()))
+    cites = "".join(" src:[[%s]]%s" % (s["title"], spot(s.get("at"))) for s in sent.get("sources", ()))
     own = " (unsourced - owner fiat, %s)" % sent["unsourced"] if "unsourced" in sent else ""
     return "- [%s] %s #%s %s%s%s (%s)" % (sent["category"], sent["text"], sent["provenance"], stamp, cites, own, sent.get("date", day))
 
