@@ -78,6 +78,6 @@ Some of the best questions don’t belong to a decision yet. A lab with machines
 
 The lab would decide which notes Exograph can read, whether any of them go to a model and which experiments it may ask for. Asking wouldn’t give it permission to run one, and a finished experiment wouldn’t change anybody’s decision by itself.
 
-None of that is released. What I have today is the record it depends on, where an observation, a guess and a disagreement can each keep their own source.
+Exograph doesn’t ask questions or settle disagreements yet. What I have today is the record both depend on, where an observation, a guess and a disagreement can each keep their own source.
 
 I said the lab learned something when its behavior changed. I think it learns the most when someone finds a better question to ask. I’d love for the memory to be the one that finds it.
