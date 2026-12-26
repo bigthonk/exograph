@@ -367,17 +367,17 @@ class CommandTest(unittest.TestCase):
             self.note(stamped("b"), name=NOTE)
             self.log(self.entry(1, 1, stamped("b"), session=OTHER), session=OTHER)
 
-        # The same number used again, but a later write of the lost one's session is left.
-        self.whole()
-        everything()
-        self.note(stamped("b"), name=NOTE)
-        self.log(self.entry(1, 1, stamped("b"), session=OTHER), session=OTHER)
-        self.record().replace(self.put(f"team/ovens/.exograph/authors/{ALEX}.md", ""))
-        self.record()
-        self.note(stamped("c"), name="team/ovens/c.md")
-        self.log(dict(self.entry(2, 1, stamped("c"), note="c.md"), vault="team/ovens"),
-                 vault="team/ovens")
-        self.assertEqual(self.run_it()[:2], (3, ["session_number"]))
+        # A later write of the lost one's session is left, in another vault. The files show
+        # that much, whether the number in this vault was used again or not.
+        for loss in (everything, number_used_again):
+            self.whole()
+            loss()
+            self.record().replace(self.put(f"team/ovens/.exograph/authors/{ALEX}.md", ""))
+            self.record()
+            self.note(stamped("c"), name="team/ovens/c.md")
+            self.log(dict(self.entry(2, 1, stamped("c"), note="c.md"), vault="team/ovens"),
+                     vault="team/ovens")
+            self.assertEqual(self.run_it()[:2], (3, ["session_number"]), loss)
         # Or a read record names the lost write.
         self.whole()
         everything()

@@ -36,7 +36,7 @@ LINK = "a link, which Exograph does not follow"
 # What the files alone never show (eval/integrity/README.md, "What can be detected").
 WITHOUT_BASELINE = [
     "the end of a log together with the notes it wrote, or a whole vault, when nothing left "
-    "refers to them",
+    "refers to them and no later write of their sessions is left",
     "an author record that no log entry or signed line names",
     "a deleted note, or a line deleted from one: its write record looks like that of a write "
     "that was interrupted",

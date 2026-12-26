@@ -27,9 +27,10 @@ python3 scripts/check-memory/check_memory.py "$ROOT"
 
 Only 0 is a clean result. A root is unverifiable, never clean and never damaged, when:
 
-- **something could not be read.** A file or folder of a vault is unreadable, or a link stands where a
-  record, a log or a vault should be, or a folder in `vaults/` has no vault's name. Nothing
-  else is judged then, because a record that cannot be read would look like a lost one;
+- **something could not be read.** A file or folder of a vault is unreadable, or a link
+  stands where a record, a log or a vault should be, or a folder in `vaults/` has no vault's
+  name. Nothing else is judged then, because a record that cannot be read would look like a
+  lost one;
 - **the root changed** while it was checked;
 - **there is nothing to check**: no line, author record or log, and no inventory to compare
   with. That is right for a new root and wrong for a restored one. An inventory can show that
@@ -101,7 +102,7 @@ missing. Notes added since are not compared, and logs may have grown.
 the known cases, and there may be others:
 
 - the end of a log together with the notes it wrote, or a whole vault, when nothing left
-  refers to them;
+  refers to them and no later write of their sessions is left;
 - an author record that no log entry or signed line names;
 - a deleted note, or a line deleted from one. Its write record looks like that of a write
   that was interrupted;
