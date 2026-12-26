@@ -127,6 +127,60 @@ documents, code, author records, new decisions elsewhere or the recipient's answ
 An unchanged report cannot establish that the answer is complete. The original
 access and redistribution warnings still apply.
 
+## Check what a recipient can use
+
+Start with the same `--manifest` preview and approval above. Give the recipient
+the approved pair only if they may see **everything already in it**, including
+any source names in the Markdown. Give them the saved pair digest separately
+through a trusted channel. The report cannot redact a copy they already have.
+
+As the recipient, choose your own up-to-date root, identity and note. Run the
+first command to preview the report. To ask about one item, set `ITEM` to its
+ID and run the second. Repeat `--refresh` for more IDs.
+
+```sh
+python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as person:jonas \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED"
+python3 -B examples/context-export/compare.py --recipient --root "$ROOT" --as person:jonas \
+  Tern --copy context.md --manifest context.md.revisions.json --approved "$APPROVED" \
+  --refresh "$ITEM" --out request.txt
+```
+
+Each row gives an opaque ID and a result in **copy order**. With the Tern
+recording (`--replay --on 2026-12-01` in place of the root and caller), the
+first and sixth references verify. The other five need confirmation.
+
+| Result | What to do |
+|---|---|
+| `verified` | The original words and kind hold. Sources and pointers resolve and code has no reported drift. An explicit owner decision can stand on its own. Check the substance yourself. |
+| `outdated` | Reopen the decision. It was replaced, expired or disappeared from a complete new revision, or the referenced code changed or went away. |
+| `withheld` | The scoped read found no note, or a source did not resolve. This says nothing about whether it exists or why it was unavailable. |
+| `missing_confirmation` | Ask for confirmation. This includes open questions, disputes, guesses, missing evidence, unresolved code, ambiguous matches, a different note or a failed or incomplete read. |
+
+Only the approved items get IDs. The check uses the current note's detailed
+reference metadata. It never follows a link, checks a source's text or verifies
+the truth of a statement. A source can change while its name still resolves.
+While an open question, dispute, guess or other unresolved kind still holds
+as such, it stays `missing_confirmation` even if its sources or code change.
+For an agent acting for a person, supply both `--as agent:...` and `--for person:...`.
+Repeat `--for` for each intervening agent in chain order.
+The local binary trusts the caller you supply. Replay only illustrates the
+recorded scope.
+
+Both commands preview only. Adding `--out` asks you to type `export` after
+seeing the exact rows. This writes a new owner-only file and sends nothing.
+A request contains only `refresh` and the selected IDs. The check runs again
+and rejects verified, unknown or repeated IDs. Share just the request with
+the sender. They can run the first command as themselves with the same pair
+and match IDs by position to the original copy, even if their results differ.
+An ID grants no access. Review any reply as a new export, including related
+lines that `--decision` may bring in. Never send an expanded copy automatically.
+
+Report exit codes are 0 if all verify, 1 for outdated items and 2 for any
+withheld or missing confirmation. A request succeeds with 0. Cancellation
+returns 1 and a bad packet, invalid selection or write failure returns 2.
+An exported report can therefore exist with exit status 1 or 2.
+
 ## What is copied
 
 One note, read whole at one revision with `read`, and nothing it links to. A line is
@@ -275,7 +329,9 @@ Without `EXOGRAPH` the comparison tests skip the live round trip. With it, two
 temporary client homes exchange copies from two vaults. The test corrects an action,
 removes a question and team access, and checks the output, file bytes and modification
 times before and after each comparison. Offline cases also alter a reference and the
-Markdown itself.
+Markdown itself. The recipient test also changes a decision, removes a question
+and a cited source, and compares the same IDs after access is revoked and the
+note is deleted. It checks the entire report against the allowed output format.
 
 The tests find what a copy must hold in the fixture's files, by counting lines and
 hashing them, and read every copy back through `reader.py`, which shares no code with
