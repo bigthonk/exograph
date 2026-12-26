@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Tests of the byte budget, offline: on the recorded questions and on made-up long histories.
+
+    python3 examples/current-answer/test_bounded_answer.py
+
+bounded_replay.py asks a real server.
+"""
+
+import copy
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+import unittest.mock
+
+import bounded_answer as ba
+from cases import LISTS
+from test_current_answer import CASES, DOCUMENT, ask
+
+COMMAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bounded_answer.py")
+KEPT = ("current", "upcoming", "unconfirmed", "undated")   # lists of which nothing may be left out
+NAMES = {place: name for name, place in DOCUMENT["lines"].items()}
+UNICODE = "Срок 保存期間 🗂️ e\u0301 \u202eabc\x7f \u2028 "
+
+# The previous lines that the smallest budget still shows, worked out by hand from the notes.
+LAST = {
+    "changed-wording": [],                                  # replaced, and what replaced it holds
+    "settled-objection": [],                                # the objection was replaced too
+    "two-replacements": [],                                 # the dispute is between two lines that hold
+    "objection-outlives-its-target": ["artefact-bucket"],   # what the open objection is about
+    "objection-to-an-objection": ["gate-open"],
+    "inferred-replacement": ["voicemail-ten"],              # over only if the inference is right
+    "inference-cannot-withdraw-a-replacement": ["parcels-desk", "parcels-lockers"],
+    "withdrawn-change": ["rail-first"],                     # why a replaced line holds again
+    "written-end-beside-a-withdrawn-change": ["desks-permanent"],
+    "planned-change-after-its-withdrawal": ["bridge-plan"],   # the same, and what withdrew it is over
+    "ended": ["garage-open"],                               # nothing holds: what held last
+    "withdrawn-withdrawal": ["bikes-as-planned", "bikes-no-hall", "bikes-hall"],   # the hall held last, not the plan
+    "inferred-withdrawal-of-an-old-plan": ["shuttle-half", "shuttle-stop"],
+}
+
+
+def least(answer):
+    """The fewest bytes that `answer` can be shown in, as the refusal of a smaller budget says."""
+    try:
+        return ba.size(ba.bounded(answer, ba.LEAST))
+    except ba.Refused as why:
+        return why.body["needs_bytes"]
+
+
+def pairs(full, short):
+    yield full, short
+    for whole, part in zip(full.get("projects", []), short.get("projects", [])):
+        yield whole["answer"], part["answer"]
+
+
+def pages(full, omitted, limit):
+    """Everything behind a reference, page by page."""
+    name = omitted["expand"].split("/")[0]
+    found = []
+    while omitted:
+        page = ba.expanded(full, omitted["expand"], limit)
+        assert ba.size(page) <= limit and page[name]
+        assert [page[k] for k in ("state", "reason", "on")] == [full[k] for k in ("state", "reason", "on")]
+        assert omitted["count"] == len(page[name]) + page.get("omitted", {}).get(name, {}).get("count", 0)
+        found += page[name]
+        omitted = page.get("omitted", {}).get(name)
+    return found
+
+
+def history(corrections, state="current", words=""):
+    """An answer like those of the client, about a decision corrected so many times."""
+    line = ask(CASES["changed-wording"])["current"][0]
+    lines = []
+    for n in range(corrections + 1):
+        lines.append({**copy.deepcopy(line), "id": "org:a.md#^%012x" % n, "line": n + 7,
+                      "quote": "- [supersedes] %sKeep for %d days #stated" % (words, n), "from": "2026-01-01",
+                      "replaces": [x["id"] for x in lines[-1:]], "replaced_by": ["org:a.md#^%012x" % (n + 1)]})
+    for x in lines:
+        x["ended"] = {"how": "replaced", "on": "2026-01-01"}
+    last = lines[-1]
+    last["replaced_by"] = []
+    answer = {**ask(CASES["changed-wording"]), "previous": lines[:-1], "current": [last], "state": state}
+    if state == "previous":
+        last["ended"]["how"] = "ended"
+        answer.update(previous=lines, current=[])
+    else:
+        del last["ended"]
+    if state == "disputed":
+        answer["reason"] = "contradiction"
+        answer["current"].append({**copy.deepcopy(last), "id": "org:b.md#^%012x" % 0, "contradicts": [last["id"]],
+                                  "quote": "- [contradiction] %sThe auditors were promised more #stated" % words})
+    return answer
+
+
+class Budget(unittest.TestCase):
+    def check(self, full, limit):
+        """What must be true of an answer in any budget that it fits in."""
+        short = ba.bounded(full, limit)
+        text = ba.dumps(short)
+        self.assertLessEqual(len(text.encode()), limit)
+        self.assertEqual(json.loads(text), short)
+        self.assertEqual(len(full.get("projects", [])), len(short.get("projects", [])))
+        for whole, part in pairs(full, short):
+            omitted = part.get("omitted", {})
+            self.assertEqual({k: v for k, v in part.items() if k not in ("previous", "leads", "projects", "omitted")},
+                             {k: v for k, v in whole.items() if k not in ("previous", "leads", "projects")})
+            for name in ("previous", "leads"):
+                left = iter(whole[name])
+                self.assertTrue(all(x in left for x in part[name]), "not lines of the answer in its order")
+                self.assertEqual(len(whole[name]) - len(part[name]), omitted.get(name, {}).get("count", 0))
+        return short
+
+    def test_every_recorded_answer_in_every_kind_of_budget(self):
+        states = set()
+        for name, case in CASES.items():
+            full = ask(case)
+            states.add((full["state"], full["reason"]))
+            low, high = least(full), ba.size(full)
+            for limit in {low, high - 1, *range(low, high, max(1, (high - low) // 7))} if low < high else ():
+                with self.subTest(name, limit=limit):
+                    if limit >= low:
+                        short = self.check(full, limit)
+                        self.assertNotEqual(short, full)
+                        for whole, part in pairs(full, short):
+                            for kind, omitted in part.get("omitted", {}).items():
+                                rest = pages(full, omitted, high)
+                                self.assertCountEqual(map(ba.dumps, rest + part[kind]), map(ba.dumps, whole[kind]))
+            with self.subTest(name):
+                self.assertEqual(self.check(full, high), full)   # with room for all, all is there
+                if low > ba.LEAST:
+                    with self.assertRaises(ba.Refused):
+                        ba.bounded(full, low - 1)
+        self.assertGreater(len({reason for state, reason in states if state == "unknown"}), 6)   # missing data stays that
+
+    def test_what_the_smallest_budget_still_shows(self):
+        for name, want in LAST.items():
+            with self.subTest(name):
+                full = ask(CASES[name])
+                short = self.check(full, least(full))
+                self.assertEqual(sorted(NAMES[x["id"]] for x in short["previous"]), sorted(want))
+
+    def test_the_answer_does_not_grow_with_its_history(self):
+        for state in ("current", "disputed", "previous"):
+            for words in ("", UNICODE):
+                sizes = []
+                for corrections in (1, 10, 100):
+                    with self.subTest(state, corrections=corrections, words=words):
+                        full = history(corrections, state, words)
+                        sizes.append(least(full))
+                        short = self.check(full, sizes[-1])
+                        self.assertEqual(short["omitted"]["previous"]["count"], corrections)
+                        holding = full["previous"][-1:] if state == "previous" else full["current"]
+                        self.assertEqual((short["previous"] + short["current"]), holding)
+                        found = pages(full, short["omitted"]["previous"], sizes[-1] + 400)
+                        self.assertEqual({x["id"] for x in found}, {x["id"] for x in full["previous"]} - {x["id"] for x in holding})
+                self.assertLess(max(sizes) - min(sizes), 10)   # the digits of the numbers
+
+    def test_more_room_shows_the_latest_corrections_first(self):
+        full = history(100)
+        shown = [x["line"] for x in self.check(full, 8000)["previous"]]
+        self.assertGreater(len(shown), 2)
+        self.assertEqual(shown, list(range(107 - len(shown), 107)))
+
+    def test_bytes_are_counted_and_not_characters(self):
+        full = history(3, words=UNICODE)
+        text = ba.dumps(full)
+        self.assertGreater(len(text.encode()), len(text))
+        self.assertIn("保存期間 🗂️", text)
+        self.assertFalse([c for c in "\u202e\x7f\u2028" if c in text])   # escaped, for a terminal
+        self.assertEqual(json.loads(text), full)
+        self.assertNotEqual(ba.bounded(full, len(text)), full)
+
+    def test_a_budget_too_small_for_the_citations_shows_nothing_of_the_answer(self):
+        for state in ("current", "disputed", "previous"):
+            needs = least(history(10, state))
+            with self.subTest(state), self.assertRaises(ba.Refused) as caught:
+                ba.bounded(history(10, state), needs - 1)
+            self.assertEqual(caught.exception.body, {"error": "budget_too_small", "max_bytes": needs - 1, "needs_bytes": needs})
+        self.assertLess(ba.size({"error": "budget_too_small", "max_bytes": 10 ** 12, "needs_bytes": 10 ** 12}), ba.LEAST)
+
+    def test_one_side_of_a_dispute_is_never_shown_alone(self):
+        full = history(10, "disputed")
+        needs, seen = least(full), 0
+        for limit in range(ba.LEAST, needs + 1500, 97):
+            try:
+                self.assertEqual(ba.bounded(full, limit)["current"], full["current"])
+                seen += 1
+            except ba.Refused:
+                self.assertLess(limit, needs)
+        self.assertGreater(seen, 10)
+
+    def test_a_settled_objection_is_left_out_only_with_a_word_about_it(self):
+        full = ask(CASES["settled-objection"])
+        self.assertEqual(self.check(full, least(full))["omitted"]["previous"]["contradictions"], 1)
+        self.assertNotIn("contradictions", self.check(history(10), 3000)["omitted"]["previous"])
+
+    def test_an_objection_to_a_line_that_is_shown_stays_even_if_it_is_over(self):
+        full = history(10)
+        full["previous"][4]["contradicts"] = [full["current"][0]["id"]]
+        full["previous"][2]["contradicts"] = [full["previous"][4]["id"]]   # and what objects to that
+        full["previous"][7]["contradicts"] = [full["previous"][6]["id"]]   # settled, among themselves
+        short = self.check(full, least(full))
+        self.assertEqual([x["line"] for x in short["previous"]], [9, 11])
+        self.assertEqual(short["omitted"]["previous"]["contradictions"], 1)
+
+    def test_a_reference_is_good_only_for_the_answer_it_came_from(self):
+        full = history(10)
+        reference = self.check(full, least(full))["omitted"]["previous"]["expand"]
+        changed = copy.deepcopy(full)
+        changed["current"][0]["checksum"] = "sha256:" + "0" * 64
+        beyond = reference.replace("/0/", "/10/")
+        for answer, given in ((changed, reference), (history(11), reference), (full, beyond), (ask(CASES["ended"]), reference)):
+            with self.assertRaises(ba.Refused) as caught:
+                ba.expanded(answer, given, 10 ** 6)
+            self.assertEqual(caught.exception.body, {"error": "answer_changed"})
+        with self.assertRaises(ba.Refused) as caught:
+            ba.expanded(full, reference, ba.LEAST)
+        needs = caught.exception.body["needs_bytes"]
+        self.assertEqual(len(ba.expanded(full, reference, needs)["previous"]), 1)
+        with self.assertRaises(ba.Refused):
+            ba.expanded(full, reference, needs - 1)
+        two = ba.size(ba.expanded(full, reference, 2 * needs))
+        self.assertEqual([len(ba.expanded(full, reference, limit)["previous"]) for limit in (two - 1, two)], [1, 2])
+
+    def test_each_project_of_one_name_has_references_of_its_own(self):
+        full = {**ask(CASES["same-name-projects"]), "projects": [
+            {"vault": "org", "note": "%s.md" % name, "answer": answer}
+            for name, answer in (("a", history(10)), ("b", history(12, "disputed")))]}
+        short = self.check(full, least(full))
+        for project, count in zip(short["projects"], (10, 12)):
+            page = ba.expanded(full, project["answer"]["omitted"]["previous"]["expand"], 10 ** 6)
+            self.assertEqual((page["state"], page["reason"]), ("unknown", "same_name"))   # still to be chosen
+            self.assertEqual(page["project"], {"vault": "org", "note": project["note"]})
+            self.assertEqual(len(page["previous"]), count)
+
+    def test_leads_come_first_where_there_is_no_answer(self):
+        full = {**history(10, "previous"), "state": "unknown", "reason": "unconfirmed"}
+        full["leads"] = [{"vault": "org", "note": "%d.md" % n, "checksum": "sha256:" + "0" * 64} for n in range(30)]
+        short = self.check(full, least(full) + 1000)
+        self.assertGreater(len(short["leads"]), 5)
+        self.assertEqual(len(short["previous"]), 1)
+        self.assertEqual(pages(full, short["omitted"]["leads"], 500), full["leads"][len(short["leads"]):])
+
+
+class Command(unittest.TestCase):
+    def run_it(self, *args):
+        done = subprocess.run([sys.executable, COMMAND, *args], capture_output=True)
+        return done.returncode, done.stdout, done.stderr.decode()
+
+    question = ("--replay", "--on", "2026-12-10", "support rota")
+
+    def test_it_asks_what_the_client_asks(self):
+        whole = json.loads(subprocess.check_output(
+            [sys.executable, COMMAND.replace("bounded_answer", "current_answer"), "--json", *self.question]))
+        code, out, _ = self.run_it("--max-bytes", "9000", *self.question)
+        self.assertEqual((code, json.loads(out)), (0, whole))
+        code, out, _ = self.run_it("--max-bytes", "1500", *self.question)
+        self.assertEqual((code, json.loads(out)), (0, ba.bounded(whole, 1500)))
+        self.assertLessEqual(len(out), 1500)
+        code, page, _ = self.run_it(*self.question, "--max-bytes=1500", "--expand", json.loads(out)["omitted"]["previous"]["expand"])
+        self.assertEqual((code, json.loads(page)["previous"]), (0, whole["previous"]))
+
+    def test_a_refusal_has_an_exit_code_of_its_own(self):
+        code, out, _ = self.run_it("--max-bytes", "256", *self.question)
+        self.assertEqual((code, json.loads(out)["error"]), (ba.REFUSED, "budget_too_small"))
+        self.assertLessEqual(len(out), 256)
+        code, out, _ = self.run_it("--max-bytes", "9000", "--expand", "previous/0/" + "0" * 16, *self.question)
+        self.assertEqual((code, json.loads(out)), (ba.REFUSED, {"error": "answer_changed"}))
+
+    def test_an_error_of_the_client_is_no_answer(self):
+        code, out, err = self.run_it("--max-bytes", "9000", "--replay", "--on", "2026-12-10", "never recorded")
+        self.assertEqual((code, out), (1, b""))
+        self.assertIn("no recorded response", err)
+
+    def test_wrong_arguments(self):
+        for args in (self.question, ("--max-bytes", "255", *self.question), ("--max-bytes", "many", *self.question),
+                     ("--max-bytes", "9000", "--expand", "all", *self.question), ("--max-bytes", "9000"),
+                     ("--max-bytes", "9000", "--unheard-of", *self.question)):
+            with self.subTest(args):
+                code, out, _ = self.run_it(*args)
+                self.assertEqual((code, out), (2, b""))
+
+    def test_words_that_look_like_options(self):
+        code, _, err = self.run_it("--max-bytes", "9000", "--replay", "--on", "2026-12-10", "--", "--max-bytes")
+        self.assertEqual(code, 1)
+        self.assertIn("[Mm][Aa][Xx]", err)   # the client looked for the word
+
+    def test_utf8_whatever_the_locale(self):
+        full, out = history(3, words=UNICODE), io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        with unittest.mock.patch.object(ba, "ask", return_value=full), unittest.mock.patch.object(sys, "stdout", out), \
+                unittest.mock.patch.object(sys, "argv", ["bounded_answer.py", "--max-bytes", "90000"]):
+            ba.main()
+        self.assertEqual(json.loads(out.buffer.getvalue().decode("utf-8")), full)
+
+
+if __name__ == "__main__":
+    unittest.main()

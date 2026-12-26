@@ -41,6 +41,60 @@ The evidence is a cited source with its file (`has_source` counts only files in 
 `SOURCE NOT FOUND`. Lines that start later are listed as upcoming, and inferences that nobody
 endorsed as unconfirmed, unless one opens a dispute.
 
+## Within a byte budget
+
+`--json` lists every line that ever held: 156 kB for a decision corrected 100 times. If an
+agent is to read the answer, ask with the same options through `bounded_answer.py` and say how many
+bytes it may take:
+
+```sh
+python3 examples/current-answer/bounded_answer.py --max-bytes 4000 \
+  --root <root> --as agent:<you> --for person:<owner> --on 2026-12-10 "support rota"
+```
+
+It prints JSON on one line, never longer than the budget. The fields are those of `--json`. If all
+fits, all is there. Otherwise the latest earlier lines that fit are shown, and `omitted` counts the rest:
+
+```json
+"omitted":{"previous":{"count":97,"expand":"previous/3/7be1c0a45d92f3e8"}}
+```
+
+To see them, ask the same question for the same day with `--expand previous/3/7be1c0a45d92f3e8`. That
+gives the next ones, latest first day first, with a reference to what is left after them. Without
+`--on` the day is today, so tomorrow the reference no longer fits.
+
+**Always shown, and word for word**: the state, its reason and the day; every line under `current`,
+`upcoming`, `unconfirmed` and `undated` with its text, author, dates and citations; and each earlier line
+
+- that only an unconfirmed line replaced,
+- that contradicts a shown line, or that a shown line contradicts,
+- that replaced a line which holds again, or is a planned change that a shown line withdrew,
+- that is the last of its history, if the state is `previous` or `unknown`.
+
+**What can be left out**: other earlier lines, and leads. `contradictions` counts the objections
+among them, which are over. The state never changes, as it is settled before anything is left out.
+
+**If that does not fit**, nothing of the answer is shown. It exits with 3 and prints
+`{"error":"budget_too_small","max_bytes":1000,"needs_bytes":2128}`: ask again with that many. This
+is no `unknown`, which speaks of the record. An `unknown` answer keeps its `reason`, which tells
+`no_evidence` (nothing matches) from `incomplete` (not everything could be read) and `no_vault`.
+
+What it does not do:
+
+- It does not ask the server for less. Each question, and each `--expand`, does all the work of the
+  client and waits its 7 seconds, unless `--settle 0` says otherwise. Nothing is kept between two
+  commands, so each is answered with what its caller may read at that time.
+- A reference stands for one exact answer. If a note, the day, the question or what the caller may
+  read has changed the answer since, `--expand` exits with 3 and `{"error":"answer_changed"}`. Then
+  ask without it.
+- The client reads 200 lines at most for an answer. A longer history is `unknown` with any budget.
+- No line is shortened, so many open disputes, unconfirmed lines or very long lines need a larger
+  budget. If several notes have one name, the lines above are shown for each: `--project` with a
+  path, and `--vault`, make it one.
+- The budget is in bytes of UTF-8, at least 256, and not in tokens.
+- `resolve` ([resolve-mcp](../resolve-mcp/README.md)) has no budget. Its installer pins the bytes of
+  `current_answer.py`, which is why this is a command of its own.
+
 ## How it works
 
 The client calls `search`, `read` and `links` as they are. It never writes.
@@ -220,11 +274,13 @@ answered. The checks, like the client, need Python 3.9 or later.
 ```sh
 python3 examples/current-answer/test_current_answer.py                                      # offline
 python3 examples/current-answer/test_properties.py                                          # random vaults, offline
+python3 examples/current-answer/test_bounded_answer.py                                      # the byte budget, offline
 python3 examples/current-answer/record.py --binary target/release/exograph --check          # a real server
 python3 examples/current-answer/launch_replay.py --binary target/release/exograph           # the launch handoff
 python3 examples/current-answer/eval_replay.py --binary target/release/exograph             # two evaluations
 python3 examples/current-answer/letters_replay.py --binary target/release/exograph          # every spelling of every letter
 python3 examples/current-answer/arguments_replay.py --binary target/release/exograph        # odd values of each option
+python3 examples/current-answer/bounded_replay.py --binary target/release/exograph          # the byte budget, 1 to 100 corrections
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
@@ -248,6 +304,11 @@ letter by itself and between two others, small or capital. One fixed case has a 
 note and `bus` in another: asked for `s`, the client must find both.
 `arguments_replay.py` runs the command with an empty value, a space, `*`, `/` and a name that is
 nowhere for each option that takes one: it must refuse the value or answer `unknown`, not take it for none.
+`bounded_replay.py` asks about decisions corrected 1, 10 and 100 times that ended settled, disputed,
+withdrawn, over or unconfirmed, in plain and in Unicode words. The notes are those of
+[eval/resolution_cost](../../eval/resolution_cost/README.md). It compares the answer in the least budget
+and in 6,000 bytes with the one in full and with the notes, and follows every reference. After 100 corrections `--json`
+takes 156,426 to 168,312 bytes, and the least budget is 1,203 to 2,432.
 `test_properties.py` checks six rules on random vaults of two notes, asked in whole words: adding an inference, to which no line points yet, never produces an
 answer that was not there, a line that answers alone holds and nothing disputes it, it is
 still the answer when asked for in words only it holds, no other line in effect, endorsements
