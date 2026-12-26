@@ -82,8 +82,9 @@ prose, or alert just because a date has arrived.
 - Only resolved line relationships in the same vault are followed. Whole-note
   links, endorsements, served context, unrelated incoming mentions, code drift
   and independent conflicting prose are outside this watch. Use explicit
-  line pointers in decisions. A correction that never linked to the decision
-  is invisible from there.
+  line pointers in decisions. Give each target one name per line. Repeating
+  the same pointer is fine. Two aliases for it can look like an unresolved
+  pointer. A correction that never linked to the decision is invisible from there.
 - Polls compare the indexed records visible at read time. After editing files,
   sync before polling. Two matching reads catch some concurrent changes.
   The tools provide no atomic snapshot or event log. A change that disappears

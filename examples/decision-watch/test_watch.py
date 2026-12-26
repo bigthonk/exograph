@@ -176,6 +176,29 @@ class Replay(unittest.TestCase):
         self.run_cli("ack", by_id[public]["ack"])
         self.assertNotIn("harbor", json.dumps(result))
 
+    def test_one_damaged_entry_does_not_silence_another_watch(self):
+        healthy = self.start(REFUNDS)
+        damaged = self.run_cli("add", COURIER)["id"]
+        state = json.loads(self.state.read_bytes())
+        watches, = state.values()
+        del watches[damaged]["seen"]
+        self.state.write_text(json.dumps(state))
+        items = self.run_cli("poll", code=1)["watches"]
+        self.assertEqual({i["id"]: i["status"] for i in items},
+                         {healthy: "quiet", damaged: "unavailable"})
+
+    def test_repeated_dependency_and_an_unresolved_copy(self):
+        pointer = "[[Harbor refunds#^0ca6a6b41913]]"
+        row = f"- [decision] Apply {pointer} unless {pointer} is waived #stated"
+        path = self.vault / "two.md"
+        self.append(path, row)
+        self.start("team/harbor:two.md#^" + line_id(row))
+        self.append(self.note, "- [supersedes]" + self.late.rstrip())
+        self.assertEqual(len(self.poll()["changes"]), 1)
+        broken = row.replace("unless [[Harbor refunds", "unless [[Missing")
+        self.append(path, broken + "\n" + broken)
+        self.run_cli("add", "team/harbor:two.md#^" + line_id(broken), code=1)
+
     def test_a_correction_disappearing_is_not_a_withdrawal(self):
         self.start(COURIER)
         shipping = self.vault / "decisions/harbor-shipping.md"
@@ -202,6 +225,27 @@ class Replay(unittest.TestCase):
             with self.assertRaises(watch.record.Stop):
                 list(watch.relations(client, watch.parse(REFUNDS)))
             self.assertEqual(client.must.call_count, 1 if cut else 8)
+
+    def test_watch_and_graph_limits_keep_the_old_state(self):
+        self.start(REFUNDS)
+        before = self.state.read_bytes()
+        args = Mock(root=self.root, actor="person:alice", owners=[], binary=BINARY, command="add", ref=COURIER)
+        for limit, value in (("MAX_WATCHES", 1), ("MAX_LINES", 1), ("MAX_CHANGES", 0)):
+            with self.subTest(limit=limit), patch.object(watch, limit, value), patch.dict(os.environ, self.env):
+                with self.assertRaises(watch.record.Stop):
+                    with watch.local_state() as state:
+                        watch.run(args, state)
+                self.assertEqual(self.state.read_bytes(), before)
+
+    def test_skipped_files_and_bad_config_block_reads(self):
+        client = Mock(chain=["person:alice"])
+        for unreadable, oversize, error in ((1, 0, ""), (0, 1, ""), (0, 0, "config error")):
+            client.must.return_value = {
+                "server": {"chain": client.chain, "vaults": ["org"], "config_error": error},
+                "vault": {"skipped": {"unreadable": unreadable, "oversize": oversize}},
+            }
+            with self.assertRaises(watch.record.Stop):
+                watch.readable_vaults(client)
 
     def test_preempted_plan_and_reordered_lines(self):
         plan = "- [decision] @effective:2027-02-01 Deliver by boat #stated"

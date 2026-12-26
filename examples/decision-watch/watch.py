@@ -20,7 +20,7 @@ MAX_STATE = 512 * 1024
 MAX_LINES = 64
 MAX_CHANGES = 128
 REFERENCE = re.compile(r"(org|(?:team|person|agent)/[a-z0-9][a-z0-9-]*):(.+\.md)#\^([a-f0-9]{12})")
-POINTER = re.compile(r"\[\[[^\[\]|]+?#\^([a-f0-9]{12})\s*(?:\|[^\[\]]*)?\]\]")
+POINTER = re.compile(r"\[\[([^\[\]|]+?)#\^([a-f0-9]{12})\s*(?:\|[^\[\]]*)?\]\]")
 
 
 def require(complete):
@@ -76,11 +76,13 @@ def read_line(client, key, notes):
                 and (loc["vault"], loc["note"]) == (vault, path))
         notes[path] = body
     body = notes[path]
-    obs = next((o for o in body["lines"] if record.key_of(o["loc"]) == key), None)
+    obs = next((o for o in body.get("lines", []) if record.key_of(o["loc"]) == key), None)
     require(obs and obs["loc"]["checksum"] == body["loc"]["checksum"])
     number = obs["loc"]["lines"][0]
-    text = record.lines_of(body["text"])[number - 1]
-    require(number > 0 and "\ufffd" not in text and record.line_id(text) == ident)
+    rows = record.lines_of(body["text"])
+    require(1 <= number <= len(rows))
+    text = rows[number - 1]
+    require("\ufffd" not in text and record.line_id(text) == ident)
     return obs, text
 
 
@@ -101,12 +103,12 @@ def snapshot(client, start):
         obs, text = read_line(client, key, notes)
         check_revision(obs["loc"])
         lines[key] = obs, text
-        replaced_by, outgoing = set(), Counter()
+        replaced_by, outgoing = set(), set()
         for edge in relations(client, key):
             a, b = edge["from"], edge["to"]
-            require(a["vault"] == b["vault"] == start[0])
             if "line_id" not in b:
                 continue
+            require(a["vault"] == b["vault"] == start[0])
             name = edge["name"]
             if "line_id" not in a:
                 # A plain relation has no observation we can follow or attribute.
@@ -116,7 +118,7 @@ def snapshot(client, start):
             require(key in (source, target))
             if source == key:
                 check_revision(a)
-                outgoing[target[2]] += 1
+                outgoing.add(target)
                 if name == "mentions":
                     check_revision(b)
                     edges.add(("dependency", target, key))
@@ -129,8 +131,10 @@ def snapshot(client, start):
                 edges.add((name, source, key))
                 todo.append(source)
             require(len(edges) <= MAX_CHANGES)
-        # links omits unresolved mentions. Never turn a dangling dependency into silence.
-        require(Counter(POINTER.findall(text)) <= outgoing)
+        # links coalesces repeated pointers and omits unresolved ones. Two different
+        # names for the same ID still need separate evidence of resolution.
+        pointers = set(POINTER.findall(text))
+        require(Counter(ident for _, ident in pointers) <= Counter(t[2] for t in outgoing))
         require(replaced_by == {record.key_of(x) for x in obs.get("superseded_by", [])})
 
     changes = [describe("watch", start, None, lines)]
@@ -250,7 +254,7 @@ def run(args, state):
         for ident, entry in watches.items():
             try:
                 item, _ = poll(client, ident, entry)
-            except record.Stop:
+            except (record.Stop, LookupError, TypeError, ValueError, AttributeError):
                 item = {"id": ident, "status": "unavailable"}
             items.append(item)
         # Access can change while later watches are being checked.
