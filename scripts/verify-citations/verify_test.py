@@ -52,7 +52,12 @@ class Citations(unittest.TestCase):
         return body["results"]
 
     def test_pager_two_hops(self):
-        first = self.loc(11)
+        args = dict(query="pager", scope=["notes"], verbosity="detailed")
+        output = subprocess.check_output(
+            [BINARY, "call", *self.caller, "search", json.dumps(args)], env=self.env
+        )
+        first = json.loads(output)["hits"][0]["line"]["loc"]
+        self.assertEqual(first, self.loc(11))
         second = self.loc(9, "revisions.md")
         last = self.loc(10, "revisions.md")
         results = self.check([first, second, last], "invalid", "invalid", "verified")
@@ -71,7 +76,10 @@ class Citations(unittest.TestCase):
                 with self.subTest(question=case["question"], day=row["as_of"]):
                     current = row.get("effective", row.get("conflict"))
                     expected = ["verified" if key in current else "invalid" for key in refs]
-                    self.check(list(refs.values()), *expected, day=row["as_of"])
+                    results = self.check(list(refs.values()), *expected, day=row["as_of"])
+                    for result in results:
+                        if result["status"] == "invalid":
+                            self.assertEqual(result["reason"], "not_effective")
 
     def test_future_drill_and_read_only_rebuild(self):
         old, new = self.loc(12), self.loc(13)
@@ -82,7 +90,8 @@ class Citations(unittest.TestCase):
         for _ in range(2):
             before = snapshot()
             self.check([old], "verified", day="2026-12-31")
-            self.check([new], "invalid", day="2026-12-31")
+            future, = self.check([new], "invalid", day="2026-12-31")
+            self.assertEqual(future["effective"], [])
             self.check([old, new], "invalid", "verified", day="2027-01-01")
             self.assertEqual(before, snapshot())
             if not (self.root / "index").exists():
@@ -165,20 +174,52 @@ class Citations(unittest.TestCase):
             f.write(f"- [supersedes] Undated [[Operations#^{first['line_id']}]] #stated\n")
         self.check([first], "incomplete", day="2026-01-31")
 
-    def test_incomplete_reads_and_cycles(self):
+    def test_overlapping_validity(self):
+        with (self.org / "operations.md").open("a") as f:
+            f.write("- [rule] @effective[2026,2027) Original #stated (2026-01-01)\n")
+        previous = self.loc(16)["line_id"]
+        with (self.org / "operations.md").open("a") as f:
+            f.write(f"- [supersedes] Update [[Operations#^{previous}]] #stated (2026-06)\n")
+        first = self.loc(16)
+        self.check([first], "verified", day="2026-05-31")
+        self.check([first], "incomplete", day="2026-06-01")
+        self.check([first], "invalid", day="2027-01-01")
+
+    def test_incomplete_reads(self):
+        loc = self.loc(10)
+        command = [BINARY, "call", *self.caller]
+        on = verify.day("2026-03-01")
+        with patch.dict(os.environ, self.env, clear=True):
+            body = verify.call(command, "read", dict(vault="org", note="operations.md",
+                                                    lines=[10, 10], verbosity="detailed"))
+        with patch.object(subprocess, "run") as run:
+            def trace(**changes):
+                raw = json.dumps(dict(body, **changes)).encode()
+                run.return_value = subprocess.CompletedProcess(command, 0, stdout=raw)
+                return verify.trace(command, loc, on)
+
+            self.assertEqual(trace(), {"status": "verified"})
+            with self.assertRaises(verify.Incomplete):
+                trace(cut=True)
+            with self.assertRaises(verify.Incomplete):
+                trace(truncated=True)
+            with self.assertRaises(verify.Incomplete):
+                trace(superseded=[{"line": 10, "by": [loc]}])
+            with self.assertRaisesRegex(verify.Invalid, "^line$"):
+                trace(lines=[])
+
+    def test_cycles_and_unsafe_edges(self):
         first, second = self.loc(11), self.loc(9, "revisions.md")
         command = [BINARY, "call", *self.caller]
         on = verify.day("2026-01-01")
         with patch.dict(os.environ, self.env, clear=True):
             body = verify.call(command, "read", dict(vault="org", note="operations.md",
                                                     lines=[11, 11], verbosity="detailed"))
-        for change in [dict(cut=True), dict(truncated=True), dict(superseded=[]), dict(lines=[])]:
-            with patch.object(verify, "call", return_value=dict(body, **change)):
-                with self.assertRaises((verify.Incomplete, verify.Invalid)):
-                    verify.trace(command, first, on)
+        # Even a matching return pointer cannot make a cycle valid.
+        pointer = dict(type="supersedes", line_id=first["line_id"], resolved=True)
         for edge in [first, dict(second, vault="team/hidden"), dict(second, note="../x.md")]:
-            with patch.object(verify, "read", return_value=dict(body["lines"][0],
-                                                              superseded_by=[edge])) as read:
+            line = dict(body["lines"][0], superseded_by=[edge], pointers=[pointer])
+            with patch.object(verify, "read", return_value=line) as read:
                 with self.assertRaises(verify.Incomplete):
                     verify.trace(command, first, on)
                 read.assert_called_once_with(command, first)
@@ -186,7 +227,9 @@ class Citations(unittest.TestCase):
     def test_bad_inputs(self):
         loc = self.loc(10)
         duplicate = json.dumps([loc]).replace('{"', '{"vault":"org","', 1)
-        for raw in [b"", b"\xff", b"[" * 2000, duplicate.encode(), b" " * 65537,
+        full = json.dumps([loc] * 16).encode().ljust(65536)
+        self.assertEqual(len(self.run_cli(full, 0)["results"]), 16)
+        for raw in [b"", b"\xff", b"[" * 2000, duplicate.encode(), full + b" ",
                     b"[]", b"null", b"[NaN]", json.dumps([loc] * 17).encode()]:
             self.run_cli(raw, 2)
         for fields in [dict(vault="*"), dict(vault="person/sam\n"), dict(lines=[True, True]),

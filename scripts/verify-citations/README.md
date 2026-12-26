@@ -1,10 +1,10 @@
 # Check citations before a job acts
 
 Run `verify.py` with Python 3.9+, the portable Exograph binary and a local
-schema-2 root. It checks
-whether each cited observation still exists at the expected revision and is
-effective on the requested day. **A pass says nothing about whether the text
-supports the agent's claim.** Two conflicting observations can both pass.
+schema-2 root. It checks whether each cited observation still exists at
+the expected revision and is effective on the requested day. **A pass says
+nothing about whether the text supports the agent's claim.** Two conflicting
+observations can both pass.
 
 ## From an agent answer
 
@@ -35,8 +35,8 @@ python3 scripts/verify-citations/verify.py --root "$ROOT" \
 
 The script only invokes `exograph call` with `status` and scoped, one-line
 `read`. It never syncs, writes notes, changes caller, or retries without a
-vault. Local identity assumes a trusted host. This is for local roots, not
-hosted credentials. Protect the JSON like the notes, since it can include
+vault. Local identity assumes a trusted host. Hosted credentials are
+unsupported. Protect the JSON like the notes, since it can include
 locations of readable corrections. Reads are separate calls. Run on a stable
 root with stable grants and recheck if anything changes before acting.
 
@@ -49,8 +49,11 @@ Stdout is one JSON object with `check: "structure"`, `ok`, the day `on` and
 - **1** means at least one entry is `invalid` or `incomplete`.
   An invalid citation has a reason of `line` (missing observation or wrong
   ID), `revision` (whole note checksum changed), or `not_effective`.
-  The last includes `effective`, the locations in this replacement graph
-  effective that day, possibly empty. Review the new text before citing it.
+  If an edit shortened the note past the cited line, the read fails with
+  `line` before a checksum can be compared.
+  For `not_effective`, the `effective` array lists successors effective
+  that day. An empty list can still mean an earlier rule applies, since the
+  verifier never searches backwards. Review the new text before citing it.
   An incomplete check cannot establish an answer. Missing and inaccessible
   notes give the same result. Other causes include tool failure, a cut reply,
   any skipped file in the caller's reach, an unresolved source or review
