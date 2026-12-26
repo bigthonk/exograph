@@ -75,21 +75,21 @@ class Write(NamedTuple):
     after: str
 
 
-def record(obj, vault):
+def record(obj, vault, session):
     """Keep only the fields used to identify and compare logged attempts."""
     require(type(obj.get("v")) is int and obj["v"] == 1)
+    identifier = obj.get("write", obj.get("id"))
+    require(isinstance(identifier, str) and WRITE_ID.fullmatch(identifier)
+            and identifier[:12] == session and int(identifier[13:]) < 2**64)
     if "write" in obj:
         # Cross-vault read-set continuation (contract 5.2), never a write.
-        require("id" not in obj and "note" not in obj and isinstance(obj["write"], str)
-                and WRITE_ID.fullmatch(obj["write"]) and isinstance(obj.get("notes"), list))
+        require("id" not in obj and "note" not in obj and isinstance(obj.get("notes"), list))
         return None
-    require(obj.get("vault") == vault)
+    require(obj.get("vault") == vault and obj.get("session") == session)
     if "order" in obj:
         require(type(obj["order"]) is int and 1 <= obj["order"] <= 2**53)
-    for key in ("id", "time", "session", "author", "note", "after"):
+    for key in ("time", "author", "note", "after"):
         require(isinstance(obj.get(key), str) and obj[key])
-    require(WRITE_ID.fullmatch(obj["id"]) and obj["session"] == obj["id"][:12]
-            and int(obj["id"][13:]) < 2**64)
     require(re.fullmatch(r"[a-f0-9]{8}", obj["author"]))
     require(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", obj["time"]))
     datetime.fromisoformat(obj["time"])
@@ -115,7 +115,7 @@ def history(root, vault):
                     with regular(name, sessions) as log:
                         while line := log.readline(LIMIT + 1):
                             require(len(line) <= LIMIT)
-                            entry = record(parse(line.decode("utf-8")), vault)
+                            entry = record(parse(line.decode("utf-8")), vault, name[:12])
                             if entry:
                                 writes.add(entry)
     return writes
@@ -153,12 +153,19 @@ def client(path):
     require(isinstance(args, list) and args and all(isinstance(a, str) for a in args))
     require(args[0] in ("serve", "ui", "call"))
     roots = []
-    for i, arg in enumerate(args):
-        if arg == "--root":
-            require(i + 1 < len(args))
-            roots.append(args[i + 1])
-        elif arg.startswith("--root="):
-            roots.append(arg[7:])
+    # Like exo_cli::parse_args, consume values even when they resemble flags.
+    tokens = iter(args[1:])
+    for token in tokens:
+        flag, inline, value = token.partition("=")
+        if flag == "--":
+            break
+        require(flag not in ("--help", "-h"))
+        if flag in ("--root", "--as", "--agent", "--for", "--allowed-host", "--http", "--port"):
+            if not inline:
+                value = next(tokens, None)
+                require(value is not None)
+            if flag == "--root":
+                roots.append(value)
     if roots:
         require(len(roots) == 1)
         return path_key(roots[0])
@@ -189,8 +196,8 @@ def inventory(args):
     identities = {}
     selected = {}
     unmatched = []
-    for n, path in enumerate(args.root, 1):
-        key = path_key(path)
+    paths = [(path, path_key(path)) for path in args.root]
+    for n, (path, key) in enumerate(paths, 1):
         if key in selected:
             groups[selected[key]]["roots"].append(n)
             continue

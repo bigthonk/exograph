@@ -72,8 +72,10 @@ other configurations exist.
   literal target wasn't supplied. Verify it privately before adding it.
   `no_named_entry` means a recognized server table lacks the exact name
   `exograph`. Other names and project overrides need separate exports.
-  `unknown` includes missing or malformed files, disabled entries, wrappers,
-  implicit defaults and remote connections.
+  A settings file with no top-level server table or standalone launcher
+  yields `unknown`, even when it contains project settings. This also
+  covers missing or malformed files, disabled entries, wrappers, implicit
+  defaults and remote connections.
 - Exit 0 means all requested checks yielded observations or a known absent
   named entry. Differences alone do not change the exit code. Exit 1 means
   some evidence is unavailable. Exit 2 means invalid invocation.
@@ -88,7 +90,8 @@ listings check exact spelling. Note files, indexes, credentials and other
 vaults are never opened for content. Export and log JSON may itself contain
 secrets and note lines. The parser decodes records in memory and uses only
 launch and write metadata. It skips cross-vault read records. It does not
-validate the full config, log payload or note contents. A log entry can
+validate the full command, config, log payload or note contents. A session
+ID inconsistent with the log filename makes the history unknown. A log entry can
 precede an interrupted write. Manual edits, lost logs, reads and clock skew
 can all mislead. Neither matching histories nor a zero establishes that
 the notes match or that a store is unused.

@@ -211,6 +211,26 @@ class Inventory(unittest.TestCase):
         self.assertEqual(data["groups"][0]["clients"], [1])
         self.assertEqual([c["state"] for c in data["unmatched"]], ["unknown", "unknown"])
 
+    def test_root_lookalikes_are_not_flags(self):
+        entry = launcher(self.main)
+        entry["env"]["EXOGRAPH_ROOT"] = str(self.main)
+        exports = [
+            self.export("end.json", dict(entry, args=["call", "--", "--root", str(self.home)])),
+            self.export("value.json", dict(entry, args=["serve", "--allowed-host", "--root=/other"])),
+            self.export("help.json", dict(entry, args=["serve", "--help"])),
+            self.export("project.json", {"projects": {"test": {"mcpServers": {}}}}),
+        ]
+        data = self.inventory([self.main], exports, code=1)
+        self.assertEqual(data["groups"][0]["clients"], [1, 2])
+        self.assertEqual(data["unmatched"], [dict(client=n, state="unknown") for n in (3, 4)])
+
+    def test_session_mismatch_and_invalid_read_number(self):
+        self.log.rename(self.log.with_name("abcdefabcdef.jsonl"))
+        self.inventory([self.main], code=1)
+        self.log.with_name("abcdefabcdef.jsonl").unlink()
+        self.log.write_text(json.dumps(dict(v=1, write=f"{SESSION}.{2**64}", notes=[])))
+        self.inventory([self.main], code=1)
+
     def test_unusable_metadata(self):
         entry = json.loads(self.log.read_text())
         for change in (dict(vault="person/alice"), dict(order=0), dict(id="invalid"),
