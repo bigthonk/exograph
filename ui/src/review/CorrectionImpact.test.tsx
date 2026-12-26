@@ -3,9 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router';
 import { expect, it, vi } from 'vitest';
 
+import { ApiError } from '../api/client';
 import type { Link, LinksResult, NoteLoc, ReadResult } from '../api/generated';
-import { appendResult, fakeApi, signedIn, WRITER } from '../compose/testing';
+import { ALICE, appendResult, fakeApi, signedIn, WRITER } from '../compose/testing';
+import { publishMemoryChange } from '../live/changes';
 import { CHECKSUM, noteLoc, obsLine } from '../provenance/testing';
+import { CorrectionImpact } from './CorrectionImpact';
 import { dependents } from './impact';
 import ReviewPage from './ReviewPage';
 
@@ -47,7 +50,7 @@ const mention: Link = {
 const path = '/review?vault=org&note=capacity.md&line=abcdef123456&correction=feedfacecafe';
 
 function openReview(
-  result: LinksResult | Error,
+  result: LinksResult | Error | (() => LinksResult | Error | Promise<LinksResult>),
   url = path,
   source: ReadResult | Error | (() => ReadResult) = read,
 ) {
@@ -86,7 +89,7 @@ function openReview(
         });
       }
       if (route === 'read') return typeof source === 'function' ? source() : source;
-      if (route === 'links') return result;
+      if (route === 'links') return typeof result === 'function' ? result() : result;
       return new Error('unexpected call');
     },
     { sessions: true },
@@ -265,8 +268,196 @@ it('does not query or display a correction outside the session', async () => {
   );
 });
 
+const first: LinksResult = { more: true, cursor: 'next', edges: [citation] };
+const more = () => screen.findByRole('button', { name: 'Load more links' });
+
+function replies(...pages: (LinksResult | Error | Promise<LinksResult>)[]) {
+  return () => pages.shift() ?? new Error('unexpected page');
+}
+
+function delayedPage() {
+  let finish!: (reply: LinksResult) => void;
+  const pending = new Promise<LinksResult>((resolve) => {
+    finish = resolve;
+  });
+  return { pending, finish };
+}
+
+it('reaches the dependent after 55 references by keyboard, following one cursor at a time', async () => {
+  const references = Array.from({ length: 55 }, (_, n) => ({
+    ...citation,
+    from: { ...seats, note: `reference-${String(n)}.md` },
+  }));
+  const { api, user } = openReview(
+    replies(
+      { ...first, edges: references.slice(0, 50) },
+      { more: false, edges: [...references.slice(50), citation, citation, mention] },
+    ),
+  );
+  const button = await more();
+  expect(api.calls.filter((call) => call.tool === 'links')).toHaveLength(1);
+  expect(screen.queryByText(/Sell one ticket/)).toBeNull();
+  button.focus();
+  await user.keyboard('{Enter}');
+  await screen.findByText(/Sell one ticket/);
+  const requests = api.calls.filter((call) => call.tool === 'links');
+  expect(requests.map((call) => call.args)).toEqual([
+    expect.objectContaining({ limit: 50 }),
+    { ...(requests[0]?.args as object), cursor: 'next' },
+  ]);
+  expect(screen.getByText('Direct (56)')).toBeInTheDocument();
+  expect(screen.getByText('Indirect (1)')).toBeInTheDocument();
+  expect(screen.getByText(/Sell one ticket/).parentElement).toHaveTextContent(
+    'tickets.md mentions seats.md cites capacity.md',
+  );
+  expect(screen.queryByText(/Incomplete/)).toBeNull();
+});
+
+it('recomputes the shortest visible path and never connects through a hidden intermediate', async () => {
+  const hidden = { ...seats, vault: 'person/other' };
+  const { user } = openReview(
+    replies(
+      { ...first, edges: [citation, mention] },
+      {
+        more: false,
+        edges: [
+          { ...mention, to: old, name: 'depends_on' },
+          { ...citation, from: hidden },
+          { ...mention, from: { ...tickets, note: 'hidden.md' }, to: hidden },
+        ],
+      },
+    ),
+  );
+  await screen.findByText('Indirect (1)');
+  await user.click(await more());
+  await screen.findByText('Direct (2)');
+  expect(screen.getByText(/Sell one ticket/).parentElement).toHaveTextContent(
+    'tickets.md depends_on capacity.md',
+  );
+  expect(screen.queryByText(/Indirect|hidden.md/)).toBeNull();
+  expect(screen.getByText(/Incomplete/)).toBeInTheDocument();
+});
+
+it('cancels with Escape, restores focus and ignores a late answer even after retry', async () => {
+  const { pending, finish } = delayedPage();
+  const { api, user } = openReview(replies(first, pending, { more: false, edges: [] }));
+  const button = await more();
+  await user.click(button);
+  await screen.findByRole('button', { name: 'Cancel' });
+  await user.tab();
+  expect(button).not.toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(button).toHaveFocus();
+  await user.keyboard('{Enter}');
+  await screen.findByText('Direct (1)');
+  await act(async () => {
+    finish({ more: false, edges: [mention] });
+    await pending;
+  });
+  expect(screen.queryByText(/Sell one ticket|Incomplete/)).toBeNull();
+  expect(api.calls.filter((call) => call.tool === 'links')).toHaveLength(3);
+});
+
+it('drops previous pages and verifies the correction again when the cursor expires', async () => {
+  const { api, user } = openReview(
+    replies(first, new ApiError(410, 'cursor_expired', 'changed'), { more: false, edges: [] }),
+  );
+  await user.click(await more());
+  await screen.findByText(/No matching links/);
+  expect(screen.getByText(/started over/i)).toBeInTheDocument();
+  expect(screen.queryByText(/chairs/)).toBeNull();
+  expect(api.calls.filter((call) => call.tool === 'read')).toHaveLength(2);
+});
+
+it('clears the previous reader’s pages and ignores an in-flight page on a session change', async () => {
+  const { pending, finish } = delayedPage();
+  const next = replies(first, pending);
+  const api = fakeApi((tool) => (tool === 'read' ? read : next()));
+  const { rerender } = render(signedIn(<CorrectionImpact />, { api, path }));
+  await userEvent.setup().click(await more());
+  const other = fakeApi(() => new Error('not found'));
+  rerender(signedIn(<CorrectionImpact />, { api: other, path, session: ALICE }));
+  expect(screen.queryByText(/chairs|hall seats/)).toBeNull();
+  await act(async () => {
+    finish({ more: false, edges: [mention] });
+    await pending;
+  });
+  await screen.findByText(/could not be verified/);
+  expect(screen.queryByText(/chairs|ticket/)).toBeNull();
+  expect(other.calls.map((call) => call.tool)).toEqual(['read']);
+});
+
+it('stops at four pages with more links still unchecked', async () => {
+  let page = 0;
+  const { user } = openReview(() => ({ more: true, cursor: String(++page), edges: [] }));
+  for (let i = 0; i < 3; i++) await user.click(await more());
+  await screen.findByText(/page limit/i);
+  expect(screen.queryByRole('button', { name: 'Load more links' })).toBeNull();
+  expect(screen.queryByText(/No matching links/)).toBeNull();
+  expect(page).toBe(4);
+});
+
+it('keeps the first page on a network failure and reports earlier cuts after retry', async () => {
+  const { user } = openReview(
+    replies({ ...first, cut: true }, new Error('offline'), { more: false, edges: [mention] }),
+  );
+  await user.click(await more());
+  await screen.findByText(/next page was unavailable/);
+  expect(screen.getByText(/chairs/)).toBeInTheDocument();
+  await user.click(await more());
+  await screen.findByText('Indirect (1)');
+  expect(screen.getByText(/Incomplete/)).toBeInTheDocument();
+  expect(screen.queryByText(/next page was unavailable|Load more links/)).toBeNull();
+});
+
+it('drops earlier rows if a later page names another revision of an intermediate', async () => {
+  const { user } = openReview(
+    replies(first, { more: false, edges: [{ ...mention, to: { ...seats, checksum: 'changed' } }] }),
+  );
+  await user.click(await more());
+  await screen.findByText(/A note changed/);
+  expect(screen.queryByText(/chairs|ticket|No matching links/)).toBeNull();
+});
+
+it('starts with a fresh first page when a live read sees a new source revision', async () => {
+  let source = read;
+  const { user } = openReview(
+    replies(first, { more: false, edges: [mention] }, { more: false, edges: [] }),
+    path,
+    () => source,
+  );
+  await user.click(await more());
+  await screen.findByText('Indirect (1)');
+  const checksum = `sha256:${'2'.repeat(64)}`;
+  const updated = { ...correction, checksum };
+  source = {
+    ...read,
+    loc: { ...capacity, checksum },
+    lines: [
+      obsLine({ loc: { ...old, checksum }, superseded_by: [updated] }),
+      obsLine({ loc: updated, category: 'supersedes' }),
+    ],
+  };
+  act(() => publishMemoryChange('look'));
+  await screen.findByText(/No matching links/, {}, { timeout: 3000 });
+  expect(screen.queryByText(/chairs|ticket/)).toBeNull();
+});
+
+it('stops when the next cursor repeats', async () => {
+  const { user } = openReview(first);
+  await user.click(await more());
+  expect(screen.getByText(/Incomplete/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Load more links' })).toBeNull();
+});
+
+it('distinguishes missing edges without a cursor from an empty result', async () => {
+  openReview({ more: true });
+  await screen.findByText(/Incomplete/);
+  expect(screen.queryByText(/No matching links|Load more links/)).toBeNull();
+});
+
 function walk(...edges: Link[]) {
-  return dependents(old, 'feedfacecafe', { more: false, edges });
+  return dependents(old, 'feedfacecafe', [{ more: false, edges }]);
 }
 
 it('follows a pointer through another line in the corrected note, in either edge order', () => {
@@ -315,7 +506,7 @@ it('distinguishes a partial or malformed page from an empty one', () => {
   expect(walk({ ...citation, cut: true }).incomplete).toBe(true);
   expect(walk({ ...citation, depth: 4 }).incomplete).toBe(true);
   expect(walk(...Array<Link>(51).fill(citation)).incomplete).toBe(true);
-  expect(dependents(old, 'feedfacecafe', { more: true, edges: [] }).incomplete).toBe(true);
+  expect(dependents(old, 'feedfacecafe', [{ more: true, edges: [] }]).incomplete).toBe(true);
 });
 
 it('opens a non-observation relation at its line and version', async () => {

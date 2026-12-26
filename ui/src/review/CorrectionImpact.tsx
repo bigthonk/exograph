@@ -1,12 +1,14 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
-import type { NoteLoc } from '../api/generated';
+import { ApiError } from '../api/client';
+import type { LinksArgs, LinksResult, NoteLoc } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
-import { useReadySession } from '../app/session-context';
+import { useApi, useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
+import { useMemoryRefresh } from '../live/useMemoryRefresh';
 import { inspectHref, inspectLineHref, lineBody, rawLine, textPlace } from '../provenance';
-import { DEPTH, dependents, LIMIT, type Dependent } from './impact';
+import { DEPTH, dependents, LIMIT, MAX_PAGES, nextCursor, type Dependent } from './impact';
 import { INDEX_POLL_MS, INDEX_WAIT_MS } from './indexed';
 
 const LINK = 'font-medium text-accent underline underline-offset-2';
@@ -52,9 +54,10 @@ function Paths({
 }: {
   source: NoteLoc;
   corrected: string;
-  recheck: () => void;
+  recheck: (expired: boolean) => void;
 }) {
-  const { data, loading, error, reload } = useToolQuery('links', {
+  const api = useApi();
+  const args: LinksArgs = {
     vault: source.vault,
     note: source.note,
     direction: 'in',
@@ -62,7 +65,14 @@ function Paths({
     depth: DEPTH,
     limit: LIMIT,
     verbosity: 'detailed',
-  });
+  };
+  const { data, loading, error, reload } = useToolQuery('links', args);
+  const [extra, setExtra] = useState<LinksResult[]>([]);
+  const [pending, setPending] = useState<AbortController | null>(null);
+  const [failed, setFailed] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const summary = useRef<HTMLParagraphElement>(null);
+  useEffect(() => () => pending?.abort(), [pending]);
   if (loading) return <p role="status">Checking incoming links…</p>;
   if (error || !data)
     return (
@@ -70,24 +80,79 @@ function Paths({
         Incoming links unavailable. <Button onClick={reload}>Try again</Button>
       </p>
     );
-  const { rows, incomplete } = dependents(source, corrected, data);
+  const pages = [data, ...extra];
+  const { rows, incomplete, changed } = dependents(source, corrected, pages);
+  const cursor = changed ? undefined : nextCursor(pages);
+  const cancel = () => {
+    pending?.abort();
+    setPending(null);
+    button.current?.focus();
+  };
+  const loadMore = async () => {
+    if (!cursor || pending) return;
+    const request = new AbortController();
+    setPending(request);
+    setFailed(false);
+    try {
+      const page = await api.call('links', { ...args, cursor }, { signal: request.signal });
+      if (request.signal.aborted) return;
+      if (button.current === document.activeElement) summary.current?.focus();
+      setExtra([...extra, page]);
+    } catch (failure) {
+      if (request.signal.aborted) return;
+      if (
+        failure instanceof ApiError &&
+        ['cursor_expired', 'not_found', 'refused', 'stale_checksum'].includes(failure.code)
+      ) {
+        recheck(true);
+        return;
+      }
+      setFailed(true);
+    } finally {
+      if (!request.signal.aborted) setPending(null);
+    }
+  };
   return (
-    <>
+    <div
+      className="flex flex-col gap-4"
+      onKeyDown={(event) => {
+        if (pending && event.key === 'Escape') cancel();
+      }}
+    >
       <div className="text-sm text-fg-muted">
         <p>
           Links can point to the whole note or to lines since replaced. A mention alone does not
           show reliance. No dependent records were changed.
         </p>
-        <p>
-          Checked up to {DEPTH} hops and {LIMIT} incoming links in {source.vault}. Records only
-          served together are excluded.
+        <p ref={summary} tabIndex={-1} role="status">
+          Pages checked in {source.vault}: {pages.length} of up to {MAX_PAGES}. Each page covers up
+          to {LIMIT} incoming links within {DEPTH} hops. Records only served together are excluded.
         </p>
       </div>
       {incomplete ? (
-        <p role="status" className="text-sm text-warning">
-          Incomplete results. Some paths were unavailable or reached the search limits.{' '}
-          <Button onClick={recheck}>Check again</Button>
-        </p>
+        <div className="flex flex-col gap-2">
+          <p role="status" className="text-sm text-warning">
+            Incomplete results.{' '}
+            {changed
+              ? 'A note changed. Check again to start over.'
+              : pending
+                ? 'Checking more links… Press Escape to cancel.'
+                : cursor
+                  ? 'Load more links to look for other dependents. Open a note in a path to inspect it.'
+                  : pages.at(-1)?.more && pages.length === MAX_PAGES
+                    ? 'Page limit reached. More links remain unchecked.'
+                    : 'Some paths were unavailable or reached the search limits.'}
+          </p>
+          {failed ? <p role="alert">The next page was unavailable. Try loading it again.</p> : null}
+          <div className="flex flex-wrap gap-2">
+            {cursor ? (
+              <Button ref={button} onClick={pending ? cancel : () => void loadMore()}>
+                {pending ? 'Cancel' : 'Load more links'}
+              </Button>
+            ) : null}
+            {!pending ? <Button onClick={() => recheck(false)}>Check again</Button> : null}
+          </div>
+        </div>
       ) : null}
       {rows.length ? (
         <>
@@ -102,16 +167,21 @@ function Paths({
             source={source}
           />
         </>
-      ) : (
+      ) : incomplete ? null : (
         <p>No matching links found in the visible results.</p>
       )}
-    </>
+    </div>
   );
 }
 
 // A shared URL carries only the location and two ids. Re-establish both the
 // person's access and the replacement relationship before following any links.
 export function CorrectionImpact() {
+  const session = useReadySession();
+  return <VerifiedImpact key={JSON.stringify([session.mode, session.caller, session.vaults])} />;
+}
+
+function VerifiedImpact() {
   const [params, setParams] = useSearchParams();
   const session = useReadySession();
   const vault = params.get('vault');
@@ -119,10 +189,12 @@ export function CorrectionImpact() {
   const line = params.get('line');
   const correction = params.get('correction');
   const readable = vault && session.vaults.read.includes(vault) && note && line && correction;
-  const { data, loading, reload } = useToolQuery(
+  const [restarted, setRestarted] = useState(false);
+  const { data, loading, reload, refresh } = useToolQuery(
     'read',
     readable ? { vault, note, verbosity: 'detailed', max_lines: 2000 } : null,
   );
+  useMemoryRefresh(refresh);
   const sameNote = (loc: NoteLoc) => loc.vault === vault && loc.note === note && !loc.cut;
   const original = data?.lines?.find((l) => sameNote(l.loc) && l.loc.line_id === line);
   const changed = data?.lines?.find((l) => sameNote(l.loc) && l.loc.line_id === correction);
@@ -163,6 +235,9 @@ export function CorrectionImpact() {
           Close
         </Button>
       </div>
+      {restarted ? (
+        <p role="status">The previous links were unavailable. The check started over.</p>
+      ) : null}
       {loading || waiting ? (
         <p role="status">Checking the correction…</p>
       ) : data && original && changed && verified && correction ? (
@@ -189,7 +264,15 @@ export function CorrectionImpact() {
           {data.cut || data.truncated || original.cut || changed.cut ? (
             <p role="status">The source note was shortened.</p>
           ) : null}
-          <Paths source={original.loc} corrected={correction} recheck={reload} />
+          <Paths
+            key={original.loc.checksum}
+            source={original.loc}
+            corrected={correction}
+            recheck={(expired) => {
+              setRestarted(expired);
+              reload();
+            }}
+          />
         </>
       ) : (
         <p role="status">

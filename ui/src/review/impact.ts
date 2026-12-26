@@ -4,6 +4,13 @@ import type { LinksResult, NoteLoc } from '../api/generated';
 // corrected line would miss it (eval/impact).
 export const DEPTH = 3;
 export const LIMIT = 50;
+export const MAX_PAGES = 4;
+
+export function nextCursor(pages: LinksResult[]) {
+  const last = pages.at(-1);
+  if (!last?.more || !last.cursor || pages.length >= MAX_PAGES) return;
+  if (!pages.slice(0, -1).some((page) => page.cursor === last.cursor)) return last.cursor;
+}
 
 interface Step {
   from: NoteLoc;
@@ -20,42 +27,50 @@ function sameNote(a: NoteLoc, b: NoteLoc) {
   return a.note === b.note && a.checksum === b.checksum;
 }
 
-export function dependents(source: NoteLoc, corrected: string, answer: LinksResult) {
+export function dependents(source: NoteLoc, corrected: string, pages: LinksResult[]) {
   const rows: Dependent[] = [];
   const edges: (Step & { to: NoteLoc; text: string | undefined })[] = [];
-  let incomplete = answer.cut || answer.more || !answer.edges || answer.edges.length > LIMIT;
-  for (const { kind, from, to, name, depth, cut, text } of (answer.edges ?? []).slice(0, LIMIT)) {
-    if (kind !== 'relation') continue;
-    if (
-      cut ||
-      from.cut ||
-      to.cut ||
-      !('note' in from) ||
-      !('note' in to) ||
-      from.vault !== source.vault ||
-      to.vault !== source.vault ||
-      !name ||
-      depth < 1 ||
-      depth > DEPTH
-    ) {
-      incomplete = true;
-      continue;
+  // Only the last cursor is outstanding. A cut or missing edge on any page
+  // remains a gap, even after reaching the end of the listing.
+  let incomplete = pages.at(-1)?.more ?? true;
+  const revisions = new Map([[source.note, source.checksum]]);
+  for (const answer of pages) {
+    if (answer.cut || !answer.edges || answer.edges.length > LIMIT) incomplete = true;
+    for (const { kind, from, to, name, depth, cut, text } of (answer.edges ?? []).slice(0, LIMIT)) {
+      if (kind !== 'relation') continue;
+      if (
+        cut ||
+        from.cut ||
+        to.cut ||
+        !('note' in from) ||
+        !('note' in to) ||
+        from.vault !== source.vault ||
+        to.vault !== source.vault ||
+        !name ||
+        depth < 1 ||
+        depth > DEPTH
+      ) {
+        incomplete = true;
+        continue;
+      }
+      // Never stitch paths or keep earlier rows across a change of revision.
+      for (const loc of [from, to]) {
+        if (revisions.has(loc.note) && revisions.get(loc.note) !== loc.checksum)
+          return { rows: [], incomplete: true, changed: true };
+        revisions.set(loc.note, loc.checksum);
+      }
+      edges.push({ from, to, relation: name, text });
     }
-    edges.push({ from, to, relation: name, text });
   }
-  // A missing intermediate note or a changed source breaks the path. A
-  // pointer to a different line of a visible note is simply unrelated.
+  // A missing intermediate breaks the path. A pointer to a different
+  // line of a visible note is simply unrelated.
   if (
-    edges.some(({ to }) =>
-      to.note === source.note
-        ? !sameNote(to, source)
-        : !edges.some(({ from }) => sameNote(to, from)),
-    )
+    edges.some(({ to }) => to.note !== source.note && !edges.some(({ from }) => sameNote(to, from)))
   )
     incomplete = true;
 
   // links expands whole notes. Two pointers in the same note can arrive at
-  // the same server depth even when one points to the other. Walk the page
+  // the same server depth even when one points to the other. Walk all pages
   // breadth first by line, preferring citations among equally short paths.
   edges.sort((a, b) => Number(b.relation === 'src') - Number(a.relation === 'src'));
   const seen = new Set<string>();
