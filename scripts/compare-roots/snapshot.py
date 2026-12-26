@@ -147,15 +147,20 @@ class Root:
             span = body["next"]
 
 
-def read_vault(root, vault):
-    """Every observation of the vault, with what the vault's other lines say about it."""
+def is_under(path, under):
+    return not under or any(path == u or path.startswith(u.rstrip("/") + "/") for u in under)
+
+
+def read_vault(root, vault, under):
+    """The notes to keep, with what later lines of the vault say about each of their lines.
+    A later line in a note that is not kept is counted and not named."""
     paths = root.notes(vault)
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
         read = list(pool.map(lambda path: root.lines(vault, path), paths))
         linked = list(pool.map(lambda path: list(root.pages("links", {
             "vault": vault, "note": path, "direction": "out", "kind": ["relation"]}, "edges")), paths))
 
-    notes, at, dangling = {}, {}, {name: set() for name in POINTERS.values()}
+    notes, at, lost = {}, {}, []
     for path, (checksum, found) in zip(paths, read):
         lines = []
         for number, digest, text, said in found:
@@ -169,10 +174,11 @@ def read_vault(root, vault):
                 "code": sorted({a["anchor"] for a in said["anchors"]}),
                 "unopened": sum(not s["resolved"] for s in said["sources"]),
                 **{name: [] for name in POINTERS.values()},
+                "hidden": {name: 0 for name in POINTERS.values()},
             }
             for pointer in said["pointers"]:
                 if not pointer["resolved"]:
-                    dangling[POINTERS[pointer["type"]]].add(pointer["line_id"])
+                    lost.append((POINTERS[pointer["type"]], pointer["line_id"]))
             lines.append(line)
             at.setdefault((path, digest[7:19]), []).append(line)
         notes[path] = {"note": path, "checksum": checksum, "lines": lines}
@@ -194,19 +200,23 @@ def read_vault(root, vault):
             elif edge["name"] in POINTERS and "line_id" in there:
                 by = {"note": path, "line": line["line"], "digest": line["digest"]}
                 for target in at.get((there["note"], there["line_id"]), []):
-                    if by not in target[POINTERS[edge["name"]]]:
+                    if not is_under(path, under):
+                        target["hidden"][POINTERS[edge["name"]]] += 1
+                    elif by not in target[POINTERS[edge["name"]]]:
                         target[POINTERS[edge["name"]]].append(by)
+    # A pointer that resolves to nothing may still mean the line whose id it gives.
+    for name, line_id in lost:
+        for (_, held), lines in at.items():
+            for line in lines if held == line_id else ():
+                line["hidden"][name] += 1
 
-    for note in notes.values():
+    kept = [note for note in notes.values() if is_under(note["note"], under)]
+    for note in kept:
         for line in note["lines"]:
             line["documents"].sort(key=lambda d: (d["vault"], d["note"]))
             for name in POINTERS.values():
                 line[name].sort(key=lambda b: (b["note"], b["line"]))
-    return list(notes.values()), {name: sorted(ids) for name, ids in dangling.items()}
-
-
-def is_under(path, under):
-    return not under or any(path == u or path.startswith(u.rstrip("/") + "/") for u in under)
+    return kept
 
 
 def take(root, name, vaults, under):
@@ -216,12 +226,9 @@ def take(root, name, vaults, under):
         raise Stop("exograph.toml is not in force: %s" % server["config_error"])
     taken = []
     for vault in vaults:
-        entry = {"vault": vault, "open": vault in server["vaults"], "notes": [],
-                 "dangling": {name: [] for name in POINTERS.values()}}
-        if entry["open"]:
-            notes, entry["dangling"] = read_vault(root, vault)
-            entry["notes"] = [n for n in notes if is_under(n["note"], under)]
-        taken.append(entry)
+        is_open = vault in server["vaults"]
+        taken.append({"vault": vault, "open": is_open,
+                      "notes": read_vault(root, vault, under) if is_open else []})
     return {
         "format": FORMAT, "root": name, "reader": server["chain"], "under": under,
         "skipped": skipped["oversize"] + skipped["unreadable"], "vaults": taken,
@@ -250,12 +257,15 @@ def main(argv=None):
         for vault in vaults:
             if not mcp.VAULT.match(vault):
                 raise Stop("%s is not a vault id such as team/platform" % ascii(vault))
-        place, inside = os.path.realpath(args.out), os.path.realpath(args.root)
-        if os.path.commonpath([place, inside]) == inside:
-            raise Stop("--out is inside the root. A snapshot changes nothing there")
+        place = os.path.realpath(args.out)
+        for part in ("", "vaults", *(os.path.join("vaults", vault) for vault in vaults)):
+            inside = os.path.realpath(os.path.join(args.root, part))
+            if os.path.commonpath([place, inside]) == inside:
+                raise Stop("--out is inside the root. A snapshot changes nothing there")
         root = Root(args.binary, args.root, who)
         snapshot = take(root, args.name, vaults, under)
-        # Two readings that agree saw one state, although every call is a process of its own.
+        # Every call is a process of its own. Two readings that agree show the root as it was
+        # between them.
         if take(root, args.name, vaults, under) != snapshot:
             raise Stop("the root changed while it was read. Run this again")
         text = json.dumps(snapshot, indent=1, sort_keys=True) + "\n"

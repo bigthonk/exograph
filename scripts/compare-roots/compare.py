@@ -21,12 +21,15 @@ CLASSES = ("shared", "divergent", "lookalike", "unresolved")
 WHY = {
     "one_write": "one write, held by both roots",
     "mapped": "the map says these notes are the same",
+    "map_disagrees": "the map says that they are one note",
     "separate_writes": "each root recorded it in a write of its own",
     "no_write_left": "the left root has no write record for it",
     "no_write_right": "the right root has no write record for it",
     "one_write_two_lines": "one write, and the lines differ now",
-    "maybe_missing_left": "the left snapshot may lack what the right one shows",
-    "maybe_missing_right": "the right snapshot may lack what the left one shows",
+    "maybe_missing_left": "the left snapshot may not show every later line about it",
+    "maybe_missing_right": "the right snapshot may not show every later line about it",
+    "not_open_left": "a citation does not open to the left reader",
+    "not_open_right": "a citation does not open to the right reader",
     "same_bytes": "the same bytes",
     "same_path_only": "the same path, and different bytes",
 }
@@ -40,7 +43,6 @@ class Bad(Exception):
 
 VAULT = re.compile(r"(?:org|(?:team|person|agent)/[a-z0-9][a-z0-9-]*)\Z")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
-LINE_ID = re.compile(r"[0-9a-f]{12}\Z")
 WRITE = re.compile(r"[0-9a-f]{12}\.[0-9]+\Z")
 
 
@@ -84,14 +86,13 @@ LINE = fields(
     provenance=or_null(text), effective=each(text), said=or_null(text),
     write=or_null(like(WRITE)), code=each(text), unopened=count,
     documents=each(fields(vault=like(VAULT), note=text, checksum=like(DIGEST))),
-    replaced_by=BY, disputed_by=BY, endorsed_by=BY)
+    replaced_by=BY, disputed_by=BY, endorsed_by=BY,
+    hidden=fields(replaced_by=count, disputed_by=count, endorsed_by=count))
 NOTE = fields(note=text, checksum=like(DIGEST), lines=once(LINE, lambda v: v["line"]))
-IDS = each(like(LINE_ID))
 IS_SNAPSHOT = fields(
     format=lambda v: v == SNAPSHOT, root=text, reader=each(text), under=each(text), skipped=count,
     vaults=once(fields(
-        vault=like(VAULT), open=lambda v: type(v) is bool, notes=once(NOTE, lambda v: v["note"]),
-        dangling=fields(replaced_by=IDS, disputed_by=IDS, endorsed_by=IDS)),
+        vault=like(VAULT), open=lambda v: type(v) is bool, notes=once(NOTE, lambda v: v["note"])),
         lambda v: v["vault"]))
 PLACE = fields(vault=like(VAULT), note=text)
 IS_MAP = fields(
@@ -167,6 +168,10 @@ def one_write(left, right):
     return ({line["write"] for line in left} & {line["write"] for line in right}) - {None}
 
 
+def is_in(line, records, side):
+    return any(line is x for record in records for x in record[side])
+
+
 class Pair:
     """Two vaults that the map pairs, both open to their readers."""
 
@@ -177,42 +182,48 @@ class Pair:
             {**line, "vault": vault["vault"], "note": note["note"], "checksum": note["checksum"]}
             for note in vault["notes"] for line in note["lines"]] for vault in self.vaults)
 
-    def same_record(self, left, right):
-        """Of lines with the same bytes: the pairs that are one record, and what says so."""
-        writes = one_write(left, right)
-        if writes:
-            return ([x for x in left if x["write"] in writes],
-                    [x for x in right if x["write"] in writes], "one_write")
-        pairs = [(a, b) for a in left for b in right
-                 if (a["note"], b["note"]) in self.mapped and None in (a["write"], b["write"])]
-        if pairs:
-            return ([a for a in left if any(a is x for x, _ in pairs)],
-                    [b for b in right if any(b is x for _, x in pairs)], "mapped")
-        return None
+    def records(self, left, right):
+        """Of lines with the same bytes: each record that both sides hold, as (its lines on the
+        left, its lines on the right, what says that it is one)."""
+        found = []
+        for write in sorted(one_write(left, right)):
+            found.append(([x for x in left if x["write"] == write],
+                          [x for x in right if x["write"] == write], "one_write"))
+        mapped = []
+        for a, b in sorted(self.mapped):
+            ours = [x for x in left if x["note"] == a and not is_in(x, found, 0)]
+            theirs = [x for x in right if x["note"] == b and not is_in(x, found, 1)]
+            # Where both sides have write ids they differ, and a map cannot make them one.
+            if ours and theirs and not (any(x["write"] for x in ours)
+                                        and any(x["write"] for x in theirs)):
+                mapped.append((ours, theirs, "mapped"))
+        return found + mapped
 
-    def lineage(self, left, right):
-        """What later lines say of one record on one side only, and whether the other side
-        can be trusted to show that it lacks it."""
-        differs, sure, why = [], False, []
+    def record_row(self, left, right, why):
+        """One record in both roots: is the same known of it on both sides?"""
+        differs, certain, doubts = [], False, []
         for name in LINEAGE:
             said = [{by["digest"]: by for line in lines for by in line[name]}
                     for lines in (left, right)]
             only = [sorted(said[side].keys() - said[1 - side].keys()) for side in (0, 1)]
-            if not any(only):
-                continue
-            differs.append({"what": name, **{
-                SIDES[side]: [by_loc(self.names[side], said[side][d]) for d in only[side]]
-                for side in (0, 1)}})
-            doubts = []
+            if any(only):
+                differs.append({"what": name, **{
+                    SIDES[side]: [by_loc(self.names[side], said[side][d]) for d in only[side]]
+                    for side in (0, 1)}})
             for side, lines in enumerate((left, right)):
-                lacks = only[1 - side]
-                dangling = self.vaults[side]["dangling"][name]
-                if lacks and (self.skipped[side]
-                              or any(line["digest"][7:19] in dangling for line in lines)):
+                hidden = any(line["hidden"][name] for line in lines)
+                lacks = bool(only[1 - side])
+                if lacks and not hidden and not self.skipped[side]:
+                    certain = True
+                elif lacks or hidden:
                     doubts.append("maybe_missing_" + SIDES[side])
-            sure = sure or not doubts
-            why.extend(d for d in doubts if d not in why)
-        return differs, sure, why
+        evidence = self.evidence(left, right)
+        if evidence["verdict"] in ("partly", "different"):
+            differs.append({"what": "documents"})
+            certain = True
+        doubts += ["not_open_" + side for side in SIDES if evidence["unopened_" + side]]
+        verdict = "divergent" if certain else "unresolved" if doubts else "shared"
+        return self.row(verdict, [why, *dict.fromkeys(doubts)], left, right, differs)
 
     def evidence(self, left, right):
         """Whether both cite the same documents and code. Code is compared as cited."""
@@ -243,19 +254,15 @@ class Pair:
         digests = [index(lines, "digest") for lines in self.lines]
         words = [index(lines, "words") for lines in self.lines]
         for digest in digests[0].keys() & digests[1].keys():
-            left, right = digests[0][digest], digests[1][digest]
-            record = self.same_record(left, right)
-            if record:
-                differs, sure, doubts = self.lineage(record[0], record[1])
-                if self.evidence(left, right)["verdict"] in ("partly", "different"):
-                    differs.append({"what": "documents"})
-                    sure = True
-                verdict = "shared" if not differs else "divergent" if sure else "unresolved"
-                rows.append(self.row(verdict, [record[2], *doubts], left, right, differs))
-            elif no_write(left, right):
-                rows.append(self.row("unresolved", no_write(left, right), left, right, []))
-            else:
-                rows.append(self.row("lookalike", ["separate_writes"], left, right, []))
+            sides = [digests[0][digest], digests[1][digest]]
+            found = self.records(*sides)
+            rows += [self.record_row(*record) for record in found]
+            rest = [[x for x in sides[side] if not is_in(x, found, side)] for side in (0, 1)]
+            if any(rest):
+                left, right = rest[0] or sides[0], rest[1] or sides[1]
+                why = no_write(left, right)
+                rows.append(self.row("unresolved" if why else "lookalike",
+                                     why or ["separate_writes"], left, right, []))
         for key in words[0].keys() & words[1].keys():
             sides = [words[0][key], words[1][key]]
             new = [[x for x in sides[side] if x["digest"] not in digests[1 - side]]
@@ -301,9 +308,13 @@ class Pair:
             a, b = notes[0][names[0]], notes[1][names[1]]
             left, right = digests[0][names[0]], digests[1][names[1]]
             both, same = left & right, a["checksum"] == b["checksum"]
-            linked = one_write([x for x in a["lines"] if x["digest"] in both],
-                               [x for x in b["lines"] if x["digest"] in both])
-            if linked or names in self.mapped:
+            linked = {(x["digest"], x["write"]) for x in a["lines"] if x["write"]} & {
+                (x["digest"], x["write"]) for x in b["lines"]}
+            apart = a["lines"] and b["lines"] and not (
+                no_write(a["lines"], b["lines"]) or one_write(a["lines"], b["lines"]))
+            if names in self.mapped and apart:
+                verdict, why = "lookalike", ["separate_writes", "map_disagrees"]
+            elif linked or names in self.mapped:
                 verdict = "shared" if same else "divergent"
                 why = ["one_write" if linked else "mapped"]
             elif one_write(a["lines"], b["lines"]):
@@ -382,6 +393,14 @@ def compare(left, right, mapping, one_sided=False):
                                  "vault": names[side], "note": note})
             pair = Pair(held[0][names[0]], held[1][names[1]],
                         [s["skipped"] for s in snapshots], pairs)
+            for side in (0, 1):
+                for what, number in (
+                        ("citations_not_open", sum(x["unopened"] for x in pair.lines[side])),
+                        ("later_lines_not_shown",
+                         sum(sum(x["hidden"].values()) for x in pair.lines[side]))):
+                    if number:
+                        gaps.append({"side": SIDES[side], "what": what, "vault": names[side],
+                                     "count": number})
             lines, lines_alone = pair.compare_lines()
             notes, notes_alone = pair.compare_notes()
             row.update(lines=in_order(lines), notes=in_order(notes),
@@ -409,6 +428,9 @@ def compare(left, right, mapping, one_sided=False):
 
 GAPS = {
     "skipped_files": "the server skipped %(count)d files somewhere in this reader's vaults",
+    "citations_not_open": "%(count)d citations in %(vault)s do not open to this reader",
+    "later_lines_not_shown": "%(count)d later lines about lines of %(vault)s are not shown: they are "
+                             "outside --under, or do not resolve",
     "vault_not_mapped": "%(vault)s is in the snapshot and not in the map",
     "vault_not_in_snapshot": "%(vault)s is in the map and not in the snapshot",
     "vault_not_open": "%(vault)s is not open to this reader, or there is no such vault",

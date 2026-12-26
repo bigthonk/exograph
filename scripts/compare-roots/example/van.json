@@ -8,11 +8,6 @@
  "under": [],
  "vaults": [
   {
-   "dangling": {
-    "disputed_by": [],
-    "endorsed_by": [],
-    "replaced_by": []
-   },
    "notes": [
     {
      "checksum": "sha256:0da6cca904d7ff7bf2a551485cd7a1a9022b6e1dce43268528bf871db42d8b35",
@@ -31,6 +26,11 @@
        ],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 8,
        "provenance": "stated",
        "replaced_by": [
@@ -59,6 +59,11 @@
        ],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 9,
        "provenance": "stated",
        "replaced_by": [],
@@ -81,6 +86,11 @@
        ],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 10,
        "provenance": "stated",
        "replaced_by": [],
@@ -103,6 +113,11 @@
        ],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 11,
        "provenance": "stated",
        "replaced_by": [],
@@ -125,6 +140,11 @@
        "documents": [],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 8,
        "provenance": "stated",
        "replaced_by": [],
@@ -153,6 +173,11 @@
        ],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 8,
        "provenance": "stated",
        "replaced_by": [],
@@ -169,11 +194,6 @@
    "vault": "team/depot"
   },
   {
-   "dangling": {
-    "disputed_by": [],
-    "endorsed_by": [],
-    "replaced_by": []
-   },
    "notes": [],
    "open": false,
    "vault": "team/night"

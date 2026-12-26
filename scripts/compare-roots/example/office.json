@@ -8,11 +8,6 @@
  "under": [],
  "vaults": [
   {
-   "dangling": {
-    "disputed_by": [],
-    "endorsed_by": [],
-    "replaced_by": []
-   },
    "notes": [
     {
      "checksum": "sha256:9a4fb623d48a0f0a5f06bbc6f3d73deda6c161cd146ba5c56bd0548f6b817922",
@@ -31,6 +26,11 @@
        ],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 8,
        "provenance": "stated",
        "replaced_by": [
@@ -59,6 +59,11 @@
        ],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 9,
        "provenance": "stated",
        "replaced_by": [],
@@ -81,6 +86,11 @@
        ],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 10,
        "provenance": "stated",
        "replaced_by": [],
@@ -103,6 +113,11 @@
        ],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 11,
        "provenance": "stated",
        "replaced_by": [],
@@ -119,6 +134,11 @@
        "documents": [],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 12,
        "provenance": "stated",
        "replaced_by": [],
@@ -141,6 +161,11 @@
        "documents": [],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 8,
        "provenance": "stated",
        "replaced_by": [],
@@ -169,6 +194,11 @@
        ],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 8,
        "provenance": "stated",
        "replaced_by": [],
@@ -185,11 +215,6 @@
    "vault": "team/depot"
   },
   {
-   "dangling": {
-    "disputed_by": [],
-    "endorsed_by": [],
-    "replaced_by": []
-   },
    "notes": [
     {
      "checksum": "sha256:ada46d1b58a63da6f8f60ff52fa2381377ce41e39622ce217b9e3a475506f870",
@@ -202,6 +227,11 @@
        "documents": [],
        "effective": [],
        "endorsed_by": [],
+       "hidden": {
+        "disputed_by": 0,
+        "endorsed_by": 0,
+        "replaced_by": 0
+       },
        "line": 8,
        "provenance": "stated",
        "replaced_by": [],

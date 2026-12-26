@@ -11,6 +11,7 @@ import contextlib
 import copy
 import hashlib
 import io
+import itertools
 import json
 import os
 import random
@@ -47,7 +48,8 @@ def line(number, text, write=None, tail="", **more):
     return {"line": number, "digest": sha(text + "|" + tail), "words": sha(text),
             "category": "decision", "provenance": "stated", "effective": [], "said": "2026-11-01",
             "write": write, "documents": [], "code": [], "unopened": 0,
-            "replaced_by": [], "disputed_by": [], "endorsed_by": [], **more}
+            "replaced_by": [], "disputed_by": [], "endorsed_by": [],
+            "hidden": {"replaced_by": 0, "disputed_by": 0, "endorsed_by": 0}, **more}
 
 
 def note(path, *lines, checksum=None):
@@ -55,11 +57,9 @@ def note(path, *lines, checksum=None):
             "checksum": checksum or sha(path + json.dumps(lines, sort_keys=True))}
 
 
-def snap(name, *notes, skipped=0, vault=VAULT, dangling=()):
+def snap(name, *notes, skipped=0, vault=VAULT):
     return {"format": compare.SNAPSHOT, "root": name, "reader": ["person:mira"], "under": [],
-            "skipped": skipped, "vaults": [{
-                "vault": vault, "open": True, "notes": list(notes),
-                "dangling": {"replaced_by": list(dangling), "disputed_by": [], "endorsed_by": []}}]}
+            "skipped": skipped, "vaults": [{"vault": vault, "open": True, "notes": list(notes)}]}
 
 
 def mapping(*notes, vaults=((VAULT, VAULT),)):
@@ -173,7 +173,8 @@ class Example(unittest.TestCase):
 
 class Rules(unittest.TestCase):
     def one(self, left, right, pairs=None):
-        rows = run(left, right, pairs)["vaults"][0]["lines"]
+        self.report = run(left, right, pairs)
+        rows = self.report["vaults"][0]["lines"]
         self.assertEqual(len(rows), 1, rows)
         return rows[0]
 
@@ -218,6 +219,24 @@ class Rules(unittest.TestCase):
                                snap("b", note("p.md", line(8, "x", theirs))), pairs)
                 self.assertEqual((row["class"], row["why"]), expected)
 
+    def test_what_says_that_notes_are_one(self):
+        one, two = "a" * 12 + ".1", "b" * 12 + ".1"
+        paired, other = mapping(("p.md", "p.md")), "other"
+        for ours, theirs, pairs, expected in [
+            (one, one, None, ("divergent", ["one_write"])),
+            (one, two, None, ("lookalike", ["separate_writes"])),
+            (None, None, None, ("unresolved", ["no_write_left", "no_write_right"])),
+            (None, None, paired, ("divergent", ["mapped"])),
+            (one, None, paired, ("divergent", ["mapped"])),
+            (one, two, paired, ("lookalike", ["separate_writes", "map_disagrees"])),
+        ]:
+            with self.subTest(ours=ours, theirs=theirs, mapped=pairs is paired):
+                rows = run(snap("a", note("p.md", line(8, "x", ours))),
+                           snap("b", note("p.md", line(8, "x", theirs), line(9, other, theirs))),
+                           pairs)["vaults"][0]["notes"]
+                self.assertEqual(classes(rows), [expected])
+                self.assertEqual(rows[0]["lines"], {"both": 1, "left_only": 0, "right_only": 1})
+
     def test_equal_words_with_other_marks_are_never_shared(self):
         one, two = "a" * 12 + ".1", "b" * 12 + ".1"
         for ours, theirs, expected in [
@@ -242,38 +261,72 @@ class Rules(unittest.TestCase):
                          [("shared", ["one_write"]), ("lookalike", ["separate_writes"])])
         self.assertEqual(report["vaults"][0]["only_in"]["right"]["lines"], 0)
 
-    def lineage(self, kind, left, right, **options):
-        def side(name, says, **more):
+    def test_equal_bytes_of_another_write_stay_out_of_a_shared_record(self):
+        one, two, three = ("%s.1" % (c * 12) for c in "abc")
+        for extra, verdict in ((two, "lookalike"), (None, "unresolved")):
+            rows = run(snap("a", note("p.md", line(8, "x", one))),
+                       snap("b", note("p.md", line(8, "x", one)), note("q.md", line(8, "x", extra)))
+                       )["vaults"][0]["lines"]
+            self.assertEqual([(r["class"], [p["note"] for p in r["right"]]) for r in rows],
+                             [("shared", ["p.md"]), (verdict, ["q.md"])])
+        # Two writes that both roots hold, replaced differently, are two records.
+        later = [{"note": "p.md", "line": 20, "digest": sha("n")}]
+        rows = run(snap("a", note("p.md", line(8, "x", one)),
+                        note("q.md", line(8, "x", three, replaced_by=later))),
+                   snap("b", note("p.md", line(8, "x", one)), note("q.md", line(8, "x", three))))
+        self.assertEqual([(r["class"], r["left"][0]["note"]) for r in rows["vaults"][0]["lines"]],
+                         [("shared", "p.md"), ("divergent", "q.md")])
+
+    def test_a_note_is_one_only_when_one_line_has_one_write_in_both(self):
+        w, a, b = ("%s.1" % (c * 12) for c in "cab")
+        report = run(snap("a", note("p.md", line(8, "x", w), line(9, "y", a), checksum=sha("n"))),
+                     snap("b", note("p.md", line(8, "x", b), line(9, "y", w), checksum=sha("n"))))
+        self.assertEqual(classes(report["vaults"][0]["notes"]),
+                         [("unresolved", ["one_write_two_lines"])])
+
+    def lineage(self, kind, left, right):
+        """Each side: the later lines it shows, how many it hides, and its skipped files."""
+        def side(name, says, hidden=0, skipped=0):
             held = line(8, "x", "a" * 12 + ".1")
+            held["hidden"][kind] = hidden
             held[kind] = [{"note": "p.md", "line": 9 + i, "digest": sha(s)}
                           for i, s in enumerate(says)]
-            return snap(name, note("p.md", held), **more)
-        return self.one(side("a", left), side("b", right, **options))
+            return snap(name, note("p.md", held), skipped=skipped)
+        return self.one(side("a", *left), side("b", *right))
 
     def test_later_lines_on_one_side_make_it_divergent(self):
         for kind in compare.LINEAGE:
             with self.subTest(kind=kind):
-                self.assertEqual(self.lineage(kind, ["n"], ["n"])["class"], "shared")
-                row = self.lineage(kind, ["n"], ["m"])
+                self.assertEqual(self.lineage(kind, (["n"],), (["n"],))["class"], "shared")
+                row = self.lineage(kind, (["n"],), (["m"],))
                 self.assertEqual((row["class"], row["why"]), ("divergent", ["one_write"]))
-                row = self.lineage(kind, ["n"], [])
+                row = self.lineage(kind, (["n"],), ([],))
                 self.assertEqual(row["class"], "divergent")
                 self.assertEqual(row["differs"], [{"what": kind, "right": [], "left": [{
                     "vault": VAULT, "note": "p.md", "lines": [9, 9],
                     "line_id": sha("n")[7:19]}]}])
 
     def test_missing_data_is_not_taken_for_a_difference(self):
-        me = line(8, "x")["digest"][7:19]
-        for options in ({"skipped": 1}, {"dangling": [me]}):
-            with self.subTest(**options):
-                row = self.lineage("replaced_by", ["n"], [], **options)
-                self.assertEqual((row["class"], row["why"]),
-                                 ("unresolved", ["one_write", "maybe_missing_right"]))
-                # Seen on the side with the gap and not on the whole one: a real difference.
-                self.assertEqual(self.lineage("replaced_by", [], ["n"], **options)["class"],
-                                 "divergent")
-        row = self.lineage("replaced_by", ["n"], [], dangling=["0" * 12])
-        self.assertEqual(row["class"], "divergent")
+        """Every pair of what the sides show, with what each may be missing. A difference is
+        certain only when a side that misses nothing lacks what the other shows."""
+        lines = ([], ["n"], ["m"], ["m", "n"])
+        gaps = ((0, 0), (1, 0), (0, 1))
+        for left, right, ours, theirs in itertools.product(lines, lines, gaps, gaps):
+            with self.subTest(left=left, right=right, ours=ours, theirs=theirs):
+                row = self.lineage("replaced_by", (left, *ours), (right, *theirs))
+                left_only, right_only = set(left) - set(right), set(right) - set(left)
+                if (left_only and theirs == (0, 0)) or (right_only and ours == (0, 0)):
+                    expected = "divergent"
+                elif left_only or right_only or ours[0] or theirs[0]:
+                    expected = "unresolved"
+                else:
+                    expected = "shared"
+                self.assertEqual(row["class"], expected)
+                self.assertEqual([(g["side"], g["count"]) for g in self.report["gaps"]
+                                  if g["what"] == "later_lines_not_shown"],
+                                 [(s, 1) for s, g in zip(compare.SIDES, (ours, theirs)) if g[0]])
+                self.assertEqual(expected == "unresolved", bool(
+                    set(row["why"]) - {"one_write"}) and expected != "divergent")
 
     def test_evidence(self):
         def cites(name, *documents, unopened=0, code=()):
@@ -290,8 +343,17 @@ class Rules(unittest.TestCase):
             with self.subTest(left=left, right=right):
                 row = self.one(cites("a", *left), cites("b", *right))
                 self.assertEqual((row["class"], row["evidence"]["verdict"]), (line_class, verdict))
-        row = self.one(cites("a", ("k", "1")), cites("b", unopened=1))
-        self.assertEqual((row["class"], row["evidence"]["verdict"]), ("shared", "unknown"))
+        # What does not open is unknown, also when it opens to neither.
+        for ours, theirs, why in (
+                (cites("a", ("k", "1")), cites("b", unopened=1), ["not_open_right"]),
+                (cites("a", unopened=1), cites("b", unopened=1), ["not_open_left", "not_open_right"])):
+            row = self.one(ours, theirs)
+            self.assertEqual((row["class"], row["why"], row["evidence"]["verdict"]),
+                             ("unresolved", ["one_write", *why], "unknown"))
+            report = run(ours, theirs)
+            self.assertEqual(report["gaps"], [
+                {"side": w[9:], "what": "citations_not_open", "vault": VAULT, "count": 1}
+                for w in why])
         row = self.one(cites("a", code=["code://h/o/r/f@" + "1" * 40]),
                        cites("b", code=["code://h/o/r/f@" + "1" * 40]))
         self.assertEqual(row["evidence"]["verdict"], "same")
@@ -362,13 +424,14 @@ class Histories(unittest.TestCase):
             number, what = max([7, *(x["line"] for x in lines)]) + 1, rng.randrange(6)
             if what == 0:
                 lines.append({**line(number, rng.choice("tuvw"), write, name + str(step)),
-                              "truth": (name, step)})
+                              "truth": (name, step), "later": set()})
             elif what in (1, 2) and lines:
                 old = rng.choice(lines)
                 new = line(number, "instead of %s %s%d" % (old["digest"], name, step), write)
-                lines.append({**new, "truth": (name, step)})
+                lines.append({**new, "truth": (name, step), "later": set()})
                 for other in lines:
                     if other["digest"] == old["digest"]:
+                        other["later"].add((name, step))
                         other["replaced_by"].append(
                             {"note": path, "line": number, "digest": new["digest"]})
             elif what == 3:
@@ -379,6 +442,7 @@ class Histories(unittest.TestCase):
                 old = rng.choice(lines)
                 lines.append({**line(number, "", write), "digest": old["digest"],
                               "words": old["words"], "truth": (name, step),
+                              "later": set(old["later"]),
                               "replaced_by": copy.deepcopy(old["replaced_by"])})
             elif lines:
                 lines.remove(rng.choice(lines))
@@ -390,14 +454,15 @@ class Histories(unittest.TestCase):
             rng = random.Random(seed)
             base = {"n%d.md" % i: [
                 {**line(8 + k, rng.choice("stuv"), "%s.%d" % ("c" * 12, i + 1), "%d %d" % (i, k)),
-                 "truth": ("base", i, k)} for k in range(rng.randrange(4))] for i in range(3)}
+                 "truth": ("base", i, k), "later": set()} for k in range(rng.randrange(4))] for i in range(3)}
             sides, truth = [], []
             for name in "ab":
                 notes = self.side(rng, name, base)
-                truth.append({(path, x["line"]): x["truth"]
+                truth.append({(path, x["line"]): (x["truth"], frozenset(x["later"]))
                               for path, lines in notes.items() for x in lines})
                 sides.append(snap(name, *(note(path, *(
-                    {k: v for k, v in x.items() if k != "truth"} for x in lines))
+                    {k: v for k, v in x.items() if k not in ("truth", "later")}
+                    for x in lines))
                     for path, lines in notes.items())))
             report = run(*sides)
             self.assertEqual(unordered(swapped(report)), unordered(
@@ -408,12 +473,17 @@ class Histories(unittest.TestCase):
             for row in report["vaults"][0]["lines"]:
                 seen[row["class"]] += 1
                 places = [{(p["note"], p["lines"][0]) for p in row[s]} for s in compare.SIDES]
-                origins = [{truth[i][p] for p in places[i]} for i in (0, 1)]
+                origins = [{truth[i][p][0] for p in places[i]} for i in (0, 1)]
+                later = [{truth[i][p][1] for p in places[i]} for i in (0, 1)]
                 lines = [[by_place[i][p] for p in places[i]] for i in (0, 1)]
                 for i in (0, 1):
                     listed[i] |= places[i]
                 if row["class"] in ("shared", "divergent"):
-                    self.assertTrue(origins[0] & origins[1], (seed, row))
+                    # One origin on both sides and no other, and the class says whether the
+                    # same was said of it since.
+                    self.assertEqual(origins[0], origins[1], (seed, row))
+                    self.assertEqual(len(origins[0]), 1, (seed, row))
+                    self.assertEqual(row["class"] == "shared", later[0] == later[1], (seed, row))
                 if row["class"] == "lookalike":
                     self.assertFalse(origins[0] & origins[1], (seed, row))
                 if row["class"] == "unresolved":
@@ -652,12 +722,35 @@ class Live(unittest.TestCase):
         self.assertEqual((kept[1]["unopened"], [d["note"] for d in kept[1]["documents"]]),
                          (1, ["sources/kickoff.md"]))
 
-    def test_a_correction_that_finds_nothing_is_kept_as_a_doubt(self):
+    def test_a_correction_that_finds_nothing_is_a_doubt(self):
         root = self.root()
-        example_roots.put(os.path.join(root, "vaults", VAULT, "p.md"),
-                          "- [supersedes] No [[Gone#^0123456789ab]] #stated (2026)\n")
-        self.assertEqual(self.snapshot(root, "x")["vaults"][0]["dangling"],
-                         {"replaced_by": ["0123456789ab"], "disputed_by": [], "endorsed_by": []})
+        gate, held = "- [rule] Close the gate #stated (2026)", "hidden"
+        example_roots.put(os.path.join(root, "vaults", VAULT, "p.md"), "\n".join([
+            gate, "- [rule] Another #stated (2026)",
+            "- [supersedes] No [[Gone#^%s]] #stated (2026)" % example_roots.line_id(gate), ""]))
+        first, second, _ = self.snapshot(root, "x")["vaults"][0]["notes"][0]["lines"]
+        self.assertEqual((first["replaced_by"], first[held]["replaced_by"]), ([], 1))
+        self.assertEqual(second[held]["replaced_by"], 0)
+
+    def test_under_says_nothing_of_the_notes_it_leaves_out(self):
+        root = self.root()
+        gate = "- [rule] Close the gate #stated (2026) src:[[Kickoff]]"
+        example_roots.put(os.path.join(root, "vaults", VAULT, "open", "p.md"), "# P\n" + gate + "\n")
+        secret = ["- [%s] No [[P#^%s]] #stated (2026)" % (c, example_roots.line_id(gate))
+                  for c in ("supersedes", "contradiction", "endorsed")]
+        secret.append("- [supersedes] No [[Gone#^0123456789ab]] #stated (2026)")
+        example_roots.put(os.path.join(root, "vaults", VAULT, "secret", "deal.md"),
+                          "\n".join(secret) + "\n")
+        kept = self.snapshot(root, "x", "--under", "open")
+        held, = kept["vaults"][0]["notes"][0]["lines"]
+        self.assertEqual(held["hidden"], {"replaced_by": 1, "disputed_by": 1, "endorsed_by": 1})
+        text = json.dumps(kept)
+        for word in ("secret", "deal", "0123456789ab", *(sha(x[2:])[7:19] for x in secret)):
+            self.assertNotIn(word, text)
+        # The same root read whole names them, and then nothing is hidden.
+        whole = self.snapshot(root, "y")["vaults"][0]["notes"][0]["lines"][0]
+        self.assertEqual([len(whole[k]) for k in compare.LINEAGE], [1, 1, 1])
+        self.assertEqual(set(whole["hidden"].values()), {0})
 
     def test_skipped_files_are_a_gap(self):
         root = self.root()
@@ -713,6 +806,14 @@ class Live(unittest.TestCase):
                 "--vault", VAULT, "--out"]
         there = os.path.join(self.folder, "there.json")
         example_roots.put(there, "mine")
+        # The vaults may be elsewhere, behind a link.
+        moved = os.path.join(self.folder, "moved")
+        os.mkdir(moved)
+        shutil.copy(os.path.join(office, "exograph.toml"), moved)
+        os.symlink(os.path.join(office, "vaults"), os.path.join(moved, "vaults"))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(snapshot.main([
+                *base[:3], moved, *base[4:], os.path.join(office, "vaults", VAULT, "x.json")]), 2)
         for out, says in ((os.path.join(office, "x.json"), "inside the root"),
                           (there, "File exists")):
             wrong = io.StringIO()

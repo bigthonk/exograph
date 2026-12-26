@@ -77,7 +77,9 @@ python3 scripts/compare-roots/snapshot.py --root ~/exograph --as person:mira \
 
 `--as` and `--for` are those of [`exograph call`](../../docs/CONTRACT.md#74-credentials-and-transports).
 `--name` is what you call this root: Exograph gives roots no id, so the snapshot cannot know
-one. `--under` keeps one folder or note of each vault. Leave it out for the whole vault.
+one. `--under` keeps one folder or note of each vault, with the documents its lines cite. A
+later line elsewhere in the vault is then counted and not named, and the line it is about
+cannot be compared for certain. Leave `--under` out for the whole vault.
 
 **2. Say what answers to what**, in a map you write by hand. Nothing is paired because its
 name is the same, vault ids included.
@@ -115,7 +117,7 @@ python3 scripts/compare-roots/compare.py office.json van.json --map map.json
 
 | Class | A line | A note | A cited document |
 |---|---|---|---|
-| `shared` | One record, and later lines and sources say the same of it in both | One note, the same bytes | The same bytes, whatever the path |
+| `shared` | One record, with the same later lines and the same sources in both | One note, the same bytes | The same bytes, whatever the path |
 | `divergent` | One record that was replaced, disputed or endorsed differently, or whose sources now differ | One note, other bytes | |
 | `lookalike` | The same words, each recorded by a write of its own | The same path, bytes or a line in common, each written separately | |
 | `unresolved` | The files cannot tell | The files cannot tell | The same path, other bytes |
@@ -123,11 +125,11 @@ python3 scripts/compare-roots/compare.py office.json van.json --map map.json
 Two lines are **one record** when their bytes are equal and either
 
 - both roots name the same write for them. A write's id starts with 12 random hex digits,
-  so two roots hold the same one only if a file was copied from one to the other; or
+  so an equal id means a common origin. It does not say who copied from whom; or
 - your map pairs their notes, and at most one of the two still has a write id. A map cannot
-  make one record of two writes.
+  make one record of two writes, or one note of two in which every line has another write.
 
-Paths, line numbers, author ids and the 12-digit line ids are never enough. Lines are
+Equal lines of other writes get a row of their own. Paths, line numbers, author ids and the 12-digit line ids are never enough. Lines are
 compared by their whole SHA-256.
 
 The rest follows from that:
@@ -153,8 +155,13 @@ to it. The report keeps these apart:
   same when there is no such vault. It is not compared, and nothing in it is counted.
 - **Skipped** files, which the server could not read, may hold the correction that one side
   seems to lack. A difference that rests only on what such a snapshot lacks is `unresolved`.
-  So is one where the other side has a correction that names the line and does not resolve.
-- **A citation that does not open** makes the evidence of that line impossible to compare.
+  With skipped files, `shared` holds for what was read.
+- **Later lines that are not shown** are outside `--under`, or name the line by its id and do
+  not resolve. The line they are about is `unresolved`, unless another difference is certain.
+- **A citation that does not open** makes its line `unresolved`, also when it opens to neither
+  reader: the record is the same, and its evidence is not known to be.
+
+Each of these ends with exit code 1 and is listed under `INCOMPLETE`.
 
 It also does not find a correction that names no line, and it says nothing about which
 side is right or which line holds today. When two sources of a vault share a title, the
@@ -168,9 +175,11 @@ are equal.
   locations, write ids and digests of everything it kept. A digest lets its holder test a
   guess at a line. Give it only to someone who may read those notes, and use `--under` to
   keep it small. It is written for its owner only (0600), never over another file.
-- **A report shows both readers' locations.** Show it only to people who may see both. It
-  leaves out write ids, digests and, without `--one-sided`, the names of what only one side
-  has.
+- **A report shows both readers' locations.** Show it only to people who may see both. What
+  only one side has is counted, and named only with `--one-sided`. The exception is a later
+  line about a record that both hold: it is always cited, because it is the difference. The
+  text form has no checksums. `--json` gives those of the notes and documents it names, since
+  they are part of a citation. Neither has write ids or the digests of lines.
 - **Neither is signed.** A snapshot is as good as the person who made it.
 - `--as` proves nothing on a local root: whoever runs it can read the files anyway. Hosted
   roots are not supported.
@@ -178,7 +187,8 @@ are equal.
 `snapshot.py` only runs `exograph call` with `status`, `search`, `read` and `links`. That
 starts no server, fetches no repository and leaves the root as it was, its index and
 modification times included. It reads everything twice and writes a snapshot only when both
-readings agree. If someone adds a line meanwhile, it says so, and you run it again.
+readings agree, so the snapshot is the root as it was between them. A later change is not in
+it. The root must use config schema 2, the only one the binary reads.
 
 ## Tests
 
@@ -189,6 +199,6 @@ EXOGRAPH=rattle/rust/target/debug/exograph python3 scripts/compare-roots/compare
 ```
 
 The first runs offline on the example and on 3000 random histories of a copied root, and
-holds each verdict to what really happened. The last also asks real roots in temporary
+holds each verdict on a line to what really happened. The last also asks real roots in temporary
 folders. They are made by [example_roots.py](example_roots.py) or written by the binary.
 CI runs neither. The evaluation question is [eval/compare-roots.md](../../eval/compare-roots.md).
