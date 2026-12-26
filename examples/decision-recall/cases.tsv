@@ -1,17 +1,23 @@
-class	project	query	line
-exact	cobalt	photo proof is mandatory	12
-exact	cobalt	approval from finance	13
-synonym	cobalt	image receipt refunds	12
-acronym	cobalt	BTA approval	13
-acronym	ochre	BTA approval	13
-rename	cobalt	Dune permits	16
-rename	slate	Lark blue badges	14
-rename	slate	Lark badges	14
-exact	ivory	Lark badges	12
-exact	slate	Oriole sells	16
-unavailable	slate	Lark copper	-
-unavailable	slate	Sable tickets	-
-unavailable	cobalt	BTA holiday approval	-
-unavailable	cobalt	ink voucher refunds	-
-unavailable	cobalt	refunds for ceramics	-
-unavailable	ochre	image receipt refunds	-
+class	project	note	query	line
+exact	cobalt	cobalt/rules.md	photo proof is mandatory	12
+exact	cobalt	cobalt/rules.md	approval from finance	13
+synonym	cobalt	cobalt/rules.md	image receipt refunds	12
+acronym	cobalt	cobalt/rules.md	BTA approval	13
+acronym	ochre	ochre/rules.md	BTA approval	13
+rename	cobalt	cobalt/rules.md	Dune permits	16
+rename	slate	slate/rules.md	Lark blue badges	14
+rename	slate	slate/rules.md	Lark badges	14
+rename	cedar	cedar/rules.md	Kestrel kiln vents	15
+exact	ivory	ivory/rules.md	Lark badges	12
+exact	slate	slate/rules.md	Oriole sells	16
+distractor	-	amber/rules.md	Amber kiln glaze checks	12
+distractor	amber	amber/rules.md	shipping crates slats	13
+distractor	cedar	cedar/rules.md	dock gate locks	12
+distractor	-	zeta/rules.md	harbor customs seal	12
+distractor	-	ochre/rules.md	photo proof refunds	12
+unavailable	slate	-	Lark copper	-
+unavailable	slate	-	Sable tickets	-
+unavailable	cobalt	-	BTA holiday approval	-
+unavailable	cobalt	-	ink voucher refunds	-
+unavailable	cobalt	-	refunds for ceramics	-
+unavailable	ochre	-	image receipt refunds	-
