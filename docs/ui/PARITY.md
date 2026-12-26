@@ -200,7 +200,8 @@ Ubuntu 24.04. The other checks of these files are in the [release review](../lau
 - **The two fades.** axe read the contrast of a dialog while it appeared, or of a button while it changed colour. Repeated on
   Apple silicon, quick capture passed 14 of 16 and the way to Setup 15 of 16, and all three failures were that contrast. On Linux, the published
   program failed on the same elements once its animations were slowed down, and passed at the same slow speed
-  when the scan waited for them to end. The colours at rest pass. The check should wait. It doesn't yet.
+  when the scan waited for them to end. The colours at rest pass. The check has waited for them since
+  [#873](https://github.com/bigthonk/exograph/pull/873), which came after the tag.
 - **#854** is described in the [release review](../launch/release-review/README.md#the-two-checks-that-race). The note is written and
   on the map, but 0.2.0 can leave it without its name and selection. `main` has the fix.
 
