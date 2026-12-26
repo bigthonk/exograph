@@ -33,9 +33,11 @@ no patch to the server and returns no patch or code excerpts.
 - `via` shows the best route to each line. A direct pin belongs to that line.
   A replacement inherits a link from an older line. An indirect route follows
   one explicit note link, including a reviewed code link. Incoming mentions can
-  refer to a whole note. Outgoing links must identify an observation. Merely
-  seeing a file in a session does not count. Unlinked notes, other lines in
-  the same note and deeper connections can be missed.
+  refer to a whole note. Outgoing links must identify an observation. The
+  [contract](../../docs/CONTRACT.md) (§7.8, row 39) resolves wiki links,
+  citations and pointers within their own vault, even if the caller can read
+  several vaults. Merely seeing a file in a session does not count. Unlinked
+  notes, other lines in the same note and deeper connections can be missed.
 - `via.pin.drift` compares the pinned bytes with the **indexed head**. A
   changed, gone or unresolved pin needs inspection. `renamed_from` is a local
   `git log --follow` hint at the base, up to eight renames. Copies, merges,
@@ -49,8 +51,9 @@ no patch to the server and returns no patch or code excerpts.
   `no_visible_pin` lists paths with no matching anchor in this caller's view.
   Empty results say nothing about other vaults. Check `gaps` for incomplete
   evidence, a different indexed head, skipped inputs or the 256-observation
-  budget. A missing index, failed session or incomplete links page sequence
-  stops the command with a nonzero exit. None of these outcomes grants approval.
+  budget. The repository-wide binary count is ignored. A missing index,
+  failed session or incomplete links page sequence stops the command with a
+  nonzero exit. None of these outcomes grants approval.
 
 Each `inspect` entry is an MCP tool call. Replay it under the same person and
 agent as the opt-in. Check the line ID against `loc.line_id` in case the note

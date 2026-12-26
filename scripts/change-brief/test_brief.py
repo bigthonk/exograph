@@ -43,7 +43,12 @@ class Brief(unittest.TestCase):
         cls.repo = base / "code"
         cls.config = base / "scout.json"
         cls.old = cls.rev()
-        h.git("mv", "src/overview.py", FILE)
+        h.git("mv", "src/overview.py", "src/interim.py")
+        h.git("commit", "-qm", "Move overview")
+        h.git("mv", "src/interim.py", FILE)
+        (cls.repo / "README.md").write_text("# Updated Atlas\n")
+        (cls.repo / "icon.bin").write_bytes(b"\0\1")
+        h.git("add", "README.md", "icon.bin")
         h.git("commit", "-qm", "Rename overview")
         cls.base = cls.rev()
         shutil.copytree(cls.repo, base / "other")
@@ -55,6 +60,7 @@ class Brief(unittest.TestCase):
         old = f"- [rule] Use red {pin} #stated (2020-01-01)"
         legacy = f"- [rule] Use text code://{PROJECT}/legacy.py@{'a' * 40} #stated (2020-01-01)"
         replaces = f"replaces [[legacy.md#^{line_id(legacy)}]] as rule #stated"
+        guess = f"- [finding] First guess code://{PROJECT}/README.md@{cls.old} #inferred (2020-01-01)"
         reviewed = "- [decision] Use dots #stated (unsourced - owner fiat, call) (2020-01-01)"
         notes = {
             "direct": direct,
@@ -66,7 +72,9 @@ class Brief(unittest.TestCase):
             "rename": f"- [rule] Sort names code://{PROJECT}/src/overview.py#L1@{cls.old} #stated (2020-01-01)",
             "challenge": f"- [contradiction] Archived too? [[direct.md#^{line_id(direct)}]] #inferred (2022-01-01)",
             "other": f"- [decision] Other project only {pin.replace(PROJECT, OTHER)} #stated (2020-01-01)",
-            "unrelated": f"- [decision] Write a guide code://{PROJECT}/README.md@{cls.base} #stated (2020-01-01)",
+            "unrelated": f"- [decision] Write a guide code://{PROJECT}/README.md@{cls.old} #stated (2020-01-01)",
+            "guess": guess,
+            "revised": f"- [supersedes] Second guess [[guess.md#^{line_id(guess)}]] #inferred (2021-01-01)",
             "future": f"- [rule] Later only {pin} #stated (2999-01-01)",
             "legacy": legacy,
             "fork-a": f"- [supersedes] Use icons {replaces} (2021-01-01)",
@@ -79,6 +87,9 @@ class Brief(unittest.TestCase):
         fillers = "".join(f"- [finding] Guess {n} {page} #inferred (2020-01-01)\n" for n in range(50))
         h.source(f"{TEAM}/paged.md", "# Paged\n\n" + fillers + f"- [rule] Last {page} #stated (2020-01-01)\n")
         h.source("person/mara/hidden.md", f"# Hidden\n\n- [decision] Private only {pin} #stated (2020-01-01)\n")
+        h.source("org/policy.md", "# Policy\n\n- [decision] Extras in [[Direct]] #stated (2020-01-01)\n")
+        h.source("person/theo/notes.md", "# Notes\n\n- [contradiction] "
+                 f"Exclude archived [[direct.md#^{line_id(direct)}]] #inferred (2022-01-01)\n")
         h.sync()
 
     @classmethod
@@ -114,12 +125,14 @@ class Brief(unittest.TestCase):
         rows = {r["loc"]["note"]: r for r in brief["decisions"][:5]}
         print(f"brief: {len(EXPECTED.intersection(rows))}/5, {size(brief)} bytes", flush=True)
         self.assertEqual(rows.keys(), EXPECTED)
+        self.assertEqual(list(rows), ["direct.md", "current.md", "consumer.md", "reviewed.md", "rename.md"])
         self.assertFalse(brief["gaps"])
         self.assertTrue(all(r["loc"]["vault"] == TEAM for r in rows.values()))
         direct = rows["direct.md"]
         self.assertEqual(direct["reason"], "everyone counts")
         self.assertEqual(direct["sources"][0]["at"], "m1")
         self.assertEqual(direct["conflicts"][0]["loc"]["note"], "challenge.md")
+        self.assertEqual(len(direct["conflicts"]), 1)
         self.assertEqual(direct["via"]["kind"], "direct")
         self.assertEqual(rows["current.md"]["via"]["kind"], "replacement")
         self.assertEqual(rows["consumer.md"]["via"]["kind"], "indirect")
@@ -160,6 +173,18 @@ class Brief(unittest.TestCase):
         finally:
             self.h.git("mv", new, FILE)
 
+    def test_truncated_rename_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            history = Handoff(str(BINARY), Path(tmp))
+            path = "src/overview.py"
+            for i in range(9):
+                new = f"src/move{i}.py"
+                history.git("mv", path, new)
+                history.git("commit", "-qm", "Move file")
+                path = new
+            result = self.invoke("--path", path, checkout=history.base / "code")
+            self.assertIn("Incomplete rename chain", result["gaps"])
+
     def test_unknown_evidence_and_competing_replacements(self):
         result = self.invoke("--path", "legacy.py", "--path", "new.py")
         self.assertEqual(result["no_visible_pin"], ["new.py"])
@@ -188,6 +213,20 @@ class Brief(unittest.TestCase):
         result = self.invoke("--path", FILE, repo=OTHER, config=config, checkout=self.h.base / "other")
         self.assertEqual([r["loc"]["note"] for r in result["decisions"]], ["other.md"])
 
+    def test_relations_resolve_only_in_their_own_vault(self):
+        config = self.h.configs["scout"]
+        with Session(config, [config["person"], config["agent"]]) as session:
+            for vault, note in [("org", "policy.md"), ("person/theo", "notes.md")]:
+                self.assertIsNotNone(session.note(vault, note))
+                links = session.must("links", vault=vault, note=note, direction="out", kind=["relation"])
+                self.assertEqual(links["edges"], [])
+
+    def test_drift_and_inferred_replacement(self):
+        result = self.invoke("--path", "README.md")
+        self.assertEqual([r["statement"] for r in result["decisions"]], ["Write a guide"])
+        self.assertEqual(result["decisions"][0]["via"]["pin"]["drift"], "changed")
+        self.assertFalse(result["gaps"])
+
     def test_no_match_and_errors(self):
         result = self.invoke("--path", "new file.py")
         self.assertEqual(result["no_visible_pin"], ["new file.py"])
@@ -198,6 +237,7 @@ class Brief(unittest.TestCase):
         self.invoke("--path", "../map.py", error=True)
         self.invoke("--path", FILE, "--diff", error=True)
         self.invoke("--path", FILE, "--limit", "0", error=True)
+        self.invoke("--path", FILE, checkout=self.repo / ".git", error=True)
 
 
 if __name__ == "__main__":

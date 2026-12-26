@@ -26,7 +26,7 @@ def git(*args):
 
 
 def proposal(args):
-    if git("rev-parse", "--show-prefix") != "\n":
+    if git("rev-parse", "--show-prefix", "--is-inside-work-tree") != "\ntrue\n":
         raise Stop("Run in the top directory of the proposed checkout.")
     base = git("rev-parse", "--verify", "--end-of-options", args.base + "^{commit}").strip()
     paths = args.path
@@ -141,7 +141,9 @@ class Lookup:
                 yield "out", edge["name"], dst
 
     def record(self, line, via):
-        if line["provenance"] != "stated" or category(line) not in ("decision", "rule"):
+        if line["provenance"] != "stated":
+            return
+        if category(line) not in ("decision", "rule"):
             if line["category"] == "supersedes" and category(line) is None:
                 self.gaps.add("Replacement without a decision category")
             return
@@ -211,7 +213,8 @@ class Lookup:
         if (status.get("cut") or status["server"].get("config_error")
                 or project.get("sync_error") or project.get("lag_seconds") != 0):
             self.gaps.add("Index status incomplete or behind")
-        if any(status["vault"]["skipped"].values()) or any(project.get("skipped", {}).values()):
+        skipped = project.get("skipped", {})
+        if any(status["vault"]["skipped"].values()) or any(skipped.get(k) for k in ("oversize", "not_utf8", "commits")):
             self.gaps.add("Index skipped some inputs")
         if git("rev-parse", "--is-shallow-repository").strip() == "true":
             self.gaps.add("Shallow Git history")
