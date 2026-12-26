@@ -100,20 +100,28 @@ describe('palette citations', () => {
     ]);
     expect(JSON.stringify(client.calls)).not.toContain(citation);
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/inspect'));
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(router.state.location.pathname).toBe('/inspect');
     expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toMatchObject({
       vault: 'org',
       note: loc.note,
       line: line_id,
     });
     await act(() => router.navigate(-1));
+    await screen.findByRole('heading', { name: 'Search', level: 1 });
     expect(router.state.location.search).toBe('?q=previous');
     await act(() => router.navigate(1));
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
     expect(recentNotes()).toEqual([]);
+    // The router publishes its next path before the new view and its keyboard
+    // handlers mount. Wait for each page as a keyboard user would.
     await user.keyboard('ga');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/atlas'));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    expect(router.state.location.pathname).toBe('/atlas');
+    expect(new URLSearchParams(router.state.location.search).get('note')).toBe(loc.note);
     await user.keyboard('gi');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/inspect'));
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(router.state.location.pathname).toBe('/inspect');
     expect(new URLSearchParams(router.state.location.search).get('note')).toBe(loc.note);
     expect(recentNotes()).toEqual([]);
     await act(() => router.navigate('/inspect?vault=org&note=other.md&via=citation'));
