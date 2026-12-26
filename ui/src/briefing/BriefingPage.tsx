@@ -17,7 +17,7 @@ import { Button } from '../components/Button';
 import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
-import { LINK, LineText, currentDay } from '../provenance';
+import { LINK, LineText } from '../provenance';
 import {
   MorningRecap,
   forgetSeen,
@@ -28,6 +28,7 @@ import {
 import { Coverage } from './Coverage';
 import { buildDigest, isPinned, isSeen, markOf, type Digest, type Item } from './digest';
 import { forgetDiscoveries } from './discover/forget';
+import { EffectiveChanges } from './effective-changes/EffectiveChanges';
 import { BriefingIcon } from './icon';
 import { ItemCard } from './ItemCard';
 import { atlasHref, evidenceHref } from './links';
@@ -299,22 +300,19 @@ export default function BriefingPage({
 
   // Read before any other note; useProject takes them as they are when a reading starts:
   // those with a pin, and that of the older line this day already has.
-  const localDay = useLocalDay();
+  const today = useLocalDay();
   const { state: offered } = useRediscoveryState(actor);
   const first = scope
     ? [
         ...vaultMemory(memory, scope.vault).pins.map((pin) => pin.note),
-        ...notesToRead(offered, scope, localDay),
+        ...notesToRead(offered, scope, today),
       ]
     : [];
   const project = useProject(scope, first);
   const { loaded } = project;
 
-  // Today is the reader's day, or the server's when a line it stamped says it is ahead.
-  const today = useMemo(
-    () => currentDay(loaded?.notes.flatMap((note) => note.lines.map((line) => line.written)) ?? []),
-    [loaded],
-  );
+  // The server's stamps can run ahead of the reader's calendar. They must
+  // never advance a project checkpoint or activate tomorrow's decisions.
   const visit = key === null ? undefined : memory.visits[key];
   // A hosted server's day may be behind this browser's: it then goes on stamping lines
   // with the day before the visit, so the window starts a day earlier. `exograph ui` runs
@@ -327,6 +325,9 @@ export default function BriefingPage({
   const asked = location.since;
   const explicit = asked !== null && isDay(asked) && asked <= today ? asked : null;
   const since = explicit ?? auto.since;
+  // Only write time needs the hosted margin. The last visit itself is
+  // the day to compare against, including when reopening today's window.
+  const checkpoint = explicit ?? auto.visited ?? auto.since;
   const digest = useMemo(
     () => (loaded ? buildDigest(loaded, { since, today }, memory) : null),
     [loaded, since, today, memory],
@@ -349,7 +350,16 @@ export default function BriefingPage({
   // to a window that fell back to yesterday.
   const { day: nextDay, previous: nextPrevious, since: nextSince } = auto.next;
   const autoSince = auto.since;
+  const readingDay = useRef(today);
+  const { reload } = project;
   useEffect(() => {
+    // A tab left open overnight needs a fresh reading before it can
+    // remember another complete visit.
+    if (readingDay.current !== today) {
+      readingDay.current = today;
+      reload();
+      return;
+    }
     if (vault === null || !settled || asked !== null || forgotten) return;
     if (changesWhole) {
       const next = { day: nextDay, previous: nextPrevious, since: nextSince };
@@ -358,6 +368,8 @@ export default function BriefingPage({
       update((m) => rememberUnfinished(m, { vault, folder }, autoSince));
     }
   }, [
+    today,
+    reload,
     vault,
     folder,
     settled,
@@ -444,6 +456,18 @@ export default function BriefingPage({
         </Link>
       }
     >
+      {loaded && digest && !project.loading && !stale ? (
+        <EffectiveChanges
+          project={loaded}
+          checkpoint={checkpoint}
+          today={today}
+          incomplete={digest.incomplete.change || digest.notes.listed === 0}
+          activity={morning.reading?.window}
+          onOpen={(ref) => {
+            update((m) => rememberOpened(m, scope.vault, 'change', ref));
+          }}
+        />
+      ) : null}
       {recap}
       <LookBack
         show={show}
