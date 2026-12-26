@@ -44,7 +44,7 @@ class Vault:
     """A vault's files, written as the server writes them (contract 5.2 and 7.5)."""
 
     def __init__(self, root, vault, person):
-        self.folder, self.person = os.path.join(root, "vaults", vault), person
+        self.folder, self.person, self.order = os.path.join(root, "vaults", vault), person, 0
         fields = ("exograph-author/2\nkind=human\nchain=person:%s\nowners=\n"
                   "identity_trust=local\nmodel=\nmodel_trust=\nharness=\nharness_trust=\n" % person)
         self.author = hashlib.sha256(fields.encode()).hexdigest()[:8]
@@ -58,8 +58,10 @@ class Vault:
     def source(self, name, title, text):
         put(self.path("sources/" + name), "---\ntitle: %s\n---\n%s\n" % (title, text))
 
-    def write(self, session, order, note, title, date, observations):
-        """One write of `(category, text, tail)` lines. Returns their line ids."""
+    def write(self, session, count, note, title, date, observations):
+        """The session's write number `count`, of `(category, text, tail)` lines. Returns their
+        line ids."""
+        self.order += 1
         stamp = "#stated (by:%s@%s %s)" % (self.person, self.author, date)
         lines = ["- [%s] %s %s %s (%s)" % (category, text, stamp, tail, date)
                  for category, text, tail in observations]
@@ -69,7 +71,7 @@ class Vault:
                 old = file.read()
             before = sha256(old.encode())
         new = old + "".join(line + "\n" for line in lines)
-        entry = {"v": 1, "id": "%s.%d" % (session, order), "order": order,
+        entry = {"v": 1, "id": "%s.%d" % (session, count), "order": self.order,
                  "time": date + "T09:00:00Z", "session": session, "author": self.author,
                  "note": note, "before": before, "after": sha256(new.encode()), "lines": lines,
                  "served": {"code": [], "commits": [], "notes": [], "tools": {}}}
@@ -94,24 +96,25 @@ def make(folder):
         ("rule", "Keep the batteries at 4 degrees", "src:[[Kickoff]]")])
     depot.write("a1a1a1a1a1a1", 2, routes, "Routes", "2026-10-06", [
         ("decision", "Take the coast road in winter", "src:[[Road survey]]")])
-    night.write("a1a1a1a1a1a1", 1, "projects/keys.md", "Keys", "2026-10-06", [
+    night.write("a1a1a1a1a1a1", 3, "projects/keys.md", "Keys", "2026-10-06", [
         ("rule", "Two people open the gate", "(unsourced - owner fiat, standup)")])
     shutil.copytree(office, van)
 
     counted = "[[Cold store#^%s]]" % ids[0]
-    depot.write("0ff1ce0ff1ce", 3, store, "Cold store", "2026-11-02", [
+    depot.write("0ff1ce0ff1ce", 1, store, "Cold store", "2026-11-02", [
         ("supersedes", "Count the stock on Fridays " + counted, "src:[[Kickoff]]"),
         ("rule", "Label every crate with its weight", "src:[[Kickoff]]"),
         ("fact", "The second freezer arrived", "(unsourced - owner fiat, standup)")])
-    depot.write("0ff1ce0ff1ce", 4, "projects/radio.md", "Radio", "2026-11-03", [
+    depot.write("0ff1ce0ff1ce", 2, "projects/radio.md", "Radio", "2026-11-03", [
         ("decision", "Channel 4 is for the yard", "(unsourced - owner fiat, standup)")])
 
     away = Vault(van, "team/depot", "jonas")
+    away.order = 2  # the writes that came with the copy
     os.rename(away.path(routes), away.path("projects/winter-routes.md"))
-    away.write("7a47a47a47a4", 3, store, "Cold store", "2026-11-04", [
+    away.write("7a47a47a47a4", 1, store, "Cold store", "2026-11-04", [
         ("supersedes", "Count the stock twice a week " + counted, "src:[[Kickoff]]"),
         ("rule", "Label every crate with its weight", "src:[[Kickoff]]")])
-    away.write("7a47a47a47a4", 4, "projects/radio.md", "Radio", "2026-11-05", [
+    away.write("7a47a47a47a4", 2, "projects/radio.md", "Radio", "2026-11-05", [
         ("decision", "Buy two more handsets", "(unsourced - owner fiat, standup)")])
     return office, van
 

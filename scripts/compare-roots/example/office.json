@@ -35,7 +35,6 @@
        "provenance": "stated",
        "replaced_by": [
         {
-         "digest": "sha256:9a3a981f17055bc6f831a9ffb11349cde2741eb02748d881b1ee3057317f3044",
          "line": 10,
          "note": "projects/cold-store.md"
         }
@@ -97,7 +96,7 @@
        "said": "2026-11-02",
        "unopened": 0,
        "words": "sha256:85ca00cc992a1d62eadc9b276912fe6181ec3bca78018bc035852bcf018385e9",
-       "write": "0ff1ce0ff1ce.3"
+       "write": "0ff1ce0ff1ce.1"
       },
       {
        "category": "rule",
@@ -124,7 +123,7 @@
        "said": "2026-11-02",
        "unopened": 0,
        "words": "sha256:a01fd46ff2f3f990a08233b9076ad480a85010be92d4b5a3f9dcc5e24fbe0bf1",
-       "write": "0ff1ce0ff1ce.3"
+       "write": "0ff1ce0ff1ce.1"
       },
       {
        "category": "fact",
@@ -145,7 +144,7 @@
        "said": "2026-11-02",
        "unopened": 0,
        "words": "sha256:79c73c3aa4cdb688b6d3f3d6e1d1e72c1c5207a51c402643c9381799c386bffd",
-       "write": "0ff1ce0ff1ce.3"
+       "write": "0ff1ce0ff1ce.1"
       }
      ],
      "note": "projects/cold-store.md"
@@ -172,7 +171,7 @@
        "said": "2026-11-03",
        "unopened": 0,
        "words": "sha256:a5e283e0feeecf6d298f9dc6def55e52d28866d410484dcf7c54d8176273759a",
-       "write": "0ff1ce0ff1ce.4"
+       "write": "0ff1ce0ff1ce.2"
       }
      ],
      "note": "projects/radio.md"
@@ -238,7 +237,7 @@
        "said": "2026-10-06",
        "unopened": 0,
        "words": "sha256:89aff7e897523e0823584e18c15a697bd2bde7038c00ec55ac5a236cb8fa50da",
-       "write": "a1a1a1a1a1a1.1"
+       "write": "a1a1a1a1a1a1.3"
       }
      ],
      "note": "projects/keys.md"

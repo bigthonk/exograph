@@ -95,7 +95,7 @@ name is the same, vault ids included.
 }
 ```
 
-Start with `"notes": []`. Add a pair only when you know that the two are one note, for
+Start with `"notes": []`. A vault or note is paired once. Add a pair only when you know that the two are one note, for
 example because one of you renamed it.
 
 **3. Compare.** `--json` prints the report as data, and `--one-sided` also lists the lines
@@ -126,8 +126,10 @@ Two lines are **one record** when their bytes are equal and either
 
 - both roots name the same write for them. A write's id starts with 12 random hex digits,
   so an equal id means a common origin. It does not say who copied from whom; or
-- your map pairs their notes, and at most one of the two still has a write id. A map cannot
-  make one record of two writes, or one note of two in which every line has another write.
+- your map pairs their notes, each note holds the line once, and at most one of the two still
+  has a write id. A map cannot make one record of two writes, or one note of two in which
+  every line has another write. It is taken at its word otherwise: a line typed to the byte in
+  both notes, same author and day included, counts as one once a rename has cost it its id.
 
 Equal lines of other writes get a row of their own. Paths, line numbers, author ids and the 12-digit line ids are never enough. Lines are
 compared by their whole SHA-256.
@@ -139,6 +141,8 @@ The rest follows from that:
 - **`lookalike` means two records, not two witnesses.** One person may have retyped what the
   other wrote. Look at the evidence line: when both cite the same document, they agree on
   one source and are not two.
+- **The same correction made twice is two corrections.** If each root replaced a line in a
+  write of its own, the line is divergent, even when both wrote the same words.
 - **The same words** means equal text and category, with stamp, tag, dates and sources set
   aside. A different tag or date is named. A paraphrase is not found.
 - **Code is compared as cited**: repository, path and commit. It is not opened.
@@ -161,7 +165,9 @@ to it. The report keeps these apart:
 - **A citation that does not open** makes its line `unresolved`, also when it opens to neither
   reader: the record is the same, and its evidence is not known to be.
 
-Each of these ends with exit code 1 and is listed under `INCOMPLETE`.
+All but the first are listed under `INCOMPLETE`, with exit code 1. So are a vault that only the
+map or only a snapshot has, and a mapped note that its snapshot lacks. A line that was merely
+not seen on the other side is an ordinary result, with exit code 0.
 
 It also does not find a correction that names no line, and it says nothing about which
 side is right or which line holds today. When two sources of a vault share a title, the
@@ -186,9 +192,11 @@ are equal.
 
 `snapshot.py` only runs `exograph call` with `status`, `search`, `read` and `links`. That
 starts no server, fetches no repository and leaves the root as it was, its index and
-modification times included. It reads everything twice and writes a snapshot only when both
-readings agree, so the snapshot is the root as it was between them. A later change is not in
-it. The root must use config schema 2, the only one the binary reads.
+modification times included. The root must use config schema 2, the only one the binary reads.
+
+Let nobody write to the root meanwhile. Every call is a process of its own, so a snapshot of a
+root that changes can mix two states. `snapshot.py` reads everything twice and writes nothing
+when the readings differ. That catches an edit that stays, not one that is undone in time.
 
 ## Tests
 
@@ -198,7 +206,7 @@ cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 EXOGRAPH=rattle/rust/target/debug/exograph python3 scripts/compare-roots/compare_roots_test.py
 ```
 
-The first runs offline on the example and on 3000 random histories of a copied root, and
+The first runs offline on the example and on 4000 random histories of a copied root, and
 holds each verdict on a line to what really happened. The last also asks real roots in temporary
 folders. They are made by [example_roots.py](example_roots.py) or written by the binary.
 CI runs neither. The evaluation question is [eval/compare-roots.md](../../eval/compare-roots.md).

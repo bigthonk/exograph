@@ -35,7 +35,6 @@
        "provenance": "stated",
        "replaced_by": [
         {
-         "digest": "sha256:c2c234ba3bde77a41bdf163b99e5aae4887452cdde4836afc6625b6ade39eaf9",
          "line": 10,
          "note": "projects/cold-store.md"
         }
@@ -97,7 +96,7 @@
        "said": "2026-11-04",
        "unopened": 0,
        "words": "sha256:121f9ae33f547b3ed327c7172232454b35af9e35551f11efe304302824218a15",
-       "write": "7a47a47a47a4.3"
+       "write": "7a47a47a47a4.1"
       },
       {
        "category": "rule",
@@ -124,7 +123,7 @@
        "said": "2026-11-04",
        "unopened": 0,
        "words": "sha256:a01fd46ff2f3f990a08233b9076ad480a85010be92d4b5a3f9dcc5e24fbe0bf1",
-       "write": "7a47a47a47a4.3"
+       "write": "7a47a47a47a4.1"
       }
      ],
      "note": "projects/cold-store.md"
@@ -151,7 +150,7 @@
        "said": "2026-11-05",
        "unopened": 0,
        "words": "sha256:9b19b11ef7e86e41c4a69051e77be43128ce4d25159afa6c7b6b23e881d3cdd9",
-       "write": "7a47a47a47a4.4"
+       "write": "7a47a47a47a4.2"
       }
      ],
      "note": "projects/radio.md"

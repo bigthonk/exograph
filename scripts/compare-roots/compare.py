@@ -28,6 +28,7 @@ WHY = {
     "one_write_two_lines": "one write, and the lines differ now",
     "maybe_missing_left": "the left snapshot may not show every later line about it",
     "maybe_missing_right": "the right snapshot may not show every later line about it",
+    "alike_later": "a later line is the same on both sides, and may not be one record",
     "not_open_left": "a citation does not open to the left reader",
     "not_open_right": "a citation does not open to the right reader",
     "same_bytes": "the same bytes",
@@ -80,7 +81,7 @@ def once(test, key):
     return lambda value: each(test)(value) and len({key(v) for v in value}) == len(value)
 
 
-BY = each(fields(note=text, line=number, digest=like(DIGEST)))
+BY = each(fields(note=text, line=number))
 LINE = fields(
     line=number, digest=like(DIGEST), words=like(DIGEST), category=text,
     provenance=or_null(text), effective=each(text), said=or_null(text),
@@ -99,6 +100,20 @@ IS_MAP = fields(
     format=lambda v: v == MAP, left=text, right=text,
     vaults=each(fields(left=like(VAULT), right=like(VAULT))),
     notes=each(fields(left=PLACE, right=PLACE)))
+
+
+def refers_within(snapshot):
+    """Whether every later line that a line names is itself in the snapshot."""
+    for vault in snapshot["vaults"]:
+        held = {(note["note"], line["line"]) for note in vault["notes"] for line in note["lines"]}
+        if any((by["note"], by["line"]) not in held for note in vault["notes"]
+               for line in note["lines"] for name in LINEAGE for by in line[name]):
+            return False
+    return True
+
+
+def is_snapshot(value):
+    return IS_SNAPSHOT(value) and refers_within(value)
 
 
 def unique(pairs):
@@ -137,6 +152,10 @@ def check_map(mapping, left, right):
         if (pair["left"]["vault"], pair["right"]["vault"]) not in pairs:
             raise Bad("the map pairs notes of vaults it does not pair: %s and %s" % (
                 shown(pair["left"]["vault"]), shown(pair["right"]["vault"])))
+    for side in SIDES:
+        notes = [(p[side]["vault"], p[side]["note"]) for p in mapping["notes"]]
+        if len(set(notes)) != len(notes):
+            raise Bad("the map pairs a %s note twice" % side)
 
 
 # ---- comparing one pair of vaults ----
@@ -154,11 +173,6 @@ def loc(line):
             "lines": [line["line"]] * 2, "line_id": line["digest"][7:19]}
 
 
-def by_loc(vault, by):
-    return {"vault": vault, "note": by["note"], "lines": [by["line"]] * 2,
-            "line_id": by["digest"][7:19]}
-
-
 def no_write(left, right):
     return [why for why, lines in (("no_write_left", left), ("no_write_right", right))
             if any(line["write"] is None for line in lines)]
@@ -168,8 +182,8 @@ def one_write(left, right):
     return ({line["write"] for line in left} & {line["write"] for line in right}) - {None}
 
 
-def is_in(line, records, side):
-    return any(line is x for record in records for x in record[side])
+def cited(line):
+    return {d["checksum"] for d in line["documents"]} | set(line["code"])
 
 
 class Pair:
@@ -181,35 +195,57 @@ class Pair:
         self.lines = tuple([
             {**line, "vault": vault["vault"], "note": note["note"], "checksum": note["checksum"]}
             for note in vault["notes"] for line in note["lines"]] for vault in self.vaults)
+        self.at = tuple({(x["note"], x["line"]): x for x in lines} for lines in self.lines)
+        self.digests = tuple(index(lines, "digest") for lines in self.lines)
+        self.records = self.find_records()
 
-    def records(self, left, right):
-        """Of lines with the same bytes: each record that both sides hold, as (its lines on the
-        left, its lines on the right, what says that it is one)."""
-        found = []
-        for write in sorted(one_write(left, right)):
-            found.append(([x for x in left if x["write"] == write],
-                          [x for x in right if x["write"] == write], "one_write"))
-        mapped = []
-        for a, b in sorted(self.mapped):
-            ours = [x for x in left if x["note"] == a and not is_in(x, found, 0)]
-            theirs = [x for x in right if x["note"] == b and not is_in(x, found, 1)]
-            # Where both sides have write ids they differ, and a map cannot make them one.
-            if ours and theirs and not (any(x["write"] for x in ours)
-                                        and any(x["write"] for x in theirs)):
-                mapped.append((ours, theirs, "mapped"))
-        return found + mapped
+    def find_records(self):
+        """Every record that both sides hold, as (its lines on the left, its lines on the right,
+        what says that it is one). A line gets the number of its record, or None."""
+        records = []
+        for lines in self.lines:
+            for line in lines:
+                line["record"] = None
+
+        def add(left, right, why):
+            for line in left + right:
+                line["record"] = len(records)
+            records.append((left, right, why))
+
+        for digest in sorted(self.digests[0].keys() & self.digests[1].keys()):
+            left, right = self.digests[0][digest], self.digests[1][digest]
+            for write in sorted(one_write(left, right)):
+                add([x for x in left if x["write"] == write],
+                    [x for x in right if x["write"] == write], "one_write")
+            for names in sorted(self.mapped):
+                pair = [[x for x in lines if x["note"] == name and x["record"] is None]
+                        for lines, name in zip((left, right), names)]
+                # With several equal lines in a note, a map does not say which is which. Where
+                # both have a write id the ids differ, and a map cannot make them one.
+                if [len(lines) for lines in pair] == [1, 1] and no_write(*pair):
+                    add(*pair, "mapped")
+        return records
 
     def record_row(self, left, right, why):
         """One record in both roots: is the same known of it on both sides?"""
         differs, certain, doubts = [], False, []
         for name in LINEAGE:
-            said = [{by["digest"]: by for line in lines for by in line[name]}
-                    for lines in (left, right)]
-            only = [sorted(said[side].keys() - said[1 - side].keys()) for side in (0, 1)]
+            later = [list({(by["note"], by["line"]): self.at[side][by["note"], by["line"]]
+                           for line in lines for by in line[name]}.values())
+                     for side, lines in enumerate((left, right))]
+            only = [[], []]
+            for side in (0, 1):
+                for x in later[side]:
+                    alike = [y for y in later[1 - side] if y["digest"] == x["digest"]]
+                    if x["record"] is not None and any(y["record"] == x["record"] for y in alike):
+                        continue
+                    if any(no_write([x], [y]) for y in alike):
+                        doubts.append("alike_later")
+                    else:
+                        only[side].append(x)
             if any(only):
-                differs.append({"what": name, **{
-                    SIDES[side]: [by_loc(self.names[side], said[side][d]) for d in only[side]]
-                    for side in (0, 1)}})
+                differs.append({"what": name, "left": [loc(x) for x in only[0]],
+                                "right": [loc(x) for x in only[1]]})
             for side, lines in enumerate((left, right)):
                 hidden = any(line["hidden"][name] for line in lines)
                 lacks = bool(only[1 - side])
@@ -227,21 +263,22 @@ class Pair:
 
     def evidence(self, left, right):
         """Whether both cite the same documents and code. Code is compared as cited."""
-        sets = [({d["checksum"] for x in lines for d in x["documents"]},
-                 {c for x in lines for c in x["code"]}) for lines in (left, right)]
-        cited = [docs | code for docs, code in sets]
+        kinds = [{frozenset(cited(x)) for x in lines} for lines in (left, right)]
+        sets = [set().union(*kind) for kind in kinds]
         unopened = [sum(x["unopened"] for x in lines) for lines in (left, right)]
-        both = cited[0] & cited[1]
+        both = sets[0] & sets[1]
         if any(unopened):
             verdict = "unknown"
-        elif not any(cited):
+        elif not any(sets):
             verdict = "none"
-        elif cited[0] == cited[1]:
+        elif any(len(kind) > 1 for kind in kinds):
+            verdict = "mixed"
+        elif sets[0] == sets[1]:
             verdict = "same"
         else:
             verdict = "partly" if both else "different"
         return {"verdict": verdict, "both": len(both),
-                "left_only": len(cited[0] - both), "right_only": len(cited[1] - both),
+                "left_only": len(sets[0] - both), "right_only": len(sets[1] - both),
                 "unopened_left": unopened[0], "unopened_right": unopened[1]}
 
     def row(self, verdict, why, left, right, differs):
@@ -250,14 +287,12 @@ class Pair:
                 "differs": differs, "evidence": self.evidence(left, right)}
 
     def compare_lines(self):
-        rows, alone = [], []
-        digests = [index(lines, "digest") for lines in self.lines]
+        rows = [self.record_row(*record) for record in self.records]
+        alone, digests = [], self.digests
         words = [index(lines, "words") for lines in self.lines]
         for digest in digests[0].keys() & digests[1].keys():
             sides = [digests[0][digest], digests[1][digest]]
-            found = self.records(*sides)
-            rows += [self.record_row(*record) for record in found]
-            rest = [[x for x in sides[side] if not is_in(x, found, side)] for side in (0, 1)]
+            rest = [[x for x in lines if x["record"] is None] for lines in sides]
             if any(rest):
                 left, right = rest[0] or sides[0], rest[1] or sides[1]
                 why = no_write(left, right)
@@ -270,10 +305,10 @@ class Pair:
             if not any(new):
                 continue
             left, right = new[0] or sides[0], new[1] or sides[1]
-            differs = [{"what": "provenance"}] if (
-                {x["provenance"] for x in left} != {x["provenance"] for x in right}) else []
-            if ({(*x["effective"], x["said"]) for x in left}
-                    != {(*x["effective"], x["said"]) for x in right}):
+            differs = []
+            if len({x["provenance"] for x in left + right}) > 1:
+                differs.append({"what": "provenance"})
+            if len({(*x["effective"], x["said"]) for x in left + right}) > 1:
                 differs.append({"what": "dates"})
             if one_write(left, right):
                 verdict, why = "unresolved", ["one_write_two_lines"]
@@ -333,24 +368,25 @@ class Pair:
                 "right": {"vault": self.names[1], "note": b["note"], "checksum": b["checksum"]},
                 "lines": {"both": len(both), "left_only": len(left - both),
                           "right_only": len(right - both)}})
-        return rows, [[n for name, n in notes[side].items() if name not in {f[side] for f in found}]
+        paired = [{names[side] for names in found} for side in (0, 1)]
+        return rows, [[n for name, n in notes[side].items() if name not in paired[side]]
                       for side in (0, 1)]
 
     def compare_documents(self):
         """The documents that lines of both sides cite. Only bytes make two of them one."""
-        cited = [{(d["vault"], d["note"], d["checksum"]) for x in lines for d in x["documents"]}
+        opened = [{(d["vault"], d["note"], d["checksum"]) for x in lines for d in x["documents"]}
                  for lines in self.lines]
         rows = []
 
         def place(document):
             return dict(zip(("vault", "note", "checksum"), document))
 
-        for checksum in {d[2] for d in cited[0]} & {d[2] for d in cited[1]}:
+        for checksum in {d[2] for d in opened[0]} & {d[2] for d in opened[1]}:
             rows.append({"class": "shared", "why": ["same_bytes"], **{
-                SIDES[side]: [place(d) for d in sorted(cited[side]) if d[2] == checksum]
+                SIDES[side]: [place(d) for d in sorted(opened[side]) if d[2] == checksum]
                 for side in (0, 1)}})
-        for a in cited[0]:
-            for b in cited[1]:
+        for a in opened[0]:
+            for b in opened[1]:
                 if a[1] == b[1] and a[2] != b[2]:
                     rows.append({"class": "unresolved", "why": ["same_path_only"],
                                  "left": [place(a)], "right": [place(b)]})
@@ -373,8 +409,9 @@ def compare(left, right, mapping, one_sided=False):
             gaps.append({"side": side, "what": "skipped_files", "count": snapshot["skipped"]})
     for side in (0, 1):
         mapped = {pair[SIDES[side]] for pair in mapping["vaults"]}
-        for vault in sorted(held[side].keys() - mapped):
-            gaps.append({"side": SIDES[side], "what": "vault_not_mapped", "vault": vault})
+        if held[side].keys() - mapped:
+            gaps.append({"side": SIDES[side], "what": "vaults_not_mapped",
+                         "count": len(held[side].keys() - mapped)})
     for names in sorted((p["left"], p["right"]) for p in mapping["vaults"]):
         row = {"left": names[0], "right": names[1], "compared": True}
         for side in (0, 1):
@@ -382,7 +419,8 @@ def compare(left, right, mapping, one_sided=False):
             if vault is None or not vault["open"]:
                 row["compared"] = False
                 gaps.append({"side": SIDES[side], "vault": names[side],
-                             "what": "vault_not_in_snapshot" if vault is None else "vault_not_open"})
+                             "what": "vault_not_in_snapshot" if vault is None
+                             else "vault_not_open"})
         pairs = {(p["left"]["note"], p["right"]["note"]) for p in mapping["notes"]
                  if (p["left"]["vault"], p["right"]["vault"]) == names}
         if row["compared"]:
@@ -418,7 +456,8 @@ def compare(left, right, mapping, one_sided=False):
     done = [v for v in vaults if v["compared"]]
     return {
         "format": REPORT,
-        **{side: {k: s[k] for k in ("root", "reader", "under")}
+        # Not what --under names: that may be a note of a vault that is not compared.
+        **{side: {"root": s["root"], "reader": s["reader"], "part": bool(s["under"])}
            for side, s in zip(SIDES, snapshots)},
         "complete": not gaps, "gaps": gaps, "vaults": vaults,
         "totals": {part: {c: sum(row["class"] == c for v in done for row in v[part])
@@ -429,9 +468,9 @@ def compare(left, right, mapping, one_sided=False):
 GAPS = {
     "skipped_files": "the server skipped %(count)d files somewhere in this reader's vaults",
     "citations_not_open": "%(count)d citations in %(vault)s do not open to this reader",
-    "later_lines_not_shown": "%(count)d later lines about lines of %(vault)s are not shown: they are "
-                             "outside --under, or do not resolve",
-    "vault_not_mapped": "%(vault)s is in the snapshot and not in the map",
+    "later_lines_not_shown": "%(count)d later lines about lines of %(vault)s are not shown: they "
+                             "are outside --under, or do not resolve",
+    "vaults_not_mapped": "%(count)d vaults of the snapshot are not in the map",
     "vault_not_in_snapshot": "%(vault)s is in the map and not in the snapshot",
     "vault_not_open": "%(vault)s is not open to this reader, or there is no such vault",
     "mapped_note_not_in_snapshot": "%(note)s in %(vault)s is in the map and not in the snapshot",
@@ -444,6 +483,7 @@ EVIDENCE = {
     "same": "both cite the same evidence",
     "partly": "they share some of their evidence",
     "different": "they cite different evidence",
+    "mixed": "lines of one side cite different evidence",
     "none": "neither cites a document or code",
     "unknown": "a citation does not open, so the evidence cannot be compared",
 }
@@ -467,9 +507,9 @@ def render(report):
     out = []
     for side in SIDES:
         about = report[side]
-        under = ", only under " + ", ".join(map(shown, about["under"])) if about["under"] else ""
         out.append("%-6s %s, read as %s%s" % (
-            side, shown(about["root"]), shown(" > ".join(about["reader"])), under))
+            side, shown(about["root"]), shown(" > ".join(about["reader"])),
+            ", only the part that --under kept" if about["part"] else ""))
     out.append("Two separate roots. This compares records and merges none.")
     for vault in report["vaults"]:
         out += ["", "%s = %s" % (vault["left"], vault["right"])]
@@ -529,8 +569,8 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
-        left = load(args.left, IS_SNAPSHOT, "a snapshot of snapshot.py")
-        right = load(args.right, IS_SNAPSHOT, "a snapshot of snapshot.py")
+        left = load(args.left, is_snapshot, "a snapshot of snapshot.py")
+        right = load(args.right, is_snapshot, "a snapshot of snapshot.py")
         mapping = load(args.map, IS_MAP, "a map as the README describes one")
         check_map(mapping, left, right)
     except Bad as bad:
