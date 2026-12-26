@@ -108,6 +108,20 @@ class Portable(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
+    def test_gate_requires_vocabulary_gain_and_no_regressions(self):
+        hit = (True, True, False, False)
+        miss = (False, False, False, False)
+        groups = {(kind, method): [hit if kind == "exact" else miss]
+                  for kind in ("exact", "rename", "distractor", "unavailable")
+                  for method in ("words", "finder")}
+        groups["distractor", "finder"] = [hit]
+        self.assertFalse(compare.passes(groups))
+        groups["rename", "finder"] = [hit]
+        self.assertTrue(compare.passes(groups))
+        for kind, row in [("exact", miss), ("unavailable", (False, False, False, True)),
+                          ("distractor", (False, True, True, False))]:
+            self.assertFalse(compare.passes({**groups, (kind, "finder"): [row]}))
+
     def test_top_five_with_direct_evidence_first(self):
         search = Mock()
         search.hits.return_value = [

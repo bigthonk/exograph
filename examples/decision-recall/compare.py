@@ -94,15 +94,20 @@ def report(groups):
         print(kind, method, *recall, sum(wrong), sum(fp), sum(abstain),
               f"{mean(sizes):.0f}", f"{mean(calls):.1f}", f"{mean(ms):.2f}", sep="\t")
 
+    print("Recall gate", "PASS" if passes(groups) else "FAIL")
+
+
+def passes(groups):
+    """A distractor win cannot compensate for unchanged vocabulary recall."""
     def count(method, column, changed=False):
         return sum(row[column] for (kind, name), rows in groups.items() if name == method
-                   and (not changed or kind not in ("exact", "unavailable")) for row in rows)
+                   and (not changed or kind in ("synonym", "acronym", "rename")) for row in rows)
 
     kept = all(not old[k] or new[k] for old, new in zip(
         groups["exact", "words"], groups["exact", "finder"], strict=True) for k in (0, 1))
     improved = count("finder", 1, True) > count("words", 1, True)
     safe = all(count("finder", k) <= count("words", k) for k in (2, 3))
-    print("Recall gate", "PASS" if kept and improved and safe else "FAIL")
+    return kept and improved and safe
 
 
 if __name__ == "__main__":
