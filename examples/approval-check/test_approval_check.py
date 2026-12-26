@@ -107,10 +107,18 @@ class ApprovalCheckTests(unittest.TestCase):
             server.handshake("test-writer", "1")
             if read_first:
                 for target_note in read_first:
-                    ok_r, body_r, _ = server.call("read", {
-                        "vault": VAULT, "note": target_note, "max_lines": 500,
-                    })
-                    self.assertTrue(ok_r, body_r)
+                    req_read = {"vault": VAULT, "note": target_note, "max_lines": 500}
+                    while True:
+                        ok_r, body_r, _ = server.call("read", req_read)
+                        self.assertTrue(ok_r, body_r)
+                        if not body_r.get("truncated"):
+                            break
+                        req_read = {
+                            "vault": VAULT,
+                            "note": target_note,
+                            "lines": body_r["next"],
+                            "max_lines": 500,
+                        }
             obs = {"category": category, "text": text, "provenance": provenance, **obs_fields}
             req = {"vault": VAULT, "note": note, "observations": [obs]}
             if expected_checksum is not None:
@@ -1215,6 +1223,376 @@ class ApprovalCheckTests(unittest.TestCase):
         self.assertEqual(code_dup, 2, res_dup)
         self.assertEqual(res_dup["status"], "unknown_source_coverage")
         self.assertIn("ambiguous_decision_line_id", res_dup["reasons"])
+
+    # --- Round-2 review regression tests ---
+
+    def test_conditional_negated_request_and_multi_pointer_statements_refused(self):
+        # Finding 1: conditional, negated (including curly apostrophe), and request statements.
+        cases = [
+            ("will-if", f"I will approve if rollback testing succeeds [[Release#^{self.decision['line_id']}]]",
+             "not_approved"),
+            ("not-yet", f"I do not yet approve [[Release#^{self.decision['line_id']}]]",
+             "rejected"),
+            ("curly-dont", f"I don\u2019t approve [[Release#^{self.decision['line_id']}]]",
+             "rejected"),
+            ("please", f"Please approve [[Release#^{self.decision['line_id']}]]",
+             "not_approved"),
+        ]
+        for slug, text, expected_status in cases:
+            app = self.append(
+                note=f"reviews/stmt-{slug}.md",
+                title=f"Stmt {slug}",
+                category="approval",
+                text=text,
+                unsourced="review 2026-06-02",
+                date="2026-06-02",
+                effective_from="2026-06-02",
+                effective_to="2026-07-01",
+                caller=["--as", "person:nora"],
+                read_first=["decisions/release.md"],
+            )
+            with self.subTest(slug=slug):
+                code, res = self.run_cli(approval=app)
+                self.assertEqual(code, 1, res)
+                self.assertFalse(res["approved"])
+                self.assertEqual(res["status"], expected_status)
+
+        # Finding 2: approving one decision while excluding another.
+        cache_dec = self.append(
+            note="decisions/cache2.md",
+            title="Cache2",
+            category="decision",
+            text="Keep 30s TTL",
+            unsourced="review 2026-06-01",
+            date="2026-06-01",
+            effective_from="2026-06-01",
+            caller=["--as", "person:nora"],
+        )
+        mixed_app = self.append(
+            note="reviews/mixed-ptr.md",
+            title="Mixed ptr",
+            category="approval",
+            text=(f"I approve [[Cache2#^{cache_dec['line_id']}]] "
+                  f"but not [[Release#^{self.decision['line_id']}]]"),
+            unsourced="review 2026-06-02",
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/cache2.md", "decisions/release.md"],
+        )
+        code_m, res_m = self.run_cli(approval=mixed_app)
+        self.assertEqual(code_m, 1, res_m)
+        self.assertFalse(res_m["approved"])
+        self.assertIn("ambiguous_multiple_pointers", res_m["reasons"])
+
+    def test_yaml_escapes_comments_duplicate_keys_and_agent_unsourced(self):
+        # Finding 3: YAML double-quoted \u0020 escape decodes to `GitHub Actions`.
+        self.write_source(
+            "sources/yaml-escape.md",
+            '---\n'
+            'title: YAML escape\n'
+            'type: "GitHub\\u0020Actions"\n'
+            '---\n'
+            'm1 Nora: Ready.\n',
+        )
+        esc_app = self.append(
+            note="reviews/yaml-escape.md",
+            title="YAML escape app",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "YAML escape", "at": "m1"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/yaml-escape.md"],
+        )
+        code_e, res_e = self.run_cli(approval=esc_app)
+        self.assertEqual(code_e, 1, res_e)
+        self.assertEqual(res_e["status"], "automated_evidence")
+
+        # Finding 4a: comment immediately after key before indented value.
+        self.write_source(
+            "sources/yaml-comment.md",
+            "---\n"
+            "title: YAML comment\n"
+            "type: # evidence producer\n"
+            "  GitHub Actions\n"
+            "---\n"
+            "m1 Nora: Ready.\n",
+        )
+        com_app = self.append(
+            note="reviews/yaml-comment.md",
+            title="YAML comment app",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "YAML comment", "at": "m1"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/yaml-comment.md"],
+        )
+        code_c, res_c = self.run_cli(approval=com_app)
+        self.assertEqual(code_c, 1, res_c)
+        self.assertEqual(res_c["status"], "automated_evidence")
+
+        # Finding 4b: duplicate YAML key fails closed as unsupported_frontmatter.
+        self.write_source(
+            "sources/yaml-dup.md",
+            "---\n"
+            "title: YAML dup\n"
+            "type: ci\n"
+            "type: meeting\n"
+            "---\n"
+            "m1 Nora: Ready.\n",
+        )
+        dup_app = self.append(
+            note="reviews/yaml-dup.md",
+            title="YAML dup app",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "YAML dup", "at": "m1"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/yaml-dup.md"],
+        )
+        code_d, res_d = self.run_cli(approval=dup_app)
+        self.assertEqual(code_d, 2, res_d)
+        self.assertEqual(res_d["status"], "unknown_source_coverage")
+        self.assertIn("unsupported_frontmatter", res_d["reasons"])
+
+        # Finding 8: unsourced rationale containing `agent:helper:`.
+        ag_unsourced = self.append(
+            note="reviews/agent-unsourced.md",
+            title="Agent unsourced",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            unsourced="agent:helper: Approved the release",
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md"],
+        )
+        code_u, res_u = self.run_cli(approval=ag_unsourced)
+        self.assertEqual(code_u, 1, res_u)
+        self.assertEqual(res_u["status"], "automated_evidence")
+        self.assertIn("automated_unsourced_rationale", res_u["reasons"])
+
+    def test_multiline_inline_empty_date_isolation_and_completeness(self):
+        # Finding 5: multiline message with `agent:helper:` on continuation line.
+        self.write_source(
+            "sources/ml-agent.md",
+            "---\ntitle: ML agent\ntype: chat\n---\n\nm1\nagent:helper: Approved.\n",
+        )
+        ml_app = self.append(
+            note="reviews/ml-agent.md",
+            title="ML agent app",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "ML agent", "at": "m1"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/ml-agent.md"],
+        )
+        self.assertEqual(self.run_cli(approval=ml_app)[1]["status"], "automated_evidence")
+
+        # Finding 6: inline `p.41 agent:helper:` and `2026-06-15 agent:helper:`.
+        for slug, body, at in (
+            ("inline-page", "p.41 agent:helper: Approved.\n", "p.41"),
+            ("inline-date", "2026-06-15 agent:helper: Approved.\n", "2026-06-15"),
+        ):
+            self.write_source(
+                f"sources/{slug}.md",
+                f"---\ntitle: {slug}\ntype: document\n---\n\n{body}",
+            )
+            app = self.append(
+                note=f"reviews/{slug}.md",
+                title=f"App {slug}",
+                category="endorsed",
+                text=f"Approved [[Release#^{self.decision['line_id']}]]",
+                sources=[{"title": slug, "at": at}],
+                date="2026-06-02",
+                effective_from="2026-06-02",
+                effective_to="2026-07-01",
+                caller=["--as", "person:nora"],
+                read_first=["decisions/release.md", f"sources/{slug}.md"],
+            )
+            with self.subTest(slug=slug):
+                code, res = self.run_cli(approval=app)
+                self.assertEqual(code, 1, res)
+                self.assertEqual(res["status"], "automated_evidence")
+
+        # Finding 7: empty speaker contributions across page, date, date-only, and whole-doc.
+        for slug, body, at in (
+            ("empty-page", "p.41 Nora:\n", "p.41"),
+            ("empty-date", "2026-06-15 Nora:\n", "2026-06-15"),
+            ("date-only", "Date: 2026-06-15\n", "2026-06-15"),
+            ("empty-whole", "m1 Nora:\n", None),
+        ):
+            self.write_source(
+                f"sources/{slug}.md",
+                f"---\ntitle: {slug}\ntype: meeting\n---\n\n{body}",
+            )
+            cite = {"title": slug} if at is None else {"title": slug, "at": at}
+            app = self.append(
+                note=f"reviews/{slug}.md",
+                title=f"App {slug}",
+                category="endorsed",
+                text=f"Approved [[Release#^{self.decision['line_id']}]]",
+                sources=[cite],
+                date="2026-06-02",
+                effective_from="2026-06-02",
+                effective_to="2026-07-01",
+                caller=["--as", "person:nora"],
+                read_first=["decisions/release.md", f"sources/{slug}.md"],
+            )
+            with self.subTest(slug=slug):
+                code, res = self.run_cli(approval=app)
+                self.assertEqual(code, 2, res)
+                self.assertEqual(res["status"], "unknown_source_coverage")
+
+        # Finding 9: date section stops before subsequent date + rejects embedded date token.
+        self.write_source(
+            "sources/date-next.md",
+            "---\ntitle: Date next\ntype: document\n---\n\n2026-06-15\n2026-06-16\nNora: Approved.\n",
+        )
+        dn_app = self.append(
+            note="reviews/date-next.md",
+            title="Date next app",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "Date next", "at": "2026-06-15"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/date-next.md"],
+        )
+        code_dn, res_dn = self.run_cli(approval=dn_app)
+        self.assertEqual(code_dn, 2, res_dn)
+        self.assertEqual(res_dn["status"], "unknown_source_coverage")
+        self.assertIn("empty_cited_location", res_dn["reasons"])
+
+        self.write_source(
+            "sources/date-embed.md",
+            "---\ntitle: Date embed\ntype: document\n---\n\nticketABC2026-06-15XYZ\n",
+        )
+        de_app = self.append(
+            note="reviews/date-embed.md",
+            title="Date embed app",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "Date embed", "at": "2026-06-15"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/date-embed.md"],
+        )
+        code_de, res_de = self.run_cli(approval=de_app)
+        self.assertEqual(code_de, 2, res_de)
+        self.assertIn("cited_date_missing", res_de["reasons"])
+
+        # Finding 10: automated `type: ci` source with missing @m999 reports complete=False.
+        self.write_source(
+            "sources/ci-missing-msg.md",
+            "---\ntitle: CI missing msg\ntype: ci\n---\n\nm1 ci-bot: Green.\n",
+        )
+        cm_app = self.append(
+            note="reviews/ci-missing-msg.md",
+            title="CI missing msg app",
+            category="endorsed",
+            text=f"Approved [[Release#^{self.decision['line_id']}]]",
+            sources=[{"title": "CI missing msg", "at": "m999"}],
+            date="2026-06-02",
+            effective_from="2026-06-02",
+            effective_to="2026-07-01",
+            caller=["--as", "person:nora"],
+            read_first=["decisions/release.md", "sources/ci-missing-msg.md"],
+        )
+        code_cm, res_cm = self.run_cli(approval=cm_app)
+        self.assertEqual(code_cm, 1, res_cm)
+        self.assertEqual(res_cm["status"], "automated_evidence")
+        self.assertIn("cited_message_missing", res_cm["reasons"])
+        self.assertFalse(res_cm["approval"]["evidence"]["complete"])
+        self.assertFalse(res_cm["approval"]["evidence"]["sources"][0]["complete"])
+        self.assertTrue(res_cm["approval"]["evidence"]["sources"][0]["file_complete"])
+
+    def test_decision_contradiction_outgoing_mutation_and_malformed_skipped(self):
+        # Finding 13: malformed status.vault.skipped counters fail closed.
+        self.assertTrue(ac.vault_index_incomplete({"vault": {"skipped": {}}}))
+        self.assertTrue(ac.vault_index_incomplete(
+            {"vault": {"skipped": {"oversize": -1, "unreadable": 0}}}
+        ))
+        self.assertTrue(ac.vault_index_incomplete(
+            {"vault": {"skipped": {"oversize": False, "unreadable": 0}}}
+        ))
+        self.assertFalse(ac.vault_index_incomplete(
+            {"vault": {"skipped": {"oversize": 0, "unreadable": 0}}}
+        ))
+
+        # Finding 12: outgoing citation resolution changing mid-check triggers snapshot_changed.
+        with ac.connect(BINARY, self.root, ["person:omar", "agent:reader"]) as client:
+            real_call = client.call
+            injected = {"done": False}
+
+            def add_ambiguous_title(tool, args):
+                ok, body = real_call(tool, args)
+                if (tool == "read" and args.get("note") == "sources/release-sync-2026-06-02.md"
+                        and not injected["done"]):
+                    injected["done"] = True
+                    # Introduce a second source with the identical title so outgoing `src`
+                    # resolution becomes ambiguous while existing note bytes stay unchanged.
+                    self.write_source(
+                        "sources/duplicate-release-sync.md",
+                        "---\ntitle: Release sync 2026-06-02\ntype: meeting\n---\n\n"
+                        "m4 Nora: Duplicate title.\n",
+                    )
+                return ok, body
+
+            with patch.object(client, "call", side_effect=add_ambiguous_title):
+                res_out, code_out = ac.check_approval(
+                    client,
+                    vault=VAULT,
+                    decision_note=self.decision["note"],
+                    decision_line_id=self.decision["line_id"],
+                    decision_checksum=self.decision["checksum"],
+                    approval_note=self.approval["note"],
+                    approval_line_id=self.approval["line_id"],
+                    expected_actor="person:nora",
+                    effective_date="2026-06-15",
+                    caller_chain=["person:omar", "agent:reader"],
+                )
+            self.assertEqual(code_out, 2, res_out)
+            self.assertFalse(res_out["approved"])
+            self.assertEqual(res_out["status"], "unknown_source_coverage")
+            self.assertIn("snapshot_changed", res_out["reasons"])
+
+        (self.vault / "sources/duplicate-release-sync.md").unlink()
+
+        # Finding 11: active stated human contradiction targeting the decision blocks approval.
+        self.append(
+            note="decisions/withdraw-support.md",
+            title="Withdraw support",
+            category="contradiction",
+            text=f"I withdraw support for shipping [[Release#^{self.decision['line_id']}]]",
+            unsourced="review 2026-06-04",
+            date="2026-06-04",
+            effective_from="2026-06-04",
+            caller=["--as", "person:nora"],
+        )
+        code_con, res_con = self.run_cli()
+        self.assertEqual(code_con, 1, res_con)
+        self.assertFalse(res_con["approved"])
+        self.assertEqual(res_con["status"], "rejected")
+        self.assertIn("decision_contradicted", res_con["reasons"])
 
 
 if __name__ == "__main__":
