@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Button } from '../../components/Button';
@@ -33,7 +33,15 @@ export function PathFinder(props: Props) {
   );
 }
 
-function Connections({ start, scene, snapshot, filters, evidence, evidencePartial, line }: Props) {
+const Connections = memo(function Connections({
+  start,
+  scene,
+  snapshot,
+  filters,
+  evidence,
+  evidencePartial,
+  line,
+}: Props) {
   const [destination, setDestination] = useState('');
   const vault = start.note.vault;
   const graph = useMemo(
@@ -41,10 +49,10 @@ function Connections({ start, scene, snapshot, filters, evidence, evidencePartia
     [scene, snapshot, filters, vault, evidence],
   );
   const { records } = graph;
-  if (!records.has(start.key)) {
-    return <p role="status">Choose a visible note with a current listing for this date.</p>;
-  }
-  const chosen = records.has(destination) ? destination : '';
+  const available = records.has(start.key);
+  const listing = snapshot.vaults.get(vault);
+  const loading = listing?.refreshing || listing?.status === 'loading';
+  const chosen = available && records.has(destination) ? destination : '';
   const result = chosen ? findPath(graph, start.key, chosen) : null;
   const partialReadSet = snapshot.asOf === null && evidencePartial;
   const incomplete = graph.incomplete || graph.limited || result?.truncated || partialReadSet;
@@ -59,20 +67,28 @@ function Connections({ start, scene, snapshot, filters, evidence, evidencePartia
           value={chosen}
           onChange={(event) => setDestination(event.target.value)}
         >
-          <option value="">Choose a note or source</option>
-          {[...records].map(
-            ([key, item]) =>
-              key !== start.key && (
-                <option key={key} value={key}>
-                  {item.title} · {item.vault} / {item.path}
-                </option>
-              ),
-          )}
+          <option value="">
+            {available
+              ? 'Choose a note or source'
+              : loading
+                ? 'Updating the map…'
+                : 'Start unavailable'}
+          </option>
+          {available &&
+            [...records].map(
+              ([key, item]) =>
+                key !== start.key && (
+                  <option key={key} value={key}>
+                    {item.title} · {item.vault} / {item.path}
+                  </option>
+                ),
+            )}
         </select>
       </label>
       <p>
         Up to {MAX_HOPS} links between visible notes and sources. A citation names evidence.
-        References and shared sources do not prove cause.
+        References and shared sources do not prove cause. Excludes replacements, endorsements and
+        code links.
       </p>
       <p>
         {snapshot.asOf !== null
@@ -82,19 +98,26 @@ function Connections({ start, scene, snapshot, filters, evidence, evidencePartia
             : 'Select an observation to include records served to its writer, even across vaults.'}
       </p>
       <div role="status" className="flex flex-col gap-1">
+        {!available && (
+          <p>
+            {loading
+              ? 'Loading the starting note for this date.'
+              : 'Choose a visible note with a current listing for this date.'}
+          </p>
+        )}
         {graph.incomplete && (
           <p>
-            Coverage is incomplete. Open other vaults in the tree or check for missing listings.
+            Coverage is incomplete. Check for unloaded vaults, missing sources or partial listings.
           </p>
         )}
         {graph.limited && <p>Search limit reached. Some sources or links were skipped.</p>}
-        {partialReadSet && <p>The selected line’s evidence may be incomplete.</p>}
+        {partialReadSet && <p>The selected line’s served records may be incomplete.</p>}
         {result?.truncated && <p>Search stopped at {MAX_HOPS} links.</p>}
-        {records.size === 1 && <p>No other visible records loaded.</p>}
+        {available && records.size === 1 && <p>No other visible records loaded.</p>}
         {result &&
           (steps ? (
             <p>
-              Found a path in {steps.length} {steps.length === 1 ? 'step' : 'steps'}.
+              Found a path with {steps.length} {steps.length === 1 ? 'link' : 'links'}.
             </p>
           ) : (
             <p>
@@ -123,8 +146,13 @@ function Connections({ start, scene, snapshot, filters, evidence, evidencePartia
                         ? 'Served to writer'
                         : step.name === 'mentions'
                           ? 'Reference'
-                          : 'Relation'}{' '}
-                    · <strong>{step.name}</strong>
+                          : 'Relation'}
+                    {step.kind !== 'served' && (
+                      <>
+                        {' '}
+                        · <strong>{step.name}</strong>
+                      </>
+                    )}
                     <br />
                     {step.reverse
                       ? 'From this record to the previous one'
@@ -152,4 +180,4 @@ function Connections({ start, scene, snapshot, filters, evidence, evidencePartia
       )}
     </>
   );
-}
+});

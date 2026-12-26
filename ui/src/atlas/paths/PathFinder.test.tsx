@@ -40,11 +40,12 @@ it('includes the selected writer’s served record across vaults only at Now', a
   const route = await screen.findByRole('list', { name: 'Connection path' });
   expect(route).toHaveTextContent('Served to writer');
   expect(route).not.toHaveTextContent('Citation');
+  expect(route).not.toHaveTextContent('evidence');
   expect(within(route).getByRole('link', { name: /Venue plan/ })).toHaveAttribute(
     'href',
     '/inspect?vault=shared&note=venue.md',
   );
-  expect(screen.getByText(/evidence may be incomplete/)).toBeVisible();
+  expect(screen.getByText(/served records may be incomplete/)).toBeVisible();
   await act(() => router.navigate(path + '&as_of=2026-12-01'));
   await screen.findByText(/Only relations and citations/);
   await screen.findByRole('option', { name: /Venue plan/ });
@@ -124,6 +125,7 @@ it('recomputes the route as a filter hides a bridge, without changing the select
   expect(stated).toBeChecked();
   expect(within(target).queryByRole('option', { name: /Seating/ })).toBeNull();
   expect(screen.getByText(/No path among visible/)).toBeVisible();
+  expect(screen.getByText(/Excludes replacements, endorsements and code links/)).toBeVisible();
   expect(router.state.location.search).toBe('?vault=eng&note=tickets.md');
   await user.click(stated);
   expect(list()).toHaveTextContent('Seating');

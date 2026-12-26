@@ -61,6 +61,49 @@ it('follows a direct typed link across vaults even with identical note paths', a
   ]);
 });
 
+it('distinguishes a listed empty vault from missing coverage and a source-only vault', async () => {
+  const { scene, snapshot, overview, shared } = await listed([]);
+  const overviewWithEmpty = {
+    ...overview,
+    vaults: [...overview.vaults, { id: 'extra', notes: 0 }],
+  };
+  const vaults = new Map(snapshot.vaults);
+  const incomplete = () =>
+    pathGraph(scene, { ...snapshot, overview: overviewWithEmpty, vaults }, NO_FILTERS, 'eng')
+      .incomplete;
+  // The overview counts derived notes alone. An unlisted vault can still have sources.
+  expect(incomplete()).toBe(true);
+  const empty = { ...shared, folders: [], loaded: 0, total: 0, sources: [], edges: [] };
+  vaults.set('extra', empty);
+  expect(incomplete()).toBe(false);
+  vaults.set('extra', { ...empty, sources: shared.sources });
+  expect(incomplete()).toBe(true);
+  vaults.set('extra', { ...empty, cut: true });
+  expect(incomplete()).toBe(true);
+});
+
+it('checks the starting vault before an earlier vault can exhaust the budget', async () => {
+  const { scene, snapshot, eng } = await listed([
+    { ...link('0', '1'), from: at('0', 'shared'), to: at('1', 'shared') },
+  ]);
+  const vaults = new Map(snapshot.vaults);
+  vaults.set('eng', { ...eng, edges: Array<GraphEdge>(MAX_EDGES).fill(link('0', '0')) });
+  const graph = pathGraph(scene, { ...snapshot, vaults }, NO_FILTERS, 'shared');
+  expect(graph.limited).toBe(true);
+  expect(findPath(graph, key('0', 'shared'), key('1', 'shared')).steps).toHaveLength(1);
+});
+
+it('omits bridges without a valid line on the chosen date', async () => {
+  const { scene, snapshot } = await listed([link('0', '1'), link('1', '2')]);
+  const asOf = '2026-12-01';
+  const vaults = new Map(snapshot.vaults);
+  for (const [id, vault] of vaults) vaults.set(id, { ...vault, asOf });
+  for (const note of scene.notes.values()) note.note.valid_lines = note.key === key('1') ? 0 : 1;
+  const graph = pathGraph(scene, { ...snapshot, vaults, asOf }, NO_FILTERS, 'eng');
+  expect(graph.records.has(key('1'))).toBe(false);
+  expect(findPath(graph, key('0'), key('2')).steps).toBeNull();
+});
+
 it('walks a shared citation backwards but never joins same-named sources across vaults', async () => {
   const cite = (from: string, vault: string): GraphEdge => ({
     kind: 'citation',
@@ -168,4 +211,16 @@ it('bounds graph work before traversal, even for discarded edges', async () => {
   expect(graph.limited).toBe(true);
   expect(graph.records.size).toBe(scene.notes.size + MAX_SOURCES);
   expect(findPath(graph, key('0'), key('1')).steps).toBeNull();
+});
+
+it('searches a large connected component without re-expanding its hub', async () => {
+  const edges = Array.from({ length: MAX_SOURCES }, (_, i): GraphEdge => ({
+    kind: 'citation',
+    from: at('0'),
+    to: at(`sources/${i}`),
+  }));
+  const { graph } = await listed(edges, MAX_SOURCES);
+  const visits = vi.spyOn(graph.neighbours, 'get');
+  expect(findPath(graph, key('0'), key('1'))).toEqual({ steps: null, truncated: false });
+  expect(visits).toHaveBeenCalledTimes(MAX_SOURCES + 1);
 });

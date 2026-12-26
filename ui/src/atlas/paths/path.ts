@@ -49,12 +49,19 @@ export function pathGraph(
     if (filters.hiddenVaults.has(id)) continue;
     const vault = snapshot.vaults.get(id);
     const layout = scene.vaults.get(id);
-    if (!vault || !layout || vault.status !== 'ready' || vault.refreshing || vault.asOf !== asOf) {
-      if (notes > 0 || vault) incomplete = true;
+    if (!vault || vault.status !== 'ready' || vault.refreshing || vault.asOf !== asOf) {
+      incomplete = true;
       continue;
     }
     if (vault.cut || vault.partial || vault.folder !== null || vault.loaded !== notes)
       incomplete = true;
+    // drawnOf omits listings with zero derived notes. Only a complete,
+    // empty listing rules out missing sources, which the overview never counts.
+    if (!layout) {
+      if (notes || vault.loaded || vault.total || vault.sources.length || vault.edges.length)
+        incomplete = true;
+      continue;
+    }
     current.set(id, vault);
     for (const placed of layout.notes) {
       const { note, key } = placed;
@@ -108,7 +115,7 @@ export function pathGraph(
   }
   // Count even discarded edges against the limit. Use the page edges so a
   // missing endpoint can be distinguished from one excluded by the filters.
-  for (const [id, vault] of current) {
+  const scan = (vault: VaultState, id: string) => {
     const take = Math.min(vault.edges.length, MAX_EDGES - scanned);
     if (take < vault.edges.length) limited = true;
     scanned += take;
@@ -124,7 +131,14 @@ export function pathGraph(
       const name = kind === 'citation' ? 'src' : (edge.name ?? 'relates_to');
       connect(a, b, kind, name);
     }
+  };
+  // A dense earlier vault must not crowd out the starting vault's own links.
+  const first = focusedVault === null ? undefined : current.get(focusedVault);
+  if (focusedVault !== null && first) {
+    scan(first, focusedVault);
+    current.delete(focusedVault);
   }
+  current.forEach(scan);
   // Stable ties regardless of page or vault arrival order. Prefer a direct
   // citation over a parallel reference between the same two records.
   for (const list of neighbours.values())
