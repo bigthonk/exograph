@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router';
 
-import { LINK, LineText } from '../../provenance';
+import { LINK } from '../../provenance';
 import type { RecapWindow } from '../../recap/window';
 import { evidenceHref } from '../links';
 import type { Loaded } from '../load';
@@ -15,6 +15,11 @@ interface Props {
   incomplete: boolean;
   activity: RecapWindow | undefined;
   onOpen: (ref: LineRef) => void;
+}
+
+function excerpt(words: string) {
+  const chars = Array.from(words);
+  return chars.length > 120 ? chars.slice(0, 120).join('').trimEnd() + '…' : words;
 }
 
 /** A short index into the evidence, ahead of even a long activity recap. */
@@ -42,7 +47,7 @@ export function EffectiveChanges({
           onOpen(change);
         }}
       >
-        <LineText text={change.words} /> · {change.title} #{change.line}
+        {excerpt(change.words)} · {change.title} #{change.line}
       </Link>
       {change.missingSource ? ' · Cited source unavailable' : null}
     </li>
