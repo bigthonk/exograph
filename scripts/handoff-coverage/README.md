@@ -18,6 +18,8 @@ from reading as someone else.
 1. Give the successor their access, as you would anyway, and keep the departing member's.
 2. List the shared decisions as the departing member, and choose the ones that matter. Take `vault`, `note` and
    `line_id` from each hit. If the answer says `more`, ask again with its `cursor`.
+   If it has `partial`, `cut`, `unindexed` or `skipped`, decisions may be missing from it: sync
+   the root, or search one vault or folder at a time (`vault`, `path`).
 
    ```sh
    exograph call --root "$ROOT" --as person:alice search \
@@ -89,8 +91,9 @@ count of hidden notes.
 - To the successor, a note out of reach and a missing one look the same. That is
   [the contract's rule](../../docs/CONTRACT.md#73-who-reaches-what), and the report keeps to it.
 - Each person is read directly, without an agent. An agent with a `ceiling` may reach less.
-- The two sessions run one after the other. If a decision's note changes in between, the check
-  says so. It does not notice a source that changes.
+- A decision in a note of more than 2,000 lines is reported as not established.
+- The two sessions run one after the other. If a decision's note or an
+  open source changes in between, the check says so and is incomplete.
 - These are ordinary server sessions. They may fetch the repositories in `exograph.toml` and
   update `index/`. Hosted servers are not supported.
 

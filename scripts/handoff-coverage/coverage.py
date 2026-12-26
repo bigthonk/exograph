@@ -19,14 +19,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples" / "why")
 import why  # noqa: E402
 import mcp  # noqa: E402  (why.py puts eval/ on the path)
 
-READ_LINES = 100
-MAX_PAGES = 100
 SESSION_SECONDS = 300
 PERSON = re.compile(r"person:[a-z0-9][A-Za-z0-9-]*")
 SHARED = re.compile(r"org|team/[a-z0-9][A-Za-z0-9-]*")
 LINE_ID = re.compile(r"[0-9a-f]{12}")
 
 OK, REVIEW, USAGE, INCOMPLETE = 0, 1, 2, 3
+
+NO_LINE = "Unavailable. No observation has this ID in this note."  # why.py, after a whole scan
 
 # An answer that is not as the contract says is missing data, never a finding.
 MALFORMED = (why.CannotInspect, LookupError, TypeError, ValueError, AttributeError)
@@ -77,35 +77,24 @@ def ask(server, args):
 
 
 def find(server, vault, note, line_id):
-    """The one observation with this id, or None. Reads to the end: ids can repeat."""
-    args = dict(vault=vault, note=note, verbosity="detailed", max_lines=READ_LINES)
-    found, checksum = [], None
-    for _ in range(MAX_PAGES):
-        body = ask(server, args)
-        if body is None and checksum is None:
+    """The one observation with this id, or None when the whole note has none."""
+    target = dict(vault=vault, note=note)
+    if ask(server, dict(target, max_lines=1)) is None:
+        return None
+    try:
+        return why.observation(server, target, line_id)[0]
+    except why.CannotInspect as error:
+        if str(error) == NO_LINE:
             return None
-        if not isinstance(body, dict) or why.was_cut(body):
-            raise why.CannotInspect("incomplete note")
-        loc = body["loc"]
-        if (loc["vault"], loc["note"]) != (vault, note) or checksum not in (None, loc["checksum"]):
-            raise why.CannotInspect("another note, or one that changed")
-        checksum = loc["checksum"]
-        found += [obs for obs in body["lines"] if obs["loc"]["line_id"] == line_id]
-        if not body["truncated"]:
-            break
-        first = args.get("lines", [1])[0]
-        if body["next"][0] <= first:
-            raise why.CannotInspect("no progress")
-        args["lines"] = body["next"]
-    else:
-        raise why.CannotInspect("note too long")
-    if len(found) > 1:
-        raise why.CannotInspect("several identical lines")
-    return found[0] if found else None
+        raise
 
 
-def place(body):
-    return tuple(body["loc"][key] for key in ("vault", "note", "checksum"))
+def place(body, vault=None):
+    """Where a note was found. A cut can shorten its text, never this (contract 3.2)."""
+    loc = body["loc"]
+    if vault not in (None, loc["vault"]) or not mcp.CHECKSUM.fullmatch(loc["checksum"]):
+        raise why.CannotInspect("not a location in this vault")
+    return loc["vault"], loc["note"], loc["checksum"]
 
 
 def open_source(server, vault, source):
@@ -118,7 +107,7 @@ def open_source(server, vault, source):
     if body == "ambiguous":
         return "several", None
     if body is not None:
-        loc = place(body)
+        loc = place(body, vault)
         return ("opens" if loc[1].startswith("sources/") else "derived"), loc
     body = ask(server, dict(note=name, max_lines=1))
     if body == "ambiguous":
@@ -130,7 +119,9 @@ def open_code(server, anchor):
     body = ask(server, dict(anchor=anchor["anchor"], max_lines=1))
     if body is None:
         return "missing"
-    body["loc"]["commit"]  # malformed without one
+    commit = body["loc"]["commit"]
+    if not mcp.OID.fullmatch(commit) or not commit.startswith(anchor["anchor"].rpartition("@")[2]):
+        raise why.CannotInspect("not the recorded commit")
     return "opens"
 
 
@@ -138,25 +129,30 @@ def examine(server, vault, note, line_id):
     obs = find(server, vault, note, line_id)
     if obs is None:
         return Decision("absent")
-    out = Decision("read", obs["loc"]["checksum"], obs["loc"]["lines"][0],
+    loc = obs["loc"]
+    out = Decision("read", place({"loc": loc}, vault)[2], loc["lines"][0],
                    bool(obs.get("superseded_by")), "unsourced" in obs)
+    cited = None
+    try:
+        targets, served = why.links(server, obs)
+        cited = {place({"loc": target}, vault) for target in targets}
+        out.served = {place({"loc": item}) for item in served if "note" in item}
+    except MALFORMED:
+        pass
     for number, source in enumerate(obs["sources"], 1):
         try:
-            state, loc = open_source(server, vault, source)
+            state, found = open_source(server, vault, source)
+            if state in ("opens", "derived") and cited is not None and found not in cited:
+                raise why.CannotInspect("links leads to another note")
         except MALFORMED:
-            state, loc = "unknown", None
-        out.references.append(Reference(f"source {number}", state, loc))
+            state, found = "unknown", None
+        out.references.append(Reference(f"source {number}", state, found))
     for number, anchor in enumerate(obs["anchors"], 1):
         try:
             state = open_code(server, anchor)
         except MALFORMED:
             state = "unknown"
         out.references.append(Reference(f"code reference {number}", state, drift=anchor["drift"]))
-    try:
-        _, served = why.links(server, obs)
-        out.served = {(s["vault"], s["note"], s["checksum"]) for s in served if "note" in s}
-    except MALFORMED:
-        pass
     return out
 
 
@@ -294,6 +290,9 @@ def compare_reference(ours, theirs):
     """`ours` is the successor's. Returns what to say, the step, and whether it is settled."""
     if ours.state == "unknown":
         return "not established for the successor, a reading failed", RERUN, False
+    if theirs and ours.state in ("opens", "derived") and (ours.state, ours.loc) != (theirs.state, theirs.loc):
+        return (SEEN[ours.state] + " for the successor. The departing member's reading failed or differed",
+                RERUN, False)
     if ours.state == "opens":
         return "opens for the successor", None, True
     if ours.state in ("derived", "several"):

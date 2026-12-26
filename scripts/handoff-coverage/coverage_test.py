@@ -2,6 +2,7 @@
 
 import contextlib
 import copy
+import hashlib
 import io
 from pathlib import Path
 import sys
@@ -12,13 +13,14 @@ from unittest.mock import patch
 import coverage
 
 ALICE, BOB = "person:alice", "person:bob"
-ITEM = ("team/platform", "decision.md", "a" * 12)
+LINE = "[decision] Use the blue queue"
+ITEM = ("team/platform", "decision.md", hashlib.sha256(LINE.encode()).hexdigest()[:12])
 SUM = "sha256:" + "0" * 64
 BY = {"actor": "person:alice", "kind": "human"}
 
 
 def observation(sources=(), anchors=(), **more):
-    loc = dict(vault=ITEM[0], note=ITEM[1], checksum=SUM, lines=[7, 7], line_id=ITEM[2])
+    loc = dict(vault=ITEM[0], note=ITEM[1], checksum=SUM, lines=[1, 1], line_id=ITEM[2])
     return dict(loc=loc, author=BY, sources=list(sources), anchors=list(anchors), **more)
 
 
@@ -30,34 +32,33 @@ class Fake:
     """`notes` maps (vault or None, name) to a location, or to an error code."""
 
     def __init__(self, obs, notes=(), served=(), code=()):
-        self.pages = [[obs] if obs else []]
+        self.obs = [obs] if obs else []
         self.notes, self.served, self.code = dict(notes), list(served), dict(code)
-        self.calls, self.dies_after = [], None
+        self.calls, self.dies_after = 0, None
 
     def call(self, tool, args):
-        self.calls.append((tool, copy.deepcopy(args)))
-        if self.dies_after is not None and len(self.calls) > self.dies_after:
+        self.calls += 1
+        if self.dies_after is not None and self.calls > self.dies_after:
             raise RuntimeError("the server closed its output")
-        return self.answer(tool, args)
+        found = self.answer(tool, args)
+        if isinstance(found, str):
+            return False, {"error": {"code": found, "message": "PRIVATE"}}, 0
+        return True, found, 0
 
     def answer(self, tool, args):
         if tool == "links":
-            edges = [{"kind": "evidence", "from": self.pages[-1][0]["loc"], "to": to, "depth": 1, "by": BY}
-                     for to in self.served]
-            return True, {"edges": edges, "more": False}, 0
+            line = {"from": self.obs[0]["loc"], "depth": 1, "by": BY}
+            cited = [self.notes.get((ITEM[0], source["target"])) for source in self.obs[0]["sources"]]
+            edges = [dict(line, kind="relation", name="src", to=to) for to in cited if isinstance(to, dict)]
+            return {"edges": edges + [dict(line, kind="evidence", to=to) for to in self.served], "more": False}
         if "anchor" in args:
             found = self.code.get(args["anchor"], "not_found")
         elif args.get("note") == ITEM[1]:
-            number = args.get("lines", [1])[0] - 1
-            last = number + 1 == len(self.pages)
-            body = {"loc": dict(vault=ITEM[0], note=ITEM[1], checksum=SUM), "text": "",
-                    "lines": self.pages[number], "truncated": not last}
-            return True, body if last else dict(body, next=[number + 2, 99]), 0
+            checksum = self.obs[0]["loc"]["checksum"] if self.obs else SUM
+            return {"loc": at(*ITEM[:2], checksum), "text": "- " + LINE, "lines": self.obs, "truncated": False}
         else:
             found = self.notes.get((args.get("vault"), args["note"]), "not_found")
-        if isinstance(found, str):
-            return False, {"error": {"code": found, "message": "PRIVATE"}}, 0
-        return True, {"loc": found, "text": "PRIVATE", "truncated": False}, 0
+        return found if isinstance(found, str) else {"loc": found, "text": "PRIVATE", "truncated": False}
 
 
 def at(vault, note, checksum=SUM):
@@ -95,6 +96,8 @@ class References(unittest.TestCase):
         for found, want in [(at("team/platform", "sources/review.md"), "opens"),
                             (at("team/platform", "other.md"), "derived"),
                             ("ambiguous", "several"), ("internal", "unknown"),
+                            (at("person/bob", "sources/review.md"), "unknown"),
+                            (at("team/platform", "sources/review.md", "PRIVATE"), "unknown"),
                             ("not_found", "unknown")]:  # `resolved` says otherwise
             decision = self.state(obs, {(ITEM[0], "Review"): found})
             self.assertEqual(decision.references[0].state, want)
@@ -105,16 +108,33 @@ class References(unittest.TestCase):
                             ("internal", "unknown")]:
             self.assertEqual(self.state(obs, {(None, "Review"): found}).references[0].state, want)
 
+    def test_links_and_read_must_lead_to_the_same_source(self):
+        fake = Fake(observation([cite("Review")]), REVIEW)
+        plain = fake.answer
+        fake.answer = lambda tool, args: dict(plain(tool, args), edges=[]) if tool == "links" else plain(tool, args)
+        ours, _ = readings(fake, None)
+        self.assertEqual(ours.decisions[ITEM].references[0].state, "unknown")
+
+    def test_shortened_text_still_opens(self):
+        fake = Fake(observation([cite("Review")]), REVIEW)
+        plain = fake.answer
+        fake.answer = lambda tool, args: dict(plain(tool, args), cut=True) if args["note"] == "Review" \
+            else plain(tool, args)
+        self.assertEqual(reports(fake, fake)[2], coverage.OK)
+
     def test_code(self):
-        obs = observation(anchors=[{"anchor": "code://" + str(n), "drift": drift}
-                                   for n, drift in enumerate(("none", "changed", "unresolved", "none"))])
+        drifts = ("none", "changed", "unresolved", "none", "none", "none", "none")
+        anchors = ["code://r/p%d@0000000" % n for n in range(len(drifts))]
+        obs = observation(anchors=[{"anchor": a, "drift": d} for a, d in zip(anchors, drifts)])
         loc = {"repo": "r", "path": "p", "commit": "0" * 40}
-        fake = Fake(obs, code={"code://0": loc, "code://1": loc, "code://3": "not_indexed"})
+        fake = Fake(obs, code=dict(zip(anchors, (loc, loc, "not_found", "not_indexed", dict(loc, commit=None),
+                                                 dict(loc, commit="1" * 40), dict(loc, commit="0" * 7)))))
         given, kept, status = reports(fake, fake)
         self.assertIn("code reference 1: opens\n", given)
         self.assertIn("code reference 2: opens at the recorded commit (the code has since changed)", given)
         self.assertIn("code reference 3: does not open", given)
-        self.assertIn("code reference 4: not established", given)
+        for number in (4, 5, 6, 7):
+            self.assertIn(f"code reference {number}: not established", given)
         self.assertIn("code reference 3: the project does not hold this code", kept)
         self.assertEqual(status, coverage.INCOMPLETE)
 
@@ -129,27 +149,34 @@ class References(unittest.TestCase):
 
 
 class Finding(unittest.TestCase):
-    def test_pages_and_repeated_lines(self):
+    def state(self, answer):
         fake = Fake(observation())
-        fake.pages = [[], [observation()]]
+        plain = fake.answer
+        fake.answer = lambda tool, args: answer(plain(tool, args), args)
         ours, _ = readings(fake, None)
-        self.assertEqual(ours.decisions[ITEM].state, "read")
-        fake.pages = [[observation()], [observation()]]
-        ours, _ = readings(fake, None)
-        self.assertEqual(ours.decisions[ITEM].state, "unknown")
-        ours, _ = readings(Fake(None), None)
-        self.assertEqual(ours.decisions[ITEM].state, "absent")
+        self.assertTrue(ours.started)
+        return ours.decisions[ITEM].state
 
-    def test_cut_moved_and_failing_answers_are_unknown(self):
-        good = {"loc": dict(vault=ITEM[0], note=ITEM[1], checksum=SUM), "lines": [], "truncated": False}
-        for ok, body in [(True, dict(good, cut=True)), (True, {}), (True, None),
-                         (True, dict(good, loc=dict(good["loc"], note="other.md"))),
-                         (True, dict(good, truncated=True, next=[1, 9])),
-                         (False, {"error": {"code": "internal"}}), (False, {})]:
-            fake = Fake(None)
-            fake.answer = lambda tool, args: (ok, body, 0)
-            ours, _ = readings(fake, None)
-            self.assertEqual((ours.started, ours.decisions[ITEM].state), (True, "unknown"), body)
+    def test_only_a_whole_scan_can_find_nothing(self):
+        def pages(second):
+            def answer(body, args):
+                first = args.get("lines", [1])[0]
+                return dict(body, loc=dict(body["loc"], lines=[first, first]), text="filler", lines=[],
+                            truncated=first == 1, **({"next": [second, 3]} if first == 1 else {}))
+            return answer
+        self.assertEqual(self.state(pages(2)), "unknown")  # says it ends at 3, and stops at 2
+        self.assertEqual(self.state(pages(3)), "unknown")  # skips line 2
+        self.assertEqual(self.state(lambda body, args: dict(body, lines=[])), "absent")
+        self.assertEqual(self.state(lambda body, args: "not_found"), "absent")
+        self.assertEqual(self.state(lambda body, args: body), "read")
+
+    def test_what_was_not_read_whole_is_unknown(self):
+        for change in (dict(cut=True), dict(loc=at(ITEM[0], "other.md")), dict(loc=at("org", ITEM[1])),
+                       dict(lines=[observation()] * 2), dict(lines=None), dict(text="- Another line"),
+                       dict(loc=at(*ITEM[:2], None)), dict(loc=at(*ITEM[:2], SUM + "\nPRIVATE"))):
+            self.assertEqual(self.state(lambda body, args: dict(body, **change)), "unknown", change)
+        for answer in (None, [], "internal", "refused"):
+            self.assertEqual(self.state(lambda body, args: answer), "unknown", answer)
 
 
 class Reports(unittest.TestCase):
@@ -200,7 +227,7 @@ class Reports(unittest.TestCase):
 
     def test_a_session_that_ends_early(self):
         obs = observation([cite("Review")])
-        for calls in range(3):
+        for calls in range(4):
             dying = Fake(obs, REVIEW)
             dying.dies_after = calls
             given, kept, status = reports(dying, Fake(obs, REVIEW))
@@ -208,6 +235,15 @@ class Reports(unittest.TestCase):
             self.assertNotIn("Can", given.replace("can", ""))
             self.assertIn("A reading failed", given)
             self.assertIn("Not established for the successor", kept)
+
+    def test_a_failed_or_different_reading_of_an_open_source(self):
+        ours = Fake(observation([cite("Review")]), REVIEW)
+        name = (ITEM[0], "Review")
+        for found in ("internal", at(ITEM[0], "sources/review.md", "sha256:" + "1" * 64)):
+            given, kept, status = reports(ours, Fake(observation([cite("Review")]), {name: found}))
+            self.assertIn("Can be checked", given)
+            self.assertIn("The departing member's reading failed or differed", kept)
+            self.assertEqual(status, coverage.INCOMPLETE)
 
     def test_a_note_that_changed_between_the_readings(self):
         changed = observation([cite("Review")])
