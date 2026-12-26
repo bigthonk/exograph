@@ -57,21 +57,25 @@ describe('Sample correction walkthrough', () => {
     const graphsBefore = client.graphCalls.slice();
     const sessionsBefore = structuredClone(client.sessions);
 
-    trigger.focus();
+    // Reach Try the sample via Tab from the Welcome heading, then open with Enter.
+    await user.tab();
+    expect(trigger).toHaveFocus();
     await user.keyboard('{Enter}');
     const dialog = screen.getByRole('dialog', { name: 'Sample memory' });
     expect(within(dialog).getByText('Local sample project · Disposable')).toBeVisible();
 
     // First focusable control stays Change to Wednesday, followed immediately by Reset sample.
     const change = within(dialog).getByRole('button', { name: 'Change to Wednesday' });
+    const reset = within(dialog).getByRole('button', { name: 'Reset sample' });
     expect(change).toHaveFocus();
     await user.tab();
-    expect(within(dialog).getByRole('button', { name: 'Reset sample' })).toHaveFocus();
+    expect(reset).toHaveFocus();
 
-    // Try the alternative action first by keyboard: keep the Thursday guess.
+    // Try the alternative action first via keyboard: keep the Thursday guess.
     await user.tab();
     const keepThursday = within(dialog).getByRole('button', { name: 'Keep Thursday guess' });
     expect(keepThursday).toHaveFocus();
+    expect(keepThursday).not.toHaveAttribute('aria-pressed');
     await user.keyboard('{Enter}');
     expect(
       within(dialog).getByText(
@@ -79,53 +83,89 @@ describe('Sample correction walkthrough', () => {
       ),
     ).toBeVisible();
 
-    // Now choose the correction (Step 1 -> Step 2).
-    change.focus();
+    // Shift+Tab back to Change to Wednesday and activate it (Step 1 -> Step 2).
+    await user.tab({ shift: true });
+    expect(reset).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(change).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(within(dialog).getByText('Superseded')).toBeVisible();
     expect(within(dialog).getByText(/We ship on Wednesdays/)).toBeVisible();
     expect(within(dialog).getByText(/Mira · Stated · Release meeting/)).toBeVisible();
     expect(within(dialog).getByText('We ship on Thursdays.')).toBeVisible();
 
-    // Tab past Reset sample to Follow the correction (Step 2 -> Step 3).
+    // Verify visual relationships show the same subject -> edge -> object direction as text.
+    const relationships = within(dialog).getByRole('region', { name: 'Sample relationships' });
+    expect(relationships).toHaveTextContent(/@l2 cites Release meeting/);
+    expect(relationships).toHaveTextContent(
+      /Support handoff \(support\/handoff\.md\) depends_on releases\/schedule\.md/,
+    );
+
+    // Tab past Reset sample and Follow to verify Inspect cannot skip Follow.
     await user.tab();
-    expect(within(dialog).getByRole('button', { name: 'Reset sample' })).toHaveFocus();
+    expect(reset).toHaveFocus();
     await user.tab();
     const follow = within(dialog).getByRole('button', { name: 'Follow the correction' });
+    expect(follow).toHaveFocus();
+    expect(follow).not.toHaveAttribute('aria-pressed');
+    await user.tab();
+    const inspect = within(dialog).getByRole('button', {
+      name: 'Inspect why Thursday no longer holds',
+    });
+    expect(inspect).toHaveFocus();
+    expect(inspect).toHaveAttribute('aria-disabled', 'true');
+    expect(inspect).not.toHaveAttribute('aria-pressed');
+    await user.keyboard('{Enter}');
+    expect(
+      within(dialog).queryByRole('region', { name: 'Why the old answer no longer holds' }),
+    ).toBeNull();
+
+    // Shift+Tab back to Follow the correction and complete Step 2.
+    await user.tab({ shift: true });
     expect(follow).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(
       within(dialog).getByText(/Staff two support engineers on Wednesday and follow up Thursday/),
     ).toBeVisible();
 
-    // Tab to Inspect why Thursday no longer holds (Step 3).
+    // Tab to Inspect why Thursday no longer holds and complete Step 3.
     await user.tab();
-    const inspect = within(dialog).getByRole('button', {
-      name: 'Inspect why Thursday no longer holds',
-    });
     expect(inspect).toHaveFocus();
+    expect(inspect).toHaveAttribute('aria-disabled', 'false');
     await user.keyboard('{Enter}');
-    expect(
-      within(dialog).getByRole('region', { name: 'Why the old answer no longer holds' }),
-    ).toBeVisible();
+    const evidence = within(dialog).getByRole('region', {
+      name: 'Why the old answer no longer holds',
+    });
+    expect(evidence).toBeVisible();
     expect(within(dialog).getByText('Missing record is not a negative result')).toBeVisible();
     expect(
       within(dialog).getByText(/Holiday weeks were not recorded in the Release meeting source/),
     ).toBeVisible();
+    // Source excerpt itself genuinely omits holiday weeks rather than stating non-discussion.
+    expect(evidence).not.toHaveTextContent(/Holiday weeks were not discussed/);
 
-    // Tab to Text alternative and verify accessible linear summary.
+    // Tab to Text alternative (stable accessible name with aria-pressed toggle).
     await user.tab();
     const textToggle = within(dialog).getByRole('button', { name: 'Text alternative' });
     expect(textToggle).toHaveFocus();
+    expect(textToggle).toHaveAttribute('aria-pressed', 'false');
     await user.keyboard('{Enter}');
+    expect(textToggle).toHaveAttribute('aria-pressed', 'true');
     const textRegion = within(dialog).getByRole('region', { name: 'Accessible text alternative' });
     expect(textRegion).toBeVisible();
     expect(textRegion).toHaveTextContent(/l2 supersedes l1/);
-    expect(textRegion).toHaveTextContent(/Support handoff/);
+    expect(textRegion).toHaveTextContent(
+      /Support handoff \(support\/handoff\.md\) depends_on releases\/schedule\.md/,
+    );
     expect(textRegion).toHaveTextContent(/Missing record is not a negative result/);
 
-    // Reset clears all revealed state, including the text alternative.
-    within(dialog).getByRole('button', { name: 'Reset sample' }).focus();
+    // Shift+Tab back to Reset sample and reset via keyboard.
+    await user.tab({ shift: true });
+    expect(inspect).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(follow).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(reset).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(within(dialog).queryByText('Superseded')).toBeNull();
     expect(within(dialog).queryByText(/We ship on Wednesdays/)).toBeNull();
@@ -141,9 +181,16 @@ describe('Sample correction walkthrough', () => {
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
 
-    // Exit straight to the current project from the dialog footer.
+    // Tab through Keep Thursday guess, Text alternative and Close to Exit to current project.
+    await user.tab();
+    expect(within(dialog).getByRole('button', { name: 'Keep Thursday guess' })).toHaveFocus();
+    await user.tab();
+    expect(within(dialog).getByRole('button', { name: 'Text alternative' })).toHaveFocus();
+    await user.tab();
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus();
+    await user.tab();
     const exit = within(dialog).getByRole('button', { name: 'Exit to current project' });
-    exit.focus();
+    expect(exit).toHaveFocus();
     await user.keyboard('{Enter}');
     expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
     expect(router.state.location.pathname).toBe('/atlas');
@@ -157,7 +204,10 @@ describe('Sample correction walkthrough', () => {
   it('keeps the text alternative synchronized with the current step before correction', async () => {
     const user = userEvent.setup();
     render(<Sample />);
-    await user.click(screen.getByRole('button', { name: 'Text alternative' }));
+    const toggle = screen.getByRole('button', { name: 'Text alternative' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
     const textRegion = screen.getByRole('region', { name: 'Accessible text alternative' });
     expect(textRegion).toHaveTextContent(/We ship on Thursdays\./);
     expect(textRegion).not.toHaveTextContent(/We ship on Wednesdays/);
@@ -166,6 +216,10 @@ describe('Sample correction walkthrough', () => {
     await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
     expect(textRegion).toHaveTextContent(/We ship on Wednesdays/);
     expect(textRegion).toHaveTextContent(/l2 supersedes l1/);
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('region', { name: 'Accessible text alternative' })).toBeNull();
   });
 
   it('works cleanly with reduced motion and on a narrow mobile viewport', async () => {
@@ -198,7 +252,7 @@ describe('Sample correction walkthrough', () => {
 });
 
 describe('reopening the walkthrough in a populated root', () => {
-  it('reopens without touching real notes or recent items and preserves the project selection', async () => {
+  it('reopens without touching real notes or recent items and preserves the project selection and hash', async () => {
     const user = userEvent.setup();
     const world = makeFixtureWorld(['eng'], 4);
     const firstNote = world.vaults[0]?.notes[0]?.path;
@@ -209,7 +263,10 @@ describe('reopening the walkthrough in a populated root', () => {
       answer: (query) => answerFromWorld(world, query),
       tools: { status: STATUS },
     });
-    const router = renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(firstNote)}`);
+    const router = renderApp(
+      client,
+      `/atlas?vault=eng&note=${encodeURIComponent(firstNote)}#evidence`,
+    );
     await screen.findByRole('heading', { name: 'Atlas', level: 1 });
     await waitFor(() => expect(screen.getByRole('treeitem', { name: /^eng, / })).toBeVisible());
 
@@ -219,7 +276,11 @@ describe('reopening the walkthrough in a populated root', () => {
     const writeCallsBefore = client.calls.filter((call) => call.tool === 'note_append').length;
     const sessionsBefore = structuredClone(client.sessions);
 
-    await act(() => router.navigate(walkthroughHref(router.state.location.search)));
+    await act(() =>
+      router.navigate(
+        `${walkthroughHref(router.state.location.search)}${router.state.location.hash}`,
+      ),
+    );
     expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
     // Never mislabels a populated root as empty or leaks real vault names into the sample.
     expect(screen.queryByText('No notes you can read yet.')).toBeNull();
@@ -233,6 +294,7 @@ describe('reopening the walkthrough in a populated root', () => {
     await user.click(screen.getByRole('button', { name: 'Return to current project' }));
     expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
     expect(router.state.location.search).toBe(`?vault=eng&note=${encodeURIComponent(firstNote)}`);
+    expect(router.state.location.hash).toBe('#evidence');
     expect(screen.queryByText(/The first note is on the map/)).toBeNull();
 
     // Reopening a second time starts fresh at Step 1.
@@ -265,6 +327,17 @@ describe('reopening the walkthrough in a populated root', () => {
     expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
     expect(router.state.location.search).toBe('');
     expect(screen.queryByText(/The first note is on the map/)).toBeNull();
+  });
+
+  it('returns to the Atlas instead of reopening Welcome after opening /atlas?walkthrough=1 on an empty root', async () => {
+    const user = userEvent.setup();
+    const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+    const router = renderApp(client, '/atlas?walkthrough=1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Return to current project' }));
+    expect(await screen.findByRole('heading', { name: 'Atlas', level: 1 })).toBeVisible();
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByRole('heading', { name: 'Welcome to Exograph' })).toBeNull();
   });
 
   it('returns to the source-only Atlas without enabling empty-root onboarding steps', async () => {

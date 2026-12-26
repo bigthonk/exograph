@@ -20,17 +20,18 @@ decision relationships matter without granting access to personal history.
    - **Step 3 — Inspect why the old answer no longer holds**: choose **Inspect why Thursday
      no longer holds** to compare the `supersedes` link, `Stated` human vs `Inferred` AI
      provenance, source excerpts and the missing-record note.
-3. **Switch to an accessible text alternative**: choose **Text alternative** at any step for
+3. **Switch to an accessible text alternative**: toggle **Text alternative** at any step for
    a linear plain-text summary of the current sample state, relationships and evidence.
-   Choose **Visual view** to switch back.
+   Toggle **Text alternative** again to return to the visual view.
 4. **Reset or exit to your current project**: choose **Reset sample** to restart from
    Step 1, **Close** / `Escape` to leave the dialog, or **Exit to current project** /
    **Return to current project** to return to your Atlas.
 5. **Reopen in a populated root**: append `walkthrough=1` to the Atlas address — for
    example `/atlas?walkthrough=1`, or `/atlas?vault=eng&note=decisions.md&walkthrough=1`
    to keep your current selection (`walkthroughHref` in `useFirstRun.ts`). Reopening never
-   claims the root is empty and returns to the exact Atlas URL (minus `walkthrough=1`) when
-   you choose **Return to current project**.
+   claims the root is empty and returns to your Atlas view with its selection parameters
+   and fragment preserved (and `walkthrough=1` removed) when you choose **Return to current
+   project**.
 
 ## Isolation and access boundaries
 

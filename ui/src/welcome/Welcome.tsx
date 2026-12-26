@@ -106,7 +106,11 @@ export function Welcome({ onOpenAtlas }: { onOpenAtlas: () => void }) {
   if (reopened) {
     const returnToProject = () => {
       void navigate(
-        { pathname: location.pathname, search: exitWalkthroughSearch(location.search) },
+        {
+          pathname: location.pathname,
+          search: exitWalkthroughSearch(location.search),
+          hash: location.hash,
+        },
         { replace: true },
       );
     };

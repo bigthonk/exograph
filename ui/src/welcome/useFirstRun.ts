@@ -50,8 +50,21 @@ export function useFirstRun(
   // refusals and invalid dates stay visible and populated roots are never mistaken for new.
   const showReopened =
     reopened && snapshot.status === 'ready' && overview !== null && !snapshot.asOfError;
+  // Leaving an explicitly reopened walkthrough goes to the Atlas instead of reopening
+  // Welcome on an empty root, while leaving populated/source roots' onboarding untouched.
+  const [shownReopened, setShownReopened] = useState(showReopened);
+  if (showReopened && !shownReopened) setShownReopened(true);
+  if (!reopened && shownReopened) {
+    setShownReopened(false);
+    setDismissed(true);
+  }
   const enabled =
-    !reopened && landing && !dismissed && snapshot.asOf === null && !snapshot.asOfError;
+    !reopened &&
+    !dismissed &&
+    !shownReopened &&
+    landing &&
+    snapshot.asOf === null &&
+    !snapshot.asOfError;
   const delay = STARTUP_DELAYS[attempt];
   const starting =
     enabled &&

@@ -18,6 +18,18 @@ import { CONFIG } from '../../e2e/support/vaults.ts';
 const DURATIONS = ['--duration-fast', '--duration-base', '--duration-slow', '--duration-live'];
 const PRIVATE_TEXT = /person\/bob|budget\.md|Private budget|Budget approved/i;
 const SAMPLE_TEXT = /Larkspur|releases\/schedule\.md|support\/handoff\.md/i;
+const ALLOWED_READ_CALLS = new Set([
+  'GET /api/session',
+  'GET /api/graph',
+  'GET /api/review',
+  'GET /api/events',
+  'GET /api/trace',
+  'POST /api/status',
+  'POST /api/read',
+  'POST /api/links',
+  'POST /api/review',
+  'POST /api/search',
+]);
 
 async function checkAxe(page, label) {
   const result = await new AxeBuilder({ page })
@@ -55,13 +67,14 @@ async function checkReducedMotion(page) {
   assert.deepEqual(moving, []);
 }
 
-async function tabTo(page, role, name, limit = 40) {
+async function tabTo(page, role, name, { reverse = false, limit = 40 } = {}) {
   const target = page.getByRole(role, { name });
+  const key = reverse ? 'Shift+Tab' : 'Tab';
   for (let i = 0; i < limit; i += 1) {
     if (await target.evaluate((el) => el === document.activeElement)) return target;
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(key);
   }
-  throw new Error(`Could not reach ${role} "${name}" by Tab within ${String(limit)} presses`);
+  throw new Error(`Could not reach ${role} "${name}" by ${key} within ${String(limit)} presses`);
 }
 
 const browser = await chromium.launch();
@@ -113,23 +126,28 @@ try {
       );
       assert.equal(overflowBefore, false, `${theme}: horizontal overflow at 360px before steps`);
 
-      // Keyboard-only completion of all three steps and the text alternative.
+      // Record API count before walkthrough interactions; zero API calls may fire during them.
+      const callsBeforeWalkthrough = apiCalls.length;
+
+      // Pure keyboard-only completion (Tab / Shift+Tab / Enter — no .focus() or .click()).
       const keepThursday = await tabTo(page, 'button', 'Keep Thursday guess');
+      await expect(keepThursday).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.getByText(/unverified AI inference/)).toBeVisible();
-      await expect(keepThursday).toHaveAttribute('aria-pressed', 'true');
 
-      const change = page.getByRole('button', { name: 'Change to Wednesday' });
-      await change.focus();
+      const change = await tabTo(page, 'button', 'Change to Wednesday', { reverse: true });
+      await expect(change).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.getByText('Superseded', { exact: true })).toBeVisible();
       await expect(page.getByText(/We ship on Wednesdays/)).toBeVisible();
 
-      await tabTo(page, 'button', 'Follow the correction');
+      const follow = await tabTo(page, 'button', 'Follow the correction');
+      await expect(follow).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.getByText(/Staff two support engineers on Wednesday/)).toBeVisible();
 
-      await tabTo(page, 'button', 'Inspect why Thursday no longer holds');
+      const inspect = await tabTo(page, 'button', 'Inspect why Thursday no longer holds');
+      await expect(inspect).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(
         page.getByText('Missing record is not a negative result', { exact: true }),
@@ -141,19 +159,40 @@ try {
       );
       assert.equal(overflowAfter, false, `${theme}: horizontal overflow at 360px at step 3`);
 
-      await tabTo(page, 'button', 'Text alternative');
+      const textToggle = await tabTo(page, 'button', 'Text alternative');
+      await expect(textToggle).toBeFocused();
+      await expect(textToggle).toHaveAttribute('aria-pressed', 'false');
       await page.keyboard.press('Enter');
+      await expect(textToggle).toHaveAttribute('aria-pressed', 'true');
       const textRegion = page.getByRole('region', { name: 'Accessible text alternative' });
       await expect(textRegion).toBeVisible();
       await expect(textRegion).toContainText(/l2 supersedes l1/);
       await expect(textRegion).toContainText(/Missing record is not a negative result/);
       await checkAxe(page, `walkthrough text alternative (${theme})`);
 
+      // Reset sample via Shift+Tab + Enter.
+      const reset = await tabTo(page, 'button', 'Reset sample', { reverse: true });
+      await expect(reset).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.getByText('Superseded', { exact: true })).toHaveCount(0);
+      await expect(textRegion).toHaveCount(0);
+
+      // Zero API calls of any kind occurred during walkthrough interactions.
+      assert.deepEqual(
+        apiCalls.slice(callsBeforeWalkthrough),
+        [],
+        `${theme}: unexpected API calls during walkthrough`,
+      );
+
       await checkReducedMotion(page);
       await expect(page.locator('body')).not.toContainText(PRIVATE_TEXT);
 
-      // Return to the populated project and verify selection preserved and no sample leakage.
-      await page.getByRole('button', { name: 'Return to current project' }).click();
+      // Return to the populated project via Shift+Tab + Enter.
+      const exitButton = await tabTo(page, 'button', 'Return to current project', {
+        reverse: true,
+      });
+      await expect(exitButton).toBeFocused();
+      await page.keyboard.press('Enter');
       await expect(page.getByRole('heading', { level: 1, name: 'Atlas' })).toBeVisible();
       await expect(page).toHaveURL(/vault=person%2Falice&note=roadmap\.md$/);
       await expect(page.locator('body')).not.toContainText(PRIVATE_TEXT);
@@ -165,11 +204,9 @@ try {
       await expect(palette).not.toContainText(SAMPLE_TEXT);
       await page.keyboard.press('Escape');
 
-      // Verify zero write calls and zero session calls.
-      assert.deepEqual(
-        apiCalls.filter((call) => /note_append|\/api\/sessions/.test(call)),
-        [],
-      );
+      // Every API call in the entire session stayed strictly within the read-only allowlist.
+      const unexpected = apiCalls.filter((call) => !ALLOWED_READ_CALLS.has(call));
+      assert.deepEqual(unexpected, [], `${theme}: unexpected non-read API calls`);
       await context.close();
     }
 

@@ -63,7 +63,7 @@ export const SAMPLE_PROJECT: SampleProject = {
     sourceTitle: 'Release meeting',
     sourcePath: 'sources/release-meeting.md',
     sourceExcerpt:
-      'Mira: Move Larkspur releases to Wednesday so support has Thursday and Friday for follow-up. Holiday weeks were not discussed.',
+      'Mira: Move Larkspur releases to Wednesday so support has Thursday and Friday for follow-up.',
     meta: 'Mira · Stated · Release meeting',
   },
   dependentNote: {

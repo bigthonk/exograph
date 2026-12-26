@@ -199,14 +199,16 @@ export function Sample({
               </Heading>
               <ul className="space-y-2 text-sm">
                 <li className="rounded-md border border-line bg-surface p-3 text-fg-muted">
+                  <code>@{correctionLine.id}</code>{' '}
                   <span className="font-medium text-edge-citation">cites</span>{' '}
                   <span className="text-fg">{correctionLine.sourceTitle}</span> (
                   <code>{correctionLine.sourcePath}</code>)
                 </li>
                 <li className="rounded-md border border-line bg-surface p-3 text-fg-muted">
-                  <span className="font-medium text-edge-relation">{dependentNote.relation}</span>{' '}
                   <span className="text-fg">{dependentNote.title}</span> (
-                  <code>{dependentNote.path}</code>)
+                  <code>{dependentNote.path}</code>){' '}
+                  <span className="font-medium text-edge-relation">{dependentNote.relation}</span>{' '}
+                  <code>{SAMPLE_PROJECT.decisionPath}</code>
                   {followed ? (
                     <div className="mt-2 space-y-1 border-t border-line pt-2 text-sm">
                       <p className="text-fg">
@@ -291,18 +293,18 @@ export function Sample({
         {!corrected ? (
           <Button
             variant="secondary"
-            aria-pressed={keptThursday}
+            aria-disabled={keptThursday}
             onClick={() => {
               setKeptThursday(true);
             }}
           >
-            Keep Thursday guess
+            {keptThursday ? 'Kept Thursday guess' : 'Keep Thursday guess'}
           </Button>
         ) : (
           <>
             <Button
               variant={!followed ? 'primary' : 'secondary'}
-              aria-pressed={followed}
+              aria-disabled={followed}
               onClick={() => {
                 setFollowed(true);
               }}
@@ -311,9 +313,9 @@ export function Sample({
             </Button>
             <Button
               variant={followed && !inspected ? 'primary' : 'secondary'}
-              aria-pressed={inspected}
+              aria-disabled={!followed || inspected}
               onClick={() => {
-                setFollowed(true);
+                if (!followed) return;
                 setInspected(true);
               }}
             >
@@ -323,13 +325,16 @@ export function Sample({
         )}
         <Button
           variant="ghost"
+          className={
+            textAlternative ? 'border border-accent bg-accent-soft text-accent-soft-fg' : ''
+          }
           aria-pressed={textAlternative}
           aria-controls={textAlternative ? textRegionId : undefined}
           onClick={() => {
             setTextAlternative((open) => !open);
           }}
         >
-          {textAlternative ? 'Visual view' : 'Text alternative'}
+          Text alternative
         </Button>
         {onExit ? (
           <Button variant="secondary" onClick={onExit}>
