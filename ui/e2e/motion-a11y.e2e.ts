@@ -205,10 +205,13 @@ test.describe('axe-core, WCAG 2.2 AA', () => {
     });
     await settled(page, 'an endless animation', 1000);
     await heading.evaluate((e) => {
-      e.animate({ opacity: [0, 1] }, { duration: 60_000 });
+      e.style.transition = 'color 60s';
+      // The style it changes from has to be computed once.
+      getComputedStyle(e).getPropertyValue('color');
+      e.style.color = 'gray';
     });
     await expect(settled(page, 'a long fade', 300)).rejects.toThrow(
-      /still moving after 300 ms, before axe on a long fade[^]*animation by a script \(running\) on <h1/,
+      /still moving after 300 ms, before axe on a long fade[^]*transition of color \(running\) on <h1/,
     );
   });
 
@@ -234,13 +237,24 @@ test.describe('axe-core, WCAG 2.2 AA', () => {
     await open(page, world.alice, `/atlas?vault=${HANDBOOK.vault}&note=${HANDBOOK.path}`);
     const button = page.getByRole('button', { name: 'Subgraph', exact: true });
     await expect(button).toBeVisible();
+    const graph = page.getByRole('region', { name: 'Selected note connections' });
     await tell('hold');
     await button.press('Enter');
-    await expect(page.getByRole('region', { name: 'Selected note connections' })).toBeAttached();
+    await expect(graph).toBeAttached();
     await expect(settled(page, 'connections', 1000)).rejects.toThrow(
-      /--labels on <section class=\\?"local-graph/,
+      /--labels at 0 on <section class=\\?"local-graph/,
     );
     await tell('release');
     expect(await accessibilityFaults(page, 'the connections of a note')).toEqual([]);
+    // They fade out the same way.
+    await tell('hold');
+    await graph.getByRole('button', { name: '← Atlas' }).press('Enter');
+    await expect(graph).toHaveAttribute('data-closing', 'true');
+    await expect(settled(page, 'connections that close', 1000)).rejects.toThrow(
+      /--labels at [\d.]+ on <section class=\\?"local-graph/,
+    );
+    await tell('release');
+    await settled(page, 'the map again');
+    await expect(graph).toBeHidden();
   });
 });

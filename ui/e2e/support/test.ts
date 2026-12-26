@@ -155,11 +155,13 @@ function moving(page: Page): Promise<string[]> {
         `${name} (${one.playState}) on ${effect?.pseudoElement ?? ''}${tag(effect?.target)}`,
       );
     }
-    // The connections of a selected note fade in frame by frame (atlas/SelectionGraph.tsx),
-    // which the browser does not count as an animation.
+    // The connections of a selected note fade in and out frame by frame
+    // (atlas/SelectionGraph.tsx), which the browser does not count as an animation.
     for (const graph of document.querySelectorAll<HTMLElement>('.local-graph')) {
-      if (Number(graph.style.getPropertyValue('--labels')) < 1)
-        names.push(`--labels on ${tag(graph)}`);
+      const labels = Number(graph.style.getPropertyValue('--labels'));
+      // Closing starts at full sight, and ends with the graph gone.
+      if (labels < 1 || graph.dataset['closing'] === 'true')
+        names.push(`--labels at ${String(labels)} on ${tag(graph)}`);
     }
     return names;
   });
