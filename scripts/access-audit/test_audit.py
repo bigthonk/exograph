@@ -1,8 +1,10 @@
 """Run the command against a disposable hosted Exograph behind the smoke test's TLS proxy."""
 import json
 from pathlib import Path
+import signal
 import subprocess
 import sys
+import threading
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -30,25 +32,51 @@ class Audit(test_smoke.Case):
         self.policy = Path(self.temporary, "policy.json")
         self.policy.write_text(json.dumps(POLICY))
 
-    def audit(self, code, *, adapter="read-only", token="env:WORKER", **changes):
+    def audit(self, code, *, adapter="read-only", token="env:WORKER", interrupt=False, **changes):
         if changes:
             self.policy.write_text(json.dumps(dict(POLICY, **changes)))
-        run = subprocess.run(
+        if interrupt:
+            release = threading.Event()
+
+            def hold_status(seen):
+                if seen["tool"] == "status":
+                    release.wait(10)
+                    return "hang up"
+
+            self.proxy.answer = hold_status
+        with subprocess.Popen(
             [sys.executable, "-B", HERE / "audit.py", "--policy", self.policy,
              "--adapter", adapter, "--url", self.proxy.url, "--ca-file", self.certificate,
              "--token", token],
-            env=dict(self.service.env, WORKER=self.token), capture_output=True, text=True, timeout=45)
-        output = run.stdout + run.stderr
+            env=dict(self.service.env, WORKER=self.token), stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True,
+        ) as run:
+            try:
+                if interrupt:
+                    test_smoke.wait_for(lambda: self.proxy.tools("status"))
+                    run.send_signal(signal.SIGINT)
+                out, err = run.communicate(timeout=45)
+            finally:
+                if interrupt:
+                    release.set()
+                if run.poll() is None:
+                    run.kill()
+        output = out + err
         private = [self.token, "exg_", self.proxy.url, self.temporary, self.service.folder,
                    "person:", "agent:", "team/", "smoke", test_smoke.CANARY]
         private.extend(s["session"] for s in self.proxy.seen if s["session"])
         self.assertFalse(any(secret in output for secret in private), "private data in output")
         self.assertEqual(run.returncode, code, output)
-        self.assertEqual(run.stderr, "")
+        self.assertEqual(err, "")
         # Includes failures. Never send a policy vault to the service or probe a write.
         self.assertTrue(all(s["tool"] == "status" and s["arguments"] == {}
                             for s in self.proxy.seen if s["method"] == "tools/call"))
-        return json.loads(run.stdout)
+        report = json.loads(out)
+        self.assertEqual(report["result"], ("match", "mismatch", "invalid_input", "unverified")[code])
+        return report
+
+    def test_interruption_is_redacted(self):
+        self.assertIn("interrupted", self.audit(3, interrupt=True)["warnings"])
 
     def test_reader_credential_can_write(self):
         report = self.audit(1)
@@ -69,9 +97,9 @@ class Audit(test_smoke.Case):
         self.assertIn("missing_read_access", report["warnings"])
 
     def test_credential_limited_to_reading_owned_agent_vaults(self):
-        # The fixture ends with Ben's agent. Its ceiling applies on the next request.
-        with Path(self.service.root, "exograph.toml").open("a") as config:
-            config.write('ceiling = ["agent"]\n')
+        config = Path(self.service.root, "exograph.toml")
+        agent = "[agents.smoke-reader]"
+        config.write_text(config.read_text().replace(agent, agent + '\nceiling = ["agent"]'))
         report = self.audit(0, required_reads=["agent/smoke-reader"])
         self.assertEqual(report["write_count"], 0)
         self.assertEqual(report["warnings"], [])
@@ -151,12 +179,12 @@ class Audit(test_smoke.Case):
         self.assertIn("unexpected_write_access", report["warnings"])
 
     def test_bad_inputs_never_connect(self):
-        self.audit(2, token=self.token)
-        self.audit(2, adapter=self.token)
-        self.audit(2, allowed_writes=None)
-        self.audit(2, required_reads=["team/*"])
+        self.assertIn("usage", self.audit(2, token=self.token)["warnings"])
+        self.assertIn("usage", self.audit(2, adapter=self.token)["warnings"])
+        self.assertIn("invalid_policy", self.audit(2, allowed_writes=None)["warnings"])
+        self.assertIn("invalid_policy", self.audit(2, required_reads=["team/*"])["warnings"])
         self.policy.write_text('{"allowed_writes": [],' + json.dumps(POLICY)[1:])
-        self.audit(2)
+        self.assertIn("invalid_policy", self.audit(2)["warnings"])
         self.assertFalse(self.proxy.seen)
 
 

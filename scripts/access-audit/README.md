@@ -56,7 +56,7 @@ URLs, paths, tokens, sessions and raw errors stay out of the report. Treat
 | 0 | `match` | Check warnings. Even explicitly permitted writes trigger a warning for a read-only adapter. |
 | 1 | `mismatch` | Stop. Check the organisation and chain, missing reads and unexpected writes with the owner. Reach is withheld for a different identity. |
 | 2 | `invalid_input` | Check arguments, policy, HTTPS URL, CA and private credential reference. |
-| 3 | `unverified` | Stop. Check transport, authentication and session cleanup. Retry with a complete credential-backed status. A refused token may be expired, revoked or unknown. |
+| 3 | `unverified` | Stop. Check for interruption, transport errors, authentication and session cleanup. Retry with a complete credential-backed status. A refused token may be expired, revoked or unknown. |
 
 `--adapter read-only` or `--adapter read-write` records declared intent.
 `adapter_enforcement` stays unverified. The command cannot see which settings

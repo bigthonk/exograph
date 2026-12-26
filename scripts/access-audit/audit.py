@@ -132,6 +132,9 @@ def main():
                   warnings=[])
     try:
         code = audit(report)
+    except KeyboardInterrupt:
+        report["warnings"].append("interrupted")
+        code = 3
     except Failure as error:
         report["warnings"].append(error.reason)
         code = 2 if error.kind == "configuration" else 3
