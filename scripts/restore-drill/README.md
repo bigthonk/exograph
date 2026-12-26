@@ -13,7 +13,9 @@ outside the root and backup. Use the same local person for both. These files
 can contain private text. Keep the baseline as securely as the backup.
 
 For the exercise's single observation in `org/timing.md`, run this in that
-directory (uses jq). For a longer note select the right element of `lines`.
+directory (uses jq). For a longer note pass a narrow `lines` range or
+`"max_lines":2000` to `read`, then select the right element of `lines`.
+Stop if jq exits nonzero. Check for a cut answer or a further page.
 Choose an observation with a recorded author (`origin: "record"`) and a write
 ID. The drill needs both to compare with the restored answer.
 Check the original answers first. A short or empty list of links in the
@@ -39,6 +41,12 @@ the selected `to` objects from all pages. A note target needs its vault, path
 (`note`) and checksum. A code target needs the repository, path, full commit
 and any line span or symbol. A commit alone checks the diff. Use a separate
 baseline for Bob, whose results omit Alice's private evidence.
+
+For each note target, compare the `to.checksum` from `links` with the current
+`loc.checksum` from `read` on that vault and note in the original. Save those
+answers privately. The link records the version seen by the writer. If the
+note has since been edited, a perfect copy will report `changed` too. Use the
+original answers to tell a pre-existing change from a restore problem.
 
 ## Run from the checkout
 
@@ -70,7 +78,8 @@ A readable source can have lost the log tying it to the write.
 | Result | Meaning |
 | --- | --- |
 | `retained` | The expected value matched. For the rebuild, sync succeeded offline with no missing refs or skipped vault files. |
-| `missing` | The expected value was absent or different, including a changed checksum. A visible target returned `not_found` after a successful rebuild of that part, or a complete links answer omitted the expected edge. |
+| `changed` | The note or note target was readable at the expected path with a different checksum. This alone cannot date the change. |
+| `missing` | The expected value was absent or different. For example, a visible target returned `not_found` after a successful rebuild of that part, or a complete links answer omitted the expected edge. |
 | `unverifiable` | The check couldn't establish the answer. Examples include a vault outside the reader's reach, an unavailable mirror, a truncated read or a missing observation needed to check authorship. After an incomplete vault rebuild, absent links and mismatched author or write records also get this result. |
 
 Exit 0 means every selected check passed. Exit 1 means review the report.
@@ -101,7 +110,8 @@ The drill checks what the selected reader can recover through the tools.
   in step 4 before resuming writes. A read can exceed the tool limits of
   2,000 lines or 256 KiB of response JSON.
 - The drill cleans up on normal exit, errors and ordinary interrupts
-  (SIGINT, SIGTERM and SIGHUP unless already ignored).
+  (SIGINT, SIGTERM and SIGHUP unless already ignored). Once cleanup starts,
+  it ignores these signals until it exits.
   A crash or forced kill can leave a sensitive `restore-drill-*` directory
   in `/tmp`. Inspect your own leftover copy before removing it.
 

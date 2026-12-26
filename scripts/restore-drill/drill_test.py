@@ -57,14 +57,14 @@ class Drill(unittest.TestCase):
         self.expect = self.work / "expected.json"
 
     @contextmanager
-    def start(self, person="alice", binary=None, backup=None):
+    def start(self, person="alice", binary=None, backup=None, script=HERE / "drill.py"):
         self.expect.write_text(json.dumps(self.plan))
         roots = [self.original, self.backup, self.destination]
         before = [snapshot(r) for r in roots]
         env = dict(os.environ, TMPDIR=str(self.destination), EXOGRAPH_TOKEN="synthetic",
                    GIT_DIR=str(self.original), SSH_AUTH_SOCK="unused")
         with subprocess.Popen(
-            [sys.executable, "-I", HERE / "drill.py", backup or self.backup,
+            [sys.executable, "-I", script, backup or self.backup,
              "--expect", self.expect, "--binary", binary or self.binary, "--as", "person:" + person],
             env=env, cwd=self.destination, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
             try:
@@ -101,7 +101,8 @@ class Drill(unittest.TestCase):
         upstream = self.work / "upstream"
         upstream.mkdir()
         fixture.git(upstream, "init", "-q")
-        (upstream / "timer.py").write_text("def minutes():\n    return 12\n" + "# comment\n" * 600)
+        # The anchor resolves an exact symbol even when a name lookup is ambiguous.
+        (upstream / "timer.py").write_text("def minutes():\n    return 12\n" * 2 + "# comment\n" * 600)
         (self.backup / "vaults/org/sources/recipe.md").write_text("Recipe step\n" * 500)
         commit = fixture.commit(upstream)
         shutil.rmtree(self.backup / "mirrors")
@@ -111,11 +112,11 @@ class Drill(unittest.TestCase):
         server = fixture.mcp.Server(self.binary, self.backup, ["--as", "person:alice"])
         try:
             server.handshake()
-            for args in ({"repo": fixture.REPO, "path": "timer.py", "symbol": "minutes"},
+            for args in ({"anchor": f"code://{fixture.REPO}/timer.py#minutes@{commit}"},
                          {"repo": fixture.REPO, "commit": commit}, fixture.SOURCE):
                 ok, body, _ = server.call("read", args)
                 self.assertTrue(ok)
-                self.assertEqual(body["truncated"], "symbol" not in args)
+                self.assertEqual(body["truncated"], "anchor" not in args)
             ok, _, _ = server.call("note_append", dict(note, title="Timer", observations=[{
                 "category": "fact", "text": "The timer returns twelve.",
                 "provenance": "stated", "unsourced": "Fixture",
@@ -219,7 +220,20 @@ class Drill(unittest.TestCase):
         report = self.check()
         self.assertEqual(report["author"], "missing")
         self.assertEqual(report["write_id"], "missing")
-        self.assertEqual(report["evidence"][0]["target"], "missing")
+        self.assertEqual(report["evidence"][0]["target"], "changed")
+
+    def test_source_edited_before_baseline(self):
+        # Change the synthetic original before saving both the links and the backup.
+        self.original = self.work / "edited"
+        fixture.backup(Drill.original, self.original)
+        (self.original / "vaults/org/sources/recipe.md").write_text("New recipe\n")
+        fixture.sync(self.binary, self.original)
+        links = fixture.call(self.binary, self.original, "links", fixture.EVIDENCE)
+        self.plan["evidence"] = [edge["to"] for edge in links["edges"]]
+        shutil.rmtree(self.backup)
+        fixture.backup(self.original, self.backup)
+        self.assertEqual(self.check()["evidence"][0],
+                         {"kind": "note", "link": "retained", "target": "changed"})
 
     def test_unsafe_paths(self):
         alias = self.work / "alias"
@@ -272,7 +286,10 @@ assert set(p.name for p in root.iterdir()) == {{"exograph.toml", "vaults", "mirr
 assert Path.cwd() == Path.home() == root.parent
 assert not set(os.environ) & {{"EXOGRAPH_TOKEN", "SSH_AUTH_SOCK", "GIT_DIR"}}
 print("synthetic", file=sys.stderr, flush=True)
-Path({str(marker)!r}).write_text(str(root.parent))
+marker = Path({str(marker)!r})
+pending = marker.with_suffix(".tmp")
+pending.write_text(str(root.parent))
+pending.rename(marker)
 time.sleep(30)
 """)
         wrapper.chmod(0o700)
@@ -292,6 +309,22 @@ time.sleep(30)
                 self.assertEqual(proc.returncode, 130)
                 self.assertNotIn(b"synthetic", out + err)
                 self.assertFalse(Path(marker.read_text()).exists())
+
+    def test_interrupt_during_cleanup(self):
+        probe = self.work / "cleanup.py"
+        marker = self.work / "cleanup"
+        probe.write_text(f"""
+import os, runpy, signal, sys
+from pathlib import Path
+def on_remove(event, args):
+    if event == "shutil.rmtree":
+        Path({str(marker)!r}).write_text(str(args[0]))
+        os.kill(os.getpid(), signal.SIGTERM)
+sys.addaudithook(on_remove)
+runpy.run_path({str(HERE / 'drill.py')!r}, run_name="__main__")
+""")
+        self.check(0, script=probe)
+        self.assertFalse(Path(marker.read_text()).exists())
 
 
 if __name__ == "__main__":

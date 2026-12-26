@@ -2,6 +2,7 @@
 """Rehearse one saved observation and its evidence on a disposable offline copy."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from urllib.parse import quote
 
 UNKNOWN = "unverifiable"
 INTERRUPTS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -110,6 +112,13 @@ def result(match, complete=True):
 def read_args(loc):
     if "note" in loc:
         return {"vault": loc["vault"], "note": loc["note"]}
+    if "symbol" in loc:
+        # Anchor lookup selects the recorded definition even with duplicate names.
+        symbol = quote(loc["symbol"])
+        if re.fullmatch(r"L[0-9]+(-L[0-9]+)?", symbol):
+            symbol = "%4C" + symbol[1:]
+        path = quote(loc["repo"] + "/" + loc["path"])
+        return {"anchor": f"code://{path}#{symbol}@{loc['commit']}"}
     if "path" in loc:
         # A commit argument requests a diff. as_of reads the pinned file.
         args = loc.copy()
@@ -180,6 +189,9 @@ def inspect_copy(binary, root, person, plan):
             return UNKNOWN, None
         expected = {k: v for k, v in loc.items() if k != "line_id"}
         actual = body["loc"].copy()
+        if ("note" in loc and actual["vault"] == loc["vault"] and actual["note"] == loc["note"]
+                and actual["checksum"] != loc["checksum"]):
+            return "changed", body
         if "symbol" in expected:
             # A symbol edge names the symbol. read also reports its resolved span.
             actual.pop("lines", None)
@@ -205,6 +217,21 @@ def inspect_copy(binary, root, person, plan):
     return report
 
 
+def ignore_interrupts():
+    for sig in INTERRUPTS:
+        signal.signal(sig, signal.SIG_IGN)
+
+
+@contextmanager
+def private_copy(scratch):
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="restore-drill-") as work:
+        try:
+            yield Path(work) / "root"
+        finally:
+            # Even the first signal can arrive while rmtree is removing the copy.
+            ignore_interrupts()
+
+
 def run(args):
     backup = checked_path(args.backup)
     binary = checked_path(args.binary)
@@ -220,8 +247,7 @@ def run(args):
     validate(plan)
     device = backup.stat().st_dev
     require(regular((backup / "exograph.toml").lstat()))
-    with tempfile.TemporaryDirectory(dir=scratch, prefix="restore-drill-") as work:
-        root = Path(work) / "root"
+    with private_copy(scratch) as root:
         root.mkdir(mode=0o700)
         stage(backup / "exograph.toml", root / "exograph.toml", device)
         for name in ("vaults", "mirrors"):
@@ -236,9 +262,7 @@ def run(args):
 
 
 def interrupt(signum, frame):
-    # A second signal must not interrupt removal of the private copy.
-    for sig in INTERRUPTS:
-        signal.signal(sig, signal.SIG_IGN)
+    ignore_interrupts()
     raise KeyboardInterrupt
 
 
