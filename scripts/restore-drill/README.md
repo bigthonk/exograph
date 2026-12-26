@@ -18,8 +18,8 @@ directory (uses jq). For a longer note pass a narrow `lines` range or
 Stop if jq exits nonzero. Check for a cut answer or a further page.
 Choose an observation with a recorded author (`origin: "record"`) and a write
 ID. The drill needs both to compare with the restored answer.
-Check the original answers first. A short or empty list of links in the
-baseline cannot detect evidence that was already lost.
+Select at least one evidence link. Check the original answers first.
+The baseline cannot detect evidence that was already lost.
 
 ```sh
 umask 077
@@ -31,6 +31,7 @@ jq -e --slurpfile links links.json '
   | select($line.cut != true and $line.author.origin == "record" and $line.write_id)
   | $line | {loc, author, write_id,
       evidence: [$page.edges[] | select(.kind == "evidence" and .from == $line.loc) | .to]}
+  | select(.evidence | length > 0)
 ' note.json > expected.json
 ```
 
@@ -107,8 +108,9 @@ The drill checks what the selected reader can recover through the tools.
 - This checks selected locations, including the pinned revision, through the
   binary. It does not certify every object, detect extra links, compare file
   modes or check the original mirror heads. Continue the manual comparisons
-  in step 4 before resuming writes. A read can exceed the tool limits of
-  2,000 lines or 256 KiB of response JSON.
+  in step 4 before resuming writes. The drill compares a note target by its
+  whole-file checksum even when the text is truncated. Code and commit reads
+  can exceed the tool limits of 2,000 lines or 256 KiB of response JSON.
 - The drill cleans up on normal exit, errors and ordinary interrupts
   (SIGINT, SIGTERM and SIGHUP unless already ignored). Once cleanup starts,
   it ignores these signals until it exits.

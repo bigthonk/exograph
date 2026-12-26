@@ -83,7 +83,7 @@ def validate(plan):
     require(re.fullmatch("[a-f0-9]{12}", loc["line_id"]))
     require(plan["author"]["origin"] == "record")
     require(isinstance(plan["write_id"], str) and plan["write_id"])
-    require(isinstance(plan["evidence"], list))
+    require(isinstance(plan["evidence"], list) and plan["evidence"])
     for target in plan["evidence"]:
         if "note" in target:
             require(target.keys() == {"note", "vault", "checksum"})
@@ -177,21 +177,27 @@ def inspect_copy(binary, root, person, plan):
         if "vault" in loc and loc["vault"] not in visible:
             return UNKNOWN, None
         args = read_args(loc)
-        if detailed:
-            args.update(lines=loc["lines"], verbosity="detailed")
-        body = call("read", dict(args, max_lines=2000))
+        # A note's location checksums the entire file even on a short read.
+        # Check it before requesting a line which a damaged copy may have lost.
+        body = call("read", dict(args, max_lines=1 if "note" in loc else 2000))
         if "error" in body:
             reliable = vault_ok if "vault" in loc else loc["repo"] in ready
             if reliable and body["error"]["code"] == "not_found":
                 return "missing", None
             return UNKNOWN, None
-        if body.get("cut") or body["truncated"]:
+        if "note" in loc:
+            actual = body["loc"]
+            if actual["vault"] != loc["vault"] or actual["note"] != loc["note"]:
+                return result(False, vault_ok), None
+            if actual["checksum"] != loc["checksum"]:
+                return "changed", None
+            if not detailed:
+                return "retained", None
+            body = call("read", dict(args, lines=loc["lines"], verbosity="detailed"))
+        if "error" in body or body.get("cut") or body["truncated"]:
             return UNKNOWN, None
         expected = {k: v for k, v in loc.items() if k != "line_id"}
         actual = body["loc"].copy()
-        if ("note" in loc and actual["vault"] == loc["vault"] and actual["note"] == loc["note"]
-                and actual["checksum"] != loc["checksum"]):
-            return "changed", body
         if "symbol" in expected:
             # A symbol edge names the symbol. read also reports its resolved span.
             actual.pop("lines", None)

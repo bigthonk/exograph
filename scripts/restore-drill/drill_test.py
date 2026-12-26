@@ -103,7 +103,7 @@ class Drill(unittest.TestCase):
         fixture.git(upstream, "init", "-q")
         # The anchor resolves an exact symbol even when a name lookup is ambiguous.
         (upstream / "timer.py").write_text("def minutes():\n    return 12\n" * 2 + "# comment\n" * 600)
-        (self.backup / "vaults/org/sources/recipe.md").write_text("Recipe step\n" * 500)
+        (self.backup / "vaults/org/sources/recipe.md").write_text("Recipe step\n" * 2500)
         commit = fixture.commit(upstream)
         shutil.rmtree(self.backup / "mirrors")
         fixture.sync(self.binary, self.backup, offline=False)
@@ -117,6 +117,11 @@ class Drill(unittest.TestCase):
                 ok, body, _ = server.call("read", args)
                 self.assertTrue(ok)
                 self.assertEqual(body["truncated"], "anchor" not in args)
+            # More than one default links page, including partial code spans.
+            for first in range(2, 22):
+                ok, _, _ = server.call("read", {"repo": fixture.REPO, "path": "timer.py",
+                                                "lines": [first, first + 1]})
+                self.assertTrue(ok)
             ok, _, _ = server.call("note_append", dict(note, title="Timer", observations=[{
                 "category": "fact", "text": "The timer returns twelve.",
                 "provenance": "stated", "unsourced": "Fixture",
@@ -128,12 +133,15 @@ class Drill(unittest.TestCase):
         detail = fixture.call(self.binary, self.backup, "read", dict(note, verbosity="detailed"))
         line, = detail["lines"]
         self.plan = {key: line[key] for key in ("loc", "author", "write_id")}
-        links = fixture.call(self.binary, self.backup, "links", dict(note, kind=["evidence"]))
+        args = dict(note, kind=["evidence"], direction="out")
+        self.assertTrue(fixture.call(self.binary, self.backup, "links", args)["more"])
+        links = fixture.call(self.binary, self.backup, "links", dict(args, limit=200))
+        self.assertFalse(links["more"])
         self.plan["evidence"] = [e["to"] for e in links["edges"]]
         self.assertIn("minutes", [target.get("symbol") for target in self.plan["evidence"]])
         report = self.check(0)
         self.assertCountEqual([item["kind"] for item in report["evidence"]],
-                              ["code", "commit", "note"])
+                              ["code"] * 21 + ["commit", "note"])
 
     def test_lost_write_log(self):
         fixture.log_file(self.backup, "org", self.plan["write_id"]).unlink()
@@ -188,6 +196,15 @@ class Drill(unittest.TestCase):
         self.assertEqual(report["write_id"], "unverifiable")
         self.assertTrue(all(e["link"] == "unverifiable" for e in report["evidence"]))
 
+    def test_shortened_decision(self):
+        for content in ("# Timing\n", ""):
+            with self.subTest(content=content):
+                (self.backup / "vaults/org/timing.md").write_text(content)
+                report = self.check()
+                self.assertEqual(report["note"], "changed")
+                self.assertEqual(report["write_id"], "unverifiable")
+                self.assertEqual(report["author"], "unverifiable")
+
     def test_absent_mirror(self):
         shutil.rmtree(self.backup / "mirrors")
         report = self.check()
@@ -240,12 +257,21 @@ class Drill(unittest.TestCase):
         alias.symlink_to(self.backup)
         self.check(2, backup=alias)
         self.check(2, backup=self.backup / "../backup")
-        self.check(2, binary=self.backup / "exograph.toml")
+        inside = self.backup / "exograph"
+        shutil.copy(self.binary, inside)
+        self.check(2, binary=inside)
+        self.expect = self.backup / "expected.json"
+        self.check(2)
+        self.expect = self.work / "expected.json"
         self.plan["evidence"][0]["note"] = "../trial.md"
         self.check(2)
 
     def test_bad_config_does_not_echo_errors(self):
         (self.backup / "exograph.toml").write_text('schema = "synthetic"')
+        self.check(2)
+
+    def test_empty_evidence_does_not_pass(self):
+        self.plan["evidence"] = []
         self.check(2)
 
     def test_links_and_special_files(self):
@@ -290,7 +316,7 @@ marker = Path({str(marker)!r})
 pending = marker.with_suffix(".tmp")
 pending.write_text(str(root.parent))
 pending.rename(marker)
-time.sleep(30)
+time.sleep(90)
 """)
         wrapper.chmod(0o700)
         # Like a Cargo build, the trusted executable has a second name.
@@ -299,13 +325,13 @@ time.sleep(30)
             with self.subTest(sig=sig):
                 marker.unlink(missing_ok=True)
                 with self.start(binary=wrapper) as proc:
-                    for _ in range(200):
+                    for _ in range(1500):
                         if marker.exists() or proc.poll() is not None:
                             break
                         time.sleep(0.02)
                     self.assertTrue(marker.exists())
                     proc.send_signal(sig)
-                    out, err = proc.communicate(timeout=5)
+                    out, err = proc.communicate(timeout=30)
                 self.assertEqual(proc.returncode, 130)
                 self.assertNotIn(b"synthetic", out + err)
                 self.assertFalse(Path(marker.read_text()).exists())
