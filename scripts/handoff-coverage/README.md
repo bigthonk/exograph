@@ -80,7 +80,7 @@ count of hidden notes.
 
 - "Opens" means that the server served the reference. The check does not judge whether it
   supports the decision, or whether the place in it (`@m4`) exists. A person does that.
-- Only recorded evidence counts: `src:` citations and `code://` anchors. A note mentioned in the
+- Only lines recorded as `[decision]` are judged, and only recorded evidence counts: `src:` citations and `code://` anchors. A note mentioned in the
   text of a line is not checked.
 - `note_append` refuses a citation of a note in another vault. Evidence that stayed private
   shows up in two ways: as a citation written by hand that does not resolve, or as a note that

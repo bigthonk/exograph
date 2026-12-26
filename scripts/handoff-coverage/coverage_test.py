@@ -21,7 +21,7 @@ BY = {"actor": "person:alice", "kind": "human"}
 
 def observation(sources=(), anchors=(), **more):
     loc = dict(vault=ITEM[0], note=ITEM[1], checksum=SUM, lines=[1, 1], line_id=ITEM[2])
-    return dict(loc=loc, author=BY, sources=list(sources), anchors=list(anchors), **more)
+    return dict(loc=loc, author=BY, category="decision", sources=list(sources), anchors=list(anchors), **more)
 
 
 def cite(target, resolved=True):
@@ -111,9 +111,18 @@ class References(unittest.TestCase):
     def test_links_and_read_must_lead_to_the_same_source(self):
         fake = Fake(observation([cite("Review")]), REVIEW)
         plain = fake.answer
-        fake.answer = lambda tool, args: dict(plain(tool, args), edges=[]) if tool == "links" else plain(tool, args)
-        ours, _ = readings(fake, None)
-        self.assertEqual(ours.decisions[ITEM].references[0].state, "unknown")
+        for links in ({"edges": [], "more": False}, {"edges": [], "more": False, "cut": True}, "internal"):
+            fake.answer = lambda tool, args: links if tool == "links" else plain(tool, args)
+            given, _, status = reports(fake, fake)
+            self.assertIn("Not established", given)
+            self.assertEqual(status, coverage.INCOMPLETE)
+
+    def test_only_decisions(self):
+        fake = Fake(dict(observation([cite("Review")]), category="endorsed"), REVIEW)
+        given, kept, status = reports(fake, fake)
+        self.assertNotIn(ITEM[2], given)
+        self.assertIn("not recorded as a decision", kept)
+        self.assertEqual(status, coverage.REVIEW)
 
     def test_shortened_text_still_opens(self):
         fake = Fake(observation([cite("Review")]), REVIEW)
@@ -123,17 +132,18 @@ class References(unittest.TestCase):
         self.assertEqual(reports(fake, fake)[2], coverage.OK)
 
     def test_code(self):
-        drifts = ("none", "changed", "unresolved", "none", "none", "none", "none")
-        anchors = ["code://r/p%d@0000000" % n for n in range(len(drifts))]
+        drifts = ("none", "changed", "unresolved") + ("none",) * 6
+        anchors = ["code://h/o/r/a%%20b.rs#s%d@0000000" % n for n in range(len(drifts))]
         obs = observation(anchors=[{"anchor": a, "drift": d} for a, d in zip(anchors, drifts)])
-        loc = {"repo": "r", "path": "p", "commit": "0" * 40}
+        loc = {"repo": "h/o/r", "path": "a b.rs", "commit": "0" * 40}
         fake = Fake(obs, code=dict(zip(anchors, (loc, loc, "not_found", "not_indexed", dict(loc, commit=None),
-                                                 dict(loc, commit="1" * 40), dict(loc, commit="0" * 7)))))
+                                                 dict(loc, commit="1" * 40), dict(loc, commit="0" * 7),
+                                                 dict(loc, repo="h/o/x"), dict(loc, path="a")))))
         given, kept, status = reports(fake, fake)
         self.assertIn("code reference 1: opens\n", given)
         self.assertIn("code reference 2: opens at the recorded commit (the code has since changed)", given)
         self.assertIn("code reference 3: does not open", given)
-        for number in (4, 5, 6, 7):
+        for number in range(4, 10):
             self.assertIn(f"code reference {number}: not established", given)
         self.assertIn("code reference 3: the project does not hold this code", kept)
         self.assertEqual(status, coverage.INCOMPLETE)
@@ -172,7 +182,8 @@ class Finding(unittest.TestCase):
 
     def test_what_was_not_read_whole_is_unknown(self):
         for change in (dict(cut=True), dict(loc=at(ITEM[0], "other.md")), dict(loc=at("org", ITEM[1])),
-                       dict(lines=[observation()] * 2), dict(lines=None), dict(text="- Another line"),
+                       dict(lines=[observation()] * 2), dict(lines=None),
+                       dict(loc=at(*ITEM[:2], "x"), lines=[]), dict(text="- Another line"),
                        dict(loc=at(*ITEM[:2], None)), dict(loc=at(*ITEM[:2], SUM + "\nPRIVATE"))):
             self.assertEqual(self.state(lambda body, args: dict(body, **change)), "unknown", change)
         for answer in (None, [], "internal", "refused"):
@@ -236,20 +247,34 @@ class Reports(unittest.TestCase):
             self.assertIn("A reading failed", given)
             self.assertIn("Not established for the successor", kept)
 
-    def test_a_failed_or_different_reading_of_an_open_source(self):
-        ours = Fake(observation([cite("Review")]), REVIEW)
-        name = (ITEM[0], "Review")
-        for found in ("internal", at(ITEM[0], "sources/review.md", "sha256:" + "1" * 64)):
-            given, kept, status = reports(ours, Fake(observation([cite("Review")]), {name: found}))
-            self.assertIn("Can be checked", given)
-            self.assertIn("The departing member's reading failed or differed", kept)
-            self.assertEqual(status, coverage.INCOMPLETE)
+    def test_whatever_the_two_sessions_disagree_on_is_incomplete(self):
+        review, diary = (ITEM[0], "X"), (None, "X")
+        source, other = at(ITEM[0], "sources/x.md"), "sha256:" + "1" * 64
+        anchor = [{"anchor": "code://h/o/r/p@0000000", "drift": "none"}]
+        code = {"repo": "h/o/r", "path": "p", "commit": "0" * 40}
+        moved = dict(code, commit="0" * 39 + "1")
+        cases = [([cite("X")], {review: source}, {review: "internal"}),
+                 ([cite("X")], {review: source}, {review: dict(source, checksum=other)}),
+                 ([cite("X")], {review: "ambiguous"}, {review: "internal"}),
+                 ([cite("X", False)], {}, {diary: "internal"}),
+                 ([cite("X", False)], {diary: at("org", "x.md")}, {diary: at("org", "x.md", other)})]
+        pairs = [(Fake(observation(c), a), Fake(observation(c), b)) for c, a, b in cases]
+        for a, b in (("not_found", "not_indexed"), ("not_found", code), (code, "not_found"), (code, moved)):
+            pairs.append([Fake(observation(anchors=anchor), code={anchor[0]["anchor"]: x}) for x in (a, b)])
+        pairs += [(Fake(observation([cite("X")]), {review: source}), Fake(observation())),
+                  (Fake(observation([cite("X", False)])), Fake(observation([cite("Y", False)])))]
+        for number, (ours, theirs) in enumerate(pairs):
+            with self.subTest(number):
+                _, kept, status = reports(ours, theirs)
+                self.assertEqual(status, coverage.INCOMPLETE, kept)
+                self.assertNotIn("different note", kept)
+                self.assertNotIn("does not hold", kept)
 
     def test_a_note_that_changed_between_the_readings(self):
         changed = observation([cite("Review")])
         changed["loc"]["checksum"] = "sha256:" + "1" * 64
         _, kept, status = reports(Fake(observation([cite("Review")]), REVIEW), Fake(changed, REVIEW))
-        self.assertIn("changed between the two readings", kept)
+        self.assertIn("The two readings of this line differ", kept)
         self.assertEqual(status, coverage.INCOMPLETE)
 
     def test_a_replaced_line(self):

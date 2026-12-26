@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import sys
 import threading
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples" / "why"))
 import why  # noqa: E402
@@ -39,13 +40,14 @@ class Reference:
     """One recorded citation. `state` is opens, derived, elsewhere, several, missing or unknown."""
     label: str
     state: str
-    loc: tuple = None       # where a name led: vault, path and checksum
+    cites: str              # as written on the line. Never printed: it can be a private title
+    loc: tuple = None       # where it led: vault, path and checksum, or the place in the code
     drift: str = "none"     # code only
 
 
 @dataclass
 class Decision:
-    """One selected line. `state` is read, absent or unknown."""
+    """One selected line. `state` is read, absent, other (not a decision) or unknown."""
     state: str
     checksum: str = None
     line: int = None
@@ -79,8 +81,11 @@ def ask(server, args):
 def find(server, vault, note, line_id):
     """The one observation with this id, or None when the whole note has none."""
     target = dict(vault=vault, note=note)
-    if ask(server, dict(target, max_lines=1)) is None:
+    body = ask(server, dict(target, max_lines=1))
+    if body is None:
         return None
+    if place(body, vault)[1] != note:
+        raise why.CannotInspect("another note")
     try:
         return why.observation(server, target, line_id)[0]
     except why.CannotInspect as error:
@@ -116,19 +121,26 @@ def open_source(server, vault, source):
 
 
 def open_code(server, anchor):
-    body = ask(server, dict(anchor=anchor["anchor"], max_lines=1))
+    """The recorded place at the recorded commit, which can be shortened in the anchor."""
+    body = ask(server, dict(anchor=anchor, max_lines=1))
     if body is None:
-        return "missing"
-    commit = body["loc"]["commit"]
-    if not mcp.OID.fullmatch(commit) or not commit.startswith(anchor["anchor"].rpartition("@")[2]):
-        raise why.CannotInspect("not the recorded commit")
-    return "opens"
+        return "missing", None
+    loc = body["loc"]
+    where = "code://" + loc["repo"] + ("/" + loc["path"] if "path" in loc else "")
+    written, _, commit = anchor.rpartition("@")
+    written = unquote(written)
+    if (not mcp.OID.fullmatch(loc["commit"]) or not loc["commit"].startswith(commit)
+            or not (written == where or written.startswith(where + "#"))):
+        raise why.CannotInspect("not the recorded code")
+    return "opens", tuple(json.dumps(loc.get(key)) for key in ("repo", "path", "commit", "symbol", "lines"))
 
 
 def examine(server, vault, note, line_id):
     obs = find(server, vault, note, line_id)
     if obs is None:
         return Decision("absent")
+    if obs["category"] != "decision":
+        return Decision("other")
     loc = obs["loc"]
     out = Decision("read", place({"loc": loc}, vault)[2], loc["lines"][0],
                    bool(obs.get("superseded_by")), "unsourced" in obs)
@@ -142,17 +154,18 @@ def examine(server, vault, note, line_id):
     for number, source in enumerate(obs["sources"], 1):
         try:
             state, found = open_source(server, vault, source)
-            if state in ("opens", "derived") and cited is not None and found not in cited:
-                raise why.CannotInspect("links leads to another note")
+            if state in ("opens", "derived") and (cited is None or found not in cited):
+                raise why.CannotInspect("links does not lead there")
         except MALFORMED:
             state, found = "unknown", None
-        out.references.append(Reference(f"source {number}", state, found))
+        out.references.append(Reference(f"source {number}", state, source["target"], found))
     for number, anchor in enumerate(obs["anchors"], 1):
         try:
-            state = open_code(server, anchor)
+            state, found = open_code(server, anchor["anchor"])
         except MALFORMED:
-            state = "unknown"
-        out.references.append(Reference(f"code reference {number}", state, drift=anchor["drift"]))
+            state, found = "unknown", None
+        out.references.append(Reference(f"code reference {number}", state, anchor["anchor"], found,
+                                        anchor["drift"]))
     return out
 
 
@@ -287,36 +300,46 @@ JUDGE = "The successor opens each reference and judges whether it explains the d
 
 
 def compare_reference(ours, theirs):
-    """`ours` is the successor's. Returns what to say, the step, and whether it is settled."""
+    """`ours` is the successor's. Returns what to say, the step, and whether it is settled.
+    `theirs` is None when the departing member did not read this line."""
+    code = ours.label.startswith("code")
     if ours.state == "unknown":
         return "not established for the successor, a reading failed", RERUN, False
-    if theirs and ours.state in ("opens", "derived") and (ours.state, ours.loc) != (theirs.state, theirs.loc):
-        return (SEEN[ours.state] + " for the successor. The departing member's reading failed or differed",
-                RERUN, False)
-    if ours.state == "opens":
-        return "opens for the successor", None, True
-    if ours.state in ("derived", "several"):
-        return SEEN[ours.state], REPAIR, True
-    if ours.label.startswith("code"):  # one set of repositories for every reader
-        return "the project does not hold this code at the recorded commit", HELD, True
+    said = "opens for the successor" if ours.state == "opens" else \
+        "leads to another memory note, not to a source" if ours.state == "derived" else \
+        "does not open for the successor"
     if theirs is None:
-        return "does not open for the successor, and was not compared", None, False
+        # What the decision's own vault and the code hold is the same for every reader.
+        settled = code or ours.state in ("opens", "derived")
+        return said + ("" if settled else ", and was not compared"), None, settled
     if theirs.state == "unknown":
-        return "does not open for the successor, and was not compared", RERUN, False
+        return said + ". The departing member's reading failed", RERUN, False
+    if code or {ours.state, theirs.state} & {"opens", "derived"}:
+        if (ours.state, ours.loc) != (theirs.state, theirs.loc):
+            return said + ". The departing member got another answer", RERUN, False
+        if ours.state == "opens":
+            return said, None, True
+        if code:
+            return "the project does not hold this code at the recorded commit", HELD, True
+        return said, REPAIR, True
+
+    # The citation leads nowhere. The rest is about notes of that name in other vaults.
+    if ours.state == "several":
+        return "matches more than one note the successor can open", REPAIR, True
+    if theirs.state == "several":
+        return "does not resolve. The departing member can open several notes of that name", SHARE, True
     if theirs.state == "missing":
         if ours.state == "missing":
             return "opens for neither reader", REPAIR, True
         return ("does not resolve. A note of that name opens for the successor only, "
                 "and may be another note"), REPAIR, True
-    if theirs.state == "several":
-        return "does not resolve. The departing member can open several notes of that name", SHARE, True
-    if theirs.state != "elsewhere":
-        return "gave two answers", RERUN, False
     if ours.state == "missing":
         return "does not resolve. A note of that name opens for the departing member only", SHARE, True
     if ours.loc == theirs.loc:
         return ("does not resolve, though both readers can open the same note of that name "
                 "in another vault"), REPAIR, True
+    if ours.loc[:2] == theirs.loc[:2]:
+        return "does not resolve. A note of that name changed between the two readings", RERUN, False
     return "does not resolve. Each reader can open a different note of that name", SHARE, True
 
 
@@ -324,6 +347,8 @@ def compare(ours, theirs, departing_started):
     """Rows, steps and exit status for one selected decision."""
     if ours.state == "unknown":
         return ["Not established for the successor. A reading failed."], [RERUN], INCOMPLETE
+    if "other" in (ours.state, theirs.state):
+        return ["This line is not recorded as a decision."], ["Select the line that records it."], REVIEW
     if ours.state == "absent":
         if theirs.state == "absent":
             return ["Opens for neither reader."], ["Check the vault, the path and the line ID."], REVIEW
@@ -337,7 +362,8 @@ def compare(ours, theirs, departing_started):
 
     kind = coverage(ours)
     rows, steps, settled = [COVERAGE[kind]], [], True
-    same = theirs.state == "read" and theirs.checksum == ours.checksum
+    same = (theirs.state == "read" and theirs.checksum == ours.checksum
+            and [(r.label, r.cites) for r in theirs.references] == [(r.label, r.cites) for r in ours.references])
     pairs = theirs.references if same else [None] * len(ours.references)
     for ref, other_ref in zip(ours.references, pairs):
         said, step, done = compare_reference(ref, other_ref)
@@ -346,7 +372,7 @@ def compare(ours, theirs, departing_started):
         settled &= done
     if not same:
         settled = False
-        rows.append({"read": "The note changed between the two readings, so they were not compared.",
+        rows.append({"read": "The two readings of this line differ, so they were not compared.",
                      "absent": "The departing member can't open this decision, so nothing was compared.",
                      "unknown": "The departing member's reading failed, so nothing was compared."}
                     [theirs.state])
@@ -395,7 +421,7 @@ def operator_report(departing, successor, ours, theirs):
         rows += ["  Next: " + step for step in steps] + [""]
     counts = [("all", "can be checked"), ("some", "in part"), ("no", "no reference opens"),
               ("statement", "stated without a source"), ("none", "no evidence recorded"),
-              ("absent", "not open to the successor"), ("unknown", "not established")]
+              ("absent", "not open to the successor"), ("other", "not a decision"), ("unknown", "not established")]
     rows.append(f"Selected decisions: {len(ours.decisions)}. For the successor: "
                 + ", ".join(f"{totals[k]} {text}" for k, text in counts if k in totals) + ".")
     return "\n".join(rows) + "\n\n" + OPERATOR_LIMITS + "\n", status

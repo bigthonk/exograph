@@ -72,7 +72,8 @@ def plant(binary, root):
         "private": append(binary, root, "private.md", "Drop the old vendor", private,
                           unsourced="project meeting"),
         "agent": append(binary, root, "agent.md", "Retry three times",
-                        [("agent/scout", "sources/marzipan.md")], ("alice", "scout"),  # Relay's ceiling has no agent vaults
+                        [("agent/scout", "sources/marzipan.md")],
+                        chain=("alice", "scout"),  # Relay's ceiling has no agent vaults
                         unsourced="project meeting"),
         "named": by_hand(root, "named.md", "[decision] Leave the vendor #stated src:[[Zebrafish diary]] @m1"),
         "mixed": by_hand(root, "mixed.md", "[decision] Move the queue #stated src:[[Queue review]] "
@@ -182,8 +183,8 @@ def rehearse(binary, tmp, say):
     for item in everything:
         run.check(item[1] + " in successor.txt", item[1] in given or item[2] in given, False)
         expect(kept, item, "Opens for the departing member, not for the successor")
-    nobody = tmp / "nobody"
-    _, one, _ = check(binary, root, everything[:1], nobody)
+    status, one, _ = check(binary, root, everything[:1], tmp / "one")
+    run.check("one removed status", status, coverage.REVIEW)
     run.check("the number of decisions that did not open", one, given)
     say("removed access: the successor's report does not say how many decisions stayed shut")
 
