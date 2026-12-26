@@ -365,16 +365,22 @@ class History(unittest.TestCase):
                           extra=("--vault", "org", "--note", "projects/machines.md",
                                  "--compare-effective", "2026-07-01"))
         self.assertEqual(result["before"]["state"], "current")
+        self.assertEqual(result["after"]["state"], "unknown")
         self.assertEqual(result["after"]["reason"], "unconfirmed")
+        self.assertEqual(result["change"]["state"], "support_lost")
         lost, = result["change"]["lost"]
         self.assertEqual(lost["id"], "org:projects/machines.md#^0b3ad41b7f05")
+        approval, = lost["approvals"]
+        self.assertEqual(approval["id"], "org:projects/machines.md#^2e57ce3a8368")
+        self.assertEqual(approval["by"]["actor"], "person:nora")
+        self.assertEqual(approval["ended"], {"how": "ended", "on": "2026-07-01"})
         self.assertIsNone(lost["restored"])
         self.assertEqual(lost["review"], "no_linked_action")
 
     def test_competing_unapproved_inference_cannot_hide_the_loss(self):
         guess, _ = self.approve()
         self.choice("supersedes", "Allow 90 euros " + guess, "inferred")
-        result = self.compare()
+        result = self.compare(query="Allow")
         self.assertEqual(result["before"]["state"], "current")
         self.assertEqual(result["after"]["state"], "current")
         self.assertEqual(len(result["after"]["unconfirmed"]), 2)
@@ -388,6 +394,22 @@ class History(unittest.TestCase):
         self.assertEqual(result["change"]["state"], "no_support_lost")
         self.choice("endorsed", "Also agreed " + guess, span=f"@effective[2026-02-12,{DAY}) ")
         self.assertEqual(self.compare()["change"]["state"], "no_support_lost")
+
+    def test_matching_an_explicitly_contradicted_inference_keeps_the_dispute(self):
+        guess, _ = self.approve()
+        other = self.choice("supersedes", "Allow 90 euros " + guess, "inferred")
+        self.choice("contradiction", "Do not allow 90 euros " + other)
+        result = self.compare(query="Allow")
+        self.assertEqual(result["before"]["reason"], "contradiction")
+        self.assertEqual(result["change"]["state"], "support_lost")
+
+    def test_unstamped_review_of_a_mention_is_not_an_action_gap(self):
+        guess, _ = self.approve()
+        note = self.choice("note", "See " + guess)
+        self.add(f"- [supersedes] Rename {note} #stated (2026-02-15)")
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "no_linked_action")
+        self.assertTrue(lost["actions_complete"])
 
     def test_late_withdrawal_has_its_own_cutoff_and_evidence(self):
         _, yes = self.approve(end="")
@@ -478,6 +500,54 @@ class History(unittest.TestCase):
         self.ask(extra=("--compare-recorded-through", DAY), code=2)
         self.ask(extra=("--compare-effective", DAY), code=2)
         self.ask(extra=("--compare-effective", "2026-03"), code=2)
+
+    def test_earlier_second_cutoff_can_hide_evidence_but_cannot_prove_expiry(self):
+        self.approve()
+        result = self.compare(later="2026-02-11")
+        self.assertEqual(result["before"]["state"], "current")
+        self.assertNotIn("Approved", json.dumps(result["after"]))
+        self.assertEqual(result["change"]["state"], "unknown")
+
+    def test_bad_step_completion_does_not_hide_loss_or_prove_the_step_closed(self):
+        guess, _ = self.approve()
+        step = self.choice("next", "Pay " + guess)
+        before = self.note.read_text()
+        for when in ("", "@effective[2026-02-15,2026-02-15) "):
+            with self.subTest(when=when):
+                self.note.write_text(before)
+                who = "(by:alice 2026-02-15)" if when else ""
+                self.add(f"- [supersedes] {when}Done {step} #stated {who} (2026-02-15)")
+                result = self.compare()
+                self.assertEqual(result["after"]["state"], "current")
+                self.assertEqual(result["change"]["state"], "support_lost")
+                self.assertEqual(result["change"]["lost"][0]["review"], "unknown")
+
+    def test_mixed_withdrawal_still_replaces_a_choice(self):
+        guess, yes = self.approve(end="")
+        old = CASE["lines"]["first"]["line_id"]
+        before = self.note.read_text()
+        for target in (guess, f"[[Harbor refunds#^{old}]]"):
+            with self.subTest(target=target):
+                self.note.write_text(before)
+                self.choice("supersedes", f"Withdraw and set 60 euros {yes} {target}",
+                            written=DAY, span=f"@effective:{DAY} ")
+                result = self.compare()
+                self.assertTrue(any("60 euros" in x["quote"] for x in result["after"]["current"]))
+                lost, = result["change"]["lost"]
+                self.assertIsNone(lost["restored"])
+                self.assertIn("60 euros", lost["approvals"][0]["withdrawals"][0]["quote"])
+
+    def test_uncertain_steps_are_flagged_even_beside_a_known_open_step(self):
+        guess, _ = self.approve()
+        self.choice("next", "Maybe pay " + guess, "inferred")
+        self.add(f"- [next] Recheck {guess} #stated (by:alice 2026-02-14)")
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "unknown")
+        self.choice("next", "Send " + guess)
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "required")
+        self.assertFalse(lost["actions_complete"])
+        self.assertEqual(len(lost["actions"]), 1)
 
 
 if __name__ == "__main__":

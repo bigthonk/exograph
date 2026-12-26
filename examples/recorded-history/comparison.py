@@ -1,4 +1,6 @@
 """Compare authority in two independently projected records."""
+from dataclasses import dataclass, field
+
 import current_answer as resolver
 
 
@@ -17,46 +19,66 @@ class Choices(resolver.Answer):
 
     def related(self, seeds):
         related = super().related(seeds)
-        # Withdrawing an approval or closing a step is not a new decision.
-        reviews = [line for line in related.values() if line.obs["category"] in ("endorsed", "next")]
-        excluded = self.closure(reviews, lambda x: x.replaced_by)
+        # Exclude a correction only if *all* its targets are reviews or
+        # follow-ups. One line can withdraw approval and set a new limit.
+        excluded = {key for key, line in related.items() if line.obs["category"] in ("endorsed", "next")}
+        while True:
+            more = {key for key, line in related.items() if key not in excluded and line.replaces
+                    and all(resolver.key_of(loc) in excluded for loc in line.replaces)}
+            if not more:
+                break
+            excluded.update(more)
         return {key: line for key, line in related.items()
                 if key not in excluded or line.obs["category"] == "endorsed"}
 
     def rivals(self):
         # A second inferred replacement can match the same words as an approved
         # one. Its wording alone neither ratifies it nor creates a dispute.
-        return super().rivals() - {x.key for x in self.seeds if x.replaces and not self.confirmed(x)}
+        explicit = {resolver.key_of(loc) for x in self.history.values() for loc in x.contradicts}
+        return super().rivals() - {x.key for x in self.seeds if x.replaces
+                                   and x.key not in self.history and x.key not in explicit
+                                   and not self.confirmed(x)}
 
 
 def uncertain():
     return {"state": "unknown", "lost": []}
 
 
-def followups(answer, choice, undated, cite):
+@dataclass
+class Steps:
+    linked: set = field(default_factory=set)
+    unstamped: set = field(default_factory=set)
+    missing_reviews: set = field(default_factory=set)
+
+
+def followups(answer, choice, steps, cite):
     """Only explicit [next] mentions of this exact vault, note and line."""
     reader = answer.reader
     refs = [edge["from"] for edge in reader.links.values()
-            if edge["name"] == "mentions" and "line_id" in edge["to"]
+            if edge["name"] == "mentions" and resolver.key_of(edge["from"]) in steps.linked
+            and "line_id" in edge["to"]
             and resolver.key_of(edge["to"]) == choice.key]
     actions = []
-    missing = choice.obs["loc"]["line_id"] in undated
+    missing = choice.obs["loc"]["line_id"] in steps.unstamped
     for step in reader.read_all(resolver.each_once(refs)):
-        if step.obs["category"] != "next":
-            continue
-        if step.start is None or answer.never_held(step):
+        evidence = answer.closure([step], lambda x: x.replaced_by + x.endorsed_by)
+        if reader.full or step.start is None or any(
+                answer.never_held(x) or x.obs["loc"]["line_id"] in steps.missing_reviews
+                for x in evidence.values()):
             missing = True
         elif answer.holds(step):
             if answer.confirmed(step):
                 actions.append(cite(step))
             else:
                 missing = True
-    if actions:
-        return "required", sorted(actions, key=lambda x: x["id"])
-    return ("unknown" if missing else "no_linked_action"), []
+    if reader.full:
+        return {"review": "unknown", "actions": [], "actions_complete": False}
+    review = "required" if actions else "unknown" if missing else "no_linked_action"
+    return {"review": review, "actions": sorted(actions, key=lambda x: x["id"]),
+            "actions_complete": not missing}
 
 
-def explain(before, after, answer, undated, trim):
+def explain(before, after, answer, steps, trim):
     """Trace the loss of the last approval, even when neither day saw a write."""
     if before["state"] not in ("current", "disputed"):
         return uncertain()
@@ -88,7 +110,6 @@ def explain(before, after, answer, undated, trim):
             if now in old["replaces"] and any(x["id"] == now and x["ended"]["how"] == "replaced"
                                                for x in before["previous"]):
                 restored = now
-        review, actions = followups(answer, choice, undated, cite)
         lost.append({"id": old["id"], "approvals": approvals, "restored": restored,
-                     "review": review, "actions": actions})
+                     **followups(answer, choice, steps, cite)})
     return {"state": "support_lost" if lost else "no_support_lost", "lost": lost}

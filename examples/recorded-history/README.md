@@ -55,7 +55,9 @@ write cutoff unless you also give `--compare-recorded-through YYYY-MM-DD`.
 For example, add `--compare-effective 2026-02-21 --compare-recorded-through 2026-03-10`
 to the Harbor command to include the late correction only on the second side.
 Changing both dates can show the effect of new information as well as time
-passing. The comparison prints only the two projected views.
+passing. A second cutoff earlier than the first is allowed. If it removes
+the old approval from view, its disappearance alone cannot prove expiry.
+The comparison prints only the two projected views.
 
 Read `change.state` first.
 
@@ -76,7 +78,9 @@ Read `change.state` first.
   Only stated or human-endorsed steps active on the second day count.
   A supported replacement closes the step. Record a new linked `[next]`
   for new work. `no_linked_action` covers only these explicit links.
-  An undated or unconfirmed step can leave review `unknown`.
+  An undated or unconfirmed step or an uncertain completion can leave review
+  `unknown`. Check `actions_complete` even when a known step requires review.
+  False means other linked work could not be assessed.
 - `no_support_lost` means no such loss between the endpoints. Other
   changes and lapses followed by renewal can still have occurred.
   `unknown` withholds the comparison when a view cannot be reconstructed.
@@ -87,6 +91,8 @@ In comparison mode only, a replacement displaces a choice when stated or
 endorsed by a human. An unsupported replacement can still point back to a
 single predecessor. A stated `[endorsed]` line counts only with a human
 author and only while it applies. A withdrawal must point at that approval.
+If the withdrawal also replaces a choice, it remains in the decision history.
+When more than one supported choice survives, the result is disputed.
 The command cannot infer a withdrawal, a dependency or completion from prose.
 Use a query specific to the decision. Without `--compare-effective`, the
 single-day resolver still withholds an answer for an unconfirmed replacement.

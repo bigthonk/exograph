@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "current-answer"), str(HERE.parents[1] / "eval")]
 import current_answer as resolver  # noqa: E402
-from comparison import Choices, explain, uncertain  # noqa: E402
+from comparison import Choices, Steps, explain, uncertain  # noqa: E402
 from snapshot import (Incomplete, ServerUnavailable, Unavailable, config, offline,  # noqa: E402
                       serving, snapshot)
 
@@ -70,7 +70,7 @@ def project(client, args, files):
     projected = dict(files)
     unstamped = set()
     undated_targets = set()
-    undated_actions = set()
+    steps = Steps(missing_reviews=undated_targets)
     gap = False
     for name, text in files.items():
         if name.startswith(("sources/", ".exograph/")):
@@ -87,15 +87,17 @@ def project(client, args, files):
                 unstamped.add(obs["loc"]["line_id"])
                 undated_targets.update(p["line_id"] for p in obs["pointers"])
                 if obs["category"] == "next":
-                    undated_actions.update(at for _, at, cites, _ in
+                    steps.unstamped.update(at for _, at, cites, _ in
                                            resolver.links_of(rows[number - 1]) if at and not cites)
             if written is None or written > args.recorded_through:
                 rows[number - 1] = ""
+            elif obs["category"] == "next":
+                steps.linked.add(resolver.key_of(obs["loc"]))
             # A dangling correction can be the only sign of a since-edited decision,
             # even when the new wording no longer matches. Never return its details.
             gap |= broken(obs)
         projected[name] = "\n".join(rows)
-    return projected, unstamped, undated_targets, gap, undated_actions
+    return projected, unstamped, undated_targets, gap, steps
 
 
 def resolve(client, args, *, historical=False, policy=resolver.Answer):
@@ -147,10 +149,9 @@ def trim(line, historical=True):
 def recorded_at(args, scratch, settings, files, full, policy, before=None):
     current, answer = resolve(full, args)
     missing = any(stamp(line.obs) is None for line in answer.seeds)
-    projected, unstamped, targets, gap, actions = project(full, args, files)
+    projected, unstamped, targets, gap, steps = project(full, args, files)
     with serving(args, scratch, settings, projected) as client:
         recorded, past = resolve(client, args, historical=True, policy=policy)
-        change = explain(before, recorded, past, actions, trim) if before else None
         for line in past.reader.lines.values():
             written = stamp(line.obs)
             if written is None or written > args.recorded_through:
@@ -160,14 +161,17 @@ def recorded_at(args, scratch, settings, files, full, policy, before=None):
             # Conversely the match can point at a target blanked for lack of a stamp.
             missing |= any(not p["resolved"] and p["line_id"] in unstamped
                            for p in line.obs["pointers"])
-    if missing:
-        recorded = unknown("missing_write_day")
-    elif gap or log_gap(files) or "missing_or_edited_target" in recorded["warnings"]:
-        recorded = unknown("missing_or_edited_history")
-    elif current["reason"] == "incomplete" or (before and past.reader.full):
-        recorded = unknown("incomplete")
-    if recorded["state"] == "unknown" and recorded["reason"] != "unconfirmed":
+        if missing:
+            recorded = unknown("missing_write_day")
+        elif gap or log_gap(files) or "missing_or_edited_target" in recorded["warnings"]:
+            recorded = unknown("missing_or_edited_history")
+        elif current["reason"] == "incomplete":
+            recorded = unknown("incomplete")
+        # Only now read follow-ups. Gaps in a step's history affect its review
+        # status independently of the reconstructed decision.
         change = uncertain()
+        if before and (recorded["state"] != "unknown" or recorded["reason"] == "unconfirmed"):
+            change = explain(before, recorded, past, steps, trim)
     return current, recorded, change
 
 
@@ -198,7 +202,7 @@ def report(args):
     if getattr(args, "compare_effective", None):
         later = argparse.Namespace(**vars(args))
         later.effective = args.compare_effective
-        later.recorded_through = args.compare_recorded_through or args.recorded_through
+        later.recorded_through = getattr(args, "compare_recorded_through", None) or args.recorded_through
     try:
         # Avoid even tempfile's directory probes in a TMPDIR inside the source.
         scratch = Path("/tmp").resolve()
