@@ -88,6 +88,7 @@ export function TriageDialog({
   const [unsourced, setUnsourced] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
+  const [focusSaveError, setFocusSaveError] = useState(0);
   const [writeSession, setWriteSession] = useState<string | undefined>();
   const [sessionReady, setSessionReady] = useState(false);
   const finished = useRef(false);
@@ -98,9 +99,16 @@ export function TriageDialog({
   const epoch = useRef(0);
   useOverlay(true);
 
+  const showSaveError = (error: ApiError) => {
+    setSaveError(error);
+    setFocusSaveError((n) => n + 1);
+  };
+
   useEffect(() => {
-    if (saveError) saveErrorRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [saveError]);
+    if (focusSaveError === 0) return;
+    saveErrorRef.current?.focus();
+    saveErrorRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [focusSaveError]);
 
   // A write session of this review. StrictMode remounts close a late open.
   useEffect(() => {
@@ -210,7 +218,7 @@ export function TriageDialog({
   const kept = (next: CorrectionDraft, problem: ApiError, message: string) => {
     setDraft(next);
     setSaving(false);
-    setSaveError(new ApiError(problem.status, problem.code, message, problem.body, problem.field));
+    showSaveError(new ApiError(problem.status, problem.code, message, problem.body, problem.field));
   };
 
   const submit = async () => {
@@ -232,7 +240,7 @@ export function TriageDialog({
       }
     } catch (error) {
       setSaving(false);
-      setSaveError(asApiError(error));
+      showSaveError(asApiError(error));
       return;
     }
     const body = {
@@ -263,7 +271,7 @@ export function TriageDialog({
       usedAt.current = problem.code === 'network' ? 0 : Date.now();
       if (problem.code !== 'stale_checksum' && problem.code !== 'not_found') {
         setSaving(false);
-        setSaveError(problem);
+        showSaveError(problem);
         return;
       }
       // Spec 8.4: reload the draft, keep the person's text, and ask them to submit again.
@@ -283,7 +291,7 @@ export function TriageDialog({
         );
       } catch (reload) {
         setSaving(false);
-        setSaveError(asApiError(reload));
+        showSaveError(asApiError(reload));
       }
       return;
     }
@@ -315,7 +323,7 @@ export function TriageDialog({
     <Dialog title={titleOf(kind, item, label)} onClose={onCancel} width="max-w-[640px]">
       {draft ? (
         <form
-          className="flex min-h-0 flex-1 flex-col"
+          className="flex min-h-0 flex-1 flex-col [@media(max-height:360px)]:flex-none"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -327,7 +335,7 @@ export function TriageDialog({
             }
           }}
         >
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-4 [@media(max-height:360px)]:flex-none [@media(max-height:360px)]:overflow-visible">
             {identity}
             {item.kind === 'drift' ? (
               <p className="text-sm text-fg-muted">
@@ -427,7 +435,7 @@ export function TriageDialog({
               ) : null}
             </fieldset>
             {saveError ? (
-              <div ref={saveErrorRef}>
+              <div ref={saveErrorRef} tabIndex={-1}>
                 <ErrorState error={saveError} />
               </div>
             ) : null}
@@ -455,8 +463,8 @@ export function TriageDialog({
           </div>
         </form>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-4">
+        <div className="flex min-h-0 flex-1 flex-col [@media(max-height:360px)]:flex-none">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-2 pb-4 [@media(max-height:360px)]:flex-none [@media(max-height:360px)]:overflow-visible">
             {identity}
             {loadError ? (
               <ErrorState error={loadError} />

@@ -587,6 +587,37 @@ describe('the review inbox', () => {
     );
   });
 
+  it('moves keyboard focus to the save error after a failed shortcut submission', async () => {
+    const api = inboxApi();
+    const inner = api.post.bind(api);
+    api.post = (route, body, options) => {
+      if (route === 'review_accept') {
+        return Promise.reject(
+          new ApiError(409, 'stale_checksum', 'the note changed', {
+            error: { code: 'stale_checksum', message: 'the note changed' },
+          }),
+        );
+      }
+      return inner(route, body, options);
+    };
+    const { user } = renderInbox({ api });
+    await screen.findByRole('list', { name: 'Review inbox' });
+    await user.click(within(items()[0] ?? document.body).getByRole('button', { name: 'Endorse' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, dialog);
+
+    const text = within(dialog).getByLabelText('Text');
+    await user.click(text);
+    expect(text).toHaveFocus();
+    await user.keyboard('{Control>}{Enter}{/Control}');
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent(/Your text is kept; submit again/);
+    const wrapper = alert.parentElement;
+    expect(wrapper).toHaveAttribute('tabindex', '-1');
+    expect(wrapper).toHaveFocus();
+  });
+
   it('ends the write session when the person cancels, and sends it on the write', async () => {
     const { user, api } = renderInbox();
     await screen.findByRole('list', { name: 'Review inbox' });
