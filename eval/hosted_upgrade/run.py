@@ -197,8 +197,9 @@ def serving(service, binary, root, tokens, version):
         client.readers.remove(check_wire)
         for session in sessions.values():
             session.reconnect()
-        require(service.stop() == 0, "server shutdown")
+        exit_code = service.stop()
         require(not client.leaked and not client.has_token(log.read_text()), "credential disclosure")
+        require(exit_code == 0, "server shutdown")
 
 
 def drill(work, old, new, versions):
@@ -257,12 +258,14 @@ def main(argv=None):
                 return 3
             print("CONTROL" if before == after else "UPGRADE", *versions)
             drill(work, *binaries, versions)
-    except Failure as error:
-        print("FAIL", error)
-        return 1
     except Exception as error:
-        # Even a parser or subprocess exception can contain credentials.
-        print("FAIL", type(error).__name__)
+        # Shutdown and recovery can fail while handling an earlier failure.
+        # Only our fixed diagnostics are safe to print. Other messages may hold tokens.
+        problems = []
+        while error is not None:
+            problems.append(str(error) if isinstance(error, Failure) else type(error).__name__)
+            error = error.__context__
+        print("FAIL", " then ".join(reversed(problems)))
         return 1
     print("PASS")
     return 0

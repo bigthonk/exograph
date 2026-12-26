@@ -26,17 +26,26 @@ class Inputs(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertIn("MISSING", report)
 
-    def test_downgrade(self):
+    def test_not_executable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "binary"
+            path.touch(mode=0o600)
+            code, report = invoke(path, path)
+            self.assertEqual(code, 2)
+            self.assertIn("non-executable", report)
+
+    def test_unsupported(self):
         with tempfile.TemporaryDirectory() as folder:
             paths = []
-            for version in ("0.2.0", "0.1.0"):
+            for version in ("0.2.0", "0.1.0", "99.0.0"):
                 path = Path(folder) / version
                 path.write_text(f"#!/bin/sh\necho exograph {version}\n")
                 path.chmod(0o700)
                 paths.append(path)
-            code, report = invoke(*paths)
-            self.assertEqual(code, 3)
-            self.assertIn("UNSUPPORTED", report)
+            for new in paths[1:]:
+                code, report = invoke(paths[0], new)
+                self.assertEqual(code, 3)
+                self.assertIn("UNSUPPORTED", report)
 
 
 BINARY = os.getenv("EXOGRAPH")
@@ -44,6 +53,19 @@ BINARY = os.getenv("EXOGRAPH")
 
 @unittest.skipUnless(BINARY, "set EXOGRAPH to run the live controls")
 class Live(unittest.TestCase):
+    def test_startup_and_rollback_fail(self):
+        with tempfile.TemporaryDirectory() as folder:
+            replacement = Path(folder) / "broken"
+            release = run.version(Path(BINARY).resolve(), folder)
+            replacement.write_text(f'#!/bin/sh\n[ "$1" = --version ] || exit 1\necho exograph {release}\n')
+            replacement.chmod(0o700)
+
+            with patch.object(run, "observe", side_effect=[None, run.Failure("recovery mismatch")]):
+                code, report = invoke(BINARY, replacement)
+        self.assertEqual(code, 1, report)
+        self.assertIn("server startup", report)
+        self.assertIn("recovery mismatch", report)
+
     def test_control(self):
         original = run.serving
         roots = []
