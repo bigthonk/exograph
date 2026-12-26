@@ -1,0 +1,97 @@
+import { useEffect, useMemo, useState } from 'react';
+
+import { useApi, useReadySession } from '../app/session-context';
+import { inspectHref } from '../provenance/model';
+import {
+  parseCitation,
+  resolveCitation,
+  unavailable,
+  type Citation,
+  type Resolution,
+} from './citation';
+import type { Command } from './types';
+import { PALETTE_DEBOUNCE_MS } from './usePaletteHits';
+
+function status(title: string): Command {
+  return {
+    id: 'citation.status',
+    title,
+    group: 'Citation',
+    disabled: true,
+    wrap: 'whole',
+    run: () => {},
+  };
+}
+
+export function useCitation(query: string, close: () => void): Command[] | null {
+  const api = useApi();
+  const session = useReadySession();
+  const parsed = useMemo(() => parseCitation(query, session), [query, session]);
+  const [pick, setPick] = useState<{ from: Citation; scoped: Citation } | null>(null);
+  const citation = pick?.from === parsed ? pick.scoped : parsed;
+  const [answer, setAnswer] = useState<{
+    citation: Citation;
+    result: Resolution;
+    signal: AbortSignal;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!citation || typeof citation === 'string') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(() => {
+      void resolveCitation(api, session, citation, signal).then((result) => {
+        if (!signal.aborted) setAnswer({ citation, result, signal });
+      });
+    }, PALETTE_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [api, session, citation]);
+
+  if (citation === null) return null;
+  if (typeof citation === 'string') return [status(citation)];
+  if (answer?.citation !== citation) return [status('Checking citation…')];
+  const { result, signal } = answer;
+  if ('message' in result) return [status(result.message)];
+  const suffix = citation.line ? '#^' + citation.line : '';
+  if ('choices' in result)
+    return [
+      status('Choose a vault and path to check with the arrow keys and Enter.'),
+      ...result.choices.map(({ vault, note }): Command => ({
+        id: JSON.stringify([vault, note]),
+        title: 'Check ' + note,
+        subtitle: vault,
+        group: 'Citation',
+        wrap: 'whole',
+        stayOpen: true,
+        run: () => setPick({ from: citation, scoped: { ...citation, choice: { vault, note } } }),
+      })),
+    ];
+
+  const { vault, note } = result.found;
+  return [
+    {
+      id: 'citation.open',
+      title: citation.line ? 'Open exact line' : 'Open exact note',
+      subtitle: vault + ' · ' + note + suffix,
+      group: 'Citation',
+      wrap: 'whole',
+      stayOpen: true,
+      run: ({ navigate }) => {
+        // Access and title resolution can change while the palette is open.
+        setAnswer(null);
+        void resolveCitation(api, session, citation, signal).then((checked) => {
+          if (signal.aborted) return;
+          if ('found' in checked && checked.found.vault === vault && checked.found.note === note) {
+            close();
+            navigate(inspectHref({ vault, note, line: citation.line }) + '&via=citation');
+          } else {
+            setAnswer({ citation, signal, result: { message: unavailable } });
+          }
+        });
+      },
+    },
+  ];
+}
