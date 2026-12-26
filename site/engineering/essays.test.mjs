@@ -42,7 +42,7 @@ test('essay sources have not changed since ' + revision, () => {
   // Includes "What works today" and "Why Rust and Rattle".
   source('README.md', '9e3926ca4b16da691ddf1bbbebd642a5ddb9e81a224445c3b274139cf0c49db0',
     '## The mission\n', '## For AI agents\n');
-  source('README.md', 'f7af2dfbe7f1a9d9f163c6cb38cb27a36038b7a70f4de306b7596f97a51f55ad',
+  source('README.md', 'f50c569445f91801af9af9a118163bcb37b795f9ed1230caeff7e67f8875d4e4',
     '## Limits\n', '## Does it work?\n');
   source('README.md', '3b9e84e84742a84ff354e5c7446b50cf09831ff44b688d64bba55d99c297ed9b',
     '## The handoff\n', '## What is on your disk\n');

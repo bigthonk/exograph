@@ -113,8 +113,9 @@ An earlier `another exograph process is indexing this root` means a lease
 was busy then. Leave the lock alone, let the holder work and repeat the
 status check. A lock file's presence doesn't identify a holder or prove
 it's still busy. The two builds tested here both reported `exograph 0.1.0`.
-The 0.1.0 release installer, Homebrew tap and `cargo install exograph`
-use the repository root build.
+The 0.1.0 release installer and Homebrew tap used the repository root build, and so does
+`cargo install exograph`. From 0.2.0, the release installer and the Homebrew tap install
+the `rattle/rust` build.
 
 | Build | Lease mentioned on refusal | Local Git repository |
 | --- | --- | --- |

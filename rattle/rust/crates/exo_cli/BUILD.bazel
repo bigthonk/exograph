@@ -9,7 +9,7 @@ rattle_library(
     # in tests, `AtomicU32::new` (src/tests.rs). Rattle's REFERENCE.md: these need const_eval.
     const_eval = True,
     # Cargo sets this from ../../Cargo.toml; tests/version.rs fails when the two differ.
-    crate_env = {"CARGO_PKG_VERSION": "0.2.0-rc.1"},
+    crate_env = {"CARGO_PKG_VERSION": "0.2.0"},
     deps = [
         "@rattle//library/std",
         "//rust/crates/exo_access",

@@ -14,25 +14,25 @@ dependencies = [
 
 [[package]]
 name = "exo_access"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_hash",
 ]
 
 [[package]]
 name = "exo_bignum"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_chacha"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_hash",
 ]
 
 [[package]]
 name = "exo_cli"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_access",
  "exo_config",
@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "exo_code"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_git",
  "exo_graph",
@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "exo_compat"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_hash",
  "exo_json",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "exo_config"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_access",
  "exo_write",
@@ -71,22 +71,22 @@ dependencies = [
 
 [[package]]
 name = "exo_der"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_diff"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_ecdsa"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_bignum",
 ]
 
 [[package]]
 name = "exo_fetch"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_git",
  "exo_pack",
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "exo_git"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_hash",
  "exo_inflate",
@@ -103,15 +103,15 @@ dependencies = [
 
 [[package]]
 name = "exo_graph"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_hash"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_history"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_code",
  "exo_diff",
@@ -123,26 +123,26 @@ dependencies = [
 
 [[package]]
 name = "exo_hkdf"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_hash",
 ]
 
 [[package]]
 name = "exo_http"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_inflate"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_json"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_mcp"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_access",
  "exo_config",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "exo_notes"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_access",
  "exo_hash",
@@ -164,7 +164,7 @@ dependencies = [
 
 [[package]]
 name = "exo_pack"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_git",
  "exo_hash",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "exo_platform"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_access",
  "exo_cli",
@@ -187,11 +187,11 @@ dependencies = [
 
 [[package]]
 name = "exo_regex"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_rsa"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_bignum",
  "exo_hash",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "exo_search"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_code",
  "exo_git",
@@ -211,26 +211,26 @@ dependencies = [
 
 [[package]]
 name = "exo_sha512"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_smart"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_tls",
 ]
 
 [[package]]
 name = "exo_syntax"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_text"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_tls"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_chacha",
  "exo_ecdsa",
@@ -243,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "exo_tools"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_access",
  "exo_cli",
@@ -270,21 +270,21 @@ dependencies = [
 
 [[package]]
 name = "exo_trust"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_x509",
 ]
 
 [[package]]
 name = "exo_vault"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_hash",
 ]
 
 [[package]]
 name = "exo_write"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_access",
  "exo_hash",
@@ -294,11 +294,11 @@ dependencies = [
 
 [[package]]
 name = "exo_x25519"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 
 [[package]]
 name = "exo_x509"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_der",
  "exo_ecdsa",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "exograph"
-version = "0.2.0-rc.1"
+version = "0.2.0"
 dependencies = [
  "exo_cli",
  "exo_hash",

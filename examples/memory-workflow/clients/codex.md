@@ -4,7 +4,8 @@ Use your own absolute paths and name. `agent:codex` must be in the root's `exogr
 with you as its owner; `exograph init` puts it there.
 
 **Look first.** Codex 0.179.0 replaces a server of the same name without asking, also when
-`exograph init` of 0.1.0 registers it:
+`exograph init` of 0.1.0 registers it. From 0.2.0, `init` leaves a server named
+`exograph` that is already there, and says how to replace it:
 
 ```sh
 codex mcp get exograph
