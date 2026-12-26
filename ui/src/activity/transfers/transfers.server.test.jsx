@@ -8,10 +8,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
+import { render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createClient } from '../../api/client';
 import { classifyTransfers, loadTransferInput } from '.';
+import { TransferStages } from './TransferStages';
 
 // Without a binary named the test is skipped; a binary named but missing is a failure,
 // so a wrong path cannot pass as a skip.
@@ -203,6 +205,18 @@ describe.skipIf(BIN === '')('against a real server', () => {
         ['read', 'agent:first', friday, undefined, 'sent', 'none'],
       ].sort(),
     );
+    // Even a "done" line or an explicit correction proves only the link to the source.
+    for (const transfer of transfers) {
+      const { container, unmount } = render(<TransferStages transfer={transfer} />);
+      expect(container).toHaveTextContent(
+        transfer.kind === 'read'
+          ? 'Strongest evidence · Delivery'
+          : 'Strongest evidence · Explicit citation',
+      );
+      expect(container).toHaveTextContent('Reported use Unavailable');
+      expect(container).toHaveTextContent('Independent check Unavailable');
+      unmount();
+    }
     expect(input.missing).toEqual([]);
     const [silent, ...others] = gaps.filter((gap) => gap.reason === 'served-not-asked');
     expect(others).toEqual([]);
