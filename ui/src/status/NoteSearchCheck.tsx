@@ -3,7 +3,8 @@ import { useState } from 'react';
 import type { ReadResult, SearchResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { Button } from '../components/Button';
-import { isSource } from '../provenance/note';
+import { parseRelation } from '../provenance/model';
+import { headingText, isSource, lineKinds, noteTitle, textByLine } from '../provenance/note';
 
 interface Check {
   vault: string;
@@ -35,14 +36,14 @@ function explain(
   { vault, note, phrase }: Check,
   read: ReadResult,
   checksum: string,
-  search: SearchResult,
+  search: Partial<SearchResult>,
 ) {
   if (!search.vaults?.includes(vault)) return uncertain(access);
   if (search.unindexed?.notes)
     return uncertain('Notes have not been indexed yet. Try again after indexing.');
   if (
     !search.hits ||
-    search.more ||
+    search.more !== false ||
     search.partial?.length ||
     search.cut ||
     search.skipped?.length ||
@@ -63,15 +64,22 @@ function explain(
     else title = true;
   }
 
+  const text = textByLine(read);
+  if (title !== noteTitle(text, note).includes(phrase)) return uncertain(changed);
+
   const source = isSource(note);
+  const kinds = lineKinds([...text.values()]);
   const observations = new Set(read.lines?.map((line) => line.loc.lines?.[0]));
   const outside: number[] = [];
+  const structure: number[] = [];
   const indexed: number[] = [];
-  read.text.split('\n').forEach((text, i) => {
-    if (!text.includes(phrase)) return;
-    if (source || observations.has(i + 1)) indexed.push(i + 1);
-    else outside.push(i + 1);
-  });
+  for (const [n, line] of text) {
+    if (!line.includes(phrase)) continue;
+    if (source || observations.has(n)) indexed.push(n);
+    else if (kinds[n - 1] !== 'text' || headingText(line) !== undefined || parseRelation(line))
+      structure.push(n);
+    else outside.push(n);
+  }
   if (hits.size !== indexed.length || indexed.some((line) => !hits.has(line)))
     return uncertain(changed);
 
@@ -93,6 +101,12 @@ function explain(
           </p>
         )
       ) : null}
+      {structure.length > 0 ? (
+        <p>
+          Markdown structure · {numbers(structure)}. Metadata, headings, relations and code blocks
+          have no separate line hits. A matching title returns the whole note.
+        </p>
+      ) : null}
       {outside.length > 0 ? (
         <>
           <p>
@@ -106,7 +120,7 @@ function explain(
           </p>
         </>
       ) : null}
-      {!title && !indexed.length && !outside.length ? (
+      {!title && !indexed.length && !structure.length && !outside.length ? (
         <p>No exact match in the version served. Check spelling and capitalization.</p>
       ) : null}
       <p className="text-fg-muted">
@@ -130,11 +144,14 @@ function Result({ check }: { check: Check }) {
     loc.note === note &&
     loc.vault === vault;
   const short =
-    detail &&
+    exact &&
     (detail.cut ||
       detail.next ||
       detail.truncated ||
-      detail.loc.cut ||
+      typeof detail.text !== 'string' ||
+      loc.lines ||
+      loc.cut ||
+      !loc.checksum ||
       (!isSource(note) && !detail.lines) ||
       detail.lines?.some((line) => line.cut || line.loc.cut || !line.loc.lines));
   const search = useToolQuery(
@@ -170,7 +187,12 @@ export function NoteSearchCheck({ vaults }: { vaults: string[] }) {
   const [phrase, setPhrase] = useState('');
   const [attempt, setAttempt] = useState(0);
   const valid =
-    vault && vaults.includes(vault) && note.trim() && !note.includes('*') && phrase.trim();
+    vault &&
+    vaults.includes(vault) &&
+    note &&
+    note === note.trim() &&
+    !note.includes('*') &&
+    phrase.trim();
 
   return (
     <form
@@ -206,6 +228,7 @@ export function NoteSearchCheck({ vaults }: { vaults: string[] }) {
             className={field}
             value={note}
             spellCheck={false}
+            autoComplete="off"
             placeholder="folder/note.md"
             onChange={(event) => setNote(event.target.value)}
           />
@@ -227,6 +250,7 @@ export function NoteSearchCheck({ vaults }: { vaults: string[] }) {
       {note.includes('*') ? (
         <p>Paths with * cannot be checked because search treats * as a wildcard.</p>
       ) : null}
+      {note !== note.trim() ? <p>Remove spaces at the start or end of the path.</p> : null}
       {/* Editing unmounts the last check, cancelling its requests. A retry reads afresh. */}
       <div role="status" className="space-y-2">
         {attempt && valid && vault ? (

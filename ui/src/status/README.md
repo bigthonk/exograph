@@ -12,7 +12,9 @@ Try the [manual edits example](../../../eval/manual_edits/README.md). With
 `marigold`, the source at `sources/stall.md` has text hits on lines 6, 10 and 11.
 In `stall.md`, search finds observations 10 and 11. The paragraph on line 6 is
 readable but has no hit of its own. With `Kiosk`, both titles match without a
-line number. Only the source also has a text hit on line 2.
+line number. Only the source also has a text hit on line 2. In the ordinary note,
+line 2 is title metadata. Metadata, headings, relations and fenced code can
+contain the phrase without getting their own line hits.
 
 Hand edits are unsupported. A pasted bullet can inherit an author without a
 record of who pasted it. If you can verify a fact and have write access, use
@@ -26,7 +28,8 @@ Keep private notes and their evidence private.
   Search’s usual word matching, filters and historical dates do not apply.
   The form keeps the phrase in memory only. Editing a field clears the result.
 - Paths containing `*` would expand the search and cannot be checked. Use
-  single-line paths and phrases. The check takes one read (up to 2,000 lines)
+  single-line paths and phrases, without spaces at either end of the path.
+  The check takes one read (up to 2,000 lines)
   and one page (up to 200 hits). The server’s byte limits also apply.
 - An incomplete answer, a different version, or missing access leaves the
   comparison unconfirmed. A missing note and one outside your access can look

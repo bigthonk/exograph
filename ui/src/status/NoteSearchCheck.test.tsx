@@ -80,6 +80,7 @@ describe('Status explains the manual_edits controls', () => {
     ]);
     expect(JSON.stringify([localStorage, sessionStorage, location.href])).not.toContain('marigold');
     expect(screen.getByLabelText('Exact phrase')).toHaveAttribute('autocomplete', 'off');
+    expect(screen.getByLabelText('Note path')).toHaveAttribute('autocomplete', 'off');
   });
 
   it('treats even the bullets under sources/ as plain source text', async () => {
@@ -96,6 +97,28 @@ describe('Status explains the manual_edits controls', () => {
     fireEvent.click(button());
     expect(await screen.findByText(/Title hit/)).toBeInTheDocument();
     if (path === source) expect(screen.getByText(/Source text hits.*2/)).toBeInTheDocument();
+    expect(screen.queryByText(/Outside observations|Hand edits/)).toBeNull();
+  });
+
+  it.each([
+    [stall, 'Kiosk'],
+    ['# Market hours', 'Market'],
+    ['An ordinary paragraph.', 'stall'],
+  ])('detects a missing title hit in %s', async (text, phrase) => {
+    show({ ...read(note), text, lines: [] }, empty);
+    enter(note, phrase);
+    fireEvent.click(button());
+    expect(await screen.findByText(/disagree.*index may be behind/)).toBeInTheDocument();
+    expect(screen.queryByText(/No exact match|Hand edits/)).toBeNull();
+  });
+
+  it('separates headings and relations from hand-edited prose', async () => {
+    const text = '# Hours\n## Market\n- depends_on [[Market]]';
+    show({ ...read(note), text, lines: [] }, empty);
+    enter(note, 'Market');
+    fireEvent.click(button());
+    expect(await screen.findByText(/Markdown structure.*2, 3/)).toBeInTheDocument();
+    expect(screen.queryByText(/No exact match|Hand edits/)).toBeNull();
   });
 
   it('reports a readable paragraph alone even when search has no hits', async () => {
@@ -133,6 +156,7 @@ describe('Status explains the manual_edits controls', () => {
     ['partial', { ...empty, partial: [{ vault, note }] }],
     ['cut', { ...empty, cut: true }],
     ['missing hits', { more: false, vaults: [vault] }],
+    ['unknown completeness', { hits: [], vaults: [vault] }],
     ['lost access', { ...empty, vaults: [] }],
     ['other version', { ...empty, hits: [{ loc: { ...place(note), checksum: 'older' } }] }],
     ['other vault', { ...empty, hits: [{ loc: { ...place(note), vault: 'eng' } }] }],
@@ -149,6 +173,9 @@ describe('Status explains the manual_edits controls', () => {
     new ApiError(404, 'not_found', 'secret'),
     new ApiError(403, 'refused', 'secret'),
     { ...read(note), loc: place('different.md') },
+    { ...read(note), loc: place(note, 6) },
+    { ...read(note), text: undefined },
+    { ...read(note), lines: undefined },
     { ...read(note), truncated: true },
     { ...read(note), cut: true },
   ])('does not send the phrase without a complete read of that path (%#)', async (answer) => {
@@ -170,6 +197,9 @@ describe('Status explains the manual_edits controls', () => {
     );
     enter('*.md', 'marigold');
     fireEvent.click(button());
+    enter(' stall.md ', 'marigold');
+    expect(button()).toBeDisabled();
+    expect(screen.getByText(/Remove spaces/)).toBeInTheDocument();
     expect(calls()).toEqual([]);
     enter(note, 'marigold');
     fireEvent.click(button());
