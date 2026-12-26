@@ -126,7 +126,7 @@ def resolve(client, args, *, historical=False):
 def trim_citations(result, historical):
     for group in GROUPS:
         for line in result[group]:
-            # Neither offline server can verify anchors or compute has_source.
+            # Offline servers cannot verify anchors, so has_source can be misleading.
             line.pop("has_source")
             for anchor in line["anchors"]:
                 anchor.pop("drift")

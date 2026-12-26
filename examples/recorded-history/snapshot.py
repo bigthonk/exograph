@@ -67,7 +67,7 @@ def offline(binary, scratch, settings):
         except OSError as error:
             raise ServerUnavailable from error
         if run.returncode:
-            raise Incomplete
+            raise ServerUnavailable
         return json.loads(run.stdout)
 
     for item in repo("list")["repos"]:

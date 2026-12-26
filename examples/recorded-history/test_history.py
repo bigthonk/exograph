@@ -123,6 +123,20 @@ class History(unittest.TestCase):
         self.assertEqual(denied["recorded"]["state"], "unknown")
         self.assertNotIn("Harbor", json.dumps(denied))
 
+    def test_agent_with_team_access_sees_the_same_record(self):
+        with (self.root / "exograph.toml").open("a") as f:
+            print('\n[agents.helper]\nowner="person:alice"\nceiling=["team"]', file=f)
+        self.add()
+        self.assertEqual(self.ask(actor="agent:helper", extra=["--for", "person:alice"]), self.ask())
+
+    def test_later_objection_does_not_open_a_past_dispute(self):
+        before = self.ask()["recorded"]
+        self.add(LATE.replace("[supersedes]", "[contradiction]"))
+        answer = self.ask()
+        self.assertEqual(answer["current_evidence"]["state"], "disputed")
+        self.assertEqual(answer["recorded"], before)
+        self.assertEqual(self.ask("2026-03-10")["recorded"]["reason"], "contradiction")
+
     def test_same_day_conflict_is_not_ordered(self):
         self.add(LATE)
         self.add(LATE.replace("80 euros", "90 euros"))
@@ -219,6 +233,13 @@ class History(unittest.TestCase):
         with (self.root / "exograph.toml").open("a") as f:
             print('\n[[repo]]\nid="demo"\nurl="./missing"', file=f)
         self.assertEqual(self.ask()["recorded"]["state"], "current")
+
+    def test_invalid_configuration_with_and_without_repositories(self):
+        config = self.root / "exograph.toml"
+        invalid = 'colour="red"\n' + config.read_text()
+        for repos in ("", '\n[[repo]]\nid="demo"\nurl="./missing"\n'):
+            config.write_text(invalid + repos)
+            self.assertEqual(self.ask()["recorded"]["reason"], "server_unavailable")
 
     def test_anchor_only_evidence_is_unchecked_offline(self):
         anchor = "code://github.com/acme/pay/src/limit.rs#LIMIT@" + "a" * 40

@@ -48,6 +48,8 @@ objections and endorsements within the vault, even across notes and changes
 of wording. Its matching rules, provenance checks and limits apply. A source
 reference cites what the observation says. The command does not verify the
 passage, interpret withdrawals in prose or check code drift.
+`leads_only` means there were partial matches. The command omits these leads.
+Try words from a single observation.
 
 **What this can establish** is which surviving observations carry qualifying
 write days and which of them support a decision. It assumes the stamps are
@@ -97,9 +99,9 @@ permissions and source availability reflect the present.
 
 Use small, quiescent roots. The command checks inputs again before returning,
 without locking writers. Concurrent changes that revert between reads can
-escape detection. It refuses symbolic links in the walk, invalid UTF-8, files
-over 8 MiB, more than 64 subdirectories in a path, and snapshots over 1,000
-files or 32 MiB. Each derived note must fit in 20 reads of up to 400 lines
+escape detection. It refuses a symbolic link as the root or during the vault
+walk, invalid UTF-8, files over 8 MiB, more than 64 subdirectories in a path,
+and snapshots over 1,000 files or 32 MiB. Each derived note must fit in 20 reads of up to 400 lines
 each, even when unrelated to the question. A resolution can read at most
 200 observations. Private scratch directories under `/tmp` are removed on
 normal exit. The tests compare source bytes, entries and change times around
