@@ -3,7 +3,7 @@
 
 import argparse
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -35,8 +35,10 @@ TIMESTAMP_RE = re.compile(
 )
 AUTHOR_REQUIRED = frozenset({"id", "kind", "actor", "chain", "owners", "identity_trust", "origin"})
 AUTHOR_ALLOWED = AUTHOR_REQUIRED | {"model", "model_trust", "harness", "harness_trust"}
-RECEIPT_REQUIRED = frozenset({"acknowledged_at", "vault", "note", "write_id", "author", "written"})
-RECEIPT_ALLOWED = RECEIPT_REQUIRED | {"checksum", "before_checksum", "evidence"}
+RECEIPT_REQUIRED = frozenset({
+    "acknowledged_at", "vault", "note", "write_id", "author", "written", "evidence",
+})
+RECEIPT_ALLOWED = RECEIPT_REQUIRED | {"checksum", "before_checksum"}
 READ_CHUNK = 200
 MAX_LINKS_PAGES = 1000
 
@@ -72,16 +74,16 @@ def parse_timestamp(value):
     nsec = int(frac.ljust(9, "0"))
     tz_raw = match.group(8)
     if tz_raw in ("Z", "z"):
-        tz = timezone.utc
+        offset_sec = 0
     else:
         sign = 1 if match.group(9) == "+" else -1
         tz_h, tz_m = int(match.group(10)), int(match.group(11))
         require(0 <= tz_h <= 23 and 0 <= tz_m <= 59)
-        tz = timezone(timedelta(minutes=sign * (tz_h * 60 + tz_m)))
-    dt = datetime(year, month, day, hour, minute, second, tzinfo=tz)
+        offset_sec = sign * (tz_h * 3600 + tz_m * 60)
+    dt_utc = datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    delta = dt.astimezone(timezone.utc) - epoch
-    sec = delta.days * 86400 + delta.seconds
+    delta = dt_utc - epoch
+    sec = delta.days * 86400 + delta.seconds - offset_sec
     return sec, nsec
 
 
@@ -229,7 +231,9 @@ def validate_inventory(inventory):
             validate_checksum(receipt["checksum"])
         if "before_checksum" in receipt and receipt["before_checksum"] is not None:
             validate_checksum(receipt["before_checksum"])
-        evidence = receipt.get("evidence", [])
+            if "checksum" in receipt:
+                require(receipt["before_checksum"] != receipt["checksum"])
+        evidence = receipt["evidence"]
         require(isinstance(evidence, list))
         for target in evidence:
             validate_evidence_target(target)
@@ -492,8 +496,21 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
         evidence_target_cache[cache_key] = outcome
         return outcome
 
+    # Pre-compute exact (line, line_id) positions claimed by in-window receipts on each note
+    # so ambiguous relocation fallback cannot steal another receipt's surviving line when
+    # write logs are missing.
+    exact_claims = {}
+    for ack_ts, receipt in parsed_receipts:
+        if ack_ts > cutoff_ts or receipt["vault"] not in visible:
+            continue
+        note_key = (receipt["vault"], receipt["note"])
+        claims = exact_claims.setdefault(note_key, {})
+        for entry in receipt["written"]:
+            pos_key = (entry["line"], entry["line_id"])
+            claims[pos_key] = claims.get(pos_key, 0) + 1
+
     def evaluate_receipt(index, ack_ts, receipt):
-        evidence = receipt.get("evidence", [])
+        evidence = receipt["evidence"]
         if ack_ts > cutoff_ts:
             return {
                 "index": index,
@@ -571,48 +588,60 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
             if loc["lines"][0] == loc["lines"][1]:
                 by_pos_and_id[(loc["lines"][0], loc["line_id"])] = idx_obs
 
+        has_before = "before_checksum" in receipt
+        before_checksum = receipt.get("before_checksum")
+        exact_pre_write = has_before and before_checksum is not None and before_checksum == restored_checksum
+        created_note = has_before and before_checksum is None
+
         used_obs = set()
         exact_matches = []
         relocated_matches = []
         unmatched = []
 
-        # Pass 1: exact (line_number, line_id) matches.
-        pending = []
-        for expected in receipt["written"]:
-            key = (expected["line"], expected["line_id"])
-            idx_obs = by_pos_and_id.get(key)
-            if idx_obs is not None and idx_obs not in used_obs:
-                used_obs.add(idx_obs)
-                exact_matches.append((expected, obs_lines[idx_obs]))
-            else:
-                pending.append(expected)
+        if exact_pre_write:
+            # The restored file matches the exact pre-write checksum byte-for-byte,
+            # so this write never reached the backup.
+            unmatched = list(receipt["written"])
+        else:
+            # Pass 1: exact (line_number, line_id) matches.
+            pending = []
+            for expected in receipt["written"]:
+                key = (expected["line"], expected["line_id"])
+                idx_obs = by_pos_and_id.get(key)
+                if idx_obs is not None and idx_obs not in used_obs:
+                    used_obs.add(idx_obs)
+                    exact_matches.append((expected, obs_lines[idx_obs]))
+                else:
+                    pending.append(expected)
 
-        # Pass 2: match remaining by line_id anywhere in the note, never stealing a line
-        # already attributed to a different write_id.
-        for expected in pending:
-            candidates = [
-                (idx_obs, obs) for idx_obs, obs in enumerate(obs_lines)
-                if idx_obs not in used_obs
-                and obs["loc"]["line_id"] == expected["line_id"]
-                and obs.get("write_id") in (None, receipt["write_id"])
-            ]
-            if candidates:
-                candidates.sort(key=lambda pair: (
-                    pair[1].get("write_id") != receipt["write_id"],
-                    pair[1].get("author") != receipt["author"],
-                    pair[1]["loc"]["lines"][0],
-                ))
-                idx_obs, obs = candidates[0]
-                used_obs.add(idx_obs)
-                relocated_matches.append((expected, obs))
-            else:
-                unmatched.append(expected)
+            # Pass 2: match remaining by line_id anywhere in the note, never stealing a line
+            # already attributed to a different write_id or exact-claimed by another receipt.
+            note_claims = exact_claims.get((vault, note), {})
+            own_positions = {(e["line"], e["line_id"]) for e in receipt["written"]}
+            for expected in pending:
+                candidates = []
+                for idx_obs, obs in enumerate(obs_lines):
+                    if idx_obs in used_obs or obs["loc"]["line_id"] != expected["line_id"]:
+                        continue
+                    if obs.get("write_id") not in (None, receipt["write_id"]):
+                        continue
+                    obs_pos = (obs["loc"]["lines"][0], obs["loc"]["line_id"])
+                    if obs_pos not in own_positions and note_claims.get(obs_pos, 0) > 0:
+                        continue
+                    candidates.append((idx_obs, obs))
+                if candidates:
+                    candidates.sort(key=lambda pair: (
+                        pair[1].get("write_id") != receipt["write_id"],
+                        pair[1].get("author") != receipt["author"],
+                        pair[1]["loc"]["lines"][0],
+                    ))
+                    idx_obs, obs = candidates[0]
+                    used_obs.add(idx_obs)
+                    relocated_matches.append((expected, obs))
+                else:
+                    unmatched.append(expected)
 
         matched = exact_matches + relocated_matches
-        has_before = "before_checksum" in receipt
-        before_checksum = receipt.get("before_checksum")
-        exact_pre_write = has_before and before_checksum is not None and before_checksum == restored_checksum
-        created_note = has_before and before_checksum is None
 
         if not unmatched:
             checks["lines"] = "retained" if not relocated_matches else "relocated"
@@ -632,7 +661,7 @@ def inspect_copy(binary, root, caller_args, expected_chain, cutoff_str, cutoff_t
             elif matched:
                 checks["lines"] = "partial"
             else:
-                checks["lines"] = "missing"
+                checks["lines"] = "missing" if vault_ok else UNKNOWN
 
         # Check authorship, write IDs, and evidence on matched lines.
         if matched:
@@ -828,7 +857,7 @@ def main():
         diagnostic("Coverage check interrupted.")
         return 130
     except (OSError, ValueError, TypeError, LookupError, AttributeError, RecursionError,
-            UnicodeDecodeError, subprocess.TimeoutExpired):
+            OverflowError, UnicodeDecodeError, subprocess.TimeoutExpired):
         diagnostic("Cannot verify. Check paths, backup, inventory, binary and local identity.")
         return 2
     if sys.stdout is None:

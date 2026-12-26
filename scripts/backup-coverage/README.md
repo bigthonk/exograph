@@ -56,41 +56,92 @@ Example inventory structure:
 }
 ```
 
-Building one receipt entry from a saved `note_append` JSON (`append.json`) and
-an un-cut, single-page outgoing `evidence` `links` JSON (`links.json`) with `jq`:
+Building one evidence-backed receipt entry from a saved `note_append` JSON
+(`append.json`), an un-cut detailed `read` of that note after the write
+(`note.json`, passing `"max_lines": 2000` or the written line range for long
+notes), and an un-cut single-page outgoing `evidence` `links` JSON for the
+note (`links.json`, passing `"kind": ["evidence"]`, `"direction": "out"`) with
+`jq`:
 
 ```sh
 umask 077
-jq -e --arg ack "2026-12-20T11:45:00Z" --slurpfile links links.json '
-  $links[0] as $page
+jq -e --arg ack "2026-12-20T11:45:00Z" --slurpfile note note.json --slurpfile links links.json '
+  $note[0] as $doc
+  | $links[0] as $page
+  | select($doc.truncated == false and $doc.cut != true)
+  | select($doc.loc.vault == .vault and $doc.loc.note == .note)
   | select($page.more == false and $page.cut != true and all($page.edges[]; .cut != true))
   | select(.author.origin == "record" and .write_id and (.written | length > 0))
-  | .written[0] as $w
+  | . as $app
+  | [
+      .written[] as $w
+      | select(any($doc.lines[];
+          .cut != true
+          and .write_id == $app.write_id
+          and .loc.lines == [$w.line, $w.line]
+          and .loc.line_id == $w.line_id))
+      | $w
+    ] as $obs
+  | select(($obs | length) > 0)
+  | (
+      $obs | map(. as $w | [
+        $page.edges[]
+        | select(.kind == "evidence"
+                 and .from.vault == $app.vault
+                 and .from.note == $app.note
+                 and .from.line_id == $w.line_id
+                 and .from.lines == [$w.line, $w.line])
+        | .to
+      ])
+    ) as $per_line
+  | select(($per_line[0] | length) > 0 and all($per_line[]; . == $per_line[0]))
   | {
       acknowledged_at: $ack,
       vault,
       note,
       write_id,
       author,
-      written,
+      written: $obs,
       checksum,
-      evidence: [
-        $page.edges[]
-        | select(.kind == "evidence"
-                 and .from.line_id == $w.line_id
-                 and .from.lines == [$w.line, $w.line])
-        | .to
-      ]
+      evidence: $per_line[0]
     }
 ' append.json > receipt-0.json
 ```
 
+This filters `written` to observation lines attributed to `write_id` (excluding
+pure relation lines), verifies that `links.json` covers every written
+observation line in that vault and note, and exits nonzero if no evidence edges
+matched. For a genuinely evidence-free standalone write (such as an unsourced
+note with no prior reads), build the receipt explicitly with `evidence: []`:
+
+```sh
+umask 077
+jq -e --arg ack "2026-12-20T11:45:00Z" --slurpfile note note.json '
+  $note[0] as $doc
+  | select($doc.truncated == false and $doc.cut != true)
+  | select($doc.loc.vault == .vault and $doc.loc.note == .note)
+  | select(.author.origin == "record" and .write_id and (.written | length > 0))
+  | . as $app
+  | [
+      .written[] as $w
+      | select(any($doc.lines[];
+          .cut != true
+          and .write_id == $app.write_id
+          and .loc.lines == [$w.line, $w.line]
+          and .loc.line_id == $w.line_id))
+      | $w
+    ] as $obs
+  | select(($obs | length) > 0)
+  | {acknowledged_at: $ack, vault, note, write_id, author, written: $obs, checksum, evidence: []}
+' append.json > receipt-1.json
+```
+
 Combine one or more receipts into `inventory.json` with the backup's RFC 3339
 `cutoff` timestamp (for example, the time writers stopped before step 2 of the
-restore exercise). `evidence`, `checksum` and `before_checksum` are optional:
+restore exercise). `evidence` is required on every receipt (`[]` only for
+explicitly evidence-free writes); `checksum` and `before_checksum` are
+optional:
 
-- Omit `evidence` (or use `[]`) for standalone unsourced writes with no read-set
-  evidence.
 - Supply `before_checksum: null` when a write created the note, or the note's
   pre-write `sha256:...` when appending to an existing note, to sharpen the
   distinction between an untouched pre-write snapshot (`absent`) and a
@@ -157,7 +208,7 @@ findings and `oldest_unrecovered` back to your private inventory.
 | `0` | Offline rebuild succeeded (`rebuild == "retained"`), at least one in-window receipt was checked, and every in-window receipt is `covered` (`unrecovered == 0` and `unverifiable == 0`). Later `after_cutoff` writes do not fail exit `0`. |
 | `1` | Report written to stdout; review needed (incomplete rebuild, zero in-window receipts, or any `unrecovered` or `unverifiable` receipt). |
 | `2` | Could not run safely or validate inputs (bad arguments, unsafe path, malformed inventory, invalid config, refused caller identity, or tool error/timeout). No report is printed. |
-| `130` | Interrupted by `SIGINT`, `SIGTERM` or `SIGHUP` after removing the temporary copy. No report is printed. |
+| `130` | Interrupted by `SIGINT`, `SIGTERM` or `SIGHUP` before cleanup started, after removing the temporary copy. No report is printed. Once cleanup starts, those signals are ignored until exit, so an interrupt during cleanup finishes removal and exits with the check's normal status and report. |
 
 ## Limits
 
@@ -184,8 +235,11 @@ findings and `oldest_unrecovered` back to your private inventory.
   limits; a truncated or cut read becomes `unverifiable`.
 - On normal exit, errors and ordinary interrupts (`SIGINT`, `SIGTERM`, `SIGHUP`
   unless already ignored), the private copy under `/tmp` is removed before
-  exiting. A forced kill (`SIGKILL`) or crash can leave a `backup-coverage-*`
-  directory under `/tmp`; inspect and remove any leftover copy yourself.
+  exiting. Once cleanup starts, those signals are ignored until exit, so a
+  signal arriving during final cleanup completes removal and exits with the
+  check's normal status and report. A forced kill (`SIGKILL`) or crash can
+  leave a `backup-coverage-*` directory under `/tmp`; inspect and remove any
+  leftover copy yourself.
 
 ## Test with invented data
 
