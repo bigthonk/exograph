@@ -938,6 +938,15 @@ same paths there. Removing a bookmark leaves the
 vault alone. The name is stored on this device, so choose one suitable for
 anyone with access to the browser profile.
 
+Changes, beside a bookmark, compares the view with the checkpoint the person set there:
+new, changed and no longer visible entries, each with its line on the map and its evidence.
+It reads on demand, and only "Set checkpoint" and "Move checkpoint here" mark anything as
+seen. The panel keeps apart an entry that was edited or removed, one in a vault that is not
+open to the reader now, and one the reading did not reach, and says "Nothing changed" only
+after reading the whole view. The checkpoint is an entry of its own in browser storage: a
+time and salted digests, with no note text, title, path or vault. Removing it or its
+bookmark starts over. See `ui/src/saved-views/README.md` for its rules and limits.
+
 On a hosted server, use Share current view and copy the View reference field.
 It opens after sign-in with Live off and shows only items still readable by that reader.
 The regular address bar can contain private paths. Share only the generated
@@ -1807,6 +1816,7 @@ Try again when a retry can help.
 | View | Empty | Loading | Error |
 |---|---|---|---|
 | Saved view | Missing items get a dismissible notice. | "Opening saved view…" | Back to Atlas, plus Try again when a retry can help. |
+| Changes in a saved view | "No checkpoint yet." and how many entries the view holds, or "Nothing changed" when all of it was read. What was not read is listed. | "Checking this view…" | Alert in the region, plus Try again when a retry can help. Nothing is compared. |
 | Atlas | A memory in which the server counts no note, source or unreadable file: "No notes on the map yet" over the map, or beside it when there are repositories to explore, with a prompt for the assistant, where the note will be, and a sample (`ui/src/atlas/onboarding/`). The first note ends it for good, without a reload, and is selected if its write was seen live and that does not cover the map. While these steps are shown, the toolbar, the search field, the vault bar, the dates and the line under the heading are away, so that the prompt and Copy prompt are in sight without scrolling (issue 810). They stay if the person has been in one of them, if Live firing is on, or if the address names a note or a source. On a past date: "No notes on the map at this date" and Back to now. With unreadable files: "No notes you can read yet." Action: New note, if the caller can write. With sources and no other note: "3 notes in sources/ are ready to search." and Open Search too. Until they are counted, or if they cannot be: "No notes on the map yet." | "Loading the atlas" over the canvas, until `/api/graph` returns. | Banner above the canvas; the last good map stays if there is one. With no note on the map, the panel over it tells of the failure instead, unless the index cannot answer yet or code is open over the map. |
 | Atlas repositories | "No repository is configured", and the command that adds one (8.7). One without an index is listed as "not indexed yet". | "Loading the repositories". | Alert in the list, with Try again; the vaults stay. While the server fails or asks for time: "The repositories are listed once the server answers." |
 | Atlas code | A directory or file with nothing in it says so. A file without symbols shows its text. Unknown place: "Not in the code index". Repository without an index: "Not indexed yet". | "Loading the code" in place of the tiles. | Alert in place of the tiles; the breadcrumb stays. Linked notes and references fail on their own. |
@@ -1885,7 +1895,8 @@ Nothing in the product depends on motion to be understood.
   and each row is a button with `aria-expanded`. Its count is `role="status"`.
 - Sources: button "Sources (n)", region "Sources".
 - Saved views: "View name", "Pinned notes", "Local bookmarks" and, on
-  hosted servers, "View reference".
+  hosted servers, "View reference". A bookmark's button "Changes in <name>"
+  opens the region of the same name; its first line is `role="status"`.
 - Live toggle: "Live firing", `aria-pressed`.
 - Trace drawer: `role="log"`, name "Live trace". Pause: "Pause the live
   trace". Replay: "Replay this session".
@@ -2291,7 +2302,7 @@ Searched:
 | Trace drawer and replay | Section 8.6: drawer fields match the event schema; replay redraws recorded events. |
 | Time-travel `as_of` | Section 8.1: scrubber, valid time, writes off while not Now. |
 | Agent Activity and Review Inbox | Section 8.5 and the routes in section 16. |
-| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences, explicit local bookmarks, and the references of the briefing and its recap (section 8.9), none of them vault data. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
+| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences, explicit local bookmarks and their checkpoints, and the references of the briefing and its recap (section 8.9), none of them vault data. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
 | Keyboard, focus, contrast, reduced motion, empty/loading/error | Sections 3.6, 6, 7, 9, 10 and 11. |
 | Atlas at 1,000+ notes, Cmd+K, provenance inspector | Sections 5, 8.1, 8.2 and 8.3. |
 

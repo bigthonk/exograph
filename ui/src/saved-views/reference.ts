@@ -25,6 +25,8 @@ export interface Restored extends View {
 }
 
 export const MAX_PINS = 12;
+/** Pages of the graph that one opening or one check of a view may list. */
+export const MAX_PAGES = 64;
 const MAX_LENGTH = 8192;
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -99,12 +101,16 @@ export async function resolveView(
   }
 }
 
-async function resolveOnce(
-  fragment: string,
-  api: ApiClient,
-  session: Session,
-  signal: AbortSignal,
-): Promise<Restored> {
+/** What a reference holds, once it is known to be one of this server. */
+export interface Opened {
+  p: URLSearchParams;
+  /** Makes the selector of an identifier, to compare with those the reference holds. */
+  id: (...parts: string[]) => Promise<string>;
+  asOf: string | null;
+  line: string | null;
+}
+
+export async function openReference(fragment: string, mode: Session['mode']): Promise<Opened> {
   if (fragment.length > MAX_LENGTH) throw new Error('Invalid view');
   const p = new URLSearchParams(fragment);
   const salt = p.get('salt');
@@ -119,8 +125,27 @@ async function resolveOnce(
     p.getAll('pin').length > MAX_PINS
   )
     throw new Error('Invalid view');
-  const id = selectors(salt, session.mode);
+  const id = selectors(salt, mode);
   if ((await id()) !== p.get('server')) throw new Error('Different server');
+  return { p, id, asOf, line };
+}
+
+/** Whether two answers of the server name the same reader with the same vaults. */
+export function sameReach(a: Session, b: Session): boolean {
+  return (
+    a.mode === b.mode &&
+    JSON.stringify(a.caller) === JSON.stringify(b.caller) &&
+    JSON.stringify(a.vaults) === JSON.stringify(b.vaults)
+  );
+}
+
+async function resolveOnce(
+  fragment: string,
+  api: ApiClient,
+  session: Session,
+  signal: AbortSignal,
+): Promise<Restored> {
+  const { p, id, asOf, line } = await openReference(fragment, session.mode);
 
   const date = asOf ? { as_of: asOf } : {};
   const graph = await api.get('graph', date, { signal });
@@ -153,7 +178,7 @@ async function resolveOnce(
   // Only page through vaults involved in the view. Keep matching addresses
   // alone, never a second copy of the graph. All requests use this tab's token.
   // Bound the work a fragment can trigger, even with many missing items.
-  let pagesLeft = 64;
+  let pagesLeft = MAX_PAGES;
   // Give every pin and focus vault a first page, even when the first
   // selection is gone from a very large vault. Category-only vaults are last.
   let reserved = Math.min(needed.size, MAX_PINS + 2);

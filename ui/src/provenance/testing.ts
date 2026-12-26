@@ -178,7 +178,11 @@ export function scriptedClient(
 export function withSession(
   ui: ReactNode,
   client: ApiClient,
-  { path = '/', session = SESSION }: { path?: string; session?: Session } = {},
+  {
+    path = '/',
+    session = SESSION,
+    retry = () => undefined,
+  }: { path?: string; session?: Session; retry?: () => void } = {},
 ): ReactNode {
   return createElement(
     SessionContext.Provider,
@@ -188,7 +192,7 @@ export function withSession(
         api: client,
         signIn: () => undefined,
         signOut: () => undefined,
-        retry: () => undefined,
+        retry,
       },
     },
     createElement(MemoryRouter, { initialEntries: [path] }, ui),
