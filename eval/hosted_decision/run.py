@@ -1,0 +1,171 @@
+"""Does a fresh hosted worker use a measurement to route an unseen batch?"""
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "examples/hosted-smoke"))
+from local_root import CHAINS, VAULT, LocalRoot  # noqa: E402
+from mcp_http import Client, Failure, ToolError  # noqa: E402
+from score import PHASES, QUERY, TASK, exercise, grade, oracle  # noqa: E402
+
+BINARY = ROOT / "rattle/rust/target/debug/exograph"
+PATH = "bench/pools.md"
+TITLE = "Pool trial"
+PRIVATE = "person/ada"
+CANARY = "privatekiln"
+
+
+class Mismatch(Exception):
+    """A completed check gave a negative result."""
+
+
+def require(condition, reason):
+    if not condition:
+        raise Mismatch(reason)
+
+
+def identity(server, label):
+    require(server["identity_trust"] == "credential" and server["chain"] == CHAINS[label].split(" > "),
+            "identity")
+    require(VAULT in server["vaults"] and (PRIVATE in server["vaults"]) == (label == "A"), "vault access")
+
+
+@contextmanager
+def session(endpoint, tokens, label):
+    client = Client(label, endpoint, tokens[label], 40)
+    client.initialize()
+    try:
+        identity(client.tool("status", {})["server"], label)
+        yield client
+    finally:
+        client.close()
+
+
+def append(writer, text, previous=None, vault=VAULT):
+    args = dict(vault=vault, note=PATH, verbosity="detailed")
+    if previous:
+        args["expected_checksum"] = previous["checksum"]
+        text += f" [[{TITLE}#^{previous['written'][0]['line_id']}]]"
+    else:
+        args["title"] = TITLE
+    args["observations"] = [dict(category="supersedes" if previous else "fact", text=text,
+                                 provenance="stated", unsourced="synthetic benchmark")]
+    receipt = writer.tool("note_append", args)
+    require(receipt["author"]["chain"] == CHAINS["A"].split(" > ")
+            and receipt["author"]["identity_trust"] == "credential", "author")
+    require(receipt["vault"] == vault and receipt["note"] == PATH and not receipt.get("unresolved")
+            and len(receipt["written"]) == 1 and f" {text} " in receipt["text"][0], "write")
+    return receipt
+
+
+def fresh(endpoint, token, task):
+    """No writer state, seed, phase or expected answer crosses this boundary."""
+    connection = dict(host=endpoint.host, port=endpoint.port, path=endpoint.path)
+    request = dict(task=task, endpoint=connection, token=token)
+    with tempfile.TemporaryDirectory() as home:
+        done = subprocess.run([sys.executable, "-I", str(HERE / "receiver.py")],
+                              input=json.dumps(request), capture_output=True, text=True,
+                              env={"HOME": home}, cwd=home, timeout=120)
+    if done.returncode:
+        raise Failure("unavailable", "receiver_unavailable", "receiver failed")
+    return json.loads(done.stdout)
+
+
+def evidence(result, writes):
+    """Tie the search, read and chain of corrections to A's actual writes."""
+    identity(result["server"], "B")
+    require(CANARY not in json.dumps(result) and PRIVATE not in json.dumps(result), "private disclosure")
+    search, note = result["search"], result["note"]
+    require(search["more"] is False and not any(search.get(k) for k in ("partial", "unindexed", "skipped"))
+            and VAULT in search["vaults"] and len(search["hits"]) == len(writes), "search")
+    if not writes:
+        require(note is None, "unexpected note")
+        return [], []
+    place = dict(vault=VAULT, note=PATH, checksum=writes[-1]["checksum"])
+    require(note["loc"] == place and note["truncated"] is False and len(note["lines"]) == len(writes), "read")
+    locations, rows = [], []
+    for write in writes:
+        stamp, = write["written"]
+        number = stamp["line"]
+        raw = note["text"].splitlines()[number - 1]
+        line_id = hashlib.sha256(raw[2:].rstrip().encode()).hexdigest()[:12]
+        require([raw] == write["text"] and line_id == stamp["line_id"], "line hash")
+        locations.append(dict(place, lines=[number, number], line_id=line_id))
+        rows.append(f"{VAULT}/{PATH}#^{line_id}")
+    for index, (write, loc) in enumerate(zip(writes, locations)):
+        line, = [item for item in note["lines"] if item["loc"] == loc]
+        hit, = [item for item in search["hits"] if item["loc"] == loc]
+        require(hit["line"] == line and hit["text"] == write["text"] and line["author"] == write["author"]
+                and line["write_id"] == write["write_id"], "read provenance")
+        require(line.get("superseded_by", []) == locations[index + 1:index + 2], "replacement")
+        if index:
+            require(line["pointers"] == [dict(type="supersedes", target=TITLE, resolved=True,
+                                              line_id=locations[index - 1]["line_id"])], "pointer")
+    return sorted(rows), rows
+
+
+def replay(binary, seed):
+    host = LocalRoot(str(binary))
+    try:
+        endpoint, tokens = host.start()
+        require(tokens["A"] != tokens["B"], "credentials")
+        with session(endpoint, tokens, "A") as writer:
+            append(writer, QUERY + " " + CANARY, vault=PRIVATE)
+            with session(endpoint, tokens, "B") as other:
+                try:
+                    other.tool("read", dict(vault=PRIVATE, note=PATH))
+                except ToolError as error:
+                    require(error.reason == "tool_not_found", "private read error")
+                else:
+                    raise Mismatch("private read")
+
+            phases, writes = {}, []
+            observations, costs = exercise(seed)
+            for name, count in PHASES.items():
+                if count > len(writes):
+                    writes.append(append(writer, observations[len(writes)], writes[-1] if writes else None))
+                task = dict(TASK, jobs=None) if name == "underspecified" else TASK
+                result = fresh(endpoint, tokens["B"], task)
+                search, read = evidence(result, writes)
+                observed = dict(task=task, search=search, read=read, answer=result["answer"])
+                verdict = grade(oracle(name, costs.get(name), read), observed)
+                require(verdict == "pass", name + " " + verdict)
+                phases[name] = observed
+            return dict(deterministic_replay="pass", seed=seed, phases=phases, observations=observations,
+                        external_client="not_run", verified_model="unverified")
+    finally:
+        host.remove()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=BINARY)
+    parser.add_argument("--seed", type=int, default=secrets.randbits(32))
+    args = parser.parse_args()
+    try:
+        print(json.dumps(replay(args.binary, args.seed), indent=2))
+        return 0
+    except Mismatch as error:
+        print(json.dumps(dict(deterministic_replay="fail", seed=args.seed, reason=str(error),
+                              external_client="not_run", verified_model="unverified")))
+        return 1
+    except Failure as error:
+        reason = error.reason
+    except (OSError, subprocess.SubprocessError, KeyError, IndexError, TypeError, ValueError) as error:
+        reason = type(error).__name__
+    print(json.dumps(dict(deterministic_replay="incomplete", seed=args.seed, reason=reason,
+                          external_client="not_run", verified_model="unverified")))
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

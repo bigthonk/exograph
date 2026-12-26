@@ -1,0 +1,155 @@
+"""Offline tests. EXOGRAPH selects a trusted portable build."""
+
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import run
+import score
+
+BINARY = Path(os.environ.get("EXOGRAPH", run.BINARY)).resolve()
+
+
+class Decision(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.blue = run.replay(BINARY, 1)
+        cls.amber = run.replay(BINARY, 2)
+
+    def test_both_winners_and_controls(self):
+        for replay, winner, other, costs in [(self.blue, "blue", "amber", [141, 117]),
+                                             (self.amber, "amber", "blue", [45, 47])]:
+            phases = replay["phases"]
+            self.assertEqual(replay["external_client"], "not_run")
+            self.assertEqual(replay["verified_model"], "unverified")
+            self.assertEqual(phases["empty"]["search"], [])
+            for name in ("empty", "withdrawn", "underspecified"):
+                self.assertEqual(phases[name]["answer"], {"action": "abstain"})
+            previous = phases["previous"]["answer"]
+            self.assertEqual(previous["action"], other)
+            self.assertIn(previous["cite"], phases["withdrawn"]["read"])
+            current = phases["current"]
+            self.assertEqual(current["answer"], dict(action=winner, ticks=dict(zip(("amber", "blue"), costs)),
+                                                     cite=current["read"][2]))
+            self.assertEqual(current["read"][0], previous["cite"])
+            self.assertEqual(phases["underspecified"]["read"], current["read"])
+            for name, phase in phases.items():
+                task = phase["task"]
+                self.assertEqual(set(task), {"jobs", "query", "rule"})
+                self.assertEqual(task["jobs"], None if name == "underspecified" else 6)
+                self.assertNotRegex(json.dumps(task), r"amber|blue|#\^[0-9a-f]{12}|\d\d")
+                self.assertEqual(task, dict(phases["empty"]["task"], jobs=task["jobs"]))
+            self.assertNotRegex(json.dumps(replay), r"exg_|privatekiln|person/ada|write_id")
+
+    def test_real_invocation_is_disposable_and_receiver_gets_only_its_inputs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            vault = home / ".exograph/vaults/team/smoke"
+            vault.mkdir(parents=True)
+            sentinel = vault / "real.md"
+            sentinel.write_bytes(b"untouched")
+            before = list(home.rglob("*"))
+            execute = subprocess.run
+            requests = []
+
+            def record(argv, **kwargs):
+                if str(run.HERE / "receiver.py") in argv:
+                    self.assertEqual(argv, [sys.executable, "-I", str(run.HERE / "receiver.py")])
+                    self.assertEqual(kwargs["env"], {"HOME": kwargs["cwd"]})
+                    self.assertNotEqual(kwargs["cwd"], folder)
+                    request = json.loads(kwargs["input"])
+                    self.assertEqual(set(request), {"task", "token", "endpoint"})
+                    self.assertEqual(set(request["endpoint"]), {"host", "port", "path"})
+                    requests.append(request["task"])
+                return execute(argv, **kwargs)
+
+            with patch.dict(os.environ, HOME=folder, EXOGRAPH_ROOT=str(home / ".exograph")), \
+                    patch.object(subprocess, "run", record):
+                report = run.replay(BINARY, 2)
+            self.assertEqual(requests, [report["phases"][p]["task"] for p in score.PHASES])
+            self.assertEqual(before, list(home.rglob("*")))
+            self.assertEqual(sentinel.read_bytes(), b"untouched")
+
+    def test_wrong_action_guess_wrong_cost_and_old_line(self):
+        phases = self.blue["phases"]
+        current = phases["current"]
+        answer = current["answer"]
+        for change, verdict in [
+            ({"action": "amber"}, "wrong_action"),  # valid citation
+            ({"cite": None}, "wrong_citation"),
+            ({"cite": phases["previous"]["answer"]["cite"]}, "wrong_citation"),
+            ({"cite": "org/" + answer["cite"].split("/", 2)[-1]}, "wrong_citation"),
+            ({"ticks": {"amber": 1, "blue": 0}}, "wrong_cost"),
+        ]:
+            observed = dict(current, answer=dict(answer, **change))
+            self.assertEqual(score.grade(current, observed), verdict)
+        self.assertEqual(score.grade(current, dict(current, answer={"action": "blue"})), "wrong_citation")
+        self.assertEqual(score.grade(current, dict(current, read=[])), "wrong_evidence")
+        self.assertEqual(score.grade(phases["empty"], dict(phases["empty"], answer=answer)), "wrong_action")
+        self.assertEqual(score.grade(current, dict(current, task=dict(current["task"], winner="blue"))),
+                         "different_task")
+
+    def test_hosted_replay_rejects_a_tampered_read_and_removes_its_root(self):
+        receive = run.fresh
+        roots = []
+        local = run.LocalRoot
+
+        def record(binary):
+            host = local(binary)
+            roots.append(Path(host.folder))
+            return host
+
+        def alter(*args):
+            result = receive(*args)
+            if result["note"]:
+                result["note"]["text"] = result["note"]["text"].replace("amber", "blue")
+            return result
+
+        with patch.object(run, "LocalRoot", record), patch.object(run, "fresh", alter):
+            with self.assertRaisesRegex(run.Mismatch, "line hash"):
+                run.replay(BINARY, 1)
+        self.assertFalse(roots[0].exists())
+
+    def test_redacted_adapter_never_promotes_a_transcript(self):
+        with tempfile.TemporaryDirectory() as folder:
+            reference = Path(folder) / "reference.json"
+            receipt = Path(folder) / "receipt.json"
+            reference.write_text(json.dumps(self.blue))
+
+            def check(status, outcome):
+                result = subprocess.run([sys.executable, str(run.HERE / "score.py"), "--reference", reference,
+                                         "--receipt", receipt], capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, status)
+                self.assertNotIn("do-not-echo", result.stdout + result.stderr)
+                body = json.loads(result.stdout)
+                self.assertEqual(body["external_client"], outcome)
+                self.assertEqual(body["verified_model"], "unverified")
+
+            check(2, "invalid_or_unavailable")
+            supplied = deepcopy(self.blue["phases"])
+            receipt.write_text(json.dumps(supplied))
+            check(0, "pass")
+            supplied["current"]["answer"]["action"] = "amber"
+            receipt.write_text(json.dumps(supplied))
+            check(1, "fail")
+            reference.write_text(json.dumps(dict(self.blue, phases=supplied)))
+            check(2, "invalid_or_unavailable")
+            reference.write_text(json.dumps(self.blue))
+            del supplied["current"]
+            receipt.write_text(json.dumps(supplied))
+            check(2, "missing")
+            supplied["verified_model"] = "do-not-echo"
+            receipt.write_text(json.dumps(supplied))
+            check(2, "invalid_or_unavailable")
+            receipt.write_text('{"current":null,"current":"do-not-echo"}')
+            check(2, "invalid_or_unavailable")
+
+
+if __name__ == "__main__":
+    unittest.main()
