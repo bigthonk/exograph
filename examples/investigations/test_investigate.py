@@ -212,7 +212,8 @@ class FreshReader(unittest.TestCase):
             [sys.executable, str(HERE / "investigate.py"), "--state", str(self.home / "state"),
              "--binary", binary, *args],
             input=json.dumps(data), text=True, capture_output=True, timeout=90,
-            env={"PATH": os.environ["PATH"], "HOME": str(self.home)},
+            # A launcher may supply only a home, with no PATH.
+            env={"HOME": str(self.home)},
         )
         if rejected:
             self.assertEqual(done.returncode, 1, done.stderr)

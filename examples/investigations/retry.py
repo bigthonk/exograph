@@ -13,7 +13,7 @@ def measure(binary):
     with tempfile.TemporaryDirectory() as home:
         run = subprocess.run(
             [sys.executable, "-IB", str(Path(__file__).resolve()), str(binary.resolve())],
-            cwd=home, env={"HOME": home, "TMPDIR": home, "PATH": os.environ["PATH"]},
+            cwd=home, env={"HOME": home, "TMPDIR": home, "PATH": os.environ.get("PATH", os.defpath)},
             capture_output=True, timeout=60, check=True,
         )
         return json.loads(run.stdout)
