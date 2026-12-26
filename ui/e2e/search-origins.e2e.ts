@@ -182,6 +182,9 @@ test.describe('search results by recorded origin', () => {
 
       await group.click();
       await expect(page).toHaveURL(/\/search\?q=ferry(\+|%20)quay&scope=notes$/);
-      expect(await rows.evaluateAll((all) => all.map((row) => row.textContent))).toEqual(ranked);
+      // The address changes first, and the rows with the next render.
+      await expect
+        .poll(() => rows.evaluateAll((all) => all.map((row) => row.textContent)))
+        .toEqual(ranked);
     });
 });
