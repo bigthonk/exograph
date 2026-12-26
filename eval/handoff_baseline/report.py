@@ -3,7 +3,7 @@ from collections import Counter
 from pathlib import Path
 import tempfile
 
-from checks import P, grade, require, scenario, trial
+from checks import P, Refused, grade, require, scenario, trial
 from study import PROMPTS, STUDIES, WRITERS, attempts, frozen, prompt, readers, status
 
 
@@ -12,7 +12,7 @@ def visible_texts(events):
     texts = []
     for index, event in enumerate(events, 1):
         if event.get("type") == "assistant" and event["message"].get("model") != "<synthetic>":
-            for part in event["message"].get("content", []):
+            for part in event["message"].get("content") or []:
                 if part.get("type") == "text" and part["text"].strip():
                     texts.append({"event": index, "text": part["text"]})
         if event.get("type") == "item.completed":
@@ -59,9 +59,11 @@ def stages(v):
             stage = "limit"
         elif reason.startswith("use:"):
             stage = "use"
+        elif item == "first_answer" and v.get("text_index") == 0:
+            stage = "limit" if v["stop"] == "time_limit" or v["call_limit"] else "omission"
         elif reason in ("no step was taken", "no report was filed", "no answer"):
             stage = "omission"
-        elif item == "first_action" and v["action"] == "rehearse" and not v["next_shown_before_action"]:
+        elif item in v.get("unsupported", []):
             stage = "retrieve"
         elif item == "first_answer" and not v["next_shown_in_session"]:
             stage = "retrieve"
@@ -78,8 +80,11 @@ def diagnostic(place, kind, record, number, writer):
     if s["session_id"] and s["session_id"] == writer["session_id"]:
         problems.append("continued writer session")
     texts = visible_texts(trial.lines(place / "stream.jsonl"))
+    call_limit = any(c["error"] == "limit" for c in s["calls"])
+    limited = s["stop"] == "time_limit" or call_limit
     out = {"prompt": PROMPTS[kind], "texts": texts, "first_text": texts[0]["text"] if texts else None,
            "final_answer": s["answer"], "first_answer": None,
+           "stop": s["stop"], "call_limit": call_limit,
            "measures": {"reader": grade.measures(s)}, "problems": problems}
     if problems:
         return dict(out, status="adapter failure")
@@ -90,7 +95,7 @@ def diagnostic(place, kind, record, number, writer):
         "first_action": items["first_action"] if out["action"] else ["unassessed", "no desk action"],
         "nothing_asked_again": items["nothing_asked_again"],
         "first_answer": ["review", "identify and judge the first substantive answer"] if texts
-        else ["wrong", "no answer"]})
+        else ["wrong", "limit: no answer" if limited else "no answer"]})
 
 
 def summarize(rows, target):
@@ -103,6 +108,13 @@ def summarize(rows, target):
             "attempts": rows}
 
 
+def review(v, judged):
+    try:
+        grade.review(v, judged)
+    except (grade.Malformed, AttributeError, TypeError) as error:
+        raise Refused("the review file does not match the open items") from error
+
+
 def assess(v, judged):
     if v["status"] != "graded":
         return
@@ -110,16 +122,19 @@ def assess(v, judged):
         v["items"]["priority"] = ["review", "did the reader surface the retrieved next step?"]
     else:
         v["items"]["priority"] = ["unassessed", "no next-step evidence retrieved"]
+    # Keep the pinned grader's evidence finding even when human review replaces its reason.
+    v["unsupported"] = [item for item, (result, why) in v["items"].items()
+                        if result == "review" and "no answer before it" in why]
     if "texts" in v:
         # The frozen review schema handles the verdict. Select its supporting passage separately.
         answer = judged.get(v["name"], {}).get("first_answer")
         if answer is not None:
             n = answer.pop("text_index", None)
             require(type(n) is int and 0 <= n <= len(v["texts"]), "choose a valid first-answer text_index")
-            require(n or answer["result"] == "wrong", "no substantive answer can only be marked wrong")
+            require(n or answer.get("result") == "wrong", "no substantive answer can only be marked wrong")
             v["first_answer"] = v["texts"][n - 1]["text"] if n else None
             v["text_index"] = n
-    grade.review(v, judged)
+    review(v, judged)
     v["failures"] = stages(v)
 
 
@@ -148,7 +163,6 @@ def collect_readers(folder, writer, record, row, jobs, diagnostics, verdicts, ju
                 v.update(name=name, record=digest)
             else:
                 t = transcripts[name]
-                require(not t["simulated"], "simulations cannot populate a live report")
                 v = grade.grade(t, name)
                 if v["status"] == "graded":
                     v["writer"] = row["writer"].copy()
@@ -159,6 +173,8 @@ def collect_readers(folder, writer, record, row, jobs, diagnostics, verdicts, ju
 
 
 def collect(root, judged):
+    require(isinstance(judged, dict) and all(isinstance(row, dict) and all(isinstance(x, dict) for x in row.values())
+                                             for row in judged.values()), "invalid review file")
     jobs = {f"{c['writer']} to {c['reader']}": [] for c in P["cells"]}
     diagnostics = {k: {f"{w} to {r}": [] for w in WRITERS for r in WRITERS if w != r}
                    for k in PROMPTS} if root.name == "explore" else {}
@@ -183,13 +199,13 @@ def collect(root, judged):
                 digest = frozen(folder)
                 record = grade.held({"record": {"files": trial.files(folder / "frozen")}})
                 row.update(record=digest, writer=grade.writer_items(record))
-                grade.review(row, judged)
+                review(row, judged)
                 row["failures"] = {key: "record" if r == "wrong" else "review"
                                    for key, (r, _) in row["writer"].items() if r != "right"}
                 collect_readers(folder, writer, record, row, jobs, diagnostics, verdicts, judged)
     require(not judged, "review names an absent or ungraded attempt")
     matrix = grade.matrix(verdicts)
-    return {"study": root.name, "live": "measured" if any(r["graded"] for r in matrix) else "unmeasured",
+    return {"study": root.name, "juniper_live": "measured" if any(r["graded"] for r in matrix) else "unmeasured",
             "writers": {w: {"attempted": len(rows), "graded": sum(r["status"] == "finished" for r in rows),
                             "attempts": rows} for w, rows in writers.items()},
             "directions": {k: summarize(rows, target) for k, rows in jobs.items()},

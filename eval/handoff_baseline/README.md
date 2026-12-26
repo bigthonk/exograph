@@ -127,6 +127,10 @@ action the diagnostic leaves the action unassessed.
 
 `collect` is offline and repeatable. It rebuilds transcripts in scratch space
 and atomically replaces `explore.json` or `pinned.json` inside `RUNS`.
+The `juniper_live` field covers only the indicated study's Juniper readers.
+The command lists diagnostic attempts and grades separately, even before
+any Juniper reader has run. Diagnostics include the client stop reason and
+whether the tap refused a call over its limit.
 Writer attempts include failed setups and adapters once each. Each direction
 counts actual reader attempts, including failed setups and adapters. A failed
 writer starts no readers. Only graded attempts enter item scores. Session

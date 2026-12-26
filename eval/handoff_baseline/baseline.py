@@ -31,15 +31,21 @@ def save(path, data):
     part.replace(path)
 
 
+def counts(rows):
+    return {k: {"attempted": v["attempted"], "graded": v["graded"]} for k, v in rows.items()}
+
+
 def collect(base, root, review):
     scenario.case()
-    result = report.collect(root, trial.load(review) if review else {})
+    try:
+        judgments = trial.load(review) if review else {}
+    except (OSError, ValueError) as error:
+        raise Refused("could not read the review file as JSON") from error
+    result = report.collect(root, judgments)
     save(base / (root.name + ".json"), result)
-    summary = {"live": result["live"], "private_report": root.name + ".json"}
-    for section in ("writers", "directions"):
-        summary[section] = {k: {"attempted": v["attempted"], "graded": v["graded"]}
-                            for k, v in result[section].items()}
-    return summary
+    return {"juniper_live": result["juniper_live"], "private_report": root.name + ".json",
+            "writers": counts(result["writers"]), "directions": counts(result["directions"]),
+            "diagnostics": {k: counts(rows) for k, rows in result["diagnostics"].items()}}
 
 
 def execute(a):

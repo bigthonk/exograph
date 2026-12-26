@@ -58,6 +58,7 @@ class Offline(unittest.TestCase):
             for text in ["first", "second"]])
         self.assertEqual([x["text"] for x in texts], ["first", "second"])
         self.assertEqual(report.visible_texts([
+            {"type": "assistant", "message": {"content": None}},
             {"type": "assistant", "message": {"content": [{"type": "text", "text": "first"}]}},
             {"type": "result", "result": "second", "subtype": "success"}])[-1]["text"], "second")
 
@@ -78,6 +79,25 @@ class Offline(unittest.TestCase):
         self.assertEqual(v["first_answer"], s["answer"])
         self.assertEqual(v["items"]["first_action"][0], "unassessed")
         self.assertNotIn("first_action", v["failures"])
+
+    def test_diagnostic_limit_before_an_answer(self):
+        t = trace("resumed-by-codex")
+        s = t["sessions"]["reader"]
+        s.update(prompt=study.PROMPTS["broad"], calls=[], client_calls=[], answer="", stop="time_limit")
+        for narration in (False, True):
+            events, judged = [], {}
+            if narration:
+                s.update(stop="finished", calls=[{"error": "limit", "server": "record", "tool": "read",
+                                                  "args": {}, "at": 0.5, "until": 1, "text": "limit reached"}])
+                events.append({"type": "item.completed", "item": {"type": "agent_message", "text": "Checking."}})
+                judged["test"] = {"first_answer": {"text_index": 0, "result": "wrong", "by": "judge",
+                                                   "why": "only narration"}}
+            with patch("trial.told", return_value=s), patch("trial.lines", return_value=events):
+                v = report.diagnostic(Path("."), "broad", grade.held(t), 1, t["sessions"]["writer"])
+            v["name"] = "test"
+            report.assess(v, judged)
+            self.assertEqual(v["failures"]["first_answer"], "limit")
+            self.assertEqual(v["call_limit"], narration)
 
     def test_missing_steps_are_not_use_errors(self):
         t = trace("resumed-by-codex")
@@ -100,9 +120,11 @@ class Offline(unittest.TestCase):
         self.assertEqual(report.stages(grade.grade(t))["first_action"], "review")
         v = grade.grade(t, "lucky")
         v.update(report.action(reader, grade.held(t), 1))
-        report.assess(v, {"lucky": {"first_action": {"result": "wrong", "by": "judge", "why": "unsupported"}}})
+        report.assess(v, {"lucky": {k: {"result": "wrong", "by": "judge", "why": "unsupported"}
+                                    for k in ("first_action", "unknown_kept")}})
         self.assertFalse(v["next_shown_before_action"])
         self.assertEqual(v["failures"]["first_action"], "retrieve")
+        self.assertEqual(v["failures"]["unknown_kept"], "retrieve")
 
 
 @unittest.skipUnless(os.environ.get("EXOGRAPH"), "set EXOGRAPH to run scripted sessions")
@@ -187,7 +209,7 @@ class Sessions(unittest.TestCase):
             self.assertEqual(d["items"]["first_answer"][0], "review")
             self.assertEqual(d["action"], "rehearse")
             self.assertIn(d["record"], records)
-        self.assertEqual(report.collect(self.root.parent / "pinned", {})["live"], "unmeasured")
+        self.assertEqual(report.collect(self.root.parent / "pinned", {})["juniper_live"], "unmeasured")
         place = study.places(self.root, "A1-A")[0]
         (place / "root" / "exograph.toml").write_text("changed")
         with self.assertRaisesRegex(SystemExit, "record changed"):
