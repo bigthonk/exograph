@@ -4,6 +4,19 @@ from dataclasses import dataclass, field
 import current_answer as resolver
 
 
+def dependencies(related, categories):
+    """Find lines that concern only these categories, including reviews of reviews."""
+    found = {key for key, line in related.items() if line.obs["category"] in categories}
+    while True:
+        previous = len(found)
+        for key, line in related.items():
+            links = line.replaces + line.endorses + line.contradicts
+            if links and all(resolver.key_of(loc) in found for loc in links):
+                found.add(key)
+        if len(found) == previous:
+            return found
+
+
 class Choices(resolver.Answer):
     """Only a supported replacement displaces a choice in the comparison."""
 
@@ -19,17 +32,13 @@ class Choices(resolver.Answer):
 
     def related(self, seeds):
         related = super().related(seeds)
-        # Exclude a correction only if *all* its targets are reviews or
-        # follow-ups. One line can withdraw approval and set a new limit.
-        excluded = {key for key, line in related.items() if line.obs["category"] in ("endorsed", "next")}
-        while True:
-            more = {key for key, line in related.items() if key not in excluded and line.replaces
-                    and all(resolver.key_of(loc) in excluded for loc in line.replaces)}
-            if not more:
-                break
-            excluded.update(more)
+        # Even a step matching the search belongs to the action check alone.
+        self.step_keys = dependencies(related, {"next"})
+        # A withdrawal that also sets a new limit remains a candidate.
+        reviews = dependencies(related, {"next", "endorsed"})
         return {key: line for key, line in related.items()
-                if key not in excluded or line.obs["category"] == "endorsed"}
+                if key not in self.step_keys
+                and (key not in reviews or line.obs["category"] == "endorsed")}
 
     def rivals(self):
         # A second inferred replacement can match the same words as an approved
@@ -82,6 +91,10 @@ def explain(before, after, answer, steps, trim):
     """Trace the loss of the last approval, even when neither day saw a write."""
     if before["state"] not in ("current", "disputed"):
         return uncertain()
+    # The record may establish exactly when support ended even if nothing
+    # gives a direct answer afterwards. Never do this for a gap in history.
+    if after["state"] == "unknown" and after["reason"] not in ("unconfirmed", "indirect", "not_yet"):
+        return uncertain()
 
     def cite(line):
         return trim(answer.receipt(line))
@@ -112,4 +125,6 @@ def explain(before, after, answer, steps, trim):
                 restored = now
         lost.append({"id": old["id"], "approvals": approvals, "restored": restored,
                      **followups(answer, choice, steps, cite)})
+    if not lost and after["state"] == "unknown":
+        return uncertain()
     return {"state": "support_lost" if lost else "no_support_lost", "lost": lost}

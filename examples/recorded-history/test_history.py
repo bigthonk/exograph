@@ -549,6 +549,53 @@ class History(unittest.TestCase):
         self.assertFalse(lost["actions_complete"])
         self.assertEqual(len(lost["actions"]), 1)
 
+    def test_matching_steps_do_not_control_decision_history_or_warnings(self):
+        guess, _ = self.approve()
+        original = self.note.read_text()
+        expected = self.compare()
+        for case in ("unstamped", "missing_completion_stamp", "empty_range"):
+            with self.subTest(case=case):
+                self.note.write_text(original)
+                if case == "unstamped":
+                    self.add(f"- [next] Check refund limit {guess} #stated (2026-02-14)")
+                else:
+                    step = self.choice("next", "Check refund limit " + guess)
+                    if case == "empty_range":
+                        self.choice("supersedes", "Checked refund limit " + step,
+                                    span="@effective[2026-02-15,2026-02-15) ")
+                    else:
+                        self.add(f"- [supersedes] Done {step} #stated (2026-02-15)")
+                result = self.compare()
+                for side in ("before", "after"):
+                    self.assertEqual(result[side]["state"], expected[side]["state"])
+                    self.assertEqual(result[side]["warnings"], expected[side]["warnings"])
+                self.assertEqual(result["change"]["state"], "support_lost")
+                self.assertEqual(result["change"]["lost"][0]["review"], "unknown")
+
+    def test_known_loss_when_the_remaining_choice_is_indirect_or_future(self):
+        self.approve()
+        indirect = self.compare(query="Approved")
+        self.assertEqual(indirect["after"]["reason"], "indirect")
+        self.assertEqual(indirect["change"]["state"], "support_lost")
+        self.assertIsNone(indirect["change"]["lost"][0]["restored"])
+        guess = self.choice("decision", "Ship boxes", "inferred", span=f"@effective[2026-02-10,{DAY}) ")
+        self.choice("endorsed", "Agreed " + guess, span=f"@effective[2026-02-12,{DAY}) ")
+        self.choice("supersedes", "Wait " + guess, span="@effective:2026-02-25 ")
+        future = self.compare(query="Ship boxes")
+        self.assertEqual(future["after"]["reason"], "not_yet")
+        self.assertEqual(future["change"]["state"], "support_lost")
+        self.assertIsNone(future["change"]["lost"][0]["restored"])
+
+    def test_step_completion_needs_support(self):
+        guess, _ = self.approve()
+        step = self.choice("next", "Check refund limit " + guess)
+        done = self.choice("supersedes", "Done " + step, "inferred")
+        lost, = self.compare()["change"]["lost"]
+        self.assertEqual(lost["review"], "required")
+        self.choice("endorsed", "Agreed " + done)
+        closed, = self.compare()["change"]["lost"]
+        self.assertEqual(closed["review"], "no_linked_action")
+
 
 if __name__ == "__main__":
     unittest.main()

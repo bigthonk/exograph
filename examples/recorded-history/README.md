@@ -84,8 +84,8 @@ Read `change.state` first.
 - `no_support_lost` means no such loss between the endpoints. Other
   changes and lapses followed by renewal can still have occurred.
   `unknown` withholds the comparison when a view cannot be reconstructed.
-  A known approval end can still be reported when the remaining inference
-  alone leaves the decision unknown.
+  A known approval end can still be reported when the remaining lines are
+  unconfirmed, indirect or due to start later. None settles the new choice.
 
 In comparison mode only, a replacement displaces a choice when stated or
 endorsed by a human. An unsupported replacement can still point back to a

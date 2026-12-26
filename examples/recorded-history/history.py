@@ -100,6 +100,12 @@ def project(client, args, files):
     return projected, unstamped, undated_targets, gap, steps
 
 
+def decision_lines(answer, lines):
+    if isinstance(answer, Choices):
+        return [line for line in lines if line.key not in answer.step_keys]
+    return lines
+
+
 def resolve(client, args, *, historical=False, policy=resolver.Answer):
     # The same resolver as current-answer, for an exact path in a static, private copy.
     reader = resolver.Reader(client)
@@ -113,7 +119,7 @@ def resolve(client, args, *, historical=False, policy=resolver.Answer):
             break
     result.pop("leads")  # can include whole-note locations and unrelated partial matches
     result.pop("on")  # labelled effective in the report
-    lines = [line.obs for line in reader.lines.values()]
+    lines = [line.obs for line in decision_lines(answer, reader.lines.values())]
     days = [written for obs in lines if (written := stamp(obs))]
     warnings = []
     if len(days) != len(set(days)):
@@ -147,12 +153,12 @@ def trim(line, historical=True):
 
 
 def recorded_at(args, scratch, settings, files, full, policy, before=None):
-    current, answer = resolve(full, args)
-    missing = any(stamp(line.obs) is None for line in answer.seeds)
+    current, answer = resolve(full, args, policy=policy)
+    missing = any(stamp(line.obs) is None for line in decision_lines(answer, answer.seeds))
     projected, unstamped, targets, gap, steps = project(full, args, files)
     with serving(args, scratch, settings, projected) as client:
         recorded, past = resolve(client, args, historical=True, policy=policy)
-        for line in past.reader.lines.values():
+        for line in decision_lines(past, past.reader.lines.values()):
             written = stamp(line.obs)
             if written is None or written > args.recorded_through:
                 raise Incomplete
@@ -169,9 +175,7 @@ def recorded_at(args, scratch, settings, files, full, policy, before=None):
             recorded = unknown("incomplete")
         # Only now read follow-ups. Gaps in a step's history affect its review
         # status independently of the reconstructed decision.
-        change = uncertain()
-        if before and (recorded["state"] != "unknown" or recorded["reason"] == "unconfirmed"):
-            change = explain(before, recorded, past, steps, trim)
+        change = explain(before, recorded, past, steps, trim) if before else None
     return current, recorded, change
 
 
