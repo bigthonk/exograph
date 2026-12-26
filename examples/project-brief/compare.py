@@ -10,6 +10,7 @@ they need not say that a line was replaced, starts later or was written down lat
 
 import argparse
 import json
+import os
 from pathlib import Path
 import tempfile
 
@@ -43,7 +44,7 @@ def reach(entries):
     for entry in entries:
         text += entry + "\n"
         if len(held(text)) == len(FACTS):
-            return len(text.encode())
+            return len(text.encode()) - 1
     return None
 
 
@@ -73,6 +74,7 @@ def main():
     parser.add_argument("--commits", type=int, default=300)
     given = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
+        os.environ["HOME"] = os.environ["XDG_CONFIG_HOME"] = work   # not the settings of whoever runs this
         root = write_root(Path(work) / "root", given.binary, commits=given.commits)
 
         def session():
@@ -80,7 +82,7 @@ def main():
 
         with session() as client:
             page = compact(project_brief(client, VAULT, SINCE, ON, repos=[REPO]))
-            rows = [("brief", 1, client.calls, len(page.encode()), held(page), len(page.encode()))]
+            rows = [("brief", 1, client.calls, len(page.encode()), held(page), reach([page]))]
         size = len(page.encode())
 
         # The feed that no tool gives: commits and lines in one list, newest first, as bare text.
@@ -95,7 +97,7 @@ def main():
             body = compact(client.call("search", query=".", mode="regex", scope=["notes"], vault=[VAULT],
                                        kind=["decision", "supersedes", "goal", "question", "contradiction", "next"],
                                        since=SINCE, verbosity="detailed"))
-            rows.append(("one search of the lines since then", 1, client.calls, len(body.encode()), held(body), None))
+            rows.append(("one search of the lines since then", 1, client.calls, len(body.encode()), held(body), reach([body])))
 
     print("| First page | Calls by the assistant | Calls to Exograph | Bytes | Facts of %d | Bytes until all |" % len(FACTS))
     print("| --- | --- | --- | --- | --- | --- |")

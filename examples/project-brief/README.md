@@ -36,7 +36,7 @@ still rests on that. Add `--json` for the same page as data.
 | `--as`, `--for` | The caller, as for `exograph serve`. The server decides what it may read |
 | `--since` | The first day of the period. The day you were last there is a good choice |
 | `--on` | The evidence cutoff, that day included. Default: today. Lines written later are left out |
-| `--expand ID` | One item in full: the line as written, its checksum, all sources and objections |
+| `--expand ID` | One item in full: the line as written, its checksum, sources, objections and what replaced it |
 
 ## For a fresh assistant
 
@@ -61,7 +61,7 @@ It offers one read-only tool, `project_brief`, with `since` and, if wanted, `vau
 `on` and `expand`. The caller and the repositories are fixed at launch. Each question starts a
 new `exograph serve` and ends it, so a new session gets the same page from the same record, and
 lost access counts at the next question. Questions are answered one at a time and a running one
-cannot be cancelled; it ends after 60 seconds at the latest. When the server fails, the answer
+cannot be cancelled. A server that takes 60 seconds is stopped, and the question fails. When the server fails, the answer
 says so without its diagnostics, which can hold paths.
 
 ## What comes first
@@ -89,10 +89,12 @@ into the order. A person's line that replaces nothing but a next step is progres
 | `human` | It is `#stated` and written by a person, or by an agent that cites a source under `sources/` or marks it unsourced (the owner said so). Or a person endorsed an inference |
 | `inference` | It is `#inferred`, `#hunch` or has no tag |
 | `check` | Its category is `check`, `test`, `ci`, `build` or `benchmark`, or an agent wrote it and every source it cites was written by a machine |
-| `unverified` | An agent says `#stated`, but no source could be opened or the cited message is not in it |
+| `unverified` | An agent says `#stated`, but no source could be opened or the message it cites is not there |
 
 A machine wrote a source when its frontmatter has `origin:` or `type:` `automation`, `ci`, `check`,
 `build`, `benchmark` or `bot`, or when the cited message begins `ci:`, `bench:` or `commit <id>`.
+Messages are found by their number at the start of a line, `m3 Ines: ...`. Without a number cited,
+a source counts as a machine's if every line of it begins that way.
 
 **A passing check is no approval.** A check replaces nothing but another check. An inference does
 not replace what a person decided. Only a `human` line closes a `[question]`. Such claims are
@@ -107,13 +109,15 @@ listed under `unconfirmed` with what still stands, and under the question as `no
 
 Times follow the [briefing in the UI](../../ui/src/briefing/README.md). `late` was written down
 in the period and applied before it. `effective` was written down earlier and applies since the
-period. What starts after the cutoff is only under `not_yet_in_effect`, with what holds until
-then. `previous` is what held when the period began; corrections made since are listed by id.
-`disputed` means that a `human` objection is open or that two decisions replaced the same line.
-The page then picks no winner.
+period. `confirmed` was an inference until a person endorsed it in the period. What starts after
+the cutoff is only under `not_yet_in_effect`, with what holds until then. `previous` is what
+held when the period began. Corrections made since, and plans that never took effect, are listed
+by id. `disputed` means that a `human` objection is open or that two decisions replaced the same
+line. The page then picks no winner.
 
 `coverage` gives the lines read, the categories that were not read with their counts, every gap,
-and what was written after the cutoff. A list keeps three entries and says how many it left out.
+and what was written after the cutoff. A list keeps three entries, or 50 in an expanded item,
+and says how many it left out.
 
 ## Measured
 
@@ -123,8 +127,8 @@ debug build, Linux). The eight facts are ours, and the notes were written to hol
 
 | First page | Calls by the assistant | Calls to Exograph | Bytes | Facts of 8 | Bytes until all |
 | --- | --- | --- | --- | --- | --- |
-| This brief | 1 | 15 | 3,766 | 8 | 3,766 |
-| Commits and lines, newest first, cut at as many bytes | 5 | 5 | 3,766 | 0 | 28,142 |
+| This brief | 1 | 13 | 3,854 | 8 | 3,854 |
+| Commits and lines, newest first, cut at as many bytes | 5 | 5 | 3,854 | 0 | 28,141 |
 | One `search` for decisions, questions and steps since the day | 1 | 1 | 7,519 | 6 | never |
 
 The feed is one that no tool gives: we merged it. The number of commits decides its size. The
@@ -144,6 +148,8 @@ holds, not whether an assistant acts better on it. No model was run.
   even if the message says something else. The page quotes the message so that you can tell.
 - If no next step links to anything, the rule falls back to goals before decisions. The lead may
   then have little to do with your task. `why_here` says so.
+- With `--folder`, replacements of its lines and objections to them count from the whole vault, but
+  next steps and questions of other folders do not.
 - One vault at a time. Decisions about the project in `org` or in a personal vault are not looked for.
 - `--on` in the past is today's record without the lines written later. Edits and removals since
   then do not show. A line without a day of writing is counted, not placed.

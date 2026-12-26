@@ -127,6 +127,12 @@ def write_repo(folder, commits):
         git(folder, "commit", "-q", "--allow-empty", "-m", "player: tidy up part %d" % (n + 1), day=day)
 
 
+def source_text(title, messages, machine):
+    return "---\ntitle: %s\ntype: source\n%s---\n# %s\n\n%s" % (
+        title, "origin: automation\n" if machine else "", title,
+        "".join("m%d %s\n" % x for x in enumerate(messages, 1)))
+
+
 def write_notes(root, vault, notes, sources=()):
     for title, lines in notes.items():
         path = root / "vaults" / vault / ("project/%s.md" % title.lower().replace(" ", "-"))
@@ -136,9 +142,7 @@ def write_notes(root, vault, notes, sources=()):
     for title in sources:
         path = root / "vaults" / vault / ("sources/%s.md" % title.lower().replace(" ", "-"))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("---\ntitle: %s\ntype: source\n%s---\n# %s\n\n%s" % (
-            title, "origin: automation\n" if title in MACHINE else "", title,
-            "".join("m%d %s\n" % x for x in enumerate(SOURCES[title], 1))), encoding="utf-8")
+        path.write_text(source_text(title, SOURCES[title], title in MACHINE), encoding="utf-8")
 
 
 def write_root(root, binary, notes=None, commits=0, elsewhere=True):

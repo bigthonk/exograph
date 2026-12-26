@@ -9,10 +9,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from brief import Refused, day_span, printable, project_brief, text_of
 from client import Session, ToolError
-from sample import CALLER, ELSEWHERE, ON, REPO, SINCE, VAULT, story, write_root
+from sample import CALLER, ELSEWHERE, ON, REPO, SINCE, VAULT, Notes, source_text, story, write_root
 
 HERE = Path(__file__).resolve().parent
 BINARY = os.environ.get("EXOGRAPH")
@@ -51,6 +52,9 @@ class Live(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         cls.addClassCleanup(work.cleanup)
         cls.work, cls.made = Path(work.name), 0
+        home = patch.dict(os.environ, HOME=work.name, XDG_CONFIG_HOME=work.name)
+        home.start()                           # no settings of whoever runs the tests
+        cls.addClassCleanup(home.stop)
         cls.at = story()[1]
         cls.root = cls.build()
 
@@ -67,6 +71,15 @@ class Live(unittest.TestCase):
         notes, at = story()
         change(notes, at)
         return self.build(notes, **more), at
+
+    def with_source(self, change, name, data):
+        root, at = self.with_lines(change)
+        (root / "vaults" / VAULT / "sources" / name).write_bytes(data)
+        subprocess.run([BINARY, "sync", "--root", str(root)], check=True, capture_output=True)
+        return root, at
+
+    def basis_of(self, root, pointer):
+        return self.ask(root, expand=ident(pointer))["item"]["basis"]
 
     # ---- the lead ----
 
@@ -163,6 +176,29 @@ class Live(unittest.TestCase):
         self.assertNotIn(ident(at["may rc3"]), json.dumps([out["lead"]["unresolved"], out.get("open")]))
         self.assertIn(ident(at["yes"]), [x["id"] for x in out["also_changed"]])
 
+    def test_source_without_numbers(self):
+        """An agent's citation counts only if the cited message is there."""
+        def change(notes, at):
+            at["m9"] = notes.add("Release", "supersedes", "Ship rc3 " + at["may rc3"], "relay", "2026-03-15", ("Build", "m9"))
+            at["all"] = notes.add("Release", "goal", "Ship it", "relay", "2026-03-15", ("Build", "2026-03-15"))
+        root, at = self.with_source(change, "build.md", b"---\ntitle: Build\n---\nci: all 431 tests passed\n")
+        self.assertEqual((self.basis_of(root, at["m9"]), self.basis_of(root, at["all"])), ("unverified", "check"))
+        self.assertEqual(self.ask(root)["lead"]["unresolved"]["id"], ident(at["may rc3"]))
+
+    def test_machine_source_with_other_line_endings(self):
+        text = source_text("Build log 2026-03-13", ["rc3: 431 of 431 tests pass"], True)
+        for data in (text.replace("\n", "\r\n"), "\ufeff" + text):
+            root, at = self.with_source(lambda notes, at: None, "build-log-2026-03-13.md", data.encode())
+            self.assertEqual(self.basis_of(root, at["tests pass"]), "check")
+
+    def test_cited_message_past_the_part_that_is_read(self):
+        def change(notes, at):
+            at["far"] = notes.add("Audio", "decision", "One more file", "relay", "2026-03-12", ("Long call", "m2500"))
+        text = source_text("Long call", ["Ines: Yes."] * 2600, False)
+        root, at = self.with_source(change, "long-call.md", text.encode())
+        self.assertEqual(self.basis_of(root, at["far"]), "unverified")
+        self.assertIn("too long", self.ask(root)["coverage"]["gaps"][0])
+
     def test_yes_that_replaces_a_check_is_a_decision(self):
         def change(notes, at):
             check = notes.add("Release", "check", "Build rc4 passes", "relay", "2026-03-14")
@@ -188,6 +224,16 @@ class Live(unittest.TestCase):
         self.assertIn(ident(at["guess"]), ids)
         self.assertNotIn(ident(at["files"]), ids)
 
+    def test_only_a_person_takes_an_endorsement_back(self):
+        for by, basis in (("relay", "human"), ("ines", "inference")):
+            def change(notes, at):
+                at["guess"] = notes.add("Audio", "decision", "Drop the player", "relay", "2026-03-13", tag="inferred")
+                yes = notes.add("Audio", "endorsed", "Yes " + at["guess"], "ines", "2026-03-14")
+                notes.add("Audio", "supersedes", "Not so sure " + yes, by, "2026-03-15",
+                          ("Build log 2026-03-13", "m1"))
+            root, at = self.with_lines(change)
+            self.assertEqual(self.ask(root, expand=ident(at["guess"]))["item"]["basis"], basis, by)
+
     def test_agent_cannot_endorse_itself(self):
         def change(notes, at):
             at["guess"] = notes.add("Audio", "decision", "Drop the player", "relay", "2026-03-14", tag="inferred")
@@ -201,7 +247,7 @@ class Live(unittest.TestCase):
             at["gone"] = notes.add("Audio", "goal", "Win two", "relay", "2026-03-15", ("No such call", "m1"))
             at["no message"] = notes.add("Audio", "goal", "Win three", "relay", "2026-03-15",
                                          ("Audio thread 2026-03-12", "m9"))
-            at["no source"] = notes.add("Audio", "goal", "Win four", "relay", "2026-03-15", ("Release", "m1"))
+            at["no source"] = notes.add("Audio", "goal", "Win four", "relay", "2026-03-15", ("Release", "2026-03-13"))
         root, at = self.with_lines(change)
         out = self.ask(root)
         self.assertEqual(out["lead"]["id"], ident(at["new aim"]))
@@ -236,6 +282,58 @@ class Live(unittest.TestCase):
         old = self.ask(on="2026-03-11", expand=ident(self.at["bundle"]))["item"]
         self.assertEqual(old["status"], "current")
 
+    def test_link_to_a_later_line_does_not_bring_it_in(self):
+        def change(notes, at):
+            later = notes.add("Audio", "decision", "Release the private build", "ines", "2026-03-15")
+            at["no"] = notes.add("Audio", "contradiction", "I object " + later, "omar", "2026-03-10")
+        root, at = self.with_lines(change)
+        early = [self.ask(root, on="2026-03-11"), self.ask(root, on="2026-03-11", expand=ident(at["no"]))]
+        self.assertNotIn("private build", json.dumps(early))
+        self.assertIn("private build", json.dumps(self.ask(root)))
+
+    def test_yes_to_an_old_inference_is_news(self):
+        notes = Notes()
+        old = notes.add("Audio", "decision", "Keep the bundle", "ines", "2026-03-01")
+        guess = notes.add("Audio", "supersedes", "Use files " + old, "relay", "2026-03-03", tag="inferred")
+        yes = notes.add("Audio", "endorsed", "Yes " + guess, "ines", "2026-03-12")
+        last = notes.add("Audio", "supersedes", "Use one file " + guess, "ines", "2026-03-14")
+        root = self.build(notes)
+        lead = self.ask(root, on="2026-03-13")["lead"]
+        self.assertEqual((lead["id"], lead["kind"], lead["confirmed_by"]["id"]), (ident(guess), "confirmed", ident(yes)))
+        self.assertEqual([x["id"] for x in lead["previous"]], [ident(old)])
+        # The bundle held when the period began, whatever had been inferred by then.
+        lead = self.ask(root)["lead"]
+        self.assertEqual((lead["id"], [x["id"] for x in lead["previous"]]), (ident(last), [ident(old)]))
+
+    def test_planned_inference_replaces_nothing(self):
+        for tag, planned in (("inferred", None), ("stated", "2026-04-01")):
+            def change(notes, at):
+                notes.add("Direction", "supersedes", "Use the stairs " + at["new aim"], "omar", "2026-03-12",
+                          tag=tag, effective="2026-04-01")
+            root, at = self.with_lines(change)
+            out = self.ask(root)
+            self.assertEqual(out["lead"].get("to_be_replaced_on"), planned)
+            self.assertIn("Use the stairs", [x["says"] for x in out["not_yet_in_effect"]])
+
+    def test_check_or_question_that_starts_later(self):
+        def change(notes, at):
+            for kind in ("check", "question"):
+                notes.add("Release", kind, "Later " + kind, "relay", "2026-03-15", effective="2026-04-01")
+        root, _ = self.with_lines(change)
+        out = self.ask(root)
+        self.assertEqual(out["checks"]["count"], 1)
+        self.assertEqual([x["says"] for x in out["not_yet_in_effect"]][:2], ["Later check", "Later question"])
+        self.assertNotIn("Later", json.dumps(out.get("open")))
+
+    def test_late_inference_is_flagged(self):
+        def change(notes, at):
+            notes.add("Audio", "decision", "It was slow", "relay", "2026-03-15", tag="inferred", effective="2026-03-01")
+        root, _ = self.with_lines(change)
+        out = self.ask(root)
+        self.assertEqual([(x["kind"], x["holds_from"]) for x in out["unconfirmed"] if x["says"] == "It was slow"],
+                         [("late", "2026-03-01")])
+        self.assertGreater(text_of(out, "x").count("Late entry"), 1)
+
     def test_ended_with_nothing_in_its_place(self):
         def change(notes, at):
             at["pass"] = notes.add("Hours", "rule", "Testers enter for free", "ines", "2026-02-20",
@@ -253,8 +351,12 @@ class Live(unittest.TestCase):
         self.assertNotIn("not_yet_in_effect", out)
         item = self.ask(root, expand=ident(at["off"]))["item"]
         self.assertEqual(item["previous"][0]["id"], ident(at["one language"]))
-        self.assertEqual((item["previous"][0]["state"], item["corrected_in_between"]),
+        self.assertEqual((item["previous"][0]["status"], item["corrected_in_between"]),
                          ("current", [ident(at["two languages"])]))
+        # For somebody who was there on the 10th the plan was known, but it never held.
+        for day in ("2026-03-11", "2026-04-02"):
+            item = self.ask(root, since=day, on="2026-04-03", expand=ident(at["off"]))["item"]
+            self.assertEqual([x["id"] for x in item["previous"]], [ident(at["one language"])])
         # Its first day comes and goes, and one language still holds.
         self.assertEqual(self.ask(root, on="2026-04-02", expand=ident(at["one language"]))["item"]["status"], "current")
 
@@ -312,7 +414,7 @@ class Live(unittest.TestCase):
         root, at = self.with_lines(change)
         lead = self.ask(root)["lead"]
         self.assertEqual((lead["id"], lead["kind"]), (ident(at["fixed"]), "late"))
-        self.assertEqual([(x["id"], x["state"]) for x in lead["previous"]], [(ident(at["aim"]), "replaced")])
+        self.assertEqual([(x["id"], x["status"]) for x in lead["previous"]], [(ident(at["aim"]), "replaced")])
 
     def test_conflicting_source(self):
         def change(notes, at):
@@ -339,6 +441,15 @@ class Live(unittest.TestCase):
         lead = self.ask(root)["lead"]
         self.assertEqual((lead["status"], lead["unresolved"]["what"]), ("disputed", "competing decision"))
         self.assertEqual({lead["id"], lead["unresolved"]["id"]}, {ident(at["rival"]), ident(at["new aim"])})
+
+    def test_dispute_below_the_lead(self):
+        def change(notes, at):
+            at["rival"] = notes.add("Audio", "supersedes", "One file for each floor " + at["bundle"], "ines", "2026-03-13")
+        root, at = self.with_lines(change)
+        out = self.ask(root)
+        self.assertEqual({x["id"]: x["status"] for x in out["also_changed"]},
+                         {ident(at["rival"]): "disputed", ident(at["files"]): "disputed", ident(at["closing"]): "current"})
+        self.assertEqual(text_of(out, "x").count("DISPUTED"), 2)
 
     def test_settled_objection_is_closed(self):
         def change(notes, at):
@@ -382,7 +493,7 @@ class Live(unittest.TestCase):
 
     def test_folder(self):
         def change(notes, at):
-            notes["Archive"] = list(notes["Audio"])
+            at["no"] = notes.add("Archive", "contradiction", "Files are lost " + at["files"], "omar", "2026-03-14")
         root, at = self.with_lines(change)
         folder = root / "vaults" / VAULT / "old"
         folder.mkdir()
@@ -392,6 +503,12 @@ class Live(unittest.TestCase):
         self.assertEqual(out["lead"]["id"], "old/audio.md#^" + ident(at["files"])[-12:])
         self.assertEqual([x["id"] for x in out["lead"]["previous"]],
                          ["old/audio.md#^" + ident(at["bundle"])[-12:]])
+        self.assertEqual((out["lead"]["status"], out["lead"]["unresolved"]["id"]), ("disputed", ident(at["no"])))
+        self.assertEqual(out["lead"]["next_steps"], [])
+        for folder, line in (("old", at["new aim"]), ("none", at["files"])):
+            with self.assertRaises(Refused):
+                self.ask(root, folder=folder, expand=ident(line))
+        self.ask(root, folder="old", expand=ident(at["no"]))
         missing = self.ask(root, folder="ol")
         self.assertEqual((missing["state"], missing["coverage"]["complete"]), ("incomplete", False))
 
@@ -476,6 +593,16 @@ class Live(unittest.TestCase):
         self.assertEqual([self.ask(root, expand=ident(at[x]))["item"]["basis"] for x in ("one", "two")],
                          ["inference", "human"])
 
+        def crowded(notes, at):
+            change(notes, at)
+            for n in range(70):
+                notes.add("Plan", "next", "Step %d [[Audio]]" % n, "omar", "2026-03-10")
+        root, at = self.with_lines(crowded)
+        with patch("brief.FOLLOWED", 0):       # whom Ines meant is not known, so nobody
+            for one in ("one", "two"):
+                self.assertEqual(self.ask(root, expand=ident(at[one]))["item"]["basis"], "inference")
+        self.assertIn("the links of some lines were not followed", self.ask(root)["coverage"]["gaps"])
+
     def test_long_text_stays_short(self):
         def change(notes, at):
             for n in range(30):
@@ -485,6 +612,26 @@ class Live(unittest.TestCase):
         self.assertEqual((len(out["also_changed"]), out["also_changed_left_out"]), (3, 29))
         self.assertLess(len(json.dumps(out, ensure_ascii=False).encode()), 9000)
         self.assertNotIn("\u202e", text_of(out, "x"))
+
+    def test_expansion_leaves_out_nothing_in_silence(self):
+        def change(notes, at):
+            for n in range(60):
+                notes.add("Direction", "contradiction", "Objection %d %s" % (n, at["new aim"]), "omar", "2026-03-14")
+        root, at = self.with_lines(change)
+        out = self.ask(root, expand=ident(at["new aim"]))
+        self.assertEqual((len(out["item"]["unresolved"]), out["item"]["unresolved_left_out"]), (50, 10))
+        self.assertIn("unresolved: 10 more", text_of(out, "x"))
+
+    def test_line_that_no_longer_holds_says_so(self):
+        text = text_of(self.ask(since="2026-02-16", expand=ident(self.at["aim"])), "x")
+        self.assertIn("No longer holds. It was replaced by " + ident(self.at["new aim"]), text)
+        text = text_of(self.ask(expand=ident(self.at["two languages"])), "x")
+        self.assertIn("Not yet in effect", text)
+        self.assertIn("From    2026-04-01", text)
+        self.assertNotIn("no day of effect", text)
+
+    def test_line_read_after_all_is_not_counted_as_unread(self):
+        self.assertEqual(self.ask()["coverage"]["lines_not_read"], {"count": 1, "categories": {"status": 1}})
 
     def test_every_id_expands(self):
         out = self.ask()
