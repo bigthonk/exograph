@@ -57,13 +57,19 @@ NOTES = {
 CONFIG = ('schema = 2\norganisation = "studio"\n[people.alice]\n[people.bob]\n'
           '[legacy]\n' + "".join('%s = "human"\n' % who for who in ("ada", "bo", "cy", "alice")))
 
-# What is asked, for which day, and the status that ask has to give.
+# What is asked, for which day, and what has to come: the lines that search finds, the status,
+# the lines that ask finds, by role, and what it concludes.
 DAY = "2026-06-01"
 CASES = {
-    "corrected decision": ("Where is the kiln key?", "current"),
-    "inherited error": ("Which pallets may go up?", "review"),
-    "disputed sources": ("Is the yard gate open on Sundays?", "disputed"),
-    "missing evidence": ("Is the green glaze safe for food?", "nothing_found"),
+    "corrected decision": ("Where is the kiln key?", {PORTER}, "current",
+                           {(RECEPTION, "current"), (PORTER, "previous")}, "E2 does not hold: replaced on 2026-03-02."),
+    "inherited error": ("Which pallets may go up?", {PALLETS}, "review",
+                        {(PALLETS, "current"), (LIFTS_80, "basis"), (LIFTS_50, "basis_correction")},
+                        "E1 rests on E2, which is replaced. That does not end E1. Check whether it still stands."),
+    "disputed sources": ("Is the yard gate open on Sundays?", {SHUT, OPEN}, "disputed",
+                         {(SHUT, "current"), (OPEN, "current"), (NOTICE, "basis"), (PAPER, "basis")},
+                         "E1 cites 2 places, which lead to 1 recorded origin."),
+    "missing evidence": ("Is the green glaze safe for food?", set(), "nothing_found", set(), None),
 }
 
 

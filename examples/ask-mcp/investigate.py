@@ -29,8 +29,9 @@ with about as and or if than then our we us i me my you your it its this that th
 they any many much not no now still today currently please tell know say says said""".split())
 
 STATUS = {
-    "current": "One recorded line holds, and nothing it was found to rest on was replaced or disputed.",
-    "review": "One recorded line holds, but something it rests on was replaced, ended, disputed or changed.",
+    "current": "One recorded line holds, and nothing it was found to rest on is in doubt.",
+    "review": "One recorded line holds, but something it rests on was replaced, ended, disputed or changed, or is "
+              "not settled itself.",
     "disputed": "More than one line holds, and the record does not say which goes.",
     "ended": "The record says that what held before has ended. That is recorded, not missing.",
     "unsettled": "There are records, but they do not settle this.",
@@ -83,7 +84,7 @@ class Reading(Session):
         """Which vaults were searched, and how much of what this reader may read is not indexed."""
         body = self._request("tools/call", {"name": "status", "arguments": {}})["structuredContent"]
         skipped = body["vault"]["skipped"]
-        return {"vaults": [vault] if vault else body["server"]["vaults"],
+        return {"vaults": [v for v in body["server"]["vaults"] if vault in (None, v)],
                 "skipped": skipped["oversize"] + skipped["unreadable"]}
 
 
@@ -206,9 +207,15 @@ class Tracer:
                 ends[note_of(to), to.get("line_id")] = to
         if anchors:
             record.gaps.append("cited code is not available")
-        cites = {(name, at) for name, at, src, _ in links_of(record.quote) if src}
-        if len(cites) > len({(e["to"]["note"], e["to"].get("line_id")) for e in edges if e.get("name") == "src"}):
-            record.gaps.append("a citation leads nowhere this reader can see, or two lead to one place")
+        # The links leave out what leads nowhere, without a word. So count what the line itself writes.
+        pointers = {(p["target"], p["line_id"]) for p in record.obs["pointers"]}
+        written = {(src, name, at) for name, at, src, _ in links_of(record.quote) if src or at and (name, at) not in pointers}
+        for kind, src, exact in (("src", True, True), ("src", True, False), ("mentions", False, True)):
+            linked = {(e["to"]["note"], e["to"].get("line_id")) for e in edges if e.get("name") == kind and ("line_id" in e["to"]) == exact}
+            if sum(1 for s, _, at in written if s == src and (at is not None) == exact) > len(linked):
+                record.gaps.append("a citation leads nowhere this reader can see, or two lead to one place")
+        if any(p["type"] == "endorses" and not p["resolved"] for p in record.obs["pointers"]):
+            record.gaps.append("it endorses a line that is not there")
         go_on = []
         for to in ends.values():
             if "note" in to and not to["note"].startswith("sources/"):
@@ -221,13 +228,13 @@ class Tracer:
             record.gaps.append("no origin is recorded" if record.obs.get("unsourced") is None else "its writer noted that it has no source")
         return go_on
 
-    def reach(self, key):
-        """Every record that `key` rests on, itself first, by the shortest way."""
+    def reach(self, key, without=None):
+        """Every record that `key` rests on, itself first, by the shortest way, and not by way of `without`."""
         ways, todo = {key: [key]}, [key]
         while todo:
             at = todo.pop(0)
             for other in self.records[at].rests_on:
-                if other not in ways:
+                if other not in ways and other != without:
                     ways[other] = ways[at] + [other]
                     todo.append(other)
         return ways
@@ -255,15 +262,17 @@ def standing(client, record, day):
         if key in by_key and key not in about:
             about[key] = by_key[key][1]
             todo += about[key]["replaced_by"]
-    against = [r for n, r in by_key.values() if n in ("current", "unconfirmed")
-               and (record.key in r["contradicts"] or r["id"] in receipt["contradicts"])]
+    # The resolver says what is disputed: an objection can also be to a line that this one replaced.
+    against = found["current"] if found["state"] == "disputed" else [
+        r for n, r in by_key.values() if n in ("current", "unconfirmed") and record.key in r["contradicts"]]
+    against = [r for r in against if r["id"] != record.key]
     if name == "previous":
         how = receipt["ended"]["how"]
         state = "ended" if how == "ended" else "unsettled" if how == "unconfirmed replacement" else "replaced"
-    elif against:
+    elif against and name in ("current", "unconfirmed"):
         state = "disputed"
     else:
-        state = {"current": "holds", "unconfirmed": "unconfirmed"}.get(name, "unsettled")
+        state = "holds" if found["state"] == "current" and name == "current" else "unconfirmed" if name == "unconfirmed" else "unsettled"
     return state, [receipt, *about.values(), *(r for r in against if r["id"] not in about)]
 
 
@@ -277,8 +286,13 @@ class Evidence:
 
     def add(self, receipt, role):
         if receipt["id"] not in self.items:
-            self.items[receipt["id"]] = {**receipt, "key": receipt["id"], "id": "E%d" % (len(self.items) + 1), "role": role}
+            self.items[receipt["id"]] = {**receipt, "key": receipt["id"], "id": "E%d" % (len(self.items) + 1),
+                                         "role": role, "needed": False}
         return self.id(receipt["id"])
+
+    def need(self, key):
+        if key in self.items:
+            self.items[key]["needed"] = True
 
     def id(self, key):
         """The short id, or the full one of a line that is not shown."""
@@ -353,20 +367,18 @@ def once(client, args, day):
         gaps.append({"line": evidence.id(receipt["id"]), "at": evidence.id(receipt["id"]), "why": "not traced: too many lines"})
 
     ways = {key: tracer.reach(key) for key in starts}
-    upstream = list(dict.fromkeys(k for key in starts for k in ways[key] if k not in starts))
-    states = {}
-    for key in upstream[:MAX_STANDINGS]:
-        states[key], about = standing(client, tracer.records[key], day)
-        for receipt in about:
+    states, about = {}, {}
+    for key in list(dict.fromkeys(k for key in starts for k in ways[key] if k != key))[:MAX_STANDINGS]:
+        states[key], about[key] = standing(client, tracer.records[key], day)
+        for receipt in about[key]:
             evidence.add(receipt, "basis" if receipt["id"] == key else "basis_correction")
-    for name in LISTS:   # a match that another match rests on
-        for receipt in found[name]:
-            how = receipt.get("ended", {}).get("how")
-            states[receipt["id"]] = {"current": "holds", "unconfirmed": "unconfirmed", "previous": {
-                "ended": "ended", "unconfirmed replacement": "unsettled"}.get(how, "replaced")}.get(name, "unsettled")
-    if found["state"] == "disputed":
-        states.update({key: "disputed" for key in lines["current"]})
-
+    # What may hold on the day, and all that bears on it. Without one of these the rest can mislead.
+    for key in [r["id"] for name in ("current", "unconfirmed", "undated") for r in found[name]]:
+        evidence.need(key)
+        for other in ways.get(key, ()):
+            evidence.need(other)
+            for receipt in about.get(other, ()):
+                evidence.need(receipt["id"])
     origins, basis = {}, []
     for start in starts:
         for key, way in ways[start].items():
@@ -385,22 +397,22 @@ def once(client, args, day):
                     gaps.append({"line": path[0], "at": path[-1], "why": "its corrections could not be checked"})
                 basis.append({"line": path[0], "path": path, "standing": state})
 
-    def through(start, origin):
-        """How many places that a line cites itself lead to one origin."""
-        record = tracer.records[start]
+    def through(key, origin):
+        """How many places that a line cites itself lead to one origin, without coming back to it."""
+        record = tracer.records[key]
         return (origin in record.origins) + sum(
-            any(origin in tracer.records[k].origins for k in tracer.reach(child)) for child in record.rests_on)
+            any(origin in tracer.records[k].origins for k in tracer.reach(child, key)) for child in record.rests_on if child != key)
 
     shown_origins = [{"id": "O%d" % n, "at": origin, "lines": [
-        {"line": evidence.id(start), "path": path, "citations": through(start, origin)} for start, path in reached.items()]}
+        {"line": evidence.id(start), "path": path, "citations": through(start, origin)} for start, path in reached.items()],
+        "cited_by": sorted({evidence.id(k) for start in reached for k in ways[start] if origin in tracer.records[k].origins}),
+        "shared": len(reached) > 1 or any(through(k, origin) > 1 for start in reached for k in ways[start])}
         for n, (origin, reached) in enumerate(sorted(origins.items()), 1)]
-    for one in shown_origins:
-        one["shared"] = len(one["lines"]) > 1 or any(x["citations"] > 1 for x in one["lines"])
     step("origins", "; ".join("%s: places cited %d, origins reached %d" % (
         evidence.id(key), tracer.records[key].cited, sum(key in reached for reached in origins.values())) for key in starts) or "Nothing to trace.",
         [evidence.id(k) for k in starts])
 
-    weak = [b for b in basis if b["standing"] not in ("holds", "unconfirmed", "unread")]
+    weak = [b for b in basis if b["standing"] not in ("holds", "unread")]
     step("basis", "; ".join("%s rests on %s: %s" % (b["line"], b.get("code") or b["path"][-1], b["standing"]) for b in basis)
          or "No line rests on another recorded line or on changed code.", dict.fromkeys(i for b in basis for i in b["path"]))
 
@@ -441,7 +453,7 @@ def once(client, args, day):
             follows.append("%s cites %d places, which lead to %d recorded origin%s." % (
                 evidence.id(key), tracer.records[key].cited, reached, "" if reached == 1 else "s"))
     for b in basis:
-        if b["line"] in holding and (b in weak or b["standing"] == "unconfirmed"):
+        if b["line"] in holding and b in weak:
             follows.append("%s rests on %s, which is %s. That does not end %s. Check whether it still stands." % (
                 b["line"], b.get("code") or b["path"][-1], b["standing"].replace("code_", ""), b["line"]))
             cites = list(dict.fromkeys(cites + b["path"]))
@@ -472,8 +484,9 @@ def investigate(launch, args, day, stop):
                 return once(client, args, day)
         except Cancelled:
             raise
-        except (Moved, ToolError):   # a note may have changed between two calls
+        except (Moved, ToolError) as error:   # a note may have changed between two calls
+            why = "changing" if isinstance(error, Moved) else "failed"
             time.sleep(0.3 * (attempt + 1))
         except Exception:
             return empty(args["question"], day, "not_checked", "failed")
-    return empty(args["question"], day, "not_checked", "changing")
+    return empty(args["question"], day, "not_checked", why)

@@ -56,8 +56,8 @@ The pallet decision holds, but it cites a lifting limit of 80 kg, and that was c
 
 | `status` | Rule |
 | --- | --- |
-| `current` | One stated or endorsed line holds, and nothing it was found to rest on was replaced or disputed. |
-| `review` | One line holds, but something it rests on was replaced, ended, disputed or has no settled standing, or its pinned code changed. The line itself was not revoked. |
+| `current` | One stated or endorsed line holds, and nothing it was found to rest on is in doubt. |
+| `review` | One line holds, but something it rests on was replaced, ended or disputed, is an inference that nobody endorsed, or is not settled for another reason, or pinned code changed. The line itself was not revoked. |
 | `disputed` | More than one line holds. None is chosen. |
 | `ended` | The record says that what held has ended. |
 | `unsettled` | There are lines, but they settle nothing. `reason` says why. |
@@ -70,7 +70,7 @@ The pallet decision holds, but it cites a lifting limit of 80 kg, and that was c
   replaced or disputes that.
 - `basis` gives the path from a line to each thing it rests on, and how that stands.
 - `origins` lists the source files and code that the citations lead to. `shared` marks one
-  reached more than once. Several reports of one notice are one origin.
+  reached in more than one way, and `cited_by` lists the lines that cite it themselves. Several reports of one notice are one origin.
 - `contrary` lists recorded contradictions, `gaps` what could not be followed, `steps` what
   each rule found, and `limits` what no answer can tell.
 
@@ -103,7 +103,7 @@ it withdraws consent. Keep it where an assistant cannot write.
 
 **What is sent.** The question, the day, and for each line of a listed vault its short id,
 role, dates, links to other lines sent, and exact text. The text includes its author stamp
-and the titles and code it cites. Which lines share an origin is sent too. Names of notes
+and the titles and code it cites. Which of these lines lead to a shared origin is sent too. Names of notes
 and vaults, checksums and the rest are not, unless the text or question has them. `sent`
 and `withheld` list the ids.
 
@@ -117,8 +117,8 @@ and `withheld` list the ids.
   it started in its process group.
 
 **What comes back.** Each inference must cite at least one line that was sent, and the reply
-must say what is uncertain. A reply with an unknown id, a reference in its text that was not
-sent, any other field or no uncertainty is refused whole, and none of its text is shown.
+must say what is uncertain. A reply that cites an id it was not sent, writes such an id, a link or a
+hash in its text, has any other field or states no uncertainty is refused whole, and none of its text is shown.
 The rest of the answer never changes. Inferences are labelled and authorize nothing. This
 server has no way to write to memory.
 

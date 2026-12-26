@@ -26,7 +26,10 @@ def ask(binary, root, questions, day=studio.DAY):
     out = subprocess.run([sys.executable, str(Path(__file__).with_name("server.py")), "--binary", binary, "--root", root,
                           "--as", "person:alice"], input="".join(json.dumps({"jsonrpc": "2.0", **f}) + "\n" for f in frames),
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=True, timeout=120).stdout
-    results = [json.loads(line)["result"] for line in out.splitlines()[1:]]
+    replies = [json.loads(line) for line in out.splitlines()]
+    if [r["id"] for r in replies] != list(range(len(questions) + 1)):
+        raise RuntimeError("not one reply to each question")
+    results = [r["result"] for r in replies[1:]]
     return [(r["structuredContent"], len(r["content"][0]["text"].encode())) for r in results]
 
 
@@ -43,9 +46,9 @@ def main():
     binary = parser.parse_args().binary
     failed = False
     with studio.studio(binary) as root:
-        answers = ask(binary, root, [q for q, _ in studio.CASES.values()])
+        answers = ask(binary, root, [case[0] for case in studio.CASES.values()])
         with Session(binary, root, ["--as", "person:alice"]) as client:
-            for (case, (question, expected)), (answer, size) in zip(studio.CASES.items(), answers):
+            for (case, (question, found_by_search, status, lines, sentence)), (answer, size) in zip(studio.CASES.items(), answers):
                 hits, found = search(client, question)
                 print("%s: %s" % (case, question))
                 print("  search, %d bytes, %d full match%s" % (found, len(hits), "" if len(hits) == 1 else "es"))
@@ -57,7 +60,9 @@ def main():
                     print("    %s %s: %s%s" % (item["id"], item["role"], item["quote"].split(" #stated")[0], extra))
                 for sentence in answer["follows"]:
                     print("    > " + sentence)
-                failed |= answer["status"] != expected
+                failed |= ({text for text, _ in hits} != found_by_search or answer["status"] != status
+                           or {(e["quote"], e["role"]) for e in answer["evidence"]} != lines
+                           or (sentence is not None and sentence not in answer["follows"]))
     print("FAILED" if failed else "PASS")
     return failed
 

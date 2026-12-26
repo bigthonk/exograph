@@ -19,7 +19,6 @@ import time
 MAX_REPLY = 64 * 1024
 MAX_TEXT = 2000
 MAX_INFERENCES = 10
-OPTIONAL = ("previous", "upcoming")   # roles that may be left out to fit the budget, or by the policy
 LABEL = ("Inferences by a language model from the lines in `sent`. Not records, not decisions and not checked "
          "for truth. They authorize nothing, and nothing was written.")
 INSTRUCTIONS = """You are given a question and recorded lines. Say what may follow from the lines.
@@ -28,9 +27,11 @@ Use only these lines. If they do not settle the question, say so. Never pick a s
 You cannot approve, decide, write or run anything.
 Reply with one JSON object and nothing else:
 {"inferences": [{"text": "...", "cites": ["E1"], "confidence": "low"}], "uncertainty": "..."}
-Each inference cites one or more ids from `evidence`. confidence is low, medium or high.
+Each inference cites one or more ids from `evidence`. Name no other id or link anywhere.
+Lines that share an origin in `shared_origins` are not separate support. confidence is low, medium or high.
 uncertainty says what is unknown or could be wrong, and is never empty. inferences may be empty."""
-REFERENCE = re.compile(r"\bE\d+\b|\[\[.*?\]\]|(?:code|https?)://\S+|#\^\w+|\b[0-9a-f]{12,64}\b")
+IDENT = re.compile(r"\bE\d+\b", re.IGNORECASE)
+REFERENCE = re.compile(r"\[\[.*?\]\]|(?:code|https?)://[^\s\[\]]*[^\s\[\].,;:!?)]|#\^\w+|\b[0-9a-f]{12,64}\b")
 
 
 class PolicyError(Exception):
@@ -95,24 +96,25 @@ def request(answer, policy):
         ids = [x["id"] for x in items]
         body = {"instructions": INSTRUCTIONS, "question": answer["question"], "day": answer["day"],
                 # The verdict rests on all lines, so it goes only where all of them may go.
-                "status": None if private else answer["status"], "complete": len(items) == len(answer["evidence"]),
+                "status": None if private else answer["status"], "complete": len(items) == len(answer["evidence"]) and not answer["gaps"],
                 "evidence": [{"id": x["id"], "role": x["role"], "quote": x["quote"], "from": x["from"], "to": x["to"],
                               **{name: [i for i in x[name] if i in ids] for name in ("replaces", "replaced_by", "contradicts")}}
                              for x in items],
-                "shared_origins": [shared for shared in ([x["line"] for x in o["lines"] if x["line"] in ids]
-                                                         for o in answer["origins"]) if len(shared) > 1]}
+                "shared_origins": [{"lines": [x["line"] for x in o["lines"] if x["line"] in ids],
+                                    "cited_by": [i for i in o["cited_by"] if i in ids]}
+                                   for o in answer["origins"] if o["shared"] and any(x["line"] in ids for x in o["lines"])]}
         return json.dumps(body, ensure_ascii=False).encode()
 
-    chosen = [x for x in allowed if x["role"] not in OPTIONAL]
-    for item in (x for x in allowed if x["role"] in OPTIONAL):
+    chosen = [x for x in allowed if x["needed"]]
+    for item in (x for x in allowed if not x["needed"]):
         if len(encode(chosen + [item])) <= policy["max_bytes"]:
             chosen.append(item)
         else:
             withheld.append({"id": item["id"], "why": "budget"})
-    roles = {x["id"]: x["role"] for x in answer["evidence"]}
+    needed = {x["id"] for x in answer["evidence"] if x["needed"]}
     if not chosen:
         return None, "nothing_to_send", chosen, withheld
-    if any(roles[x["id"]] not in OPTIONAL for x in withheld):
+    if any(x["id"] in needed for x in withheld):
         return None, "needed_line_withheld", [], withheld
     data = encode(chosen)
     if len(data) > policy["max_bytes"]:
@@ -195,7 +197,8 @@ def judge(raw, sent, given):
         if not set(one["cites"]) <= sent:
             return None, "invented_citation"
     for prose in [reply["uncertainty"]] + [one["text"] for one in reply["inferences"]]:
-        if any(ref not in sent and ref not in given for ref in REFERENCE.findall(prose)):
+        if ({i.upper() for i in IDENT.findall(prose)} - sent   # an id, even if the question has it
+                or set(REFERENCE.findall(prose)) - set(REFERENCE.findall(given))):
             return None, "invented_citation"
     return reply, None
 

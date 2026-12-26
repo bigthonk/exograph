@@ -28,8 +28,14 @@ DOUBT = said("contradiction", "Measured at 5 kg %s" % ref("Shelf", SMALL), "bo",
 MIDDLE = said("fact", "Boxes of 8 kg are fine", "ada", "2026-01-02", "[[Shelf#^%s]]" % id_of(SMALL))
 GUESS = "- [fact] Fans may be loud #inferred (by:ada 2026-01-01) src:[[Desk book]] (2026-01-01)"
 OAK = said("fact", "Benches seat four", "ada", "2026-01-01", "[[Desk book]]")
+PADLOCK = said("supersedes", "It has a padlock %s" % ref("Gate", studio.SHUT), "ada", "2026-02-20", "[[March meeting]]")
 MORE = {
     **studio.NOTES,
+    "org/gate.md": ("Gate", "\n".join((studio.SHUT, studio.OPEN, PADLOCK))),
+    "org/van.md": ("Van", said("decision", "Vans bring a spare", "cy", "2026-03-01", "[[Gate#^%s]]" % id_of(PADLOCK))),
+    "org/summary.md": ("Summary", said("report", "Both say so", "cy", "2026-02-06", "[[Digest]]", "[[Paper]]")),
+    "org/tours.md": ("Tours", said("decision", "Tours skip weekends", "cy", "2026-02-07", "[[Summary]]")),
+    "org/winch.md": ("Winch", said("decision", "Winch users need gloves [[Hoist#^000000000000]]", "cy", "2026-02-07", "[[Desk book]]")),
     "org/shelf.md": ("Shelf", SMALL + "\n" + DOUBT),
     "org/boxes.md": ("Boxes", MIDDLE),
     "org/crates.md": ("Crates", said("decision", "Crates follow boxes", "cy", "2026-01-03", "[[Boxes]]")),
@@ -145,8 +151,21 @@ class Rules(Studio):
         self.assertEqual([(len(b["path"]), b["standing"]) for b in a["basis"]], [(2, "holds"), (3, "disputed")])
         self.assertIn(DOUBT, [e["quote"] for e in a["evidence"]])
 
+    def test_correction_with_an_open_objection(self):
+        a = self.ask("What do vans bring?")   # it cites the padlock. Nobody settled that the gate is open.
+        self.assertEqual((a["status"], [b["standing"] for b in a["basis"]][0]), ("review", "disputed"))
+        self.assertIn(studio.OPEN, [e["quote"] for e in a["evidence"]])
+        self.assertTrue(a["contrary"])
+
+    def test_origin_shared_further_back(self):
+        a = self.ask("Do tours skip weekends?")
+        origin, = a["origins"]
+        self.assertEqual((origin["shared"], origin["lines"][0]["citations"], len(origin["cited_by"])), (True, 1, 2))
+        self.assertEqual(a["status"], "current")
+
     def test_disputed_and_shared(self):
-        a = self.ask("Is the yard gate open on Sundays?")
+        with studio.studio(BINARY) as root:
+            a = self.ask("Is the yard gate open on Sundays?", root=root)
         self.assertEqual((a["status"], a["cites"]), ("disputed", ["E1", "E2"]))
         self.assertEqual(a["contrary"], [{"line": "E2", "against": "E1"}])
         council, visit = a["origins"]
@@ -169,13 +188,14 @@ class Rules(Studio):
     def test_gaps(self):
         for question, why in (("Do lanterns glow?", "its citations lead back to itself"),
                               ("Do ropes suit the lift?", "a note is cited as a whole and has 2 recorded lines, 1 of them with a replacement"),
+                              ("Do winch users need gloves?", "a citation leads nowhere this reader can see, or two lead to one place"),
                               ("Are stools oak?", "a citation leads nowhere this reader can see, or two lead to one place")):
             a = self.ask(question)
             self.assertEqual(a["status"], "current")
             self.assertIn(why, [g["why"] for g in a["gaps"]])
             self.assertIn("See gaps", a["follows"][-1])
         a = self.ask("When do quiet hours start?")
-        self.assertEqual((a["status"], a["basis"][0]["standing"]), ("current", "unconfirmed"))
+        self.assertEqual((a["status"], a["basis"][0]["standing"]), ("review", "unconfirmed"))
 
     def test_skipped_notes_are_told(self):
         with studio.studio(BINARY) as root:
@@ -287,6 +307,28 @@ class Model(Studio):
         self.assertEqual((none["status"], none["reason"], none["request_sent"]), ("refused", "over_budget", False))
         self.assertEqual(len(self.requests()), 2)
 
+    def test_a_line_that_history_matches_can_still_be_needed(self):
+        with studio.studio(BINARY) as root:
+            a = self.ask("How much?", *self.allow(), root=root, about="kg", use_model=True)
+            old, = [e for e in a["evidence"] if e["quote"] == studio.LIFTS_80]
+            self.assertEqual((old["role"], old["needed"]), ("previous", True))   # the pallets rest on it
+            tight = self.allow(max_bytes=a["assistance"]["request_bytes"] - 1)
+            got = self.ask("How much?", *tight, root=root, about="kg", use_model=True)["assistance"]
+            self.assertEqual((got["reason"], got["request_sent"]), ("over_budget", False))
+
+    def test_shared_origin_is_told(self):
+        with studio.studio(BINARY) as root:
+            self.ask("Is the yard gate open on Sundays?", *self.allow(), root=root, use_model=True)
+        self.assertEqual(self.requests()[0]["shared_origins"], [{"lines": ["E1"], "cited_by": ["E3", "E4"]}])
+
+    def test_references_in_text(self):
+        given = "What does E990 say? See E98 [[Desk book]] and https://example.test/a."
+        for text, fine in (("E1 says so", True), ("E99 says so", False), ("E98 says so", False), ("e990 says so", False),
+                           ("the [[Desk book]] says so", True), ("the [[Desk]] says so", False), ("at https://example.test/a, yes", True),
+                           ("at https://example.test/", False), ("line #^83ee61277fb9", False), ("83ee61277fb9", False)):
+            raw = json.dumps({"inferences": [{"text": text, "cites": ["E1"], "confidence": "low"}], "uncertainty": "Some."}).encode()
+            self.assertEqual(assist.judge(raw, {"E1"}, given)[1], None if fine else "invented_citation", text)
+
     def test_bad_replies_are_refused_whole(self):
         for act, status, reason in (
                 ("invented", "rejected", "invented_citation"), ("invented_in_text", "rejected", "invented_citation"),
@@ -309,7 +351,9 @@ class Model(Studio):
         self.assertLess(time.monotonic() - begun, 20)
         with Client(self.root, *self.allow("hang")) as client:
             ident = client.start("Where is the kiln key?", use_model=True)
+            end = time.monotonic() + 15
             while len(self.requests()) < 2:
+                self.assertLess(time.monotonic(), end, "the second request never came")
                 time.sleep(0.02)
             client.send("notifications/cancelled", {"requestId": ident})
             self.assertEqual(client.ask("Where is the kiln key?")["status"], "current")   # and no reply to the first
