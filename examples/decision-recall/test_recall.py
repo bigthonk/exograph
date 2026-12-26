@@ -201,6 +201,9 @@ class Limits(unittest.TestCase):
         self.assertEqual(recall.find(search, "pane")["candidates"][0]["loc"], line["loc"])
         search.hits.return_value = [dict(alias, superseded_by=[line["loc"]]), line]
         self.assertFalse(recall.find(search, "pane")["candidates"])
+        for valid in ({"from": "2099"}, {"from": "2020", "to": "2021"}):
+            search.hits.return_value = [dict(alias, line={"valid": valid}), line]
+            self.assertFalse(recall.find(search, "pane")["candidates"])
         search.hits.return_value = [dict(alias, loc=dict(loc, lines=[i, i])) for i in range(1, 34)]
         with self.assertRaises(recall.Incomplete):
             recall.find(search, "pane")
@@ -258,6 +261,34 @@ class Limits(unittest.TestCase):
         self.assertEqual(context["reason"], {"kind": "same note", "source": exact["loc"],
                                              "terms": ["tolls"]})
         self.assertNotIn("replaces", context)
+
+        fragment["line"] = {"valid": {"from": "2020", "to": "2021"}}
+        self.assertEqual(recall.find(search, "Kiln tolls")["candidates"], [first])
+
+    def test_only_started_replacements_can_fork_or_leave_the_project(self):
+        loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}
+        old = {"loc": loc, "text": ["Oriole sells passes"]}
+        future = {"loc": dict(loc, lines=[2, 2]), "text": ["Sable sells tickets"],
+                  "line": {"valid": {"from": "2099"}}}
+        elsewhere = dict(future, loc=dict(loc, note="other/a.md"))
+        current = dict(future, line={"written": "2020"})
+        search = Mock()
+
+        def ask(*targets):
+            source = dict(old, superseded_by=[target["loc"] for target in targets])
+            search.hits.return_value = [source, *targets]
+            return recall.find(search, "Oriole sells")
+
+        for targets, expected in [([elsewhere], old), ([future, elsewhere], old),
+                                  ([current, elsewhere], current), ([elsewhere, current], current)]:
+            answer = ask(*targets)
+            self.assertNotIn("incomplete", answer)
+            candidate, = answer["candidates"]
+            self.assertEqual(candidate["loc"], expected["loc"])
+        with self.assertRaises(recall.Incomplete):
+            ask(current, dict(current, loc=dict(loc, lines=[3, 3])))
+        with patch.object(recall, "MAX_SUCCESSORS", 1), self.assertRaises(recall.Incomplete):
+            ask(future, elsewhere)
 
     def test_chain_cannot_cycle_leave_the_project_or_end_after_expiry(self):
         loc = {"vault": "org", "note": "a.md", "lines": [1, 1], "checksum": "a"}

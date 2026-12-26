@@ -17,6 +17,7 @@ PAGE = 50
 MAX_CALLS = 12
 MAX_BYTES = 1024 * 1024
 MAX_CHAIN = 8
+MAX_SUCCESSORS = 8
 ALIAS = re.compile(r'Alias: "([^"]{1,80})" = "([^"]{1,80})"', re.I)
 # Contract 4.2. Metadata can appear in noncanonical order or without provenance.
 METADATA = re.compile(
@@ -183,13 +184,19 @@ def follow(hit, lines, today):
     """Only the server's visible forward edges can join two claims (contract 4.4)."""
     chain = []
     while replacements := hit.get("superseded_by"):
-        if len(replacements) != 1:
+        if len(replacements) > MAX_SUCCESSORS:
             raise Incomplete
-        successor = lines.get(location(replacements[0]))
-        if (not successor or project(successor["loc"]) != project(hit["loc"])
-                or not start(successor)):
-            raise Incomplete
-        if start(successor) > today:
+        successor = None
+        for loc in replacements:
+            target = lines.get(location(loc))
+            if not target or not start(target):
+                raise Incomplete
+            if start(target) > today:
+                continue
+            if successor is not None or project(loc) != project(hit["loc"]):
+                raise Incomplete
+            successor = target
+        if successor is None:
             break
         if len(chain) == MAX_CHAIN or hit["loc"] in chain:
             raise Incomplete
@@ -217,8 +224,9 @@ def find(search, question):
             continue
         text = claim(hit)
         declaration = ALIAS.fullmatch(text)
-        if declaration:
-            if not hit.get("superseded_by") and start(hit) <= today and not expired(hit, today):
+        # Retain future lines for date checks on incoming links only.
+        if declaration and start(hit) <= today:
+            if not hit.get("superseded_by") and not expired(hit, today):
                 left, right = map(tokens, declaration.groups())
                 pairs = aliases[project(loc)]
                 if len(pairs) >= 64:
