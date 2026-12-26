@@ -258,6 +258,7 @@ function Panel({
   if (step.at === 'handoff') {
     return (
       <Handoff
+        heading={heading}
         listing={step.reading.after}
         close={() => stop(step.reading, 'none')}
         readDraft={async (key) => {

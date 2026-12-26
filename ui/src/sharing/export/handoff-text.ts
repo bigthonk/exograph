@@ -5,6 +5,7 @@ import { excludesCategory, excludesText, type Rules } from '../../briefing/redis
 import { complete } from '../../inspector/resume-draft';
 import { holdsOn, lineBody, textParts } from '../../provenance/model';
 import { buildNote } from '../../provenance/note';
+import { locatorText } from '../../provenance/plain';
 
 export interface Claim {
   words: string;
@@ -64,7 +65,8 @@ export function draftOf(
     const citations: string[] = [];
     let unavailable = false;
     for (const ref of line.sources) {
-      if (ref.resolved) citations.push(`Source · ${ref.target}${ref.at ? ' @' + ref.at : ''}`);
+      if (ref.resolved)
+        citations.push(`Source · ${ref.target}${ref.at ? ' · ' + locatorText(ref.at) : ''}`);
       else unavailable = true;
     }
     for (const pin of line.anchors) {

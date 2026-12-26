@@ -13,7 +13,7 @@ const path = 'plans/private-log.md';
 const period = { before: '2026-12-20', after: TODAY, label: 'This week' };
 const source = 'sources/private-会議.md';
 const words = 'Rehearse on the tablet 🦆';
-const text = `- [next] ${words} [[Nested#^abc123456def]] ${ANCHOR} #stated (by:scout@abcdef12 2026-12-22) src:[[${source}]] @m4`;
+const text = `- [next] ${words}\u202E [[Nested#^abc123456def]] ${ANCHOR} #stated (by:scout@abcdef12 2026-12-22) src:[[${source}]] p.42`;
 
 async function open() {
   const user = userEvent.setup();
@@ -33,7 +33,7 @@ async function open() {
         category: 'next',
         valid: { from: TODAY },
         author: CURSOR,
-        sources: [{ target: source, resolved: true, at: 'm4' }],
+        sources: [{ target: source, resolved: true, at: 'p.42' }],
         anchors: [{ anchor: ANCHOR, drift: 'none', basis: 'symbol', line: 1 }],
       }),
     ],
@@ -50,6 +50,7 @@ async function open() {
   );
   const view = render(panel('plans'));
   await user.click(await screen.findByRole('button', { name: 'Prepare a text copy' }));
+  expect(screen.getByRole('heading', { name: 'Prepare a text handoff' })).toHaveFocus();
   await user.selectOptions(screen.getByRole('combobox'), `${VAULT}/${path}`);
   await user.click(screen.getByRole('button', { name: 'Preview handoff' }));
   await screen.findByText(/Final handoff/);
@@ -82,7 +83,9 @@ it('copies exactly the visible UTF-8 text and rebuilds citations and counts afte
   const { user } = await open();
   const write = vi.spyOn(navigator.clipboard, 'writeText');
   expect(preview()).toContain(words);
-  expect(preview()).toContain(source);
+  expect(preview()).toContain('\\u202e');
+  expect(preview()).not.toContain('\u202e');
+  expect(preview()).toContain(`${source} · page 42`);
   expect(preview()).toContain(ANCHOR);
   expect(preview()).toContain('agent:cursor-ada');
   expect(preview()).not.toMatch(/private-log|canary|abc123456|Nested|scout/);
@@ -90,14 +93,14 @@ it('copies exactly the visible UTF-8 text and rebuilds citations and counts afte
   expect(write).toHaveBeenLastCalledWith(preview());
   await user.click(screen.getByRole('checkbox', { name: /Attribution/ }));
   await user.click(screen.getByRole('checkbox', { name: /private-会議/ }));
-  expect(preview()).not.toMatch(/private|m4|cursor|ada|\[2\]/);
+  expect(preview()).not.toMatch(/private|page 42|cursor|ada|\[2\]/);
   expect(preview()).toContain(`[1] Code · ${ANCHOR}`);
   expect(screen.queryByRole('alert')).toBeNull();
   await user.click(screen.getByRole('checkbox', { name: /code:\/\// }));
   expect(screen.getByRole('alert')).toHaveTextContent(/unsupported/i);
   const last = preview();
   expect(last).toContain('No citation included');
-  expect(last).not.toMatch(/\[1\]|code:|private|cursor|ada|canary|m4/);
+  expect(last).not.toMatch(/\[1\]|code:|private|cursor|ada|canary|page 42/);
   const bytes = new TextEncoder().encode(last);
   expect(screen.getByText(new RegExp(`${bytes.length} bytes`))).toBeVisible();
   await user.click(copy());

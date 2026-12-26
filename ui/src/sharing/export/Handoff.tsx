@@ -1,16 +1,17 @@
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 
 import { Button } from '../../components/Button';
 import { handoff, type Draft } from './handoff-text';
 import { isSource, isVisible, noteKey, type Listing } from './selection';
 
 interface Props {
+  heading: Ref<HTMLHeadingElement>;
   listing: Listing;
   readDraft: (key: string) => Promise<Draft | undefined>;
   close: () => void;
 }
 
-export function Handoff({ listing, readDraft, close }: Props) {
+export function Handoff({ heading, listing, readDraft, close }: Props) {
   const [key, setKey] = useState('');
   const [draft, setDraft] = useState<Draft>();
   const [busy, setBusy] = useState(false);
@@ -33,18 +34,26 @@ export function Handoff({ listing, readDraft, close }: Props) {
   const preview = draft && handoff({ ...draft, claims }, omitted, attribution);
   const citations = new Set(claims.flatMap((claim) => claim.citations));
 
+  function clearDraft() {
+    setDraft(undefined);
+    setAttribution(true);
+    setOmitted(new Set());
+    setRemoved(new Set());
+  }
+
   async function check() {
     setBusy(true);
     setMessage('');
     const fresh = await readDraft(key);
     if (!fresh || (draft && JSON.stringify(draft) !== JSON.stringify(fresh))) {
-      setDraft(undefined);
-      setMessage('The note changed or could not be checked. Nothing was copied. Start again.');
+      clearDraft();
+      setMessage(
+        draft
+          ? 'The note changed or could not be checked. Nothing was copied. Start again.'
+          : 'This note could not be checked for a preview. Try again or choose another note.',
+      );
     } else if (!preview) {
       setDraft(fresh);
-      setAttribution(true);
-      setOmitted(new Set());
-      setRemoved(new Set());
     } else {
       try {
         await navigator.clipboard.writeText(preview.text);
@@ -61,7 +70,9 @@ export function Handoff({ listing, readDraft, close }: Props) {
       aria-label="Text handoff"
       className="mx-auto flex w-full max-w-3xl flex-col gap-4 rounded-lg border border-line bg-surface p-5 text-md text-fg"
     >
-      <h2 className="text-2xl">Prepare a text handoff</h2>
+      <h2 ref={heading} tabIndex={-1} className="text-2xl">
+        Prepare a text handoff
+      </h2>
       <p>
         This handoff contains private text. Choose one note for {listing.day}. Check the words
         themselves for names, paths and links. A copy grants no access and cannot be recalled.
@@ -74,7 +85,7 @@ export function Handoff({ listing, readDraft, close }: Props) {
           disabled={busy}
           onChange={(event) => {
             setKey(event.target.value);
-            setDraft(undefined);
+            clearDraft();
             setMessage('');
           }}
         >
