@@ -28,14 +28,12 @@ That candidate was never tagged.
 | Hold | Why | Owner | Next step |
 | --- | --- | --- | --- |
 | [#571](https://github.com/bigthonk/exograph/issues/571), retirement | No matched agent trial of the rewrite and the original has been run. The [423 replayed tool calls](../../../eval/compare/retirement/README.md) gave equal answers, on an earlier build. | Benchmark maintainer | The owner decides on the paid trials. None was started here. |
+| [#350](https://github.com/bigthonk/exograph/issues/350), retirement | UI parity passed on the published program of both Linux platforms, not on the Macs. All five failures on macOS Intel and six of the nine on Apple silicon are time limits, and GitHub's virtual Macs are [too slow to judge them](../../ui/PARITY.md#the-failures-on-macos). | UI maintainer | `npm run parity` on a real Mac of each kind ([guide](../../ui/PARITY.md#do-it-again)), or the owner accepts this record. |
 | [#352](https://github.com/bigthonk/exograph/issues/352), retirement | Moving the source changes every build path, and its list of files tied to the original is open. | Release owner | The release is out, so this can start. Then build a new candidate and repeat every check. |
 
 Holds on **retirement** don't hold a release. They keep the original in the repository.
 
 ### Closed since
-
-**#350** held retirement until UI parity had passed on the published archive of each platform.
-[It has](../../ui/PARITY.md#published-release-020-2026-12-26).
 
 These three held the release until the last candidate.
 
@@ -92,8 +90,9 @@ These three held the release until the last candidate.
   failed `first_minutes` here: on a phone, the buttons of a note's panel lay over the date slider.
   [Web](https://github.com/bigthonk/exograph/actions/runs/51793749661) failed on `main` for the same reason.
   [#811](https://github.com/bigthonk/exograph/pull/811) fixed it, and 0.2.0 has it.
-- **UI parity** (#350): 286 of 286 checks passed on the published program of each platform, strict, local and hosted.
-  [The record](../../ui/PARITY.md#published-release-020-2026-12-26) has the reports, the root UI and API tests, the opener and plain MCP.
+- **UI parity** (#350), strict, local and hosted, on the published programs: 286 of 286 on both Linux platforms, **277 of 286 on
+  macOS Apple silicon and 281 of 286 on macOS Intel**. [The record](../../ui/PARITY.md#published-release-020-2026-12-26) has the
+  reports, the cause of each failure, the root UI and API tests, the opener and plain MCP.
 - **Also asked:** the 12 questions of [`compare.py`](../next-release/compare.py), of 0.1.0 and of the published
   0.2.0 on Linux x86-64. The only answer that differs from those of the last candidate is `--version`, which is now `exograph 0.2.0`.
 
@@ -117,7 +116,8 @@ passed in both runs. The repaired drill checks a write that came too late in ful
 the tag's own.
 
 **`first_minutes`, on macOS Apple silicon.** One journey, "by keyboard alone, the first note takes the place of the steps", can miss the
-message about the first note. It passed in the nine checks and in the parity run, and @@FIRST@@ on the published program.
+message about the first note. On the published program it passed in the nine checks, failed once in the parity run (on a phone, local), and
+passed 156 of 160 [repeats](https://github.com/bigthonk/exograph/actions/runs/51877046535). All four failures there were this message.
 
 **Part of that was a fault of the program, and 0.2.0 has it.** When the page reads the map between the first note and its live event, the
 steps go without "Saved, waiting for the map". That is right, since the note is there. But 0.2.0 then neither names nor selects

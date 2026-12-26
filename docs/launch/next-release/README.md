@@ -65,7 +65,8 @@ before the upgrade could be restored, without what was written later.
 
 `compare.py` opens no page. These journeys ran, local and hosted, on 26 December 2026, on the
 published program of each of the four platforms, as part of the [parity check](../../ui/PARITY.md#published-release-020-2026-12-26).
-All 55 runs in their five files passed on each, in Chromium.
+All 55 runs in their five files passed on both Linux platforms and macOS Intel, in Chromium. On macOS Apple silicon 54 did: the first note's
+journey on a phone failed once, by [a known fault](../release-review/README.md#the-two-checks-that-race).
 
 | The notes say | Journeys that open it |
 | --- | --- |
@@ -89,7 +90,7 @@ version. A part that no page opens does not belong in the notes.
 | --- | --- | --- | --- | --- | --- |
 | Linux x86-64 | Ubuntu 24.04 | Passed | Both give it | Opened | Asked |
 | Linux arm64 | Ubuntu 24.04 | Passed | Both give it | Opened | Not asked |
-| macOS Apple silicon | macOS 15 | Passed | Both give it | Opened | Not asked |
+| macOS Apple silicon | macOS 15 | Passed | Both give it | Opened, one failed | Not asked |
 | macOS Intel | macOS 15 | Passed | Both give it | Opened | Not asked |
 
 The second column is the workflow run's. The [handoff check](../../../eval/release_handoff/README.md)

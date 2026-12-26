@@ -136,12 +136,13 @@ matrix: `npm test` compares it with Playwright's own list. The runner compares b
 | `rewrite-x86_64-unknown-linux-gnu` | [report](parity/rewrite-x86_64-unknown-linux-gnu.md) |
 | `rewrite-x86_64-unknown-linux-musl` | [report](parity/rewrite-x86_64-unknown-linux-musl.md), the [published 0.2.0](#published-release-020-2026-12-26) |
 | `rewrite-aarch64-unknown-linux-musl` | [report](parity/rewrite-aarch64-unknown-linux-musl.md), the published 0.2.0 |
-| `rewrite-aarch64-apple-darwin` | [report](parity/rewrite-aarch64-apple-darwin.md), the published 0.2.0 |
-| `rewrite-x86_64-apple-darwin` | [report](parity/rewrite-x86_64-apple-darwin.md), the published 0.2.0 |
+| `rewrite-aarch64-apple-darwin` | [report](parity/rewrite-aarch64-apple-darwin.md), the published 0.2.0, **not passed** |
+| `rewrite-x86_64-apple-darwin` | [report](parity/rewrite-x86_64-apple-darwin.md), the published 0.2.0, **not passed** |
 
 ## Published release 0.2.0, 2026-12-26
 
-**Passed on all four platforms.** The programs are those of the public
+**Passed on both Linux platforms, not passed on either Mac.** [What failed there](#the-failures-on-macos) is mostly time limits
+that GitHub's virtual Macs can't keep. The programs are those of the public
 [v0.2.0](https://github.com/bigthonk/exograph/releases/tag/v0.2.0), each installed by the release's own
 `install.sh` into an empty folder, and each stamped with the tag's commit
 `8f98e09245db7552a2be5c3d8576f72434e62238`. The journeys came from a clean checkout of that commit.
@@ -150,8 +151,8 @@ matrix: `npm test` compares it with Playwright's own list. The runner compares b
 |---|---|---|---|---|
 | `x86_64-unknown-linux-musl` | Ubuntu 24.04, a large machine | 286 of 286 | 1 of 1, 82 of 82 | 30 of 30 |
 | `aarch64-unknown-linux-musl` | Ubuntu 24.04, GitHub's | 286 of 286 | 1 of 1, 82 of 82 | 30 of 30 |
-| `aarch64-apple-darwin` | macOS 15.8, GitHub's | 286 of 286 | 1 of 1, 81 of 81 | 30 of 30 |
-| `x86_64-apple-darwin` | macOS 15.8, GitHub's | 286 of 286 | 1 of 1, 81 of 81 | 30 of 30 |
+| `aarch64-apple-darwin` | macOS 15.8, GitHub's | **277 of 286** | 1 of 1, 81 of 81 | 30 of 30 |
+| `x86_64-apple-darwin` | macOS 15.8, GitHub's | **281 of 286** | 1 of 1, 81 of 81 | 30 of 30 |
 
 | Target | SHA-256 of the archive | SHA-256 of the installed `exograph` |
 |---|---|---|
@@ -163,7 +164,7 @@ matrix: `npm test` compares it with Playwright's own list. The runner compares b
 GitHub's machines ran the parity check and the tests in [one run](https://github.com/bigthonk/exograph/actions/runs/51875497991), each
 once, and the opener and MCP in [another](https://github.com/bigthonk/exograph/actions/runs/51877044538). Both are from a
 [scratch branch](https://github.com/bigthonk/exograph/tree/bigthonk/i350-scratch-native) that is never merged and has the scripts. In the first
-run the parity jobs end red after their passed report: a later step lacked its script, which the second run has.
+run the Linux arm64 parity job ends red after its passed report: a later step lacked its script, which the second run has.
 
 - **Parity** is 140 local and 143 hosted browser journeys and three process scenarios, with none omitted, in Chromium
   without a window. The reports have the areas and what no journey covers.
@@ -179,6 +180,29 @@ run the parity jobs end red after their passed report: a later step lacked its s
 
 **Not checked:** a desktop's own browser, other browsers than Chromium, macOS other than 15, Linux other than
 Ubuntu 24.04. The other checks of these files are in the [release review](../launch/release-review/README.md).
+
+### The failures on macOS
+
+| Check | Apple silicon | Intel | Cause |
+|---|---|---|---|
+| Atlas pan and zoom: no frame over 50 ms | local, hosted | local, hosted | The machine is too slow to judge it |
+| Palette open within 50 ms | local, hosted | local, hosted | The same |
+| Select, facet and drawer within 100 ms | local, hosted | hosted | The same |
+| The first note takes the place of the steps, on a phone | local | | [#854](https://github.com/bigthonk/exograph/issues/854), in part a fault of 0.2.0 |
+| Quick capture: a stale edit keeps the draft | hosted | | The check scans during a fade |
+| By keyboard to Setup and back, at 390px | local | | The same |
+
+- **The time limits** were [measured again](https://github.com/bigthonk/exograph/actions/runs/51877444544) beside a plain page that has nothing of Exograph. On that page,
+  one frame in twenty came about 67 ms or more after the one before, with nothing to draw. A key took up to 74 ms to reach the screen
+  on Apple silicon and 55 ms on Intel. These machines have three and four cores and draw without a graphics card. Exograph's own drawing took 2.6 to
+  5.6 ms at the 95th percentile (limit 16.7). Still, the pan and zoom check failed all 40 times, with frames of up to 210 ms. **So the limits are not shown to hold on a
+  Mac, and not shown to fail.** That takes a real one.
+- **The two fades.** axe read the contrast of a dialog while it appeared, or of a button while it changed colour. Repeated on
+  Apple silicon, quick capture passed 14 of 16 and the way to Setup 15 of 16, and all three failures were that contrast. On Linux, the published
+  program failed on the same elements once its animations were slowed down, and passed at the same slow speed
+  when the scan waited for them to end. The colours at rest pass. The check should wait. It doesn't yet.
+- **#854** is described in the [release review](../launch/release-review/README.md#the-two-checks-that-race). The note is written and
+  on the map, but 0.2.0 can leave it without its name and selection. `main` has the fix.
 
 ### Do it again
 

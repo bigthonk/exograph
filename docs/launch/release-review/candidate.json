@@ -20,6 +20,14 @@
    "next": "The owner decides on the paid trials. None was started here."
   },
   {
+   "id": "#350",
+   "holds": "retirement",
+   "targets": "all",
+   "owner": "UI maintainer",
+   "why": "UI parity passed on the published program of both Linux platforms, not on the Macs. All five failures on macOS Intel and six of the nine on Apple silicon are time limits, and GitHub's virtual Macs are [too slow to judge them](../../ui/PARITY.md#the-failures-on-macos).",
+   "next": "`npm run parity` on a real Mac of each kind ([guide](../../ui/PARITY.md#do-it-again)), or the owner accepts this record."
+  },
+  {
    "id": "#352",
    "holds": "retirement",
    "targets": "all",
