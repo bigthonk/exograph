@@ -7,6 +7,7 @@ With the archives, `--release`, `--name` and `--original` as for run.py also pla
 real upgrade: each phase must then fail, and for the reason given.
 """
 import argparse
+import collections
 import copy
 import json
 import pathlib
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 import unittest.mock
 from concurrent.futures import ProcessPoolExecutor
@@ -324,6 +326,34 @@ class Stopping(unittest.TestCase):
                 self.assertIn(words, str(caught.exception))
 
 
+class CutOff(unittest.TestCase):
+    """stopped_writes, with made-up ends in place of a program."""
+
+    def writes(self, late):
+        """What it reports when the first `late` tries of each write find the index whole."""
+        drill, asked = object.__new__(run.Drill), collections.Counter()
+        drill.report = {}
+
+        def one(n):
+            asked[n] += 1
+            return (True, "too late") if asked[n] <= late else (False, "landed")
+        drill.stopped_write = one
+        drill.stopped_writes()
+        return drill.report
+
+    def test_a_write_that_came_too_late_is_made_again(self):
+        """And does not count as one that was cut off."""
+        for late in (0, 1, run.TRIES + 2):
+            self.assertEqual(self.writes(late), {"killed writes": {"landed": run.WRITES},
+                                                 "tries it took to cut them off there": [late + 1] * run.WRITES})
+
+    def test_it_ends(self):
+        with unittest.mock.patch.object(run, "DEADLINE", 0):
+            self.assertEqual(self.writes(run.TRIES - 1)["killed writes"], {"landed": run.WRITES})
+            with self.assertRaisesRegex(AssertionError, "no try cut write 0 off before the index was whole: %d tries" % run.TRIES):
+                self.writes(run.TRIES)
+
+
 class Recipe(unittest.TestCase):
     text = run.RECIPE.read_text(encoding="utf-8")
 
@@ -399,6 +429,81 @@ def planted(args, base, code, phases):
     return run.group(base / "0", old, bad, None, phases)
 
 
+def lose(drill, *_):
+    ferry = drill.root / "vaults" / made.VAULT / made.FERRY
+    ferry.write_text("".join(x for x in ferry.read_text().splitlines(True) if "Told while" not in x))
+
+
+def alter(drill, _, answered):
+    ferry, until = drill.root / "vaults" / made.VAULT / made.FERRY, time.monotonic() + made.DEADLINE
+    while not answered and "[note] Told while" not in ferry.read_text():
+        made.require(time.monotonic() < until, "the unanswered line never came")
+    if not answered:
+        ferry.write_text(ferry.read_text().replace("[note] Told while", "[fact] Told while"))
+
+
+def stray(drill, _, answered):
+    """The unanswered line is gone, and the one written again goes to another note."""
+    if not answered:
+        alter(drill, _, answered)
+        lose(drill)
+        drill.strays = True
+
+
+def end(how):
+    def ended(_, session, *__):
+        session.proc.send_signal(how)
+        session.proc.wait(made.DEADLINE)
+    return ended
+
+
+# {what goes wrong in the first try of a cut-off write, which comes too late: (it, words of the failure)}
+LATE = {
+    "nothing else": (lambda *_: None, None),
+    "loses the answered line": (lose, "a write that was answered is lost"),
+    "an unanswered line is of another kind": (alter, "a write that was cut off is not what was asked for: - [fact] Told"),
+    "a line written again goes to another note": (stray, "a write to %s went to %s" % (made.FERRY, made.PLAN)),
+    "the server ends": (end(signal.SIGTERM), "the server ended by itself with 0"),
+    "the server ends at the kill": (
+        lambda _, session, *__: setattr(session, "kill", lambda: end(signal.SIGTERM)(None, session)),
+        "the server ended by itself with 0"),
+    "the server is killed": (end(signal.SIGKILL), "the server ended by itself with -9"),
+}
+
+
+def too_late(args, base, name):
+    """The candidate itself, when the first try of each cut-off write comes after the index is
+    whole, as it does when the write takes long."""
+    late = set()
+
+    def one(drill, n, write=run.Drill.stopped_write):
+        stamp, until = drill.root / "index/rattle-v1/vault/stamp", time.monotonic() + made.DEADLINE
+
+        def slow(ask, answered):
+            def then(session, tool, *rest, **arguments):
+                answer = ask(session, tool, *rest, **arguments)
+                if tool == "note_append" and n not in late:
+                    late.add(n)
+                    while not stamp.exists() and time.monotonic() < until:
+                        time.sleep(0.001)
+                    made.require(stamp.exists(), "the first index was never whole")
+                    LATE[name][0](drill, session, answered)
+                return answer
+            return then
+
+        def astray(session, tool, ask=made.Session.ask, **arguments):
+            if tool == "note_append" and getattr(drill, "strays", False):
+                _, plan = ask(session, "read", vault=made.VAULT, note=made.PLAN)
+                arguments.update(note=made.PLAN, expected_checksum=plan["loc"]["checksum"])
+            return ask(session, tool, **arguments)
+        with unittest.mock.patch.multiple(made.Session, get=slow(made.Session.get, True), ask=astray,
+                                               send=slow(made.Session.send, False)):
+            return write(drill, n)
+    with unittest.mock.patch.object(run.Drill, "stopped_write", one):
+        old, new = run.releases(base, args)
+        return run.group(base / "0", old, new, None, ["stopped_writes"])
+
+
 def plant(args):
     """Each fault must fail the drill for its own reason, and the same wrapper without one pass."""
     wrong = 0
@@ -407,10 +512,19 @@ def plant(args):
         cases = {"(no fault)": (":", ["every_client", "pages"], None), **FAULTS}
         running = {name: pool.submit(planted, args, base / str(n), code, phases)
                    for n, (name, (code, phases, _)) in enumerate(cases.items())}
+        late = {name: pool.submit(too_late, args, base / ("late %d" % n), name) for n, name in enumerate(LATE)}
         for name, (_, _, words) in cases.items():
             got = running[name].result()
             fine = not isinstance(got, str) if words is None else isinstance(got, str) and words in got.splitlines()[-1] + got
             print("%-8s %s" % (("passed" if words is None else "caught") if fine else "MISSED", name))
+            if not fine:
+                wrong += 1
+                print(got)
+        for name, (_, words) in LATE.items():
+            got = late[name].result()
+            fine = (not isinstance(got, str) and min(got["tries it took to cut them off there"]) > 1) if words is None else (
+                isinstance(got, str) and words in got)
+            print("%-8s a first try too late for each write, and %s" % (("passed" if words is None else "caught") if fine else "MISSED", name))
             if not fine:
                 wrong += 1
                 print(got)

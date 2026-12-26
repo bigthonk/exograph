@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../api/client';
 import type { AtlasSnapshot, VaultState } from '../data';
 import { buildScene, buildWorld, NO_FILTERS } from '../model';
-import { destinationOf, firstMemoryOf, hidesEveryNote, stageOf } from './stage';
+import { destinationOf, firstMemoryOf, hidesEveryNote, onlyNoteOf, stageOf } from './stage';
 import { FAILURES, SESSION } from './testing';
 
 const at = (notes: Record<string, number>, more: Partial<AtlasSnapshot> = {}): AtlasSnapshot => ({
@@ -177,5 +177,39 @@ describe('where the first memory goes and is', () => {
     const ahead = { ...none, held: 1, vaults: new Map([['person/alice', listed]]) };
     expect(firstMemoryOf(ahead, write)).toBe(write);
     expect(firstMemoryOf(ahead, null)).toEqual({ vault: 'person/alice' });
+  });
+
+  it('knows the only note on the map, at Now and from a whole listing', () => {
+    const listed = (more: Partial<VaultState> = {}) => {
+      const folders = [{ path: '', notes: [{ path: 'a.md' }] }];
+      const whole = { status: 'ready', loaded: 1, total: 1, partial: false, cut: false };
+      return new Map([['person/alice', { ...whole, folders, ...more } as unknown as VaultState]]);
+    };
+    // The listing is ahead of the overview, or level with it.
+    expect(onlyNoteOf({ ...none, vaults: listed() })).toEqual(write);
+    const one = at({ org: 0, 'person/alice': 1 }, { vaults: listed() });
+    expect(onlyNoteOf(one)).toEqual(write);
+    // Counted, and not listed yet.
+    expect(onlyNoteOf({ ...one, vaults: new Map() })).toEqual({ vault: 'person/alice' });
+    const before = listed({ loaded: 0, total: 0, folders: [] });
+    expect(onlyNoteOf({ ...one, vaults: before })).toEqual({ vault: 'person/alice' });
+    // None, two, and another day, or one that is asked for.
+    expect(onlyNoteOf(none)).toBeNull();
+    expect(onlyNoteOf(at({ 'person/alice': 2 }, { vaults: listed() }))).toBeNull();
+    expect(onlyNoteOf(at({ org: 1, 'person/alice': 1 }, { vaults: listed() }))).toBeNull();
+    expect(onlyNoteOf({ ...one, asOf: '2026-01-01' })).toBeNull();
+    expect(onlyNoteOf({ ...one, pendingAsOf: '2026-01-01' })).toBeNull();
+    // One that is listed, of more, here or in another vault.
+    for (const more of [{ loaded: 2 }, { total: 2 }, { cut: true }, { partial: true }]) {
+      expect(onlyNoteOf({ ...none, vaults: listed(more) })).toBeNull();
+    }
+    for (const more of [{ total: 1 }, { cut: true }]) {
+      const [org] = listed({ loaded: 0, total: 0, folders: [], ...more }).values();
+      if (!org) throw new Error('no listing');
+      expect(onlyNoteOf({ ...one, vaults: new Map([...listed(), ['org', org]]) })).toBeNull();
+    }
+    expect(
+      onlyNoteOf({ ...one, overview: one.overview && { ...one.overview, cut: true } }),
+    ).toBeNull();
   });
 });

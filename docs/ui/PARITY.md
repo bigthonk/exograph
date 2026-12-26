@@ -160,8 +160,10 @@ matrix: `npm test` compares it with Playwright's own list. The runner compares b
 | `aarch64-apple-darwin` | `bc84c97a5135f7ce79ce3d62b365959378925585377afd13f16278f86a84ef54` | `d2cc80b87fba036994ba85156672fc18d3fc6abe9fff59ad9da3da47391fda7e` |
 | `x86_64-apple-darwin` | `ebdbdcb649102e2ba778ed89f19f5b0e30ede979d807ece3b9a329c2c1ec0b48` | `fbbf3c6a595c94f1e82ececb7d4758c0b4db12eb2640edb2c24723858bcd74ff` |
 
-GitHub's machines ran all this in [one run](https://github.com/bigthonk/exograph/actions/runs/51875497991), from a
-[scratch branch](https://github.com/bigthonk/exograph/tree/bigthonk/i350-scratch-native) that is never merged.
+GitHub's machines ran the parity check and the tests in [one run](https://github.com/bigthonk/exograph/actions/runs/51875497991), each
+once, and the opener and MCP in [another](https://github.com/bigthonk/exograph/actions/runs/51877044538). Both are from a
+[scratch branch](https://github.com/bigthonk/exograph/tree/bigthonk/i350-scratch-native) that is never merged and has the scripts. In the first
+run the parity jobs end red after their passed report: a later step lacked its script, which the second run has.
 
 - **Parity** is 140 local and 143 hosted browser journeys and three process scenarios, with none omitted, in Chromium
   without a window. The reports have the areas and what no journey covers.

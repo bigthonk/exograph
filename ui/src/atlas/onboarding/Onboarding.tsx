@@ -23,9 +23,9 @@ import type { StreamStatus } from '../../live/types';
 import type { AtlasSnapshot } from '../data';
 import { CopyPrompt } from './CopyPrompt';
 import { FirstPlace } from './FirstPlace';
-import { destinationOf, firstMemoryOf, hasNotes, stageOf } from './stage';
+import { destinationOf, firstMemoryOf, hasNotes, onlyNoteOf, stageOf } from './stage';
 import type { FirstMemory, Stage } from './stage';
-import { useFirstWrite } from './useFirstWrite';
+import { LATE_MS, useFirstWrite } from './useFirstWrite';
 
 export interface OnboardingProps {
   session: Session;
@@ -46,7 +46,10 @@ export interface OnboardingProps {
   onNow: () => void;
   /** Opens quick capture. Without it, only the assistant's way is offered. */
   onAdd?: () => void;
-  /** The empty map has its first note. Called once. */
+  /**
+   * The empty map has its first note. Called once, and once more when only the vault could be
+   * told at first: a map read before the write's live event came has the note ahead of it.
+   */
   onFirstMemory?: (memory: FirstMemory) => void;
   /**
    * The first write and whether it is late, from a page that watches for it (`useFirstWrite`)
@@ -418,7 +421,15 @@ export function Onboarding(props: OnboardingProps) {
   const { write, late } = props.firstWrite ?? seen;
   // An empty map at Now was shown; then notes came, and that is said once.
   const [waited, setWaited] = useState(false);
-  const [arrival, setArrival] = useState<{ first: FirstMemory | null; told: boolean } | null>(null);
+  const [arrival, setArrival] = useState<{
+    first: FirstMemory | null;
+    /**
+     * The note it is, while the live event of its write is awaited. Undefined until it is
+     * listed: a count does not say which note it counted. Null once no event is awaited.
+     */
+    only: string | null | undefined;
+    told: boolean;
+  } | null>(null);
   const onMap = hasNotes(snapshot);
   // Once a note was there, a write seen before it is no longer awaited.
   const awaited = arrival === null ? write : null;
@@ -428,10 +439,31 @@ export function Onboarding(props: OnboardingProps) {
     setArrival({
       first:
         (props.waited ?? waited) && snapshot.asOf === null ? firstMemoryOf(snapshot, write) : null,
+      only: undefined,
       told: false,
     });
   } else if (!waited && (stage.kind === 'first-write' || (stage.kind === 'empty' && !stage.cut))) {
     setWaited(true);
+  }
+  // The map can be read before the event of the write comes, which then says that this note is
+  // the one. Another in its place is not the first, and nor is it told of after a past date.
+  const unnamed =
+    arrival?.first && arrival.first.note === undefined && arrival.only !== null && !arrival.told
+      ? arrival
+      : null;
+  if (unnamed) {
+    const now = onlyNoteOf(snapshot);
+    if (
+      now === null ||
+      now.vault !== unnamed.first?.vault ||
+      (unnamed.only !== undefined && now.note !== unnamed.only)
+    ) {
+      setArrival({ ...unnamed, only: null });
+    } else if (now.note !== undefined && write?.vault === now.vault && write.note === now.note) {
+      setArrival({ ...unnamed, first: write });
+    } else if (now.note !== undefined && unnamed.only === undefined) {
+      setArrival({ ...unnamed, only: now.note });
+    }
   }
   // Coming back from a filter, a date or an emptied map is no first note.
   if (arrival && !arrival.told && stage.kind !== 'shown') setArrival({ ...arrival, told: true });
@@ -443,6 +475,18 @@ export function Onboarding(props: OnboardingProps) {
   useEffect(() => {
     if (first) report.current?.(first);
   }, [first]);
+  // An event that is still not there is not waited for: a later write is no first note. One that
+  // came in time can wait for the listing.
+  const waiting = unnamed !== null && write === null;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => {
+      setArrival((now) => now && { ...now, only: null });
+    }, LATE_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [waiting]);
 
   // The panel changed or went with the focus in it: the focus goes to the next one, or on.
   const panel = useRef<HTMLElement>(null);

@@ -102,7 +102,26 @@ These three held the release until the last candidate.
 [#854](https://github.com/bigthonk/exograph/issues/854) found that two of the checks can lose a race, and
 [#856](https://github.com/bigthonk/exograph/pull/856) repairs both. 0.2.0 was tagged before it, so its own checkout has the checks as they were.
 
-@@RACES@@
+**`upgrade`, on Linux arm64.** The drill wants a client killed while the first index is still being made. There, the index was at
+times whole before the kill, and the drill stopped with "the write came after the index was whole". It says nothing of the program.
+
+| Drill, on the published Linux arm64 archive | Passed |
+| --- | --- |
+| As it was at the tag, in the first run of the nine checks | 0 of 1 |
+| As it was at the tag, [repeated](https://github.com/bigthonk/exograph/actions/runs/51875497991) | 17 of 30, and all 13 failures were this one |
+| Repaired by #856, in [one more run](https://github.com/bigthonk/exograph/actions/runs/51876110302) of the nine checks | 1 of 1 |
+| Repaired by #856, repeated in the same run | 10 of 10. In 3 of them a write came too late and was made again |
+
+The record in `results/` is of that one more run, made once. Its source was the tag's, with `eval/launch_upgrade` of #856. The other eight checks
+passed in both runs. The repaired drill checks a write that came too late in full, then makes it again. In the other three records the drill is
+the tag's own.
+
+**`first_minutes`, on macOS Apple silicon.** One journey, "by keyboard alone, the first note takes the place of the steps", can miss the
+message about the first note. It passed in the nine checks and in the parity run, and @@FIRST@@ on the published program.
+
+**Part of that was a fault of the program, and 0.2.0 has it.** When the page reads the map between the first note and its live event, the
+steps go without "Saved, waiting for the map". That is right, since the note is there. But 0.2.0 then neither names nor selects
+that note. The note itself is written and on the map. #856 fixed this on `main`, after the tag, so the next version has the fix.
 
 ## Claims against this build
 
