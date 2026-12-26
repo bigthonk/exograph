@@ -25,7 +25,8 @@ a vault, even if there is a folder with that name.
 The palette reads the current note with your session and checks again on Enter.
 It opens the cited line even if another line replaced it. Identical lines share
 an ID. The Inspector selects the first. **No exact match** means the title
-differed or a complete read ruled out the line. **Could not verify** includes
+differed or the note has no such observation. Files in `sources/` have no
+observation IDs. Omit the anchor to open one. **Could not verify** includes
 unavailable notes, lost access, incomplete replies and checks that would take
 more than 25 read requests. It says nothing about whether a private note exists.
 

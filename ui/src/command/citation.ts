@@ -1,7 +1,7 @@
 import { ApiError, type ApiClient } from '../api/client';
 import type { NoteLoc, ReadArgs, Session } from '../api/generated';
 import { parseFrontmatter } from '../provenance/frontmatter';
-import { noteTitle, textByLine } from '../provenance/note';
+import { isSource, noteTitle, textByLine } from '../provenance/note';
 import { parseTypedQuery } from '../search/grammar';
 import { isNoteLoc } from '../search/loc';
 
@@ -27,11 +27,19 @@ export function parseCitation(query: string, session: Session): Citation | strin
   const wiki = text.startsWith('[[');
   const malformed = 'Use a note path or [[Title]]. A line ID needs #^ and 12 hex digits.';
   const inner = wiki ? text.slice(2, -2) : text;
-  const vault =
-    prefix.exec(inner)?.[1] ??
-    session.vaults.read.find((v) => inner.startsWith(v + '/') || inner.startsWith(v + ':'));
-  if (!wiki && !text.includes('#^')) {
-    if (!/\.md(?:#|$)/.test(text)) return null;
+  const plain = !wiki && !text.includes('#^');
+  if (plain && !/\.md(?:#|$)/.test(text)) return null;
+  let vault = prefix.exec(inner)?.[1];
+  if (!vault) {
+    for (const id of session.vaults.read) {
+      if (
+        id.length > (vault?.length ?? 0) &&
+        (inner.startsWith(id + '/') || inner.startsWith(id + ':'))
+      )
+        vault = id;
+    }
+  }
+  if (plain) {
     // Keep "who wrote README.md" as search. Brackets make a spaced path explicit.
     if (!vault && /\s/.test(text)) return null;
     // In particular, path:foo.md and vault:org foo.md are ordinary search facets.
@@ -111,6 +119,9 @@ export async function resolveCitation(
       if (loc.vault !== first.vault || loc.note !== first.note || loc.checksum !== first.checksum)
         return { message: unavailable };
       const found = { vault: loc.vault, note: loc.note };
+      // Sources contain plain text only. A detailed read omits lines for them
+      // because no observation ID can refer to a line of source text.
+      if (line && isSource(loc.note)) return { message: missing };
       if (titleText) {
         for (const [n, text] of textByLine(read)) titleText.set(n, text);
         // A heading or closed frontmatter can establish the title early. The

@@ -168,6 +168,24 @@ describe('palette citations', () => {
       vault: 'eng',
       note: 'my note.md',
     });
+    const nested = { ...SESSION, vaults: { read: ['eng', 'eng/core'], write: [] } };
+    for (const text of ['eng/core:plan.md', 'eng/core/plan.md']) {
+      expect(parseCitation(text, nested)).toMatchObject({ vault: 'eng/core', note: 'plan.md' });
+    }
+  });
+
+  it('remembers an independent Inspector visit after the Atlas selection changes', async () => {
+    const router = renderApp(
+      fakeClient({}, session),
+      '/inspect?vault=org&note=plan.md&via=citation',
+    );
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(recentNotes()).toEqual([]);
+    await act(() => router.navigate('/atlas?vault=org&note=other.md'));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await act(() => router.navigate('/inspect?vault=org&note=plan.md'));
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(recentNotes()).toEqual([{ vault: 'org', note: 'plan.md', title: 'plan' }]);
   });
 
   it('checks a Unicode path in a nested vault and escapes it as data', async () => {
@@ -235,6 +253,12 @@ describe('palette citations', () => {
       /No exact match/,
     ],
     ['[[Flexible Location]]', answer, /No exact match/],
+    [
+      `org:sources/spec.md#^${line_id}`,
+      { loc: { ...loc, note: 'sources/spec.md' }, text: '# Spec', truncated: false },
+      /No exact match/,
+    ],
+    [citation, { loc, text: '# Spec', truncated: false }, /Could not verify/],
     [citation, { ...answer, loc: { ...loc, vault: 'team/quay' } }, /Could not verify/],
     [citation, { ...answer, loc: { ...loc, note: 'other/' + loc.note } }, /Could not verify/],
     [citation, { ...answer, lines: [], cut: true }, /Could not verify/],

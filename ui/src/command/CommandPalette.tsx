@@ -88,6 +88,7 @@ function useRememberOpenedNotes() {
       fromCitation.current = key;
       return;
     }
+    if (pathname.startsWith('/atlas')) fromCitation.current = null;
     if (!pathname.startsWith('/inspect')) return;
     fromCitation.current = null;
     rememberNote({
