@@ -110,16 +110,29 @@ class Exploration(unittest.TestCase):
         for i in range(30):
             ref = f"extra-{i}"
             self.data["readable_refs"].append(ref)
-            self.data["records"].append(dict(self.data["records"][0], ref=ref, seq=9+i))
+            self.data["records"].append(dict(self.data["records"][0], ref=ref, seq=9 + i))
         self.assertEqual(explore.propose(self.data),
                          {"coverage": "incomplete", "candidates": [], "prior": []})
 
     def test_incomplete_input_is_not_an_empty_search(self):
         for change in ({"complete": 1}, {"history": None}, {"records": []},
                        {"policy": dict(self.policy, minutes=True)},
+                       {"policy": dict(self.policy, topics=["Writes"])},
                        {"records": self.data["records"] * 2}):
             report = explore.propose(dict(self.data, **change))
             self.assertEqual(report, {"coverage": "incomplete", "candidates": [], "prior": []})
+
+    def test_long_ref_and_indirect_cycle(self):
+        self.data["records"].append({"ref": "second", "repeats": "copy"})
+        self.data["readable_refs"].append("second")
+        self.data["records"][3]["repeats"] = "second"
+        self.assertEqual(explore.propose(self.data)["coverage"], "incomplete")
+        self.data["records"][3]["repeats"] = "a1"
+        self.assertEqual(explore.propose(self.data)["coverage"], "complete")
+        self.data["records"][0]["ref"] = "x" * 257
+        self.data["readable_refs"][0] = "x" * 257
+        self.data["records"][3]["repeats"] = "x" * 257
+        self.assertEqual(explore.propose(self.data)["coverage"], "incomplete")
 
     def test_outside_scope_cannot_change_output(self):
         self.policy["projects"] = ["Atlas", "Quill"]
@@ -195,6 +208,23 @@ class Exploration(unittest.TestCase):
         self.assertNotIn("retry_after_ack_loss", tests(self.data))
         self.data["history"].reverse()
         self.assertNotIn("retry_after_ack_loss", tests(self.data))
+        self.data["readable_refs"].append("another")
+        self.data["records"].append(dict(self.data["records"][0], ref="another", seq=12))
+        reason = candidates(self.data)[0]["novelty_reason"]
+        self.assertIn("refuted", reason)
+        self.assertIn("failed", reason)
+
+    def test_inconsistent_history(self):
+        self.remember("refuted")
+        entry = self.data["history"][0]
+        self.data["history"].append(copy.deepcopy(entry))
+        self.assertEqual(explore.propose(self.data)["coverage"], "incomplete")
+        self.data["history"].pop()
+        entry["closed_seq"] = 2
+        self.assertEqual(explore.propose(self.data)["coverage"], "incomplete")
+        entry["closed_seq"] = 9
+        entry["request"]["evidence_refs"].append("a3")
+        self.assertEqual(explore.propose(self.data)["coverage"], "incomplete")
 
     def test_missing_or_wrong_result_cannot_become_a_negative(self):
         self.remember("refuted")
@@ -215,6 +245,18 @@ class Exploration(unittest.TestCase):
         self.assertEqual(explore.propose(self.data),
                          {"coverage": "incomplete", "candidates": [], "prior": []})
 
+    def test_disjoint_projects_cannot_bypass_history(self):
+        for outcome in (None, "refuted"):
+            self.data = sample()
+            self.data["policy"]["projects"] = ["Quill", "Atlas"]
+            self.remember(outcome)
+            self.data["records"].append(dict(self.data["records"][0],
+                                             ref="e1", project="Dune", seq=9))
+            self.data["readable_refs"].append("e1")
+            self.data["policy"]["projects"] = ["Loft", "Dune"]
+            self.assertEqual(explore.propose(self.data),
+                             {"coverage": "incomplete", "candidates": [], "prior": []})
+
     def test_command_reads_only_stdin(self):
         with tempfile.TemporaryDirectory() as home:
             command = [sys.executable, "-I", str(HERE / "explore.py")]
@@ -226,6 +268,12 @@ class Exploration(unittest.TestCase):
                                     input=json.dumps(self.data), capture_output=True)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(json.loads(result.stdout)["coverage"], "incomplete")
+            for invalid in ('{"private": 0, "private": 1}', '{"private"'):
+                result = subprocess.run(command, cwd=home, env={"HOME": home}, text=True,
+                                        input=invalid, capture_output=True)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr, "Invalid snapshot JSON\n")
             self.assertEqual(list(Path(home).iterdir()), [])
 
 

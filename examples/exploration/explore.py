@@ -159,6 +159,9 @@ def candidate(key, rows, previous):
         if not later:
             return None
         reason += f' New evidence after the {latest["outcome"]} result includes {", ".join(later)}.'
+        earlier = sorted({item["outcome"] for item in previous} - {latest["outcome"]})
+        if earlier:
+            reason += f' Other recorded outcomes include {", ".join(earlier)}.'
     require(len(refs) <= 32)
     identity = json.dumps([key, refs]).encode()
     return {
@@ -185,6 +188,7 @@ def select(snapshot):
     policy = snapshot["policy"]
     projects = strings(policy["projects"])
     topics = strings(policy["topics"])
+    require(topics <= {test.topic for test in TESTS.values()})
     limit = count(policy["limit"])
     per_topic = count(policy["per_topic"])
     minutes = count(policy["minutes"])
@@ -197,11 +201,10 @@ def select(snapshot):
             continue
         rows = [row for row in groups[key] if row["project"] in projects]
         scoped = {row["ref"] for row in rows}
+        # Dropping even a wholly disjoint request could repeat an exhausted test.
         for item in prior[key]:
-            # A partly visible request cannot safely be dropped or quoted.
-            if scoped.intersection(item["evidence_refs"]):
-                require(scoped.issuperset(item["evidence_refs"]))
-                visible_prior.append(item)
+            require(scoped.issuperset(item["evidence_refs"]))
+            visible_prior.append(item)
         breadth = len({row["project"] for row in rows})
         if breadth >= 2:
             ranked.append((-breadth, test.minutes, key, rows))
@@ -212,8 +215,7 @@ def select(snapshot):
         topic = TESTS[key].topic
         if len(candidates) >= limit or used[topic] >= per_topic or cost > minutes:
             continue
-        previous = [item for item in visible_prior if item["test_id"] == key]
-        proposal = candidate(key, rows, previous)
+        proposal = candidate(key, rows, prior[key])
         if proposal:
             candidates.append(proposal)
             minutes -= cost

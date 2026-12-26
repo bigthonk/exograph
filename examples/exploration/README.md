@@ -55,13 +55,16 @@ hypothesis in that test only. A single save cannot prove a display bug.
 ## Snapshot rules
 
 - `readable_refs` lists the observation refs expected in this snapshot.
-  Extra rows are ignored. Each original has an immutable `ref`, `project`,
+  Extra rows are ignored. Refs can have up to 256 characters.
+  Each original has an immutable `ref`, `project`,
   observation sequence `seq`, `trigger` and `symptom`. A copy gives its own
   `ref` and a `repeats` link. Only the final original counts, even if the
   copy has a new project or date. Unmarked copies cannot be detected.
 - `policy.projects` and `policy.topics` narrow the selection. The three
   entries in [TESTS](explore.py) define the recognized trigger and symptom
-  pairs and their topics. Other pairs do not generate questions. Rank by
+  pairs and their topics. Other pairs do not generate questions. Topic
+  names must match exactly. A project can have no observations, so check
+  the spelling of project names yourself. Rank by
   distinct projects (at least two), then lower estimated minutes, then
   test ID. Greedily take those that fit `limit`, `per_topic` and the remaining
   `minutes`. Each cap is a nonnegative integer. Costs are estimates.
@@ -76,13 +79,17 @@ hypothesis in that test only. A single save cannot prove a display bug.
   observations and closures, including when backfilling old records.
   Only an original observed strictly after the latest closure reopens
   the question. Rewording, a different request ID and copies do not.
-  This deliberately groups all instances of a pattern in the selected
-  projects. It can suppress distinct causes with the same labels.
+  Even `failed` and `inconclusive` attempts exhaust this budget. Neither
+  refutes the hypothesis. This rule groups all instances of a pattern
+  and can suppress distinct causes with the same labels.
 - Exit 0 and `coverage: complete` with no candidates means nothing
-  qualified under this policy. Missing or cyclic evidence, a history
-  entry straddling the project boundary or an eligible request over
-  32 evidence refs yields `incomplete`, exit 1 and no proposals. Malformed
-  JSON gets a diagnostic. None of these outcomes is a negative test.
+  qualified under this policy. Missing or cyclic evidence, an unknown
+  topic or an eligible request over 32 evidence refs yields `incomplete`,
+  exit 1 and no proposals. The same applies if any history for a selected
+  topic cites observations outside the selected projects, even if the
+  projects are entirely disjoint. This prevents silently issuing the
+  same test again. Malformed JSON gets a diagnostic. None of these
+  outcomes is a negative test.
 
 ## Replay a negative result
 
