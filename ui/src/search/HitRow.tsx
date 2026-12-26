@@ -16,6 +16,7 @@ export function HitRow({
   active,
   id,
   names,
+  rank,
   onOpenCode,
   onOpenNote,
 }: {
@@ -28,6 +29,8 @@ export function HitRow({
   active: boolean;
   id: string;
   names: RepositoryNames;
+  /** Its place among all hits, shown where they are not listed in that order. */
+  rank?: number | undefined;
   onOpenCode: (hit: Hit) => void;
   onOpenNote: (hit: Hit) => void;
 }) {
@@ -42,6 +45,9 @@ export function HitRow({
   const body = (
     <>
       <div className="flex flex-wrap items-baseline gap-2">
+        {rank === undefined ? null : (
+          <span className="text-sm text-fg-muted tabular-nums">Hit {String(rank)}</span>
+        )}
         <span className="rounded-sm bg-surface-2 px-2 py-1 text-xs text-fg-muted uppercase">
           {hit.scope}
         </span>

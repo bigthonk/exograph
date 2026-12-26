@@ -710,6 +710,16 @@
       "areas": ["attribution"]
     },
     {
+      "file": "search-origins.e2e.ts",
+      "title": "search results by recorded origin › fold ten copies under one and show the other sources, 1440 pixels wide",
+      "areas": ["search", "accessibility"]
+    },
+    {
+      "file": "search-origins.e2e.ts",
+      "title": "search results by recorded origin › fold ten copies under one and show the other sources, 390 pixels wide",
+      "areas": ["search", "accessibility"]
+    },
+    {
       "file": "setup.e2e.ts",
       "title": "Setup verifies the decision written over stdio and opens the stored line",
       "mode": "local",

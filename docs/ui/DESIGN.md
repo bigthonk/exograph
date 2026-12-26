@@ -88,6 +88,7 @@ Query strings are part of the view and are restored by Back:
 - `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`.
   `repo=<id>&file=<path>&commit=<id>&lines=<first>-<last>&symbol=<name>` beside them is the code result
   open in the reader (section 8.2). A commit has no `file`; `in=diffs` says it was found by its diff.
+  `group=origin` lists the results by recorded origin.
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&at=<number>.<version>&as_of=<when>`. `at` is
   the line of a source that a search found, which has no id: its number in the file, and the first
   8 digits of the checksum of the version it was found in.
@@ -1069,6 +1070,18 @@ on the map do the same. The `is:superseded` filter keeps every line with a
 recorded replacement. A line with an end of its own does not tell when its
 replacement starts: Search and the palette mark it at once, and so does the map
 when the replacement is in another note.
+
+**Group by origin** lists the hits that the facets leave by where their
+citations end (`links`, by the rules of `ui/src/atlas/resonance`), under the
+best ranked of each group. Rows keep their rank. A hit joins a group only when
+all its origins are known and it contradicts and replaces the same lines,
+never by its words. A recorded contradiction or correction is named under the
+group, also when the search did not find it. A line that cites nothing, one
+whose origin cannot be followed and one that could not be asked about say so
+in different words, and each stays alone. The default is the list by rank.
+A search that is read again (section 8.6) looks the origins up again, as part
+of the same quiet reading.
+`ui/src/search/README.md` has the limits.
 
 `skipped`, `unindexed`, `partial`, `cut` and `match: "partial"` each
 produce a banner in the server's terms, never a silent omission.
