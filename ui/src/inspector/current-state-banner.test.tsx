@@ -1,0 +1,541 @@
+// End-to-end Inspector tests for deep-linked obsolete decision status (issue #970):
+// two replacements, future changes and effective dates, withdrawal, conflict/branching,
+// revoked access and withheld successors, no transient Current badge while loading,
+// separate citation and successor actions, browser back, narrow layouts, and keyboard use.
+
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { RouterProvider, createMemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { ApiError, type ApiClient } from '../api/client';
+import type { Link, ObsLine, ReadResult, Session } from '../api/generated';
+import { ROUTES } from '../app/router';
+import '../test/views';
+import { SessionProvider } from '../app/session';
+import { ADA, CHECKSUM, VAULT, noteLoc, obsLine, scriptedClient } from '../provenance/testing';
+import { SESSION } from '../test/fixtures';
+import { ThemeProvider } from '../theme/theme';
+import { setViewportWidth } from './viewport';
+
+const ADA_SESSION: Session = {
+  ...SESSION,
+  caller: { actor: 'person:ada', chain: ['person:ada'], identity_trust: 'local' },
+  vaults: { read: [VAULT, 'org'], write: [VAULT] },
+};
+
+const POLICY_NOTE = 'decisions/retention.md';
+const POLICY_V3_NOTE = 'decisions/retention-v3.md';
+const CONFLICT_NOTE = 'decisions/legal-review.md';
+
+const LINE_A_ID = '111111111111';
+const LINE_B_ID = '222222222222';
+const LINE_C_ID = '333333333333';
+const LINE_B2_ID = '444444444444';
+const LINE_WITHDRAWN_ID = '555555555555';
+const LINE_DISPUTED_ID = '666666666666';
+const LINE_CONFLICT_ID = '777777777777';
+
+const LOC_A = noteLoc(8, LINE_A_ID, VAULT, POLICY_NOTE);
+const LOC_B = noteLoc(9, LINE_B_ID, VAULT, POLICY_NOTE);
+const LOC_C = noteLoc(8, LINE_C_ID, VAULT, POLICY_V3_NOTE);
+const LOC_B2 = noteLoc(10, LINE_B2_ID, VAULT, POLICY_NOTE);
+const LOC_WITHDRAWN = noteLoc(11, LINE_WITHDRAWN_ID, VAULT, POLICY_NOTE);
+const LOC_DISPUTED = noteLoc(12, LINE_DISPUTED_ID, VAULT, POLICY_NOTE);
+const LOC_CONFLICT = noteLoc(8, LINE_CONFLICT_ID, VAULT, CONFLICT_NOTE);
+
+const POLICY_TEXT = [
+  '---',
+  'title: Retention policy',
+  'type: decision',
+  '---',
+  '# Retention policy',
+  '',
+  '## Observations',
+  '- [decision] Keep audit logs for 30 days #stated (by:ada@1a2b3c4d 2026-11-01) src:[[Compliance review]] @m2 (2026-11-01)',
+  `- [supersedes] Keep audit logs for 90 days, replacing [[Retention policy#^${LINE_A_ID}]] #stated (by:ada@1a2b3c4d 2026-11-15) src:[[Compliance review]] (2026-11-15)`,
+  `- [supersedes] Keep audit logs for 180 days, replacing [[Retention policy#^${LINE_A_ID}]] #stated (by:ada@1a2b3c4d 2026-11-16) src:[[Compliance review]] (2026-11-16)`,
+  '- [decision] @effective[2026-10-01,2026-11-05) Waive cold archive review #stated (by:ada@1a2b3c4d 2026-10-01) src:[[Compliance review]] (2026-10-01)',
+  '- [decision] Export weekly snapshots to bucket alpha #stated (by:ada@1a2b3c4d 2026-11-01) src:[[Compliance review]] (2026-11-01)',
+  '',
+].join('\n');
+
+const POLICY_V3_TEXT = [
+  '---',
+  'title: Retention policy v3',
+  'type: decision',
+  '---',
+  '# Retention policy v3',
+  '',
+  '## Observations',
+  `- [supersedes] Keep audit logs for 365 days, replacing [[Retention policy#^${LINE_B_ID}]] #stated (by:ada@1a2b3c4d 2026-12-01) src:[[Compliance review]] (2026-12-01)`,
+  '',
+].join('\n');
+
+const CONFLICT_TEXT = [
+  '---',
+  'title: Legal review',
+  'type: note',
+  '---',
+  '# Legal review',
+  '',
+  '## Observations',
+  `- [contradiction] Bucket alpha is outside EU residency rules [[Retention policy#^${LINE_DISPUTED_ID}]] #stated (by:ada@1a2b3c4d 2026-11-10) src:[[Compliance review]] (2026-11-10)`,
+  '',
+].join('\n');
+
+function makeTwoHopNote(options: { branched?: boolean; futureC?: string } = {}): ReadResult {
+  const cFrom = options.futureC ?? '2026-12-01';
+  const lineA: ObsLine = obsLine({
+    loc: LOC_A,
+    category: 'decision',
+    provenance: 'stated',
+    author: ADA,
+    written: '2026-11-01',
+    date: '2026-11-01',
+    valid: { from: '2026-11-01', to: '2026-11-15' },
+    sources: [{ target: 'Compliance review', at: 'm2', resolved: true }],
+    superseded_by: options.branched ? [LOC_B, LOC_B2] : [LOC_B],
+  });
+  const lineB: ObsLine = obsLine({
+    loc: LOC_B,
+    category: 'supersedes',
+    provenance: 'stated',
+    author: ADA,
+    written: '2026-11-15',
+    date: '2026-11-15',
+    valid: options.branched ? { from: '2026-11-15' } : { from: '2026-11-15', to: cFrom },
+    sources: [{ target: 'Compliance review', resolved: true }],
+    pointers: [
+      { type: 'supersedes', target: 'Retention policy', line_id: LINE_A_ID, resolved: true },
+    ],
+    superseded_by: options.branched ? [] : [LOC_C],
+  });
+  const lineB2: ObsLine = obsLine({
+    loc: LOC_B2,
+    category: 'supersedes',
+    provenance: 'stated',
+    author: ADA,
+    written: '2026-11-16',
+    date: '2026-11-16',
+    valid: { from: '2026-11-16' },
+    sources: [{ target: 'Compliance review', resolved: true }],
+    pointers: [
+      { type: 'supersedes', target: 'Retention policy', line_id: LINE_A_ID, resolved: true },
+    ],
+  });
+  const lineWithdrawn: ObsLine = obsLine({
+    loc: LOC_WITHDRAWN,
+    category: 'decision',
+    provenance: 'stated',
+    author: ADA,
+    written: '2026-10-01',
+    date: '2026-10-01',
+    valid: { from: '2026-10-01', to: '2026-11-05' },
+    sources: [{ target: 'Compliance review', resolved: true }],
+  });
+  const lineDisputed: ObsLine = obsLine({
+    loc: LOC_DISPUTED,
+    category: 'decision',
+    provenance: 'stated',
+    author: ADA,
+    written: '2026-11-01',
+    date: '2026-11-01',
+    valid: { from: '2026-11-01' },
+    sources: [{ target: 'Compliance review', resolved: true }],
+  });
+  return {
+    loc: { vault: VAULT, note: POLICY_NOTE, checksum: CHECKSUM },
+    text: POLICY_TEXT,
+    truncated: false,
+    lines: [lineA, lineB, lineB2, lineWithdrawn, lineDisputed],
+  };
+}
+
+function makeV3Note(from = '2026-12-01'): ReadResult {
+  return {
+    loc: { vault: VAULT, note: POLICY_V3_NOTE, checksum: CHECKSUM },
+    text: POLICY_V3_TEXT,
+    truncated: false,
+    lines: [
+      obsLine({
+        loc: LOC_C,
+        category: 'supersedes',
+        provenance: 'stated',
+        author: ADA,
+        written: from,
+        date: from,
+        valid: { from },
+        sources: [{ target: 'Compliance review', resolved: true }],
+        pointers: [
+          { type: 'supersedes', target: 'Retention policy', line_id: LINE_B_ID, resolved: true },
+        ],
+      }),
+    ],
+  };
+}
+
+const CONFLICT_READ: ReadResult = {
+  loc: { vault: VAULT, note: CONFLICT_NOTE, checksum: CHECKSUM },
+  text: CONFLICT_TEXT,
+  truncated: false,
+  lines: [
+    obsLine({
+      loc: LOC_CONFLICT,
+      category: 'contradiction',
+      provenance: 'stated',
+      author: ADA,
+      written: '2026-11-10',
+      date: '2026-11-10',
+      valid: { from: '2026-11-10' },
+      sources: [{ target: 'Compliance review', resolved: true }],
+      pointers: [
+        {
+          type: 'contradicts',
+          target: 'Retention policy',
+          line_id: LINE_DISPUTED_ID,
+          resolved: true,
+        },
+      ],
+    }),
+  ],
+};
+
+function renderApp(client: ApiClient, path: string) {
+  const router = createMemoryRouter(ROUTES, { initialEntries: [path] });
+  render(
+    <ThemeProvider>
+      <SessionProvider client={client}>
+        <RouterProvider router={router} />
+      </SessionProvider>
+    </ThemeProvider>,
+  );
+  return router;
+}
+
+function makeClient(options: {
+  session?: Session;
+  read?: (args: Record<string, unknown>) => unknown;
+  links?: (args: Record<string, unknown>) => unknown;
+}) {
+  const client = scriptedClient((tool, args) => {
+    if (tool === 'read') {
+      if (options.read) return options.read(args);
+      if (args['note'] === POLICY_V3_NOTE) return makeV3Note();
+      if (args['note'] === CONFLICT_NOTE) return CONFLICT_READ;
+      return makeTwoHopNote();
+    }
+    if (tool === 'links') {
+      if (options.links) return options.links(args);
+      return { more: false, edges: [] };
+    }
+    throw new Error(`unexpected ${tool}`);
+  });
+  return Object.assign(client, {
+    session: () => Promise.resolve(options.session ?? ADA_SESSION),
+  });
+}
+
+function policyHref(lineId: string, asOf?: string) {
+  const params = new URLSearchParams({ vault: VAULT, note: POLICY_NOTE, line: lineId });
+  if (asOf) params.set('as_of', asOf);
+  return `/inspect?${params.toString()}`;
+}
+
+describe('Inspector deep-link current-state banner (issue #970)', () => {
+  beforeEach(() => {
+    setViewportWidth(1280);
+  });
+
+  it('follows a bookmarked link through two replacements to the applicable successor and returns on browser back', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(makeClient({}), policyHref(LINE_A_ID));
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(within(banner).getByText('Replaced')).toBeInTheDocument();
+    expect(banner).toHaveTextContent('Obsolete decision: replaced on 2026-11-15.');
+    expect(banner).toHaveTextContent('After 2 replacements');
+    expect(banner).toHaveTextContent('Keep audit logs for 365 days');
+
+    // Separate actions: inspect historical citation AND follow applicable successor.
+    const citationBtn = within(banner).getByRole('button', { name: 'Inspect historical citation' });
+    const followLink = within(banner).getByRole('link', { name: 'Follow applicable successor' });
+    expect(followLink).toHaveAttribute(
+      'href',
+      `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(POLICY_V3_NOTE)}&line=${LINE_C_ID}`,
+    );
+
+    // Clicking Inspect historical citation keeps the archived line open and focuses Evidence.
+    await user.click(citationBtn);
+    const panel = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(within(panel).getByRole('heading', { name: 'Evidence' })).toHaveFocus();
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_A_ID);
+
+    // Following the applicable successor jumps directly to v3 (2 hops away).
+    await user.click(followLink);
+    await waitFor(() => {
+      expect(new URLSearchParams(router.state.location.search).get('note')).toBe(POLICY_V3_NOTE);
+    });
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_C_ID);
+    const nextBanner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(nextBanner).toHaveAttribute('data-current-state', 'current');
+    });
+
+    // Browser back returns to the original bookmarked decision with its historical context.
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await waitFor(() => {
+      expect(new URLSearchParams(router.state.location.search).get('note')).toBe(POLICY_NOTE);
+    });
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_A_ID);
+    const backBanner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(backBanner).toHaveAttribute('data-current-state', 'replaced');
+    });
+  });
+
+  it('respects selected effective date across before, middle, and future changes', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(makeClient({}), policyHref(LINE_A_ID, '2026-11-10'));
+
+    // Before replacement 1: A is current on 2026-11-10, with scheduled replacement on 2026-11-15.
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'current');
+    });
+    expect(banner).toHaveTextContent('This decision was current on 2026-11-10.');
+    expect(banner).toHaveTextContent('Scheduled replacement takes effect on 2026-11-15.');
+
+    // Between replacement 1 (Nov 15) and replacement 2 (Dec 1): A is replaced by B (not future C!).
+    await act(async () => {
+      await router.navigate(policyHref(LINE_A_ID, '2026-11-20'));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'replaced',
+      );
+    });
+    const midBanner = screen.getByRole('region', { name: 'Decision status' });
+    expect(midBanner).toHaveTextContent('Bookmarked line (retained for context):');
+    expect(midBanner).toHaveTextContent('Keep audit logs for 30 days');
+    expect(midBanner).toHaveTextContent('Keep audit logs for 90 days');
+    expect(midBanner).toHaveTextContent('Scheduled replacement takes effect on 2026-12-01.');
+    const followMid = within(midBanner).getByRole('link', { name: 'Follow applicable successor' });
+    expect(followMid).toHaveAttribute(
+      'href',
+      `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(POLICY_NOTE)}&line=${LINE_B_ID}&as_of=2026-11-20`,
+    );
+
+    await user.click(followMid);
+    await waitFor(() => {
+      expect(new URLSearchParams(router.state.location.search).get('line')).toBe(LINE_B_ID);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'current',
+      );
+    });
+    expect(screen.getByRole('region', { name: 'Decision status' })).toHaveTextContent(
+      'Scheduled replacement takes effect on 2026-12-01.',
+    );
+  });
+
+  it('shows withdrawn for an explicitly ended decision with no active replacement', async () => {
+    renderApp(makeClient({}), policyHref(LINE_WITHDRAWN_ID));
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'withdrawn');
+    });
+    expect(within(banner).getByText('Withdrawn')).toBeInTheDocument();
+    expect(banner).toHaveTextContent('Obsolete decision: withdrawn on 2026-11-05');
+    expect(within(banner).queryByRole('link', { name: /Follow applicable successor/ })).toBeNull();
+    expect(
+      within(banner).getByRole('button', { name: 'Inspect historical citation' }),
+    ).toBeInTheDocument();
+  });
+
+  it('shows disputed on an active contradiction and branches on ambiguous replacements without picking a winner', async () => {
+    const conflictEdge: Link = {
+      kind: 'relation',
+      name: 'contradicts',
+      from: LOC_CONFLICT,
+      to: LOC_DISPUTED,
+      depth: 1,
+    };
+    const router = renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === CONFLICT_NOTE) return CONFLICT_READ;
+          return makeTwoHopNote({ branched: true });
+        },
+        links: (args) => {
+          if (args['direction'] === 'in' && args['line_id'] === LINE_DISPUTED_ID) {
+            return { more: false, edges: [conflictEdge] };
+          }
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_DISPUTED_ID),
+    );
+
+    const disputedBanner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(disputedBanner).toHaveAttribute('data-current-state', 'disputed');
+    });
+    expect(within(disputedBanner).getByText('Disputed')).toBeInTheDocument();
+    expect(disputedBanner).toHaveTextContent('Bucket alpha is outside EU residency rules');
+    expect(
+      within(disputedBanner).getByRole('link', { name: 'Inspect conflicting line' }),
+    ).toHaveAttribute(
+      'href',
+      `/inspect?vault=${encodeURIComponent(VAULT)}&note=${encodeURIComponent(CONFLICT_NOTE)}&line=${LINE_CONFLICT_ID}`,
+    );
+
+    // Switch to branched replacements (A -> B1 and B2): both branches shown, no winner chosen.
+    await act(async () => {
+      await router.navigate(policyHref(LINE_A_ID));
+    });
+    const branchBanner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(branchBanner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(branchBanner).toHaveTextContent('Branched successors (no single winner selected):');
+    expect(
+      within(branchBanner).queryByRole('link', { name: 'Follow applicable successor' }),
+    ).toBeNull();
+    expect(within(branchBanner).getByRole('link', { name: 'Follow branch 1' })).toBeInTheDocument();
+    expect(within(branchBanner).getByRole('link', { name: 'Follow branch 2' })).toBeInTheDocument();
+  });
+
+  it('withholds hidden successors on revoked access and marks missing checks unverifiable without leaking details', async () => {
+    const user = userEvent.setup();
+    const secretLoc = noteLoc(9, '999999999999', VAULT, 'decisions/restricted-v3.md');
+    const noteWithHiddenC = makeTwoHopNote();
+    const updatedLines = noteWithHiddenC.lines?.map((l) =>
+      l.loc.line_id === LINE_B_ID ? { ...l, superseded_by: [secretLoc] } : l,
+    );
+
+    let failLinks = false;
+    const router = renderApp(
+      makeClient({
+        read: (args) => {
+          if (args['note'] === 'decisions/restricted-v3.md') {
+            return new ApiError(404, 'not_found', 'Not found');
+          }
+          return { ...noteWithHiddenC, lines: updatedLines };
+        },
+        links: () => {
+          if (failLinks) return new ApiError(503, 'internal', 'Server busy');
+          return { more: false, edges: [] };
+        },
+      }),
+      policyHref(LINE_A_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+    expect(banner).toHaveTextContent('withheld');
+    // Neither the revoked successor nor the intermediate obsolete line B is offered as current.
+    expect(within(banner).queryByRole('link', { name: /Follow/ })).toBeNull();
+    expect(banner.textContent).not.toContain('restricted-v3');
+    expect(banner.textContent).not.toContain('999999999999');
+
+    // Now simulate a transient failure on a line with no known replacements -> unverifiable + retry.
+    failLinks = true;
+    await act(async () => {
+      await router.navigate(policyHref(LINE_DISPUTED_ID));
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'unverifiable',
+      );
+    });
+    const unvBanner = screen.getByRole('region', { name: 'Decision status' });
+    expect(within(unvBanner).getByText('Unverifiable')).toBeInTheDocument();
+    expect(unvBanner).toHaveTextContent('missing or inaccessible data is not confirmation');
+    failLinks = false;
+    await user.click(within(unvBanner).getByRole('button', { name: 'Retry verification' }));
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: 'Decision status' })).toHaveAttribute(
+        'data-current-state',
+        'current',
+      );
+    });
+  });
+
+  it('avoids any transient Current badge while links verification is still loading', async () => {
+    let resolveLinks: (value: { more: boolean; edges: Link[] }) => void = () => undefined;
+    const pendingLinks = new Promise<{ more: boolean; edges: Link[] }>((resolve) => {
+      resolveLinks = resolve;
+    });
+    renderApp(
+      makeClient({
+        links: (args) => (args['direction'] === 'in' ? pendingLinks : { more: false, edges: [] }),
+      }),
+      policyHref(LINE_DISPUTED_ID),
+    );
+
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    expect(banner).toHaveAttribute('data-current-state', 'loading');
+    expect(banner).toHaveAttribute('aria-busy', 'true');
+    expect(within(banner).getByText('Checking status…')).toBeInTheDocument();
+    expect(within(banner).queryByText('Current')).toBeNull();
+
+    // Even if links resolves to a contradiction, no transient Current badge ever appeared.
+    act(() => {
+      resolveLinks({
+        more: false,
+        edges: [
+          {
+            kind: 'relation',
+            name: 'contradicts',
+            from: LOC_CONFLICT,
+            to: LOC_DISPUTED,
+            depth: 1,
+          },
+        ],
+      });
+    });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'disputed');
+    });
+    expect(within(banner).getByText('Disputed')).toBeInTheDocument();
+  });
+
+  it('shows the warning immediately on narrow layouts and supports keyboard operation', async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    renderApp(makeClient({}), policyHref(LINE_A_ID));
+
+    // Narrow layout hides the side column, but the decision status banner is visible immediately.
+    expect(screen.queryByRole('complementary', { name: 'Why this line' })).toBeNull();
+    const banner = await screen.findByRole('region', { name: 'Decision status' });
+    await waitFor(() => {
+      expect(banner).toHaveAttribute('data-current-state', 'replaced');
+    });
+
+    const citationBtn = within(banner).getByRole('button', { name: 'Inspect historical citation' });
+    citationBtn.focus();
+    expect(citationBtn).toHaveFocus();
+    await user.keyboard('{Enter}');
+
+    // Opens the LineageDrawer and focuses the Evidence section; Escape closes and returns focus.
+    const drawer = await screen.findByRole('dialog', { name: 'Why this line' });
+    await waitFor(() => {
+      expect(within(drawer).getByRole('heading', { name: 'Evidence' })).toHaveFocus();
+    });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(citationBtn).toHaveFocus();
+  });
+});

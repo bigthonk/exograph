@@ -4,10 +4,19 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router';
 
-import { MAX_RETRY_AFTER } from '../api/client';
-import type { AppendResult, Loc, NoteLoc } from '../api/generated';
+import { MAX_RETRY_AFTER, type ApiClient } from '../api/client';
+import type {
+  AppendResult,
+  LinksArgs,
+  LinksResult,
+  Loc,
+  NoteLoc,
+  ToolArgs,
+  ToolName,
+  ToolResult,
+} from '../api/generated';
 import { useRetryAfter } from '../api/useRetryAfter';
-import { useReadySession } from '../app/session-context';
+import { SessionContext, useReadySession, useSession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Kbd } from '../components/Kbd';
 import { ServerError } from '../components/RetryLater';
@@ -36,6 +45,8 @@ import { AsOfBar, BadAsOf } from './AsOfBar';
 import { AtRest } from './AtRest';
 import { onNewObservationRequest } from './compose-request';
 import { ComposerHost } from './ComposerHost';
+import { lineLocKey } from './current-state';
+import { CurrentStateBanner } from './CurrentStateBanner';
 import { REASON_NOT_A_PERSON, writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
@@ -46,6 +57,12 @@ import { complete } from './resume-draft';
 import { WhyPanel } from './WhyPanel';
 import { noteTicks } from './ticks';
 import { useAsOf } from './useAsOf';
+import {
+  cachedLinksCall,
+  useCurrentState,
+  type KnownLineMap,
+  type LinksCache,
+} from './useCurrentState';
 import { useNote } from './useNote';
 import { useWide } from './useWide';
 
@@ -148,6 +165,7 @@ export function NoteInspector({
   appended?: AppendResult | undefined;
 }) {
   const session = useReadySession();
+  const sessionCtx = useSession();
   const { overlayOpen } = useKeyboard();
   const [params, setParams] = useSearchParams();
   const lineParam = params.get('line') ?? undefined;
@@ -460,7 +478,122 @@ export function NoteInspector({
 
   // Caught up: every appended line is listed, and a replaced line names its replacement,
   // in the whole note, whatever day is shown.
-  const allObservations = allRows.filter((r): r is Observation => r.kind === 'observation');
+  const allObservations = useMemo(
+    () => allRows.filter((r): r is Observation => r.kind === 'observation'),
+    [allRows],
+  );
+  const knownLines = useMemo<KnownLineMap>(() => {
+    const map = new Map<string, { line: Observation['line']; raw: string | undefined }>();
+    for (const obs of allObservations) {
+      if (obs.line.loc.line_id) {
+        map.set(lineLocKey(obs.line.loc), { line: obs.line, raw: obs.raw });
+      }
+    }
+    return map;
+  }, [allObservations]);
+
+  // A bookmarked line may exist in the note even when `asOf` hides it from the filtered list.
+  const hiddenByDateRow: Observation | undefined =
+    current === undefined && focusedProvisional === undefined && lineParam
+      ? allObservations.find((o) => o.line.loc.line_id === lineParam)
+      : undefined;
+  const inspectedRow = current ?? hiddenByDateRow;
+  const currentKey =
+    current && note ? `${note.vault ?? ''}:${note.path}:${String(current.number)}` : undefined;
+  const [restedKey, setRestedKey] = useState<string | undefined>(currentKey);
+
+  // Per-revision links cache shared between CurrentStateBanner and WhyPanel/LineagePanel
+  // so page 1 of incoming relation links is never fetched twice.
+  const revisionKey = JSON.stringify([
+    note?.vault ?? null,
+    note?.path ?? null,
+    note?.checksum ?? null,
+    query.refreshes,
+  ]);
+  const [linksRevision, setLinksRevision] = useState<{ key: string; cache: LinksCache }>(() => ({
+    key: revisionKey,
+    cache: new Map<string, Promise<LinksResult>>(),
+  }));
+  if (linksRevision.key !== revisionKey) {
+    setLinksRevision({ key: revisionKey, cache: new Map<string, Promise<LinksResult>>() });
+  }
+  const linksCache = linksRevision.cache;
+  const sharedSession = useMemo(() => {
+    const baseApi = sessionCtx.api;
+    const api: ApiClient = {
+      ...baseApi,
+      call<K extends ToolName>(
+        tool: K,
+        args: ToolArgs[K],
+        options?: { signal?: AbortSignal; session?: string },
+      ): Promise<ToolResult[K]> {
+        if (tool === 'links') {
+          return cachedLinksCall(
+            baseApi,
+            linksCache,
+            args as LinksArgs,
+            options?.signal,
+          ) as Promise<ToolResult[K]>;
+        }
+        return baseApi.call(tool, args, options);
+      },
+    };
+    return { ...sessionCtx, api };
+  }, [sessionCtx, linksCache]);
+
+  const currentState = useCurrentState({
+    api: sessionCtx.api,
+    linksCache,
+    line: inspectedRow?.line,
+    raw: inspectedRow?.raw,
+    day: day.slice(0, 10),
+    asOf,
+    readableVaults: session.vaults.read,
+    knownLines,
+    revisionKey,
+    enabled: !wide || current === undefined || restedKey === currentKey,
+  });
+
+  // Focusing the historical citation (Evidence section) from the current-state banner.
+  const asideRef = useRef<HTMLElement>(null);
+  const focusCitationInDrawer = useRef(false);
+  const focusEvidenceIn = useCallback((container: ParentNode | null) => {
+    if (!container) return false;
+    const headings = container.querySelectorAll<HTMLElement>('h3');
+    for (const h of headings) {
+      if (h.textContent.trim() === 'Evidence') {
+        h.tabIndex = -1;
+        h.scrollIntoView({ block: 'nearest' });
+        h.focus();
+        return true;
+      }
+    }
+    return false;
+  }, []);
+  const inspectCitation = () => {
+    if (wide) {
+      if (currentKey) setRestedKey(currentKey);
+      if (!focusEvidenceIn(asideRef.current)) {
+        window.requestAnimationFrame(() => {
+          focusEvidenceIn(asideRef.current);
+        });
+      }
+    } else {
+      focusCitationInDrawer.current = true;
+      openDrawer();
+    }
+  };
+  useEffect(() => {
+    if (!drawerShown || !focusCitationInDrawer.current) return;
+    focusCitationInDrawer.current = false;
+    const frame = window.requestAnimationFrame(() => {
+      const dialog = document.querySelector('[role="dialog"][aria-label="Why this line"]');
+      focusEvidenceIn(dialog);
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+    };
+  }, [drawerShown, focusEvidenceIn]);
   const listedIds = new Set(allObservations.map((o) => o.line.loc.line_id));
   const caughtUp =
     pending !== undefined &&
@@ -658,7 +791,7 @@ export function NoteInspector({
 
   const whole = !query.busy && !query.paused && !query.error;
   const lineage = (
-    <>
+    <SessionContext.Provider value={sharedSession}>
       {current ? (
         <WhyPanel
           line={current.line}
@@ -721,7 +854,7 @@ export function NoteInspector({
           Select a line to see who wrote it, on what evidence, and what replaced it.
         </p>
       )}
-    </>
+    </SessionContext.Provider>
   );
 
   return (
@@ -746,6 +879,18 @@ export function NoteInspector({
         <div className="mb-4">
           <ServerError error={query.error} onRetry={query.reload} />
         </div>
+      ) : null}
+
+      {inspectedRow ? (
+        <CurrentStateBanner
+          line={inspectedRow.line}
+          raw={inspectedRow.raw}
+          asOf={asOf}
+          hiddenByDate={hiddenByDateRow !== undefined}
+          query={currentState}
+          onInspectCitation={inspectCitation}
+          onReturnToNow={hiddenByDateRow ? () => setAsOf(undefined) : undefined}
+        />
       ) : null}
 
       <div className="grid min-w-0 items-start gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(360px,440px)]">
@@ -933,6 +1078,7 @@ export function NoteInspector({
         {/* The lineage of the selected line: beside the note from 1100px. */}
         {wide ? (
           <aside
+            ref={asideRef}
             aria-label="Why this line"
             className={`min-w-0 rounded-lg border border-line bg-surface p-4 shadow-sm min-[1100px]:sticky min-[1100px]:top-6 min-[1100px]:overflow-y-auto ${
               // It stops above the bar, below the banner of a past day when there is one.
@@ -942,7 +1088,7 @@ export function NoteInspector({
             }`}
           >
             {/* A key marks the line at once; its lineage follows when it stays. */}
-            <AtRest about={current && `${note.vault ?? ''}:${note.path}:${String(current.number)}`}>
+            <AtRest about={currentKey} onShown={setRestedKey}>
               {lineage}
             </AtRest>
           </aside>
