@@ -57,6 +57,8 @@ const VIA: Record<Via, string> = { src: 'cites', endorses: 'endorses', anchor: '
 /** What stopped a path, said of the place it stopped at. */
 const STOPPED: Record<GapReason, string> = {
   unresolved: 'names a source or line that leads to nothing here.',
+  ambiguous:
+    'cites by a name that several notes have. One of them was followed, and it may not be the one meant.',
   code: 'cites code that is not available here.',
   mismatch:
     'names more, or other, sources than its links lead to. Two names may mean one note, or a citation is missing.',
@@ -72,8 +74,8 @@ const STOPPED: Record<GapReason, string> = {
   own: 'cites nothing: it is marked as the owner’s own call.',
   cycle: 'was already on the path: the citations go round in a circle.',
   depth: `is more than ${String(MAX_DEPTH)} steps away, which is as far as a trace goes.`,
-  calls: `was not read: one trace makes at most ${String(MAX_CALLS)} requests.`,
-  visits: `has more paths than the ${String(MAX_VISITS)} steps one trace follows.`,
+  calls: `was not followed: one trace asks for at most ${String(MAX_CALLS)} notes and lists of links.`,
+  visits: `has paths that were not followed: one trace stops after ${String(MAX_VISITS)} steps in all.`,
 };
 
 /** A step's place, as a link to the line, the source or the pinned code. */
@@ -92,7 +94,9 @@ function Place({ hop, asOf, open = true }: { hop: Hop; asOf: string | undefined;
         ) : (
           <span className="min-w-0 break-words text-fg">{noteName(loc)}</span>
         )}{' '}
-        <span className="text-sm break-all text-fg-muted">{loc.vault}</span>
+        <span className="text-sm break-all text-fg-muted">
+          {loc.vault}/{loc.note}
+        </span>
       </>
     );
   }
@@ -207,7 +211,7 @@ function Counted({ count, asOf }: { count: OriginCount; asOf: string | undefined
                           : `commit ${shortOid(loc.commit)}`}
                     </span>{' '}
                     <span className="text-sm break-all text-fg-muted">
-                      {note ? loc.vault : loc.repo}
+                      {note ? `${loc.vault}/${loc.note}` : loc.repo}
                     </span>{' '}
                     <span className="text-sm text-fg-muted tabular-nums">
                       · {some(paths.length, 'path')}

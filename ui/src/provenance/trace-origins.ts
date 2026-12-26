@@ -17,7 +17,7 @@ export const MAX_DEPTH = 8;
 /** The most places all paths of one trace visit, a place met twice counted twice. */
 export const MAX_VISITS = 128;
 /** The most `links` and `read` calls one trace makes, whatever it finds. */
-export const MAX_CALLS = 48;
+export const MAX_CALLS = 64;
 /** The most pages of `links` read for one line, and the edges of each. */
 export const MAX_PAGES = 4;
 export const PAGE_LIMIT = 50;
@@ -28,6 +28,8 @@ export const MAX_LINES = 2000;
 export type GapReason =
   /** A citation or endorsement leads to nothing in this vault. */
   | 'unresolved'
+  /** A cited name is that of several notes: the link leads to one of them. */
+  | 'ambiguous'
   /** Cited code that is not available here. */
   | 'code'
   /** The line names more, or less, than its links lead to. */
@@ -288,7 +290,8 @@ export function canTrace(line: ObsLine): boolean {
  * Follows what `line` cites, and what that cites, to its recorded origins, nearest first
  * and at most `MAX_CALLS` calls. Each line met is read and its links listed once, and
  * each source is read once, however many paths go through it. The line itself is not
- * read again: its id is the checksum of its text, so its citations are the ones shown.
+ * read again: its id is the checksum of its text, so its citations are the ones shown,
+ * even when its note has gained other lines since the page read it.
  *
  * A place that cannot be followed is a gap of the answer. It rejects when the server
  * could not be reached or asks to wait, when the line's own links cannot be read, on
@@ -307,6 +310,10 @@ export async function traceOrigins(
   const versions = new Map<string, string>();
   const places = new Map<string, Node>();
   const lines = new Map<string, LineNode>();
+  /** The note each cited name was read as, or why it means none for certain. */
+  const names = new Map<string, { note: string } | { gap: GapReason }>();
+  /** The sources a name led to: they were read by it, so not again by path. */
+  const confirmed = new Set<string>();
 
   async function ask<T>(call: () => Promise<T>): Promise<T> {
     signal.throwIfAborted();
@@ -392,14 +399,52 @@ export async function traceOrigins(
     const { cites, problems } = citations(line, raw, edges, problem);
     const kept = cites.filter((cite) => !isNote(cite.to) || sameVersion(cite.to));
     if (kept.length < cites.length) problems.add('changed');
+    if (wasCut(line)) problems.add('cut');
+    const linked = new Set(cites.flatMap((cite) => (isNote(cite.to) ? [cite.to.note] : [])));
+    // Links that are short leave the answer incomplete, whatever the names say.
+    for (const name of problem ? [] : namesToCheck(line, raw, linked)) {
+      const read = names.get(name) ?? (await checkName(line.loc.vault, name));
+      names.set(name, read);
+      if ('gap' in read) problems.add(read.gap);
+      // Read as one note and linked to another. A mismatch says as much already.
+      else if (!linked.has(read.note) && !problems.has('mismatch')) {
+        problems.add('ambiguous');
+      }
+    }
     const node: LineNode = { kind: 'line', line, raw, cites: kept, problems: [...problems] };
     lines.set(placeKey(line.loc), node);
     return node;
   }
 
+  /**
+   * `links` follows a name that several notes have to one of them, without a word. `read`
+   * says so. A citation prefers a source, so one source among them is what it means.
+   */
+  async function checkName(
+    vault: string,
+    name: string,
+  ): Promise<{ note: string } | { gap: GapReason }> {
+    try {
+      const { loc } = await ask(() =>
+        api.call('read', { vault, note: name, max_lines: 1 }, { signal }),
+      );
+      if (!isNote(loc) || loc.vault !== vault || !sameVersion(loc)) return { gap: 'changed' };
+      if (isSource(loc.note)) confirmed.add(noteKey(loc));
+      return { note: loc.note };
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'ambiguous') return { gap: gapOf(error) };
+      const sources = (error.body?.error.candidates ?? [])
+        .filter(isNote)
+        .filter((loc) => isSource(loc.note));
+      const [only] = sources;
+      return only && sources.length === 1 ? { note: only.note } : { gap: 'ambiguous' };
+    }
+  }
+
   async function follow(to: NoteLoc, via: Via): Promise<Node> {
     if (isSource(to.note)) {
       if (via !== 'src') throw new Stop('empty');
+      if (confirmed.has(noteKey(to))) return { kind: 'source' };
       // One line says whether it is still there, in this version. Its text is not used.
       const { loc } = await ask(() =>
         api.call('read', { vault: to.vault, note: to.note, max_lines: 1 }, { signal }),
@@ -492,17 +537,26 @@ function citations(
     problems.add('unresolved');
   }
 
+  // By where they lead: a line both cited and endorsed is one step on, not two.
   const cites = new Map<string, Cite>();
+  const relations = new Map<string, { via: Via; lineId: string }>();
+  const anchors = new Set(line.anchors.map((a) => a.anchor));
   const anchored = new Set<string>();
   for (const { kind, name, to, drift } of edges) {
     if (kind === 'anchor') {
       if (drift) anchored.add(drift.anchor);
+      // An anchor the line does not have is no citation of it: a mismatch, below.
+      if (drift && !anchors.has(drift.anchor)) continue;
       if (!drift || drift.drift === 'unresolved' || !('commit' in to)) problems.add('code');
-      else cites.set(`anchor\n${endKey(to)}`, { via: 'anchor', to, drift, at: [] });
+      else cites.set(endKey(to), { via: 'anchor', to, drift, at: [] });
     } else if (kind === 'relation' && (name === 'src' || name === 'endorses')) {
       // Relations stay within a vault (contract 7.8 row 39). Name nothing of another.
       if (!isNote(to) || to.vault !== line.loc.vault) problems.add('changed');
-      else cites.set(`${name}\n${endKey(to)}`, { via: name, to, at: [] });
+      else {
+        relations.set(`${name}\n${endKey(to)}`, { via: name, lineId: to.line_id ?? '' });
+        if (name === 'src' || !cites.has(endKey(to)))
+          cites.set(endKey(to), { via: name, to, at: [] });
+      }
     }
   }
 
@@ -517,7 +571,7 @@ function citations(
     ]),
   );
   const lineIds = (via: Via) =>
-    [...cites.values()].flatMap((c) => (c.via === via && isNote(c.to) ? [c.to.line_id ?? ''] : []));
+    [...relations.values()].flatMap((r) => (r.via === via ? [r.lineId] : []));
   const expected = {
     src: [...named.values()],
     endorses: [
@@ -531,7 +585,6 @@ function citations(
     // Compared as JSON: one source without a line id is not the same as none.
     const same = (a: string[], b: string[]) =>
       JSON.stringify(a.sort()) === JSON.stringify(b.sort());
-    const anchors = new Set(line.anchors.map((a) => a.anchor));
     if (
       !same([...anchors], [...anchored]) ||
       !same(expected.src, lineIds('src')) ||
@@ -565,6 +618,23 @@ function citations(
     cites: [...cites.values()].sort((a, b) => (order(a) < order(b) ? -1 : 1)),
     problems,
   };
+}
+
+/** The names a line cites whole notes by, other than the path of one of the notes `linked`. */
+function namesToCheck(
+  line: ObsLine,
+  raw: string | undefined,
+  linked: ReadonlySet<string>,
+): string[] {
+  const paths = new Set([...linked].map(barePath));
+  const written = raw === undefined ? [] : citedNames(raw);
+  const names = line.sources.filter((s) => s.resolved).map((s) => s.target);
+  return [...new Set(names)].filter((name) => {
+    // Cited with the id of a line, a name leads to that very line, or has no link.
+    const cited = written.filter((s) => s.title === name);
+    const byLine = cited.length > 0 && cited.every((s) => s.lineId);
+    return !byLine && !paths.has(barePath(name));
+  });
 }
 
 /** The `src:` citations as written, with the line one names: `src:[[Title#^id]]`. */

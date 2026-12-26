@@ -1177,12 +1177,12 @@ not an account of why a line was written.
    closed and opens to its paths, every step a link to the line, the source or
    the pinned code. Paths to one origin repeat it and are never called
    confirmations, and separate origins are not called independent. What was
-   only served is not followed. A trace makes at most 48 `links` and `read`
+   only served is not followed. A trace makes at most 64 `links` and `read`
    calls, and one of the session when something was not found, and goes at
-   most 8 steps deep. When a citation does not resolve, goes round in a circle,
-   changed on the way or passes a limit, the answer says "Incomplete" and where
-   it stopped. When the vault has closed in the meantime, nothing of the trace
-   is shown.
+   most 8 steps deep. When a citation does not resolve, names a title that
+   several notes have, goes round in a circle, changed on the way or passes a
+   limit, the answer says "Incomplete" and where it stopped. When the vault has
+   closed in the meantime, nothing of the trace is shown.
 3. **Time.** Observation date, written date, `@effective` range, and the
    range the line is current (`valid.from` to `valid.to`). For a replaced
    line: an end of its own is "at the latest", as is the start of one

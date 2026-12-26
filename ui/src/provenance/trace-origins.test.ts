@@ -16,6 +16,7 @@ import {
 import {
   citedClient,
   citingVault,
+  edgesKey,
   lineIdOf,
   lineOf,
   recordedVault,
@@ -70,9 +71,9 @@ describe('the recorded walk of examples/source-lineage', () => {
       'Paths that end at one origin repeat it: they are not separate confirmations. ' +
         'Separate origins are not proven independent: one can repeat another without a link that says so.',
     );
-    // One `links` for the line, `read` and `links` for each of three notes, one `read` for
-    // each of two sources, however many paths go through them.
-    expect(client.asked).toHaveLength(9);
+    // `links` for the line and for each of three notes, one `read` for each of the five
+    // names cited, which is all the two sources need, and one more for each of the notes.
+    expect(client.asked).toHaveLength(12);
     // What was served to a writer is never asked for, so never counted.
     expect(JSON.stringify(client.asked)).not.toContain('evidence');
   });
@@ -113,7 +114,7 @@ describe('a line cited by name and by id', () => {
     const id = lineIdOf('b');
     const read = vault.reads.get('a.md') ?? fail();
     read.text = read.text.replace('[[b]]', `[[b#^${id}]]`);
-    const edge = vault.edges.get(lineIdOf('a'))?.[0] ?? fail();
+    const edge = vault.edges.get(edgesKey('a.md', lineIdOf('a')))?.[0] ?? fail();
     edge.to = lineOf(vault, 'b.md').line.loc;
     return vault;
   };
@@ -157,7 +158,7 @@ describe('what counts as one origin', () => {
         drift,
       };
     });
-    vault.edges.get(line.loc.line_id ?? '')?.push(...links);
+    vault.edges.get(edgesKey('a.md', line.loc.line_id ?? ''))?.push(...links);
   };
 
   it('is one file, whatever span or revision of it is pinned; a whole commit is its own', async () => {
@@ -174,10 +175,47 @@ describe('what counts as one origin', () => {
     expect(found.complete).toBe(true);
   });
 
+  it('is not a file the line does not cite, whatever the links say', async () => {
+    const vault = citingVault({ a: [] });
+    pin(vault, [
+      { path: 'x.rs', at: 1, commit: 'a' },
+      { path: 'y.rs', at: 1, commit: 'a' },
+    ]);
+    lineOf(vault, 'a.md').line.anchors.pop();
+    expect(brief(await count(vault))).toEqual({ origins: { 'x.rs': 1 }, gaps: ['mismatch a.md'] });
+  });
+
+  it.each([
+    ['src', 'endorses'],
+    ['endorses', 'src'],
+  ])('is reached by one path through a line both cited and endorsed (%s, %s)', async (...via) => {
+    const vault = citingVault({ a: ['b'], b: ['sources/x'] });
+    const { line } = lineOf(vault, 'a.md');
+    const target = lineOf(vault, 'b.md').line.loc;
+    const id = lineIdOf('b');
+    const read = vault.reads.get('a.md') ?? fail();
+    read.text = `# a\n\n- [endorsed] so src:[[b#^${id}]] [[b#^${id}]]\n`;
+    line.pointers = [{ type: 'endorses', target: 'b', line_id: id, resolved: true }];
+    vault.edges.set(
+      edgesKey('a.md', lineIdOf('a')),
+      via.map((name) => ({
+        kind: 'relation',
+        name,
+        from: line.loc,
+        to: target,
+        depth: 1,
+      })),
+    );
+    const found = await count(vault);
+    expect(brief(found)).toEqual({ origins: { 'sources/x.md': 1 }, gaps: [] });
+    // Said to be cited, which is the plainer of the two.
+    expect(found.origins[0]?.paths[0]?.[1]?.via).toBe('src');
+  });
+
   it('is not code that is not available here', async () => {
     const vault = citingVault({ a: ['sources/x'] });
     pin(vault, [{ path: 'x.rs', at: 1, commit: 'a' }]);
-    for (const { drift } of vault.edges.get(lineIdOf('a')) ?? []) {
+    for (const { drift } of vault.edges.get(edgesKey('a.md', lineIdOf('a'))) ?? []) {
       if (drift) drift.drift = 'unresolved';
     }
     expect(brief(await count(vault))).toEqual({
@@ -195,7 +233,8 @@ describe('what makes an answer incomplete', () => {
     return brief(await count(vault));
   };
   const read = (vault: CitedVault, note = 'b.md') => vault.reads.get(note) ?? fail();
-  const edges = (vault: CitedVault, name = 'b') => vault.edges.get(lineIdOf(name)) ?? fail();
+  const edges = (vault: CitedVault, name = 'b') =>
+    vault.edges.get(edgesKey(`${name}.md`, lineIdOf(name))) ?? fail();
 
   it('nothing, when each citation is followed to its end', async () => {
     expect(await partial(() => undefined)).toEqual({ origins: { 'sources/x.md': 2 }, gaps: [] });
@@ -232,7 +271,7 @@ describe('what makes an answer incomplete', () => {
       'a line that cites nothing',
       (v) => {
         lineOf(v, 'b.md').line.sources = [];
-        v.edges.set(lineIdOf('b'), []);
+        v.edges.set(edgesKey('b.md', lineIdOf('b')), []);
       },
       'bare b.md',
     ],
@@ -240,11 +279,15 @@ describe('what makes an answer incomplete', () => {
       'a line on its owner’s word',
       (v) => {
         Object.assign(lineOf(v, 'b.md').line, { sources: [], unsourced: 'call 2026-12-01' });
-        v.edges.set(lineIdOf('b'), []);
+        v.edges.set(edgesKey('b.md', lineIdOf('b')), []);
       },
       'own b.md',
     ],
-    ['a citation with no link', (v) => v.edges.set(lineIdOf('b'), []), 'mismatch b.md'],
+    [
+      'a citation with no link',
+      (v) => v.edges.set(edgesKey('b.md', lineIdOf('b')), []),
+      'mismatch b.md',
+    ],
     [
       'a citation that does not resolve',
       (v) => lineOf(v, 'b.md').line.sources.push({ target: 'Gone', resolved: false }),
@@ -295,6 +338,86 @@ describe('what makes an answer incomplete', () => {
   });
 });
 
+describe('a name that several notes have', () => {
+  /** `a` cites `[[Notice]]`, the title of each of `paths`; the link leads to the first. */
+  const named = async (paths: string[], text = 'src:[[Notice]]', titled = paths) => {
+    const vault = citingVault({ a: [paths[0] ?? ''], n: ['sources/other'] });
+    lineOf(vault, 'a.md').line.sources = [{ target: 'Notice', resolved: true }];
+    const read = vault.reads.get('a.md') ?? fail();
+    read.text = `# a\n\n- [fact] a says so ${text}\n`;
+    for (const path of paths) {
+      const known = vault.reads.get(`${path}.md`);
+      vault.reads.set(`${path}.md`, {
+        truncated: false,
+        ...known,
+        loc: { vault: 'org', note: `${path}.md`, checksum: `sha256:${path}` },
+        text: titled.includes(path) ? '# Notice\n' : '# Another\n',
+      });
+    }
+    return brief(await count(vault));
+  };
+
+  it('is followed as the server links it, and the answer is not called whole', async () => {
+    expect(await named(['sources/x', 'sources/y'])).toEqual({
+      origins: { 'sources/x.md': 1 },
+      gaps: ['ambiguous a.md'],
+    });
+  });
+
+  it('means the one source among them, which a citation prefers', async () => {
+    expect(await named(['sources/x', 'n'])).toEqual({ origins: { 'sources/x.md': 1 }, gaps: [] });
+  });
+
+  it('is certain where the line is named by its id, and not where the name stands alone', async () => {
+    const twice = ['sources/x', 'sources/y'];
+    const byId = `src:[[Notice#^${lineIdOf('x')}]]`;
+    expect((await named(twice, byId)).gaps).not.toContain('ambiguous a.md');
+    expect((await named(twice, `src:[[Notice]] ${byId}`)).gaps).toContain('ambiguous a.md');
+  });
+
+  it('is not certain when it reads as another note than the one linked', async () => {
+    // The citation went to a source of that file name, past a note of that title.
+    expect(await named(['sources/x', 'n'], undefined, ['n'])).toEqual({
+      origins: { 'sources/x.md': 1 },
+      gaps: ['ambiguous a.md'],
+    });
+  });
+});
+
+describe('the line the trace starts at', () => {
+  it('is the same line when its note gained another since it was shown', async () => {
+    const vault = citingVault({ a: ['sources/x'] });
+    const { line, raw } = lineOf(vault, 'a.md');
+    const shown = { ...line, loc: { ...line.loc, checksum: 'sha256:before' } };
+    const { signal } = new AbortController();
+    const found = await traceOrigins(citedClient(vault), shown, raw, signal);
+    expect(brief(found)).toEqual({ origins: { 'sources/x.md': 1 }, gaps: [] });
+  });
+
+  it('is not whole when the server shortened it', async () => {
+    const vault = citingVault({ a: ['sources/x'] });
+    const { line } = lineOf(vault, 'a.md');
+    line.author = { ...line.author, cut: true };
+    expect(brief(await count(vault))).toEqual({
+      origins: { 'sources/x.md': 1 },
+      gaps: ['cut a.md'],
+    });
+  });
+
+  it('is apart from the same line in another note, which it may cite', async () => {
+    const vault = citingVault({ a: ['b'], b: ['sources/x'] });
+    const id = lineIdOf('a');
+    const { line } = lineOf(vault, 'b.md');
+    const edges = vault.edges.get(edgesKey('b.md', lineIdOf('b'))) ?? fail();
+    line.loc.line_id = id;
+    vault.edges.set(
+      edgesKey('b.md', id),
+      edges.map((e) => ({ ...e, from: line.loc })),
+    );
+    expect(brief(await count(vault))).toEqual({ origins: { 'sources/x.md': 1 }, gaps: [] });
+  });
+});
+
 describe('the limits of one trace', () => {
   it('goes eight steps from the line and no further', async () => {
     const chain = (steps: number) =>
@@ -318,14 +441,14 @@ describe('the limits of one trace', () => {
 
   it(`makes at most ${String(MAX_CALLS)} requests, and counts what they found`, async () => {
     const vault = citingVault({
-      a: Array.from({ length: 60 }, (_, i) => `sources/s${String(i).padStart(2, '0')}`),
+      a: Array.from({ length: 82 }, (_, i) => `sources/s${String(i).padStart(2, '0')}`),
     });
     const client = citedClient(vault);
     const found = await trace(client, vault, 'a.md');
     // Two pages of links, then one read for each source.
     expect(client.asked).toHaveLength(MAX_CALLS);
     expect(found.origins).toHaveLength(MAX_CALLS - 2);
-    expect(found.gaps.map((g) => g.reason)).toEqual(Array(14).fill('calls'));
+    expect(found.gaps.map((g) => g.reason)).toEqual(Array(20).fill('calls'));
   });
 
   it('reads four pages of links for a line', async () => {
@@ -335,7 +458,7 @@ describe('the limits of one trace', () => {
     for (let i = 0; i < 201; i += 1) {
       const anchor = { ...drift, anchor: `code://r/x.rs#L${String(i + 1)}@${'a'.repeat(40)}` };
       line.anchors.push(anchor);
-      vault.edges.get(lineIdOf('a'))?.push({
+      vault.edges.get(edgesKey('a.md', lineIdOf('a')))?.push({
         kind: 'anchor',
         from: line.loc,
         to: { repo: 'r', path: 'x.rs', commit: 'a'.repeat(40), lines: [i + 1, i + 1] },

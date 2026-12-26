@@ -23,6 +23,7 @@ const says = (words: string, by: string, ...cited: string[]) =>
 const REPEATED = 'The lift is closed, by three reports';
 const FIVE = 'The lift is closed, by five reports';
 const PARTIAL = 'The lift is closed, by what was heard';
+const NAMESAKE = 'The desk opens at nine';
 const PINNED = 'Ten items earn the bulk price';
 
 const NOTES: Record<string, [title: string, text: string]> = {
@@ -33,6 +34,10 @@ const NOTES: Record<string, [title: string, text: string]> = {
   paper: ['Paper', says('Lift closed.', 'press', 'Notice')],
   loop: ['Loop', says('Lift closed.', 'echo', 'Loop back')],
   back: ['Loop back', says('Lift closed.', 'relay', 'Loop')],
+  // Two sources of one title.
+  'sources/walk-east': ['Walk', 'The desk was open at nine.'],
+  'sources/walk-west': ['Walk', 'The desk was shut.'],
+  desk: ['Desk', says(NAMESAKE, 'alice', 'Walk')],
   claims: [
     'Claims',
     [
@@ -101,7 +106,9 @@ test.describe('the origins behind a line', () => {
     if (root) removeRoot(root);
   });
 
-  test('five citations are two origins, asked for once and in nine requests', async ({ page }) => {
+  test('five citations are two origins, asked for once and in twelve requests', async ({
+    page,
+  }) => {
     const asked: Array<{ path: string; body: string }> = [];
     page.on('request', (request) => {
       const { pathname } = new URL(request.url());
@@ -122,11 +129,11 @@ test.describe('the origins behind a line', () => {
     await expect(panel).toContainText('5 citation paths lead to 2 recorded origins.');
     await expect(panel).toContainText('they are not separate confirmations');
     await expect(origins.locator('summary')).toHaveText([
-      /notice\s*org\s*· 4 paths/,
-      /visit\s*org\s*· 1 path$/,
+      /notice\s*org\/sources\/notice\.md\s*· 4 paths/,
+      /visit\s*org\/sources\/visit\.md\s*· 1 path$/,
     ]);
     const calls = asked.filter(({ path }) => path === '/api/read' || path === '/api/links');
-    expect(calls).toHaveLength(9);
+    expect(calls).toHaveLength(12);
     expect(walk()).toHaveLength(4);
 
     // A path leads to the line it goes through, and to the source it ends at.
@@ -166,6 +173,14 @@ test.describe('the origins behind a line', () => {
       'This line names a source or line that leads to nothing here.',
     );
     await expect(stopped).toContainText('the citations go round in a circle');
+  });
+
+  test('a title that two sources have does not pass for a whole answer', async ({ page }) => {
+    await select(page, server(), NAMESAKE, 'desk.md');
+    const group = page.getByRole('group', { name: 'Recorded origins' });
+    await group.getByRole('button', { name: TRACE }).click();
+    await expect(group.getByRole('status')).toContainText('Incomplete: 1 citation path leads');
+    await expect(group).toContainText('This line cites by a name that several notes have.');
   });
 
   test('two pins of one file are one origin, which opens at the pinned revision', async ({

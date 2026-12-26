@@ -62,7 +62,7 @@ describe('the origins behind a line', () => {
     expect(client.asked.some(({ tool }) => tool === 'read')).toBe(false);
     await user.click(screen.getByRole('button', { name: TRACE }));
     await origins();
-    expect(client.asked.length - before).toBe(9);
+    expect(client.asked.length - before).toBe(12);
   });
 
   it('shows five paths as two origins, and each path with a link for every step', async () => {
@@ -78,8 +78,12 @@ describe('the origins behind a line', () => {
     const [notice, visit] = [...list.children] as HTMLElement[];
     expect(list.children).toHaveLength(2);
     if (!notice || !visit) throw new Error('two origins');
-    expect(notice.querySelector('summary')).toHaveTextContent(/^notice org · 4 paths$/);
-    expect(visit.querySelector('summary')).toHaveTextContent(/^visit org · 1 path$/);
+    expect(notice.querySelector('summary')).toHaveTextContent(
+      /^notice org\/sources\/notice\.md · 4 paths$/,
+    );
+    expect(visit.querySelector('summary')).toHaveTextContent(
+      /^visit org\/sources\/visit\.md · 1 path$/,
+    );
     // Closed until asked for.
     expect(notice.querySelector('details')?.open).toBe(false);
     await user.click(within(notice).getByText('· 4 paths'));
@@ -112,7 +116,7 @@ describe('the origins behind a line', () => {
     await origins();
     expect(screen.getByRole('button', { name: 'Trace again' })).toHaveFocus();
     await user.tab();
-    expect(document.activeElement).toHaveTextContent(/^notice org · 4 paths$/);
+    expect(document.activeElement).toHaveTextContent(/^notice org\/sources\/notice\.md · 4 paths$/);
   });
 
   it('marks a partial answer, and names each place where it stopped', async () => {
@@ -126,14 +130,14 @@ describe('the origins behind a line', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toBe('This line names a source or line that leads to nothing here.');
     expect(rows[1]).toMatch(
-      /^loop org was already on the path: .* in a circle\.1 path stopped here/,
+      /^loop org\/loop\.md was already on the path: .* in a circle\.1 path stopped here/,
     );
   });
 
   it('says that one origin is repeated, not confirmed', async () => {
     const { user } = show(undefined, '95dc972e5f14');
     await user.click(screen.getByRole('button', { name: TRACE }));
-    expect(await origins()).toHaveTextContent(/^notice org · 3 paths/);
+    expect(await origins()).toHaveTextContent(/^notice org\/sources\/notice\.md · 3 paths/);
     expect(within(group()).getByRole('status')).toHaveTextContent(
       '3 citation paths lead to the same recorded origin.',
     );
@@ -147,6 +151,25 @@ describe('the origins behind a line', () => {
     for (const link of list.querySelectorAll('a')) {
       expect(link.getAttribute('href')).toContain('as_of=2026-11-15');
     }
+  });
+
+  it('tells two origins of one file name apart by their folders', async () => {
+    const vault = citingVault({ a: ['sources/east/report', 'sources/west/report'] });
+    const { user } = show(citedClient(vault), 0, { vault, note: 'a.md' });
+    await user.click(screen.getByRole('button', { name: TRACE }));
+    const list = await origins();
+    expect(list.children[0]).toHaveTextContent('org/sources/east/report.md');
+    expect(list.children[1]).toHaveTextContent('org/sources/west/report.md');
+  });
+
+  it('is offered on a line that only endorses, which is not said to rest on nothing', async () => {
+    const { user } = show(undefined, '202c8133b040', { note: 'review.md' });
+    expect(screen.getByRole('region', { name: 'Evidence' })).toHaveTextContent(
+      'It endorses another line.',
+    );
+    expect(screen.queryByText(/nothing here to check it against/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: TRACE }));
+    expect(await origins()).toHaveTextContent(/3 paths/);
   });
 
   it('offers nothing on a line that cites nothing', () => {

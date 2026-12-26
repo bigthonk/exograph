@@ -19,6 +19,7 @@ import type {
 } from '../api/generated';
 import { SessionContext } from '../app/session-context';
 import { SESSION } from '../test/fixtures';
+import { noteName } from './model';
 import { rawLine } from './note';
 
 export const VAULT = 'team/platform';
@@ -151,9 +152,11 @@ export function evidenceEdge(from: NoteLoc, to: NoteLoc): Link {
 /** A made-up vault for `traceOrigins`: its notes as `read` gives them, and the edges out of each line. */
 export interface CitedVault {
   reads: Map<string, ReadResult>;
-  /** By line id. */
+  /** By `edgesKey`: two notes with the same line share its id. */
   edges: Map<string, Link[]>;
 }
+
+export const edgesKey = (note: string, lineId: string) => `${note}#${lineId}`;
 
 /** The recorded answers of examples/source-lineage/lift.jsonl. */
 export function recordedVault(jsonl: string): CitedVault {
@@ -163,7 +166,7 @@ export function recordedVault(jsonl: string): CitedVault {
       ['read', ReadArgs, ReadResult] | ['links', LinksArgs, LinksResult];
     if (tool === 'read') vault.reads.set(args.note ?? '', body);
     else if (args.kind?.includes('relation')) {
-      vault.edges.set(args.line_id ?? '', body.edges ?? []);
+      vault.edges.set(edgesKey(args.note ?? '', args.line_id ?? ''), body.edges ?? []);
     }
   }
   return vault;
@@ -206,7 +209,7 @@ export function citedClient(
         `no note ${args.note ?? ''} in ${args.vault ?? ''}`,
       );
       if (tool === 'read') {
-        const read = vault.reads.get(args.note ?? '');
+        const read = vault.reads.get(args.note ?? '') ?? named(vault, args.note ?? '');
         if (!read) throw gone;
         const lines = read.lines?.filter((l) => !args.lines || l.loc.lines?.[0] === args.lines[0]);
         return { ...read, ...(lines ? { lines } : {}) };
@@ -214,7 +217,7 @@ export function citedClient(
       if (tool !== 'links') throw new Error(`the trace calls no ${tool}`);
       if (args.kind?.includes('evidence') || args.direction !== 'out')
         return { more: false, edges: [] };
-      const edges = vault.edges.get(args.line_id ?? '');
+      const edges = vault.edges.get(edgesKey(args.note ?? '', args.line_id ?? ''));
       if (!edges) throw gone;
       const from = Number(args.cursor ?? 0);
       const to = from + (args.limit ?? 20);
@@ -225,6 +228,19 @@ export function citedClient(
       };
     }) as ApiClient['call'],
   };
+}
+
+/** The note a title or file name means, else `ambiguous`, as the server says it. */
+function named(vault: CitedVault, name: string): ReadResult | undefined {
+  const all = [...vault.reads.values()];
+  const byTitle = all.filter((r) => r.text.startsWith(`# ${name}\n`));
+  const found =
+    byTitle.length > 0 ? byTitle : all.filter((r) => 'note' in r.loc && noteName(r.loc) === name);
+  if (found.length < 2) return found[0];
+  const message = `${String(found.length)} notes have the title "${name}"`;
+  throw new ApiError(409, 'ambiguous', message, {
+    error: { code: 'ambiguous', message, candidates: found.map((r) => r.loc) },
+  });
 }
 
 /** One note of `citingVault`: what its one line cites, by note name; several lines as several lists. */
@@ -250,7 +266,7 @@ export function citingVault(citing: Citing): CitedVault {
         line_id: lineIdOf(name, i),
       };
       vault.edges.set(
-        at.line_id,
+        edgesKey(at.note, at.line_id),
         targets.map((t) => ({ kind: 'relation', name: 'src', from: at, to: loc(t), depth: 1 })),
       );
       return obsLine({ loc: at, sources: targets.map((target) => ({ target, resolved: true })) });

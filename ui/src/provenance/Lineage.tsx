@@ -308,10 +308,13 @@ export function EvidenceSection({
 }) {
   const nothing =
     line.sources.length === 0 && line.anchors.length === 0 && line.unsourced === undefined;
+  const endorses = line.pointers.some((p) => p.type === 'endorses');
   return (
     <Section title="Evidence">
       <div className="flex flex-col gap-4">
-        {nothing ? (
+        {nothing && endorses ? (
+          <Quiet>This line cites no source and no code of its own. It endorses another line.</Quiet>
+        ) : nothing ? (
           <p className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-md text-warning">
             This line cites no source and no code, so there is nothing here to check it against.
           </p>
