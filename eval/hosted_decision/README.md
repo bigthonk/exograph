@@ -84,7 +84,9 @@ Supply `target/redacted.json` yourself. Use the **shape** of the reference's
 | `read` | Full citations from detailed read in file order |
 | `answer` | The client decision, either `{"action":"abstain"}` or an `action`, `ticks` for amber and blue, and one `cite` |
 
-Use empty arrays for observed empty results. Omit missing phases or fields.
+The task requires search and read even in `underspecified`. Include the same
+citations as in `current` and record the abstention. Use empty arrays for
+observed empty results. Omit missing phases or fields.
 Keep all credentials, addresses, raw logs and private text out. The grader
 recomputes the costs from the seed and takes the dated citations from the
 reference. It prints only verdicts. Exit 0 means a complete match, 1 a

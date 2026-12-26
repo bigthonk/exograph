@@ -131,7 +131,8 @@ def replay(binary, seed):
                 try:
                     other.tool("read", dict(vault=PRIVATE, note=PATH))
                 except ToolError as error:
-                    require(error.reason == "tool_not_found", "private read error")
+                    if error.reason != "tool_not_found":
+                        raise
                 else:
                     raise Mismatch("private read")
 
@@ -155,7 +156,8 @@ def replay(binary, seed):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=BINARY)
+    # Preserve an explicit ./ prefix so LocalRoot never searches PATH for that build.
+    parser.add_argument("--binary", default=str(BINARY))
     parser.add_argument("--seed", type=int, default=secrets.randbits(32))
     args = parser.parse_args()
     try:

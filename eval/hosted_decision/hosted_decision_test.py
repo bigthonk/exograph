@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -117,6 +118,21 @@ class Decision(unittest.TestCase):
                 run.replay(BINARY, 1)
         self.assertFalse(roots[0].exists())
 
+    def test_explicit_binary_wins_over_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            (work / "candidate").symlink_to(Path(shutil.which(str(BINARY))).resolve())
+            installed = work / "bin"
+            installed.mkdir()
+            (installed / "candidate").symlink_to(shutil.which("false"))
+            env = dict(HOME=folder, PATH=str(installed) + os.pathsep + os.environ["PATH"])
+            for name, status in [("./candidate", 0), ("candidate", 2)]:
+                result = subprocess.run([sys.executable, str(run.HERE / "run.py"), "--binary", name],
+                                        cwd=work, env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, status)
+                if status:
+                    self.assertEqual(json.loads(result.stdout)["reason"], "no_credential")
+
     def test_replay_exit_codes(self):
         def check(binary, status, verdict, reason):
             with patch.object(sys, "argv", ["run.py", "--binary", str(binary)]), \
@@ -144,6 +160,16 @@ class Decision(unittest.TestCase):
             check(BINARY, 1, "fail", "token_refused")
         with patch.object(run, "fresh", return_value={}):
             check(BINARY, 1, "fail", "malformed_response")
+
+        tool = run.Client.tool
+
+        def unavailable(client, name, args):
+            if name == "read" and args["vault"] == run.PRIVATE:
+                raise run.ToolError("internal")
+            return tool(client, name, args)
+
+        with patch.object(run.Client, "tool", unavailable):
+            check(BINARY, 2, "incomplete", "tool_internal")
 
     def test_discrepancy_in_a_partial_receipt_beats_missing_fields(self):
         phases = self.blue["phases"]
