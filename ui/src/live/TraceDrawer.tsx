@@ -15,6 +15,7 @@ import {
   handleLine,
   type AgentTone,
 } from './format';
+import { RequestEvidence } from './RequestEvidence';
 import type { LiveEvent } from './types';
 import type { LiveTrace, TraceSession } from './useLiveTrace';
 
@@ -74,34 +75,54 @@ function StepRow({
   tone,
   selected,
   onSelect,
+  inspecting,
+  onInspect,
+  children,
 }: {
   event: LiveEvent;
   tone: AgentTone;
   selected: boolean;
   onSelect: (event: LiveEvent) => void;
+  inspecting: boolean;
+  onInspect: () => void;
+  children: React.ReactNode;
 }) {
   const name = agentName(event);
   return (
     <li>
-      <button
-        type="button"
-        onClick={() => {
-          onSelect(event);
-        }}
-        aria-current={selected ? 'true' : undefined}
-        className={`flex w-full min-h-8 items-baseline gap-3 rounded-md px-3 py-2 text-left text-md transition-colors duration-(--duration-fast) ${
-          selected ? 'bg-accent-soft text-accent-soft-fg' : 'text-fg hover:bg-surface-2'
-        }`}
-      >
-        <span aria-hidden="true" className={`mt-1 size-2 shrink-0 rounded-full ${TONE[tone]}`} />
-        <span className="min-w-0 flex-1 truncate">
-          <span className="font-medium">{name}</span>
-          <span className="text-fg-muted"> {eventSummary(event)}</span>
-        </span>
-        <time className="shrink-0 text-xs text-fg-subtle tabular-nums" dateTime={event.t}>
-          {eventTime(event.t)}
-        </time>
-      </button>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            onSelect(event);
+          }}
+          aria-current={selected ? 'true' : undefined}
+          className={`flex min-h-8 min-w-0 flex-1 items-baseline gap-3 rounded-md px-3 py-2 text-left text-md transition-colors duration-(--duration-fast) ${
+            selected ? 'bg-accent-soft text-accent-soft-fg' : 'text-fg hover:bg-surface-2'
+          }`}
+        >
+          <span aria-hidden="true" className={`mt-1 size-2 shrink-0 rounded-full ${TONE[tone]}`} />
+          <span className="min-w-0 flex-1 truncate">
+            <span className="font-medium">{name}</span>
+            <span className="text-fg-muted"> {eventSummary(event)}</span>
+          </span>
+          <time className="shrink-0 text-xs text-fg-subtle tabular-nums" dateTime={event.t}>
+            {eventTime(event.t)}
+          </time>
+        </button>
+        <button
+          type="button"
+          aria-expanded={inspecting}
+          className="min-h-8 rounded-md px-2 text-sm font-medium text-fg hover:bg-surface-2 aria-expanded:bg-accent-soft aria-expanded:text-accent-soft-fg"
+          onClick={onInspect}
+        >
+          Inspect{' '}
+          <span className="sr-only">
+            request #{event.seq} {event.tool}
+          </span>
+        </button>
+      </div>
+      {children}
     </li>
   );
 }
@@ -128,6 +149,10 @@ export function TraceDrawer({
   const opener = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
   const [selected, setSelected] = useState<string | null>(null);
+  // Keep at most one disclosure, tied to the actual visible call. A reset can
+  // reuse both the session and the sequence number.
+  const [inspected, setInspected] = useState<LiveEvent | null>(null);
+  if (inspected && (!open || !trace.visible.includes(inspected))) setInspected(null);
 
   useEffect(() => {
     const main = document.getElementById('main');
@@ -184,11 +209,11 @@ export function TraceDrawer({
   }, [focusRequest]);
 
   useEffect(() => {
-    if (!open || trace.paused || trace.visible.length === 0) return;
+    if (!open || trace.visible.length === 0) return;
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    scroller.scrollTop = scroller.scrollHeight;
-  }, [open, trace.paused, trace.visible.length, trace.latest?.seq]);
+    if (!inspected && !trace.paused) scroller.scrollTop = scroller.scrollHeight;
+  }, [open, inspected, trace.paused, trace.visible.length, trace.latest?.seq]);
 
   const latest = trace.latest;
   const labels = sessionLabels(trace.sessions);
@@ -229,7 +254,7 @@ export function TraceDrawer({
             }
           }}
         >
-          <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
+          <div className="flex h-10 shrink-0 items-center gap-2 overflow-x-auto border-b border-line px-3 whitespace-nowrap">
             <h2 id={titleId} className="text-xs font-medium tracking-wide text-fg-muted uppercase">
               Trace
             </h2>
@@ -342,11 +367,17 @@ export function TraceDrawer({
                         event={event}
                         tone={tones.get(agentName(event)) ?? 'ai'}
                         selected={selected === key}
+                        inspecting={inspected === event}
+                        onInspect={() => setInspected(inspected === event ? null : event)}
                         onSelect={(next) => {
                           setSelected(`${next.session}-${String(next.seq)}`);
                           onSelect(next);
                         }}
-                      />
+                      >
+                        {inspected === event ? (
+                          <RequestEvidence event={event} trace={trace} />
+                        ) : null}
+                      </StepRow>
                     );
                   })}
                 </ol>

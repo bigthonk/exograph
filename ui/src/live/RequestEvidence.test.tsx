@@ -1,0 +1,234 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { finishedCall } from './fixture';
+import { createLiveSource } from './source';
+import { TraceDrawer } from './TraceDrawer';
+import type { LiveEvent, LiveSource, StreamHandlers } from './types';
+import { useLiveTrace } from './useLiveTrace';
+
+const target = { kind: 'note', vault: 'org', note: 'timetable.md' };
+const old = 'abcdef012345';
+const correction = 'fedcba543210';
+const commit = 'a'.repeat(40);
+
+function call(seq: number, fields: Partial<LiveEvent>) {
+  return finishedCall({
+    tool: 'search',
+    seq,
+    t: '2026-12-21T10:00:00.000Z',
+    ...fields,
+  });
+}
+
+const lookup = call(2, {
+  args_summary: 'private query',
+  counts: { hits: 3 },
+  touched: [
+    { ...target, rank: 1, line_id: old },
+    { kind: 'commit', repo: 'rail', commit, rank: 2 },
+  ],
+});
+
+function append(seq: number, id: string, vault = target.vault) {
+  return call(seq, {
+    tool: 'note_append',
+    write: { vault, note: target.note, line_ids: [id] },
+  });
+}
+
+function Drawer({ source }: { source: LiveSource }) {
+  const trace = useLiveTrace(source, ['person:ada']);
+  return (
+    <TraceDrawer
+      trace={trace}
+      open
+      onOpenChange={() => undefined}
+      onSelect={() => {
+        throw new Error('Inspection must not navigate to the Atlas');
+      }}
+    />
+  );
+}
+
+function load(...events: LiveEvent[]) {
+  let stream: StreamHandlers;
+  render(
+    <Drawer
+      source={{
+        start(handlers) {
+          stream = handlers;
+          for (const event of events) handlers.onEvent(event);
+          handlers.onOpen();
+        },
+      }}
+    />,
+  );
+  return (send: (handlers: StreamHandlers) => void) =>
+    act(() => {
+      send(stream);
+    });
+}
+
+function inspect(seq: number) {
+  fireEvent.click(
+    screen.getByRole('button', { name: new RegExp(`Inspect request #${String(seq)} `) }),
+  );
+  return screen.getByRole('region', { name: 'Request evidence' });
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('request evidence in the trace drawer', () => {
+  it('orders a lookup, read and correction by sequence and isolates simultaneous clients', () => {
+    const read = call(3, { tool: 'read', subject: target });
+    const change = append(5, correction);
+    const send = load(
+      change,
+      { ...append(6, 'bbbbbbbbbbbb'), session: 'second', client: 'other' },
+      append(1, '111111111111'),
+      read,
+      lookup,
+      change,
+      append(4, '444444444444', 'team/another'),
+      { ...append(7, '777777777777'), ok: false },
+      { ...append(8, '888888888888'), via: 'ui', chain: ['person:ada'] },
+    );
+    const chooser = screen.getByRole('combobox', { name: 'Session' });
+    fireEvent.change(chooser, { target: { value: lookup.session } });
+    const panel = inspect(2);
+    expect(panel).toHaveTextContent('3 visible hits');
+    expect(panel).toHaveTextContent('org');
+    expect(panel).toHaveTextContent(old);
+    expect(panel).toHaveTextContent(commit);
+    expect(panel).toHaveTextContent('Use unknown');
+    expect(panel).toHaveTextContent(/#3 read.*#5 note_append.*fedcba543210/);
+    expect(panel.textContent.split(correction)).toHaveLength(2);
+    expect(panel).not.toHaveTextContent(
+      /private query|bbbbbbbbbbbb|111111111111|444444444444|777777777777|888888888888/,
+    );
+    send((h) => h.onEvent(append(9, '999999999999')));
+    expect(panel).toHaveTextContent('999999999999');
+    fireEvent.change(chooser, { target: { value: 'second' } });
+    expect(panel).not.toBeInTheDocument();
+  });
+
+  it('distinguishes hidden or missing evidence, zero visible hits and refusal', () => {
+    load(
+      call(1, {}),
+      lookup,
+      call(3, { counts: { hits: 0 } }),
+      call(4, {
+        ok: false,
+        error: { code: 'unauthorized', message: 'private error' },
+        args_summary: 'private target',
+        subject: target,
+        touched: lookup.touched ?? [],
+      }),
+    );
+    expect(inspect(1)).toHaveTextContent('Count unavailable');
+    expect(inspect(2)).toHaveTextContent('No later matching call observed');
+    expect(inspect(3)).toHaveTextContent('0 visible hits');
+    const failed = inspect(4);
+    expect(failed).toHaveTextContent('Request failed');
+    expect(failed).not.toHaveTextContent(/private|timetable|0 visible hits/);
+  });
+
+  it('shows only replayed steps and forgets a selection when the file resets', () => {
+    vi.useFakeTimers();
+    const send = load(lookup, append(3, correction));
+    fireEvent.click(screen.getByRole('button', { name: 'Replay this session' }));
+    const panel = inspect(2);
+    expect(panel).not.toHaveTextContent(correction);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(panel).toHaveTextContent(correction);
+    send((h) => {
+      h.onReset();
+      h.onEvent(call(2, {}));
+    });
+    expect(panel).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Request evidence' })).toBeNull();
+  });
+
+  it('bounds the visible timeline and reports omitted evidence', () => {
+    load(lookup, ...Array.from({ length: 21 }, (_, i) => append(i + 3, correction)));
+    const panel = inspect(2);
+    expect(panel).toHaveTextContent('Showing the first 20 of 21 calls');
+    expect(panel.textContent.split(correction)).toHaveLength(21);
+  });
+
+  it.each([401, 403])('discards pending history on a %i from an older page', async (status) => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ events: [lookup], newest: 'ab-2', older: 'ab-2' }))
+      .mockResolvedValueOnce(new Response('', { status }));
+    render(<Drawer source={createLiveSource({ fetch, getToken: () => null })} />);
+    await screen.findByRole('alert');
+    expect(screen.queryByRole('log')).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts over on a reset during paging, then clears the drawer on stream refusal', async () => {
+    let refuse: (response: Response) => void = () => undefined;
+    const stream = new Promise<Response>((resolve) => {
+      refuse = resolve;
+    });
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ events: [lookup], newest: 'ab-2', older: 'ab-2' }))
+      .mockResolvedValueOnce(
+        Response.json({ events: [append(3, correction)], newest: 'cd-3', reset: true }),
+      )
+      .mockReturnValueOnce(stream);
+    render(<Drawer source={createLiveSource({ fetch, getToken: () => null })} />);
+    await screen.findByRole('log');
+    expect(screen.queryByText(/private query/)).toBeNull();
+    expect(fetch.mock.calls[2]?.[0]).toBe('/api/events?from=cd-3');
+    const panel = inspect(3);
+    expect(panel).toHaveTextContent(correction);
+    refuse(new Response('', { status: 403 }));
+    await screen.findByRole('alert');
+    expect(panel).not.toBeInTheDocument();
+    expect(screen.queryByRole('log')).toBeNull();
+  });
+
+  it('reports loss, reconnect and gaps and drops evidence on denial without polling', async () => {
+    const first = new TransformStream<Uint8Array>();
+    const next = new TransformStream<Uint8Array>();
+    const writer = first.writable.getWriter();
+    const resumed = next.writable.getWriter();
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ events: [lookup], newest: 'ab-2' }))
+      .mockResolvedValueOnce(new Response(first.readable));
+    vi.stubGlobal('fetch', fetch);
+    render(<Drawer source={createLiveSource({ fetch, getToken: () => null })} />);
+    await screen.findByRole('log');
+    const panel = inspect(2);
+    const encoder = new TextEncoder();
+    await act(() => writer.write(encoder.encode('event: gap\ndata: {}\n\n')));
+    expect(panel).toHaveTextContent('Gap');
+    vi.useFakeTimers();
+    fetch.mockResolvedValueOnce(new Response(next.readable));
+    // End the first response and let the existing retry timer resume it.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await act(() => writer.close());
+    expect(panel).toHaveTextContent('Disconnected');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(panel).toHaveTextContent('Reconnected');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await act(() => resumed.write(encoder.encode('event: denied\ndata: {}\n\n')));
+    expect(panel).not.toBeInTheDocument();
+    expect(screen.queryByRole('log')).toBeNull();
+  });
+});

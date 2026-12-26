@@ -376,6 +376,11 @@ describe('the live drawer against a real UI server', () => {
       expect(performance.now() - stdioAt, 'ms from the stdio call to the drawer').toBeLessThan(
         BUDGET_MS,
       );
+      await user.click(screen.getByRole('button', { name: /Inspect request .* search/ }));
+      const evidence = screen.getByRole('region', { name: 'Request evidence' });
+      expect(evidence).toHaveTextContent('vault org');
+      expect(evidence).toHaveTextContent('handbook.md');
+      expect(evidence).not.toHaveTextContent('Thursday');
 
       const issued = await run([
         'credential',
@@ -418,6 +423,11 @@ describe('the live drawer against a real UI server', () => {
       expect(screen.getByRole('log', { name: 'Live trace' })).not.toHaveTextContent('Thursday');
       expect(performance.now() - httpAt, 'ms from the HTTP call to the drawer').toBeLessThan(
         BUDGET_MS,
+      );
+      expect(evidence).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Inspect request .* read/ }));
+      expect(screen.getByRole('region', { name: 'Request evidence' })).toHaveTextContent(
+        'Target · org · handbook.md',
       );
     },
     90_000,

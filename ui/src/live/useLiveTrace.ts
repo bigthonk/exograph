@@ -48,6 +48,7 @@ export interface LiveTrace {
   lostMessage: string;
   deniedToken: string | null;
   gap: boolean;
+  reconnected: boolean;
   setPaused: (paused: boolean) => void;
   setShowOwn: (on: boolean) => void;
   setSession: (session: string | null) => void;
@@ -64,7 +65,7 @@ function visibleOf(
 ) {
   return events.filter((event) => {
     if (!showOwn && isOwnCall(event, viewer)) return false;
-    if (session && event.session !== session) return false;
+    if (session !== null && event.session !== session) return false;
     return true;
   });
 }
@@ -162,6 +163,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
   const [lostMessage, setLostMessage] = useState('Live connection lost');
   const [deniedToken, setDeniedToken] = useState<string | null>(null);
   const [gap, setGap] = useState(false);
+  const [reconnected, setReconnected] = useState(false);
   const [generation, setGeneration] = useState(0);
   const pausedRef = useRef(paused);
   // Read by the stream's handler and the callbacks; the render reads `viewer` itself.
@@ -199,6 +201,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
   // received. (A source opens twice at the start, after the history and with the stream.)
   const lostSince = useRef(false);
   const seen = useRef(new Set<string>());
+  const epoch = useRef<string | undefined>(undefined);
   const lastSpoken = useRef(0);
   const replayTimer = useRef<number | null>(null);
   const replayingRef = useRef(false);
@@ -221,6 +224,20 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     const controller = new AbortController();
     let cancelled = false;
     opened.current = false;
+    const discardHistory = () => {
+      epoch.current = undefined;
+      seen.current.clear();
+      eventsRef.current = [];
+      known.current.clear();
+      setRegistry([]);
+      follow([], showOwnRef.current);
+      setSession(null);
+      setHeld(0);
+      setEvents([]);
+      setAnnouncement('');
+      setGap(false);
+      setReconnected(false);
+    };
     const source = resolveLiveSource(injected, showOwn);
     source.start(
       {
@@ -230,7 +247,10 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             opened.current = true;
             // A lost stream that opens again resumes where it stopped when it can; a
             // write it could not resume over is read by looking again (changes.ts).
-            if (lostSince.current) publishMemoryChange('look');
+            if (lostSince.current) {
+              setReconnected(true);
+              publishMemoryChange('look');
+            }
             lostSince.current = false;
             const current = readLiveState();
             if (current.status !== 'live' || current.polling !== checking) {
@@ -242,6 +262,10 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         },
         onEvent: (event, history) => {
           if (cancelled) return;
+          // Retry and "Show my own calls" reload history without a resume cursor.
+          const file = event.cursor?.split('-')[0];
+          if (file && epoch.current && file !== epoch.current) discardHistory();
+          if (file) epoch.current = file;
           if (!history) publishActivity();
           const key = `${event.session}-${String(event.seq)}`;
           if (seen.current.has(key)) return;
@@ -267,6 +291,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
             return a.seq - b.seq;
           });
           const next = prune(sorted, sessionLocked.current ? chosenSession.current : null);
+          if (next.length < sorted.length) setGap(true);
           eventsRef.current = next;
           if (remember(known.current, event, next)) setRegistry([...known.current.values()]);
           setEvents(next);
@@ -300,28 +325,23 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         },
         onReset: () => {
           if (cancelled) return;
-          seen.current = new Set();
-          eventsRef.current = [];
-          known.current = new Map();
-          setRegistry([]);
-          // The file was made anew: a replay of it ends, and the chosen session is gone,
-          // so follow the latest again.
-          follow([], showOwnRef.current);
-          setSession(null);
-          setHeld(0);
-          setEvents([]);
-          setGap(false);
+          discardHistory();
           // The events of the old file are gone, and with them any write not yet seen.
           publishMemoryChange('look');
         },
         onGap: () => {
           if (cancelled) return;
           setGap(true);
-          // Among the events pruned unread there may have been a write.
-          publishMemoryChange('look');
+          // A gap in the initial history predates the views. A gap while
+          // listening may have hidden a new write.
+          if (opened.current) publishMemoryChange('look');
         },
-        onLost: (message) => {
+        onLost: (message, refused) => {
           if (cancelled) return;
+          if (refused) {
+            cancelled = true;
+            discardHistory();
+          }
           lostSince.current = true;
           publishLiveState({ status: 'lost' });
           setStatus('lost');
@@ -330,6 +350,8 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
         },
         onDenied: (_message, token) => {
           if (cancelled) return;
+          cancelled = true;
+          discardHistory();
           setDeniedToken(token ?? null);
           publishLiveState({ status: 'denied' });
           setStatus('denied');
@@ -478,6 +500,7 @@ export function useLiveTrace(injected?: LiveSource, viewer?: readonly string[]):
     lostMessage,
     deniedToken,
     gap,
+    reconnected,
     setPaused,
     setShowOwn: changeShowOwn,
     setSession: chooseSession,

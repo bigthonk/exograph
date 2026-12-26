@@ -148,7 +148,7 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
           return 'stop';
         }
         if (result.kind === 'refused') {
-          handlers.onLost(result.message);
+          handlers.onLost(result.message, true);
           return 'stop';
         }
         return result.kind === 'page' ? result.page : 'retry';
@@ -191,7 +191,7 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
             return 'stop';
           }
           if (response.status === 403) {
-            handlers.onLost(await refusalMessage(response));
+            handlers.onLost(await refusalMessage(response), true);
             return 'stop';
           }
           if (response.ok) {
