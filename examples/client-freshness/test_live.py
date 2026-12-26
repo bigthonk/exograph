@@ -301,7 +301,18 @@ class Live(unittest.TestCase):
 
             def answer_long(session):
                 nonlocal wrote_hop8
-                session("read", dict(vault="org", note="schedule.md", verbosity="concise"))
+                cur_note, cur_lid = "schedule.md", l1
+                while True:
+                    ok_l, lbody, _ = session("links", dict(
+                        vault="org", note=cur_note, line_id=cur_lid,
+                        direction="in", kind=["relation"], depth=1, limit=200,
+                    ))
+                    self.assertTrue(ok_l, lbody)
+                    sups = [e for e in lbody["edges"] if e.get("name") == "supersedes"]
+                    if not sups:
+                        break
+                    cur_note = sups[0]["from"]["note"]
+                    cur_lid = sups[0]["from"]["line_id"]
                 if not wrote_hop8:
                     wrote_hop8 = True
                     append(self._obs_args(
@@ -310,8 +321,11 @@ class Live(unittest.TestCase):
                         title="Chain8", category="supersedes",
                         date="2026-12-12", source_at="m3",
                     ))
-                    return "stage7"
-                return "stage8"
+                ok_r, rbody, _ = session("read", dict(
+                    vault="org", note=cur_note, verbosity="detailed",
+                ))
+                self.assertTrue(ok_r, rbody)
+                return "stage 8" if "stage 8" in rbody["text"] else "stage 7"
 
             long_recovered = check_answer(
                 reader.call, target, answer_long,
@@ -319,7 +333,7 @@ class Live(unittest.TestCase):
             )
             self.assertEqual(long_recovered["status"], "stable")
             self.assertEqual(long_recovered["attempts"], 2)
-            self.assertEqual(long_recovered["answer"], "stage8")
+            self.assertEqual(long_recovered["answer"], "stage 8")
             self.assertEqual(long_recovered["incoming"],
                              dict(checked=True, edges=8, depth=8, changed=False))
 

@@ -1,6 +1,7 @@
 """Check note_append receipts and multi-read answers through an existing reader. Python 3.9+."""
 
 from collections import Counter, defaultdict
+import fnmatch
 from hashlib import sha256
 import math
 import queue
@@ -15,6 +16,8 @@ _NOTE_RE = re.compile(r"[^*?\\\[\]\x00-\x1f]+\.md")
 _READ_ONLY_TOOLS = frozenset({"search", "read", "symbol", "map", "history", "links", "status"})
 _TRUNCATED_TOOLS = frozenset({"read", "map"})
 _PAGED_TOOLS = frozenset({"search", "links", "history", "symbol"})
+_LINK_KINDS = frozenset({"package", "schema", "route", "anchor", "relation", "evidence"})
+_NOTE_LINK_KINDS = frozenset({"anchor", "relation", "evidence"})
 _RETRY_WAIT = 0.1
 _MAX_TARGETS = 50
 _MAX_DEPTH = 64
@@ -414,12 +417,8 @@ def _validate_read_body(body, vault, note, target_notes, note_revs, expected_che
                 raise _Stop("unknown", "invalid_reply")
             keys = []
             for by_loc in sup_list:
-                if not _valid_line_loc(by_loc):
+                if not _valid_line_loc(by_loc) or by_loc["vault"] != vault:
                     raise _Stop("unknown", "invalid_reply")
-                if by_loc["vault"] != vault:
-                    raise _Stop("unknown", "invalid_reply")
-                _record_note_rev(note_revs, target_notes,
-                                 (by_loc["vault"], by_loc["note"]), by_loc["checksum"])
                 key = _loc_key(by_loc)
                 keys.append(key)
                 read_sup_by_lid[lid].add(key)
@@ -505,9 +504,10 @@ def _sample_targets(call, targets, deadline, *, check_incoming, max_depth, max_n
                 raise _SampleFailure("unknown", "not_found", retryable=True)
 
     edges_found = set()
-    depth1_pairs = defaultdict(set)
+    incoming_by_node = {}
     depth1_locs = defaultdict(lambda: defaultdict(list))
     chain_nodes = set()
+    chain_line_num_to_id = {nk: dict(m) for nk, m in line_num_to_id_by_note.items()}
     max_hop = 0
 
     if check_incoming:
@@ -541,7 +541,8 @@ def _sample_targets(call, targets, deadline, *, check_incoming, max_depth, max_n
                     raise _Stop("unknown", "invalid_reply")
                 _record_target_versions(body, target_notes, observed, note_revs)
 
-                root_key = (vault, note, line_id)
+                node_key = (vault, note, line_id)
+                node_pairs = set()
                 for edge in raw_edges:
                     if not isinstance(edge, dict) or edge.get("kind") != "relation":
                         raise _Stop("unknown", "invalid_reply")
@@ -568,6 +569,13 @@ def _sample_targets(call, targets, deadline, *, check_incoming, max_depth, max_n
                         raise _Stop("unknown", "invalid_reply")
                     if line_id is not None and to_loc["line_id"] != line_id:
                         raise _Stop("unknown", "invalid_reply")
+                    if (vault, note) in line_num_to_id_by_note:
+                        if line_num_to_id_by_note[(vault, note)].get(
+                            to_loc["lines"][0]
+                        ) != to_loc["line_id"]:
+                            raise _SampleFailure(
+                                "stale", "inconsistent_target_revision", retryable=True
+                            )
                     _record_note_rev(note_revs, target_notes,
                                      (to_loc["vault"], to_loc["note"]), to_loc["checksum"])
                     _record_note_rev(note_revs, target_notes,
@@ -575,17 +583,21 @@ def _sample_targets(call, targets, deadline, *, check_incoming, max_depth, max_n
                     from_key = _loc_key(from_loc)
                     to_key = _loc_key(to_loc)
                     edges_found.add((from_key, to_key))
+                    node_pairs.add((to_loc["line_id"], from_key))
+                    chain_line_num_to_id.setdefault(
+                        (from_loc["vault"], from_loc["note"]), {}
+                    )[from_loc["lines"][0]] = from_loc["line_id"]
                     if hop > max_hop:
                         max_hop = hop
                     if hop == 1:
-                        depth1_pairs[root_key].add((to_loc["line_id"], from_key))
-                        depth1_locs[root_key][to_loc["line_id"]].append(from_loc)
+                        depth1_locs[node_key][to_loc["line_id"]].append(from_loc)
                     nxt = (from_loc["vault"], from_loc["note"], from_loc["line_id"])
                     chain_nodes.add(nxt)
                     whole = (from_loc["vault"], from_loc["note"], None)
                     if nxt not in visited and whole not in visited:
                         visited.add(nxt)
                         next_frontier.append(nxt)
+                incoming_by_node[node_key] = node_pairs
             if hop == 1:
                 for target in targets:
                     vault, note, lid = target["vault"], target["note"], target["line_id"]
@@ -594,7 +606,7 @@ def _sample_targets(call, targets, deadline, *, check_incoming, max_depth, max_n
                         expected_pairs = {(lid, key) for key in read_sup.get(lid, ())}
                     else:
                         expected_pairs = {(k, key) for k, keys in read_sup.items() for key in keys}
-                    if depth1_pairs[(vault, note, lid)] != expected_pairs:
+                    if incoming_by_node[(vault, note, lid)] != expected_pairs:
                         raise _SampleFailure("stale", "changed_chain", retryable=True)
             frontier = next_frontier
 
@@ -602,10 +614,10 @@ def _sample_targets(call, targets, deadline, *, check_incoming, max_depth, max_n
         target_revs=target_revs,
         note_revs=note_revs,
         edges=frozenset(edges_found),
-        depth1_pairs=dict(depth1_pairs),
+        incoming_by_node=incoming_by_node,
         depth1_locs=depth1_locs,
         chain_nodes=chain_nodes,
-        line_num_to_id=line_num_to_id_by_note,
+        line_num_to_id=chain_line_num_to_id,
         read_sup_by_note=read_sup_by_note,
         max_hop=max_hop,
         observed=observed,
@@ -616,7 +628,72 @@ def _format_observed(observed_sets):
     return {key: sorted(vals) for key, vals in observed_sets.items() if vals}
 
 
-def _check_intermediate_reply(tool, args, body, norm_targets, target_notes, target_vaults,
+def _covered_target_vaults(tool, args, target_vaults):
+    """Return the subset of target_vaults that a read-only tool call reaches."""
+    arg_vault = args.get("vault")
+    if tool == "search":
+        scope = args.get("scope")
+        if scope is None:
+            reads_notes = True
+        elif isinstance(scope, list):
+            reads_notes = "notes" in scope
+        else:
+            reads_notes = False
+        if not reads_notes:
+            return set()
+        if arg_vault is None:
+            return set(target_vaults)
+        if isinstance(arg_vault, list):
+            return {tv for tv in target_vaults
+                    if any(isinstance(p, str) and fnmatch.fnmatchcase(tv, p) for p in arg_vault)}
+        return set()
+    if tool == "read":
+        if "note" not in args:
+            return set()
+        if arg_vault is None:
+            return set(target_vaults)
+        return {arg_vault} & target_vaults if isinstance(arg_vault, str) else set()
+    if tool == "links":
+        kinds = args.get("kind")
+        reads_notes = "note" in args or kinds is None or (
+            isinstance(kinds, list) and any(k in _NOTE_LINK_KINDS for k in kinds)
+        )
+        if not reads_notes:
+            return set()
+        if arg_vault is None:
+            return set(target_vaults)
+        return {arg_vault} & target_vaults if isinstance(arg_vault, str) else set()
+    if tool == "map":
+        return set(target_vaults)
+    return set()
+
+
+def _expected_sup_for_line(before_snap, note_key, line_id):
+    """Expected incoming superseding loc keys for a scoped (vault, note, line_id), or None."""
+    node = (note_key[0], note_key[1], line_id)
+    whole = (note_key[0], note_key[1], None)
+    if node in before_snap["incoming_by_node"]:
+        return {fk for lid, fk in before_snap["incoming_by_node"][node] if lid == line_id}
+    if whole in before_snap["incoming_by_node"]:
+        return {fk for lid, fk in before_snap["incoming_by_node"][whole] if lid == line_id}
+    return None
+
+
+def _check_scoped_superseded(before_snap, note_key, mid_sup_by_lid):
+    """Compare observed depth-1 incoming replacements on note_key against before_snap."""
+    for (cv, cn, clid), expected in before_snap["incoming_by_node"].items():
+        if (cv, cn) != note_key:
+            continue
+        if clid is not None:
+            got = {(clid, fk) for fk in mid_sup_by_lid.get(clid, ())}
+        else:
+            got = {(lid, fk) for lid, fks in mid_sup_by_lid.items() for fk in fks}
+        if got != expected:
+            return _SampleFailure("stale", "changed_chain", retryable=True)
+    return None
+
+
+def _check_intermediate_reply(tool, args, body, target_notes, target_vaults,
                               before_snap, check_incoming, mid_obs, round_obs, lock):
     """Validate an intermediate tool reply during check_answer's callback.
 
@@ -636,15 +713,10 @@ def _check_intermediate_reply(tool, args, body, norm_targets, target_notes, targ
     if tool in _PAGED_TOOLS and body.get("more") is not False:
         raise _Stop("unknown", "incomplete_page")
 
-    if is_target_call:
-        _check_vaults(body, arg_vault)
-    elif (tool == "search" and isinstance(arg_vault, list)
-            and any(v in target_vaults for v in arg_vault)
-            and "notes" in (args.get("scope") or ["code", "notes"])):
+    covered_vaults = _covered_target_vaults(tool, args, target_vaults)
+    if covered_vaults:
         vaults = body.get("vaults")
-        if not isinstance(vaults, list) or any(
-            v in target_vaults and v not in vaults for v in arg_vault
-        ):
+        if not isinstance(vaults, list) or not covered_vaults <= set(vaults):
             raise _Stop("unknown", "vault_unavailable")
 
     with lock:
@@ -658,8 +730,12 @@ def _check_intermediate_reply(tool, args, body, norm_targets, target_notes, targ
     if tool == "read":
         loc = body.get("loc")
         loc_nk = (loc.get("vault"), loc.get("note")) if isinstance(loc, dict) else None
-        if is_target_call or loc_nk in target_notes:
+        is_chain_note = (
+            check_incoming and loc_nk is not None and loc_nk in before_snap["note_revs"]
+        )
+        if is_target_call or loc_nk in target_notes or is_chain_note:
             nk = (arg_vault, arg_note) if is_target_call else loc_nk
+            is_target = nk in target_notes
             text = body.get("text")
             if not isinstance(loc, dict) or not isinstance(text, str):
                 raise _Stop("unknown", "invalid_reply")
@@ -670,15 +746,18 @@ def _check_intermediate_reply(tool, args, body, norm_targets, target_notes, targ
                     or not _valid_checksum(digest)
                     or set(loc) != {"vault", "note", "checksum"}):
                 raise _Stop("unknown", "invalid_reply")
-            with lock:
-                mid_obs[nk].add(digest)
-                round_obs[f"{nk[0]}:{nk[1]}"].add(digest)
+            if is_target:
+                with lock:
+                    mid_obs[nk].add(digest)
+                    round_obs[f"{nk[0]}:{nk[1]}"].add(digest)
             if "sha256:" + sha256(text.encode()).hexdigest() != digest:
-                return _SampleFailure("stale", "inconsistent_target_revision", retryable=True)
-            if digest != before_snap["target_revs"][nk]:
-                return _SampleFailure("stale", "inconsistent_target_revision", retryable=True)
+                reason = "inconsistent_target_revision" if is_target else "changed_chain"
+                return _SampleFailure("stale", reason, retryable=True)
+            if digest != before_snap["note_revs"][nk]:
+                reason = "inconsistent_target_revision" if is_target else "changed_chain"
+                return _SampleFailure("stale", reason, retryable=True)
             if check_incoming:
-                num_map = before_snap["line_num_to_id"][nk]
+                num_map = before_snap["line_num_to_id"].get(nk, {})
                 raw_lines = body.get("lines")
                 if raw_lines is not None:
                     if not isinstance(raw_lines, list):
@@ -688,9 +767,9 @@ def _check_intermediate_reply(tool, args, body, norm_targets, target_notes, targ
                         if not isinstance(entry, dict) or not _valid_line_loc(entry.get("loc")):
                             raise _Stop("unknown", "invalid_reply")
                         if entry["loc"]["checksum"] != digest:
-                            return _SampleFailure(
-                                "stale", "inconsistent_target_revision", retryable=True
-                            )
+                            reason = ("inconsistent_target_revision"
+                                      if is_target else "changed_chain")
+                            return _SampleFailure("stale", reason, retryable=True)
                         lid = entry["loc"]["line_id"]
                         sup_list = entry.get("superseded_by", [])
                         if not isinstance(sup_list, list):
@@ -699,16 +778,9 @@ def _check_intermediate_reply(tool, args, body, norm_targets, target_notes, targ
                             if not _valid_line_loc(by_loc):
                                 raise _Stop("unknown", "invalid_reply")
                             mid_sup_by_lid[lid].add(_loc_key(by_loc))
-                    for t in norm_targets:
-                        if (t["vault"], t["note"]) != nk:
-                            continue
-                        tlid = t["line_id"]
-                        if tlid is not None:
-                            got = {(tlid, k) for k in mid_sup_by_lid.get(tlid, ())}
-                        else:
-                            got = {(k, v) for k, vs in mid_sup_by_lid.items() for v in vs}
-                        if got != before_snap["depth1_pairs"].get((nk[0], nk[1], tlid), set()):
-                            return _SampleFailure("stale", "changed_chain", retryable=True)
+                    mismatch = _check_scoped_superseded(before_snap, nk, mid_sup_by_lid)
+                    if mismatch is not None:
+                        return mismatch
                 raw_sup = body.get("superseded")
                 if raw_sup is not None:
                     if not isinstance(raw_sup, list):
@@ -720,31 +792,27 @@ def _check_intermediate_reply(tool, args, body, norm_targets, target_notes, targ
                             raise _Stop("unknown", "invalid_reply")
                         lid = num_map.get(item["line"])
                         if lid is None:
-                            return _SampleFailure("stale", "changed_chain", retryable=True)
+                            if (nk[0], nk[1], None) in before_snap["incoming_by_node"]:
+                                return _SampleFailure("stale", "changed_chain", retryable=True)
+                            continue
                         for by_loc in item["by"]:
                             if not _valid_line_loc(by_loc):
                                 raise _Stop("unknown", "invalid_reply")
                             mid_sup_by_lid[lid].add(_loc_key(by_loc))
-                    for t in norm_targets:
-                        if (t["vault"], t["note"]) != nk:
-                            continue
-                        tlid = t["line_id"]
-                        if tlid is not None:
-                            got = {(tlid, k) for k in mid_sup_by_lid.get(tlid, ())}
-                        else:
-                            got = {(k, v) for k, vs in mid_sup_by_lid.items() for v in vs}
-                        if got != before_snap["depth1_pairs"].get((nk[0], nk[1], tlid), set()):
-                            return _SampleFailure("stale", "changed_chain", retryable=True)
+                    mismatch = _check_scoped_superseded(before_snap, nk, mid_sup_by_lid)
+                    if mismatch is not None:
+                        return mismatch
                 else:
-                    for t in norm_targets:
-                        if (t["vault"], t["note"]) != nk:
-                            continue
-                        if before_snap["depth1_pairs"].get((nk[0], nk[1], t["line_id"])):
-                            return _SampleFailure("stale", "changed_chain", retryable=True)
+                    mismatch = _check_scoped_superseded(before_snap, nk, {})
+                    if mismatch is not None:
+                        return mismatch
 
     elif tool == "search":
-        hits = body.get("hits")
-        if hits is not None:
+        if "group_by" in args:
+            if not isinstance(body.get("groups"), list):
+                raise _Stop("unknown", "invalid_reply")
+        else:
+            hits = body.get("hits")
             if not isinstance(hits, list):
                 raise _Stop("unknown", "invalid_reply")
             for hit in hits:
@@ -754,22 +822,18 @@ def _check_intermediate_reply(tool, args, body, norm_targets, target_notes, targ
                 if not isinstance(hloc, dict):
                     raise _Stop("unknown", "invalid_reply")
                 hnk = (hloc.get("vault"), hloc.get("note"))
-                if hnk not in target_notes:
+                in_targets = hnk in target_notes
+                in_chain = check_incoming and hnk in before_snap["note_revs"]
+                if not (in_targets or in_chain):
                     continue
                 if not _valid_checksum(hloc.get("checksum")):
                     raise _Stop("unknown", "invalid_reply")
-                if hloc["checksum"] != before_snap["target_revs"][hnk]:
-                    failure = _SampleFailure(
-                        "stale", "inconsistent_target_revision", retryable=True
-                    )
+                if hloc["checksum"] != before_snap["note_revs"][hnk]:
+                    reason = "inconsistent_target_revision" if in_targets else "changed_chain"
+                    failure = _SampleFailure("stale", reason, retryable=True)
                 if check_incoming and "line_id" in hloc:
-                    hlid = hloc["line_id"]
-                    scoped = any(
-                        (t["vault"], t["note"]) == hnk and t["line_id"] in (None, hlid)
-                        for t in norm_targets
-                    )
-                    if scoped:
-                        expected_by = before_snap["read_sup_by_note"][hnk].get(hlid, set())
+                    expected_by = _expected_sup_for_line(before_snap, hnk, hloc["line_id"])
+                    if expected_by is not None:
                         for container in (hit, hit.get("line")):
                             if not isinstance(container, dict):
                                 continue
@@ -784,42 +848,71 @@ def _check_intermediate_reply(tool, args, body, norm_targets, target_notes, targ
                             if got_keys != expected_by:
                                 return _SampleFailure("stale", "changed_chain", retryable=True)
 
-    elif tool == "links" and check_incoming:
-        raw_edges = body.get("edges")
-        if raw_edges is not None:
+    elif tool == "links":
+        if "group_by" in args:
+            if not isinstance(body.get("groups"), list):
+                raise _Stop("unknown", "invalid_reply")
+        else:
+            raw_edges = body.get("edges")
             if not isinstance(raw_edges, list):
                 raise _Stop("unknown", "invalid_reply")
-            in_pairs = set()
-            req_root = None
-            req_dir = args.get("direction", "both")
-            req_kinds = args.get("kind")
-            if (req_dir in ("in", "both") and isinstance(arg_vault, str)
-                    and isinstance(arg_note, str)
-                    and (req_kinds is None or "relation" in req_kinds)):
-                candidate_root = (arg_vault, arg_note, args.get("line_id"))
-                if candidate_root in before_snap["depth1_pairs"]:
-                    req_root = candidate_root
+            in_by_note = defaultdict(set)
             for edge in raw_edges:
-                if not isinstance(edge, dict) or edge.get("kind") != "relation":
+                if not isinstance(edge, dict) or edge.get("kind") not in _LINK_KINDS:
+                    raise _Stop("unknown", "invalid_reply")
+                if edge["kind"] != "relation":
                     continue
                 ename = edge.get("name")
-                if not isinstance(ename, str) or not ename:
+                frm, to = edge.get("from"), edge.get("to")
+                if (not isinstance(ename, str) or not ename
+                        or not isinstance(frm, dict) or not isinstance(to, dict)):
                     raise _Stop("unknown", "invalid_reply")
                 if ename != "supersedes":
                     continue
-                frm, to = edge.get("from"), edge.get("to")
                 if not (_valid_line_loc(frm) and _valid_line_loc(to)):
                     raise _Stop("unknown", "invalid_reply")
-                to_node = (to["vault"], to["note"], to["line_id"])
-                to_whole = (to["vault"], to["note"], None)
-                if to_node in before_snap["chain_nodes"] or to_whole in before_snap["chain_nodes"]:
-                    if (_loc_key(frm), _loc_key(to)) not in before_snap["edges"]:
-                        return _SampleFailure("stale", "changed_chain", retryable=True)
-                if (req_root is not None and (to["vault"], to["note"]) == req_root[:2]
-                        and req_root[2] in (None, to["line_id"])):
-                    in_pairs.add((to["line_id"], _loc_key(frm)))
-            if req_root is not None and in_pairs != before_snap["depth1_pairs"][req_root]:
-                return _SampleFailure("stale", "changed_chain", retryable=True)
+                if check_incoming:
+                    to_node = (to["vault"], to["note"], to["line_id"])
+                    to_whole = (to["vault"], to["note"], None)
+                    if (to_node in before_snap["chain_nodes"]
+                            or to_whole in before_snap["chain_nodes"]):
+                        if (_loc_key(frm), _loc_key(to)) not in before_snap["edges"]:
+                            return _SampleFailure("stale", "changed_chain", retryable=True)
+                    in_by_note[(to["vault"], to["note"])].add((to["line_id"], _loc_key(frm)))
+            if check_incoming:
+                req_dir = args.get("direction", "both")
+                req_kinds = args.get("kind")
+                req_lid = args.get("line_id")
+                if (req_dir in ("in", "both") and isinstance(arg_note, str)
+                        and (req_kinds is None or "relation" in req_kinds)):
+                    if isinstance(arg_vault, str):
+                        matched_notes = [(arg_vault, arg_note)]
+                    else:
+                        matched_notes = [nk for nk in before_snap["note_revs"]
+                                         if nk[1] == arg_note]
+                    for mnk in matched_notes:
+                        got_all = in_by_note.get(mnk, set())
+                        # Broader or exact requests cover every matching chain node on mnk.
+                        for (cv, cn, clid), expected in before_snap["incoming_by_node"].items():
+                            if (cv, cn) != mnk:
+                                continue
+                            if req_lid is None:
+                                if clid is None:
+                                    got = got_all
+                                else:
+                                    got = {(lid, fk) for lid, fk in got_all if lid == clid}
+                                if got != expected:
+                                    return _SampleFailure("stale", "changed_chain", retryable=True)
+                            elif clid == req_lid:
+                                got = {(lid, fk) for lid, fk in got_all if lid == req_lid}
+                                if got != expected:
+                                    return _SampleFailure("stale", "changed_chain", retryable=True)
+                            elif clid is None:
+                                # Narrower line-scoped request on a whole-note target.
+                                exp_line = {(lid, fk) for lid, fk in expected if lid == req_lid}
+                                got = {(lid, fk) for lid, fk in got_all if lid == req_lid}
+                                if got != exp_line:
+                                    return _SampleFailure("stale", "changed_chain", retryable=True)
 
     if check_incoming and failure is None:
         for nk, rev in before_snap["note_revs"].items():
@@ -1098,6 +1191,10 @@ def check_answer(call, targets, answer, *, check_incoming=True,
                     mid_failure = fail
 
         def session(tool, args):
+            with obs_lock:
+                prior_stop = mid_stop
+            if prior_stop is not None:
+                raise prior_stop
             if cancelled.is_set() or time.monotonic() >= deadline:
                 record_stop(_Stop("unknown", "deadline"))
             if not isinstance(tool, str) or tool not in _READ_ONLY_TOOLS:
@@ -1112,28 +1209,32 @@ def check_answer(call, targets, answer, *, check_incoming=True,
             arg_note = args.get("note")
             is_target_call = (isinstance(arg_vault, str) and isinstance(arg_note, str)
                               and (arg_vault, arg_note) in target_notes)
-            touches_target_vault = (
+            is_chain_call = (
                 is_target_call
-                or (isinstance(arg_vault, str) and arg_vault in target_vaults)
-                or (isinstance(arg_vault, list) and any(v in target_vaults for v in arg_vault))
+                or (isinstance(arg_vault, str) and isinstance(arg_note, str)
+                    and (arg_vault, arg_note) in before_snap["note_revs"])
+                or (arg_vault is None and isinstance(arg_note, str)
+                    and any(arg_note == n for _, n in before_snap["note_revs"]))
             )
+            covered_vaults = _covered_target_vaults(tool, args, target_vaults)
             if ok:
                 try:
                     fail = _check_intermediate_reply(
-                        tool, args, body, norm_targets, target_notes, target_vaults,
+                        tool, args, body, target_notes, target_vaults,
                         before_snap, check_incoming, mid_obs, round_obs, obs_lock,
                     )
                     if fail is not None:
                         record_failure(fail)
                 except _Stop as stop:
                     record_stop(stop)
-            elif touches_target_vault:
+            else:
                 try:
                     _handle_tool_error(body)
                 except _Stop as stop:
-                    record_stop(stop)
+                    if stop.reason in ("refused", "internal", "invalid_reply") or covered_vaults:
+                        record_stop(stop)
                 except _SampleFailure as fail:
-                    if is_target_call or fail.reason == "not_indexed":
+                    if is_chain_call or (covered_vaults and fail.reason == "not_indexed"):
                         record_failure(fail)
             return raw
 
@@ -1154,9 +1255,6 @@ def check_answer(call, targets, answer, *, check_incoming=True,
             cancelled.set()
             with obs_lock:
                 observed = _format_observed(round_obs)
-                stop_seen = mid_stop
-            if stop_seen is not None:
-                return result(stop_seen.status, stop_seen.reason)
             return result("unknown", "deadline")
 
         with obs_lock:

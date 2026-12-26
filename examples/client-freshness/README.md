@@ -7,11 +7,14 @@ Use this helper in two ways:
    search hits and outgoing relations before acting. Keep the acknowledgement from
    that one write and never repeat a write to check visibility. If the writer timed
    out without an acknowledgement, this check cannot settle whether the write
-   happened.
-2. **Around a multi-read answer** (`check_answer`, or `check(..., check_incoming=True)`):
-   detect a correction written in a **different note** between reads of an unchanged
-   target by checking scoped incoming `supersedes` replacement edges at both ends of
-   the answer.
+   happened. Adding `check_incoming=True` (or `--check-incoming`) brackets the
+   receipt check's own probes with incoming replacement-edge checks and allows
+   consistent cross-note replacements on the subject note; it does not bracket an
+   earlier caller answer.
+2. **Around a multi-read answer** (`check_answer`): bracket a read-only answer
+   callback with scoped incoming `supersedes` replacement-edge checks at both ends
+   to detect a correction written in a **different note** between reads of an
+   unchanged target.
 
 ## On the session that will act
 
@@ -50,8 +53,13 @@ def answer(session):
     ok2, hits = session(
         "search", {"vault": ["org"], "path": "schedule.md", "scope": ["notes"], "query": "Alder"}
     )[:2]
-    superseded = bool(first["lines"][0].get("superseded_by")) if ok1 and first.get("lines") else False
-    return {"ok": ok1 and ok2, "superseded": superseded, "hits": len(hits.get("hits", []))}
+    if not (ok1 and ok2):
+        raise RuntimeError("target read or search failed")
+    matches = [ln for ln in first.get("lines", []) if ln["loc"]["line_id"] == line_id]
+    if not matches:
+        raise RuntimeError("target line missing")
+    superseded = any(ln.get("superseded_by") for ln in matches)
+    return {"superseded": superseded, "hits": len(hits.get("hits", []))}
 
 report = check_answer(
     reader.call, targets, answer,
