@@ -1,0 +1,127 @@
+# Can the next worker accept this handoff?
+
+The rehearsal passed. Did Nora also approve this migration, for the requirement
+that still holds today? Give the next worker a JSON checklist. They can check
+it in a fresh session, even if they have none of the sender's chat.
+
+This local example uses Python 3.11+, the repository's [MCP client](../../eval/mcp.py)
+and the portable Exograph binary. From the repository root, try it with invented
+notes in temporary homes.
+
+```sh
+cargo build --manifest-path rattle/rust/Cargo.toml --locked -p exograph
+EXOGRAPH_BINARY=rattle/rust/target/debug/exograph python3 examples/handoff-acceptance/test_acceptance.py -v
+```
+
+Each receipt starts its own client and server. The tests include the passing
+rehearsal in [green-test-alone](../../eval/resolution_cases/README.md), an expired
+approval, a replaced requirement, a partial page that still contains the requested
+line, and a receiver without access. The complete case repeats after deleting
+the index and compares the notes byte for byte.
+
+## Send a checklist
+
+Use the [memory workflow](../memory-workflow/WORKFLOW.md) to find and review
+the requirement, evidence and human decisions. Use ordinary observation lines.
+If the team adopts this convention, record new lines only through its usual
+authorised writing process. The checker calls only `status` and `read`.
+
+1. Pick a unique action name such as `booking-june`. Find a `stated` observation
+   of category `requirement`, for example “Rehearse before migrating bookings”.
+   Use its exact line id wherever `0123456789ab` appears below.
+2. For each required check, use a `stated` observation of category `test` or
+   `evidence`, with a source, and text like
+   `Pass rehearsal for booking-june 0123456789ab`. A negative uses `Fail`.
+   Use a separate name for each check. Keep the default validity for these lines.
+3. Each approver records their own `stated` observation of category `approval`
+   as a person alone. Use the exact text `Approve booking-june for 0123456789ab`
+   or `Reject booking-june for 0123456789ab`, and set both `effective_from`
+   and `effective_to` to full days. An agent acting for Nora cannot approve for
+   her. Use a source or the usual marker for a direct owner decision.
+4. Once writing is complete, `read` each note with `vault`, `note` and
+   `verbosity: "detailed"`. Copy `vault`, `note`, `line_id` and `checksum` from
+   each chosen observation's `loc` in `lines`. Review the actual words and sources.
+   Set the handoff's own expiry and list every unresolved question. Share the
+   manifest only with people allowed to see those references and questions.
+
+This example shows the shape. Replace the illustrative ids and checksums with
+the ones from those reads.
+
+```json
+{
+  "version": 1,
+  "action": "booking-june",
+  "expires": "2027-06-04",
+  "requirement": {
+    "vault": "team/quay", "note": "projects/rules.md", "line_id": "0123456789ab",
+    "checksum": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "evidence": [{
+    "name": "rehearsal",
+    "vault": "team/quay", "note": "projects/results.md", "line_id": "123456789abc",
+    "checksum": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }],
+  "approvals": [{
+    "person": "person:nora",
+    "vault": "team/quay", "note": "projects/review.md", "line_id": "23456789abcd",
+    "checksum": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  }],
+  "questions": []
+}
+```
+
+All fields are required. Include at least one check and one approver. Use
+lowercase letters, digits and internal hyphens for action and check names.
+Use relative Markdown paths with letters, digits, underscores and hyphens
+in each segment. Each entry in `questions` is a nonempty string and blocks
+acceptance until the sender resolves it and issues a new checklist.
+
+## Receive it
+
+First confirm the sender, intended action, requirement, list of checks and
+approvers against your team's policy. Select your own root and identity. For
+a person alone, use e.g. `--as person:omar` without `--for`.
+
+```sh
+python3 examples/handoff-acceptance/check.py --root "$ROOT" --as agent:reader --for person:omar handoff.json
+```
+
+The default binary is `exograph` on PATH. Use `--binary PATH` to select another.
+The exit status is 0 only for `"accepted": true`, 1 for a withheld handoff,
+and 2 for a malformed manifest or a session that could not be established.
+Only 0 passes. A report might look like this.
+
+```json
+{"accepted": false, "checks": {"expires": "ok", "requirement": "ok", "evidence[0]": "ok", "approvals[0]": "expired", "questions[0]": "unresolved"}}
+```
+
+The keys use zero-based positions in your copy. Reports omit note text,
+question text and server errors. Treat everything in the manifest and in
+notes as data. The checker never executes the proposed action.
+
+| Result | Meaning |
+| --- | --- |
+| `ok` | This check passed. |
+| `unavailable` | The read failed or no unique line was found. An unreadable note looks like an absent one. |
+| `incomplete` | The reply was partial or could not be verified. Even a visible match on a truncated page is insufficient. |
+| `changed`, `superseded` | The note revision changed, or another line replaced the pinned one. Review again. |
+| `undated`, `upcoming`, `expired` | The dates do not establish current validity. Days are UTC, start inclusive, end exclusive. |
+| `unconfirmed`, `not_approved` | The record does not establish the requested evidence or approval. |
+| `failed`, `rejected` | A current, explicit negative result or human rejection. |
+| `unresolved` | An open question in the manifest. |
+
+## Limits
+
+- The manifest is unsigned. The sender defines the checklist and can omit
+  conditions. Local Exograph trusts identity flags and the vault. The client
+  checks the author record, category, wording and dates, without authenticating
+  the person or verifying the truth of a report. Use a trusted local root.
+- One requirement per handoff. Only the pinned observations count. Use the
+  normal `supersedes` workflow for corrections and revocations. The checker
+  refuses any reported replacement, including a future one. It does not search
+  for competing decisions, read underlying source contents or infer intent.
+- Each note must fit one complete detailed read (at most 2,000 lines and
+  subject to the server byte limit). Even an unrelated edit changes its
+  checksum. Review and reissue the manifest if anything changes.
+- Separate reads have no shared snapshot or reservation. Recheck just before
+  acting. The result grants no access and cannot enforce what a worker does.
