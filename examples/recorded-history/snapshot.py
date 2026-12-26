@@ -5,9 +5,12 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import threading
 import tomllib
 
 import mcp
+
+LIMIT = 120  # seconds per repo command or server session
 
 
 class Incomplete(Exception):
@@ -54,8 +57,11 @@ def config(root):
 def offline(binary, scratch, settings):
     # serve automatically fetches configured repositories. Let the portable CLI
     # remove them from a private config first, checking that nothing else changes.
-    expected = tomllib.loads(settings)
-    if "repo" not in expected:
+    try:
+        expected = tomllib.loads(settings)
+    except tomllib.TOMLDecodeError as error:
+        raise ServerUnavailable from error
+    if expected.get("repo", []) == []:
         return settings
     del expected["repo"]
     path = scratch / "exograph.toml"
@@ -63,12 +69,11 @@ def offline(binary, scratch, settings):
 
     def repo(*args):
         try:
-            run = subprocess.run([binary, "repo", *args, "--root", scratch], capture_output=True)
-        except OSError as error:
+            run = subprocess.run([binary, "repo", *args, "--root", scratch],
+                                 capture_output=True, timeout=LIMIT, check=True)
+            return json.loads(run.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
             raise ServerUnavailable from error
-        if run.returncode:
-            raise ServerUnavailable
-        return json.loads(run.stdout)
 
     for item in repo("list")["repos"]:
         repo("remove", item["id"])
@@ -146,10 +151,12 @@ def serving(args, root: Path, settings, files):
         server = mcp.Server(args.binary, root, caller)
     except OSError as error:
         raise ServerUnavailable from error
+    timer = threading.Timer(LIMIT, server.proc.kill)
     try:
+        timer.start()
         try:
             server.handshake()
-        except (RuntimeError, BrokenPipeError) as error:
+        except (RuntimeError, BrokenPipeError, ValueError, KeyError, TypeError) as error:
             raise ServerUnavailable from error
         client = Client(server)
         ok, status = client.call("status", {})
@@ -162,5 +169,6 @@ def serving(args, root: Path, settings, files):
             raise Incomplete
         yield client
     finally:
+        timer.cancel()
         server.close()
         server.proc.stdout.close()

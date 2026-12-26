@@ -86,7 +86,9 @@ Use a trusted local launcher and binary, as for `exograph serve`. Repeat
 `status` for the chain under today's configuration in a private temporary
 root. It reads only the selected permitted vault. If repositories are configured,
 it uses `repo remove` on a scratch config and checks that only the repository
-list changed, so the servers have nothing to fetch.
+list changed, so the servers have nothing to fetch. Use `[[repo]]` tables.
+The portable CLI refuses to edit nonempty inline repository arrays. Each
+repository command and server session has a two-minute time limit.
 
 The command stages Markdown and author records, with no source indexes,
 credentials or Git directories. It checks write logs for missing rows locally.

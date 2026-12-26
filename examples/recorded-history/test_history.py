@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -230,16 +231,24 @@ class History(unittest.TestCase):
         self.assertIn("incomplete_evidence", self.ask()["recorded"]["warnings"])
 
     def test_configured_repositories_stay_offline(self):
-        with (self.root / "exograph.toml").open("a") as f:
-            print('\n[[repo]]\nid="demo"\nurl="./missing"', file=f)
+        config = self.root / "exograph.toml"
+        original = config.read_text()
+        config.write_text(original + '\n[[repo]]\nid="demo"\nurl="./missing"\n'
+                          '[[repo]]\nid="other"\nurl="./other"\n')
+        with patch.dict(os.environ, {"HOME": str(self.home), "PATH": os.defpath}, clear=True):
+            settings = history.offline(BINARY, self.home, config.read_text())
+        self.assertEqual(tomllib.loads(settings), tomllib.loads(original))
+        self.assertEqual(self.ask()["recorded"]["state"], "current")
+        config.write_text("repo = []\n" + original)
         self.assertEqual(self.ask()["recorded"]["state"], "current")
 
     def test_invalid_configuration_with_and_without_repositories(self):
         config = self.root / "exograph.toml"
-        invalid = 'colour="red"\n' + config.read_text()
+        original = config.read_text()
         for repos in ("", '\n[[repo]]\nid="demo"\nurl="./missing"\n'):
-            config.write_text(invalid + repos)
-            self.assertEqual(self.ask()["recorded"]["reason"], "server_unavailable")
+            for invalid in ('colour="red"\n', 'schema =\n'):
+                config.write_text(invalid + original + repos)
+                self.assertEqual(self.ask()["recorded"]["reason"], "server_unavailable")
 
     def test_anchor_only_evidence_is_unchecked_offline(self):
         anchor = "code://github.com/acme/pay/src/limit.rs#LIMIT@" + "a" * 40
@@ -294,6 +303,7 @@ class History(unittest.TestCase):
         invalid.write_bytes(b"invalid executable")
         invalid.chmod(0o700)
         self.assertEqual(self.ask(binary=invalid)["recorded"]["reason"], "server_unavailable")
+        self.assertEqual(self.ask(binary="echo")["recorded"]["reason"], "server_unavailable")
 
     def test_rejected_caller_cannot_start_server(self):
         result = self.ask(actor="person:undefined")
