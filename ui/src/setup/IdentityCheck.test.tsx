@@ -34,26 +34,23 @@ const hostedSession: Session = {
   vaults: { read: ['person/alice', 'org'], write: ['person/alice', 'org'] },
 };
 
-function makeStatusReport(opts: {
+// Matches the exact projected JSON shape requested by IDENTITY_PROMPT.
+function makePromptReport(opts: {
   chain: string[];
   identity_trust: IdentityTrust;
   owners?: Record<string, string>;
   kind?: Author['kind'];
+  origin?: Author['origin'];
   agent?: string;
   principal?: string;
   includeAuthor?: boolean;
 }) {
   const actor = opts.chain[opts.chain.length - 1] ?? '';
   const server = {
-    version: '0.2.0',
-    schema: 2,
-    role: 'reader',
     principal: opts.principal ?? 'acme',
     agent: opts.agent ?? actor.slice(actor.indexOf(':') + 1),
     chain: opts.chain,
     identity_trust: opts.identity_trust,
-    vaults: ['org'],
-    write_vaults: ['org'],
   };
   if (opts.includeAuthor === false) {
     return JSON.stringify({ server });
@@ -61,13 +58,12 @@ function makeStatusReport(opts: {
   return JSON.stringify({
     server,
     author: {
-      id: '12345678',
-      kind: opts.kind ?? (actor.startsWith('person:') ? 'human' : 'ai'),
       actor,
       chain: opts.chain,
       owners: opts.owners ?? {},
       identity_trust: opts.identity_trust,
-      origin: 'record',
+      kind: opts.kind ?? (actor.startsWith('person:') ? 'human' : 'ai'),
+      origin: opts.origin ?? 'record',
     },
   });
 }
@@ -77,15 +73,19 @@ function makeAuthor(opts: {
   chain: string[];
   owners: Record<string, string>;
   identity_trust?: IdentityTrust;
+  kind?: Author['kind'];
+  origin?: Author['origin'];
+  cut?: true;
 }): Author {
   return {
     id: 'abcdef12',
-    kind: opts.actor.startsWith('person:') ? 'human' : 'ai',
+    kind: opts.kind ?? (opts.actor.startsWith('person:') ? 'human' : 'ai'),
     actor: opts.actor,
     chain: opts.chain,
     owners: opts.owners,
     identity_trust: opts.identity_trust ?? 'local',
-    origin: 'record',
+    origin: opts.origin ?? 'record',
+    ...(opts.cut ? { cut: true as const } : {}),
   };
 }
 
@@ -120,44 +120,47 @@ async function pasteInto(user: ReturnType<typeof userEvent.setup>, label: string
 }
 
 describe('identity helper', () => {
-  it('classifies copied configurations as same actor and distinguishes trust modes', () => {
+  it('classifies copied configurations as same actor and distinguishes trust modes and hosted remediation', () => {
     const localA = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:codex'],
         identity_trust: 'local',
         owners: { 'agent:codex': 'person:alice' },
       }),
     );
     const localB = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:codex'],
         identity_trust: 'local',
         owners: { 'agent:codex': 'person:alice' },
       }),
     );
-    const localCmp = compareIdentities(localA, localB);
+    const localCmp = compareIdentities(localA, localB, { hasSharedCheck: true });
     expect(localCmp.verdict).toBe('same_actor');
     expect(localCmp.summary).toContain('copied configuration');
     expect(localCmp.guidance).toContain('Intentional shared setups are allowed');
+    expect(localCmp.guidance).toContain('distinct agent identity');
     expect(localCmp.trustExplanation).toContain('Local trust (local)');
 
     const credA = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:codex'],
         identity_trust: 'credential',
         owners: { 'agent:codex': 'person:alice' },
       }),
     );
     const credB = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:codex'],
         identity_trust: 'credential',
         owners: { 'agent:codex': 'person:alice' },
       }),
     );
-    const credCmp = compareIdentities(credA, credB);
+    const credCmp = compareIdentities(credA, credB, { hasSharedCheck: false });
     expect(credCmp.verdict).toBe('same_actor');
     expect(credCmp.trustExplanation).toContain('Credential-backed trust (credential)');
+    expect(credCmp.guidance).toContain('credential bound to a distinct agent identity');
+    expect(credCmp.limitations).not.toContain('Check two assistants');
 
     const mixedCmp = compareIdentities(localA, credB);
     expect(mixedCmp.verdict).toBe('same_actor');
@@ -166,14 +169,14 @@ describe('identity helper', () => {
 
   it('distinguishes a shared team actor acting through different chains as same actor', () => {
     const a = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:review-bot'],
         identity_trust: 'credential',
         owners: { 'agent:review-bot': 'team:platform' },
       }),
     );
     const b = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:bob', 'agent:review-bot'],
         identity_trust: 'credential',
         owners: { 'agent:review-bot': 'team:platform' },
@@ -185,16 +188,16 @@ describe('identity helper', () => {
     expect(result.summary).toContain('agent:review-bot');
   });
 
-  it('distinguishes two agents for one owner (person or team)', () => {
+  it('distinguishes two agents for one owner (person or team) and separates shared principal from different recorded owners', () => {
     const codex = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:codex'],
         identity_trust: 'local',
         owners: { 'agent:codex': 'person:alice' },
       }),
     );
     const cursor = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:cursor'],
         identity_trust: 'local',
         owners: { 'agent:cursor': 'person:alice' },
@@ -207,14 +210,14 @@ describe('identity helper', () => {
     expect(result.summary).toContain('agent:cursor');
 
     const teamBotA = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['agent:bot-a'],
         identity_trust: 'credential',
         owners: { 'agent:bot-a': 'team:platform' },
       }),
     );
     const teamBotB = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['agent:bot-b'],
         identity_trust: 'credential',
         owners: { 'agent:bot-b': 'team:platform' },
@@ -223,18 +226,40 @@ describe('identity helper', () => {
     const teamResult = compareIdentities(teamBotA, teamBotB);
     expect(teamResult.verdict).toBe('shared_owner_distinct_agents');
     expect(teamResult.summary).toContain('team:platform');
+
+    // Shared delegated principal (person:alice), but explicitly different recorded owners
+    const review = parseCallerObservation(
+      makePromptReport({
+        chain: ['person:alice', 'agent:review'],
+        identity_trust: 'credential',
+        owners: { 'agent:review': 'team:platform' },
+      }),
+    );
+    const deploy = parseCallerObservation(
+      makePromptReport({
+        chain: ['person:alice', 'agent:deploy'],
+        identity_trust: 'credential',
+        owners: { 'agent:deploy': 'team:operations' },
+      }),
+    );
+    const diffOwners = compareIdentities(review, deploy);
+    expect(diffOwners.verdict).toBe('shared_principal_distinct_owners');
+    expect(diffOwners.summary).toContain('person:alice');
+    expect(diffOwners.summary).toContain('team:platform');
+    expect(diffOwners.summary).toContain('team:operations');
+    expect(diffOwners.summary).not.toContain('same recorded owner');
   });
 
-  it('distinguishes independent principals', () => {
+  it('distinguishes independent principals when recorded owners are established', () => {
     const alice = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:codex'],
         identity_trust: 'credential',
         owners: { 'agent:codex': 'person:alice' },
       }),
     );
     const bob = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:bob', 'agent:cursor'],
         identity_trust: 'credential',
         owners: { 'agent:cursor': 'person:bob' },
@@ -244,9 +269,26 @@ describe('identity helper', () => {
     expect(result.verdict).toBe('independent_principals');
     expect(result.summary).toContain('person:alice');
     expect(result.summary).toContain('person:bob');
+
+    // Solo people have no agent owners to omit
+    const personA = parseCallerObservation(
+      makePromptReport({
+        chain: ['person:alice'],
+        identity_trust: 'credential',
+        includeAuthor: false,
+      }),
+    );
+    const personB = parseCallerObservation(
+      makePromptReport({
+        chain: ['person:bob'],
+        identity_trust: 'credential',
+        includeAuthor: false,
+      }),
+    );
+    expect(compareIdentities(personA, personB).verdict).toBe('independent_principals');
   });
 
-  it('flags conflicting self-reports and rejects pasted credentials without echoing them', () => {
+  it('flags conflicting self-reports including top-level vs author owners, implicit origin, and server.principal mismatches', () => {
     const chainMismatch = parseCallerObservation(
       JSON.stringify({
         chain: ['person:alice', 'agent:codex'],
@@ -277,8 +319,30 @@ describe('identity helper', () => {
     );
     expect(trustMismatch.status).toBe('unverified');
 
+    const ownersMismatch = parseCallerObservation(
+      JSON.stringify({
+        chain: ['agent:bot'],
+        identity_trust: 'credential',
+        owners: { 'agent:bot': 'team:red' },
+        author: {
+          owners: { 'agent:bot': 'team:blue' },
+        },
+      }),
+    );
+    expect(ownersMismatch.status).toBe('unverified');
+
+    const implicitAuthor = parseCallerObservation(
+      makePromptReport({
+        chain: ['person:alice', 'agent:codex'],
+        identity_trust: 'local',
+        owners: { 'agent:codex': 'person:alice' },
+        origin: 'implicit',
+      }),
+    );
+    expect(implicitAuthor.status).toBe('unverified');
+
     const ownerConflict = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:codex'],
         identity_trust: 'local',
         owners: { 'agent:codex': 'person:bob' },
@@ -305,14 +369,14 @@ describe('identity helper', () => {
 
     // Cross-report owner conflict
     const reportA = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['agent:shared-bot'],
         identity_trust: 'credential',
         owners: { 'agent:shared-bot': 'team:alpha' },
       }),
     );
     const reportB = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['agent:shared-bot'],
         identity_trust: 'credential',
         owners: { 'agent:shared-bot': 'team:beta' },
@@ -320,9 +384,9 @@ describe('identity helper', () => {
     );
     expect(compareIdentities(reportA, reportB).verdict).toBe('unverified');
 
-    // Cross-report organisation conflict
+    // Cross-report organisation conflict preserved by prompt shape
     const orgA = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:codex'],
         identity_trust: 'local',
         owners: { 'agent:codex': 'person:alice' },
@@ -330,19 +394,19 @@ describe('identity helper', () => {
       }),
     );
     const orgB = parseCallerObservation(
-      makeStatusReport({
-        chain: ['person:alice', 'agent:cursor'],
+      makePromptReport({
+        chain: ['person:alice', 'agent:codex'],
         identity_trust: 'local',
-        owners: { 'agent:cursor': 'person:alice' },
+        owners: { 'agent:codex': 'person:alice' },
         principal: 'org-two',
       }),
     );
     expect(compareIdentities(orgA, orgB).verdict).toBe('unverified');
   });
 
-  it('distinguishes missing identity evidence from a negative result', () => {
+  it('distinguishes missing identity and ownership evidence from negative or independence verdicts', () => {
     const valid = parseCallerObservation(
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:codex'],
         identity_trust: 'local',
         owners: { 'agent:codex': 'person:alice' },
@@ -367,27 +431,44 @@ describe('identity helper', () => {
       expect(cmp.summary).toContain('Missing data is not a negative result');
     }
 
-    // Two standalone agents without author.owners cannot tell shared owner vs independent principals
-    const botA = parseCallerObservation(
-      makeStatusReport({
-        chain: ['agent:bot-a'],
+    // Different principals with agents but missing author.owners cannot rule out shared team ownership
+    const aliceAgentNoOwners = parseCallerObservation(
+      makePromptReport({
+        chain: ['person:alice', 'agent:a'],
         identity_trust: 'credential',
         includeAuthor: false,
       }),
     );
-    const botB = parseCallerObservation(
-      makeStatusReport({
-        chain: ['agent:bot-b'],
+    const bobAgentNoOwners = parseCallerObservation(
+      makePromptReport({
+        chain: ['person:bob', 'agent:b'],
         identity_trust: 'credential',
         includeAuthor: false,
       }),
     );
-    const standaloneCmp = compareIdentities(botA, botB);
-    expect(standaloneCmp.verdict).toBe('missing');
-    expect(standaloneCmp.summary).toContain('author.owners was omitted');
+    const missingOwnersCmp = compareIdentities(aliceAgentNoOwners, bobAgentNoOwners);
+    expect(missingOwnersCmp.verdict).toBe('missing');
+    expect(missingOwnersCmp.summary).toContain('different principals');
+    expect(missingOwnersCmp.summary).toContain('author.owners was omitted');
+
+    // One server-observed record + UNKNOWN must not claim both sides were observed
+    const observedOne = parseCallerObservation(
+      makePromptReport({
+        chain: ['person:alice', 'agent:codex'],
+        identity_trust: 'credential',
+        owners: { 'agent:codex': 'person:alice' },
+      }),
+      'observed',
+      'Server-observed write in org',
+      'obs-1',
+    );
+    const partialObserved = compareIdentities(observedOne, parseCallerObservation('UNKNOWN'));
+    expect(partialObserved.verdict).toBe('missing');
+    expect(partialObserved.evidenceExplanation).not.toContain('Both observations');
+    expect(partialObserved.evidenceExplanation).toContain('Only one side');
   });
 
-  it('deduplicates server-observed writers cleanly', () => {
+  it('filters human, truncated, and implicit writes and deduplicates assistant writers', () => {
     const codex = makeAuthor({
       actor: 'agent:codex',
       chain: ['person:alice', 'agent:codex'],
@@ -398,7 +479,26 @@ describe('identity helper', () => {
       chain: ['person:alice', 'agent:cursor'],
       owners: { 'agent:cursor': 'person:alice' },
     });
-    const options = distinctObservedWriters([
+    const human = makeAuthor({
+      actor: 'person:alice',
+      chain: ['person:alice'],
+      owners: {},
+      kind: 'human',
+    });
+    const truncated = makeAuthor({
+      actor: 'agent:truncated',
+      chain: ['person:alice', 'agent:truncated'],
+      owners: { 'agent:truncated': 'person:alice' },
+      cut: true,
+    });
+    const implicit = makeAuthor({
+      actor: 'agent:legacy',
+      chain: ['person:alice', 'agent:legacy'],
+      owners: { 'agent:legacy': 'person:alice' },
+      origin: 'implicit',
+    });
+
+    const summary = distinctObservedWriters([
       {
         t: '2026-12-26T08:00:00Z',
         write_id: 's1.1',
@@ -423,31 +523,68 @@ describe('identity helper', () => {
         note: 'c.md',
         lines: [],
       },
+      {
+        t: '2026-12-26T08:03:00Z',
+        write_id: 's3.1',
+        author: human,
+        vault: 'org',
+        note: 'd.md',
+        lines: [],
+      },
+      {
+        t: '2026-12-26T08:04:00Z',
+        write_id: 's4.1',
+        author: truncated,
+        vault: 'org',
+        note: 'e.md',
+        lines: [],
+      },
+      {
+        t: '2026-12-26T08:05:00Z',
+        write_id: 's5.1',
+        author: implicit,
+        vault: 'org',
+        note: 'f.md',
+        lines: [],
+      },
     ]);
-    expect(options).toHaveLength(2);
-    expect(options[0]?.label).toContain('person:alice → agent:codex');
-    expect(options[1]?.label).toContain('person:alice → agent:cursor');
+    expect(summary.inspected).toBe(6);
+    expect(summary.skippedNonAssistant).toBe(1);
+    expect(summary.skippedTruncated).toBe(1);
+    expect(summary.skippedImplicit).toBe(1);
+    expect(summary.options).toHaveLength(2);
+    expect(summary.options[0]?.label).toContain('person:alice → agent:codex');
+    expect(summary.options[1]?.label).toContain('person:alice → agent:cursor');
   });
 });
 
 describe('IdentityCheck workflow in Setup', () => {
-  it('compares copied config, two agents for one owner, conflicting self-reports and missing evidence while preserving both existing setup paths', async () => {
+  it('compares copied config, two agents for one owner, conflicting self-reports and missing evidence while preserving existing paths and keyboard focus', async () => {
     const { user, api } = await openSetup();
     const personalPrompt = screen.getByRole<HTMLTextAreaElement>('textbox', {
       name: 'Test prompt',
     }).value;
     expect(screen.getByRole('button', { name: 'Check two assistants' })).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: 'Compare two assistant identities' }));
+    const opener = screen.getByRole('button', { name: 'Compare two assistant identities' });
+    opener.focus();
+    expect(opener).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(
+      screen.getByRole('heading', { name: 'Optional · Compare two assistant identities' }),
+    ).toHaveFocus();
+
     const idPrompt = screen.getByRole<HTMLTextAreaElement>('textbox', {
       name: 'Identity check prompt',
     }).value;
     expect(idPrompt).toBe(IDENTITY_PROMPT);
+    expect(idPrompt).toContain('"principal"');
+    expect(idPrompt).toContain('"origin"');
     await user.click(screen.getByRole('button', { name: 'Copy identity prompt' }));
     expect(await navigator.clipboard.readText()).toBe(IDENTITY_PROMPT);
 
     // 1. Copied configuration
-    const codexReport = makeStatusReport({
+    const codexReport = makePromptReport({
       chain: ['person:alice', 'agent:codex'],
       identity_trust: 'local',
       owners: { 'agent:codex': 'person:alice' },
@@ -461,7 +598,7 @@ describe('IdentityCheck workflow in Setup', () => {
     expect(region).toHaveTextContent('Local trust (local)');
 
     // 2. Two agents for one owner
-    const cursorReport = makeStatusReport({
+    const cursorReport = makePromptReport({
       chain: ['person:alice', 'agent:cursor'],
       identity_trust: 'local',
       owners: { 'agent:cursor': 'person:alice' },
@@ -503,9 +640,43 @@ describe('IdentityCheck workflow in Setup', () => {
     );
     expect(screen.getByRole('button', { name: 'Check two assistants' })).toBeVisible();
     expect(api.calls.filter((call) => call.tool !== 'review')).toEqual([]);
+
+    // Cancel restores focus to the opener button
+    await user.click(screen.getByRole('button', { name: 'Cancel comparison' }));
+    expect(screen.getByRole('button', { name: 'Compare two assistant identities' })).toHaveFocus();
   });
 
-  it('works on hosted servers with credential-backed trust while keeping local commands hidden', async () => {
+  it('clears recognized bearer credentials immediately without keeping or rendering them in the UI', async () => {
+    const { user } = await openSetup(hostedSession, {}, '/setup');
+    await user.click(screen.getByRole('button', { name: 'Compare two assistant identities' }));
+
+    const secretToken = 'exg_0123456789ab_' + 'f'.repeat(64);
+    const firstField = screen.getByLabelText<HTMLTextAreaElement>(
+      'First assistant’s identity report',
+    );
+    await user.click(firstField);
+    await user.paste(`Authorization: Bearer ${secretToken}`);
+
+    expect(firstField.value).toBe('');
+    expect(document.body.textContent).not.toContain(secretToken);
+    expect(screen.getByText(/the value was cleared and not kept/i)).toBeVisible();
+
+    await pasteInto(
+      user,
+      'Second assistant’s identity report',
+      makePromptReport({
+        chain: ['person:alice', 'agent:codex'],
+        identity_trust: 'credential',
+        owners: { 'agent:codex': 'person:alice' },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Compare identities' }));
+    const region = screen.getByRole('region', { name: 'Identity comparison result' });
+    expect(region).toHaveTextContent('Unverified caller report');
+    expect(document.body.textContent).not.toContain(secretToken);
+  });
+
+  it('works on hosted servers with credential-backed trust while keeping local commands and Check two assistants references hidden', async () => {
     const { user } = await openSetup(hostedSession, {}, '/setup');
     expect(screen.getByText(/shared server/)).toBeVisible();
     expect(screen.queryByLabelText('Operating system')).toBeNull();
@@ -514,7 +685,7 @@ describe('IdentityCheck workflow in Setup', () => {
     await pasteInto(
       user,
       'First assistant’s identity report',
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:alice', 'agent:codex'],
         identity_trust: 'credential',
         owners: { 'agent:codex': 'person:alice' },
@@ -523,7 +694,7 @@ describe('IdentityCheck workflow in Setup', () => {
     await pasteInto(
       user,
       'Second assistant’s identity report',
-      makeStatusReport({
+      makePromptReport({
         chain: ['person:bob', 'agent:cursor'],
         identity_trust: 'credential',
         owners: { 'agent:cursor': 'person:bob' },
@@ -533,9 +704,10 @@ describe('IdentityCheck workflow in Setup', () => {
     const region = screen.getByRole('region', { name: 'Identity comparison result' });
     expect(region).toHaveTextContent('Independent principals');
     expect(region).toHaveTextContent('Credential-backed trust (credential)');
+    expect(region).not.toHaveTextContent('Check two assistants');
   });
 
-  it('loads server-observed writers within read access, handles empty/error states, and cancels cleanly', async () => {
+  it('handles pagination/truncation, blocks duplicate single-write comparison, clears stale selections on refresh, and aborts on cancel', async () => {
     const codex = makeAuthor({
       actor: 'agent:codex',
       chain: ['person:alice', 'agent:codex'],
@@ -548,16 +720,40 @@ describe('IdentityCheck workflow in Setup', () => {
       owners: { 'agent:cursor': 'person:alice' },
       identity_trust: 'credential',
     });
+    const truncated = makeAuthor({
+      actor: 'agent:cut',
+      chain: ['person:alice', 'agent:cut'],
+      owners: { 'agent:cut': 'person:alice' },
+      identity_trust: 'credential',
+      cut: true,
+    });
     const { user, api, answers } = await openSetup(
       hostedSession,
-      { activity: { writes: [], more: false } },
+      {
+        activity: {
+          writes: [
+            {
+              t: '2026-12-26T08:00:00Z',
+              write_id: 's0.1',
+              author: truncated,
+              vault: 'org',
+              note: 'cut.md',
+              lines: [],
+            },
+          ],
+          more: true,
+        },
+      },
       '/setup',
     );
     await user.click(screen.getByRole('button', { name: 'Compare two assistant identities' }));
 
-    // Empty activity is missing data, not a negative result
+    // Paginated/truncated activity explains the scanned window instead of claiming global absence
     await user.click(screen.getByRole('button', { name: 'Load observed writers' }));
-    expect(await screen.findByText(/No recorded assistant writes found/)).toBeVisible();
+    expect(
+      await screen.findByText(/older writes beyond this page were not scanned/i),
+    ).toBeVisible();
+    expect(screen.getByText(/1 truncated entry skipped/i)).toBeVisible();
 
     // Error state stays outside aria-live
     vi.spyOn(api, 'get').mockRejectedValueOnce(
@@ -568,7 +764,7 @@ describe('IdentityCheck workflow in Setup', () => {
     expect(alert).toHaveTextContent('Activity unavailable');
     expect(alert.closest('[aria-live]')).toBeNull();
 
-    // Load two observed writers and compare them as server-observed
+    // Load two observed writers
     answers.activity = {
       writes: [
         {
@@ -597,20 +793,58 @@ describe('IdentityCheck workflow in Setup', () => {
     const secondSelect = screen.getByLabelText<HTMLSelectElement>(
       'Use observed writer for second assistant',
     );
+
+    // Selecting the exact same observed entry in both dropdowns does NOT claim two configs share an actor
     await user.selectOptions(firstSelect, firstSelect.options[1]?.value ?? '');
+    await user.selectOptions(secondSelect, secondSelect.options[1]?.value ?? '');
+    await user.click(screen.getByRole('button', { name: 'Compare identities' }));
+    expect(screen.getByRole('region', { name: 'Identity comparison result' })).toHaveTextContent(
+      'same server-observed writer entry was selected for both assistants',
+    );
+
+    // Selecting two distinct observed writers works and qualifies historical attribution
     await user.selectOptions(secondSelect, secondSelect.options[2]?.value ?? '');
     await user.click(screen.getByRole('button', { name: 'Compare identities' }));
     const region = screen.getByRole('region', { name: 'Identity comparison result' });
     expect(region).toHaveTextContent('Shared owner with distinct agents');
-    expect(region).toHaveTextContent('read directly from this server');
+    expect(region).toHaveTextContent('historical write records');
 
-    // Editing a populated slot reverts it to self-reported paste
-    await user.type(screen.getByLabelText('First assistant’s identity report'), ' ');
-    expect(firstSelect).toHaveValue('');
-    await user.click(screen.getByRole('button', { name: 'Compare identities' }));
-    expect(screen.getByRole('region', { name: 'Identity comparison result' })).toHaveTextContent(
-      'One observation was read directly from this server',
+    // Reloading with empty activity clears stale observed selections and stale comparison results
+    answers.activity = { writes: [], more: false };
+    await user.click(screen.getByRole('button', { name: 'Load observed writers' }));
+    expect(await screen.findByText(/Earlier server-observed selections.*cleared/i)).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Identity comparison result' })).toBeNull();
+    expect(
+      screen.getByLabelText<HTMLTextAreaElement>('First assistant’s identity report').value,
+    ).toBe('');
+
+    // Reload with two writers again, then verify not_indexed also clears stale selections
+    answers.activity = {
+      writes: [
+        {
+          t: '2026-12-26T08:00:00Z',
+          write_id: 's1.1',
+          author: codex,
+          vault: 'org',
+          note: 'a.md',
+          lines: [],
+        },
+      ],
+      more: false,
+    };
+    await user.click(screen.getByRole('button', { name: 'Load observed writers' }));
+    const reloadedSelect = await screen.findByLabelText<HTMLSelectElement>(
+      'Use observed writer for first assistant',
     );
+    await user.selectOptions(reloadedSelect, reloadedSelect.options[1]?.value ?? '');
+    vi.spyOn(api, 'get').mockRejectedValueOnce(
+      new ApiError(409, 'not_indexed', 'Index still building'),
+    );
+    await user.click(screen.getByRole('button', { name: 'Load observed writers' }));
+    expect(await screen.findByText(/vault index is not ready/i)).toBeVisible();
+    expect(
+      screen.getByLabelText<HTMLTextAreaElement>('First assistant’s identity report').value,
+    ).toBe('');
 
     // Pending load is aborted on Cancel comparison
     const pending = vi.spyOn(api, 'get');
@@ -623,16 +857,5 @@ describe('IdentityCheck workflow in Setup', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel comparison' }));
     expect(signal?.aborted).toBe(true);
     expect(screen.queryByLabelText('Identity check prompt')).toBeNull();
-  });
-
-  it('handles not_indexed when loading observed writers without treating it as a negative result', async () => {
-    const { user, api } = await openSetup(hostedSession, {}, '/setup');
-    await user.click(screen.getByRole('button', { name: 'Compare two assistant identities' }));
-    vi.spyOn(api, 'get').mockRejectedValueOnce(
-      new ApiError(409, 'not_indexed', 'Index still building'),
-    );
-    await user.click(screen.getByRole('button', { name: 'Load observed writers' }));
-    expect(await screen.findByText(/vault index is not ready/i)).toBeVisible();
-    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

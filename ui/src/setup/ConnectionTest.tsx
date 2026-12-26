@@ -78,7 +78,7 @@ export function ConnectionTest({ person, agent }: { person: string; agent: strin
           setAttempt(attempt + 1);
         }}
       />
-      <IdentityCheck />
+      <IdentityCheck hasSharedCheck />
     </>
   );
 }

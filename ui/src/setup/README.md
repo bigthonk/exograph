@@ -59,18 +59,23 @@ identities** to compare caller observations without writing any note.
      chain, as from a copied configuration or reused credential, or the same
      team-owned agent acting through different chains). Intentional shared setups
      are allowed; writes from both clients share the same actor attribution.
-   - **Shared owner with distinct agents**: distinct actors under the same owner
-     or principal (for example, two agents owned by one person or one team).
+   - **Shared owner with distinct agents**: distinct actors with the same
+     recorded owner (for example, two agents owned by one person or one team).
+   - **Shared principal with distinct agents and different owners**: distinct
+     agents acting for the same delegated principal while owned by different
+     teams.
    - **Independent principals**: distinct actors belonging to different
-     principals and owners.
+     principals and different recorded owners.
    - **Unverified caller report**: malformed text, pasted credential-like strings
-     (rejected without echoing), implicit legacy authors, or contradictory fields
-     within or across reports (such as mismatched `chain`, `actor`,
-     `identity_trust`, `owners`, or `server.principal`).
+     (cleared immediately without keeping or echoing them), implicit legacy
+     authors, or contradictory fields within or across reports (such as
+     mismatched `chain`, `actor`, `identity_trust`, `owners`, `kind`, `origin`,
+     or `server.principal`).
    - **Missing identity evidence**: blank inputs, `UNKNOWN`/`NO_ACCESS`,
-     truncated (`cut`) responses, missing `chain` or `identity_trust`, or
-     standalone agents missing `author.owners`. Missing data is never treated as
-     a negative result.
+     truncated (`cut`) responses, missing `chain` or `identity_trust`, agent
+     comparisons missing `author.owners` (where shared ownership cannot be ruled
+     out), or selecting the exact same server-observed writer entry for both
+     sides. Missing data is never treated as a negative result.
 4. **Cancel comparison** closes the panel and aborts any pending read of
    observed writers without affecting the personal test or shared-note check.
 
@@ -85,12 +90,19 @@ identities** to compare caller observations without writing any note.
   to that server, not which app or person holds a copied token.
 - **Self-reported replies vs. server-observed writes**: pasted `status` replies
   are self-reported and cannot prove which app sent them or that both clients
-  point to the same root. Combine with **Check two assistants** to test shared
-  root visibility, and inspect `exograph credential list` on the host if you need
-  to audit credentials (never paste tokens into Setup).
-- **Access boundaries**: **Load observed writers** reads only `GET /api/activity`
-  within the signed-in caller’s readable vaults. An empty list means no recorded
-  assistant writes are visible to you, not that two configurations are distinct.
+  point to the same root. Historical write records establish recorded
+  attribution at write time, not which live client applications produced them.
+  In the local Setup checklist, combine with **Check two assistants** to test
+  shared root visibility; on a hosted server, confirm both clients point to the
+  same server URL and can read the same shared vault, and inspect
+  `exograph credential list` on the host if you need to audit credentials (never
+  paste tokens into Setup).
+- **Access boundaries**: **Load observed writers** inspects only the latest page
+  (up to 50 entries) of `GET /api/activity` within the signed-in caller’s
+  readable vaults, skipping truncated, non-assistant, and implicit records. An
+  empty or partial page means no eligible complete assistant writes appeared in
+  that scanned window, not that two configurations are distinct; refreshing
+  clears stale server-observed selections that are no longer confirmed.
 
 ## Repeat with synthetic clients
 

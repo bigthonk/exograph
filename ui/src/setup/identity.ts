@@ -9,7 +9,11 @@ const CREDENTIAL_PATTERN =
   /\bexg_[0-9a-f]{12}_[0-9a-f]{8,}\b|\bauthorization\s*:\s*bearer\b|^\s*bearer\s+\S+|\bbearer\s+exg_|#token=\S+|"(?:token|access_token|bearer_token|api_key)"\s*:\s*"[^"]+"/i;
 
 export const IDENTITY_PROMPT =
-  'Read only with exograph MCP. No writes, shell or other tools. Do not include tokens, credentials, secrets or note text. Call status with {"verbosity":"detailed"}. If status fails or is cut short, return UNKNOWN. Otherwise return only a JSON object with "chain" and "identity_trust" from status.server, and "author" ("actor", "chain", "owners", "identity_trust", "kind") from status.author when present.';
+  'Read only with exograph MCP. No writes, shell or other tools. Do not include tokens, credentials, secrets or note text. Call status with {"verbosity":"detailed"}. If status fails or is cut short, return UNKNOWN. Otherwise return only a JSON object with "server" ("principal", "agent", "chain", "identity_trust") from status.server and "author" ("actor", "chain", "owners", "identity_trust", "kind", "origin") from status.author when present.';
+
+export function looksLikeCredential(raw: string): boolean {
+  return CREDENTIAL_PATTERN.test(raw);
+}
 
 export type ObservationSource = 'report' | 'observed';
 
@@ -22,6 +26,7 @@ export type IdentityRecord = {
   identity_trust: IdentityTrust;
   source: ObservationSource;
   sourceDetail: string;
+  observationId?: string;
   serverPrincipal?: string;
   kind?: Author['kind'];
   harness?: string;
@@ -52,9 +57,14 @@ export type ParsedObservation =
 export type ComparisonVerdict =
   | 'same_actor'
   | 'shared_owner_distinct_agents'
+  | 'shared_principal_distinct_owners'
   | 'independent_principals'
   | 'unverified'
   | 'missing';
+
+export type CompareOptions = {
+  hasSharedCheck?: boolean;
+};
 
 export type IdentityComparison = {
   verdict: ComparisonVerdict;
@@ -75,6 +85,14 @@ export type ObservedWriterOption = {
   payload: string;
   author: Author;
   vault: string;
+};
+
+export type ObservedWritersSummary = {
+  options: ObservedWriterOption[];
+  inspected: number;
+  skippedTruncated: number;
+  skippedNonAssistant: number;
+  skippedImplicit: number;
 };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -100,6 +118,15 @@ export function formatChain(chain: readonly string[]): string {
 
 function sameChain(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+function sameOwners(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keysA = Object.keys(a).sort();
+  const keysB = Object.keys(b).sort();
+  return (
+    keysA.length === keysB.length &&
+    keysA.every((key, index) => key === keysB[index] && a[key] === b[key])
+  );
 }
 
 function validateChain(
@@ -139,50 +166,58 @@ function validateChain(
 
 function validateOwners(
   value: unknown,
+  label: string,
   chain: readonly string[] | undefined,
   conflicts: string[],
-): { hasOwners: boolean; owners: Record<string, string> } {
-  if (value === undefined) return { hasOwners: false, owners: {} };
+): { present: boolean; owners: Record<string, string> } {
+  if (value === undefined) return { present: false, owners: {} };
   if (!isObject(value)) {
-    conflicts.push('author.owners must be an object mapping agents to owners.');
-    return { hasOwners: false, owners: {} };
+    conflicts.push(`${label} must be an object mapping agents to owners.`);
+    return { present: true, owners: {} };
   }
   const owners: Record<string, string> = {};
   const first = chain?.[0];
   for (const [agent, owner] of Object.entries(value)) {
     if (!AGENT_IDENTITY.test(agent)) {
-      conflicts.push(`author.owners key "${agent}" is not a valid agent identity.`);
+      conflicts.push(`${label} key "${agent}" is not a valid agent identity.`);
       continue;
     }
     if (typeof owner !== 'string' || !OWNER_IDENTITY.test(owner)) {
-      conflicts.push(`author.owners for ${agent} must be a person or team identity.`);
+      conflicts.push(`${label} for ${agent} must be a person or team identity.`);
       continue;
     }
     if (chain && !chain.includes(agent)) {
-      conflicts.push(`author.owners names ${agent}, which is not in the reported chain.`);
+      conflicts.push(`${label} names ${agent}, which is not in the reported chain.`);
       continue;
     }
     if (first?.startsWith('person:') && owner.startsWith('person:') && owner !== first) {
-      conflicts.push(
-        `author.owners reports ${agent} owned by ${owner}, which cannot act for ${first}.`,
-      );
+      conflicts.push(`${label} reports ${agent} owned by ${owner}, which cannot act for ${first}.`);
       continue;
     }
     if (first?.startsWith('agent:') && agent !== first && owner.startsWith('person:')) {
-      conflicts.push(
-        `author.owners reports ${agent} owned by ${owner}, which cannot act for ${first}.`,
-      );
+      conflicts.push(`${label} reports ${agent} owned by ${owner}, which cannot act for ${first}.`);
       continue;
     }
     owners[agent] = owner;
   }
-  return { hasOwners: true, owners };
+  return { present: true, owners };
+}
+
+export function credentialRejectedObservation(): ParsedObservation {
+  return {
+    status: 'unverified',
+    reason: 'credential_pasted',
+    message:
+      'Looks like a credential or bearer token. Setup never asks for credentials; the value was cleared and not kept. Paste only the read-only status JSON.',
+    conflicts: ['Credential-like text was rejected without keeping or echoing it.'],
+  };
 }
 
 export function parseCallerObservation(
   raw: string,
   source: ObservationSource = 'report',
   sourceDetail = 'Self-reported paste',
+  observationId?: string,
 ): ParsedObservation {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -213,14 +248,8 @@ export function parseCallerObservation(
       message: 'The assistant returned NOT_FOUND.',
     };
   }
-  if (CREDENTIAL_PATTERN.test(trimmed)) {
-    return {
-      status: 'unverified',
-      reason: 'credential_pasted',
-      message:
-        'Looks like a credential or bearer token. Clear this field—Setup never asks for credentials. Paste only the read-only status JSON.',
-      conflicts: ['Credential-like text was rejected without echoing it.'],
-    };
+  if (looksLikeCredential(trimmed)) {
+    return credentialRejectedObservation();
   }
 
   let parsed: unknown;
@@ -294,12 +323,10 @@ export function parseCallerObservation(
     }
   }
 
-  const topActor = parsed.actor;
-  const authorActor = author?.actor;
   const actors: Array<{ label: string; value: string }> = [];
   for (const [label, value] of [
-    ['actor', topActor],
-    ['author.actor', authorActor],
+    ['actor', parsed.actor],
+    ['author.actor', author?.actor],
   ] as const) {
     if (value === undefined) continue;
     if (typeof value !== 'string' || !CALLER_IDENTITY.test(value)) {
@@ -322,6 +349,7 @@ export function parseCallerObservation(
     );
   }
 
+  const agents: Array<{ label: string; value: string }> = [];
   for (const [label, value] of [
     ['agent', parsed.agent],
     ['status.server.agent', server?.agent],
@@ -329,9 +357,19 @@ export function parseCallerObservation(
     if (value === undefined) continue;
     if (typeof value !== 'string' || !value.trim()) {
       conflicts.push(`${label} must be a non-empty name.`);
-    } else if (effectiveActor && value !== identityName(effectiveActor)) {
-      conflicts.push(`Reported ${label} (${value}) does not match the actor (${effectiveActor}).`);
+    } else {
+      agents.push({ label, value });
+      if (effectiveActor && value !== identityName(effectiveActor)) {
+        conflicts.push(
+          `Reported ${label} (${value}) does not match the actor (${effectiveActor}).`,
+        );
+      }
     }
+  }
+  if (agents.length === 2 && agents[0] && agents[1] && agents[0].value !== agents[1].value) {
+    conflicts.push(
+      `Conflicting agent fields: ${agents[0].label} (${agents[0].value}) disagrees with ${agents[1].label} (${agents[1].value}).`,
+    );
   }
 
   const trustFields: Array<{ label: string; value: IdentityTrust }> = [];
@@ -357,38 +395,91 @@ export function parseCallerObservation(
     }
   }
 
-  const rawKind = author?.kind ?? (server ? undefined : parsed.kind);
-  let kind: Author['kind'] | undefined;
-  if (rawKind !== undefined) {
-    if (!isAuthorKind(rawKind)) {
-      conflicts.push('author.kind is not a supported author kind.');
+  const kinds: Array<{ label: string; value: Author['kind'] }> = [];
+  for (const [label, value] of [
+    ['kind', parsed.kind],
+    ['author.kind', author?.kind],
+  ] as const) {
+    if (value === undefined) continue;
+    if (!isAuthorKind(value)) {
+      conflicts.push(`${label} is not a supported author kind.`);
     } else {
-      kind = rawKind;
-      if (effectiveActor?.startsWith('person:') && kind === 'ai') {
-        conflicts.push(`Actor ${effectiveActor} is a person, but author.kind is "ai".`);
+      kinds.push({ label, value });
+      if (effectiveActor?.startsWith('person:') && value === 'ai') {
+        conflicts.push(`Actor ${effectiveActor} is a person, but ${label} is "ai".`);
       }
-      if (effectiveActor?.startsWith('agent:') && kind === 'human') {
-        conflicts.push(`Actor ${effectiveActor} is an agent, but author.kind is "human".`);
+      if (effectiveActor?.startsWith('agent:') && value === 'human') {
+        conflicts.push(`Actor ${effectiveActor} is an agent, but ${label} is "human".`);
       }
     }
   }
-
-  const rawOrigin = author?.origin ?? (server ? undefined : parsed.origin);
-  if (rawOrigin !== undefined && rawOrigin !== 'record' && rawOrigin !== 'implicit') {
-    conflicts.push('author.origin must be "record" or "implicit".');
+  if (kinds.length === 2 && kinds[0] && kinds[1] && kinds[0].value !== kinds[1].value) {
+    conflicts.push(
+      `Conflicting kind fields: ${kinds[0].label} (${kinds[0].value}) disagrees with ${kinds[1].label} (${kinds[1].value}).`,
+    );
   }
+  const kind = kinds[0]?.value;
 
-  const rawOwners = author?.owners ?? (server ? undefined : parsed.owners);
-  const { hasOwners, owners } = validateOwners(rawOwners, chain, conflicts);
+  const origins: Array<{ label: string; value: 'record' | 'implicit' }> = [];
+  for (const [label, value] of [
+    ['origin', parsed.origin],
+    ['author.origin', author?.origin],
+  ] as const) {
+    if (value === undefined) continue;
+    if (value !== 'record' && value !== 'implicit') {
+      conflicts.push(`${label} must be "record" or "implicit".`);
+    } else {
+      origins.push({ label, value });
+    }
+  }
+  if (origins.length === 2 && origins[0] && origins[1] && origins[0].value !== origins[1].value) {
+    conflicts.push(
+      `Conflicting origin fields: ${origins[0].label} (${origins[0].value}) disagrees with ${origins[1].label} (${origins[1].value}).`,
+    );
+  }
+  const origin = origins[0]?.value;
 
-  const serverPrincipal =
-    typeof server?.principal === 'string' && server.principal.trim()
-      ? server.principal.trim()
-      : undefined;
-  const rawHarness = author?.harness ?? (server ? undefined : parsed.harness);
+  // Validate both top-level and author.owners when supplied and reject disagreements.
+  const topOwners = validateOwners(parsed.owners, 'owners', chain, conflicts);
+  const authorOwners = validateOwners(author?.owners, 'author.owners', chain, conflicts);
+  if (
+    topOwners.present &&
+    authorOwners.present &&
+    !sameOwners(topOwners.owners, authorOwners.owners)
+  ) {
+    conflicts.push('Conflicting ownership records: owners disagrees with author.owners.');
+  }
+  const hasOwners = topOwners.present || authorOwners.present;
+  const owners = authorOwners.present ? authorOwners.owners : topOwners.owners;
+
+  const principals: Array<{ label: string; value: string }> = [];
+  for (const [label, value] of [
+    ['principal', parsed.principal],
+    ['status.server.principal', server?.principal],
+  ] as const) {
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !value.trim()) {
+      conflicts.push(`${label} must be a non-empty organisation or principal name.`);
+    } else {
+      principals.push({ label, value: value.trim() });
+    }
+  }
+  if (
+    principals.length === 2 &&
+    principals[0] &&
+    principals[1] &&
+    principals[0].value !== principals[1].value
+  ) {
+    conflicts.push(
+      `Conflicting server principal fields: ${principals[0].label} ("${principals[0].value}") disagrees with ${principals[1].label} ("${principals[1].value}").`,
+    );
+  }
+  const serverPrincipal = principals[0]?.value;
+
+  const rawHarness = author?.harness ?? parsed.harness;
   const harness =
     typeof rawHarness === 'string' && rawHarness.trim() ? rawHarness.trim() : undefined;
-  const rawModel = author?.model ?? (server ? undefined : parsed.model);
+  const rawModel = author?.model ?? parsed.model;
   const model = typeof rawModel === 'string' && rawModel.trim() ? rawModel.trim() : undefined;
 
   if (conflicts.length > 0) {
@@ -400,7 +491,7 @@ export function parseCallerObservation(
     };
   }
 
-  if (rawOrigin === 'implicit') {
+  if (origin === 'implicit') {
     return {
       status: 'unverified',
       reason: 'implicit',
@@ -438,6 +529,7 @@ export function parseCallerObservation(
     identity_trust: trust,
     source,
     sourceDetail,
+    ...(observationId ? { observationId } : {}),
     ...(serverPrincipal ? { serverPrincipal } : {}),
     ...(kind ? { kind } : {}),
     ...(harness ? { harness } : {}),
@@ -463,12 +555,26 @@ export function serializeAuthorObservation(author: Author): string {
   });
 }
 
-export function distinctObservedWriters(writes: readonly ActivityWrite[]): ObservedWriterOption[] {
+export function distinctObservedWriters(writes: readonly ActivityWrite[]): ObservedWritersSummary {
   const seen = new Set<string>();
   const options: ObservedWriterOption[] = [];
+  let skippedTruncated = 0;
+  let skippedNonAssistant = 0;
+  let skippedImplicit = 0;
   for (const write of writes) {
     const { author } = write;
-    if (author.cut || !author.chain.length) continue;
+    if (write.cut || author.cut) {
+      skippedTruncated += 1;
+      continue;
+    }
+    if (!author.chain.length || !author.actor.startsWith('agent:') || author.kind === 'human') {
+      skippedNonAssistant += 1;
+      continue;
+    }
+    if (author.origin === 'implicit') {
+      skippedImplicit += 1;
+      continue;
+    }
     const ownerEntries = Object.entries(author.owners).sort(([a], [b]) => a.localeCompare(b));
     const key = JSON.stringify([
       author.actor,
@@ -487,7 +593,13 @@ export function distinctObservedWriters(writes: readonly ActivityWrite[]): Obser
       vault: write.vault,
     });
   }
-  return options;
+  return {
+    options,
+    inspected: writes.length,
+    skippedTruncated,
+    skippedNonAssistant,
+    skippedImplicit,
+  };
 }
 
 function actorOwner(record: IdentityRecord): string | undefined {
@@ -514,28 +626,39 @@ function explainTrust(first: ParsedObservation, second: ParsedObservation): stri
 }
 
 function explainEvidence(first: ParsedObservation, second: ParsedObservation): string {
-  const sources = new Set<ObservationSource>();
-  for (const obs of [first, second]) {
-    if (obs.status === 'ok') sources.add(obs.record.source);
+  const firstObserved = first.status === 'ok' && first.record.source === 'observed';
+  const secondObserved = second.status === 'ok' && second.record.source === 'observed';
+  const firstReport = first.status === 'ok' && first.record.source === 'report';
+  const secondReport = second.status === 'ok' && second.record.source === 'report';
+
+  if (firstObserved && secondObserved) {
+    return 'Both observations came from historical write records read from this server within your read access boundary. Historical writes establish recorded attribution at write time, not which live client applications produced them.';
   }
-  if (sources.size === 1 && sources.has('observed')) {
-    return 'Both observations were read directly from this server within your read access boundary, not pasted from chat.';
+  if ((firstObserved && secondReport) || (secondObserved && firstReport)) {
+    return 'One observation came from a historical write record on this server within your read access boundary; the other is a self-reported paste that this page cannot independently verify.';
   }
-  if (sources.has('observed') && sources.has('report')) {
-    return 'One observation was read directly from this server within your read access boundary; the other is a self-reported paste that this page cannot independently verify.';
+  if (firstObserved || secondObserved) {
+    return 'Only one side has a server-observed historical write record; the other side has no valid observation, so the comparison is incomplete.';
   }
   return 'Pasted replies are self-reported. This page cannot independently verify which application produced a pasted reply or that both replies came from the same server root.';
 }
 
-const LIMITATIONS =
-  'This check compares reported or recorded caller identities only. It does not prove shared root visibility (use Check two assistants for a shared note marker), does not block intentional shared setups, and cannot tell two separate credentials for the same chain apart from one copied token without checking exograph credential list on the host.';
+function explainLimitations(hasSharedCheck: boolean): string {
+  const sharedVisibility = hasSharedCheck
+    ? 'use Check two assistants for a shared note marker'
+    : 'confirm both clients point to the same server URL and can read the same shared vault (org or team)';
+  return `This check compares reported or recorded caller identities only. It does not prove shared root visibility (${sharedVisibility}), does not block intentional shared setups, and cannot tell two separate credentials for the same chain apart from one copied token without checking exograph credential list on the host.`;
+}
 
 export function compareIdentities(
   first: ParsedObservation,
   second: ParsedObservation,
+  options: CompareOptions = {},
 ): IdentityComparison {
+  const hasSharedCheck = options.hasSharedCheck ?? false;
   const trustExplanation = explainTrust(first, second);
   const evidenceExplanation = explainEvidence(first, second);
+  const limitations = explainLimitations(hasSharedCheck);
 
   if (first.status === 'unverified' || second.status === 'unverified') {
     const notes: string[] = [];
@@ -565,7 +688,7 @@ export function compareIdentities(
       notes,
       trustExplanation,
       evidenceExplanation,
-      limitations: LIMITATIONS,
+      limitations,
       first,
       second,
     };
@@ -581,11 +704,11 @@ export function compareIdentities(
       summary:
         'Identity evidence is incomplete for at least one assistant. Missing data is not a negative result—it does not establish either a shared identity or distinct identities.',
       guidance:
-        'Collect a complete read-only status observation (including chain and identity_trust) from both assistants, or load recorded writers from vaults you can read.',
+        'Collect a complete read-only status observation (including server fields, chain, identity_trust, and author.owners) from both assistants, or load recorded assistant writers from vaults you can read.',
       notes,
       trustExplanation,
       evidenceExplanation,
-      limitations: LIMITATIONS,
+      limitations,
       first,
       second,
     };
@@ -593,6 +716,29 @@ export function compareIdentities(
 
   const a = first.record;
   const b = second.record;
+
+  // Selecting the exact same historical write entry for both slots provides no second configuration.
+  if (
+    a.source === 'observed' &&
+    b.source === 'observed' &&
+    a.observationId &&
+    a.observationId === b.observationId
+  ) {
+    return {
+      verdict: 'missing',
+      headline: 'Missing identity evidence',
+      summary:
+        'The same server-observed writer entry was selected for both assistants. One historical writer record cannot establish what a second client configuration uses; missing second-client evidence is not a negative result.',
+      guidance:
+        'Select a second distinct recorded writer, or paste a read-only status reply from the second assistant.',
+      notes: [`Selected recorded identity: ${formatChain(a.chain)} (${a.identity_trust}).`],
+      trustExplanation,
+      evidenceExplanation,
+      limitations,
+      first,
+      second,
+    };
+  }
 
   // Cross-report conflict checks
   const crossConflicts: string[] = [];
@@ -620,7 +766,7 @@ export function compareIdentities(
       notes: crossConflicts,
       trustExplanation,
       evidenceExplanation,
-      limitations: LIMITATIONS,
+      limitations,
       first,
       second,
     };
@@ -635,104 +781,121 @@ export function compareIdentities(
         'Owner records (author.owners) were omitted on at least one report; chain and actor match as reported.',
       );
     }
+    const remediation =
+      a.identity_trust === 'credential' || b.identity_trust === 'credential'
+        ? 'If you did not intend to share one identity, issue a credential bound to a distinct agent identity for the second client (issuing another credential for the same chain keeps the same actor attribution). Intentional shared setups are allowed, though writes from both clients will share the same actor attribution.'
+        : 'If you did not intend to share one identity, configure the second client with its own agent identity (or, on a hosted server, a credential bound to a distinct agent identity). Intentional shared setups are allowed, though writes from both clients will share the same actor attribution.';
     return {
       verdict: 'same_actor',
       headline: 'Same actor',
       summary: identical
-        ? `Both configurations operate as the same actor (${a.actor}) with the same chain (${formatChain(a.chain)}). This matches a copied configuration or an intentionally shared identity.`
-        : `Both configurations end at the same actor (${a.actor}), acting through different chains (${formatChain(a.chain)} vs ${formatChain(b.chain)}).`,
+        ? `Both observations operate as the same actor (${a.actor}) with the same chain (${formatChain(a.chain)}). This matches a copied configuration or an intentionally shared identity.`
+        : `Both observations end at the same actor (${a.actor}), acting through different chains (${formatChain(a.chain)} vs ${formatChain(b.chain)}).`,
       guidance: identical
-        ? 'If you did not intend to share one identity, give the second client its own agent identity (or a separate credential on a hosted server). Intentional shared setups are allowed, but writes from both clients will share the same actor attribution.'
+        ? remediation
         : `Check whether sharing ${a.actor} across different callers is intentional. Intentional shared setups are allowed, and writes from both clients still record ${a.actor} as the actor.`,
       notes,
       trustExplanation,
       evidenceExplanation,
-      limitations: LIMITATIONS,
+      limitations,
       first,
       second,
     };
   }
 
-  // 2. Shared owner with distinct agents / actors
+  // 2. Distinct actors: keep delegated principal (chain[0]) distinct from recorded actor owner.
   const ownerA = actorOwner(a);
   const ownerB = actorOwner(b);
-  const sharedPrincipal = a.principal === b.principal ? a.principal : undefined;
-  const sharedActorOwner =
+  const sameDelegatedPrincipal = a.principal === b.principal;
+  const bothOwnersKnown = Boolean(ownerA && ownerB);
+
+  // Explicitly shared recorded owner (or person principal matching the other's recorded owner)
+  const sharedRecordedOwner =
     ownerA && ownerB && ownerA === ownerB
       ? ownerA
-      : a.principal.startsWith('person:') && ownerB === a.principal
-        ? a.principal
-        : b.principal.startsWith('person:') && ownerA === b.principal
-          ? b.principal
+      : !ownerB && a.actor.startsWith('person:') && b.owners[b.actor] === a.actor
+        ? a.actor
+        : !ownerA && b.actor.startsWith('person:') && a.owners[a.actor] === b.actor
+          ? b.actor
           : undefined;
 
-  if (sharedPrincipal || sharedActorOwner) {
-    const shared = sharedActorOwner ?? sharedPrincipal ?? a.principal;
+  if (sharedRecordedOwner) {
     const notes: string[] = [];
-    if (sharedPrincipal && (!a.hasOwners || !b.hasOwners)) {
+    if (!sameDelegatedPrincipal) {
       notes.push(
-        `Shared principal (${sharedPrincipal}) comes from the reported chains; author.owners was omitted on at least one report.`,
+        `Both agents are owned by ${sharedRecordedOwner} while acting for different callers (${a.principal} and ${b.principal}).`,
       );
     }
-    if (!sharedPrincipal && sharedActorOwner) {
-      notes.push(
-        `Both agents are owned by ${sharedActorOwner} while acting for different callers (${a.principal} and ${b.principal}).`,
-      );
-    }
+    const visibilityAdvice = hasSharedCheck
+      ? 'Use Check two assistants if you also need to verify that both clients read the same shared note on this root.'
+      : 'To check shared visibility on a hosted server, confirm both clients point to the same server URL and can read the same shared vault (org or team).';
     return {
       verdict: 'shared_owner_distinct_agents',
       headline: 'Shared owner with distinct agents',
-      summary: `Distinct actors (${a.actor} and ${b.actor}) operate under the same owner (${shared}).`,
-      guidance:
-        'Each client keeps its own actor attribution while following the shared owner’s scope rules. Use Check two assistants if you also need to verify that both clients read the same shared note on this root.',
+      summary: `Distinct actors (${a.actor} and ${b.actor}) share the same recorded owner (${sharedRecordedOwner}).`,
+      guidance: `Each client keeps its own actor attribution while sharing the recorded owner (${sharedRecordedOwner}). ${visibilityAdvice}`,
       notes,
       trustExplanation,
       evidenceExplanation,
-      limitations: LIMITATIONS,
+      limitations,
       first,
       second,
     };
   }
 
-  // 3. Missing owner evidence when a standalone agent could be owned by the other side
-  const missingStandaloneOwner =
-    (a.principal.startsWith('agent:') && !ownerA) || (b.principal.startsWith('agent:') && !ownerB);
-  if (missingStandaloneOwner) {
+  // If both recorded owners are known and differ:
+  if (bothOwnersKnown && ownerA && ownerB && ownerA !== ownerB) {
+    if (sameDelegatedPrincipal) {
+      return {
+        verdict: 'shared_principal_distinct_owners',
+        headline: 'Shared principal with distinct agents and different owners',
+        summary: `Both observations act for the same delegated principal (${a.principal}), but use distinct agents with different recorded owners (${a.actor} owned by ${ownerA}; ${b.actor} owned by ${ownerB}).`,
+        guidance:
+          'These agents do not share a recorded owner or identical team ownership, even though both act for the same principal. Their writes keep separate actor attribution and follow each agent’s own ceiling and team grants.',
+        notes: [
+          `Delegated principal: ${a.principal}.`,
+          `Recorded owners: ${a.actor} → ${ownerA}, ${b.actor} → ${ownerB}.`,
+        ],
+        trustExplanation,
+        evidenceExplanation,
+        limitations,
+        first,
+        second,
+      };
+    }
     return {
-      verdict: 'missing',
-      headline: 'Missing identity evidence',
-      summary: `The reports name distinct actors (${a.actor} and ${b.actor}), but author.owners was omitted for a standalone agent. Missing owner evidence is not a negative result—it cannot distinguish a shared owner from independent principals.`,
+      verdict: 'independent_principals',
+      headline: 'Independent principals',
+      summary: `The two observations belong to independent principals (${a.principal} via ${a.actor}, owned by ${ownerA}; and ${b.principal} via ${b.actor}, owned by ${ownerB}) with distinct actors and distinct recorded owners.`,
       guidance:
-        'Run status with {"verbosity":"detailed"} on both clients so author.owners is included.',
-      notes: [
-        `First assistant: ${formatChain(a.chain)}${ownerA ? ` (owner ${ownerA})` : ' (owner not reported)'}`,
-        `Second assistant: ${formatChain(b.chain)}${ownerB ? ` (owner ${ownerB})` : ' (owner not reported)'}`,
-      ],
+        'Independent principals keep separate private vaults and separate attribution. Shared visibility still requires a shared vault (org or team) on the same root.',
+      notes: [],
       trustExplanation,
       evidenceExplanation,
-      limitations: LIMITATIONS,
+      limitations,
       first,
       second,
     };
   }
 
-  // 4. Independent principals
-  const notes: string[] = [];
-  if ((a.actor.startsWith('agent:') && !ownerA) || (b.actor.startsWith('agent:') && !ownerB)) {
-    notes.push(
-      'Owner records (author.owners) were omitted on at least one report, so shared team ownership of the agents was not checked.',
-    );
-  }
+  // At least one agent actor is missing its recorded owner (author.owners): do not guess
+  // shared ownership or definitive independence from chain alone.
+  const principalRelation = sameDelegatedPrincipal
+    ? `Both chains act for the same delegated principal (${a.principal}) with distinct actors (${a.actor} and ${b.actor})`
+    : `The chains name different principals (${a.principal} and ${b.principal}) and distinct actors (${a.actor} and ${b.actor})`;
   return {
-    verdict: 'independent_principals',
-    headline: 'Independent principals',
-    summary: `The two observations belong to independent principals (${a.principal} via ${a.actor}, and ${b.principal} via ${b.actor}) with distinct actors.`,
+    verdict: 'missing',
+    headline: 'Missing identity evidence',
+    summary: `${principalRelation}, but author.owners was omitted for at least one agent. Missing ownership evidence is not a negative result—it cannot establish whether the agents share a recorded owner (such as a team owner) or belong to different owners.`,
     guidance:
-      'Independent principals keep separate private vaults and separate attribution. Shared visibility still requires a shared vault (org or team) on the same root.',
-    notes,
+      'Run status with {"verbosity":"detailed"} on both clients so author.owners is included.',
+    notes: [
+      `First assistant: ${formatChain(a.chain)}${ownerA ? ` (owner ${ownerA})` : ' (owner not reported)'}`,
+      `Second assistant: ${formatChain(b.chain)}${ownerB ? ` (owner ${ownerB})` : ' (owner not reported)'}`,
+    ],
     trustExplanation,
     evidenceExplanation,
-    limitations: LIMITATIONS,
+    limitations,
     first,
     second,
   };

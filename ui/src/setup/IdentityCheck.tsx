@@ -6,9 +6,11 @@ import { Button } from '../components/Button';
 import { ErrorState } from '../components/states';
 import {
   compareIdentities,
+  credentialRejectedObservation,
   distinctObservedWriters,
   formatChain,
   IDENTITY_PROMPT,
+  looksLikeCredential,
   parseCallerObservation,
   type ComparisonVerdict,
   type IdentityComparison,
@@ -26,6 +28,7 @@ type SlotState = {
   source: ObservationSource;
   sourceDetail: string;
   observedKey: string;
+  rejectedCredential: boolean;
 };
 
 const EMPTY_SLOT: SlotState = {
@@ -33,6 +36,7 @@ const EMPTY_SLOT: SlotState = {
   source: 'report',
   sourceDetail: 'Self-reported paste',
   observedKey: '',
+  rejectedCredential: false,
 };
 
 function verdictTone(verdict: ComparisonVerdict): string {
@@ -42,6 +46,7 @@ function verdictTone(verdict: ComparisonVerdict): string {
       return 'text-warning';
     case 'shared_owner_distinct_agents':
       return 'text-success';
+    case 'shared_principal_distinct_owners':
     case 'independent_principals':
       return 'text-accent';
     case 'missing':
@@ -115,14 +120,33 @@ function Result({ comparison }: { comparison: IdentityComparison }) {
   );
 }
 
-export function IdentityCheck() {
+export function IdentityCheck({ hasSharedCheck = false }: { hasSharedCheck?: boolean }) {
   const [open, setOpen] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const openerRef = useRef<HTMLButtonElement>(null);
+  const focusTargetRef = useRef<'open' | 'close' | null>(null);
+
+  useEffect(() => {
+    const target = focusTargetRef.current;
+    if (!target) return;
+    focusTargetRef.current = null;
+    if (target === 'open' && open) {
+      headingRef.current?.focus();
+    } else if (target === 'close' && !open) {
+      openerRef.current?.focus();
+    }
+  }, [open]);
+
   return (
     <section aria-label="Identity comparison" className="space-y-3 border-t border-line pt-5">
-      <h2 className="text-lg">Optional · Compare two assistant identities</h2>
+      <h2 ref={headingRef} tabIndex={-1} className="text-lg">
+        Optional · Compare two assistant identities
+      </h2>
       {open ? (
         <ComparePanel
+          hasSharedCheck={hasSharedCheck}
           onCancel={() => {
+            focusTargetRef.current = 'close';
             setOpen(false);
           }}
         />
@@ -133,7 +157,9 @@ export function IdentityCheck() {
             one owner, or independent principals. Read-only; never asks for credentials.
           </p>
           <Button
+            ref={openerRef}
             onClick={() => {
+              focusTargetRef.current = 'open';
               setOpen(true);
             }}
           >
@@ -145,11 +171,46 @@ export function IdentityCheck() {
   );
 }
 
-function ComparePanel({ onCancel }: { onCancel: () => void }) {
+function describeWindow(
+  more: boolean,
+  cut: boolean | undefined,
+  skippedTruncated: number,
+  skippedNonAssistant: number,
+  skippedImplicit: number,
+): string {
+  const details: string[] = [];
+  if (more) details.push('older writes beyond this page were not scanned');
+  if (cut) details.push('response was shortened by the server response cap');
+  if (skippedTruncated > 0) {
+    details.push(
+      `${skippedTruncated} truncated ${skippedTruncated === 1 ? 'entry' : 'entries'} skipped`,
+    );
+  }
+  if (skippedNonAssistant > 0) {
+    details.push(
+      `${skippedNonAssistant} non-assistant ${skippedNonAssistant === 1 ? 'entry' : 'entries'} skipped`,
+    );
+  }
+  if (skippedImplicit > 0) {
+    details.push(
+      `${skippedImplicit} implicit ${skippedImplicit === 1 ? 'entry' : 'entries'} skipped`,
+    );
+  }
+  return details.length > 0 ? ` (${details.join('; ')})` : '';
+}
+
+function ComparePanel({
+  hasSharedCheck,
+  onCancel,
+}: {
+  hasSharedCheck: boolean;
+  onCancel: () => void;
+}) {
   const api = useApi();
   const { mode, caller } = useReadySession();
   const [first, setFirst] = useState<SlotState>(EMPTY_SLOT);
   const [second, setSecond] = useState<SlotState>(EMPTY_SLOT);
+  const slotsRef = useRef({ first: EMPTY_SLOT, second: EMPTY_SLOT });
   const [compared, setCompared] = useState<IdentityComparison | null>(null);
   const [loadingObserved, setLoadingObserved] = useState(false);
   const [observed, setObserved] = useState<ObservedWriterOption[] | null>(null);
@@ -163,6 +224,37 @@ function ComparePanel({ onCancel }: { onCancel: () => void }) {
     };
   }, []);
 
+  function setFirstSlot(next: SlotState) {
+    slotsRef.current.first = next;
+    setFirst(next);
+  }
+
+  function setSecondSlot(next: SlotState) {
+    slotsRef.current.second = next;
+    setSecond(next);
+  }
+
+  function clearStaleObserved(validKeys?: Set<string>): boolean {
+    let cleared = false;
+    const currentFirst = slotsRef.current.first;
+    if (
+      currentFirst.source === 'observed' &&
+      (!validKeys || !validKeys.has(currentFirst.observedKey))
+    ) {
+      cleared = true;
+      setFirstSlot(EMPTY_SLOT);
+    }
+    const currentSecond = slotsRef.current.second;
+    if (
+      currentSecond.source === 'observed' &&
+      (!validKeys || !validKeys.has(currentSecond.observedKey))
+    ) {
+      cleared = true;
+      setSecondSlot(EMPTY_SLOT);
+    }
+    return cleared;
+  }
+
   async function loadObservedWriters() {
     if (loadingObserved) return;
     controllerRef.current?.abort();
@@ -170,30 +262,52 @@ function ComparePanel({ onCancel }: { onCancel: () => void }) {
     controllerRef.current = controller;
     setLoadingObserved(true);
     setObservedError(null);
-    setObservedStatus('Reading observed writers from vaults you can read…');
+    setCompared(null);
+    setObservedStatus('Reading recent assistant writes from vaults you can read…');
     try {
       const activity = await api.get('activity', { limit: 50 }, { signal: controller.signal });
       if (controller.signal.aborted) return;
-      const options = distinctObservedWriters(activity.writes);
-      setObserved(options);
-      if (options.length === 0) {
-        setObservedStatus(
-          'No recorded assistant writes found in vaults you can read. Missing server activity does not prove identities are distinct; use the read-only status prompt below.',
-        );
+      const summary = distinctObservedWriters(activity.writes);
+      const validKeys = new Set(summary.options.map((option) => option.key));
+      const cleared = clearStaleObserved(validKeys);
+      setObserved(summary.options);
+      const windowDetails = describeWindow(
+        activity.more,
+        activity.cut,
+        summary.skippedTruncated,
+        summary.skippedNonAssistant,
+        summary.skippedImplicit,
+      );
+      const staleNote = cleared
+        ? ' Earlier server-observed selections no longer in this page were cleared.'
+        : '';
+      if (summary.options.length === 0) {
+        if (summary.inspected === 0 && !activity.more && !activity.cut) {
+          setObservedStatus(
+            `No recorded assistant writes appeared in the latest activity page for vaults you can read. Missing server activity does not prove identities are distinct; use the read-only status prompt below.${staleNote}`,
+          );
+        } else {
+          setObservedStatus(
+            `No eligible complete assistant writer records were found in the latest ${summary.inspected} activity ${summary.inspected === 1 ? 'entry' : 'entries'}${windowDetails}. Paste read-only status replies below.${staleNote}`,
+          );
+        }
       } else {
         setObservedStatus(
-          `Loaded ${options.length} recorded writer ${options.length === 1 ? 'identity' : 'identities'} from readable vaults${activity.cut ? ' (list was shortened by the server response cap)' : ''}.`,
+          `Loaded ${summary.options.length} distinct assistant writer ${summary.options.length === 1 ? 'identity' : 'identities'} from the latest ${summary.inspected} activity ${summary.inspected === 1 ? 'entry' : 'entries'}${windowDetails}.${staleNote}`,
         );
       }
     } catch (error: unknown) {
       if (controller.signal.aborted) return;
+      setObserved(null);
+      const cleared = clearStaleObserved();
+      const staleNote = cleared ? ' Earlier server-observed selections were cleared.' : '';
       const apiError = error as ApiError;
       if (apiError.code === 'not_indexed') {
         setObservedStatus(
-          'The vault index is not ready, so recorded writers are unavailable right now. Retry shortly or paste read-only status replies below.',
+          `The vault index is not ready, so recorded writers are unavailable right now. Retry shortly or paste read-only status replies below.${staleNote}`,
         );
       } else {
-        setObservedStatus('');
+        setObservedStatus(staleNote.trim());
         setObservedError(apiError);
       }
     } finally {
@@ -205,9 +319,9 @@ function ComparePanel({ onCancel }: { onCancel: () => void }) {
   }
 
   function applyObserved(target: 'first' | 'second', key: string) {
+    const setSlot = target === 'first' ? setFirstSlot : setSecondSlot;
     if (!key) {
-      if (target === 'first') setFirst(EMPTY_SLOT);
-      else setSecond(EMPTY_SLOT);
+      setSlot(EMPTY_SLOT);
       setCompared(null);
       return;
     }
@@ -218,16 +332,47 @@ function ComparePanel({ onCancel }: { onCancel: () => void }) {
       source: 'observed',
       sourceDetail: `Server-observed write in ${match.vault}`,
       observedKey: key,
+      rejectedCredential: false,
     };
-    if (target === 'first') setFirst(next);
-    else setSecond(next);
+    setSlot(next);
     setCompared(null);
   }
 
+  function handleSlotChange(target: 'first' | 'second', value: string) {
+    const setSlot = target === 'first' ? setFirstSlot : setSecondSlot;
+    setCompared(null);
+    if (looksLikeCredential(value)) {
+      setSlot({
+        ...EMPTY_SLOT,
+        rejectedCredential: true,
+      });
+      return;
+    }
+    setSlot({
+      text: value,
+      source: 'report',
+      sourceDetail: 'Self-reported paste',
+      observedKey: '',
+      rejectedCredential: false,
+    });
+  }
+
+  function parseSlot(slot: SlotState): ParsedObservation {
+    if (slot.rejectedCredential && !slot.text.trim()) {
+      return credentialRejectedObservation();
+    }
+    return parseCallerObservation(
+      slot.text,
+      slot.source,
+      slot.sourceDetail,
+      slot.source === 'observed' ? slot.observedKey : undefined,
+    );
+  }
+
   function runComparison() {
-    const a = parseCallerObservation(first.text, first.source, first.sourceDetail);
-    const b = parseCallerObservation(second.text, second.source, second.sourceDetail);
-    setCompared(compareIdentities(a, b));
+    const a = parseSlot(first);
+    const b = parseSlot(second);
+    setCompared(compareIdentities(a, b, { hasSharedCheck }));
   }
 
   return (
@@ -248,8 +393,8 @@ function ComparePanel({ onCancel }: { onCancel: () => void }) {
       />
       <div className="space-y-2 rounded-md border border-line bg-surface-2 p-3">
         <p className="text-sm text-fg-muted">
-          Optional: load recorded assistant authors from vaults you can read on this server to
-          compare server-observed writes without pasting.
+          Optional: load recorded assistant authors from the latest activity page (up to 50 writes)
+          in vaults you can read on this server.
         </p>
         <Button
           aria-disabled={loadingObserved}
@@ -309,40 +454,44 @@ function ComparePanel({ onCancel }: { onCancel: () => void }) {
         ) : null}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block">
-          First assistant’s identity report
-          <textarea
-            className={FIELD}
-            rows={4}
-            value={first.text}
-            onChange={(event) => {
-              setFirst({
-                text: event.target.value,
-                source: 'report',
-                sourceDetail: 'Self-reported paste',
-                observedKey: '',
-              });
-              setCompared(null);
-            }}
-          />
-        </label>
-        <label className="block">
-          Second assistant’s identity report
-          <textarea
-            className={FIELD}
-            rows={4}
-            value={second.text}
-            onChange={(event) => {
-              setSecond({
-                text: event.target.value,
-                source: 'report',
-                sourceDetail: 'Self-reported paste',
-                observedKey: '',
-              });
-              setCompared(null);
-            }}
-          />
-        </label>
+        <div className="space-y-1">
+          <label className="block">
+            First assistant’s identity report
+            <textarea
+              className={FIELD}
+              rows={4}
+              value={first.text}
+              onChange={(event) => {
+                handleSlotChange('first', event.target.value);
+              }}
+            />
+          </label>
+          {first.rejectedCredential ? (
+            <p role="status" className="text-sm text-warning">
+              Looks like a credential or bearer token. Setup never asks for credentials; the value
+              was cleared and not kept.
+            </p>
+          ) : null}
+        </div>
+        <div className="space-y-1">
+          <label className="block">
+            Second assistant’s identity report
+            <textarea
+              className={FIELD}
+              rows={4}
+              value={second.text}
+              onChange={(event) => {
+                handleSlotChange('second', event.target.value);
+              }}
+            />
+          </label>
+          {second.rejectedCredential ? (
+            <p role="status" className="text-sm text-warning">
+              Looks like a credential or bearer token. Setup never asks for credentials; the value
+              was cleared and not kept.
+            </p>
+          ) : null}
+        </div>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="primary" onClick={runComparison}>

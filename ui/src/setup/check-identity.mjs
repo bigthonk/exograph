@@ -23,11 +23,16 @@ const localRoot = join(home, 'local');
 const hostedRoot = join(home, 'hosted');
 process.env.HOME = home;
 
+// Matches the exact projected JSON shape requested by IDENTITY_PROMPT.
 function compactStatus(structured) {
   const { server, author } = structured;
   return JSON.stringify({
-    chain: server.chain,
-    identity_trust: server.identity_trust,
+    server: {
+      principal: server.principal,
+      agent: server.agent,
+      chain: server.chain,
+      identity_trust: server.identity_trust,
+    },
     ...(author
       ? {
           author: {
@@ -36,6 +41,7 @@ function compactStatus(structured) {
             owners: author.owners,
             identity_trust: author.identity_trust,
             kind: author.kind,
+            origin: author.origin,
           },
         }
       : {}),
@@ -137,10 +143,10 @@ try {
     await expect(hostedResult).toContainText('Independent principals');
     await expect(hostedResult).toContainText('Credential-backed trust (credential)');
 
-    // Conflicting self-report
-    const tampered = JSON.parse(statusBob);
-    tampered.author.actor = 'agent:codex';
-    await page.getByLabel('Second assistant’s identity report').fill(JSON.stringify(tampered));
+    // Conflicting server.principal preserved by the prompt format
+    const otherOrg = JSON.parse(statusAlice);
+    otherOrg.server.principal = 'other-org';
+    await page.getByLabel('Second assistant’s identity report').fill(JSON.stringify(otherOrg));
     await page.getByRole('button', { name: 'Compare identities' }).click();
     await expect(hostedResult).toContainText('Unverified caller report');
 
