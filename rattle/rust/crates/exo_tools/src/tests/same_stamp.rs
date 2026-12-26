@@ -14,6 +14,50 @@ use crate::{Tools, store};
 
 const LOG: &str = ".exograph/writes/2026-12/0123456789ab.jsonl";
 
+#[test]
+fn a_changed_vault_reuses_only_settled_readable_notes() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = crate::testkit::root("reuse");
+    let config = Config::load(&root.dir).unwrap();
+    let other = vault(&root).join("other.md");
+    std::fs::write(&other, "# Other\n").unwrap();
+    std::thread::sleep(Duration::from_millis(4100));
+    crate::sync::sync_vault(&root.dir, &config).unwrap();
+    let mut notes = NotesState::new();
+    notes.refresh(&root.dir, &config).unwrap();
+    assert!(notes.from_disk);
+    let check = |notes: &mut NotesState| {
+        notes.refresh(&root.dir, &config).unwrap();
+        let clean = load(&root.dir, &config).unwrap();
+        let docs = notes.documents();
+        assert_eq!(docs.len(), clean.docs.len());
+        for (actual, (vault, path, bytes)) in docs.iter().zip(&clean.docs) {
+            assert_eq!(*actual, (vault.as_str(), path.as_str(), bytes.as_slice()));
+        }
+        assert_eq!(notes.snapshot(&docs, &[]).unwrap().bound(), docs.len());
+    };
+    std::fs::write(ledger(&root), format!("{NOTE}\n- [fact] Added.\n")).unwrap();
+    check(&mut notes);
+    assert!(!notes.from_disk);
+    assert_eq!(notes.reused(), 1);
+
+    // Rotate the index between calls. A valid new pair still needs matching bytes.
+    std::fs::write(ledger(&root), NOTE).unwrap();
+    crate::sync::sync_vault(&root.dir, &config).unwrap();
+    check(&mut notes);
+    assert!(notes.from_disk);
+    assert_eq!(notes.reused(), 1);
+    edit(&other, "# Third\n", true);
+    check(&mut notes);
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o000)).unwrap();
+    check(&mut notes);
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o600)).unwrap();
+    check(&mut notes);
+    std::fs::remove_file(&other).unwrap();
+    check(&mut notes);
+    assert_eq!(notes.documents().len(), 1);
+}
+
 fn vault(root: &TestRoot) -> PathBuf {
     root.dir.join("vaults/person/alex")
 }

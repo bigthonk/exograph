@@ -11,6 +11,35 @@ use crate::shared::notes::{NotesState, stored_len, vault_stamp};
 const LOG: &str = ".exograph/writes/2026-12/0123456789ab.jsonl";
 const LEDGER: &str = "---\ntitle: Ledger\ntype: decision\n---\n# Ledger\n\n- [decision] The ledger is append-only. #design\n";
 
+/// The ledger changes while the cited note can keep its bytes. Both the
+/// in-memory build and the next stored index bind all current documents.
+#[unconfined]
+#[partial]
+#[test]
+fn a_changed_vault_reuses_only_settled_readable_notes() {
+    let f = fixture("reuse", true);
+    let ledger = f.dir.join("vaults/person/alex/decisions/ledger.md");
+    std::thread::sleep(Duration::from_millis(4100));
+    let mut mine = NotesState::new();
+    let mut twin = exo_tools::notes::NotesState::new();
+    assert_eq!(ours(&mut mine, &f), theirs(&mut twin, &f));
+    assert!(mine.from_disk);
+    for (word, replace) in [("write-once.", false), ("kept by two", true)] {
+        edit(&ledger, &said(word), replace);
+        if replace {
+            exo_tools::sync::sync_vault(&f.dir, &f.config).unwrap();
+        }
+        assert_eq!(ours(&mut mine, &f), (replace, said(word)));
+        assert_eq!(theirs(&mut twin, &f), (replace, said(word)));
+        assert_eq!(mine.reused(), 1);
+    }
+    std::fs::remove_file(&ledger).unwrap();
+    assert_eq!(ours(&mut mine, &f), (false, String::new()));
+    assert_eq!(theirs(&mut twin, &f), (false, String::new()));
+    assert_eq!(mine.reused(), 1);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
 /// The ledger with another word of the same length in its line.
 #[partial]
 fn said(word: &str) -> String {

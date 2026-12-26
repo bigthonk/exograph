@@ -118,6 +118,34 @@ record, a write log, or a folder of old notes that another took the place of. No
 themselves are checked. To cover the folder, each write would have every note beside it
 read again.
 
+**After one append.** Keep the same `exograph serve` session open and use
+`search`, `read` or `links` as usual. A separate `exograph call` starts cold.
+Before the next sync the session still walks the vaults, reads the logs and
+author records and builds a complete index in memory. It opens each note to
+check access. It can reuse the current snapshot's bytes at the same vault and
+path when the open file has the same device, inode, length, modification and
+change times, with a nonzero inode and positive change time. Both reads must
+start with settled times. A note first read while young needs another body
+read on the next rebuild. The clock and file system limitations above apply.
+A new stored index still has to match every document checksum.
+
+The session keeps stamps for up to 131,072 documents in vault and path order.
+It reads later documents normally and retains no earlier snapshots. An
+incomplete walk, a skipped entry, an unreadable or oversized note or a failed
+checksum check sends the session through the full loader. Check `status` for
+`vault.skipped` before treating a missing result as evidence of absence.
+The usual vault gates apply to every answer.
+
+On Linux, from the repository root, run
+`python3 rattle/rust/crates/exo_tools/tests/refresh.py rattle/rust/target/release/exograph`
+after a release build. Add `--baseline` for a build without reuse. This uses
+the synthetic `eval/memory_scale` vault and two readers with the indexer
+lease held. It prints each reader's first search after the append (milliseconds,
+process peak RSS in KiB, read calls and bytes including the stamp), then checks
+search and outgoing links against a clean rebuild. Add `--young` to skip
+the wait for timestamps to settle. The counters include cached reads and
+EOF checks. They cannot measure physical disk traffic.
+
 **Incremental.** A second `sync` with nothing moved reads only refs and `state`
 (7 ms on the test root). When a head moves: contents already in the facts cache are
 not read again; the text index of the new head starts as a copy of the old head's and
