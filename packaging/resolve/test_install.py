@@ -1,5 +1,8 @@
 """Exercise the installed client commands with disposable homes and invented notes."""
 
+import contextlib
+import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +13,8 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
+
+import install
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -177,6 +182,24 @@ class Installed(unittest.TestCase):
             path.symlink_to(self.root / "exograph.toml")
             self.setup_client(client, "--apply", fail=True)
             self.assertTrue(path.is_symlink())
+
+    def test_removal_rejects_setup_options(self):
+        self.setup_client("codex", "--apply")
+        for option in ("--source", "--binary", "--as", "--for", "--root"):
+            with self.subTest(option=option):
+                self.setup_client("codex", "--remove", "--apply", option, "unused", fail=True)
+                self.assertIn(NAME, self.servers("codex"))
+
+    def test_download_error(self):
+        command = ["install.py", "codex", "--root", str(self.root), "--as", "person:nora", "--apply"]
+        with (patch.dict(os.environ, self.env), patch.object(sys, "argv", command),
+              patch.object(install, "download", side_effect=http.client.IncompleteRead(b"")),
+              contextlib.redirect_stderr(io.StringIO()) as error,
+              contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stop):
+            install.main()
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("IncompleteRead", error.getvalue())
+        self.assertFalse(self.config["codex"].parent.exists())
 
     def test_integrity_and_recovery(self):
         source = self.home / "examples"

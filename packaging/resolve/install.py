@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -196,19 +197,23 @@ def main():
     parser.add_argument("--root", type=Path)
     parser.add_argument("--as", dest="actor")
     parser.add_argument("--for", dest="chain", action="append", default=[])
-    parser.add_argument("--binary", default="exograph")
+    parser.add_argument("--binary", help="portable executable (default: exograph on PATH)")
     parser.add_argument("--source", type=Path, help="offline examples directory")
     parser.add_argument("--remove", action="store_true")
     parser.add_argument("--apply", action="store_true", help="make the previewed changes")
     args = parser.parse_args()
     if args.remove:
-        if args.root or args.actor or args.chain:
+        if (args.root or args.actor is not None or args.chain or args.source
+                or args.binary is not None):
             parser.error("remove takes only the client name and optional --apply")
     elif not args.root or not args.actor:
         parser.error("installation needs --root and --as")
+    elif args.binary is None:
+        args.binary = "exograph"
     try:
         setup(args)
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+    except (OSError, ValueError, KeyError, RuntimeError, http.client.HTTPException,
+            zipfile.BadZipFile) as exc:
         parser.error(str(exc))
 
 
