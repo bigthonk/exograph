@@ -91,12 +91,14 @@ This adds a check to the [restore recipe](../../eval/restore/README.md#recover-a
    `exograph sync --root "$DEST" --no-fetch` and check again. Write only after 0, or once
    you have decided to accept what is missing.
 
-Comparing makes sense for a fresh copy. In a root that has been in use since, every note
-that was edited is reported as changed, with exit code 3. Logs may have grown.
+Comparing makes sense for a fresh copy. In a root that has been in use since, each note of the
+inventory that was edited is reported as changed, and the exit code is 3 if nothing is
+missing. Notes added since are not compared, and logs may have grown.
 
 ## What it cannot see
 
-**Without a baseline**, the files show no trace of these, and the answer can be 0:
+**Without a baseline**, the files show no trace of these, and the answer can be 0. These are
+the known cases, and there may be others:
 
 - the end of a log together with the notes it wrote, or a whole vault, when nothing left
   refers to them;
@@ -105,7 +107,7 @@ that was edited is reported as changed, with exit code 3. Logs may have grown.
   that was interrupted;
 - a lost read record of a write whose lines were edited out of the note since;
 - lost writes at the end of a log, once new writes have used their numbers again, if no read
-  record or signed line of theirs is left.
+  record, signed line or later write of their session is left.
 
 **With a baseline**, whatever was already gone when the inventory was saved stays unseen. An
 inventory says which file changed, not what was in it.

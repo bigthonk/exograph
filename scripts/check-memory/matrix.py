@@ -58,15 +58,21 @@ def withheld(root):
     return {text for text in found if len(text) > 5}, names
 
 
+TEXTS, NAMES = set(), set()     # of the complete copy, which is checked first
+
+
 def ask(root, *args):
     """The status and the output of the command, which must leave the root as it was."""
+    if not TEXTS:
+        expect(root.name, "control", "the copy that has every note")
+        for kept, found in zip((TEXTS, NAMES), withheld(root)):
+            kept.update(found)
     before = state(root)
     result = subprocess.run([sys.executable, HERE / "check_memory.py", root, *args],
                             capture_output=True, text=True)
     expect(state(root) == before, True, f"{root.name}: the root is as it was")
     expect(result.stderr, "", f"{root.name}: errors")
-    texts, names = withheld(root)
-    for text in texts if "--paths" in args else texts | names:
+    for text in TEXTS if "--paths" in args else TEXTS | NAMES:
         if text in result.stdout:
             raise AssertionError(f"{root.name}: the output holds {text!r}")
     return result.returncode, result.stdout

@@ -42,7 +42,7 @@ WITHOUT_BASELINE = [
     "that was interrupted",
     "a lost read record of a write whose lines were edited out of the note since",
     "lost writes at the end of a log, once new writes have used their numbers again, if no "
-    "read record or signed line of theirs is left",
+    "read record, signed line or later write of their session is left",
 ]
 WITH_BASELINE = ["anything that was already gone when the inventory was saved"]
 
@@ -83,10 +83,11 @@ def load_checker():
 # What stands in the way of a check
 # ---------------------------------------------------------------------------
 
-def survey(check, root):
+def survey(check, root, read=False):
     """The state of everything under `vaults/`, to notice a change; the places that cannot
     be checked, each with the reason; and the links among the notes, by vault. The checker
-    passes over a link and stops at the first file it cannot read, so this looks first."""
+    passes over a link and stops at the first file it cannot read, so this looks first. With
+    `read`, every file is read to its end, since a disk can fail anywhere in it."""
     base = root / "vaults"
     state, blocked, links = {}, [], Counter()
     pending = [()]
@@ -134,12 +135,13 @@ def survey(check, root):
             elif is_link:
                 if what in ("note", "other"):
                     links[vault_of(check, parts)[0]] += 1
-            elif what != "hidden" and stat.S_ISREG(info.st_mode):
+            elif read and what != "hidden" and stat.S_ISREG(info.st_mode):
                 # The checker reads only notes, records and logs. An inventory and a backup
                 # need every file, so one that cannot be read is told about here.
                 try:
                     with open(path, "rb") as file:
-                        file.read(1)
+                        while file.read(1 << 20):
+                            pass
                 except OSError as error:
                     blocked.append((parts, what, os.strerror(error.errno or 0)))
     return state, sorted(blocked), links
@@ -286,7 +288,7 @@ def examine(check, root, previous, paths):
         except (OSError, ValueError, RecursionError):
             raise Unverifiable("The inventory cannot be read, or is not one that "
                                "eval/integrity/check.py --save wrote.") from None
-    state, blocked, links = survey(check, root)
+    state, blocked, links = survey(check, root, read=True)
     if blocked:
         raise Unverifiable(
             "Part of the root cannot be read, or is not what Exograph keeps there. The rest "
@@ -303,7 +305,7 @@ def examine(check, root, previous, paths):
         except ValueError:
             raise Unverifiable("The inventory contradicts itself.") from None
         missing, unexplained = missing + gone, unexplained + differs
-    if survey(check, root) != (state, blocked, links):
+    if survey(check, root) != (state, [], links):
         raise Unverifiable("The root changed while it was checked. Stop every server, sync and "
                            "editor, then check again.")
 
@@ -398,11 +400,18 @@ def written(report, paths):
     return "\n".join(out) + "\n"
 
 
+def given(text):
+    """A path. An empty one is a variable that is not set, and not the current folder."""
+    if not text:
+        raise argparse.ArgumentTypeError("the path is empty")
+    return Path(text)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__,
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("root", type=Path, help="the folder that holds exograph.toml and vaults/")
-    parser.add_argument("--previous", type=Path, metavar="FILE",
+    parser.add_argument("root", type=given, help="the folder that holds exograph.toml and vaults/")
+    parser.add_argument("--previous", type=given, metavar="FILE",
                         help="compare with an inventory that eval/integrity/check.py --save wrote")
     parser.add_argument("--paths", action="store_true",
                         help="print the paths of notes, which can be private")

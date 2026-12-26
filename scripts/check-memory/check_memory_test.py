@@ -207,6 +207,22 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(code, 3)
             self.assertIn('  "vaults": Permission denied\n', text)
 
+    def test_a_file_that_fails_halfway_is_unverifiable(self):
+        self.put(f"org/sources/{SECRET}.jsonl", "x" * (3 << 20))
+
+        def failing(path, mode):
+            if path.suffix != ".jsonl" or "sources" not in path.parts:
+                return open(path, mode)
+            file = mock.MagicMock()
+            file.__enter__.return_value.read.side_effect = [b"x" * (1 << 20), OSError(5, SECRET)]
+            file.__exit__.return_value = False
+            return file
+
+        with mock.patch.object(check_memory, "open", failing, create=True):
+            code, _, text = self.run_it()
+        self.assertEqual(code, 3)
+        self.assertIn(f"  org: file, name withheld: {os.strerror(5)}\n", text)
+
     def test_a_folder_that_only_gives_names_is_unverifiable(self):
         if os.geteuid() == 0:
             self.skipTest("root reads everything")
@@ -351,7 +367,18 @@ class CommandTest(unittest.TestCase):
             self.note(stamped("b"), name=NOTE)
             self.log(self.entry(1, 1, stamped("b"), session=OTHER), session=OTHER)
 
-        # The same numbers used again, but a read record still names the lost write.
+        # The same number used again, but a later write of the lost one's session is left.
+        self.whole()
+        everything()
+        self.note(stamped("b"), name=NOTE)
+        self.log(self.entry(1, 1, stamped("b"), session=OTHER), session=OTHER)
+        self.record().replace(self.put(f"team/ovens/.exograph/authors/{ALEX}.md", ""))
+        self.record()
+        self.note(stamped("c"), name="team/ovens/c.md")
+        self.log(dict(self.entry(2, 1, stamped("c"), note="c.md"), vault="team/ovens"),
+                 vault="team/ovens")
+        self.assertEqual(self.run_it()[:2], (3, ["session_number"]))
+        # Or a read record names the lost write.
         self.whole()
         everything()
         self.note(stamped("b"), name=NOTE)
@@ -470,7 +497,9 @@ class CommandTest(unittest.TestCase):
         script = HERE / "check_memory.py"
         quiet = dict(stdout=subprocess.DEVNULL)
         self.assertEqual(run(script, self.root, **quiet).returncode, 0)
-        for wrong in ((), (self.root, "--repair"), (self.root, self.root)):
+        # An empty path is a variable that is not set. The current folder is not meant.
+        for wrong in ((), (self.root, "--repair"), (self.root, self.root), ("",),
+                      (self.root, "--pa"), (self.root, "--previous", "")):
             self.assertEqual(run(script, *wrong, **quiet).returncode, 2)
         (self.org / f".exograph/authors/{ALEX}.md").unlink()
         # The status holds when nobody reads the output, and when there is none.
