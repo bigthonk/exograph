@@ -33,11 +33,11 @@ class MoveTest(unittest.TestCase):
     def git(self, *args, **kwargs):
         return subprocess.check_output(["git", "-C", self.root.mirror, *args], **kwargs)
 
-    def change(self, *paths, edit=None):
+    def change(self, *paths, edit=None, remove="retry.py"):
         body = self.git("show", "pinned:retry.py")
         if edit:
             body = body.replace(b"return 30\n", edit)
-        commands = b"D retry.py\n"
+        commands = f"D {remove}\n".encode() if remove else b""
         for path in paths:
             commands += f"M 100644 inline {path}\ndata {len(body)}\n".encode() + body + b"\n"
         self.git("fast-import", "--quiet", "--done", input=(
@@ -47,10 +47,10 @@ class MoveTest(unittest.TestCase):
         self.root.index({"commit": commit})
         return commit
 
-    def cli(self, *args):
+    def cli(self, *args, identity="person:ines"):
         return subprocess.check_output([
             sys.executable, HERE / "review.py", "--root", self.root.path,
-            "--as", "person:ines", "--binary", BINARY, *args], encoding="utf-8")
+            "--as", identity, "--binary", BINARY, *args], encoding="utf-8")
 
     def rows(self, *args):
         report = json.loads(self.cli("--json", *args))
@@ -59,6 +59,170 @@ class MoveTest(unittest.TestCase):
     def symbol(self):
         row, = self.rows("--find-moves", "--path", "retries.md")
         return row["moves"]
+
+    def recheck(self, proposal, **kwargs):
+        path = self.root.path.parent / "proposal.json"
+        path.write_text(json.dumps(proposal), encoding="utf-8")
+        result = json.loads(self.cli("--recheck", path, "--json", **kwargs))
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), proposal)
+        if result["status"] != "confirmed":
+            self.assertNotIn("candidate", result)
+        return result
+
+    def test_recheck_copy_after_rename(self):
+        head = self.change("client.py")
+        row, = self.rows("--find-moves", "--path", "retries.md")
+        proposal = row["moves"]["proposal"]
+        self.assertEqual(proposal["anchor"], row["pin"]["anchor"])
+        self.assertEqual(proposal["pinned"], row["pinned"]["loc"])
+        self.assertEqual(proposal["head"], head)
+        self.assertEqual(proposal["candidate"], row["moves"]["candidates"][0]["loc"])
+        self.assertEqual(self.recheck(proposal)["status"], "confirmed")
+        self.change("copy.py", remove=None)
+        result = self.recheck(proposal)
+        self.assertEqual(result["status"], "review")
+        self.assertIn("multiple", result["reason"])
+        self.assertNotIn("proposal", self.symbol())
+        self.change(remove="client.py")
+        self.assertEqual(self.symbol()["status"], "candidate")
+        self.assertEqual(self.recheck(proposal)["reason"], "different candidate location")
+        self.change(remove="copy.py")
+        result = self.recheck(proposal)
+        self.assertEqual(result["status"], "review")
+        self.assertIn("no match", result["reason"])
+
+    def test_recheck_control_and_edit(self):
+        vault = self.root.path / "vaults"
+        originals = {p: p.read_bytes() for p in vault.rglob("*") if p.is_file()}
+        head = self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        # A commit without changes leaves the same unique candidate.
+        new_head = self.change(remove=None)
+        self.assertNotEqual(new_head, head)
+        result = self.recheck(proposal)
+        self.assertEqual(result["status"], "confirmed")
+        self.assertEqual(result["candidate"], dict(proposal["candidate"], commit=new_head))
+        self.assertEqual(result["observed_head"], head)
+        self.change("client.py", edit=b"return 60\n", remove=None)
+        result = self.recheck(proposal)
+        self.assertEqual(result["status"], "review")
+        self.assertIn("edit", result["reason"])
+        self.assertNotIn("proposal", self.symbol())
+        self.assertEqual({p: p.read_bytes() for p in vault.rglob("*") if p.is_file()}, originals)
+
+    def test_recheck_observed_copy_and_revert(self):
+        self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        copied = self.change("copy.py", remove=None)
+        self.change(remove="copy.py")
+        self.assertEqual(self.recheck(proposal)["status"], "confirmed")
+        # A claim that the proposal came from the ambiguous commit must fail.
+        altered = dict(proposal, head=copied, candidate=dict(proposal["candidate"], commit=copied))
+        result = self.recheck(altered)
+        self.assertEqual(result["status"], "review")
+        self.assertIn("observed head", result["reason"])
+        self.change("retry.py", remove="client.py")
+        result = self.recheck(proposal)
+        self.assertEqual(result["status"], "review")
+        self.assertIn("no longer drifts", result["reason"])
+
+    def test_recheck_cli(self):
+        head = self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        path = self.root.path.parent / "move.json"
+        path.write_text(json.dumps(proposal), encoding="utf-8")
+        output = self.cli("--recheck", path)
+        self.assertIn("confirmed", output)
+        self.assertIn("client.py@" + head, output)
+        del proposal["candidate"]["path"]
+        path.write_text(json.dumps(proposal), encoding="utf-8")
+        for args, reason in [(("",), "cannot be empty"), ((path,), "incomplete or inconsistent"),
+                             ((path, "--allow-skip"), "scope"), ((path, "--limit", "1"), "scope")]:
+            result = subprocess.run([sys.executable, HERE / "review.py", "--root", self.root.path,
+                                     "--as", "person:ines", "--binary", BINARY, "--recheck", *args],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(reason, result.stderr)
+            self.assertFalse(result.stdout)
+
+    def test_recheck_missing_branch(self):
+        self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        self.git("update-ref", "-d", "refs/heads/main")
+        sync = subprocess.check_output([BINARY, "sync", "--root", self.root.path, "--no-fetch"])
+        self.assertEqual(json.loads(sync)["repos"][0]["missing_refs"], ["HEAD"])
+        self.assertEqual(self.recheck(proposal)["status"], "unavailable")
+
+        # A second tracked branch at the very same commit cannot stand in for main.
+        self.git("update-ref", "refs/heads/other", proposal["head"])
+        config = self.root.path / "exograph.toml"
+        config.write_text(config.read_text().replace('["HEAD"]', '["other"]'))
+        self.root.index({"commit": proposal["head"]})
+        self.assertEqual(self.symbol()["status"], "candidate")
+        self.assertEqual(self.recheck(proposal)["status"], "unavailable")
+
+    def test_recheck_access_and_identity(self):
+        self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        for key in ("candidate", "pinned"):
+            other = dict(proposal[key], repo="example.test/juniper/other")
+            result = self.recheck({**proposal, key: other})
+            self.assertEqual(result["status"], "unavailable")
+        private = self.root.path / "vaults/person/mara"
+        private.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.root.path / "vaults/org/retries.md", private / "private.md")
+        report = json.loads(self.cli("--find-moves", "--json", "--path", "private.md",
+                                     identity="person:mara"))
+        row, = report["groups"]["missing"]
+        private_move = row["moves"]["proposal"]
+        self.assertEqual(self.recheck(private_move, identity="person:mara")["status"], "confirmed")
+        denied = self.recheck(private_move)
+        self.assertEqual(denied, {"status": "unavailable", "reason": "decision unavailable"})
+
+    def test_recheck_rewritten_history(self):
+        self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        self.root.move_to(sample.REVISIONS["pinned"])
+        self.change(remove=None)
+        self.change("client.py")
+        self.assertEqual(self.symbol()["status"], "candidate")
+        self.assertEqual(self.recheck(proposal)["status"], "unavailable")
+
+    def test_recheck_during_sync(self):
+        self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        args = argparse.Namespace(binary=BINARY, root=self.root.path, identity="person:ines")
+
+        def advance(tool, **params):
+            result = review.call(args, tool, **params)
+            if tool == "read" and params.get("path") == "client.py":
+                self.change("copy.py", remove=None)
+            return result
+
+        self.assertEqual(moves.recheck(advance, proposal)["status"], "unavailable")
+
+    def test_recheck_incomplete_reads(self):
+        self.change("client.py")
+        proposal = self.symbol()["proposal"]
+        self.change(remove=None)
+        args = argparse.Namespace(binary=BINARY, root=self.root.path, identity="person:ines")
+        for missing in ("history", "status", "note", "anchor", "observed", "current"):
+            def partial(tool, **params):
+                if tool == "read":
+                    if "note" in params:
+                        part = "note"
+                    elif "anchor" in params:
+                        part = "anchor"
+                    else:
+                        part = "observed" if params["as_of"] == proposal["head"] else "current"
+                else:
+                    part = tool
+                if part == missing:
+                    return {"error": {"code": "not_found"}}
+                return review.call(args, tool, **params)
+
+            with self.subTest(missing=missing):
+                self.assertEqual(moves.recheck(partial, proposal)["status"], "unavailable")
 
     def test_rename(self):
         head = self.change("new name.py")
