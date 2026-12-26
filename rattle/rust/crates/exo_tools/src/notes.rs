@@ -760,10 +760,15 @@ fn read_docs(
     let mut world = World::new(&write_config);
     let mut budget = exo_write::writelog::ReadBudget::default();
     let mut out = Documents::default();
-    let mut count = 0usize;
+    let mut last_vault = String::new();
     let now = clock_seconds();
     for (id, dir) in vaults {
         let name = id.to_string();
+        // Stamps and documents share World order. A racing listing must
+        // never let two copies of one path stand in for a missing note.
+        if name.as_str() <= last_vault.as_str() {
+            return None;
+        }
         let walk = exo_write::fsio::walk_notes(&dir);
         if stored.is_none() && walk.unreadable != 0 {
             return None;
@@ -789,7 +794,12 @@ fn read_docs(
             };
             world.set_log(&name, log).ok()?;
         }
+        let mut last_path = "";
         for file in &walk.files {
+            if file.rel.as_str() <= last_path {
+                return None;
+            }
+            last_path = file.rel.as_str();
             let bytes = match out.read(old, &name, &file.rel, &file.abs, now) {
                 Some(bytes) => bytes,
                 None => {
@@ -803,11 +813,11 @@ fn read_docs(
             };
             if stored.is_none() {
                 world.set_note(&name, &file.rel, bytes).ok()?;
-                count = count.checked_add(1)?;
             } else {
                 out.docs.push((name.clone(), file.rel.clone(), bytes));
             }
         }
+        last_vault = name;
     }
     let index = match stored {
         Some(index) => {
@@ -818,13 +828,8 @@ fn read_docs(
         }
         None => {
             // Wait until the index builder has released its scratch space.
-            // The walk and World both order by vault and path. Reject a
-            // duplicate from a racing listing before pairing stamps by position.
             let index = world.index().ok()?;
             out.docs = documents_of(&world);
-            if count != out.docs.len() {
-                return None;
-            }
             index
         }
     };
@@ -883,6 +888,9 @@ fn is_index_of(index: &Index, docs: &Docs) -> bool {
 /// The index `sync` wrote, when it was built from the files
 /// `look` found and is the one its stamp was written for.
 fn from_disk(root_dir: &Path, look: &Look) -> Option<(Files, Index)> {
+    if look.stamp.as_str() == INCOMPLETE {
+        return None;
+    }
     let path = store::vault_stamp_path(root_dir);
     // An append can add log and author files. A shorter stamp cannot
     // contain even the prefix we require, so do not read it in full.

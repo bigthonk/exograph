@@ -20,7 +20,21 @@ fn a_changed_vault_reuses_only_settled_readable_notes() {
     let root = crate::testkit::root("reuse");
     let config = Config::load(&root.dir).unwrap();
     let other = vault(&root).join("other.md");
+    // Compare a second vault and paths whose order differs from a DFS.
+    let org = root.dir.join("vaults/org");
+    std::fs::create_dir_all(&org).unwrap();
+    std::fs::write(org.join("other.md"), "# Organisation\n").unwrap();
+    std::fs::write(vault(&root).join("decisions.md"), "# List\n").unwrap();
+    for rel in [LOG, ".exograph/authors/00000000.md"] {
+        let path = vault(&root).join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "damaged\n").unwrap();
+    }
+    std::fs::write(&other, "# Third\n").unwrap();
+    let stale = exo_notes::codec::encode(&load(&root.dir, &config).unwrap().index);
     std::fs::write(&other, "# Other\n").unwrap();
+    let mut young = NotesState::new();
+    young.refresh(&root.dir, &config).unwrap();
     std::thread::sleep(Duration::from_millis(4100));
     crate::sync::sync_vault(&root.dir, &config).unwrap();
     let mut notes = NotesState::new();
@@ -34,28 +48,46 @@ fn a_changed_vault_reuses_only_settled_readable_notes() {
         for (actual, (vault, path, bytes)) in docs.iter().zip(&clean.docs) {
             assert_eq!(*actual, (vault.as_str(), path.as_str(), bytes.as_slice()));
         }
-        assert_eq!(notes.snapshot(&docs, &[]).unwrap().bound(), docs.len());
+        let snapshot = notes.snapshot(&docs, &[]).unwrap();
+        assert_eq!(snapshot.bound(), docs.len());
+        assert_eq!(
+            exo_notes::codec::encode(snapshot.index()),
+            exo_notes::codec::encode(&clean.index)
+        );
     };
     std::fs::write(ledger(&root), format!("{NOTE}\n- [fact] Added.\n")).unwrap();
+    check(&mut young);
+    assert_eq!(young.reused(), 0, "a young read aged into a hit");
     check(&mut notes);
     assert!(!notes.from_disk);
-    assert_eq!(notes.reused(), 1);
+    assert_eq!(notes.reused(), 3);
 
     // Rotate the index between calls. A valid new pair still needs matching bytes.
     std::fs::write(ledger(&root), NOTE).unwrap();
     crate::sync::sync_vault(&root.dir, &config).unwrap();
     check(&mut notes);
     assert!(notes.from_disk);
-    assert_eq!(notes.reused(), 1);
-    edit(&other, "# Third\n", true);
-    check(&mut notes);
+    assert_eq!(notes.reused(), 3);
+
+    // A correctly paired stamp and index can still have the wrong checksum
+    // for a settled hit. Force a refresh without changing any note.
+    std::fs::write(vault(&root).join("marker"), "").unwrap();
+    let stamp = Files::found(&root.dir, &look(&root.dir)).stored_with(&stale);
+    std::fs::write(store::vault_index_path(&root.dir), stale).unwrap();
+    std::fs::write(store::vault_stamp_path(&root.dir), stamp).unwrap();
+    check(&mut young);
+    assert!(!young.from_disk);
+    assert_eq!(young.reused(), 0);
+
     std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o000)).unwrap();
     check(&mut notes);
     std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o600)).unwrap();
     check(&mut notes);
+    edit(&other, "# Third\n", true);
+    check(&mut notes);
     std::fs::remove_file(&other).unwrap();
     check(&mut notes);
-    assert_eq!(notes.documents().len(), 1);
+    assert_eq!(notes.documents().len(), 3);
 }
 
 fn vault(root: &TestRoot) -> PathBuf {

@@ -743,10 +743,15 @@ fn read_docs(
     let mut world = World::new(&write_config);
     let mut budget = exo_write_rt::writelog::ReadBudget::default();
     let mut out = Documents::default();
-    let mut count = 0usize;
+    let mut last_vault = String::new();
     let now = clock_seconds();
     for (id, dir) in vaults.iter() {
         let name = id.text();
+        // Stamps and documents share World order. A racing listing must
+        // never let two copies of one path stand in for a missing note.
+        if name.as_str() <= last_vault.as_str() {
+            return None;
+        }
         let walk = exo_write_rt::fsio::walk_notes(dir);
         if stored.is_none() && walk.unreadable != 0 {
             return None;
@@ -764,7 +769,12 @@ fn read_docs(
             let log = exo_notes_rt::load::vault_log(log, records, walk.unreadable, walk.skipped).ok()?;
             world.set_log(name.as_str(), log).ok()?;
         }
+        let mut last_path = "";
         for file in walk.files.iter() {
+            if file.rel.as_str() <= last_path {
+                return None;
+            }
+            last_path = file.rel.as_str();
             let bytes = match out.read(old, name.as_str(), file.rel.as_str(), &file.abs, now) {
                 Some(bytes) => bytes,
                 None => {
@@ -778,11 +788,11 @@ fn read_docs(
             };
             if stored.is_none() {
                 world.set_note(name.as_str(), file.rel.as_str(), bytes).ok()?;
-                count = count.checked_add(1)?;
             } else {
                 out.docs.push(Document { vault: name.as_bytes().to_vec(), path: file.rel.as_bytes().to_vec(), bytes });
             }
         }
+        last_vault = name;
     }
     let index = match stored {
         Some(index) => {
@@ -793,13 +803,8 @@ fn read_docs(
         }
         None => {
             // Wait until the index builder has released its scratch space.
-            // The walk and World both order by vault and path. Reject a
-            // duplicate from a racing listing before pairing stamps by position.
             let index = world.index().ok()?;
             out.docs = documents_of(&world);
-            if count != out.docs.len() {
-                return None;
-            }
             index
         }
     };
@@ -855,7 +860,10 @@ fn is_index_of(index: &Index, docs: &[Document]) -> bool {
 /// `look` found and is the one its stamp was written for.
 #[unconfined]
 #[partial]
-fn from_disk(root_dir: &Path, look: &Look) -> Option<(Files, Index)> {
+fn from_disk(root_dir: &Path, look: &Look) -> Option<(Files, Index, Vec<u8>)> {
+    if look.stamp.as_str() == INCOMPLETE {
+        return None;
+    }
     let path = store::vault_stamp_path(root_dir);
     // An append can add log and author files. A shorter stamp cannot
     // contain even the prefix we require, so do not read it in full.
@@ -868,7 +876,7 @@ fn from_disk(root_dir: &Path, look: &Look) -> Option<(Files, Index)> {
     if !stored.names(bytes.as_slice()) || !stored.files.are_unchanged(root_dir, look) {
         return None;
     }
-    Some((stored.files, exo_notes_rt::codec::decode(bytes.as_slice()).ok()?))
+    Some((stored.files, exo_notes_rt::codec::decode(bytes.as_slice()).ok()?, bytes))
 }
 
 /// The notes of a session.
@@ -908,11 +916,10 @@ impl NotesState {
                 return Ok(());
             }
         }
-        let (mut files, stored) = match from_disk(root_dir, &look) {
-            Some((files, index)) => (files, Some(index)),
-            None => (Files::collect(root_dir, &look, true), None),
+        let (mut files, stored, mut encoded) = match from_disk(root_dir, &look) {
+            Some((files, index, bytes)) => (files, Some(index), Some(bytes)),
+            None => (Files::collect(root_dir, &look, true), None, None),
         };
-        let mut from_disk = stored.is_some();
         let refreshed = if look.stamp.as_str() == INCOMPLETE {
             None
         } else {
@@ -923,20 +930,23 @@ impl NotesState {
             None => {
                 // A checksum mismatch also disqualifies the old session bytes.
                 files = Files::found(root_dir, &look);
-                from_disk = false;
+                encoded = None;
                 let loaded = load(root_dir, config)?;
                 let mut documents = Documents::default();
                 documents.docs = loaded.docs;
                 (loaded.index, documents)
             }
         };
-        if !from_disk {
-            files.take_notes(root_dir, &look, &index);
-        }
+        self.from_disk = encoded.is_some();
+        self.index = match encoded {
+            Some(bytes) => Some(bytes),
+            None => {
+                files.take_notes(root_dir, &look, &index);
+                Some(exo_notes_rt::codec::encode(&index))
+            }
+        };
         self.files = Some(files);
-        self.index = Some(exo_notes_rt::codec::encode(&index));
         self.documents = documents;
-        self.from_disk = from_disk;
         Ok(())
     }
 

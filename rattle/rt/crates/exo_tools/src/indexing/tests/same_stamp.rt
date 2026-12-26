@@ -40,6 +40,72 @@ fn a_changed_vault_reuses_only_settled_readable_notes() {
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 
+/// Compare the full index, including skipped counts and damaged log and
+/// author records, with a clean build while keeping both sessions open.
+#[unconfined]
+#[partial]
+fn check_refresh(f: &Fixture, mine: &mut NotesState, twin: &mut exo_tools::notes::NotesState) {
+    assert_eq!(ours(mine, f), theirs(twin, f));
+    let clean = exo_tools::notes::load(&f.dir, &f.config).unwrap();
+    let expected = exo_notes::codec::encode(&clean.index);
+    let docs = twin.documents();
+    let snapshot = twin.snapshot(&docs, &[]).unwrap();
+    assert_eq!(exo_notes::codec::encode(snapshot.index()), expected);
+    let native = mine.snapshot(&[]).ok().unwrap();
+    assert_eq!(exo_notes_rt::codec::encode(native.index()), expected);
+    assert_eq!(native.bound(), clean.docs.len());
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn young_and_inaccessible_notes_and_a_wrong_stored_checksum() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let f = fixture("reuse-checks", false);
+    let vault = f.dir.join("vaults/person/alex");
+    let ledger = vault.join("decisions/ledger.md");
+    let other = vault.join("decisions.md");
+    let org = f.dir.join("vaults/org");
+    std::fs::create_dir_all(&org).unwrap();
+    std::fs::write(org.join("decisions.md"), "# Organisation\n").unwrap();
+    for rel in [LOG, ".exograph/authors/00000000.md"] {
+        let path = vault.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "damaged\n").unwrap();
+    }
+    std::fs::write(&other, "# Third\n").unwrap();
+    let stale = exo_notes::codec::encode(&exo_tools::notes::load(&f.dir, &f.config).unwrap().index);
+    std::fs::write(&other, "# Other\n").unwrap();
+    let mut mine = NotesState::new();
+    let mut twin = exo_tools::notes::NotesState::new();
+    check_refresh(&f, &mut mine, &mut twin);
+    std::thread::sleep(Duration::from_millis(4100));
+    edit(&ledger, &said("write-once."), false);
+    check_refresh(&f, &mut mine, &mut twin);
+    assert_eq!(mine.reused(), 0);
+    edit(&ledger, LEDGER, false);
+    check_refresh(&f, &mut mine, &mut twin);
+    assert_eq!(mine.reused(), 3);
+
+    // Keep another warm session across permission loss and restoration.
+    let mut warm = NotesState::new();
+    let mut warm_twin = exo_tools::notes::NotesState::new();
+    check_refresh(&f, &mut warm, &mut warm_twin);
+    std::fs::write(vault.join("marker"), "").unwrap();
+    let stamp = crate::shared::notes::Files::found(&f.dir, &crate::shared::notes::look(&f.dir)).stored_with(&stale);
+    std::fs::create_dir_all(store::vault_index_path(&f.dir).parent().unwrap()).unwrap();
+    std::fs::write(store::vault_index_path(&f.dir), stale).unwrap();
+    std::fs::write(store::vault_stamp_path(&f.dir), stamp).unwrap();
+    check_refresh(&f, &mut mine, &mut twin);
+    assert!(!mine.from_disk);
+    assert_eq!(mine.reused(), 0);
+    for mode in [0o000, 0o600] {
+        std::fs::set_permissions(&other, std::fs::Permissions::from_mode(mode)).unwrap();
+        check_refresh(&f, &mut warm, &mut warm_twin);
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
 /// The ledger with another word of the same length in its line.
 #[partial]
 fn said(word: &str) -> String {
