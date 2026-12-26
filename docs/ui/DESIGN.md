@@ -1292,7 +1292,8 @@ vault and note, with that note's `expected_checksum`. The category is
 fixed to `supersedes`. The draft text is the original line with the
 category, `@effective`, provenance tag, stamp, `src:` citations and their
 locators, the unsourced marker, and the trailing observation date
-removed. `code://` anchors and wiki links stay. The draft must include
+removed. `code://` anchors and wiki links stay, except that when correcting
+a correction, the draft drops its earlier replacement pointers. The draft must include
 `[[<Note Title>#^<line_id>]]`. The original category is shown for
 reference. Evidence from the original line is offered unchecked; the
 person must confirm it. Append stays `aria-disabled`, with the reason,

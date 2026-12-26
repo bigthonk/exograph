@@ -12,7 +12,7 @@
 // | `CodeReader` | A code span at a commit, and the lines that cite it |
 // | `inspectHref`, `inspectLineHref`, `codeReaderHref` | Where the inspector shows a line, a note or a code anchor |
 // | `replacementAction`, `isDefect`, `defectReason`, `hasDrift`, `worstDrift`, ... | The shared rules, as pure functions |
-// | `parseLine`, `lineBody`, `pointerText` | A raw line split into its tokens; the Correct/Supersede draft; `[[Title#^id]]` |
+// | `parseLine`, `lineBody`, `pointerText` | A raw line split into its tokens; its words including pointers; `[[Title#^id]]` |
 // | `buildNote`, `rawLine`, `textByLine`, `noteTitle` | A note's rows and title from `read` answers |
 // | `ComposeRequest` | What the inspector hands a composer (compose.ts) |
 

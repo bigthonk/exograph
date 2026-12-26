@@ -322,15 +322,15 @@ export function isNoteDate(text: string): boolean {
 }
 
 /**
- * The note a wiki link names, as the server reads it: the text before `|`, trimmed,
- * without a `#^<line id>`. Empty for a link that names nothing.
+ * The note and optional line a wiki link names, as the server reads it.
+ * The text after `|` is only a label.
  */
-function linkTarget(inner: string): string {
+export function linkTarget(inner: string): { title: string; lineId?: string } {
   const target = (inner.split('|')[0] ?? '').trim();
   const hash = target.lastIndexOf('#^');
   return hash >= 0 && /^[0-9a-f]{12}$/.test(target.slice(hash + 2))
-    ? target.slice(0, hash).trim()
-    : target;
+    ? { title: target.slice(0, hash).trim(), lineId: target.slice(hash + 2) }
+    : { title: target };
 }
 
 /**
@@ -381,8 +381,8 @@ function blankSpans(text: string, spans: ReadonlyArray<readonly [number, number]
  * read as a token (contract 4.2). `body` is what the line says: the text with the
  * category, every `@effective`, provenance tag, stamp, `src:` citation with its
  * locator, unsourced marker and the trailing observation date removed, and `code://`
- * anchors and wiki links kept. That is also the draft a Correct or Supersede starts
- * from (spec 8.4).
+ * anchors and wiki links kept. A correction draft also drops earlier replacement
+ * pointers (spec 8.4).
  */
 export function parseLine(raw: string): ParsedLine {
   const head = observationHead(raw);
@@ -403,7 +403,7 @@ export function parseLine(raw: string): ParsedLine {
     let end = start + m[0].length;
     if (anchors.some((span) => overlaps(start, end, span))) continue;
     if (overlaps(start, end, links[links.length - 1])) continue;
-    const target = linkTarget(m[0].slice(2, -2));
+    const { title: target } = linkTarget(m[0].slice(2, -2));
     if (!target) continue;
     const before = rest.slice(0, start);
     if (before.endsWith('src:') && !/[\p{L}\p{N}_]$/u.test(before.slice(0, -4))) {
@@ -470,7 +470,7 @@ export function parseLine(raw: string): ParsedLine {
   };
 }
 
-/** The words of a line, as `parseLine(raw).body`: the Correct and Supersede draft. */
+/** The words of a line, as `parseLine(raw).body`, including any pointers. */
 export function lineBody(raw: string): string {
   return parseLine(raw).body;
 }
@@ -486,7 +486,7 @@ const RELATION = /^\s*- ([a-z][A-Za-z0-9_]*) \[\[([^[\]]+)\]\]/;
 /** The type and target of a relation line; the target named as the server names a link's. */
 export function parseRelation(raw: string): { type: string; target: string } | undefined {
   const match = RELATION.exec(raw);
-  const target = linkTarget(match?.[2] ?? '');
+  const { title: target } = linkTarget(match?.[2] ?? '');
   return match?.[1] && target ? { type: match[1], target } : undefined;
 }
 

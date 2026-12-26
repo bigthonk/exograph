@@ -23,6 +23,8 @@ import reachable
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 STABLE, RC = "v0.2.0", "v0.2.0-rc.1"
+# The commit of the tag v0.2.0. Its README has the patch; the one in the checkout has moved on.
+RELEASED = "8f98e09245db7552a2be5c3d8576f72434e62238"
 NOTES = {tag: post_publish.notes_for(tag).read_text() for tag in (STABLE, RC)}
 GUIDE = (HERE / "README.md").read_text()
 PATCH = (HERE / "readme.patch").read_text()
@@ -38,11 +40,13 @@ def applied(text, *options):
         return (None if r.returncode else copy.read_text()), r.stderr
 
 
-def readmes(text):
-    """The README without the patch and with it, made from whichever of the two this is.
+def released(*paths):
+    """These files as v0.2.0 has them, as a tar archive. git fails if one is not there."""
+    return subprocess.run(["git", "archive", RELEASED, "--", *paths], cwd=REPO, check=True, stdout=subprocess.PIPE).stdout
 
-    The pull request that raises the version applies the patch, and the tests have to hold there too.
-    """
+
+def readmes(text):
+    """The README without the patch and with it, made from whichever of the two this is."""
     patched, why = applied(text)
     original, why_not_back = applied(text, "-R")
     if (patched is None) == (original is None):
@@ -53,7 +57,8 @@ def readmes(text):
     return pair
 
 
-ORIGINAL, PATCHED = readmes((REPO / "README.md").read_text())
+with tarfile.open(fileobj=io.BytesIO(released("README.md"))) as _tar:
+    ORIGINAL, PATCHED = readmes(_tar.extractfile("README.md").read().decode())
 
 
 def anchors(text):
@@ -156,7 +161,11 @@ class Drafts(unittest.TestCase):
         })
 
     def test_the_patch_applies_and_its_links_work(self):
-        self.assertEqual(broken(PATCHED, REPO), [])
+        linked = {path for path in re.findall(r"\]\(([^)\s#]+)", PATCHED) if not re.match(r"\w+:", path)}
+        self.assertIn("docs/GUIDE.md", linked)
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["tar", "-x", "-C", tmp], input=released(*sorted(linked)), check=True)
+            self.assertEqual(broken(PATCHED, pathlib.Path(tmp)), [])
 
     def test_the_patch_is_known_before_and_after_it_is_applied(self):
         self.assertNotEqual(ORIGINAL, PATCHED)

@@ -64,6 +64,72 @@ describe('the initial draft', () => {
     expect(missingEvidence(draft)).toBeUndefined();
   });
 
+  it('corrects a correction without replacing the original line again', () => {
+    const draft = initialDraft(request('replace', 2));
+    expect(draft.text).toBe(
+      'The window becomes 45 days, replacing [[Refund window#^a1b2c3d4e5f6]]',
+    );
+    const args = appendArgs({
+      ...draft,
+      text: draft.text.replace('45', '60'),
+      evidence: 'unsourced',
+      unsourced: 'phone call',
+    });
+    expect(args.observations?.[0]).toMatchObject({
+      category: 'supersedes',
+      text: 'The window becomes 60 days, replacing [[Refund window#^a1b2c3d4e5f6]]',
+    });
+  });
+
+  it('starts a new sentence for the pointer after a complete decision', () => {
+    const raw = '- [decision] The refund window is 30 days. #stated';
+    expect(initialDraft({ ...request('replace', 0), raw }).text).toBe(
+      'The refund window is 30 days. Replaces [[Refund window#^d7e2abc9b87a]]',
+    );
+  });
+
+  it.each([
+    '- [supersedes] Friday. Replaces [[Launch#^aaaaaaaaaaaa]]',
+    '- [supersedes] Friday. Replaces [[Launch#^aaaaaaaaaaaa]].',
+    '- [supersedes] Friday. Replaces [[Launch#^aaaaaaaaaaaa]], replacing [[Launch#^bbbbbbbbbbbb]]',
+    '- [superseded] Friday. [[Launch#^aaaaaaaaaaaa|Thursday]]',
+    '- [supersedes] Friday. Replaces [[Launch#^aaaaaaaaaaaa]] and [[Launch#^bbbbbbbbbbbb]]',
+    '- [supersedes] Friday. Replaces [[Launch#^aaaaaaaaaaaa]], [[Launch#^bbbbbbbbbbbb]]',
+    '- [supersedes] Replaces [[Launch#^aaaaaaaaaaaa]]. Friday.',
+  ])('drops earlier pointers and keeps sentence punctuation in %s', (raw) => {
+    const draft = initialDraft({ ...request('replace', 2), raw: `${raw} #stated (2026-12-01)` });
+    expect(draft.text).toBe('Friday. Replaces [[Refund window#^a1b2c3d4e5f6]]');
+  });
+
+  it.each([
+    [
+      'Friday. Replaces [[Launch#^aaaaaaaaaaaa]]. Confirmed by Sam.',
+      'Friday. Confirmed by Sam. Replaces',
+    ],
+    ['Friday, [[Launch#^aaaaaaaaaaaa]]', 'Friday, replacing'],
+    ['Friday (replaces [[Launch#^aaaaaaaaaaaa]])', 'Friday, replacing'],
+  ])('removes only the punctuation belonging to the pointer in %s', (body, expected) => {
+    const raw = `- [supersedes] ${body} #stated`;
+    expect(initialDraft({ ...request('replace', 2), raw }).text).toBe(
+      `${expected} [[Refund window#^a1b2c3d4e5f6]]`,
+    );
+  });
+
+  it('starts with just the selected pointer when the correction has no words', () => {
+    const raw = '- [supersedes] [[Launch#^aaaaaaaaaaaa]] #stated';
+    expect(initialDraft({ ...request('replace', 2), raw }).text).toBe(
+      '[[Refund window#^a1b2c3d4e5f6]]',
+    );
+  });
+
+  it('keeps note links and code anchors when removing an old pointer', () => {
+    const words = `See [[Pricing]] and ${ANCHOR}`;
+    const raw = `- [supersedes] ${words}, replaces [[Pricing#^aaaaaaaaaaaa]] #stated`;
+    expect(initialDraft({ ...request('replace', 2), raw }).text).toBe(
+      `${words}, replacing [[Refund window#^a1b2c3d4e5f6]]`,
+    );
+  });
+
   it('drafts an endorsement as the pointer alone, category endorsed', () => {
     const draft = initialDraft(request('endorse', 0));
     expect(draft.category).toBe('endorsed');
