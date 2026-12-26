@@ -68,9 +68,14 @@ if __name__ == "__main__":
     parser.add_argument("--as", dest="caller", default="person:alice",
                         choices=["person:alice", "person:bob"])
     parser.add_argument("--markdown", action="store_true")
+    parser.add_argument("--then-and-now", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         line_id, _ = seed(args.binary, root)
         cmd = command(args.binary, root, args.caller, line_id)
+        if args.then_and_now:
+            # A byte-for-byte copy outside sources/ leaves the citation target alone.
+            (root / "vaults/org/archive.md").write_bytes(FIRST.encode())
+            cmd.extend(["--then-and-now", "--revision", "archive.md"])
         sys.exit(subprocess.call(cmd + (["--markdown"] if args.markdown else [])))

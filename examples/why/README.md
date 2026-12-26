@@ -15,6 +15,7 @@ cargo build --locked --manifest-path rattle/rust/Cargo.toml -p exograph
 export EXOGRAPH=rattle/rust/target/debug/exograph
 python3 examples/why/demo.py --binary "$EXOGRAPH"
 python3 examples/why/demo.py --binary "$EXOGRAPH" --as person:bob --markdown
+python3 examples/why/demo.py --binary "$EXOGRAPH" --then-and-now
 python3 -m unittest discover -s examples/why -v
 ```
 
@@ -50,6 +51,66 @@ Paths containing nonprinting characters, double quotes or backslashes
 appear as JSON strings after the vault name. Decode those strings before
 passing the path to `--note`.
 
+## Compare the evidence before changing a decision
+
+Add `--then-and-now` to the same command. The original report stays first.
+Use the extra sections when reviewing a proposed fix against a synced root.
+For example, the Garden walk demo above keeps a copy of the first version.
+The comparison shows the two checksums and the changed lines.
+
+```text
+- L3 m1 Water the beds before nine.
++ L3 m1 Water the beds before eight.
+```
+
+The other served version matches today's text. The writer cited `@m1`.
+Neither checksum tells us which version informed that choice.
+
+- For each current `src` target, compare only versions served to this write
+  at that exact vault and path. A copied observation in another note has
+  its own history, even with the same line ID. Other served locations
+  remain in the original list. Titles can resolve differently over time.
+- The server has no read-by-checksum for old notes. If an exact copy
+  survives in the same vault, add `--revision archive/walk.md` for its
+  vault-relative path. Repeat for other copies. Avoid shadowing a source
+  title under `sources/`. The inspector reads copies through the same
+  session and uses only complete text whose SHA-256 matches a served
+  version. It never saves versions. Unavailable history, a failed read and
+  no visible served version all leave a gap. Only matching text earns
+  “Unchanged”. The diff covers the whole note, even outside a cited marker.
+- For a code pin, compare the same file, line numbers or qualified symbol
+  at the pinned commit and the indexed head in the drift record. These
+  are committed versions. Uncommitted changes are invisible. The diff
+  compares whole lines, which can include more than the symbol bytes used
+  for drift. A missing name can mean a rename or deletion. The report
+  shows the available pin without guessing a successor. Whole-commit
+  pins report tree drift only, since `read` gives a first-parent patch.
+- Check the original quote and any direct pointers under
+  [the decision-record convention](../decision-record/CONVENTION.md).
+  A linked `[rejected]` line records a rejection. A `[reason]` must point
+  at this observation. Even a stated reason needs verification. No
+  returned reason leaves the rationale open. There is no inference from
+  matching words, a missing option or a source edit. Inspect linked
+  lines and replacements separately for their own evidence.
+
+To try the [webhook question](../../eval/drift_review.md), run the
+following from the repository root. Repeat in a fresh directory with
+`--revision renamed` on **sample.py** to see the missing symbol.
+
+```sh
+work=$(mktemp -d)
+python3 examples/drift-review/sample.py "$work/root" --binary "$EXOGRAPH" --revision doubled
+python3 examples/why/why.py --binary "$EXOGRAPH" --root "$work/root" \
+  --as person:ines --vault org --note retries.md --line-id 36cd3fcafaac --then-and-now
+```
+
+The comparison takes up to 20 source targets, 20 versions per target,
+20 copy paths, 20 code pins and 20 direct line mentions. Each source or
+code read must fit in one reply of up to 2,000 lines. Each diff or pinned
+excerpt shows at most 20 lines of 240 characters each, with shortening
+marked. Line numbers refer to the respective originals. A report can
+succeed with unavailable comparisons. Read the status of each one.
+
 ## Reading the report
 
 - **Observation** quotes the line and gives its author, chain from principal
@@ -76,7 +137,8 @@ passing the path to `--note`.
 The inspector only calls [`read` and `links`](../../docs/CONTRACT.md)
 and never opens a vault or log. It scans the note in spans of 100 lines
 to detect duplicate IDs, then follows one-hop outgoing links in pages of
-50. Each tool has a 20-page limit. A missing or inaccessible observation,
+50. Comparison mode also requests incoming links for direct pointers.
+Each scan has a 20-page limit. For the original report, a missing or inaccessible observation,
 duplicate ID, cut answer, inconsistent location, failed continuation or
 exhausted page budget produces a diagnostic on stderr and exit 1, with
 no partial report. Retry against a stable root if the note changed.
