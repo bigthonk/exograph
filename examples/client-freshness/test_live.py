@@ -138,11 +138,21 @@ class Live(unittest.TestCase):
             l2 = ack2["written"][0]["line_id"]
             target = [dict(vault="org", note="schedule.md", line_id=l1)]
 
-            # 1. Quiet stable snapshot (negative result: 0 incoming replacements).
+            # 1. Quiet stable snapshot (negative result: 0 incoming replacements),
+            # exercising both read and scoped notes search (vault as list).
+            def quiet_answer(session):
+                ok_r, rbody, _ = session("read", dict(vault="org", note="schedule.md",
+                                                      verbosity="detailed"))
+                self.assertTrue(ok_r)
+                ok_s, sbody, _ = session("search", dict(
+                    vault=["org"], path="schedule.md", scope=["notes"],
+                    mode="literal", query="Alder", verbosity="detailed",
+                ))
+                self.assertTrue(ok_s)
+                return dict(checksum=rbody["loc"]["checksum"], hits=len(sbody["hits"]))
+
             quiet = check_answer(
-                reader.call, target,
-                lambda s: s("read", dict(vault="org", note="schedule.md",
-                                         verbosity="detailed"))[1]["loc"]["checksum"],
+                reader.call, target, quiet_answer,
                 check_incoming=True, timeout=5, attempts=3,
             )
             self.assertEqual(quiet["status"], "stable")
@@ -152,7 +162,7 @@ class Live(unittest.TestCase):
             self.assertEqual(quiet["attempts"], 1)
             self.assertEqual(quiet["incoming"],
                              dict(checked=True, edges=0, depth=0, changed=False))
-            self.assertEqual(quiet["answer"], ack2["checksum"])
+            self.assertEqual(quiet["answer"], dict(checksum=ack2["checksum"], hits=2))
 
             # 2. Unrelated edits between two reads of unchanged target stay stable.
             wrote_unrelated = False
@@ -370,7 +380,9 @@ class Live(unittest.TestCase):
                 self.assertEqual(rep["incoming"],
                                  dict(checked=False, edges=None, depth=None, changed=None))
 
-            # Mid-answer access revocation: reader loses team/ops access before after-check.
+            # Simulated mid-answer access loss: exograph serve loads exograph.toml at
+            # startup, so we switch the reader adapter from Ana (team/ops member) to Ben
+            # (no team/ops access) before the closing check.
             revoked = False
 
             def switching_call(tool, args):

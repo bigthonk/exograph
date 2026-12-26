@@ -44,9 +44,14 @@ from freshness import check_answer
 targets = [{"vault": "org", "note": "schedule.md", "line_id": line_id}]
 
 def answer(session):
-    ok1, first = session("read", {"vault": "org", "note": "schedule.md", "verbosity": "detailed"})[:2]
-    ok2, second = session("read", {"vault": "org", "note": "sources/dispatch.md"})[:2]
-    return {"ok": ok1 and ok2, "first": first, "second": second}
+    ok1, first = session(
+        "read", {"vault": "org", "note": "schedule.md", "verbosity": "detailed"}
+    )[:2]
+    ok2, hits = session(
+        "search", {"vault": ["org"], "path": "schedule.md", "scope": ["notes"], "query": "Alder"}
+    )[:2]
+    superseded = bool(first["lines"][0].get("superseded_by")) if ok1 and first.get("lines") else False
+    return {"ok": ok1 and ok2, "superseded": superseded, "hits": len(hits.get("hits", []))}
 
 report = check_answer(
     reader.call, targets, answer,
@@ -63,11 +68,13 @@ result = report["answer"]
 - `session(tool, args)` enforces read-only tools (`search`, `read`, `symbol`,
   `map`, `history`, `links`, `status`) and refuses `note_append` or unknown tools
   immediately with `unknown` / `write_refused` without retrying any write.
-- At both ends of each attempt, the helper reads each target note and walks
-  incoming `kind=["relation"]`, `name="supersedes"` edges hop by hop
-  (`direction="in"`, `depth=1`, `limit=200`) up to `max_depth` (default 32, max 64)
-  and `max_nodes` (default 200, max 1000). This covers chains deeper than `links`'s
-  single-call `depth=5` limit while staying scoped to the replacement chain.
+- At both ends of each attempt, the helper reads each initial target note in full
+  (`read`, `verbosity="detailed"`) and walks incoming `kind=["relation"]`,
+  `name="supersedes"` edges hop by hop via `links` (`direction="in"`, `depth=1`,
+  `limit=200`) up to `max_depth` (default 32, max 64) and `max_nodes` (default
+  200, max 1000). Subsequent hops use `links` only (they do not call `read` on
+  each replacement note). This covers chains deeper than `links`'s single-call
+  `depth=5` limit while staying scoped to the replacement chain.
 - Unrelated edits to other notes, or replacements targeting a different `line_id`
   in the same note when scoped by `line_id`, do not invalidate the answer.
 - Passing `check_incoming=False` checks only target revisions at both ends
@@ -120,7 +127,11 @@ outside that budget.
 
 `attempts`, `elapsed_ms` and `observed` show the rounds started, total time
 and distinct checksums of the subject or target notes in the last round.
-The report omits note text, error messages and other notes' checksums.
+Helper-generated diagnostic fields (`observed`, `reason`, `incoming`) omit note
+text, error messages and other notes' checksums. For `check_answer`,
+`report["answer"]` carries whatever your `answer` callback returned on `stable`
+and is caller-controlled: return a minimal derived value if you log or forward
+the full report.
 
 - **fresh** (`check`) / **stable** (`check_answer`):
   - For `check`, one round matched the acknowledged bytes and written line IDs in
@@ -172,9 +183,12 @@ negative result from missing or incomplete data:
 - **Scoped to incoming `supersedes` replacement edges.** Non-replacement
   relations in other notes (such as `[contradiction]`, `[endorsed]`, or `src:`
   citations) are not treated as replacement edges and do not invalidate the check.
-- **Page and chain bounds.** Each hop requests one page of up to 200 edges and
-  reads the full target note (up to the server's default `read` limit). Any
-  truncated note, paged `links` reply (`more: true`), `cut` reply, or chain
+- **Page, read and chain bounds.** Both endpoint checks read each initial target
+  note in full (`read`, `verbosity="detailed"`, subject to the server's default
+  `read` limit), and each incoming hop requests one `links` page of up to 200
+  edges. Replacement notes at hops >= 2 are traversed via `links` only and are
+  not read in full. Any truncated note, paged `links` or `search` reply
+  (`more: true`), partial target span (`loc.lines`), `cut` reply, or chain
   exceeding `max_depth` or `max_nodes` invalidates the check with `unknown`
   rather than returning a partial answer.
 - **Original server indexing lag.** The portable rewrite (`rattle/rust/`) checks
@@ -209,7 +223,9 @@ The live tests use isolated temporary homes and the
 - a 7-hop cross-note replacement chain (deeper than `links` `depth=5`) extended
   mid-answer to 8 hops, plus `max_depth` invalidation;
 - quiet stable snapshots, CLI `--check-incoming`, access boundaries, and
-  mid-answer access revocation.
+  simulated mid-answer access loss across live `exograph serve` sessions
+  (switching from an authorized team member to an unauthorized reader because
+  `exograph serve` loads `exograph.toml` at startup).
 
 Without `EXOGRAPH_BIN`, only the portable binary tests are skipped. The unit
 controls additionally cover delayed visibility (`not_indexed` and torn views),

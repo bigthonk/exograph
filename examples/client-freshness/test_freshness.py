@@ -358,6 +358,11 @@ class SyntheticVault:
         vault = args.get("vault")
         if tool == "read":
             path = args["note"]
+            if vault == self.vault and path == SOURCE_PATH:
+                return True, dict(
+                    loc=dict(vault=self.vault, note=SOURCE_PATH, checksum=self.source_checksum),
+                    text=SOURCE, truncated=False, vaults=list(self.vaults),
+                )
             if vault != self.vault or path not in self.notes:
                 return False, {"error": {"code": "not_found", "message": "missing"}}
             note = self.notes[path]
@@ -517,9 +522,9 @@ class IncomingAndAnswer(unittest.TestCase):
             if not wrote:
                 wrote = True
                 self._add_override()
-            ok2, r2 = session("read", dict(vault="org", note="schedule.md", verbosity="concise"))
+            ok2, r2 = session("read", dict(vault="org", note=SOURCE_PATH, verbosity="concise"))
             self.assertTrue(ok2)
-            self.assertEqual(r1["loc"]["checksum"], r2["loc"]["checksum"])
+            self.assertEqual(r2["loc"]["note"], SOURCE_PATH)
             return "dusk" if r1["lines"][0].get("superseded_by") else "noon"
 
         invalidated = check_answer(
@@ -980,6 +985,311 @@ class IncomingAndAnswer(unittest.TestCase):
         self.assertEqual(caught["reason"], "changed_chain")
         self.assertEqual(caught["guarantee"], "none")
         self.assertEqual(caught["incoming"], dict(checked=True, edges=1, depth=1, changed=True))
+
+    def test_blocked_answer_callback_is_bounded_by_timeout(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+        release = threading.Event()
+
+        def slow_answer(session):
+            release.wait(5)
+            return "late"
+
+        start = time.monotonic()
+        try:
+            report = check_answer(
+                self.vault.call, target, slow_answer,
+                check_incoming=True, timeout=0.15, attempts=3,
+            )
+        finally:
+            release.set()
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(report["status"], "unknown")
+        self.assertEqual(report["reason"], "deadline")
+        self.assertIsNone(report["answer"])
+
+    def test_intermediate_incomplete_or_unverifiable_reads_invalidate(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        # 1. Intermediate truncated read (e.g. max_lines=1) invalidates even with valid checksum.
+        def trunc_call(tool, args):
+            ok, body = self.vault.call(tool, args)
+            if ok and tool == "read" and args.get("max_lines") == 1:
+                body["truncated"] = True
+            return ok, body
+
+        r_trunc = check_answer(
+            trunc_call, target,
+            lambda s: s("read", dict(vault="org", note="schedule.md", max_lines=1))[0],
+            check_incoming=True, attempts=3,
+        )
+        self.assertEqual(r_trunc["status"], "unknown")
+        self.assertEqual(r_trunc["reason"], "incomplete_page")
+        self.assertEqual(r_trunc["attempts"], 1)
+        self.assertIsNone(r_trunc["answer"])
+
+        # 2. Intermediate partial span (loc.lines set) invalidates.
+        def span_call(tool, args):
+            ok, body = self.vault.call(tool, args)
+            if ok and tool == "read" and args.get("lines"):
+                body["loc"]["lines"] = [1, 1]
+                body["text"] = "---\n"
+            return ok, body
+
+        r_span = check_answer(
+            span_call, target,
+            lambda s: s("read", dict(vault="org", note="schedule.md", lines=[1, 1]))[0],
+            check_incoming=True, attempts=3,
+        )
+        self.assertEqual(r_span["status"], "unknown")
+        self.assertEqual(r_span["reason"], "incomplete_page")
+        self.assertIsNone(r_span["answer"])
+
+        # 3. Intermediate read missing checksum fails as invalid_reply.
+        def no_sum_call(tool, args):
+            ok, body = self.vault.call(tool, args)
+            if ok and tool == "read" and args.get("verbosity") == "concise":
+                body["loc"].pop("checksum")
+            return ok, body
+
+        r_nosum = check_answer(
+            no_sum_call, target,
+            lambda s: s("read", dict(vault="org", note="schedule.md", verbosity="concise"))[0],
+            check_incoming=True, attempts=3,
+        )
+        self.assertEqual(r_nosum["status"], "unknown")
+        self.assertEqual(r_nosum["reason"], "invalid_reply")
+        self.assertIsNone(r_nosum["answer"])
+
+        # 4. Intermediate search with more=True invalidates.
+        def paged_search(tool, args):
+            ok, body = self.vault.call(tool, args)
+            if ok and tool == "search":
+                body["more"] = True
+            return ok, body
+
+        r_search = check_answer(
+            paged_search, target,
+            lambda s: s("search", dict(query="Alder", scope=["notes"], vault=["org"],
+                                       path="schedule.md"))[0],
+            check_incoming=True, attempts=3,
+        )
+        self.assertEqual(r_search["status"], "unknown")
+        self.assertEqual(r_search["reason"], "incomplete_page")
+        self.assertIsNone(r_search["answer"])
+
+    def test_intermediate_replacement_aba_invalidates(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        # Opening sees no override -> override added -> callback reads target and sees dusk
+        # -> override removed before closing sample -> must STILL invalidate!
+        def aba_read_answer(session):
+            self._add_override()
+            ok, body = session("read", dict(vault="org", note="schedule.md",
+                                            verbosity="detailed"))
+            self.assertTrue(ok)
+            ans = "dusk" if body["lines"][0].get("superseded_by") else "noon"
+            self.vault.notes.pop("override.md")
+            return ans
+
+        report = check_answer(
+            self.vault.call, target, aba_read_answer, check_incoming=True, attempts=1
+        )
+        self.assertEqual(report["status"], "stale")
+        self.assertEqual(report["reason"], "changed_chain")
+        self.assertEqual(report["incoming"],
+                         dict(checked=True, edges=None, depth=None, changed=True))
+        self.assertIsNone(report["answer"])
+
+        # Same ABA observed via concise read (superseded list only, no lines).
+        def aba_concise_answer(session):
+            self._add_override()
+            ok, body = session("read", dict(vault="org", note="schedule.md",
+                                            verbosity="concise"))
+            self.assertTrue(ok)
+            ans = "dusk" if body.get("superseded") else "noon"
+            self.vault.notes.pop("override.md")
+            return ans
+
+        concise_rep = check_answer(
+            self.vault.call, target, aba_concise_answer, check_incoming=True, attempts=1
+        )
+        self.assertEqual(concise_rep["status"], "stale")
+        self.assertEqual(concise_rep["reason"], "changed_chain")
+        self.assertIsNone(concise_rep["answer"])
+
+        # Same ABA observed via scoped search.
+        def aba_search_answer(session):
+            self._add_override()
+            ok, body = session("search", dict(query="Alder", scope=["notes"],
+                                              vault=["org"], path="schedule.md"))
+            self.assertTrue(ok)
+            ans = "dusk" if body["hits"][0].get("superseded_by") else "noon"
+            self.vault.notes.pop("override.md")
+            return ans
+
+        search_rep = check_answer(
+            self.vault.call, target, aba_search_answer, check_incoming=True, attempts=1
+        )
+        self.assertEqual(search_rep["status"], "stale")
+        self.assertEqual(search_rep["reason"], "changed_chain")
+        self.assertIsNone(search_rep["answer"])
+
+    def test_scoped_search_with_list_vault_succeeds(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        def search_answer(session):
+            ok, body = session("search", dict(
+                query="Alder", scope=["notes"], vault=["org"], path="schedule.md",
+            ))
+            self.assertTrue(ok)
+            return len(body["hits"])
+
+        report = check_answer(
+            self.vault.call, target, search_answer, check_incoming=True, attempts=1
+        )
+        self.assertEqual(report["status"], "stable")
+        self.assertEqual(report["reason"], "observed_stability")
+        self.assertEqual(report["answer"], 2)
+
+    def test_inconsistent_target_revision_in_non_supersedes_relation_invalidates(self):
+        # Incoming endorses edge between two lines of schedule.md with old checksum on `from`.
+        self.vault.notes["schedule.md"]["lines"][1]["other_rels"].append(
+            ("endorses", "schedule.md", self.l1)
+        )
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        def poisoned_endorses(tool, args):
+            ok, body = self.vault.call(tool, args)
+            if ok and tool == "links":
+                for edge in body["edges"]:
+                    if edge["name"] == "endorses":
+                        edge["from"]["checksum"] = OLD
+            return ok, body
+
+        report = check_answer(
+            poisoned_endorses, target, lambda s: "noon", check_incoming=True, attempts=1
+        )
+        self.assertEqual(report["status"], "stale")
+        self.assertEqual(report["reason"], "inconsistent_target_revision")
+        self.assertIsNone(report["answer"])
+        self.assertIn(OLD, report["observed"]["org:schedule.md"])
+
+    def test_missing_relation_name_on_deeper_hop_invalidates(self):
+        ov1 = self._add_override(path="hop1.md", title="Hop1",
+                                 target_path="schedule.md", target_lid=self.l1)
+        self._add_override(path="hop2.md", title="Hop2",
+                           target_path="hop1.md", target_lid=ov1["lines"][0]["line_id"])
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        def drop_hop2_name(tool, args):
+            ok, body = self.vault.call(tool, args)
+            if ok and tool == "links" and args["note"] == "hop1.md":
+                for edge in body["edges"]:
+                    edge.pop("name", None)
+            return ok, body
+
+        report = check_answer(
+            drop_hop2_name, target, lambda s: "hop1", check_incoming=True, attempts=3
+        )
+        self.assertEqual(report["status"], "unknown")
+        self.assertEqual(report["reason"], "invalid_reply")
+        self.assertEqual(report["attempts"], 1)
+        self.assertIsNone(report["answer"])
+
+    def test_callback_cannot_suppress_terminal_refusal_or_transport(self):
+        target = [dict(vault="org", note="schedule.md", line_id=self.l1)]
+
+        def swallow_write(session):
+            try:
+                session("note_append", {})
+            except Exception:
+                return "fallback"
+            return "unreachable"
+
+        w_rep = check_answer(self.vault.call, target, swallow_write,
+                             check_incoming=True, attempts=3)
+        self.assertEqual(w_rep["status"], "unknown")
+        self.assertEqual(w_rep["reason"], "write_refused")
+        self.assertEqual(w_rep["attempts"], 1)
+        self.assertIsNone(w_rep["answer"])
+
+        def refusing_call(tool, args):
+            if tool == "search":
+                return False, {"error": {"code": "refused", "message": "secret"}}
+            return self.vault.call(tool, args)
+
+        def swallow_refusal(session):
+            try:
+                session("search", dict(query="Alder", scope=["notes"], vault=["org"]))
+            except Exception:
+                return "fallback"
+            return "fallback"
+
+        r_rep = check_answer(refusing_call, target, swallow_refusal,
+                             check_incoming=True, attempts=3)
+        self.assertEqual(r_rep["status"], "unknown")
+        self.assertEqual(r_rep["reason"], "refused")
+        self.assertEqual(r_rep["attempts"], 1)
+        self.assertIsNone(r_rep["answer"])
+        self.assertNotIn("secret", json.dumps(r_rep))
+
+        def broken_search(tool, args):
+            if tool == "search":
+                raise OSError("boom")
+            return self.vault.call(tool, args)
+
+        t_rep = check_answer(broken_search, target, swallow_refusal,
+                             check_incoming=True, attempts=3)
+        self.assertEqual(t_rep["status"], "unknown")
+        self.assertEqual(t_rep["reason"], "transport")
+        self.assertEqual(t_rep["attempts"], 1)
+        self.assertIsNone(t_rep["answer"])
+        self.assertNotIn("boom", json.dumps(t_rep))
+
+    def test_default_receipt_path_preserves_duplicate_pointer_multiplicity(self):
+        # Build a receipt fixture where one correction line repeats the same valid pointer twice.
+        ack, answers = fixture()
+        read = answers["read"]
+        old_lid = read["lines"][0]["loc"]["line_id"]
+        token = f"[[Schedule#^{old_lid}]]"
+        read["text"] = read["text"].replace(token, f"{token} {token}")
+        digest = checksum(read["text"].encode())
+        quotes = [s for s in read["text"].split("\n") if s.startswith("- [")]
+        new_lid = sha256(quotes[2][2:].strip().encode()).hexdigest()[:12]
+        ack.update(checksum=digest, written=[dict(line=3, line_id=new_lid)])
+        read["loc"]["checksum"] = digest
+        for idx, line in enumerate(read["lines"]):
+            line["loc"]["checksum"] = digest
+            if idx == 2:
+                line["loc"]["line_id"] = new_lid
+                line["pointers"] = line["pointers"] * 2
+        new_loc = read["lines"][2]["loc"]
+        old_loc = read["lines"][0]["loc"]
+        read["lines"][0]["superseded_by"] = [new_loc, new_loc]
+        read["superseded"] = [dict(line=1, by=[new_loc, new_loc])]
+        for idx, hit in enumerate(answers["search"]["hits"]):
+            hit["loc"] = read["lines"][idx]["loc"]
+            hit["line"] = read["lines"][idx]
+            hit["text"] = [quotes[idx]]
+            if idx == 0:
+                hit["superseded_by"] = [new_loc, new_loc]
+        edges = answers["links"]["edges"]
+        for idx in range(3):
+            edges[idx]["from"] = read["lines"][idx]["loc"]
+        edges[3]["from"] = new_loc
+        edges[3]["to"] = old_loc
+        edges.append(deepcopy(edges[3]))
+
+        # Both duplicate edges present -> fresh.
+        ok_rep = check(lambda tool, args: (True, json.loads(json.dumps(answers[tool]))),
+                       ack, attempts=1)
+        self.assertEqual(ok_rep["status"], "fresh")
+
+        # Dropping one duplicate edge must NOT pass.
+        answers["links"]["edges"].pop()
+        bad_rep = check(lambda tool, args: (True, json.loads(json.dumps(answers[tool]))),
+                        ack, attempts=1)
+        self.assertNotEqual(bad_rep["status"], "fresh")
 
 
 if __name__ == "__main__":
