@@ -1248,12 +1248,17 @@ function LiveAtlas({
     ![...snapshot.vaults.values()].some((v) => v.refreshing) &&
     vaultErrors.length === 0 &&
     snapshot.pendingAsOf === undefined;
+  const pendingSelection =
+    loc.note !== null &&
+    focusedVault !== null &&
+    (overview?.vaults.some((vault) => vault.id === focusedVault) ?? false) &&
+    (focusedState === undefined || focusedState.status === 'loading');
   const firstRun = useFirstRun(
     store,
     snapshot,
     openedAt !== location.key && !location.search && filterCount === 0,
     readyEmpty,
-    Boolean(read.loading || read.error || repositories.error),
+    Boolean(pendingSelection || read.loading || read.error || repositories.error),
   );
   // The first steps (onboarding/) are for a memory the server has counted no note, source or
   // unreadable file in. Its repositories say nothing of that: `exograph init --repo .` makes

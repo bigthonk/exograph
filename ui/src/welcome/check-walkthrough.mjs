@@ -32,6 +32,30 @@ const ALLOWED_READ_CALLS = new Set([
   'POST /api/search',
 ]);
 
+function safeDecode(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+function hasSampleLeak(url, body = '') {
+  if (SAMPLE_TEXT.test(url.pathname) || SAMPLE_TEXT.test(safeDecode(url.pathname))) return true;
+  if (SAMPLE_TEXT.test(url.search) || SAMPLE_TEXT.test(safeDecode(url.search))) return true;
+  for (const [key, value] of url.searchParams.entries()) {
+    if (SAMPLE_TEXT.test(key) || SAMPLE_TEXT.test(value)) return true;
+  }
+  return SAMPLE_TEXT.test(body) || SAMPLE_TEXT.test(safeDecode(body));
+}
+
+// Self-check: percent-encoded sample paths must be caught by the leakage detector.
+assert.equal(
+  hasSampleLeak(new URL('http://example.test/api/graph?note=support%2Fhandoff.md')),
+  true,
+);
+assert.equal(hasSampleLeak(new URL('http://example.test/api/graph?note=roadmap.md')), false);
+
 async function checkAxe(page, label) {
   const result = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
@@ -110,14 +134,17 @@ try {
       });
       const page = await context.newPage();
       const apiCalls = [];
-      const apiPayloads = [];
+      const sampleLeaks = [];
       let inFlight = 0;
       const isStream = (url) => url.pathname === '/api/events';
       page.on('request', (req) => {
         const url = new URL(req.url());
         if (url.pathname.startsWith('/api/')) {
+          const body = req.postData() ?? '';
           apiCalls.push(`${req.method()} ${url.pathname}`);
-          apiPayloads.push(`${req.method()} ${url.pathname}${url.search} ${req.postData() ?? ''}`);
+          if (hasSampleLeak(url, body)) {
+            sampleLeaks.push(`${req.method()} ${url.pathname}${url.search}`);
+          }
           if (!isStream(url)) inFlight += 1;
         }
       });
@@ -228,10 +255,9 @@ try {
       await page.keyboard.press('Escape');
 
       // Every API call in the entire session stayed strictly within the read-only allowlist
-      // and carried no sample identifiers in query strings or request bodies.
+      // and carried no sample identifiers (raw or percent-encoded) in URLs or request bodies.
       const unexpected = apiCalls.filter((call) => !ALLOWED_READ_CALLS.has(call));
       assert.deepEqual(unexpected, [], `${theme}: unexpected non-read API calls`);
-      const sampleLeaks = apiPayloads.filter((payload) => SAMPLE_TEXT.test(payload));
       assert.deepEqual(sampleLeaks, [], `${theme}: sample data leaked into API request`);
       await context.close();
     }

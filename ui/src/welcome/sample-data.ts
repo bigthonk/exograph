@@ -122,7 +122,7 @@ export function buildTextAlternative(state: WalkthroughSnapshot): readonly TextA
             `Unverified answer (${oldLine.id}, ${oldLine.date}): ${oldLine.text}`,
             `Provenance: ${oldLine.author} (${oldLine.authorKind}), ${oldLine.tag}, cites ${oldLine.sourceTitle} (${oldLine.sourcePath}).`,
             state.keptThursday
-              ? 'Chosen action: Kept the Thursday inference. No correction link exists yet, so dependent notes still plan for Thursday.'
+              ? `Chosen action: Kept the Thursday inference. No correction link exists yet, so ${dependentNote.title} (${dependentNote.path}) still plans for Thursday.`
               : 'Next action: Choose Change to Wednesday to record a linked correction, or Keep Thursday guess to see what happens without one.',
           ],
     },

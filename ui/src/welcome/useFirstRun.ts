@@ -51,27 +51,8 @@ export function useFirstRun(
   const requested = retry !== undefined && 'forOverview' in retry;
   const failure = requested ? undefined : retry;
   const hasVaultError = [...snapshot.vaults.values()].some((vault) => vault.status === 'error');
-  // Reopening waits for a ready overview without overview, vault, selected-note, date or
-  // retained status failures, so server errors and refusals stay visible instead of being
-  // masked by sample data.
-  const showReopened =
-    reopened &&
-    snapshot.status === 'ready' &&
-    overview !== null &&
-    !snapshot.error &&
-    !snapshot.asOfError &&
-    !hasVaultError &&
-    !subordinateError &&
-    failure === undefined;
-  // Leaving an explicitly reopened walkthrough suppresses automatic Welcome only for that
-  // returned navigation entry, without permanently dismissing first-run on future visits.
-  const [shownReopened, setShownReopened] = useState(showReopened);
+  const [shownReopened, setShownReopened] = useState(false);
   const [leftAtKey, setLeftAtKey] = useState<string | null>(null);
-  if (showReopened && !shownReopened) setShownReopened(true);
-  if (!reopened && shownReopened) {
-    setShownReopened(false);
-    setLeftAtKey(location.key);
-  }
   const enabled =
     !reopened &&
     !dismissed &&
@@ -80,6 +61,34 @@ export function useFirstRun(
     landing &&
     snapshot.asOf === null &&
     !snapshot.asOfError;
+  // The graph counts only derived notes. Check for sources and repositories
+  // before replacing the Atlas. Keep it mounted while the check is pending.
+  // Keep a failed check and its RetryLater countdown across filters, Live
+  // toggles and walkthrough visits. Allow an explicit retry there without replacing a filtered map.
+  const check =
+    empty && !overview?.cut && snapshot.asOf === null && (enabled || retry !== undefined);
+  // A retained status failure blocks reopening only while that check is still applicable
+  // (and therefore visible/retryable in Atlas), or while an explicit status retry is pending.
+  const statusBlocked = (check && failure !== undefined) || requested;
+  // Reopening waits for a ready overview without overview, vault, selected-note, date or
+  // applicable status failures/retries, so server errors and refusals stay visible instead
+  // of being masked by sample data.
+  const showReopened =
+    reopened &&
+    snapshot.status === 'ready' &&
+    overview !== null &&
+    !snapshot.error &&
+    !snapshot.asOfError &&
+    !hasVaultError &&
+    !subordinateError &&
+    !statusBlocked;
+  // Leaving an explicitly reopened walkthrough suppresses automatic Welcome only for that
+  // returned navigation entry, without permanently dismissing first-run on future visits.
+  if (showReopened && !shownReopened) setShownReopened(true);
+  if (!reopened && shownReopened) {
+    setShownReopened(false);
+    setLeftAtKey(location.key);
+  }
   const delay = STARTUP_DELAYS[attempt];
   const starting =
     enabled &&
@@ -97,12 +106,6 @@ export function useFirstRun(
     return () => window.clearTimeout(timer);
   }, [starting, delay, store]);
 
-  // The graph counts only derived notes. Check for sources and repositories
-  // before replacing the Atlas. Keep it mounted while the check is pending.
-  // Keep a failed check and its RetryLater countdown across filters, Live
-  // toggles and walkthrough visits. Allow an explicit retry there without replacing a filtered map.
-  const check =
-    empty && !overview?.cut && snapshot.asOf === null && (enabled || retry !== undefined);
   // A vault listing keeps the same overview, so an explicit retry can finish.
   // A newly accepted overview needs its own counts, even on returning to Now.
   const query = requested || (check && !failure);

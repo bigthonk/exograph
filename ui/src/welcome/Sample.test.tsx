@@ -3,11 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
+import type { ReadResult } from '../api/generated';
 import { answerFromWorld, makeFixtureWorld } from '../atlas/fixture';
 import { graphClient, quietCanvas, renderApp } from '../atlas/test-helpers';
 import { recentNotes, rememberNote, resetRecentNotes } from '../command/recent';
 import { publishMemoryChange } from '../live/changes';
-import { SESSION, STATUS } from '../test/fixtures';
+import { STATUS } from '../test/fixtures';
 import { SAMPLE_PROJECT } from './sample-data';
 import { Sample } from './Sample';
 import { exitWalkthroughSearch, isWalkthroughRequested, walkthroughHref } from './useFirstRun';
@@ -19,18 +20,16 @@ const fresh = {
   repos: [],
 };
 
-const sampleRead = (vault: string, note: string) => ({
-  note: {
+const sampleRead = (vault: string, note: string): ReadResult => ({
+  loc: {
     vault,
     note,
-    lines: [1, 1] as [number, number],
+    lines: [1, 1],
     checksum: `sha256:${'a'.repeat(64)}`,
   },
-  title: 'Existing note',
   text: '# Existing note\n',
   lines: [],
   truncated: false,
-  by: { actor: SESSION.caller.actor, kind: 'human' as const },
 });
 
 const empty = {
@@ -194,6 +193,28 @@ describe('Sample correction walkthrough', () => {
       within(dialog).queryByRole('region', { name: 'Accessible text alternative' }),
     ).toBeNull();
 
+    // Re-applying Change to Wednesday confirms Follow and Inspect were reset too.
+    await user.tab({ shift: true });
+    expect(change).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(within(dialog).getByRole('button', { name: 'Follow the correction' })).toHaveAttribute(
+      'aria-disabled',
+      'false',
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Inspect why Thursday no longer holds' }),
+    ).toHaveAttribute('aria-disabled', 'true');
+    expect(
+      within(dialog).queryByRole('region', { name: 'Why the old answer no longer holds' }),
+    ).toBeNull();
+    expect(within(dialog).queryByText(/Updated plan:/)).toBeNull();
+
+    // Reset once more so the exit sequence starts from the clean initial state.
+    await user.tab();
+    expect(reset).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(within(dialog).queryByText('Superseded')).toBeNull();
+
     // No writes, no extra requests, no storage or recent-item leakage during the entire walkthrough.
     expect(client.calls).toEqual(callsBefore);
     expect(client.graphCalls).toEqual(graphsBefore);
@@ -233,6 +254,9 @@ describe('Sample correction walkthrough', () => {
     expect(textRegion).toHaveTextContent(/We ship on Thursdays\./);
     expect(textRegion).not.toHaveTextContent(/We ship on Wednesdays/);
     expect(textRegion).not.toHaveTextContent(/Superseded/i);
+
+    await user.click(screen.getByRole('button', { name: 'Keep Thursday guess' }));
+    expect(textRegion).toHaveTextContent(/Support handoff \(support\/handoff\.md\)/);
 
     await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
     expect(textRegion).toHaveTextContent(/We ship on Wednesdays/);
@@ -407,12 +431,26 @@ describe('reopening the walkthrough in a populated root', () => {
     expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
   });
 
-  it('keeps a retained status failure visible and retryable when navigating to /atlas?walkthrough=1', async () => {
+  it('keeps a retained status failure visible and waits for a deferred retry before reopening', async () => {
     const user = userEvent.setup();
     const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+    let finishRetry: (() => void) | undefined;
+    let rejectRetry: ((error: Error) => void) | undefined;
     const call = vi
       .spyOn(client, 'call')
-      .mockRejectedValueOnce(new ApiError(503, 'internal', 'Busy'));
+      .mockRejectedValueOnce(new ApiError(503, 'internal', 'Busy'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<typeof fresh>((_, reject) => {
+            rejectRetry = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<typeof fresh>((resolve) => {
+            finishRetry = () => resolve(fresh);
+          }),
+      );
     const router = renderApp(client, '/');
     expect(await screen.findByRole('alert')).toHaveTextContent('Busy');
     await act(() => router.navigate('/atlas?walkthrough=1'));
@@ -420,9 +458,90 @@ describe('reopening the walkthrough in a populated root', () => {
     expect(alert).toBeVisible();
     expect(alert).toHaveTextContent('Busy');
     expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
-    call.mockRestore();
+
+    // Start retry #1 and hold it pending: walkthrough must NOT open prematurely.
     await user.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+    await act(async () => {
+      rejectRetry?.(new ApiError(503, 'internal', 'Still busy'));
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still busy');
+    expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+
+    // Start retry #2, hold pending, then resolve: walkthrough opens only after success.
+    await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' }));
+    expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+    await act(async () => {
+      finishRetry?.();
+      await Promise.resolve();
+    });
     expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    call.mockRestore();
+  });
+
+  it('reopens at a historical date even if an earlier empty-root status check at Now failed', async () => {
+    const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+    const call = vi
+      .spyOn(client, 'call')
+      .mockRejectedValueOnce(new ApiError(503, 'internal', 'Busy'));
+    const router = renderApp(client, '/');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Busy');
+    await act(() => router.navigate('/atlas?as_of=2026-01-01&walkthrough=1'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    call.mockRestore();
+  });
+
+  it('waits for deferred vault listing and note read before opening so walkthrough progress is not reset', async () => {
+    const user = userEvent.setup();
+    const world = makeFixtureWorld(['eng'], 2);
+    const firstNote = world.vaults[0]?.notes[0]?.path;
+    if (!firstNote) throw new Error('fixture note required');
+
+    let resolveListing: (() => void) | undefined;
+    const listingPromise = new Promise<ReturnType<typeof answerFromWorld>>((resolve) => {
+      resolveListing = () => resolve(answerFromWorld(world, { vault: 'eng' }));
+    });
+    let resolveRead: (() => void) | undefined;
+    const readPromise = new Promise<ReturnType<typeof sampleRead>>((resolve) => {
+      resolveRead = () => resolve(sampleRead('eng', firstNote));
+    });
+
+    const client = graphClient({
+      answer: (query) => (query.vault ? listingPromise : answerFromWorld(world, query)),
+      tools: { status: STATUS },
+    });
+    let readRequested = false;
+    const original = client.call.bind(client);
+    vi.spyOn(client, 'call').mockImplementation((tool, args, options) => {
+      if (tool === 'read') {
+        readRequested = true;
+        return readPromise;
+      }
+      return original(tool, args, options);
+    });
+
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(firstNote)}&walkthrough=1`);
+    // Overview resolves first, but vault listing is still pending: walkthrough must wait.
+    await waitFor(() => expect(client.graphCalls.some((q) => q.vault === 'eng')).toBe(true));
+    expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+
+    // Resolve listing -> selected-note read starts, still pending: walkthrough still waits.
+    await act(async () => {
+      resolveListing?.();
+      await listingPromise;
+    });
+    await waitFor(() => expect(readRequested).toBe(true));
+    expect(screen.queryByRole('heading', { name: 'Sample memory' })).toBeNull();
+
+    // Resolve read -> walkthrough opens once and retains progress.
+    await act(async () => {
+      resolveRead?.();
+      await readPromise;
+    });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sample memory' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Change to Wednesday' }));
+    expect(screen.getByText('Superseded')).toBeVisible();
   });
 
   it('never masks a refused selected-note read behind the reopened walkthrough', async () => {
