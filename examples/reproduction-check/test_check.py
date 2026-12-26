@@ -1,6 +1,7 @@
 """The lift evaluation and a synthetic routing benchmark."""
 
 import hashlib
+from itertools import permutations
 import json
 import os
 from pathlib import Path
@@ -72,7 +73,11 @@ class Reproduction(unittest.TestCase):
         self.assertEqual(rows["dissent"]["record"], reports[3]["record"])
         self.assertEqual(rows["dissent"]["loc"], reports[3]["loc"])
         self.assertEqual(group["receipts"]["job-19"], [runs[2]])
-        self.assertEqual(result, check.group(runs[::-1], reports[::-1]))
+        for visible in (runs, runs[:-1]):
+            expected = check.group(visible, reports)
+            for ordered_runs in permutations(visible):
+                for ordered_reports in permutations(reports):
+                    self.assertEqual(expected, check.group(ordered_runs, ordered_reports))
 
     def test_repeated_reporting_and_conflicts(self):
         runs, reports = fixture("runs.md"), fixture("reports.md")
