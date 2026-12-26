@@ -1,0 +1,244 @@
+"""Exercise the change brief with the portable server in a disposable home."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "examples/dev-memory"))
+from handoff import Handoff, PROJECT, TEAM
+from memory import Session
+
+BINARY = Path(os.environ.get("EXOGRAPH_BINARY", "rattle/rust/target/debug/exograph")).resolve()
+FILE = "src/map.py"
+OTHER = "example.test/lantern/other"
+EXPECTED = {"direct.md", "current.md", "consumer.md", "reviewed.md", "rename.md"}
+
+
+def line_id(line):
+    return hashlib.sha256(line[2:].encode()).hexdigest()[:12]
+
+
+def size(answer):
+    return len(json.dumps(answer, separators=(",", ":")).encode())
+
+
+class Brief(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        env = patch.dict(os.environ, dict(HOME=str(base), PATH=os.environ["PATH"],
+                                         GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1"), clear=True)
+        env.start()
+        cls.addClassCleanup(env.stop)
+        h = cls.h = Handoff(str(BINARY), base)
+        cls.repo = base / "code"
+        cls.config = base / "scout.json"
+        cls.old = cls.rev()
+        h.git("mv", "src/overview.py", "src/interim.py")
+        h.git("commit", "-qm", "Move overview")
+        h.git("mv", "src/interim.py", FILE)
+        (cls.repo / "README.md").write_text("# Updated Atlas\n")
+        (cls.repo / "icon.bin").write_bytes(b"\0\1")
+        h.git("add", "README.md", "icon.bin")
+        h.git("commit", "-qm", "Rename overview")
+        cls.base = cls.rev()
+        shutil.copytree(cls.repo, base / "other")
+        with (h.root / "exograph.toml").open("a") as out:
+            out.write(f'\n[[repo]]\nurl = "file://{base}/other"\nid = "{OTHER}"\nrefs = ["main"]\n')
+
+        pin = f"code://{PROJECT}/{FILE}#repo_markers@{cls.base}"
+        direct = f"- [decision] Show all (reason: everyone counts) {pin} #stated src:[[Issue 7]] @m1 (2020-01-01)"
+        old = f"- [rule] Use red {pin} #stated (2020-01-01)"
+        legacy = f"- [rule] Use text code://{PROJECT}/legacy.py@{'a' * 40} #stated (2020-01-01)"
+        replaces = f"replaces [[legacy.md#^{line_id(legacy)}]] as rule #stated"
+        guess = f"- [finding] First guess code://{PROJECT}/README.md@{cls.old} #inferred (2020-01-01)"
+        reviewed = "- [decision] Use dots #stated (unsourced - owner fiat, call) (2020-01-01)"
+        notes = {
+            "direct": direct,
+            "old": old,
+            "current": f"- [supersedes] Use blue replaces [[old.md#^{line_id(old)}]] as rule #stated (2021-01-01)",
+            "consumer": "- [decision] Count markers in [[Direct]] #stated (2020-01-01)",
+            "reviewed": reviewed,
+            "reviews/code-links": f"- [linked] [[reviewed.md#^{line_id(reviewed)}]] is about {pin} #stated (2022-01-01)",
+            "rename": f"- [rule] Sort names code://{PROJECT}/src/overview.py#L1@{cls.old} #stated (2020-01-01)",
+            "challenge": f"- [contradiction] Archived too? [[direct.md#^{line_id(direct)}]] #inferred (2022-01-01)",
+            "other": f"- [decision] Other project only {pin.replace(PROJECT, OTHER)} #stated (2020-01-01)",
+            "unrelated": f"- [decision] Write a guide code://{PROJECT}/README.md@{cls.old} #stated (2020-01-01)",
+            "guess": guess,
+            "revised": f"- [supersedes] Second guess [[guess.md#^{line_id(guess)}]] #inferred (2021-01-01)",
+            "future": f"- [rule] Later only {pin} #stated (2999-01-01)",
+            "legacy": legacy,
+            "fork-a": f"- [supersedes] Use icons {replaces} (2021-01-01)",
+            "fork-b": f"- [supersedes] Use pictures {replaces} (2022-01-01)",
+            "inferred": f"- [decision] Guess code://{PROJECT}/legacy.py@{cls.base} #inferred (2020-01-01)",
+        }
+        for name, line in notes.items():
+            h.source(f"{TEAM}/{name}.md", f"# {name.title()}\n\n{line}\n")
+        page = f"code://{PROJECT}/page.py@{cls.base}"
+        fillers = "".join(f"- [finding] Guess {n} {page} #inferred (2020-01-01)\n" for n in range(50))
+        h.source(f"{TEAM}/paged.md", "# Paged\n\n" + fillers + f"- [rule] Last {page} #stated (2020-01-01)\n")
+        h.source("person/mara/hidden.md", f"# Hidden\n\n- [decision] Private only {pin} #stated (2020-01-01)\n")
+        h.source("org/policy.md", "# Policy\n\n- [decision] Extras in [[Direct]] #stated (2020-01-01)\n")
+        h.source("person/theo/notes.md", "# Notes\n\n- [contradiction] "
+                 f"Exclude archived [[direct.md#^{line_id(direct)}]] #inferred (2022-01-01)\n")
+        h.sync()
+
+    @classmethod
+    def rev(cls):
+        return subprocess.check_output(["git", "-C", cls.repo, "rev-parse", "HEAD"], text=True).strip()
+
+    def invoke(self, *args, base="HEAD", repo=PROJECT, config=None, checkout=None, error=False):
+        done = subprocess.run([sys.executable, HERE / "brief.py", "--config", config or self.config,
+                               "--repo", repo, "--base", base, *args], cwd=checkout or self.repo,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode != 0, error, done.stderr)
+        self.assertNotIn("Private only", done.stdout + done.stderr)
+        self.assertNotIn("PATCH_BODY", done.stdout + done.stderr)
+        if error:
+            self.assertFalse(done.stdout)
+            return
+        return json.loads(done.stdout)
+
+    def test_first_five(self):
+        # One path, same identity. Score unique relevant note names in the first five rows.
+        config = self.h.configs["scout"]
+        with Session(config, [config["person"], config["agent"]]) as session:
+            baseline = session.must("links", repo=PROJECT, path=FILE, direction="in",
+                                    kind=["anchor"], verbosity="detailed", limit=50)
+        self.assertFalse(baseline["more"])
+        hits = EXPECTED.intersection(e["from"]["note"] for e in baseline["edges"][:5])
+        print(f"path only: {len(hits)}/5, {size(baseline)} bytes", flush=True)
+        self.assertEqual(hits, {"direct.md"})
+        before = self.h.files()
+        brief = self.invoke("--path", FILE)
+        self.assertEqual(before, self.h.files())
+        self.assertEqual(brief["base"], self.base)
+        rows = {r["loc"]["note"]: r for r in brief["decisions"][:5]}
+        print(f"brief: {len(EXPECTED.intersection(rows))}/5, {size(brief)} bytes", flush=True)
+        self.assertEqual(rows.keys(), EXPECTED)
+        self.assertEqual(list(rows), ["direct.md", "current.md", "consumer.md", "reviewed.md", "rename.md"])
+        self.assertFalse(brief["gaps"])
+        self.assertTrue(all(r["loc"]["vault"] == TEAM for r in rows.values()))
+        direct = rows["direct.md"]
+        self.assertEqual(direct["reason"], "everyone counts")
+        self.assertEqual(direct["sources"][0]["at"], "m1")
+        self.assertEqual(direct["conflicts"][0]["loc"]["note"], "challenge.md")
+        self.assertEqual(len(direct["conflicts"]), 1)
+        self.assertEqual(direct["via"]["kind"], "direct")
+        self.assertEqual(rows["current.md"]["via"]["kind"], "replacement")
+        self.assertEqual(rows["consumer.md"]["via"]["kind"], "indirect")
+        self.assertEqual(rows["reviewed.md"]["via"]["kind"], "indirect")
+        self.assertEqual(rows["rename.md"]["via"]["pin"]["drift"], "gone")
+        self.assertEqual(rows["rename.md"]["via"]["renamed_from"], "src/overview.py")
+        self.assertNotIn("Use red", str(brief))
+        self.assertNotIn("Other project", str(brief))
+        with Session(config, [config["person"], config["agent"]]) as session:
+            for row in rows.values():
+                note, code = [session.must(call["tool"], **call["arguments"]) for call in row["inspect"]]
+                self.assertEqual(note["lines"][0]["loc"]["line_id"], row["loc"]["line_id"])
+                self.assertEqual(code["loc"]["repo"], PROJECT)
+        shutil.rmtree(self.h.root / "index")
+        self.h.sync()
+        self.assertEqual(self.invoke("--path", FILE), brief)
+
+    def test_diff_and_limit(self):
+        f = self.repo / FILE
+        original = f.read_bytes()
+        try:
+            f.write_bytes(original + b"# PATCH_BODY\n")
+            result = self.invoke("--diff", "--limit", "1")
+            self.assertEqual(result["paths"], [FILE])
+            self.assertEqual(len(result["decisions"]), 1)
+            self.assertEqual(result["omitted"], 4)
+        finally:
+            f.write_bytes(original)
+
+    def test_staged_rename(self):
+        new = "src/new name.py"
+        self.h.git("mv", FILE, new)
+        try:
+            result = self.invoke("--diff")
+            self.assertEqual(result["paths"], [FILE, new])
+            self.assertEqual(result["no_visible_pin"], [new])
+            self.assertEqual({r["loc"]["note"] for r in result["decisions"]}, EXPECTED)
+        finally:
+            self.h.git("mv", new, FILE)
+
+    def test_truncated_rename_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            history = Handoff(str(BINARY), Path(tmp))
+            path = "src/overview.py"
+            for i in range(9):
+                new = f"src/move{i}.py"
+                history.git("mv", path, new)
+                history.git("commit", "-qm", "Move file")
+                path = new
+            result = self.invoke("--path", path, checkout=history.base / "code")
+            self.assertIn("Incomplete rename chain", result["gaps"])
+
+    def test_unknown_evidence_and_competing_replacements(self):
+        result = self.invoke("--path", "legacy.py", "--path", "new.py")
+        self.assertEqual(result["no_visible_pin"], ["new.py"])
+        self.assertIn("Unresolved code pin", result["gaps"])
+        a, b = result["decisions"]
+        self.assertEqual([a["statement"], b["statement"]], ["Use icons", "Use pictures"])
+        for left, right in [(a, b), (b, a)]:
+            self.assertEqual(left["conflicts"][0]["loc"], right["loc"])
+            self.assertEqual(left["via"]["pin"]["drift"], "unresolved")
+
+    def test_historical_base(self):
+        result = self.invoke("--path", "src/overview.py", base=self.old)
+        self.assertEqual(result["indexed"], self.base)
+        self.assertEqual(result["base"], self.old)
+        self.assertTrue(result["gaps"])
+        self.assertEqual([r["loc"]["note"] for r in result["decisions"]], ["rename.md"])
+
+    def test_paged_anchors(self):
+        result = self.invoke("--path", "page.py")
+        self.assertEqual([r["statement"] for r in result["decisions"]], ["Last"])
+        self.assertEqual(result["decisions"][0]["loc"]["lines"], [53, 53])
+
+    def test_other_checkout_with_identical_history(self):
+        config = self.config.with_name("other.json")
+        config.write_text(json.dumps(dict(self.h.configs["scout"], project=OTHER)))
+        result = self.invoke("--path", FILE, repo=OTHER, config=config, checkout=self.h.base / "other")
+        self.assertEqual([r["loc"]["note"] for r in result["decisions"]], ["other.md"])
+
+    def test_relations_resolve_only_in_their_own_vault(self):
+        config = self.h.configs["scout"]
+        with Session(config, [config["person"], config["agent"]]) as session:
+            for vault, note in [("org", "policy.md"), ("person/theo", "notes.md")]:
+                self.assertIsNotNone(session.note(vault, note))
+                links = session.must("links", vault=vault, note=note, direction="out", kind=["relation"])
+                self.assertEqual(links["edges"], [])
+
+    def test_drift_and_inferred_replacement(self):
+        result = self.invoke("--path", "README.md")
+        self.assertEqual([r["statement"] for r in result["decisions"]], ["Write a guide"])
+        self.assertEqual(result["decisions"][0]["via"]["pin"]["drift"], "changed")
+        self.assertFalse(result["gaps"])
+
+    def test_no_match_and_errors(self):
+        result = self.invoke("--path", "new file.py")
+        self.assertEqual(result["no_visible_pin"], ["new file.py"])
+        self.assertEqual(result["decisions"], [])
+        self.assertFalse(result["gaps"])
+        self.invoke("--path", FILE, repo=OTHER, error=True)
+        self.invoke("--path", FILE, base="unknown-ref", error=True)
+        self.invoke("--path", "../map.py", error=True)
+        self.invoke("--path", FILE, "--diff", error=True)
+        self.invoke("--path", FILE, "--limit", "0", error=True)
+        self.invoke("--path", FILE, checkout=self.repo / ".git", error=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

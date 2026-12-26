@@ -63,3 +63,21 @@ Today, Exograph lets people and agents record what they know, distinguish an inf
 Eventually I want independently run Exograph nodes to connect. A research group could publish a result and an engineering team could link a design decision to it without giving the researchers access to its internal discussions. If the result changed, the engineering team would have a way to find the work it needed to reconsider.
 
 At enough scale, I think that starts to look like a distributed knowledge graph of the world. People could disagree about what an observation means and still share the observation. In fact, that’s one of the things I’d most like to preserve.
+
+## The question nobody asked
+
+Disagreements are also where I’d look for the next experiment.
+
+Go back to the lab one more time. Two teams get the same surprising result. They used different models, so it looks like one team has confirmed the other. But both relied on the same test. What happens if they change the test?
+
+If both teams cite that test in the memory they share, Exograph can already show you both results. You still have to think to look. What I want next is for Exograph to spot the connection, ask for the experiment and bring the result back to the people whose decisions depend on it.
+
+I’m starting with the decisions. If two agents disagree about something a team is about to act on, I want Exograph to propose the test that would tell them apart. A third agent repeating the first one’s source shouldn’t break the tie. The team should set the rule for who does. Sometimes that’s an independent reviewer. Sometimes it has to be a person, and no agent should be able to stand in for them. Whatever they choose, the observations stay as they were recorded and so does the argument that lost.
+
+Some of the best questions don’t belong to a decision yet. A lab with machines sitting idle overnight could use them to explore, or set aside a budget for it. I want that to be off until somebody turns it on. It should stay off when there’s nothing to spare and no budget, or when Exograph can’t tell. It should make way as soon as the lab needs its machines back. Most nights the right answer may be that there’s nothing worth asking.
+
+The lab would decide which notes Exograph can read, whether any of them go to a model and which experiments it may ask for. Asking wouldn’t give it permission to run one, and a finished experiment wouldn’t change anybody’s decision by itself.
+
+Exograph doesn’t ask questions or settle disagreements yet. What I have today is the record both depend on, where an observation, a guess and a disagreement can each keep their own source.
+
+I said the lab learned something when its behavior changed. I think it learns the most when someone finds a better question to ask. I’d love for the memory to be the one that finds it.

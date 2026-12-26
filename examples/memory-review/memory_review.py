@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 
 BINARY = Path(__file__).resolve().parents[2] / "rattle/rust/target/debug/exograph"
 
@@ -20,7 +21,7 @@ KINDS = {
     "pointer_missing": "A replacement or objection names a line that is not there, "
                        "so the line it meant may still read as current.",
     "source_missing": "A cited source is not in the vault.",
-    "code_unavailable": "The repository or commit of a code pin is not here, so nothing was compared.",
+    "code_unavailable": "The server could not compare the pinned code with the indexed head.",
     "code_gone": "The pinned file or symbol is not at the indexed head. It was renamed, moved or removed.",
     "code_changed": "The pinned symbol has other text at the indexed head.",
     "place_changed": "The pinned lines or file have other text at the indexed head. "
@@ -28,6 +29,19 @@ KINDS = {
     "no_evidence": "The line cites no source and no code, and does not say who decided it.",
 }
 RANK = {kind: at for at, kind in enumerate(KINDS)}
+
+# Tie breaks for repairs follow the severity of the underlying reference findings.
+CHECKS = {
+    "pointer_missing": "Check the note and line id in this vault against the intended decision.",
+    "source_missing": "Check the source title in this vault and look for a move or rename.",
+    "repo_unavailable": "Check the repository id, mirror access and index status before checking pins.",
+    "revision_missing": "Check the full commit id and whether this mirror has its history.",
+    "code_gone": "Look for a rename, move or removal at the indexed head.",
+    "code_changed": "Compare the pinned symbol with its current definition.",
+    "place_changed": "Compare the pinned text with the indexed file and check for unrelated edits.",
+    "unknown": "Inspect the full citation on this line. For code, confirm the revision and repository status.",
+}
+REPAIR_RANK = {cause: at for at, cause in enumerate(CHECKS)}
 
 CLAIMS = ["decision", "supersedes", "contradiction"]
 PAGE = 100         # lines asked for in one search
@@ -323,10 +337,11 @@ def findings_of(claim, rechecked):
     """(kind, what is cited, details) for each thing about this line that asks for a look."""
     for pointer in claim.pointers:
         if pointer["type"] in ("supersedes", "contradicts") and not pointer["resolved"]:
-            yield "pointer_missing", f'[[{pointer["target"]}#^{pointer["line_id"]}]]', {}
+            more = {"cited_cut": True} if pointer.get("cut") else {}
+            yield "pointer_missing", f'[[{pointer["target"]}#^{pointer["line_id"]}]]', more
     for source in claim.sources:
         if not source["resolved"]:
-            yield "source_missing", source["target"], {}
+            yield "source_missing", source["target"], {"cited_cut": True} if source.get("cut") else {}
     for pin in claim.anchors:
         if pin["drift"] == "none":
             continue
@@ -335,6 +350,9 @@ def findings_of(claim, rechecked):
         else:
             kind = {"gone": "code_gone", "unresolved": "code_unavailable"}[pin["drift"]]
         more = {"basis": pin["basis"]}
+        if pin.get("cut"):
+            yield kind, pin["anchor"], {**more, "cited_cut": True}
+            continue
         if pin.get("head"):
             more["indexed_head"] = pin["head"]
             if pin["drift"] == "changed":
@@ -352,7 +370,7 @@ def rechecked_places(claim):
     out = {}
     for by in claim.endorsed_by:
         for pin in by.anchors:
-            if pin["drift"] == "none":
+            if pin["drift"] == "none" and not pin.get("cut"):
                 out.setdefault(place_of(pin["anchor"]), by.loc())
     return out
 
@@ -360,20 +378,29 @@ def rechecked_places(claim):
 def listed(rows):
     """One entry for each thing cited, with every line that cites it."""
     out = {}
-    for claim, (kind, cited, more) in rows:
-        found = out.setdefault((RANK[kind], cited or "", json.dumps(more.get("rechecked_by"))),
+    for at, (claim, (kind, cited, more)) in enumerate(rows, 1):
+        # Two targets shortened by the server can have the same prefix.
+        separate = at if more.get("cited_cut") else 0
+        found = out.setdefault((RANK[kind], cited or "", json.dumps(more.get("rechecked_by")), separate),
                                {"kind": kind, "why": KINDS[kind], "cited": cited, **more, "lines": []})
         if claim.loc() not in found["lines"]:
             found["lines"].append(claim.loc())
     done = []
     for _, found in sorted(out.items(), key=lambda item: item[0]):
         lines = found.pop("lines")
-        if len(found["cited"] or "") > CITED:
-            found.update(cited=found["cited"][:CITED], cited_cut=True)
-            found.pop("at_head", None)
         fill(found, "lines", lines)
         done.append(found)
     return done
+
+
+def fill_findings(item, findings):
+    """Shorten citations only after grouping on the full targets."""
+    fill(item, "findings", findings)
+    for at, found in enumerate(item["findings"]):
+        if len(found["cited"] or "") > CITED:
+            short = dict(found, cited=found["cited"][:CITED], cited_cut=True)
+            short.pop("at_head", None)
+            item["findings"][at] = short
 
 
 def shown(claim, on):
@@ -514,22 +541,104 @@ def items_of(group, ties, claims, on):
     if len(active) > 1:
         findings.insert(0, competing(active, ties, claims))
     if findings:
-        work = {"decision": group_name(group),
+        work = {"decision": group_name(group), "findings": findings,
                 "kinds": sorted({found["kind"] for found in findings}, key=RANK.get)}
-        fill(work, "findings", findings)
         fill(work, "statements", [shown(claim, on) for claim in active])
         earlier = [claim for claim in group if claim.state != "active"]
         if earlier:
             fill(work, "earlier", [shown(claim, on) for claim in earlier])
     if past:
         history = {"decision": group_name(group)}
-        fill(history, "findings", listed(past))
+        fill_findings(history, listed(past))
         behind = {claim.key: claim for claim, _ in past}
         fill(history, "statements", [shown(claim, on) for claim in behind.values()])
     return work, history
 
 
-def report(call, on, vault=None, limit=10, skip=0, budget=SCAN):
+def repository_heads(call, coverage):
+    """Concise status omits healthy repositories. Only a complete list identifies absent ones."""
+    try:
+        status = call("status", verbosity="detailed")
+    except Failed:
+        coverage.partial("repository details could not be read")
+        return None
+    heads = {}
+    for row in status["repos"]:
+        indexed = heads.setdefault(row["repo"], set())
+        if row.get("indexed"):
+            indexed.add(row["indexed"])
+    if was_cut(status) or status["server"].get("config_error") or len(heads) != status["totals"]["repos"]:
+        coverage.partial("repository details were incomplete, so unavailable pins are shown separately")
+        return None
+    return heads
+
+
+def repair_key(found, vault, heads):
+    """Return a cause and its target. Never infer a shared cause from 'unresolved' alone."""
+    kind, cited = found["kind"], found["cited"]
+    if found.get("cited_cut"):
+        return "unknown", vault, cited
+    if kind in ("source_missing", "pointer_missing"):
+        return kind, vault, cited
+    if kind != "code_unavailable":
+        return kind, "", place_of(cited)
+    place, revision = cited.rsplit("@", 1)
+    location = unquote(place.removeprefix("code://").split("#", 1)[0])
+    if heads is not None:
+        # Contract 4.3 uses the longest configured prefix on segment boundaries.
+        repo = max((r for r in heads if location == r or location.startswith(r + "/")),
+                   key=len, default="/".join(location.split("/", 3)[:3]))
+        head = found.get("indexed_head")
+        if not head and not heads.get(repo):
+            return "repo_unavailable", "", repo
+        # An unresolved short id may be ambiguous. Without a head, the comparison
+        # itself may have failed even in an indexed repository.
+        if head and head in heads.get(repo, ()) and len(revision) == len(head):
+            return "revision_missing", "", f"{repo}@{revision}"
+    return "unknown", "", cited
+
+
+def repairs_of(items, call, coverage, skip, limit):
+    """Group open citations before either the decision window or the per-item cap."""
+    heads = repository_heads(call, coverage) if any("code_unavailable" in i["kinds"] for i in items) else None
+    groups, affected, count = {}, set(), 0
+    for item in items:
+        position, decision = item["position"], item["decision"]
+        for found in item["findings"]:
+            if found["cited"] is None:  # competing statements and no_evidence have no broken target
+                continue
+            cause, vault, target = repair_key(found, decision["vault"], heads)
+            key = cause, vault, target, count + 1 if cause == "unknown" else 0
+            members = groups.setdefault(key, {})
+            members.setdefault(position, []).append(found)
+            affected.add(position)
+            count += 1
+
+    def order(key):
+        return -len(groups[key]), REPAIR_RANK[key[0]], key
+
+    page = window(sorted(groups, key=order), skip, limit)
+    rows = []
+    for at, key in enumerate(page["items"], page["skipped"] + 1):
+        cause, vault, target, _ = key
+        members = groups[key]
+        row = {"position": at, "cause": cause, "target": target[:CITED], "next_check": CHECKS[cause],
+               "affected": len(members), "findings": sum(map(len, members.values()))}
+        if vault:
+            row["vault"] = vault
+        if len(target) > CITED or any(f.get("cited_cut") for findings in members.values() for f in findings):
+            row["target_cut"] = True
+        decisions = []
+        for position, findings in members.items():
+            member = {"position": position, "decision": items[position - 1]["decision"]}
+            fill_findings(member, findings)
+            decisions.append(member)
+        fill(row, "decisions", decisions)
+        rows.append(row)
+    return {**page, "items": rows, "affected": len(affected), "findings": count}
+
+
+def report(call, on, vault=None, limit=10, skip=0, budget=SCAN, grouped=False):
     coverage = Coverage()
     claims, pointers = load(call, coverage, on, vault, budget)
     decided = about_decisions(claims, pointers)
@@ -563,6 +672,9 @@ def report(call, on, vault=None, limit=10, skip=0, budget=SCAN):
     for at, item in enumerate(open_items, 1):
         item["position"] = at
         item["why_here"] = why_here(at, item["kinds"], open_items[at - 2]["kinds"] if at > 1 else None)
+    repairs = repairs_of(open_items, call, coverage, skip, limit) if grouped else None
+    for item in open_items:
+        fill_findings(item, item["findings"])
     reasons = sorted(coverage.reasons)
     read = {"complete": not reasons, "reasons": reasons[:MORE_REASONS], "vaults": sorted(coverage.vaults),
             "lines": coverage.lines, "decisions_with_nothing_to_recheck": clear,
@@ -577,6 +689,7 @@ def report(call, on, vault=None, limit=10, skip=0, budget=SCAN):
                   "are in the order of vault, note and line."},
         "open": window(open_items, skip, limit),
         "set_aside": window(aside, skip, limit),
+        **({"repairs": repairs} if grouped else {}),
     }
 
 
@@ -663,6 +776,23 @@ def show_findings(item):
     omitted(item, "findings")
 
 
+def show_repairs(queue):
+    print(f'\nREPAIRS ({queue["total"]}) for {queue["findings"]} reference findings '
+          f'across {queue["affected"]} decisions, by affected decisions then severity')
+    for row in queue["items"]:
+        target = (row["vault"] + " / " if "vault" in row else "") + row["target"]
+        print(f'\n{row["position"]}. {row["cause"].upper()}  ' + display(target)
+              + (" …" if row.get("target_cut") else ""))
+        print(f'   Decisions affected: {row["affected"]}. Findings: {row["findings"]}. {row["next_check"]}')
+        for member in row["decisions"]:
+            print(f'   Decision {member["position"]}. ' + display(where(member["decision"])))
+            show_findings(member)
+        omitted(row, "decisions")
+    if queue["more"]:
+        print(f'\n… {queue["more"]} more repairs. Use --skip {queue["skipped"] + len(queue["items"])}')
+    print("\nINDIVIDUAL DECISIONS")
+
+
 def show(out):
     read, queue, aside = out["coverage"], out["open"], out["set_aside"]
     print(f'{queue["total"]} decisions to recheck on {out["on"]}')
@@ -678,6 +808,8 @@ def show(out):
                   f'{read["decisions_with_nothing_to_recheck"]} decisions had nothing to recheck, and '
                   f'{read["decisions_with_nothing_in_effect"]} have no statement in effect.'))
     print("A finding asks a person to look. It does not make a decision wrong, and nothing was written.")
+    if "repairs" in out:
+        show_repairs(out["repairs"])
     print("Order: " + " > ".join(out["order"]["kinds"]) + ". Then vault, note and line.")
     for item in queue["items"]:
         print(f'\n{item["position"]}. ' + display(where(item["decision"])))
@@ -733,17 +865,18 @@ def main():
     parser.add_argument("--vault", type=filled, help="only this vault")
     parser.add_argument("--on", type=day, default=datetime.date.today().isoformat(),
                         help="the day the decisions should hold (default: today)")
-    parser.add_argument("--limit", type=number(1, 50), default=10, help="decisions shown (1 to 50)")
-    parser.add_argument("--skip", type=number(0, 999999999), default=0, help="decisions to pass over")
+    parser.add_argument("--limit", type=number(1, 50), default=10, help="items per queue (1 to 50)")
+    parser.add_argument("--skip", type=number(0, 999999999), default=0, help="items to pass over in each queue")
     parser.add_argument("--scan", type=number(1, 20000), default=SCAN,
                         help="lines read of the endorsements, of the replacements and objections, and of the "
                              f"decisions (each 1 to 20000, default {SCAN})")
+    parser.add_argument("--grouped", action="store_true", help="also rank common repairs of broken references")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     who = ["--as", args.identity] + [part for one in args.behind for part in ("--for", one)]
     try:
         call = client(str(Path(args.binary).resolve()), args.root, who)
-        out = report(call, args.on, args.vault, args.limit, args.skip, args.scan)
+        out = report(call, args.on, args.vault, args.limit, args.skip, args.scan, args.grouped)
     except (OSError, RuntimeError, ValueError, Failed) as error:
         parser.error(display(error))
     if args.json:

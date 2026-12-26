@@ -1,28 +1,13 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import type { NoteAppendArgs, ReadResult } from '../api/generated';
+import type { ReadResult } from '../api/generated';
 import { useToolQuery } from '../api/hooks';
 import { Button } from '../components/Button';
 import { ErrorState, LoadingState } from '../components/states';
-import { inspectLineHref, parseLine, rawLine } from '../provenance';
-
-function testNote(person: string) {
-  const marker = crypto.randomUUID().slice(0, 13);
-  return {
-    vault: `person/${person}`,
-    note: `connection-${marker}.md`,
-    title: `Connection ${marker}`,
-    observations: [
-      {
-        category: 'decision',
-        text: `Use ${marker} for this connection test`,
-        provenance: 'stated',
-        unsourced: 'setup chat',
-      },
-    ],
-  } satisfies NoteAppendArgs;
-}
+import { inspectLineHref, rawLine } from '../provenance';
+import { expectedWriter, savedLine, testNote } from './marker';
+import { Prompt } from './Prompt';
 
 function Receipt({
   data,
@@ -35,14 +20,7 @@ function Receipt({
   actor: string;
   agent: string;
 }) {
-  const line = data.lines?.find(
-    (item) =>
-      item.category === 'decision' &&
-      item.provenance === 'stated' &&
-      item.loc.vault === test.vault &&
-      item.loc.note === test.note &&
-      parseLine(rawLine(data, item) ?? '').body === test.observations[0]?.text,
-  );
+  const line = savedLine(data, test);
   if (!line) {
     return (
       <p>
@@ -51,12 +29,7 @@ function Receipt({
     );
   }
   const { author, loc } = line;
-  const matches =
-    author.actor === agent &&
-    author.kind === 'ai' &&
-    author.chain.length === 2 &&
-    author.chain[0] === actor &&
-    author.chain[1] === agent;
+  const matches = expectedWriter(author, actor, agent);
   return (
     <section aria-label="Saved note" className="space-y-2 rounded-md border border-line p-4">
       {!matches ? (
@@ -116,25 +89,15 @@ function Attempt({
   fresh: boolean;
   restart: () => void;
 }) {
-  const [test] = useState(() => testNote(person));
+  const [test] = useState(() => testNote(`person/${person}`));
   const actor = `person:${person}`;
   const prompt = `Use only the exograph MCP tools. Call status first. Stop unless the chain is ${actor} then ${agent} and ${test.vault} is writable. I choose the following test marker. Call note_append once with these exact arguments: ${JSON.stringify(test)}. Read that note back with read and report the agent, vault and line. Do not use the shell or edit files.`;
-  const [copy, setCopy] = useState('');
   const [checking, setChecking] = useState(false);
   const { data, error, loading, reload } = useToolQuery(
     'read',
     checking ? { vault: test.vault, note: test.note, verbosity: 'detailed' } : null,
   );
   const alert = error && error.code !== 'not_found' && error.code !== 'not_indexed' ? error : null;
-
-  async function copyPrompt() {
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setCopy('Prompt copied.');
-    } catch {
-      setCopy('Select the prompt and copy it by hand.');
-    }
-  }
 
   return (
     <section className="space-y-3 border-t border-line pt-5">
@@ -143,27 +106,7 @@ function Attempt({
         Paste this once in a new chat and approve the test write. Keep this page open. It checks for
         a new Markdown note under <code>vaults/{test.vault}/</code> in this root.
       </p>
-      <textarea
-        aria-label="Test prompt"
-        autoFocus={fresh}
-        readOnly
-        rows={6}
-        value={prompt}
-        onFocus={(event) => {
-          event.currentTarget.select();
-        }}
-        className="w-full rounded-md border border-line-control bg-surface-2 p-3 font-mono text-mono"
-      />
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          onClick={() => {
-            void copyPrompt();
-          }}
-        >
-          Copy prompt
-        </Button>
-        <span role="status">{copy}</span>
-      </div>
+      <Prompt label="Test prompt" button="Copy prompt" prompt={prompt} fresh={fresh} />
       <p>After the assistant replies, read the note here.</p>
       <Button
         variant="primary"

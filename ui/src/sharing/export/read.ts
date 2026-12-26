@@ -1,11 +1,18 @@
 // The reading behind an export: the notes of the recap's projects at both ends of the
 // period, listed again each time with the access the viewer has at that moment, and held
 // against the viewer's exclusions. It only reads (`GET /api/session`, `GET /api/graph`, and
-// `read` when a note, a folder or a word is excluded), and any answer that is not whole makes the listing
-// incomplete, from which nothing is made. The text of a note is looked at and let go here.
+// `read` for exclusions or a selected handoff note). An incomplete listing makes nothing.
+// Only a text handoff keeps observations from the selected note, checked on the very same spans.
 
 import type { ApiClient } from '../../api/client';
-import type { GraphEdge, GraphNote, NoteLoc, ReadArgs, Session } from '../../api/generated';
+import type {
+  GraphEdge,
+  GraphNote,
+  NoteLoc,
+  ReadArgs,
+  ReadResult,
+  Session,
+} from '../../api/generated';
 import {
   excludesCategory,
   excludesPath,
@@ -14,6 +21,7 @@ import {
   type Rules,
 } from '../../briefing/rediscovery/exclusions';
 import { inScope, type Scope } from '../../briefing/scope';
+import { draftOf, type Draft } from './handoff-text';
 import {
   accessKey,
   callerKey,
@@ -42,7 +50,9 @@ export interface ReadShare {
     viewer: Session,
     signal: AbortSignal,
     onSession?: (session: Session) => void,
-  ): Promise<ShareReading>;
+    /** Only for a private text handoff. The key must occur in the fresh listing. */
+    handoffKey?: string,
+  ): Promise<ShareReading & { draft?: Draft }>;
   /** Which projects it lists. Another one ends an open export. */
   readonly projects: string;
 }
@@ -74,7 +84,9 @@ export function shareReader(
   scopes: readonly Scope[],
   budget: Budget = BUDGET,
 ): ReadShare {
-  const read = async (...[ends, rules, viewer, signal, onSession]: Parameters<ReadShare>) => {
+  const read = async (
+    ...[ends, rules, viewer, signal, onSession, handoffKey]: Parameters<ReadShare>
+  ) => {
     const ask = async () => {
       const answer = await api.session({ signal });
       signal.throwIfAborted();
@@ -86,10 +98,32 @@ export function shareReader(
     // A project out of reach is not asked for, and not mentioned.
     const mine = scopes.filter((scope) => session.vaults.read.includes(scope.vault));
     let read: Omit<ShareReading, 'session'>;
+    const spans: ReadResult[] = [];
+    let selected: GraphNote | undefined;
     try {
       const before = await list(api, mine, ends.before, budget.pages, signal);
       const after = await list(api, mine, ends.after, budget.pages, signal);
-      const judged = await judge(api, [before, after], rules, budget, signal);
+      if (
+        handoffKey &&
+        before.complete &&
+        after.complete &&
+        !session.cut &&
+        !session.caller.cut &&
+        !session.vaults.cut &&
+        accessKey(session) === accessKey(viewer)
+      ) {
+        selected = after.notes.find(
+          (n) => noteKey(n.vault, n.path) === handoffKey && !n.cut && !isSource(n) && isVisible(n),
+        );
+      }
+      const judged = await judge(
+        api,
+        [before, after],
+        rules,
+        budget,
+        signal,
+        selected && handoffKey ? { key: handoffKey, spans } : undefined,
+      );
       const listing = ({ day, notes, complete }: Raw): Listing => ({
         ...{ day, notes, complete },
         ...judged,
@@ -106,7 +140,20 @@ export function shareReader(
     // The lists belong to one viewer and one reach, or to nobody.
     const steady = accessKey(now) === accessKey(session);
     const held = (listing: Listing) => ({ ...listing, complete: listing.complete && steady });
-    return { session: now, before: held(read.before), after: held(read.after) };
+    const draft =
+      steady &&
+      selected &&
+      handoffKey &&
+      !read.after.excluded.has(handoffKey) &&
+      !read.after.unchecked.has(handoffKey)
+        ? draftOf(selected, ends.after, spans, rules)
+        : undefined;
+    return {
+      session: now,
+      before: held(read.before),
+      after: held(read.after),
+      ...(draft ? { draft } : {}),
+    };
   };
   const names = scopes.map(({ vault, folder }) => JSON.stringify([vault, folder]));
   return Object.assign(read, { projects: JSON.stringify([...new Set(names)].sort()) });
@@ -216,6 +263,7 @@ async function judge(
   rules: Rules,
   budget: Budget,
   signal: AbortSignal,
+  collect?: { key: string; spans: ReadResult[] },
 ): Promise<Pick<Listing, 'excluded' | 'unchecked'>> {
   const excluded = new Set<string>();
   const unchecked = new Set<string>();
@@ -239,7 +287,8 @@ async function judge(
         (cites.get(key) ?? []).some(citesExcluded)
       )
         excluded.add(key);
-      else if (deep && isVisible(note) && !isSource(note)) open.set(key, note);
+      else if ((deep || collect?.key === key) && isVisible(note) && !isSource(note))
+        open.set(key, note);
     }
   }
   // The first that fails ends the reading, and with it whatever the others still ask for.
@@ -253,7 +302,15 @@ async function judge(
   const worker = async () => {
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       const [key, note] = next;
-      const verdict = await lookThrough(api, note, rules, named, budget.spans, failed.signal);
+      const verdict = await lookThrough(
+        api,
+        note,
+        rules,
+        deep ? named : undefined,
+        budget.spans,
+        failed.signal,
+        collect?.key === key ? collect.spans : undefined,
+      );
       if (verdict === 'excluded') excluded.add(key);
       else if (verdict === 'unchecked') unchecked.add(key);
     }
@@ -298,9 +355,10 @@ async function lookThrough(
   api: Reader,
   note: GraphNote,
   rules: Rules,
-  named: Named,
+  named: Named | undefined,
   spans: number,
   signal: AbortSignal,
+  collect?: ReadResult[],
 ): Promise<'excluded' | 'unchecked' | 'fine'> {
   let next: ReadArgs['lines'];
   let version: string | undefined;
@@ -310,10 +368,16 @@ async function lookThrough(
     const { vault, path } = note;
     const read = await api.call(
       'read',
-      { vault, note: path, ...(next === undefined ? {} : { lines: next }) },
+      {
+        vault,
+        note: path,
+        ...(next === undefined ? {} : { lines: next }),
+        ...(collect ? { verbosity: 'detailed' as const } : {}),
+      },
       { signal },
     );
     signal.throwIfAborted();
+    collect?.push(read);
     // Spans of two versions of a note are the text of neither.
     const { checksum } = read.loc as NoteLoc;
     if (version !== undefined && checksum !== version) return 'unchecked';
@@ -321,12 +385,14 @@ async function lookThrough(
     text += `${read.text}\n`;
     if (excludesText(rules, text)) return 'excluded';
     // The graph leaves out some kinds of links, so a title is looked up here as well.
-    const links = linksOf(text).map((target) => ({
-      target,
-      places: [...new Set([bare(target), target])].flatMap(
-        (name) => named.get(noteKey(note.vault, name)) ?? [],
-      ),
-    }));
+    const links = named
+      ? linksOf(text).map((target) => ({
+          target,
+          places: [...new Set([bare(target), target])].flatMap(
+            (name) => named.get(noteKey(note.vault, name)) ?? [],
+          ),
+        }))
+      : [];
     const isOut = ({ path, title }: Place) =>
       excludesPath(rules, path) || excludesText(rules, title);
     if (links.some(({ target, places }) => excludesTarget(rules, target) || places.some(isOut)))
