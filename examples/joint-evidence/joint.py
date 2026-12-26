@@ -34,6 +34,7 @@ def parse(data, decision):
     require(len(data) <= MAX_BYTES)
     rule = json.loads(data, object_pairs_hook=unique_object)
     require(set(rule) == {"decision", "any_of"} and rule["decision"] == decision)
+    key = watch.parse(decision)
     groups = rule["any_of"]
     require(isinstance(groups, list) and 1 <= len(groups) <= MAX_GROUPS)
     seen = set()
@@ -57,7 +58,7 @@ def parse(data, decision):
             label(leaf["origin"])
             require(re.fullmatch(r"sha256:[0-9a-f]{64}", leaf["source_id"]))
             require(leaf["result"] in ("met", "unmet"))
-    return groups
+    return key, groups
 
 
 def day(value):
@@ -137,8 +138,7 @@ def check_group(client, group, vaults, today):
     return dict(result, status=next(s for s in ("fails", "unknown", "qualifies") if s in states))
 
 
-def evaluate(client, decision, groups, extra_vaults):
-    key = watch.parse(decision)
+def evaluate(client, key, groups, extra_vaults):
     today = date.today()
     visible = set(watch.readable_vaults(client))
     require(key[0] in visible)
@@ -150,7 +150,7 @@ def evaluate(client, decision, groups, extra_vaults):
     qualifying = [group["id"] for group in results if group["status"] == "qualifies"]
     states = {group["status"] for group in results}
     status = next(s for s in ("qualifies", "unknown", "fails") if s in states)
-    return dict(decision=decision, status=status, qualifying=qualifying, groups=results)
+    return dict(decision=watch.ref(key), status=status, qualifying=qualifying, groups=results)
 
 
 def main():
@@ -163,9 +163,9 @@ def main():
     parser.add_argument("--vault", action="append", default=[], help="additional evidence vault")
     args = parser.parse_args()
     try:
-        groups = parse(sys.stdin.buffer.read(MAX_BYTES + 1), args.decision)
+        key, groups = parse(sys.stdin.buffer.read(MAX_BYTES + 1), args.decision)
         with Client(args.binary, args.root, args.owners + [args.actor], name="joint-evidence") as client:
-            report = evaluate(client, args.decision, groups, args.vault)
+            report = evaluate(client, key, groups, args.vault)
     except (Stop, OSError, RuntimeError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         report = UNAVAILABLE
     print(json.dumps(report, indent=2))

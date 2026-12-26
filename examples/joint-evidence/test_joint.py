@@ -137,6 +137,7 @@ class JointEvidence(Reader):
 
     def test_copies_do_not_fill_two_slots(self):
         copy = self.line("summary", "Summary", "status", "Another report of rc3. src:[[CI]]")
+        mirror = self.evidence("second run", "CI", "rc3 passed all tests.", "person/tomas")
         self.sync()
         repeated = dict(self.tests, ref=copy, role="retest", origin="another label")
         same_origin = dict(self.capacity, origin=self.tests["origin"])
@@ -144,6 +145,10 @@ class JointEvidence(Reader):
             report = self.read(group("two", self.tests, other))
             self.assertEqual(report["status"], "fails")
             self.assertEqual(report["groups"][0]["reason"], "shared_origin")
+        # Different documents and labels. Only the source bytes tie the reports together.
+        mirror["origin"] = "private copy"
+        report = self.read(group("two", self.tests, mirror), extra=("--vault", "person/tomas"))
+        self.assertEqual(report["groups"][0]["reason"], "shared_origin")
 
     def test_restricted_missing_and_out_of_scope_look_alike(self):
         private = self.evidence("approval", "Confidential", "Secret review.", "person/maya")
@@ -174,6 +179,7 @@ class JointEvidence(Reader):
         self.assertEqual(report["qualifying"], [])
         self.assertEqual([g["status"] for g in report["groups"]], ["fails", "unknown"])
         self.assertEqual(report["groups"][0]["requirements"][2]["status"], "unknown")
+        self.assertEqual(report["groups"][0]["requirements"][2]["reason"], "unrecorded")
 
     def test_changed_source_dispute_and_stale_decision(self):
         self.sync()

@@ -95,7 +95,8 @@ Read `groups[].requirements` for the role, disposition and reason.
 A verified source includes the exact reference, source ID, location,
 origin, recorded result and observation provenance. An unavailable
 condition shows only its role, `unknown` and `unavailable`. Absence, denial,
-a changed source and exclusion from scope look alike.
+a changed source and exclusion from scope look alike. An explicit null
+reference gives `unknown` with reason `unrecorded`.
 
 | Status | Exit | Meaning |
 | --- | --- | --- |
