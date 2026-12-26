@@ -73,6 +73,15 @@ These three held the release before this candidate. This candidate was built aft
   large x86-64 Linux machine, and all nine passed there on the first run.
   On macOS, `access` can't read the environment a process was started with, so it skips that one
   look for secrets.
+- **The two failures of that first attempt** ([#854](https://github.com/bigthonk/exograph/issues/854)) were races in the
+  checks, and one of them showed a small fault in the program. [Measured again](https://github.com/bigthonk/exograph/actions/runs/51862739419)
+  on the same archives:
+  - **Linux arm64:** in 2 of 150 tries the write was answered 205 and 478 ms after the start, where a whole first index
+    takes 107 to 141 ms, so the kill came too late. The drill now checks such a write and then makes it again.
+  - **macOS Apple silicon:** in 1 of 96 runs the page read the map between the write of the first note and its live event,
+    17 ms before the event. So the panel went without saying "Saved", which is right, as the note was there. But this
+    candidate then neither names nor selects that note. `main` does since #854, and the journey waits for the reading it had
+    started itself.
 - **CI:** [CI](https://github.com/bigthonk/exograph/actions/runs/51855533451) passed at this commit. [Web](https://github.com/bigthonk/exograph/actions/runs/51855533496) passed at this commit.
 - **#744:** `access` also ran on the earlier candidate `57d5d5685` as a control, and failed there
   because the open session still read and wrote the team's notes.

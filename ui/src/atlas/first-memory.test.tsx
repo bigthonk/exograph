@@ -265,6 +265,125 @@ describe('a memory with nothing in it', () => {
     expect(panel()).toBeNull();
   });
 
+  // A map read just after the write has the note before the live event of the write came.
+  it.each([
+    ['the steps', '/atlas?live=1'],
+    ['the welcome page', '/'],
+  ])('selects a first note that was on the map before its event, from %s', async (from, path) => {
+    const memory = new LocalMemory();
+    const { router } = open(path, memory.graph);
+    if (from === 'the steps') await screen.findByRole('heading', { name: STEPS });
+    else await screen.findByRole('button', { name: 'Open Atlas' });
+    memory.indexed = 0;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    expect(
+      await screen.findByText(
+        'The first note is on the map, in person/alice.',
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+    await drawn();
+    const chosen = () => new URLSearchParams(router.state.location.search).get('note');
+    expect(chosen()).toBeNull();
+    act(() => {
+      publishLiveEvent(WRITTEN);
+    });
+    await waitFor(() => expect(chosen()).toBe(NOTE));
+    expect(await screen.findByRole('complementary', { name: 'Fernhill picnic' })).toBeVisible();
+    expect(
+      screen.getByText(`The first note is on the map: ${NOTE}, in person/alice.`),
+    ).toBeInTheDocument();
+  });
+
+  it('stays where the person went between the first note and its event', async () => {
+    const memory = new LocalMemory();
+    const { router } = open('/atlas?live=1', memory.graph);
+    await screen.findByRole('heading', { name: STEPS });
+    memory.indexed = 0;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
+    await drawn();
+    await userEvent.click(within(screen.getByRole('tree')).getByText('org'));
+    act(() => {
+      publishLiveEvent(WRITTEN);
+    });
+    await pause(50);
+    expect(new URLSearchParams(router.state.location.search).get('vault')).toBe('org');
+    expect(new URLSearchParams(router.state.location.search).has('note')).toBe(false);
+  });
+
+  it.each([
+    ['the note itself', `/atlas?vault=person%2Falice&folder=projects&note=${NOTE}`],
+    ['another vault', '/atlas?vault=org'],
+  ])('leaves Back from %s where it led, when the event comes after it', async (_, to) => {
+    const memory = new LocalMemory();
+    const { router } = open('/atlas?live=1', memory.graph);
+    await screen.findByRole('heading', { name: STEPS });
+    memory.indexed = 0;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
+    await drawn();
+    const before = router.state.location;
+    await act(() => router.navigate(to));
+    const there = router.state.location;
+    await pause(50);
+    await act(() => router.navigate(-1));
+    await waitFor(() => expect(router.state.location.key).toBe(before.key));
+    act(() => {
+      publishLiveEvent(WRITTEN);
+    });
+    // Told of, and not opened.
+    await screen.findByText(/The first note is on the map: /);
+    await pause(50);
+    expect(router.state.location).toEqual(before);
+    await act(() => router.navigate(1));
+    await waitFor(() => expect(router.state.location).toEqual(there));
+  });
+
+  it.each([
+    ['looked at another day', false],
+    ['waited for another day', true],
+  ])('selects no first note whose event came while the person %s', async (_, waits) => {
+    const memory = new LocalMemory();
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const { client, router } = open('/atlas?live=1', async (query) => {
+      if (waits && query.as_of !== undefined) await answered;
+      return memory.graph(query);
+    });
+    await screen.findByRole('heading', { name: STEPS });
+    // The note is on the map of that day too.
+    memory.indexed = 0;
+    act(() => {
+      publishMemoryChange('look');
+    });
+    await waitFor(() => expect(panel()).toBeNull(), { timeout: 5000 });
+    await drawn();
+    await act(() => router.navigate('/atlas?as_of=2099-01-01'));
+    const day = () => screen.findByText(/^Viewing lines valid on 2099-01-01/);
+    if (waits)
+      await waitFor(() => expect(client.graphCalls).toContainEqual({ as_of: '2099-01-01' }));
+    else await day();
+    act(() => {
+      publishLiveEvent(WRITTEN);
+    });
+    answer();
+    await day();
+    expect(screen.queryByText(/The first note is on the map: /)).toBeNull();
+    await act(() => router.navigate('/atlas'));
+    await waitFor(() => expect(screen.queryByText(/^Viewing lines valid on/)).toBeNull());
+    await drawn();
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByText(/The first note is on the map: /)).toBeNull();
+  });
+
   it('shows no step when the welcome page gives way by itself', async () => {
     let cut = false;
     open('/', () => Promise.resolve(cut ? { ...EMPTY, cut } : EMPTY));

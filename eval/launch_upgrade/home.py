@@ -216,6 +216,9 @@ class Session(mcp.Server):
     def get(self, tool, **arguments):
         ok, body = self.ask(tool, **arguments)
         require(ok, tool, arguments, "failed:", body)
+        if tool == "note_append":       # the answer is a receipt, so it is held to what was asked
+            for name in {"vault", "note"} & set(arguments):
+                require(body[name] == arguments[name], "a write to", arguments[name], "went to", body[name])
         return body
 
     def send(self, tool, arguments):

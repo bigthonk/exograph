@@ -185,6 +185,11 @@ def settle(session, asked):
     return answers
 
 
+# A line of the note once `remark("Told while it was indexing")` is written to it.
+TOLD = re.compile(r"- \[note\] Told while it was indexing #inferred \(by:claude-code@[0-9a-f]+ \d{4}-\d\d-\d\d\) "
+                  r"src:\[\[Harbour meeting\]\] @m1 \(\d{4}-\d\d-\d\d\)")
+
+
 def remark(text):
     return {"category": "note", "text": text, "provenance": "inferred", "sources": [{"title": "Harbour meeting", "at": "m1"}]}
 
@@ -628,44 +633,69 @@ class Drill:
 
     def stopped_writes(self):
         """A client is killed around a write while the first index is made. The next session
-        reads the note and writes again only when the line is not there, as the recipe says."""
-        ends = collections.Counter()
+        reads the note and writes again only when the line is not there, as the recipe says.
+
+        The answer can take longer than the whole index: on GitHub's arm64 Linux machine it came
+        205 and 478 ms after the start in 2 of 150 tries, and an index took 107 to 141. Such a
+        write is checked as well, but it is not the one meant, so another try is made."""
+        ends, tries = collections.Counter(), []
         for n in range(WRITES):
-            self.home.load("installed")
-            receipts = []
-            session = made.Session(*self.launched("claude-code"))
-            try:
-                seen = session.get("read", vault=VAULT, note=FERRY)["loc"]["checksum"]
-                write = dict(vault=VAULT, note=FERRY, expected_checksum=seen, observations=[
-                    remark("Told while it was indexing")])
-                if n % 3 == 0:          # answered, then killed
-                    receipts.append(session.get("note_append", **write))
-                else:                   # killed without an answer, a little later each time
-                    session.send("note_append", write)
-                    time.sleep(n * 0.0004)
-                session.kill()
-            finally:
-                session.end()
-            left = sorted(str(p.relative_to(self.root)) for p in (self.root / "mirrors").rglob("*.lock"))
-            self.reached("write %d, killed %s: %s%s" % (n, "after its answer" if receipts else "%.1f ms after it was sent" % (n * 0.4),
-                                                        self.words(), "".join(", left " + p for p in left)))
-            require("stamp" not in self.stage()[1], "the write came after the index was whole")
-            with self.home.client("claude-code") as again:
-                note = again.get("read", vault=VAULT, note=FERRY)
-                there = note["text"].count("Told while it was indexing")
-                if there:
-                    ends["landed"] += 1
-                    line, = [x for x in clients.bullets(note["text"]) if "Told while" in x]
-                    receipts = receipts or [dict(vault=VAULT, note=FERRY, text=[line])]
-                else:
-                    ends["not there, written again"] += 1
-                    require(not receipts, "a write that was answered is lost")
-                    write["expected_checksum"] = note["loc"]["checksum"]
-                    receipts.append(again.get("note_append", **write))
-                settle(again, self.asked)
-            found = clients.changed_notes(self.written, self.notes(), receipts)
-            require(not found, "after a write that was cut off:", found)
+            tries.append(0)
+            begun, whole = time.monotonic(), True
+            while whole:
+                spent = time.monotonic() - begun
+                require(tries[n] < TRIES or spent < DEADLINE, "no try cut write", n, "off before the index was whole:",
+                        "%d tries, %.0f s" % (tries[n], spent))
+                tries[n] += 1
+                whole, end = self.stopped_write(n)
+            ends[end] += 1
         self.report["killed writes"] = dict(ends)
+        self.report["tries it took to cut them off there"] = tries
+
+    def stopped_write(self, n):
+        """One of them, on a copy of the just upgraded home: whether the index was whole at the
+        kill, and what became of the line."""
+        self.home.load("installed")
+        receipts = []
+        session = made.Session(*self.launched("claude-code"))
+        try:
+            seen = session.get("read", vault=VAULT, note=FERRY)["loc"]["checksum"]
+            write = dict(vault=VAULT, note=FERRY, expected_checksum=seen, observations=[
+                remark("Told while it was indexing")])
+            if n % 3 == 0:          # answered, then killed
+                receipts.append(session.get("note_append", **write))
+            else:                   # killed without an answer, a little later each time
+                session.send("note_append", write)
+                time.sleep(n * 0.0004)
+            # A signal of somebody else between these two cannot be told from this one.
+            ended = session.proc.poll()
+            session.kill()
+            require(ended is None and session.proc.returncode == -signal.SIGKILL, "the server ended by itself with",
+                    session.proc.returncode)
+        finally:
+            session.end()
+        whole = "stamp" in self.stage()[1]
+        left = sorted(str(p.relative_to(self.root)) for p in (self.root / "mirrors").rglob("*.lock"))
+        self.reached("write %d, killed %s: %s%s" % (n, "after its answer" if receipts else "%.1f ms after it was sent" % (n * 0.4),
+                                                    self.words(), "".join(", left " + p for p in left)))
+        with self.home.client("claude-code") as again:
+            note = again.get("read", vault=VAULT, note=FERRY)
+            if note["text"].count("Told while it was indexing"):
+                end = "landed"
+                line, = [x for x in clients.bullets(note["text"]) if "Told while" in x]
+                receipts = receipts or [dict(vault=VAULT, note=FERRY, text=[line])]
+            else:
+                end = "not there, written again"
+                require(not receipts, "a write that was answered is lost")
+                write["expected_checksum"] = note["loc"]["checksum"]
+                receipts.append(again.get("note_append", **write))
+            settle(again, self.asked)
+        # An unanswered write has no other receipt than what was read, so that is held to what was asked.
+        receipt, = receipts[-1]["text"]
+        require(TOLD.fullmatch(receipt), "a write that was cut off is not what was asked for:", receipt)
+        found = clients.changed_notes(self.written, self.notes(), receipts)
+        require(not found, "after a write that was cut off:", found)
+        return whole, end
 
     def stopped_refs(self):
         """The program is killed while it writes the refs of its copy of the repository, which every

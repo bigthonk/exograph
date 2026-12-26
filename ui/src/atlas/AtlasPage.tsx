@@ -1288,11 +1288,23 @@ function LiveAtlas({
   if (onMap && !hadNotes) setHadNotes(true);
   // Notes were there, and are gone: that write is not on its way any more.
   const firstWrite = !isNew || (hadNotes && !onMap) ? null : seenWrite.write;
-  // Where the person was when it was seen, to tell whether they went on from there.
-  const [cameFrom, setCameFrom] = useState<{ vault: string | null; folder: string | null } | null>(
-    null,
-  );
-  if (firstWrite && !cameFrom) setCameFrom({ vault: loc.vault, folder: loc.folder });
+  // Where the person was when it was seen, or was on the map, which can be read before the
+  // write's event comes: to tell whether they went on from there.
+  const [cameFrom, setCameFrom] = useState<Pick<AtlasLocation, 'vault' | 'folder'> | null>(null);
+  if ((firstWrite || (isNew && onMap)) && !cameFrom)
+    setCameFrom({ vault: loc.vault, folder: loc.folder });
+  const elsewhere =
+    cameFrom !== null &&
+    (loc.note !== null ||
+      loc.repo !== null ||
+      loc.asOf !== null ||
+      loc.vault !== cameFrom.vault ||
+      loc.folder !== cameFrom.folder);
+  // Someone who went on and came back, with Back or otherwise, chose the view they are in.
+  const [wasThere, setWasThere] = useState(false);
+  if (cameFrom && !elsewhere && !wasThere) setWasThere(true);
+  const [wentOn, setWentOn] = useState(false);
+  if (wasThere && elsewhere && !wentOn) setWentOn(true);
   // Each reading leaves this as it is, so that asking again never starts the wait over.
   const outgrown =
     isNew && !onMap && asOf === null && firstWrite === null && counted !== undefined && !noteless;
@@ -1360,18 +1372,13 @@ function LiveAtlas({
   const selectAwaited = useCallback(() => {
     const key = awaited.current;
     if (key === null) return;
-    const elsewhere =
-      loc.note !== null ||
-      loc.repo !== null ||
-      loc.asOf !== null ||
-      loc.vault !== cameFrom?.vault ||
-      loc.folder !== cameFrom.folder;
+    const stays = elsewhere || wentOn;
     const drawn = scene.notes.get(key);
-    if (!elsewhere && !drawn) return;
+    if (!stays && !drawn) return;
     awaited.current = null;
-    if (elsewhere || !drawn || window.innerWidth < 768) return;
+    if (stays || !drawn || window.innerWidth < 768) return;
     if (passes(filters, drawn, focusedVault)) select(key, 'replace');
-  }, [scene, loc, cameFrom, filters, focusedVault, select]);
+  }, [scene, elsewhere, wentOn, filters, focusedVault, select]);
   useEffect(selectAwaited, [selectAwaited]);
   if (firstRun.show) {
     return (
@@ -1406,8 +1413,9 @@ function LiveAtlas({
   // With code to explore, the map keeps a place of its own beside the panel, once there is one.
   const besideMap = onboarding && overview !== null && !onMap && (isNew || noteless) && hasCode;
   const onFirstMemory = ({ vault, note }: FirstMemory) => {
-    setWelcomed(false);
+    // Which note it is can still come, with the event of its write.
     if (note === undefined) return;
+    setWelcomed(false);
     awaited.current = noteKey(vault, note);
     store.ensureVault(vault, keep);
     // A listing that is ahead of the overview has drawn it already.
